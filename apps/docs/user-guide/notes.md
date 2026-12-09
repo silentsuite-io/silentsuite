@@ -230,6 +230,21 @@ Some notes are shown as plain text, with a line saying so, instead of formatted:
 
 Open **Preview** again to try again. When a note is plain text only because formatting it took too long or would produce too many parts, or because web workers are not allowed, a **Format anyway** button under the line formats that note on the page; the browser tab may stop responding while it does. A note nested too deeply or with too many table cells stays plain text. If **Format anyway** cannot format a note, Preview remembers it (the last such note only) and shows it as plain text without trying again until the note is edited, the page is reloaded, or you sign out.
 
+In the [Android app](./apps/android.md#editing):
+
+- A note you can only read opens formatted. The editor has **Preview** in the top bar; tap **Edit** to go back to the text.
+- The link, image and HTML rules are the same as on the web, and so are tables, read-only task lists and strikethrough.
+- A link opens only after you tap it and then **Open** in a question that shows its full address. A link whose address is longer than 8,192 characters is shown as text.
+- A note nested very deeply is not shown as plain text. Past about 128 list levels or 256 quote levels, the deeper part shows as plain paragraphs.
+- A large table shows as text, one line per table row. That is a table with any of these:
+  - more than 400 cells
+  - more than 10,000 characters, link addresses included
+  - a cell of more than 4,000 characters
+  - a row with more than 32 links
+  - more than 1,000 styled or linked pieces of text in all
+- A note whose tables could make more than 100,000 cells shows as plain text, and so does a note that cannot be formatted.
+- A note too large to format on your device shows as plain text, with a line above it that says so.
+
 The [Notes Markdown profile](https://github.com/silentsuite-io/silentsuite/blob/main/docs/contributing/notes-markdown.md) gives the exact rules.
 
 ## Search
@@ -322,7 +337,7 @@ In the web app:
 
 ## Not Available Yet
 
-Attachments, importing notes, rich-text editing, and notes in the [SilentSuite Bridge](./apps/dav-bridge.md) are not available yet. In the Android app, notes are edited without a formatted view and are not part of the export.
+Attachments, importing notes, rich-text editing, and notes in the [SilentSuite Bridge](./apps/dav-bridge.md) are not available yet. In the Android app, notes are not part of the export.
 
 ## What the Server Can See
 
