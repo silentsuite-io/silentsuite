@@ -29,6 +29,7 @@ import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import io.silentsuite.sync.ui.setup.MfaFailure
 import io.silentsuite.sync.ui.setup.MfaLoginInterceptor
+import io.silentsuite.sync.ui.setup.MfaMessages
 import com.google.android.material.textfield.TextInputLayout
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +116,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         Logger.log.info("Loging in with old password")
                         // The native SDK cannot add the second factor that a password change needs, so
                         // accounts with 2FA change it on the web. The declined challenge expires unused.
-                        val mfa = MfaLoginInterceptor { _, _ -> null }
+                        val mfa = MfaLoginInterceptor { _, _, _ -> null }
                         val http = httpClient.okHttpClient.newBuilder().addInterceptor(mfa).build()
                         val client = EtebaseClientCertificates.client(applicationContext, http, settings.uri?.toString())
                         val etebase = try {
@@ -156,7 +157,15 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                     ?: requestSync(applicationContext, account, userInitiated = false)
             } catch (e: MfaFailure) {
                 progress.dismiss()
-                showChangeOnWeb(settings)
+                // Declining the code step here means the account has 2FA; anything else is an error.
+                val message = MfaMessages.text(this@ChangeEncryptionPasswordActivity, e)
+                if (message == null) showChangeOnWeb(settings)
+                else MaterialAlertDialogBuilder(this@ChangeEncryptionPasswordActivity)
+                        .setTitle(R.string.change_password_failed)
+                        .setIcon(R.drawable.ic_error_dark)
+                        .setMessage(message)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
             } catch (e: Exception) {
                 changePasswordError(e)
             }

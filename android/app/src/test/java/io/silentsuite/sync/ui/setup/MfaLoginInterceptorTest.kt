@@ -56,12 +56,20 @@ class MfaLoginInterceptorTest {
         "methods" to listOf("totp", "recovery"))
     private val loginOut = byteArrayOf(0x81.toByte(), 0xa5.toByte()) + "token".toByteArray() + byteArrayOf(0xa1.toByte(), 'k'.code.toByte())
 
-    private fun login(vararg answers: MfaCode?): Pair<Response, MfaLoginInterceptor> {
+    private var now = 0L
+    private val timeouts = mutableListOf<Long>()
+
+    private fun login(vararg answers: MfaCode?): Pair<Response, MfaLoginInterceptor> =
+        loginWith(*answers.map { answer -> { answer } }.toTypedArray())
+
+    /** Each answer runs when its prompt opens, so it can move the clock first. */
+    private fun loginWith(vararg answers: () -> MfaCode?): Pair<Response, MfaLoginInterceptor> {
         val queue = ArrayDeque(answers.toList())
-        val mfa = MfaLoginInterceptor { methods, invalid ->
+        val mfa = MfaLoginInterceptor({ methods, invalid, timeout ->
             asked += methods to invalid
-            queue.removeFirst()
-        }
+            timeouts += timeout
+            queue.removeFirst()()
+        }, { now })
         val client = OkHttpClient.Builder().addInterceptor(mfa).build()
         val request = Request.Builder().url(server.url("/api/v1/authentication/login/"))
             .header("Accept", "application/msgpack")
@@ -152,6 +160,91 @@ class MfaLoginInterceptorTest {
         assertArrayEquals(mfaRequired, response.body!!.bytes())
         assertEquals(MfaFailure.Kind.Cancelled, mfa.failure()?.kind)
         assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `the prompt gets the time left of the five-minute challenge`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(401, pack("code" to "mfa_invalid_code", "detail" to "x")))
+        server.enqueue(msgpack(200, loginOut))
+
+        loginWith({ now += 60_000; MfaCode("totp", "000000") }, { MfaCode("totp", "123456") })
+
+        assertEquals(listOf(MfaLoginInterceptor.CHALLENGE_MILLIS, MfaLoginInterceptor.CHALLENGE_MILLIS - 60_000), timeouts)
+    }
+
+    @Test fun `an unanswered prompt ends as expired, not as a cancel`() {
+        server.enqueue(msgpack(401, mfaRequired))
+
+        val (response, mfa) = loginWith({ now += MfaLoginInterceptor.CHALLENGE_MILLIS; null })
+
+        assertEquals(401, response.code)
+        assertEquals(MfaFailure.Kind.Expired, mfa.failure()?.kind)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `a wrong code near expiry ends without another prompt or verify`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(401, pack("code" to "mfa_invalid_code", "detail" to "x")))
+
+        // The wrong code is typed just as the challenge runs out.
+        val (_, mfa) = loginWith({ now += MfaLoginInterceptor.CHALLENGE_MILLIS; MfaCode("totp", "000000") },
+            { error("no second prompt") })
+        assertEquals(MfaFailure.Kind.Expired, mfa.failure()?.kind)
+        assertEquals(1, asked.size)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun `the fifth wrong code ends the flow without a sixth prompt or verify`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        repeat(5) { server.enqueue(msgpack(401, pack("code" to "mfa_invalid_code", "detail" to "x"))) }
+
+        val (_, mfa) = login(*Array(5) { MfaCode("totp", "00000$it") })
+
+        assertEquals(MfaFailure.Kind.Locked, mfa.failure()?.kind)
+        assertEquals(60L, mfa.failure()?.retryAfterSeconds)
+        assertEquals(5, asked.size)
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test fun `an unavailable answer to the login itself is classified without a prompt`() {
+        server.enqueue(msgpack(503, pack("code" to "mfa_unavailable", "detail" to "x")))
+
+        val (response, mfa) = login()
+
+        assertEquals(503, response.code)
+        assertEquals(MfaFailure.Kind.Unavailable, mfa.failure()?.kind)
+        assertEquals(0, asked.size)
+    }
+
+    @Test fun `an unrelated 503 is left to the SDK`() {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("busy"))
+
+        val (response, mfa) = login()
+
+        assertEquals(503, response.code)
+        assertNull(mfa.failure())
+    }
+
+    @Test fun `an oversized error body is not read as an MFA answer`() {
+        val padded = pack("code" to "mfa_required", "detail" to "x".repeat(64 * 1024), "mfaToken" to "pending-token",
+            "methods" to listOf("totp"))
+        server.enqueue(msgpack(401, padded))
+
+        val (_, mfa) = login()
+
+        assertNull(mfa.failure())
+        assertEquals(0, asked.size)
+    }
+
+    @Test fun `a huge Retry-After is bounded`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(429, pack("code" to "mfa_too_many_attempts", "detail" to "x"))
+            .setHeader("Retry-After", Long.MAX_VALUE.toString()))
+
+        val (_, mfa) = login(MfaCode("totp", "000000"))
+
+        assertEquals(MfaMessages.MAX_WAIT_SECONDS, mfa.failure()?.retryAfterSeconds)
+        assertEquals(MfaMessages.Wait(48, true), MfaMessages.lockWait(Long.MAX_VALUE))
     }
 
     @Test fun `an ordinary wrong password is left to the SDK`() {

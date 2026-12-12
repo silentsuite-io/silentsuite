@@ -15,9 +15,12 @@ import java.util.concurrent.atomic.AtomicReference
 /** A second factor typed by the user; [method] is `totp` or `recovery`, as the server names them. */
 data class MfaCode(val method: String, val code: String)
 
-/** Asks the user for a code. It blocks the calling network thread; null means the user cancelled. */
+/**
+ * Asks the user for a code. It blocks the calling network thread for at most [timeoutMillis];
+ * null means the user cancelled or the time ran out.
+ */
 fun interface MfaCodeProvider {
-    fun requestCode(methods: List<String>, previousCodeInvalid: Boolean): MfaCode?
+    fun requestCode(methods: List<String>, previousCodeInvalid: Boolean, timeoutMillis: Long): MfaCode?
 }
 
 /** Why a sign-in that needed a second factor did not finish. Messages never use server text. */
@@ -34,7 +37,11 @@ class MfaFailure(val kind: Kind, val retryAfterSeconds: Long = 0) : IOException(
  * the verify response back as the login response. The SDK keeps the keys it derived from the
  * password, and the request goes through the same client, so a client certificate still applies.
  */
-class MfaLoginInterceptor(private val codes: MfaCodeProvider) : Interceptor {
+class MfaLoginInterceptor(
+    private val codes: MfaCodeProvider,
+    /** Monotonic milliseconds; a test seam. */
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+) : Interceptor {
     private val failure = AtomicReference<MfaFailure?>()
 
     /** Set when this login needed a second factor and did not finish. */
@@ -43,31 +50,43 @@ class MfaLoginInterceptor(private val codes: MfaCodeProvider) : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
         val response = chain.proceed(request)
-        if (request.method != "POST" || response.code != 401 || !request.url.encodedPath.endsWith(LOGIN_PATH))
-            return response
-        val body = response.peekBody(MAX_ERROR_BYTES).bytes()
-        val error = MfaMsgpack.decodeMap(body) ?: return response
+        if (request.method != "POST" || !request.url.encodedPath.endsWith(LOGIN_PATH)) return response
+        // The server answers 503 mfa_unavailable, before any challenge, when it cannot check factors.
+        if (response.code == 503 && errorOf(response)?.get("code") == "mfa_unavailable")
+            return response.also { failure.set(MfaFailure(MfaFailure.Kind.Unavailable)) }
+        if (response.code != 401) return response
+        val error = errorOf(response) ?: return response
         val token = error["mfaToken"] as? String
         if (error["code"] != "mfa_required" || token.isNullOrEmpty()) return response
         val methods = (error["methods"] as? List<*>)?.filterIsInstance<String>().orEmpty()
+        val deadline = clock() + CHALLENGE_MILLIS
+        val body = response.peekBody(MAX_ERROR_BYTES).bytes()
         val contentType = response.body?.contentType()
         response.close()
+        // The SDK reads the original answer as a failed login; the caller shows the failure set here.
+        fun end(kind: MfaFailure.Kind): Response {
+            failure.set(MfaFailure(kind))
+            return response.newBuilder().body(body.toResponseBody(contentType)).build()
+        }
 
-        var previousCodeInvalid = false
+        var invalidCodes = 0
         while (true) {
-            val code = codes.requestCode(methods, previousCodeInvalid)
-            if (code == null) {
-                failure.set(MfaFailure(MfaFailure.Kind.Cancelled))
-                // The SDK reads this as a failed login; the caller shows nothing for a cancel.
-                return response.newBuilder().body(body.toResponseBody(contentType)).build()
-            }
+            val remaining = deadline - clock()
+            if (remaining <= 0) return end(MfaFailure.Kind.Expired)
+            val code = codes.requestCode(methods, invalidCodes > 0, remaining)
+                // A deliberate cancel shows nothing; an unanswered prompt has run out of time.
+                ?: return end(if (clock() >= deadline) MfaFailure.Kind.Expired else MfaFailure.Kind.Cancelled)
             val verify = chain.proceed(verifyRequest(request, token, code))
             if (verify.isSuccessful) return verify
-            val verifyError = MfaMsgpack.decodeMap(verify.peekBody(MAX_ERROR_BYTES).bytes())?.get("code")
+            val verifyError = errorOf(verify)?.get("code")
             when {
                 verify.code == 401 && verifyError == "mfa_invalid_code" -> {
+                    // The server burns the challenge with its last wrong code but still answers
+                    // invalid, and five consecutive wrong codes always start a lockout of at least
+                    // a minute; a longer one shows with its own wait on the next attempt.
+                    if (++invalidCodes >= MAX_ATTEMPTS)
+                        return verify.also { failure.set(MfaFailure(MfaFailure.Kind.Locked, 60)) }
                     verify.close()
-                    previousCodeInvalid = true
                 }
                 verify.code == 401 && verifyError == "mfa_challenge_expired" ->
                     return verify.also { failure.set(MfaFailure(MfaFailure.Kind.Expired)) }
@@ -78,6 +97,12 @@ class MfaLoginInterceptor(private val codes: MfaCodeProvider) : Interceptor {
                 else -> return verify
             }
         }
+    }
+
+    /** The server's error map, or null; a body over the limit is not one of ours. */
+    private fun errorOf(response: Response): Map<String, Any?>? {
+        val bytes = response.peekBody(MAX_ERROR_BYTES + 1).bytes()
+        return if (bytes.size > MAX_ERROR_BYTES) null else MfaMsgpack.decodeMap(bytes)
     }
 
     private fun verifyRequest(login: Request, token: String, code: MfaCode): Request {
@@ -94,13 +119,16 @@ class MfaLoginInterceptor(private val codes: MfaCodeProvider) : Interceptor {
     }
 
     private fun retryAfter(response: Response): Long =
-        response.header("Retry-After")?.trim()?.toLongOrNull()?.coerceAtLeast(1) ?: 60
+        response.header("Retry-After")?.trim()?.toLongOrNull()?.coerceIn(1, MfaMessages.MAX_WAIT_SECONDS) ?: 60
 
     companion object {
         private const val LOGIN_PATH = "/authentication/login/"
         private const val VERIFY_PATH = "/authentication/mfa/verify/"
         private const val MSGPACK = "application/msgpack"
         private const val MAX_ERROR_BYTES = 64L * 1024
+        /** The server's challenge lifetime and attempt cap (PENDING_LOGIN_TTL, MAX_PENDING_ATTEMPTS). */
+        internal const val CHALLENGE_MILLIS = 5 * 60 * 1000L
+        internal const val MAX_ATTEMPTS = 5
     }
 }
 
@@ -109,8 +137,11 @@ object MfaMessages {
     /** A lockout wait rounded up to whole minutes, shown in hours from one hour on. */
     data class Wait(val count: Int, val hours: Boolean)
 
+    /** Twice the server's longest lockout (24 hours); bounds the arithmetic below. */
+    const val MAX_WAIT_SECONDS = 48 * 3600L
+
     fun lockWait(seconds: Long): Wait {
-        val minutes = ((seconds.coerceAtLeast(1) + 59) / 60).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val minutes = ((seconds.coerceIn(1, MAX_WAIT_SECONDS) + 59) / 60).toInt()
         return if (minutes < 60) Wait(minutes, false) else Wait((minutes + 59) / 60, true)
     }
 

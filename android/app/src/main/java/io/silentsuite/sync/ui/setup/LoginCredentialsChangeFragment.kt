@@ -21,6 +21,7 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.setup.BaseConfigurationFinder.Configuration
+import androidx.lifecycle.withStarted
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -83,7 +84,7 @@ class LoginCredentialsChangeFragment : DialogFragment() {
     }
 
     private fun findConfiguration(credentials: LoginCredentials) {
-        val mfaPrompt = MfaCodePrompt(this)
+        val mfaPrompt = MfaCodePrompt.forFragment(this)
         lifecycleScope.launch {
             val data = try {
                 withContext(Dispatchers.IO) {
@@ -94,7 +95,8 @@ class LoginCredentialsChangeFragment : DialogFragment() {
                 Logger.log.warning("Updated configuration detection failed: ${e.javaClass.name}")
                 null
             }
-            onLoadFinished(data)
+            // The user may be in the authenticator app when the sign-in finishes; publish on return.
+            lifecycle.withStarted { onLoadFinished(data) }
         }
     }
 

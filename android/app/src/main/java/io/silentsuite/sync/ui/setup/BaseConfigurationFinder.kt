@@ -22,7 +22,7 @@ class BaseConfigurationFinder(
     protected val context: Context,
     protected val credentials: LoginCredentials,
     /** Asks for the second factor; the default cancels, for callers without a screen. */
-    private val mfaCodes: MfaCodeProvider = MfaCodeProvider { _, _ -> null },
+    private val mfaCodes: MfaCodeProvider = MfaCodeProvider { _, _, _ -> null },
 ) {
 
     fun findInitialConfiguration(): Configuration {
