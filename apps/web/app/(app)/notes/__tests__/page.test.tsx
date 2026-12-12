@@ -3,6 +3,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NotesPage from '../page'
+import { NotebookListPanel } from '@/app/components/NotebookListPanel'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import itMessages from '../../../../messages/it.json'
 import type { Note } from '@silentsuite/core'
@@ -74,7 +75,8 @@ vi.mock('@/app/stores/use-note-store', () => ({
 
 vi.mock('@/app/stores/use-notebook-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/app/stores/use-notebook-store')>()),
-  useNotebookStore: (selector: (state: typeof storeMock.notebookState) => unknown) => selector(storeMock.notebookState),
+  // The notebook panel reads the whole state, the page one field at a time.
+  useNotebookStore: (selector: (state: typeof storeMock.notebookState) => unknown = (state) => state) => selector(storeMock.notebookState),
 }))
 
 vi.mock('@/app/stores/use-sync-store', () => ({
@@ -971,18 +973,64 @@ describe('NotesPage', () => {
     await vi.waitFor(() => expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'z' }))
   })
 
-  it('names a notebook created just now once it is the starred default', () => {
-    const OLD: Notebook = { id: 'a', name: 'Archive Team', color: '#222', visible: true, accessLevel: 2 }
-    const FRESH: Notebook = { id: 'f', name: 'Ideas', color: '#333', visible: true, accessLevel: 1 }
-    loaded([], [OLD])
-    const view = renderWithIntl(<NotesPage />)
-    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Archive Team')
+  // The real notebook panel beside the page, on the same store state: creating a notebook must not
+  // move where New note goes.
+  async function createNotebookBesidePage(view: ReturnType<typeof renderWithIntl>) {
+    const setActiveList = (id: string) => { storeMock.notebookState.activeListId = id }
+    Object.assign(storeMock.notebookState, { setActiveList, toggleVisibility: vi.fn(), getNextColor: () => '#10b981' })
+    Object.assign(storeMock.etebaseState, {
+      createCollection: vi.fn(async (_type: string, name: string) => {
+        storeMock.notebookState.lists = [...storeMock.notebookState.lists, { id: 'new', name, color: '#10b981', visible: true, accessLevel: 1 }]
+        return 'new'
+      }),
+      deleteCollection: vi.fn(),
+      updateCollectionMeta: vi.fn(),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    const input = screen.getByRole('textbox', { name: 'Notebook name' })
+    fireEvent.change(input, { target: { value: 'Travel' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await vi.waitFor(() => expect(screen.queryByRole('textbox', { name: 'Notebook name' })).not.toBeInTheDocument())
+    // The mocked store does not notify, so render again with what the create left behind.
+    view.rerender(<><NotebookListPanel /><NotesPage /></>)
+    expect(screen.getByRole('button', { name: 'Open Travel actions' })).toBeInTheDocument()
+  }
 
-    // What the notebook panel leaves behind after a create: the list has it and it is starred.
-    storeMock.notebookState.lists = [OLD, FRESH]
-    storeMock.notebookState.activeListId = 'f'
-    view.rerender(<NotesPage />)
-    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Ideas')
+  const RECIPES: Notebook = { id: 'r', name: 'Recipes', color: '#333', visible: true, accessLevel: 1 }
+
+  it.each([
+    ['another notebook is the default', 'notes-1', 'Personal Notes', 'notes-1'],
+    ['there is no default', 'all', 'Recipes', 'r'],
+  ])('keeps New note where it was when a notebook is created while a note is open and %s', async (_case, starred, name, id) => {
+    loaded([note('n', { title: 'Soup', notebookId: 'r' })], [NOTEBOOK, RECIPES])
+    storeMock.notebookState.activeListId = starred
+    const view = renderWithIntl(<><NotebookListPanel /><NotesPage /></>)
+    fireEvent.click(screen.getByRole('button', { name: /Soup/ }))
+    expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveValue('Soup')
+    const chips = screen.getByRole('group', { name: 'Show notes from' })
+    expect(within(chips).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent(`in ${name}`)
+
+    await createNotebookBesidePage(view)
+
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent(`in ${name}`)
+    fireEvent.click(screen.getByRole('button', { name: 'New note' }))
+    await vi.waitFor(() => expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: id }))
+  })
+
+  it('keeps the default when a notebook is created while the list is narrowed to another', async () => {
+    loaded([note('n', { title: 'Soup', notebookId: 'r' })], [NOTEBOOK, RECIPES])
+    storeMock.notebookState.activeListId = 'notes-1'
+    const view = renderWithIntl(<><NotebookListPanel /><NotesPage /></>)
+    const chip = (name: string) => within(screen.getByRole('group', { name: 'Show notes from' })).getByRole('button', { name })
+    fireEvent.click(chip('Recipes'))
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Recipes')
+
+    await createNotebookBesidePage(view)
+
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Recipes')
+    fireEvent.click(chip('All'))
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Personal Notes')
   })
 
   it('keeps the whole notebook name for a screen reader and a tooltip when the visible text is cut short', () => {
