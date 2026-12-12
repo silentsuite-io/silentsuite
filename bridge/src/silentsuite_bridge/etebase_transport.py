@@ -21,7 +21,14 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.parse import unquote, urlsplit, urlunsplit
-from urllib.request import HTTPSHandler, build_opener, getproxies, getproxies_environment, proxy_bypass
+from urllib.request import (
+    HTTPSHandler,
+    build_opener,
+    getproxies,
+    getproxies_environment,
+    proxy_bypass,
+    proxy_bypass_environment,
+)
 
 import msgpack
 
@@ -224,15 +231,20 @@ def _is_loopback(hostname):
 
 def _bypasses_proxy(hostname, port):
     """Whether NO_PROXY (or the system bypass list) covers this server."""
+    environment = getproxies_environment()
+    if not environment:
+        # The macOS and Windows exception lists match the whole input against
+        # names like "*.example.test", so they get the bare host name.
+        return bool(proxy_bypass(hostname))
     if ":" not in hostname:
         # Host and port, as urllib checks a netloc: "host:port" entries match too.
-        return bool(proxy_bypass(f"{hostname}:{port}"))
+        return bool(proxy_bypass_environment(f"{hostname}:{port}", environment))
     # urllib reads the last group of a bare IPv6 address as a port, so it gets
     # the bracketed form; a bare IPv6 NO_PROXY entry is compared as an address.
-    if proxy_bypass(f"[{hostname}]:{port}"):
+    if proxy_bypass_environment(f"[{hostname}]:{port}", environment):
         return True
     address = ipaddress.ip_address(hostname)
-    for entry in getproxies_environment().get("no", "").split(","):
+    for entry in environment.get("no", "").split(","):
         try:
             if ipaddress.ip_address(entry.strip()) == address:
                 return True

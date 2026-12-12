@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode, urlsplit
-from urllib.request import urlopen
+from urllib.request import _proxy_bypass_macosx_sysconf, urlopen
 
 import msgpack
 import pytest
@@ -659,6 +659,29 @@ def test_code_step_matches_no_proxy_on_the_full_server_address(no_proxy_settings
     proxy = etebase_transport._upstream_proxy("https", etebase_transport._mfa_server(url))
 
     assert proxy == (None if bypassed else ("127.0.0.1", 3128, {}))
+
+
+@pytest.mark.parametrize(("exception", "bypassed"), [
+    ("*.internal.test", True),
+    ("vault.internal.test", True),
+    ("other.test", False),
+])
+def test_code_step_matches_system_proxy_exceptions_on_the_host_name(
+    no_proxy_settings, monkeypatch, exception, bypassed,
+):
+    # Without proxy environment variables, macOS and Windows use their system
+    # settings, whose exceptions match the whole host name with wildcards.
+    settings = {"exclude_simple": False, "exceptions": [exception]}
+    monkeypatch.setattr(etebase_transport, "getproxies_environment", dict)
+    monkeypatch.setattr(etebase_transport, "getproxies", lambda: {"https": "http://127.0.0.1:3128"})
+    monkeypatch.setattr(
+        etebase_transport, "proxy_bypass",
+        lambda host: _proxy_bypass_macosx_sysconf(host, settings),
+    )
+
+    server = etebase_transport._mfa_server("https://vault.internal.test/")
+
+    assert etebase_transport._upstream_proxy("https", server) == (None if bypassed else ("127.0.0.1", 3128, {}))
 
 
 @pytest.mark.parametrize(("url", "variable", "proxy"), [
