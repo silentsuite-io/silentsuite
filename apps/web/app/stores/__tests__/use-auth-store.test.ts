@@ -389,6 +389,22 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().error).toBe("Two-factor sign-in isn't available right now. Try again later.")
     })
 
+    it('says 2FA unavailable and lockout in the page language, with its duration format', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      const lang = document.documentElement.lang
+      document.documentElement.lang = 'de'
+      try {
+        vi.mocked(etebaseLogIn).mockRejectedValueOnce(Object.assign(new Error('unavailable'), { name: 'TemporaryServerError', status: 503, content: { code: 'mfa_unavailable' } }))
+        await useAuthStore.getState().login('test@example.com', 'password123')
+        expect(useAuthStore.getState().error).toBe('Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.')
+        vi.mocked(etebaseLogIn).mockRejectedValueOnce(Object.assign(new Error('locked'), { status: 429, retryAfter: '7200', content: { code: 'mfa_too_many_attempts' } }))
+        await useAuthStore.getState().login('test@example.com', 'password123')
+        expect(useAuthStore.getState().error).toBe('Zu viele Versuche. Versuch es in 2 Stunden erneut.')
+      } finally {
+        document.documentElement.lang = lang
+      }
+    })
+
     it('ends login as cancelled, and the next attempt starts clean', async () => {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
       vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)

@@ -1,7 +1,9 @@
 'use client'
 
 import { create } from 'zustand'
-import { formatRetryAfter, mfaErrorFromSdk } from '@/app/lib/mfa'
+import { mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
+import { resolveLocale } from '@/i18n/locale'
+import { getMessagesForLocale } from '@/i18n/messages'
 import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
@@ -1038,7 +1040,17 @@ function isWrongCredentials(err: Error, raw: string): boolean {
     || raw.includes('wrong password') || raw.includes('user not found')
 }
 
-const MFA_UNAVAILABLE_MESSAGE = "Two-factor sign-in isn't available right now. Try again later."
+/**
+ * A 2FA error from before the code step (server unavailable, lockout) in the
+ * page's language: the store has no React context, so it reads <html lang>.
+ */
+function mfaPageText(err: unknown): string | null {
+  const mfa = mfaErrorFromSdk(err)
+  if (mfa?.kind !== 'unavailable' && mfa?.kind !== 'locked') return null
+  const locale = resolveLocale(typeof document === 'undefined' ? undefined : document.documentElement.lang)
+  const messages = (getMessagesForLocale(locale) as { TwoFactor: Record<string, string> }).TwoFactor
+  return mfaErrorMessage(mfa, (key, values) => messages[key]!.replace(/\{(\w+)\}/g, (_, name: string) => values?.[name] ?? ''), locale)
+}
 
 /** The user left the 2FA code step (Back): an explicit outcome, not an error. */
 function isSignInCancelled(err: unknown): boolean {
@@ -1047,9 +1059,8 @@ function isSignInCancelled(err: unknown): boolean {
 
 function authErrorMessage(err: unknown): string {
   if (!(err instanceof Error)) return 'Login failed'
-  const mfa = mfaErrorFromSdk(err)
-  if (mfa?.kind === 'unavailable') return MFA_UNAVAILABLE_MESSAGE
-  if (mfa?.kind === 'locked') return `Too many attempts. Try again in ${formatRetryAfter(mfa.retryAfterSeconds ?? 60, 'en')}.`
+  const mfa = mfaPageText(err)
+  if (mfa) return mfa
   const raw = err.message.toLowerCase()
   if (isWrongCredentials(err, raw)) return 'Invalid email or password. Please try again.'
   if (raw.includes('not found') || raw.includes('404')) return 'No account found with this email. Please sign up first.'
@@ -2780,7 +2791,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       if (get().pendingSignup === pending) {
         const message = password
-          ? 'Could not sign in. Check your existing account password and try again. Your payment will not be submitted again.'
+          ? mfaPageText(error) ?? 'Could not sign in. Check your existing account password and try again. Your payment will not be submitted again.'
           : error instanceof Error ? error.message : SIGNUP_SESSION_ERROR
         set({ error: message, isLoading: false })
         throw new Error(message)

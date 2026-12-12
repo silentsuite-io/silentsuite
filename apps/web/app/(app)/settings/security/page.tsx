@@ -181,14 +181,14 @@ function RestoreDiagnosticsSection() {
 
 /**
  * Offer "Use a recovery code" when codes are left; with the status unknown, as
- * the server listed the methods, or else always (the server decides).
+ * the server last listed the methods, or else always (the server decides).
  */
-function recoveryAvailable(status: MfaStatus | null, error: MfaError | null): boolean {
+function recoveryAvailable(status: MfaStatus | null, listed: MfaMethod[] | undefined): boolean {
   if (status) return status.recoveryCodesRemaining > 0
-  return error?.methods ? error.methods.includes('recovery') : true
+  return listed ? listed.includes('recovery') : true
 }
 
-function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
+function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: MfaStatus | null; onRecoveryCodeSent: () => void }) {
   const [success, setSuccess] = useState(false)
   const [apiError, setApiError] = useState<string | null>(null)
   const [mfaAsked, setMfaAsked] = useState(false)
@@ -197,7 +197,18 @@ function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
   const [mfaMethod, setMfaMethod] = useState<MfaMethod>('totp')
   const [mfaCode, setMfaCode] = useState('')
   const [mfaError, setMfaError] = useState<MfaError | null>(null)
+  // The factors the server listed with mfa_required; kept across retries, whose errors list none.
+  const [listedMethods, setListedMethods] = useState<MfaMethod[] | undefined>(undefined)
   const mfaErrorText = useMfaErrorText()
+  const recoveryOffered = recoveryAvailable(mfaStatus, listedMethods)
+  useEffect(() => {
+    // No recovery codes left (one was just used up): back to the app code.
+    if (!recoveryOffered && mfaMethod === 'recovery') { setMfaMethod('totp'); setMfaCode('') }
+  }, [recoveryOffered, mfaMethod])
+  const showMfaError = (error: MfaError) => {
+    if (error.methods) setListedMethods(error.methods)
+    setMfaError(error)
+  }
 
   const {
     register,
@@ -251,7 +262,7 @@ function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
         if (!core.isMfaRequiredError(err)) {
           const mfa = mfaErrorFromSdk(err)
           if (mfa) {
-            setMfaError(mfa)
+            showMfaError(mfa)
             return
           }
           throw new Error('Current password is incorrect')
@@ -278,10 +289,13 @@ function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
         const stepUp = mfaErrorFromSdk(err)
         if (stepUp) {
           if (stepUp.kind === 'required') setMfaAsked(true)
-          setMfaError(stepUp)
+          showMfaError(stepUp)
           return
         }
         throw new Error('Failed to change password. Please try again.')
+      } finally {
+        // A recovery code may now be used up: refresh the count on the 2FA card.
+        if (factor?.method === 'recovery') onRecoveryCodeSent()
       }
 
       // 3. Re-save the session after password change
@@ -377,7 +391,7 @@ function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
             value={mfaCode}
             onChange={setMfaCode}
             onMethodChange={setMfaMethod}
-            recoveryAvailable={recoveryAvailable(mfaStatus, mfaError)}
+            recoveryAvailable={recoveryOffered}
           />
         )}
         {mfaError && <p role="alert" className="text-xs text-red-400">{mfaErrorText(mfaError)}</p>}
@@ -405,8 +419,9 @@ export default function SecurityPage() {
     <div className="space-y-6">
       <AccountFingerprintSection />
       <RestoreDiagnosticsSection />
-      <TwoFactorSection status={mfa.status} reload={mfa.reload} />
-      <ChangePasswordSection mfaStatus={mfa.status} />
+      <TwoFactorSection status={mfa.status} check={mfa.check} reload={mfa.reload} />
+      {/* A status that is not confirmed counts as unknown: the server asks for a code if needed. */}
+      <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />
       {isAndroidBundle && (
         <Link href="/settings/android/#account" className="text-sm text-[rgb(var(--primary-text))] underline">{android('removeAccount')}</Link>
       )}

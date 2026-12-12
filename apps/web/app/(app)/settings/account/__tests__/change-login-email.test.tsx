@@ -71,4 +71,21 @@ describe('Change email button', () => {
     expect(screen.getByRole('button', { name: 'Use a recovery code' })).toBeInTheDocument()
     expect(mocks.request).toHaveBeenLastCalledWith('new@example.test', 'pw', undefined)
   })
+
+  it('keeps the methods the server listed across retries: no recovery code when it listed only the app code', async () => {
+    mocks.request
+      .mockResolvedValueOnce({ mfa: { kind: 'required', methods: ['totp'] } })
+      .mockResolvedValueOnce({ mfa: { kind: 'invalid' } })
+    render(<NextIntlClientProvider locale="en" messages={en}><ChangeLoginEmail /></NextIntlClientProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Change email' }))
+    fireEvent.change(screen.getByLabelText('New email'), { target: { value: 'new@example.test' } })
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'pw' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send confirmation link' }))
+    fireEvent.change(await screen.findByLabelText('2FA code'), { target: { value: '123456' } })
+    expect(screen.queryByRole('button', { name: 'Use a recovery code' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Send confirmation link' }))
+    expect(await screen.findByText("That code didn't work. Try again.")).toBeInTheDocument()
+    expect(screen.getByLabelText('2FA code')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Use a recovery code' })).not.toBeInTheDocument()
+  })
 })

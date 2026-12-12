@@ -1056,6 +1056,16 @@ describe('hosted signup after pending sign-out', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('signup recovery: 2FA unavailable before the code step is not reported as a wrong password', async () => {
+    const { checkpoint } = preparePaidRecovery(false)
+    useAuthStore.setState({ pendingSignup: { ...useAuthStore.getState().pendingSignup!, provisionedUser: userB } })
+    etebaseLogIn.mockRejectedValueOnce(Object.assign(new Error('unavailable'), { name: 'TemporaryServerError', status: 503, content: { code: 'mfa_unavailable' } }))
+    await expect(useAuthStore.getState().recoverCompletedSignupSession('synthetic-password'))
+      .rejects.toThrow("Two-factor sign-in isn't available right now. Try again later.")
+    expect(useAuthStore.getState().error).toBe("Two-factor sign-in isn't available right now. Try again later.")
+    expect(useAuthStore.getState().pendingSignup).toMatchObject(checkpoint)
+  })
+
   it('keeps paid recovery available when password sign-in cannot clear storage', async () => {
     const { checkpoint, context, pending } = preparePaidRecovery(false)
     useAuthStore.setState({ pendingSignup: { ...useAuthStore.getState().pendingSignup!, provisionedUser: userB } })

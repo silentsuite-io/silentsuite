@@ -68,6 +68,33 @@ export function mfaErrorFrom(status: number, code: unknown, retryAfter?: string 
   return { kind: 'failed' }
 }
 
+/**
+ * True when a change may have reached the server even though no answer came
+ * back (network failure, 503 or an unreadable reply): the UI must re-read
+ * /mfa/status/ instead of assuming nothing changed. A definite refusal (wrong
+ * code, lockout, expiry) means the server did not apply the change.
+ */
+export function isAmbiguousMfaError(error: MfaError): boolean {
+  return error.kind === 'unavailable' || error.kind === 'failed'
+}
+
+/** The user-facing text for a 2FA error, from the TwoFactor messages. */
+export function mfaErrorMessage(
+  error: MfaError,
+  t: (key: string, values?: Record<string, string>) => string,
+  locale: string,
+): string {
+  switch (error.kind) {
+    case 'invalid': return t('errInvalid')
+    case 'expired': return t('errExpired')
+    case 'enroll-expired': return t('errEnrollExpired')
+    case 'locked': return t('errLocked', { time: formatRetryAfter(error.retryAfterSeconds ?? 60, locale) ?? '' })
+    case 'unavailable': return t('errUnavailable')
+    case 'required': return t('enterTotp')
+    default: return t('errFailed')
+  }
+}
+
 /** The same mapping for an error the SDK threw (change password). */
 export function mfaErrorFromSdk(err: unknown): MfaError | null {
   if (!(err instanceof Error)) return null

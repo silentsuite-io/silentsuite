@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useTranslations } from 'next-intl'
 import { QRCodeSVG } from 'qrcode.react'
 import { Button } from '@silentsuite/ui'
@@ -10,6 +10,7 @@ import {
   confirmMfaEnrollment,
   disableMfa,
   fetchMfaStatus,
+  isAmbiguousMfaError,
   normalizeTotp,
   readMfaExperiment,
   regenerateRecoveryCodes,
@@ -28,19 +29,45 @@ function liveAccount(): LiveAccount | null {
   return account && account.authToken ? account : null
 }
 
-/** This account's 2FA state from the server; null while unknown or unavailable. */
-export function useMfaStatus(): { status: MfaStatus | null; reload: () => void } {
+/**
+ * Whether the shown status is the server's: 'checking' and 'unknown' follow a
+ * change whose answer was lost (or a re-read that failed), so the card must not
+ * show the old state as if it still held.
+ */
+export type MfaStatusCheck = 'known' | 'checking' | 'unknown'
+
+export interface MfaStatusState {
+  /** This account's 2FA state from the server; null while unknown or unavailable. */
+  status: MfaStatus | null
+  check: MfaStatusCheck
+  /** Re-read the status. `unconfirmed`: hide the shown state until the answer comes. */
+  reload: (options?: { unconfirmed?: boolean }) => void
+}
+
+export function useMfaStatus(): MfaStatusState {
   const account = useEtebaseStore((state) => state.account)
-  const [status, setStatus] = useState<MfaStatus | null>(null)
-  const [tick, setTick] = useState(0)
+  const [state, setState] = useState<{ status: MfaStatus | null; check: MfaStatusCheck }>({ status: null, check: 'known' })
+  const [request, setRequest] = useState({ n: 0, unconfirmed: false })
+  const loadedFor = useRef<unknown>(null)
   useEffect(() => {
     const live = liveAccount()
-    if (!live) { setStatus(null); return }
+    if (!live) { loadedFor.current = null; setState({ status: null, check: 'known' }); return }
+    // A later read after a change: a failure leaves the state unknown, not the old one.
+    const reread = request.n > 0 && loadedFor.current === account
+    loadedFor.current = account
+    if (reread && request.unconfirmed) setState((s) => ({ ...s, check: 'checking' }))
     let cancelled = false
-    void fetchMfaStatus(live).then((next) => { if (!cancelled) setStatus(next) })
+    void fetchMfaStatus(live).then((next) => {
+      if (cancelled) return
+      if (next) setState({ status: next, check: 'known' })
+      else setState((s) => (reread ? { ...s, check: 'unknown' } : { status: null, check: 'known' }))
+    })
     return () => { cancelled = true }
-  }, [account, tick])
-  return { status, reload: useCallback(() => setTick((n) => n + 1), []) }
+  }, [account, request])
+  const reload = useCallback((options?: { unconfirmed?: boolean }) => {
+    setRequest((r) => ({ n: r.n + 1, unconfirmed: options?.unconfirmed === true }))
+  }, [])
+  return { status: state.status, check: state.check, reload }
 }
 
 /** The Experimental switch, read once after mount (it lives in this browser's storage). */
@@ -62,7 +89,7 @@ type View =
   | { kind: 'codes'; codes: string[] }
   | { kind: 'step-up'; action: 'disable' | 'regenerate' }
 
-export function TwoFactorSection({ status, reload }: { status: MfaStatus | null; reload: () => void }) {
+export function TwoFactorSection({ status, check = 'known', reload }: { status: MfaStatus | null; check?: MfaStatusCheck; reload: MfaStatusState['reload'] }) {
   const t = useTranslations('TwoFactor')
   const errorText = useMfaErrorText()
   const experiment = useMfaExperiment()
@@ -72,10 +99,19 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
   const [code, setCode] = useState('')
   const [method, setMethod] = useState<MfaMethod>('totp')
   const [saved, setSaved] = useState(false)
+  // Recovery codes the server may have made without the user seeing them.
+  const [unseenCodes, setUnseenCodes] = useState<'regenerate' | 'confirm' | null>(null)
+
+  // No recovery codes left (one was used elsewhere): back to the app code.
+  const noRecoveryCodes = status?.recoveryCodesRemaining === 0
+  useEffect(() => {
+    if (noRecoveryCodes && method === 'recovery') { setMethod('totp'); setCode('') }
+  }, [noRecoveryCodes, method])
 
   // 2FA that is already on always shows, so it can be turned off from any browser.
   // The Android bundle shows the status only: turning 2FA on and off is on the web.
-  if (!status || (!status.enabled && (isAndroidBundle || !experiment))) return null
+  const known = check === 'known'
+  if (known && (!status || (!status.enabled && (isAndroidBundle || !experiment)))) return null
   const actions = !isAndroidBundle
 
   const reset = (next: View) => {
@@ -86,7 +122,15 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
     setSaved(false)
   }
 
-  const run = async (work: (account: LiveAccount) => Promise<void>) => {
+  // No answer to a change: the server may have applied it. Show the real state
+  // from /mfa/status/ instead of the old one.
+  const answerLost = (action: 'disable' | 'regenerate' | 'confirm') => {
+    reset({ kind: 'idle' })
+    if (action !== 'disable') setUnseenCodes(action)
+    reload({ unconfirmed: true })
+  }
+
+  const run = async (work: (account: LiveAccount) => Promise<void>, change?: 'disable' | 'regenerate' | 'confirm') => {
     const account = liveAccount()
     if (busy || !account) return
     setBusy(true)
@@ -94,7 +138,9 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
     try {
       await work(account)
     } catch {
-      setError({ kind: 'failed' })
+      // A change that threw may still have reached the server.
+      if (change) answerLost(change)
+      else setError({ kind: 'failed' })
     } finally {
       setBusy(false)
     }
@@ -111,13 +157,14 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
     if (code.length !== 6) return
     void run(async (account) => {
       const result = await confirmMfaEnrollment(account, enrollment.enrollmentToken, code)
-      if (result.ok) reset({ kind: 'codes', codes: result.codes })
+      if (result.ok) { setUnseenCodes(null); reset({ kind: 'codes', codes: result.codes }) }
+      else if (isAmbiguousMfaError(result.error)) answerLost('confirm')
       else if (result.error.kind === 'enroll-expired') {
         // The setup is gone on the server: drop its key and offer Turn on again, with the reason.
         reset({ kind: 'idle' })
         setError(result.error)
       } else setError(result.error)
-    })
+    }, 'confirm')
   }
 
   const confirmStepUp = (event: FormEvent, action: 'disable' | 'regenerate') => {
@@ -127,15 +174,21 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
     void run(async (account) => {
       if (action === 'disable') {
         const result = await disableMfa(account, factor)
-        if (!result.ok) { setError(result.error); return }
+        if (!result.ok) {
+          if (isAmbiguousMfaError(result.error)) answerLost('disable')
+          else setError(result.error)
+          return
+        }
+        setUnseenCodes(null)
         reset({ kind: 'idle' })
         reload()
       } else {
         const result = await regenerateRecoveryCodes(account, factor)
-        if (result.ok) reset({ kind: 'codes', codes: result.codes })
+        if (result.ok) { setUnseenCodes(null); reset({ kind: 'codes', codes: result.codes }) }
+        else if (isAmbiguousMfaError(result.error)) answerLost('regenerate')
         else setError(result.error)
       }
-    })
+    }, action)
   }
 
   const finishCodes = () => {
@@ -151,6 +204,22 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
     link.download = 'silentsuite-recovery-codes.txt'
     link.click()
     URL.revokeObjectURL(url)
+  }
+
+  if (!known || !status) {
+    return (
+      <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-3" aria-labelledby="two-factor-title">
+        <h2 id="two-factor-title" className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
+        {check === 'checking' ? (
+          <p role="status" className="text-xs text-[rgb(var(--muted))]">{t('checking')}</p>
+        ) : (
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <p role="alert" className="text-xs text-[rgb(var(--foreground))]">{t('checkFailed')}</p>
+            <Button type="button" variant="secondary" size="sm" className="max-md:min-h-[44px]" onClick={() => reload({ unconfirmed: true })}>{t('retry')}</Button>
+          </div>
+        )}
+      </section>
+    )
   }
 
   const message = errorText(error)
@@ -175,14 +244,18 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
 
       {view.kind === 'idle' && status.enabled && (
         <div className="space-y-3">
-          <p className="text-xs text-[rgb(var(--muted))]">{t('codesLeft', { n: status.recoveryCodesRemaining })}</p>
+          {unseenCodes ? (
+            <p role="alert" className="text-xs text-[rgb(var(--foreground))]">{unseenCodes === 'regenerate' ? t('codesMayHaveChanged') : t('codesNotShown')}</p>
+          ) : (
+            <p className="text-xs text-[rgb(var(--muted))]">{t('codesLeft', { n: status.recoveryCodesRemaining })}</p>
+          )}
           {actions && (
             <div className="flex flex-wrap gap-2">
               <Button type="button" variant="secondary" size="sm" className={buttonClass} onClick={() => reset({ kind: 'step-up', action: 'regenerate' })}>{t('newCodes')}</Button>
               <Button type="button" variant="secondary" size="sm" className={buttonClass} onClick={() => reset({ kind: 'step-up', action: 'disable' })}>{t('turnOff')}</Button>
             </div>
           )}
-          {status.recoveryCodesRemaining <= LOW_CODES && (
+          {!unseenCodes && status.recoveryCodesRemaining <= LOW_CODES && (
             <p role="status" className="text-xs text-[rgb(var(--foreground))]">{t('codesLow', { n: status.recoveryCodesRemaining })}</p>
           )}
         </div>

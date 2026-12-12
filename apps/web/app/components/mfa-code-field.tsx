@@ -1,24 +1,13 @@
 'use client'
 
 import { useLocale, useTranslations } from 'next-intl'
-import { formatRetryAfter, normalizeTotp, type MfaError, type MfaFactor, type MfaMethod } from '@/app/lib/mfa'
+import { mfaErrorMessage, normalizeTotp, type MfaError, type MfaFactor, type MfaMethod } from '@/app/lib/mfa'
 
 /** The text for a 2FA error; null when there is nothing to say. */
 export function useMfaErrorText(): (error: MfaError | null) => string | null {
   const t = useTranslations('TwoFactor')
   const locale = useLocale()
-  return (error) => {
-    if (!error) return null
-    switch (error.kind) {
-      case 'invalid': return t('errInvalid')
-      case 'expired': return t('errExpired')
-      case 'enroll-expired': return t('errEnrollExpired')
-      case 'locked': return t('errLocked', { time: formatRetryAfter(error.retryAfterSeconds ?? 60, locale) ?? '' })
-      case 'unavailable': return t('errUnavailable')
-      case 'required': return t('enterTotp')
-      default: return t('errFailed')
-    }
-  }
+  return (error) => (error ? mfaErrorMessage(error, t, locale) : null)
 }
 
 /** A factor ready to send, or null while the field is incomplete. */
