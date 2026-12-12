@@ -2091,7 +2091,8 @@ def _render_dashboard():
             account_attr = esc(user)
             ssl_note = (
                 '<div style="font-size:12px;color:#60a5fa;margin-top:6px;">'
-                "For Apple Internet Accounts, use Advanced setup with SSL and trust the localhost certificate."
+                "On macOS, trust the localhost certificate. In Internet Accounts, choose Manual and paste "
+                "the full HTTPS DAV URL into Server Address. Add CardDAV first, then CalDAV."
                 "</div>"
                 if config.SSL_ENABLED
                 else ""

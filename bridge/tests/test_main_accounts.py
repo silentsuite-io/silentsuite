@@ -217,8 +217,9 @@ def test_setup_macos_apple_accounts_success_non_darwin(tmp_path, monkeypatch, ca
     assert code == 0
     assert cert_path in out
     assert key_path in out
-    assert "Advanced" in out
-    assert "Use SSL" in out
+    assert "CardDAV Account > Manual" in out
+    assert "full HTTPS DAV URL" in out
+    assert "Bridge DAV password" in out
     assert "Keychain" in out or "Always Trust" in out
     assert "restart" in out.lower() or "Restart" in out
     assert "https://localhost:37358/" not in out
@@ -276,6 +277,13 @@ def test_setup_macos_apple_accounts_persists_ssl_settings_on_darwin(tmp_path, mo
     settings = config.get_settings()
     assert code == 0
     assert "Open the dashboard: https://[::1]:45454/" in out
+    assert "launchctl kickstart -k gui/$(id -u)/io.silentsuite.bridge" in out
+    assert "stop it with Ctrl+C" in out
+    assert out.index("CardDAV Account > Manual") < out.index("CalDAV Account > Manual")
+    assert "Server Address: paste the full HTTPS DAV URL" in out
+    assert "User Name: your SilentSuite account email" in out
+    assert "Password: your Bridge DAV password" in out
+    assert "Advanced" not in out
     assert config.SSL_ENABLED is True
     assert settings["sslEnabled"] is True
     assert settings["sslCertFile"] == cert_path
@@ -382,7 +390,7 @@ def test_setup_command_dispatched_via_run_main(monkeypatch, capsys):
     code = _run_main(["--setup-macos-apple-accounts"], monkeypatch)
 
     assert code == 0
-    assert "Advanced" in capsys.readouterr().out
+    assert "CardDAV Account > Manual" in capsys.readouterr().out
 
 
 def test_normalize_certificate_sans_accepts_and_deduplicates_values():
