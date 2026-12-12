@@ -405,6 +405,21 @@ describe('useAuthStore', () => {
       }
     })
 
+    it('ends the existing-account step of signup as cancelled: no provisioning error, the draft stays', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)
+      const serverUrl = 'https://sync.example.test'
+      useAuthStore.getState().prepareSignupDraft('existing@example.test', false)
+      useAuthStore.setState({ pendingSignup: { ...useAuthStore.getState().pendingSignup!, serverUrl, etebaseAccountReady: true } })
+      const draft = useAuthStore.getState().pendingSignup
+      const signup = useAuthStore.getState().createEtebaseAccount('existing@example.test', 'password123', serverUrl)
+      await pressBack()
+      await expect(signup).rejects.toMatchObject({ name: 'MfaLoginCancelled' })
+      expect(useAuthStore.getState()).toMatchObject({ error: null, signInCancelled: true, isLoading: false })
+      expect(useAuthStore.getState().pendingSignup).toBe(draft)
+      expect(secureStore.etebase_session).toBeUndefined()
+    })
+
     it('ends login as cancelled, and the next attempt starts clean', async () => {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
       vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)

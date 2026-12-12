@@ -1,7 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
-import { mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
+import { cancelMfaSignIns, mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
 import { resolveLocale } from '@/i18n/locale'
 import { getMessagesForLocale } from '@/i18n/messages'
 import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
@@ -2481,6 +2481,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isLoading: false,
       })
     } catch (err) {
+      // Back at the 2FA code step of an existing account: nothing was written, the form stays as it was.
+      if (isSignInCancelled(err)) {
+        if (get().pendingSignup === existing) set({ isLoading: false, signInCancelled: true })
+        throw err
+      }
       if (isOwnerOperationFailure(err) || err instanceof HostedSignupRefusedError || err instanceof ExistingAccountPasswordError) {
         // Keep the typed error and its fixed message; never remap it as an account conflict.
         if (get().pendingSignup === existing) set({ error: err.message, isLoading: false })
@@ -3948,6 +3953,12 @@ export function watchSignedOutElsewhere(): () => void {
     stopHandler()
   }
 }
+
+// Every session end clears the user: Log out, a logout in another tab, a refused or invalid session.
+// A 2FA code step still waiting then (an unlock, for example) closes without sending its code.
+useAuthStore.subscribe((state, previous) => {
+  if (previous.user && !state.user) cancelMfaSignIns()
+})
 
 useAuthStore.subscribe((state, previous) => {
   if (!state.pendingSignup) { signupRedirectCheckpoint.resetMemory(); return }

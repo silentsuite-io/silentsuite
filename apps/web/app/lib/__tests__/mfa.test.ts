@@ -6,7 +6,9 @@ vi.mock('@silentsuite/core', () => ({
   decodeMfaResponse: (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)),
 }))
 
+import { bumpAccountEpoch } from '../account-epoch'
 import {
+  cancelMfaSignIns,
   completeMfaLogin,
   formatRetryAfter,
   MfaLoginCancelled,
@@ -112,6 +114,47 @@ describe('completeMfaLogin', () => {
     useMfaPromptStore.getState().challenge!.answer({ method: 'totp', code: '123456' })
     await expect(pending).resolves.toEqual(LOGIN)
     expect(useMfaPromptStore.getState().challenge).toBeNull()
+  })
+
+  it('a session end closes the waiting code step as cancelled and a late answer sends nothing', async () => {
+    const pending = completeMfaLogin(SERVER, PENDING)
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    const stale = useMfaPromptStore.getState().challenge!
+
+    cancelMfaSignIns()
+
+    expect(useMfaPromptStore.getState().challenge).toBeNull()
+    await expect(pending).rejects.toBeInstanceOf(MfaLoginCancelled)
+    stale.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
+    await Promise.resolve()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('sends no code once the account boundary moved while the code step waited', async () => {
+    const pending = completeMfaLogin(SERVER, PENDING)
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    bumpAccountEpoch()
+    useMfaPromptStore.getState().challenge!.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
+
+    await expect(pending).rejects.toBeInstanceOf(MfaLoginCancelled)
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(useMfaPromptStore.getState().challenge).toBeNull()
+  })
+
+  it('does not reopen the code step after a session end during a wrong-code check', async () => {
+    let reply!: (response: Response) => void
+    fetchMock.mockReturnValueOnce(new Promise<Response>((resolve) => { reply = resolve }))
+    const pending = completeMfaLogin(SERVER, PENDING)
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    useMfaPromptStore.getState().challenge!.answer({ method: 'totp', code: '000000' })
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+    cancelMfaSignIns()
+    reply(answer(401, { code: 'mfa_invalid_code' }))
+
+    await expect(pending).rejects.toBeInstanceOf(MfaLoginCancelled)
+    expect(useMfaPromptStore.getState().challenge).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
 

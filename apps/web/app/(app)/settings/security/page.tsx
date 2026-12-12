@@ -205,6 +205,16 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
     // No recovery codes left (one was just used up): back to the app code.
     if (!recoveryOffered && mfaMethod === 'recovery') { setMfaMethod('totp'); setMfaCode('') }
   }, [recoveryOffered, mfaMethod])
+  // A fresh server status that says 2FA is off (after Turn off, say) ends an earlier
+  // request for a code and drops the code typed for it.
+  useEffect(() => {
+    if (!mfaStatus || mfaStatus.enabled) return
+    setMfaAsked(false)
+    setMfaCode('')
+    setMfaMethod('totp')
+    setMfaError(null)
+    setListedMethods(undefined)
+  }, [mfaStatus])
   const showMfaError = (error: MfaError) => {
     if (error.methods) setListedMethods(error.methods)
     setMfaError(error)

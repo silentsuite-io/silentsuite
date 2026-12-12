@@ -48,7 +48,7 @@ vi.mock('@/app/lib/secure-storage', async (importOriginal) => {
   }
 })
 
-import { useAuthStore } from '../use-auth-store'
+import { useAuthStore, watchSignedOutElsewhere } from '../use-auth-store'
 import { EtebaseTeardownError, useEtebaseStore } from '../use-etebase-store'
 import { getMountedNoteEditor, getNoteObligation, markNoteObligation, registerNoteEditor, resetNoteLifecycle, useNoteStore } from '../use-note-store'
 import { getContactOwner, hasContactFieldDraft, registerContactOwner, resetContactLifecycle, setContactFieldDraft } from '../use-contact-store'
@@ -71,6 +71,7 @@ const userB = { ...userA, id: 'synthetic-user-B', email: 'b@synthetic.invalid' }
 
 const fetchMock = vi.fn()
 const syncLogoutMock = vi.fn()
+const mfaVerifyMock = vi.fn()
 const etebaseLogIn = vi.hoisted(() => vi.fn())
 const etebaseSignUp = vi.hoisted(() => vi.fn())
 vi.mock('@/app/lib/etebase-auth', async importOriginal => ({
@@ -84,6 +85,7 @@ const realFetch = globalThis.fetch
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input)
   if (url.endsWith('/api/v1/authentication/logout/')) return syncLogoutMock(input, init)
+  if (url.endsWith('/api/v1/authentication/mfa/verify/')) return mfaVerifyMock(input, init)
   return url.includes('/auth/') || url.endsWith('/subscription') ? fetchMock(input, init) : realFetch(input, init)
 })
 vi.stubGlobal('BroadcastChannel', undefined)
@@ -1638,5 +1640,54 @@ describe('S2b hostedAccess: retryBillingConnection ownership', () => {
     expect(useAuthStore.getState().user?.id).toBe(userA.id)
     expect(useEtebaseStore.getState().accountFingerprint).toBe(FP_A)
     expect(await persisted()).toEqual(RETAINED_A)
+  })
+})
+
+describe('a 2FA code step waiting during unlock', () => {
+  /** Unlock for account A that stops at the code step; resolves with the prompt the user sees. */
+  async function unlockAtCodeStep() {
+    signInA()
+    mfaVerifyMock.mockReset().mockResolvedValue(new Response(null, { status: 500 }))
+    const { completeMfaLogin, useMfaPromptStore } = await import('@/app/lib/mfa')
+    etebaseLogIn.mockImplementationOnce(async () => {
+      await completeMfaLogin('https://server.test', { mfaToken: 'pending', methods: ['totp', 'recovery'] })
+      return { savedSession: SESSION_A, accountFingerprint: FP_A }
+    })
+    const unlock = useAuthStore.getState().unlockEtebaseSession(userA.email, 'synthetic-password')
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    return { unlock, prompt: useMfaPromptStore, stale: useMfaPromptStore.getState().challenge! }
+  }
+
+  it('closes on Log out and never sends the typed code', async () => {
+    const { unlock, prompt, stale } = await unlockAtCodeStep()
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+
+    await useAuthStore.getState().logout()
+
+    expect(prompt.getState().challenge).toBeNull()
+    stale.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
+    await unlock
+    expect(prompt.getState().challenge).toBeNull()
+    expect(mfaVerifyMock).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().user).toBeNull()
+  })
+
+  it('closes when another tab logs out and never sends the typed code', async () => {
+    establishLogoutGeneration(localStorage.getItem(LOGOUT_GENERATION_KEY))
+    const { unlock, prompt, stale } = await unlockAtCodeStep()
+    const stopWatching = watchSignedOutElsewhere()
+    try {
+      localStorage.setItem(LOGOUT_GENERATION_KEY, 'synthetic-other-tab-logout')
+      window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, newValue: 'synthetic-other-tab-logout' }))
+
+      expect(prompt.getState().challenge).toBeNull()
+      stale.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
+      await unlock
+      expect(prompt.getState().challenge).toBeNull()
+      expect(mfaVerifyMock).not.toHaveBeenCalled()
+      expect(useAuthStore.getState().user).toBeNull()
+    } finally {
+      stopWatching()
+    }
   })
 })

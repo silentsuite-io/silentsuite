@@ -10,6 +10,7 @@
  */
 import { create } from 'zustand'
 import { serverBase } from '@/app/lib/sync-session-identity'
+import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 
 export type MfaMethod = 'totp' | 'recovery'
 export interface MfaFactor { method: MfaMethod; code: string }
@@ -37,6 +38,11 @@ export class MfaLoginCancelled extends Error {
     super('Two-factor sign-in was cancelled.')
     this.name = 'MfaLoginCancelled'
   }
+}
+
+/** Back at the code step, or a session end while it waited: a choice, never an error to show. */
+export function isMfaLoginCancelled(err: unknown): boolean {
+  return err instanceof Error && err.name === 'MfaLoginCancelled'
 }
 
 interface MfaSession { serverUrl: string; authToken: string | null }
@@ -162,16 +168,45 @@ export interface MfaChallenge {
 
 export const useMfaPromptStore = create<{ challenge: MfaChallenge | null }>(() => ({ challenge: null }))
 
-function askForCode(methods: MfaMethod[], error: MfaError | null): Promise<MfaFactor | null> {
+/** One sign-in waiting at the code step, bound to the account boundary it opened under. */
+interface MfaSignIn {
+  epoch: number
+  cancelled: boolean
+  challenge: MfaChallenge | null
+  /** Settles a waiting code step as cancelled. */
+  settle: (() => void) | null
+}
+
+const waitingSignIns = new Set<MfaSignIn>()
+
+/**
+ * Log out or another session end (also from another tab): every waiting code
+ * step closes as cancelled and sends no code, so a typed recovery code is not
+ * used up for a session that is gone.
+ */
+export function cancelMfaSignIns(): void {
+  for (const signIn of waitingSignIns) {
+    signIn.cancelled = true
+    signIn.settle?.()
+  }
+  if (waitingSignIns.size) useMfaPromptStore.setState({ challenge: null })
+}
+
+function askForCode(methods: MfaMethod[], error: MfaError | null, signIn?: MfaSignIn): Promise<MfaFactor | null> {
   return new Promise((resolve) => {
-    useMfaPromptStore.setState({ challenge: { methods, error, answer: resolve } })
+    const challenge: MfaChallenge = { methods, error, answer: resolve }
+    if (signIn) {
+      signIn.challenge = challenge
+      signIn.settle = () => resolve(null)
+    }
+    useMfaPromptStore.setState({ challenge })
   })
 }
 
 /**
  * The SDK's `onMfaRequired`: ask for a code until the server accepts one, then
  * return the login response. Wrong codes, lockout and expiry are shown in the
- * code step; leaving it (Back) throws MfaLoginCancelled.
+ * code step; leaving it (Back), Log out or a session end throws MfaLoginCancelled.
  */
 export async function completeMfaLogin(
   serverUrl: string,
@@ -180,17 +215,25 @@ export async function completeMfaLogin(
 ): Promise<{ token: string; user: any }> {
   const methods = (content.methods ?? ['totp']).filter((m): m is MfaMethod => m === 'totp' || m === 'recovery')
   if (!content.mfaToken) throw new MfaLoginCancelled()
+  const signIn: MfaSignIn = { epoch: getAccountEpoch(), cancelled: false, challenge: null, settle: null }
+  // The account boundary moves on Log out and the logout generation on a logout in another tab.
+  const owned = () => !signIn.cancelled && isCurrentAccountEpoch(signIn.epoch)
+  waitingSignIns.add(signIn)
   let error: MfaError | null = null
   try {
     for (;;) {
-      const factor = await ask(methods.length ? methods : ['totp'], error)
-      if (!factor) throw new MfaLoginCancelled()
+      if (!owned()) throw new MfaLoginCancelled()
+      const factor = await ask(methods.length ? methods : ['totp'], error, signIn)
+      signIn.settle = null
+      // Checked right before the POST: a code typed for a session that ended is never sent.
+      if (!factor || !owned()) throw new MfaLoginCancelled()
       const result = await verifyMfaLogin(serverUrl, content.mfaToken, factor)
       if (result.ok) return result.login
       error = result.error
     }
   } finally {
-    useMfaPromptStore.setState({ challenge: null })
+    waitingSignIns.delete(signIn)
+    if (signIn.challenge && useMfaPromptStore.getState().challenge === signIn.challenge) useMfaPromptStore.setState({ challenge: null })
   }
 }
 

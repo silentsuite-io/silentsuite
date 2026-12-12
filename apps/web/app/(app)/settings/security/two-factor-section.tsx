@@ -40,8 +40,11 @@ export interface MfaStatusState {
   /** This account's 2FA state from the server; null while unknown or unavailable. */
   status: MfaStatus | null
   check: MfaStatusCheck
-  /** Re-read the status. `unconfirmed`: hide the shown state until the answer comes. */
-  reload: (options?: { unconfirmed?: boolean }) => void
+  /**
+   * Re-read the status. `unconfirmed`: hide the shown state until the answer comes.
+   * `disabled`: the server acknowledged Turn off, so show 2FA off at once.
+   */
+  reload: (options?: { unconfirmed?: boolean; disabled?: boolean }) => void
 }
 
 export function useMfaStatus(): MfaStatusState {
@@ -64,7 +67,10 @@ export function useMfaStatus(): MfaStatusState {
     })
     return () => { cancelled = true }
   }, [account, request])
-  const reload = useCallback((options?: { unconfirmed?: boolean }) => {
+  const reload = useCallback((options?: { unconfirmed?: boolean; disabled?: boolean }) => {
+    if (options?.disabled) {
+      setState((s) => ({ status: s.status && { ...s.status, enabled: false, methods: [], recoveryCodesRemaining: 0 }, check: 'known' }))
+    }
     setRequest((r) => ({ n: r.n + 1, unconfirmed: options?.unconfirmed === true }))
   }, [])
   return { status: state.status, check: state.check, reload }
@@ -181,7 +187,8 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
         }
         setUnseenCodes(null)
         reset({ kind: 'idle' })
-        reload()
+        // Acknowledged: On, the count and its buttons go now, not when the re-read answers.
+        reload({ disabled: true })
       } else {
         const result = await regenerateRecoveryCodes(account, factor)
         if (result.ok) { setUnseenCodes(null); reset({ kind: 'codes', codes: result.codes }) }
