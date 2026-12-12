@@ -120,7 +120,7 @@ It encrypts them with your account's own encryption key, together with this brow
 The browser then deletes its copy of that key with the rest, so once every tab signed in to that account has signed out (a closed tab the browser can restore has not), nothing left in this browser can decrypt them until you sign in again as the same account. None of this is sent to the server.
 
 - The exception: if the browser could not read its saved session as the session ended, or could not delete it when only that tab signed out, it leaves that session in place, and with it the key to those changes, until a later session end or Log out in this browser deletes it.
-  - If it cannot delete that session while clearing the rest, it deletes this account's kept changes, and any the session could open, instead.
+  - If it cannot delete that session while clearing the rest, it deletes this account's kept changes, and any the session could open, instead, and the sign-in page says so.
 
 If the browser cannot keep them, for example because its storage is full or it does not support Web Locks (Safari before 15.4), those it could not keep are deleted with the rest, and the sign-in page says so. When the sync server no longer accepted the session, nothing is deleted (see the end of this section).
 
