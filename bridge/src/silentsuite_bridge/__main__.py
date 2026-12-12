@@ -899,17 +899,17 @@ def setup_macos_apple_accounts(dns_names=(), ip_addresses=(), replace_existing=F
         print("Next steps:")
         print("  1. In Keychain Access, add the certificate to your login keychain.")
         print("     Set Trust > Secure Sockets Layer (SSL) to Always Trust.")
-        print("  2. Restart the bridge: silentsuite-bridge")
+        print("  2. If Bridge starts at login, run this in Terminal.")
+        print("       launchctl kickstart -k gui/$(id -u)/io.silentsuite.bridge")
+        print("     For a manual start, stop it with Ctrl+C and run silentsuite-bridge again.")
         print(f"  3. Open the dashboard: {config.local_base_url()}/")
+        print("     Copy the CalDAV/CardDAV URL with the port, account path and final slash.")
         print("  4. System Settings > Internet Accounts > Add Account > Other >")
-        print("     CalDAV/CardDAV Account > Advanced:")
-        print(f"       - Server Address: localhost (or 127.0.0.1), Port: {config.LISTEN_PORT}")
-        print("       - Use SSL: checked")
-        print("       - User Name: your account email")
+        print("     CardDAV Account > Manual")
+        print("       - Server Address: paste the full HTTPS DAV URL you copied")
+        print("       - User Name: your SilentSuite account email")
         print("       - Password: your Bridge DAV password")
-        print("       - Server Path: /your@email.com/ (or the dashboard DAV URL)")
-        print("  5. If CalDAV fails, add CardDAV first to trigger certificate trust,")
-        print("     then retry CalDAV.")
+        print("  5. Click Sign In. Once Contacts syncs, repeat for CalDAV Account > Manual.")
         return 0
 
     # Non-Darwin: do not silently persist sslEnabled=true.
@@ -928,7 +928,9 @@ def setup_macos_apple_accounts(dns_names=(), ip_addresses=(), replace_existing=F
     print("macOS setup steps (run on the Mac that hosts the bridge):")
     print("  1. Trust this certificate in Keychain with SSL set to Always Trust.")
     print("  2. Enable SSL as above, restart the bridge, and open the dashboard URL printed at startup.")
-    print("  3. Use Apple Internet Accounts > Advanced with Use SSL checked.")
+    print("  3. In Internet Accounts, choose CardDAV Account > Manual, then repeat for CalDAV.")
+    print("     Paste the full HTTPS DAV URL from the dashboard into Server Address.")
+    print("     Use your SilentSuite account email and Bridge DAV password.")
     return 0
 
 

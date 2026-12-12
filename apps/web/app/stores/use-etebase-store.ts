@@ -481,16 +481,17 @@ function trackCollectionWithSyncEngine(
   collectionType: string,
   collectionUid: string,
   accountEpoch?: number,
-): void {
+): boolean {
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
-  if (!syncEngine || !androidDomainVisible(type)) return
+  if (!syncEngine || !androidDomainVisible(type)) return false
   if (isAndroidBundle) {
     const tracked = androidTrackedCollections.get(syncEngine) ?? new Set<string>()
-    if (tracked.has(collectionUid)) return
+    if (tracked.has(collectionUid)) return true
     tracked.add(collectionUid)
     androidTrackedCollections.set(syncEngine, tracked)
   }
   syncEngine.trackCollection(collectionType as CollectionType, collectionUid)
+  return true
 }
 
 function untrackCollectionWithSyncEngine(syncEngine: any | null, collectionUid: string): void {
@@ -1004,7 +1005,8 @@ export type NoteSaveRefusal = 'changed' | 'notebook-deleted'
  * copy never goes there.
  */
 const deletedNotebooks = new Map<string, { accountEpoch: number; mark: number }>()
-// Orders marks against notebook listings: a listing that began before a mark does not clear it.
+// Orders marks against listings: a listing that began before a mark does not clear it. Collection
+// creates take their marks from it too (`collectionCreated`).
 let deletedNotebookMarks = 0
 
 /** Whether a fresh read in this account found the notes notebook deleted or unreadable. */
@@ -1049,6 +1051,110 @@ function notebooksListedLive(collectionUids: Iterable<string>, listingStart: num
     const found = deletedNotebooks.get(uid)
     if (found && found.accountEpoch === accountEpoch && found.mark <= listingStart) deletedNotebooks.delete(uid)
   }
+}
+
+/**
+ * Collections of any type this tab created, each with a mark from the counter the listings read.
+ * A collection listing that reached the server before a create can answer after it: one that omits
+ * a collection created after it began keeps that collection, its items and its queued work, instead
+ * of taking it for deleted elsewhere. A listing that began at or after the mark decides alone. A
+ * mark retires once a later listing has listed or removed its collection and no listing that began
+ * before the mark is still out, and with its account.
+ */
+const createdCollections = new Map<string, {
+  type: CollectionTypeKey
+  accountEpoch: number
+  mark: number
+  settled: boolean
+  /** The sync engine the create tracked it with, if any. */
+  trackedBy: object | null
+}>()
+
+type CollectionListing = { start: number; accountEpoch: number }
+
+/** The types a full listing (initial discovery, a reconcile of every type) lists. */
+const LISTED_COLLECTION_TYPES: readonly CollectionTypeKey[] = COLLECTION_DEFINITIONS.map(([type]) => type)
+
+/** Collection listings still out: a mark outlives every one that began before it. */
+const runningCollectionListings = new Set<CollectionListing>()
+
+/** Marks and listings of an earlier account go. */
+function dropOtherAccountCreates(): void {
+  for (const [uid, created] of createdCollections) if (!isCurrentAccountEpoch(created.accountEpoch)) createdCollections.delete(uid)
+  for (const listing of runningCollectionListings) if (!isCurrentAccountEpoch(listing.accountEpoch)) runningCollectionListings.delete(listing)
+}
+
+/** A create the server confirmed: listings that began before now may not list it. */
+function collectionCreated(type: CollectionTypeKey, collectionUid: string, accountEpoch: number, trackedBy: object | null): void {
+  // No listing here covers another type (preferences), so its mark would never retire.
+  if (!isCurrentAccountEpoch(accountEpoch) || !LISTED_COLLECTION_TYPES.includes(type)) return
+  dropOtherAccountCreates()
+  createdCollections.set(collectionUid, { type, accountEpoch, mark: ++deletedNotebookMarks, settled: false, trackedBy })
+}
+
+/** Whether `syncEngine` has tracked this collection since its create here. */
+function trackedSinceCreate(collectionUid: string, syncEngine: object | null): boolean {
+  return syncEngine !== null && createdCollections.get(collectionUid)?.trackedBy === syncEngine
+}
+
+/** Starts a collection listing, before its first request; end it with `endCollectionListing`. */
+function beginCollectionListing(accountEpoch: number): CollectionListing {
+  dropOtherAccountCreates()
+  const listing = { start: deletedNotebookListingStart(), accountEpoch }
+  runningCollectionListings.add(listing)
+  return listing
+}
+
+/**
+ * Adds to `listed` (a listing's fresh result, changed in place) each collection of `types` that
+ * `held` (the store's collections now) has and the listing omits, when it was created after the
+ * listing began. Returns the uids kept.
+ */
+function keepCreatedSinceListing(
+  listed: Record<CollectionTypeKey, any[]>,
+  held: Record<CollectionTypeKey, any[]>,
+  listing: CollectionListing,
+  types: readonly CollectionTypeKey[],
+): Set<string> {
+  const kept = new Set<string>()
+  for (const type of types) {
+    const listedUids = new Set(listed[type].map((collection) => collection.uid))
+    const missing = held[type].filter((collection) => {
+      if (listedUids.has(collection.uid)) return false
+      const created = createdCollections.get(collection.uid)
+      return created?.type === type && created.accountEpoch === listing.accountEpoch && created.mark > listing.start
+    })
+    if (missing.length === 0) continue
+    listed[type] = [...listed[type], ...missing]
+    for (const collection of missing) kept.add(collection.uid)
+  }
+  if (kept.size) logger.debug(`[etebase-store] Kept ${kept.size} collection(s) created after their listing began`)
+  return kept
+}
+
+/** A listing of `types` was published: it decided on every collection of them created before it began. */
+function settleCreatedCollections(types: readonly CollectionTypeKey[], listing: CollectionListing): void {
+  for (const created of createdCollections.values()) {
+    if (created.accountEpoch === listing.accountEpoch && types.includes(created.type) && created.mark <= listing.start) created.settled = true
+  }
+}
+
+function endCollectionListing(listing: CollectionListing): void {
+  runningCollectionListings.delete(listing)
+  dropOtherAccountCreates()
+  for (const [uid, created] of createdCollections) {
+    if (!created.settled) continue
+    let olderOut = false
+    for (const running of runningCollectionListings) {
+      if (running.accountEpoch === created.accountEpoch && running.start < created.mark) olderOut = true
+    }
+    if (!olderOut) createdCollections.delete(uid)
+  }
+}
+
+/** Test only: the uids of collections created here that still hold a mark. */
+export function _createdCollectionMarksForTests(): string[] {
+  return [...createdCollections.keys()]
 }
 
 let deletedNotebookReconcile: { accountEpoch: number; running: Promise<void>; started: boolean; again: boolean } | null = null
@@ -3403,9 +3509,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const discoveryStartedAt = Date.now()
       diagnostics.startPhase('ensureCollections')
       let collections: Record<CollectionTypeKey, any[]>
+      // The account is published above, so a create can run while this listing is out. A boundary
+      // change before its end below leaves it to `dropOtherAccountCreates`.
+      const listing = beginCollectionListing(accountEpoch)
       try {
         collections = await ensureCollectionsForAccount(account, core, accountEpoch)
       } catch (err) {
+        endCollectionListing(listing)
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
           throw new AccountBoundaryChangedError()
         }
@@ -3442,14 +3552,21 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
         return
       }
-      assertCurrentAccountEpoch(accountEpoch)
-      recordWebSyncStep(accountEpoch, 'discovery', 'recovered', discoveryStartedAt)
-      diagnostics.completePhase('ensureCollections', {
-        collectionCount: COLLECTION_DEFINITIONS.reduce((count, [key]) => count + collections[key].length, 0),
-      })
+      try {
+        assertCurrentAccountEpoch(accountEpoch)
+        recordWebSyncStep(accountEpoch, 'discovery', 'recovered', discoveryStartedAt)
+        diagnostics.completePhase('ensureCollections', {
+          collectionCount: COLLECTION_DEFINITIONS.reduce((count, [key]) => count + collections[key].length, 0),
+        })
 
-      assertCurrentAccountEpoch(accountEpoch)
-      set({ collections })
+        assertCurrentAccountEpoch(accountEpoch)
+        // A collection created after this listing began that it omits stays (and the engine tracks it).
+        keepCreatedSinceListing(collections, get().collections, listing, LISTED_COLLECTION_TYPES)
+        set({ collections })
+        settleCreatedCollections(LISTED_COLLECTION_TYPES, listing)
+      } finally {
+        endCollectionListing(listing)
+      }
       diagnostics.startPhase('hydrateLists')
       await hydrateListStores(collections, accountEpoch)
       assertCurrentAccountEpoch(accountEpoch)
@@ -3624,7 +3741,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         ...collections,
         [type]: [...collections[type], collection],
       }
-      trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
+      const tracked = trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
+      // A collection listing already out may answer without it.
+      collectionCreated(type, collection.uid, accountEpoch, tracked ? syncEngine : null)
       set({ collections: newCollections })
       await hydrateListStores(newCollections, accountEpoch)
       return collection.uid
@@ -3790,11 +3909,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
 
     syncEngine?.pause?.()
+    let listing: CollectionListing | undefined
     try {
       const core = await import('@silentsuite/core')
       const previousCollections = get().collections
       const discoveryStartedAt = Date.now()
-      const listingStart = deletedNotebookListingStart()
+      listing = beginCollectionListing(accountEpoch)
+      const listingStart = listing.start
+      const listedTypes = scope ? [scope] : LISTED_COLLECTION_TYPES
       const discover = async () => {
         if (scope !== 'notes') return ensureCollectionsForAccount(account, core, accountEpoch)
         const notes = await core.listCollections(account, core.COLLECTION_TYPE_NOTES)
@@ -3811,6 +3933,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       assertCurrentAccountEpoch(accountEpoch)
       // A notes notebook found deleted or unreadable that this listing shows again is live.
       notebooksListedLive(activeCollections.notes.map((collection) => collection.uid), listingStart, accountEpoch)
+      // A collection created after this listing began that it omits stays, with its items and queued work.
+      const keptUids = keepCreatedSinceListing(activeCollections, get().collections, listing, listedTypes)
       const removedCollections = new Set<string>()
       const cleanupPromises: Promise<unknown>[] = []
       let removedCollectionCount = 0
@@ -3846,9 +3970,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
 
         for (const collection of activeCollections[type]) {
-          if (!previousUids.has(collection.uid)) {
-            trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
-          }
+          if (previousUids.has(collection.uid)) continue
+          // A kept collection this engine tracked from its create keeps its sync token: tracking it
+          // again resets it. One created before this engine existed is tracked here.
+          if (keptUids.has(collection.uid) && trackedSinceCreate(collection.uid, syncEngine)) continue
+          trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
         }
       }
 
@@ -3876,6 +4002,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           domainLoadState: { ...state.domainLoadState, ...emptyDomainState },
         }
       })
+      settleCreatedCollections(listedTypes, listing)
       await Promise.all(cleanupPromises)
       assertCurrentAccountEpoch(accountEpoch)
       await hydrateListStores(get().collections, accountEpoch)
@@ -3904,6 +4031,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       console.error('[etebase-store] Failed to reconcile collections', getSafeErrorDetails(err))
       throw err
     } finally {
+      if (listing) endCollectionListing(listing)
       if (isCurrentAccountEpoch(accountEpoch) && get().syncEngine === syncEngine) syncEngine?.resume?.()
     }
   },
@@ -5761,6 +5889,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     pendingSyncEngineStart = null
     syncSession = undefined
     const epoch = bumpAccountEpoch()
+    dropOtherAccountCreates()
     resetConnectedCalendars()
     resetNoteContactLinks()
     resetBirthdayMarkers(leaving)

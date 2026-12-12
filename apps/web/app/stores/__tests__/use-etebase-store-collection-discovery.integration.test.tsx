@@ -5,7 +5,8 @@ import { activityOwner } from '@/app/lib/sync-activity'
 import { accessActivityLog } from '@/app/lib/data-cache'
 import { StrictMode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { enqueue, getAll } from '@/app/lib/offline-queue'
+import { _setEncryptedQueuePersistenceAvailableForTests, enqueue, getAll } from '@/app/lib/offline-queue'
+import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import {
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
@@ -75,10 +76,14 @@ vi.mock('@/app/stores/use-preferences-sync-store', () => ({
   },
 }))
 
-import { useEtebaseStore, type InitialDomainLoadEvent } from '../use-etebase-store'
+import { _createdCollectionMarksForTests, useEtebaseStore, type InitialDomainLoadEvent } from '../use-etebase-store'
 import { useSyncStore } from '../use-sync-store'
 import { useAuthStore } from '../use-auth-store'
 import { useTaskStore } from '../use-task-store'
+import { useNotebookStore } from '../use-notebook-store'
+import { useNoteStore } from '../use-note-store'
+import { useCalendarListStore } from '../use-calendar-list-store'
+import { useCalendarStore } from '../use-calendar-store'
 import { SyncProvider } from '@/app/providers/sync-provider'
 import { PartialLoadBanner } from '@/app/components/partial-load-banner'
 
@@ -854,5 +859,409 @@ describe('useEtebaseStore collection discovery error state', () => {
       expect(useEtebaseStore.getState().syncEngine).toBe(engineControl.instances[0])
       expect(engineControl.instances[0].stop).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('a collection listing sent before a create and answered after it', () => {
+  const SHARED = 'nb-shared'
+
+  /**
+   * A fake server for the four visible types. A listing answers with the server's state when the
+   * request reaches it; `holdNext` delays that answer, so a create can land in between, as on a
+   * slow network.
+   */
+  function serverAccount(initial: Partial<Record<string, any[]>> = {}) {
+    // Own arrays: a create's upload must not reach the store through a shared one.
+    const server: Record<string, any[]> = Object.fromEntries([CALENDAR, TASKS, CONTACTS, NOTES].map((type) => [type, [...(initial[type] ?? [])]]))
+    const toHold = new Map<string, number>()
+    const held: { type: string; release: () => void; fail: () => void }[] = []
+    let created = 0
+    let uploadGate: { promise: Promise<void>; open: () => void } | null = null
+    const list = vi.fn(async (type: string) => {
+      const answer = page([...server[type]!])
+      const count = toHold.get(type) ?? 0
+      if (count > 0) {
+        toHold.set(type, count - 1)
+        await new Promise<void>((resolve, reject) => held.push({ type, release: resolve, fail: () => reject(new Error('offline')) }))
+      }
+      return answer
+    })
+    const upload = vi.fn(async (uploaded: any) => {
+      if (uploadGate) await uploadGate.promise
+      server[uploaded.fakeType]!.push(uploaded)
+    })
+    const manager = {
+      list,
+      create: vi.fn(async (type: string, meta: { name: string }) => (
+        { ...collection(`${type}-new-${++created}`, meta.name), accessLevel: 2, fakeType: type })),
+      upload,
+      fetch: vi.fn(async () => undefined),
+      getItemManager: () => ({ list: vi.fn(async () => ({ data: [], stoken: null, done: true })) }),
+    }
+    const account = { getCollectionManager: () => manager }
+    coreMock.restoreSession.mockResolvedValue(account)
+    return {
+      account,
+      holdNext: (type: string) => { toHold.set(type, (toHold.get(type) ?? 0) + 1) },
+      /** Resolves once a held listing of `type` has reached the server. */
+      held: (type: string) => vi.waitFor(() => expect(held.some((entry) => entry.type === type)).toBe(true)),
+      release: (type: string) => {
+        const index = held.findIndex((entry) => entry.type === type)
+        expect(index).toBeGreaterThanOrEqual(0)
+        held.splice(index, 1)[0]!.release()
+      },
+      /** A held listing of `type` fails, as offline. */
+      fail: (type: string) => {
+        const index = held.findIndex((entry) => entry.type === type)
+        expect(index).toBeGreaterThanOrEqual(0)
+        held.splice(index, 1)[0]!.fail()
+      },
+      /** Holds the next create's upload until `releaseUpload`, and resolves once it reached the server. */
+      holdUpload: () => {
+        let open!: () => void
+        uploadGate = { promise: new Promise<void>((resolve) => { open = resolve }), open }
+      },
+      uploadHeld: () => vi.waitFor(() => expect(upload).toHaveBeenCalled()),
+      releaseUpload: () => {
+        const gate = uploadGate!
+        uploadGate = null
+        gate.open()
+      },
+      /** The uids the nth listing of `type` answered with. */
+      listed: async (type: string, nth = 0) => {
+        const calls = list.mock.calls.flatMap((call, index) => call[0] === type ? [index] : [])
+        return (await list.mock.results[calls[nth]!]!.value).data.map((entry: any) => entry.uid)
+      },
+      deleteElsewhere: (type: string, uid: string) => { server[type] = server[type]!.filter((entry) => entry.uid !== uid) },
+    }
+  }
+
+  const shared = () => ({ ...collection(SHARED, 'Archive Team'), accessLevel: 2 })
+
+  function signIn(account: object, collections: Partial<Record<string, any[]>>) {
+    useEtebaseStore.setState({
+      account: account as any,
+      accountFingerprint: TEST_FINGERPRINT,
+      collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [], ...collections },
+    } as any)
+  }
+
+  /** An item of the collection in the store maps, its content-free edit queued, and a queued delete. */
+  async function workIn(type: 'notes' | 'calendar', collectionUid: string, itemUid: string) {
+    useEtebaseStore.setState((state) => ({
+      itemCache: new Map([...state.itemCache, [itemUid, { uid: itemUid, isDeleted: false }]]),
+      itemTypeMap: new Map([...state.itemTypeMap, [itemUid, type]]),
+      itemCollectionMap: new Map([...state.itemCollectionMap, [itemUid, collectionUid]]),
+    }) as any)
+    await enqueue({ type: 'update', collectionType: type, collectionUid, itemUid }, queueGuard())
+    await enqueue({ type: 'delete', collectionType: type, collectionUid, itemUid: `${itemUid}-deleted` }, queueGuard())
+  }
+
+  const queued = async () => (await getAll(queueGuard())).map((entry) => `${entry.type}:${entry.itemUid}`).sort()
+  const notebooks = () => useNotebookStore.getState().lists.map((list) => list.id)
+  const noteCollections = () => useEtebaseStore.getState().collections.notes.map((entry: any) => entry.uid)
+
+  /**
+   * Starts a notes reconcile whose listing reaches the server now and answers on `release`. The
+   * running reconcile comes back wrapped: an async function returning it would wait for it.
+   */
+  async function heldNotesReconcile(control: ReturnType<typeof serverAccount>): Promise<{ done: Promise<void> }> {
+    control.holdNext(NOTES)
+    const done = useEtebaseStore.getState().reconcileCollections('notes')
+    await control.held(NOTES)
+    return { done }
+  }
+
+  beforeEach(async () => {
+    // Each case is its own account session.
+    bumpAccountEpoch()
+    await resetRealOfflineQueue()
+    // As in production: the queue refuses entries that carry content.
+    _setEncryptedQueuePersistenceAvailableForTests(false)
+    await resetDataCache()
+    _setEnvelopeKeyForTests(await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']))
+    _setEncryptedCacheAvailableForTests(true)
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    useSyncStore.setState(useSyncStore.getInitialState(), true)
+    useSyncStore.setState({ isOnline: true })
+    useNotebookStore.setState(useNotebookStore.getInitialState(), true)
+    useNoteStore.setState(useNoteStore.getInitialState(), true)
+    useCalendarListStore.setState(useCalendarListStore.getInitialState(), true)
+    useCalendarStore.setState(useCalendarStore.getInitialState(), true)
+    coreMock.restoreSession.mockReset()
+    coreMock.getAccountFingerprint.mockReset().mockReturnValue(TEST_FINGERPRINT)
+    toastMock.showErrorToast.mockReset()
+    engineControl.instances.length = 0
+    engineControl.startGate = null
+    engineControl.startError = null
+    engineControl.onStarted = null
+  })
+
+  it('keeps a notebook created while a notes listing was out, with its star, notes and queued delete', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared()] })
+    const engine = new coreMock.SyncEngine()
+    useEtebaseStore.setState({ syncEngine: engine } as any)
+    useNotebookStore.getState().replaceListsFromRemote([{ id: SHARED, name: 'Archive Team', color: '#000', visible: true, accessLevel: 2 }])
+    const { done: reconcile } = await heldNotesReconcile(control)
+
+    const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    expect(engine.trackCollection).toHaveBeenCalledWith(NOTES, uid)
+    // What the notebook panel does once the create returns.
+    useNotebookStore.getState().setActiveList(uid)
+    useNoteStore.setState({ notes: [{ id: 'note-1', notebookId: uid } as any] })
+    await workIn('notes', uid, 'note-1')
+    control.release(NOTES)
+    await reconcile
+
+    // The listing reached the server before the create, so it omits the notebook.
+    expect(await control.listed(NOTES)).toEqual([SHARED])
+    expect(noteCollections()).toEqual([SHARED, uid])
+    expect(notebooks()).toEqual([SHARED, uid])
+    expect(useNotebookStore.getState().activeListId).toBe(uid)
+    expect(useNoteStore.getState().notes.map((note) => note.id)).toEqual(['note-1'])
+    expect(useEtebaseStore.getState().itemCollectionMap.get('note-1')).toBe(uid)
+    expect(await queued()).toEqual(['delete:note-1-deleted', 'update:note-1'])
+    expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    // Still synced: never untracked, and not tracked again (that would reset its sync token).
+    expect(engine.untrackCollection).not.toHaveBeenCalledWith(uid)
+    expect(engine.trackCollection.mock.calls.filter((call: unknown[]) => call[1] === uid)).toHaveLength(1)
+  })
+
+  it('keeps a calendar created while a full listing was out, as the default, with its events and queued delete', async () => {
+    const existing = { [CALENDAR]: [collection('calendar-1')], [TASKS]: [collection('tasks-1')], [CONTACTS]: [collection('contacts-1')] }
+    const control = serverAccount(existing)
+    signIn(control.account, { calendar: existing[CALENDAR], tasks: existing[TASKS], contacts: existing[CONTACTS] })
+    const engine = new coreMock.SyncEngine()
+    useEtebaseStore.setState({ syncEngine: engine } as any)
+    control.holdNext(CALENDAR)
+    const reconcile = useEtebaseStore.getState().reconcileCollections()
+    await control.held(CALENDAR)
+
+    const uid = (await useEtebaseStore.getState().createCollection('calendar', 'Work', '#222'))!
+    useCalendarListStore.getState().setDefaultCalendar(uid)
+    useCalendarStore.setState({ events: [{ id: 'event-1', calendarId: uid } as any] })
+    await workIn('calendar', uid, 'event-1')
+    control.release(CALENDAR)
+    await reconcile
+
+    expect(await control.listed(CALENDAR)).toEqual(['calendar-1'])
+    expect(useEtebaseStore.getState().collections.calendar.map((entry: any) => entry.uid)).toEqual(['calendar-1', uid])
+    expect(useCalendarListStore.getState().calendars.map((entry) => entry.id)).toEqual(['calendar-1', uid])
+    expect(useCalendarListStore.getState().defaultCalendarId).toBe(uid)
+    expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+    expect(useEtebaseStore.getState().itemCollectionMap.get('event-1')).toBe(uid)
+    expect(await queued()).toEqual(['delete:event-1-deleted', 'update:event-1'])
+    expect(engine.untrackCollection).not.toHaveBeenCalledWith(uid)
+    expect(engine.trackCollection.mock.calls.filter((call: unknown[]) => call[1] === uid)).toHaveLength(1)
+  })
+
+  it('lets a listing sent after the create remove the collection once it is deleted elsewhere', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared()] })
+    const { done: early } = await heldNotesReconcile(control)
+    const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    useNotebookStore.getState().setActiveList(uid)
+    await workIn('notes', uid, 'note-1')
+    control.release(NOTES)
+    await early
+    expect(noteCollections()).toEqual([SHARED, uid])
+    expect(useEtebaseStore.getState().itemCollectionMap.get('note-1')).toBe(uid)
+    expect(await queued()).toEqual(['delete:note-1-deleted', 'update:note-1'])
+
+    control.deleteElsewhere(NOTES, uid)
+    await useEtebaseStore.getState().reconcileCollections('notes')
+
+    expect(await control.listed(NOTES, 1)).toEqual([SHARED])
+    expect(noteCollections()).toEqual([SHARED])
+    expect(notebooks()).toEqual([SHARED])
+    expect(useNotebookStore.getState().activeListId).toBe(SHARED)
+    expect(useEtebaseStore.getState().itemCollectionMap.has('note-1')).toBe(false)
+    expect(await queued()).not.toContain('delete:note-1-deleted')
+  })
+
+  it('keeps the collection when a listing older than the create answers after a newer one listed it', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared()] })
+    const { done: early } = await heldNotesReconcile(control)
+    const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    await workIn('notes', uid, 'note-1')
+
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(await control.listed(NOTES, 1)).toEqual([SHARED, uid])
+    control.release(NOTES)
+    await early
+
+    expect(await control.listed(NOTES, 0)).toEqual([SHARED])
+    expect(noteCollections()).toEqual([SHARED, uid])
+    expect(await queued()).toEqual(['delete:note-1-deleted', 'update:note-1'])
+  })
+
+  it('retires a mark once a later listing lists the collection and no older listing is out', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared()] })
+    const { done: early } = await heldNotesReconcile(control)
+    const first = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    expect(_createdCollectionMarksForTests()).toEqual([first])
+
+    // A later listing lists it while the older one is out: the older one still needs the mark.
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(await control.listed(NOTES, 1)).toEqual([SHARED, first])
+    expect(_createdCollectionMarksForTests()).toEqual([first])
+    control.release(NOTES)
+    await early
+    expect(_createdCollectionMarksForTests()).toEqual([])
+
+    // A listing older than the create keeps it, and the mark stays until a later listing lists it.
+    const { done: older } = await heldNotesReconcile(control)
+    const second = (await useEtebaseStore.getState().createCollection('notes', 'Travel', '#333'))!
+    control.release(NOTES)
+    await older
+    expect(await control.listed(NOTES, 2)).toEqual([SHARED, first])
+    expect(noteCollections()).toEqual([SHARED, first, second])
+    expect(_createdCollectionMarksForTests()).toEqual([second])
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(await control.listed(NOTES, 3)).toEqual([SHARED, first, second])
+    expect(_createdCollectionMarksForTests()).toEqual([])
+  })
+
+  it('lets a mark retire after a listing older than the create fails', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared()] })
+    const { done: failing } = await heldNotesReconcile(control)
+    const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    control.fail(NOTES)
+    await expect(failing).rejects.toThrow('offline')
+    expect(noteCollections()).toEqual([SHARED, uid])
+    expect(_createdCollectionMarksForTests()).toEqual([uid])
+
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(await control.listed(NOTES, 1)).toEqual([SHARED, uid])
+    expect(_createdCollectionMarksForTests()).toEqual([])
+  })
+
+  it('does not hold a mark for a listing that began after the create', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared()] })
+    const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    // Out while the mark retires: it reached the server after the create, so it lists the notebook.
+    const { done: later } = await heldNotesReconcile(control)
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(await control.listed(NOTES, 1)).toEqual([SHARED, uid])
+    expect(_createdCollectionMarksForTests()).toEqual([])
+
+    control.release(NOTES)
+    await later
+    expect(await control.listed(NOTES, 0)).toEqual([SHARED, uid])
+    expect(noteCollections()).toEqual([SHARED, uid])
+  })
+
+  it('tracks a kept notebook on an engine that started after its create began', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared()] })
+    control.holdUpload()
+    // No engine yet, so the create has none to track the notebook with.
+    const creating = useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111')
+    await control.uploadHeld()
+    const engine = new coreMock.SyncEngine()
+    useEtebaseStore.setState({ syncEngine: engine } as any)
+    const { done: reconcile } = await heldNotesReconcile(control)
+    control.releaseUpload()
+    const uid = (await creating)!
+    expect(engine.trackCollection).not.toHaveBeenCalled()
+    control.release(NOTES)
+    await reconcile
+
+    expect(await control.listed(NOTES)).toEqual([SHARED])
+    expect(noteCollections()).toEqual([SHARED, uid])
+    expect(engine.trackCollection.mock.calls.filter((call: unknown[]) => call[1] === uid)).toHaveLength(1)
+  })
+
+  it('lets a mark retire after the first discovery listing fails', async () => {
+    const control = serverAccount({
+      [CALENDAR]: [collection('calendar-1')], [TASKS]: [collection('tasks-1')], [CONTACTS]: [collection('contacts-1')], [NOTES]: [shared()],
+    })
+    control.holdNext(NOTES)
+    const initialized = useEtebaseStore.getState().initialize()
+    await control.held(NOTES)
+    const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    control.fail(NOTES)
+    await initialized
+    expect(useEtebaseStore.getState().domainLoadState.notes).toBe('failed')
+    expect(_createdCollectionMarksForTests()).toEqual([uid])
+
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(await control.listed(NOTES, 1)).toEqual([SHARED, uid])
+    expect(_createdCollectionMarksForTests()).toEqual([])
+  })
+
+  it('lets a mark retire after the first discovery fails while publishing', async () => {
+    const control = serverAccount({
+      [CALENDAR]: [collection('calendar-1')], [TASKS]: [collection('tasks-1')], [CONTACTS]: [collection('contacts-1')], [NOTES]: [shared()],
+    })
+    control.holdNext(NOTES)
+    const initialized = useEtebaseStore.getState().initialize()
+    await control.held(NOTES)
+    const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    // A store subscriber that throws when discovery publishes its collections.
+    let armed = true
+    const unsubscribe = useEtebaseStore.subscribe((state, previous) => {
+      if (armed && state.collections !== previous.collections) {
+        armed = false
+        throw new Error('subscriber failed')
+      }
+    })
+    try {
+      control.release(NOTES)
+      await initialized
+    } finally {
+      unsubscribe()
+    }
+    expect(armed).toBe(false)
+    expect(_createdCollectionMarksForTests()).toEqual([uid])
+
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(await control.listed(NOTES, 1)).toEqual([SHARED, uid])
+    expect(_createdCollectionMarksForTests()).toEqual([])
+  })
+
+  it('drops the marks when the account changes', async () => {
+    const control = serverAccount({ [NOTES]: [shared()] })
+    signIn(control.account, { notes: [shared()] })
+    const first = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    expect(_createdCollectionMarksForTests()).toEqual([first])
+    useEtebaseStore.getState().destroy()
+    expect(_createdCollectionMarksForTests()).toEqual([])
+
+    // A boundary moved without destroy (as sign-out does first): the next listing drops the old marks.
+    signIn(control.account, { notes: [shared()] })
+    const second = (await useEtebaseStore.getState().createCollection('notes', 'Travel', '#333'))!
+    expect(_createdCollectionMarksForTests()).toEqual([second])
+    bumpAccountEpoch()
+    signIn(control.account, { notes: [shared()] })
+    await useEtebaseStore.getState().reconcileCollections('notes')
+    expect(_createdCollectionMarksForTests()).toEqual([])
+  })
+
+  it('keeps a notebook created while the first discovery listing was out', async () => {
+    const control = serverAccount({
+      [CALENDAR]: [collection('calendar-1')], [TASKS]: [collection('tasks-1')], [CONTACTS]: [collection('contacts-1')], [NOTES]: [shared()],
+    })
+    control.holdNext(NOTES)
+    const initialized = useEtebaseStore.getState().initialize()
+    await control.held(NOTES)
+    // The account is published before discovery lists, so a create can run meanwhile.
+    expect(useEtebaseStore.getState().account).toBe(control.account)
+    const uid = (await useEtebaseStore.getState().createCollection('notes', 'Recipes', '#111'))!
+    useNotebookStore.getState().setActiveList(uid)
+    control.release(NOTES)
+    await initialized
+
+    expect(await control.listed(NOTES)).toEqual([SHARED])
+    expect(noteCollections()).toEqual([SHARED, uid])
+    expect(notebooks()).toEqual([SHARED, uid])
+    expect(useNotebookStore.getState().activeListId).toBe(uid)
+    expect(engineControl.instances).toHaveLength(1)
+    expect(engineControl.instances[0].trackCollection.mock.calls.map((call: unknown[]) => call[1])).toContain(uid)
   })
 })

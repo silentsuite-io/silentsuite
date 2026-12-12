@@ -1,66 +1,49 @@
 # macOS Calendar & Contacts
 
-Sync SilentSuite with the native macOS Calendar and Contacts apps through the [SilentSuite Bridge](./dav-bridge.md).
+Use **Manual** setup in Internet Accounts. Paste the full HTTPS address from the [SilentSuite Bridge](./dav-bridge.md) dashboard into **Server Address**. Advanced setup can stall even when your DAV password is correct.
 
-macOS Apple Internet Accounts is stricter than many DAV clients: use **Advanced** setup with **SSL enabled** and a trusted localhost certificate.
+## Set up HTTPS on your Mac
 
-## Prerequisites
-
-1. Install and start the [SilentSuite Bridge](./dav-bridge.md) on your Mac.
-2. Sign in to the bridge dashboard first so your account appears at `http://localhost:37358/`.
-3. Run the macOS Apple Accounts setup command:
+1. [Install the Bridge](./dav-bridge.md#macos) and sign in at `http://localhost:37358/`. Save the Bridge DAV password shown after sign-in.
+2. In Terminal, run the setup command.
 
    ```bash
    silentsuite-bridge --setup-macos-apple-accounts
    ```
 
-4. In **Keychain Access**, add/open the generated localhost certificate and set **Trust > Secure Sockets Layer (SSL)** to **Always Trust**.
-5. Restart the bridge and open the dashboard at `https://localhost:37358/` or `https://127.0.0.1:37358/`.
+3. In **Keychain Access**, add the generated localhost certificate to your login keychain. Open the certificate and set **Trust > Secure Sockets Layer (SSL)** to **Always Trust**.
+4. Restart the running Bridge so it picks up the HTTPS settings. If it starts at login (the installer default), run this in Terminal.
+
+   ```bash
+   launchctl kickstart -k gui/$(id -u)/io.silentsuite.bridge
+   ```
+
+   If you started Bridge manually, press **Control-C** in its Terminal window and run `silentsuite-bridge` again. Starting a second copy leaves the first one serving HTTP on the same port.
+5. Open the dashboard at `https://localhost:37358/` or the HTTPS address printed by the setup command. Confirm it opens without a certificate warning.
 
 ::: warning HTTPS affects the whole local bridge
 After SSL setup, this bridge profile serves every configured DAV listener (loopback and remote) over HTTPS. Existing clients configured with `http://localhost:37358/` must be updated to the `https://` URL shown in the dashboard and may need to trust the same localhost certificate.
 :::
 
-## Add Calendar Account
-
-1. Open **System Settings** (or System Preferences on older macOS).
-2. Go to **Internet Accounts** > **Add Account** > **Other**.
-3. Click **CalDAV Account**.
-4. Select **Advanced** for the account type.
-5. Enter:
-   - **User Name**: your SilentSuite account email
-   - **Password**: your Bridge DAV password
-   - **Server Address**: `localhost` or `127.0.0.1`
-   - **Server Path**: `/your@email.com/` using the exact account email shown in the bridge dashboard
-   - **Port**: `37358`
-   - **Use SSL**: checked
-6. Click **Sign In**.
-
-Your SilentSuite calendars should appear in Calendar after the bridge completes sync.
-
 ## Add Contacts Account
 
-1. Open **System Settings** > **Internet Accounts** > **Add Account** > **Other**.
-2. Click **CardDAV Account**.
-3. Select **Advanced**.
-4. Enter:
-   - **User Name**: your SilentSuite account email
-   - **Password**: your Bridge DAV password
-   - **Server Address**: `localhost` or `127.0.0.1`
-   - **Server Path**: `/your@email.com/` using the exact account email shown in the bridge dashboard
-   - **Port**: `37358`
-   - **Use SSL**: checked
-5. Click **Sign In**.
+1. In the dashboard, click **Copy** beside your account's **CalDAV/CardDAV URL**. It should look like `https://localhost:37358/you@example.com/`. Keep the port, account path and final slash.
+2. Open **System Settings > Internet Accounts > Add Account > Other > CardDAV Account**.
+3. Choose **Manual** as the account type and fill in these fields.
 
-Your SilentSuite contacts should appear in Contacts after the bridge completes sync.
+   | Field | What to enter |
+   | --- | --- |
+   | Server Address | Paste the full HTTPS DAV URL you copied |
+   | User Name | Your SilentSuite account email |
+   | Password | Your Bridge DAV password |
 
-## If CalDAV Fails
+4. Click **Sign In** and check that Contacts connects.
 
-Some macOS versions accept the trusted localhost certificate more reliably after adding CardDAV first.
+## Add Calendar Account
 
-1. Add the **CardDAV** account using Advanced setup and SSL.
-2. Confirm Contacts can connect.
-3. Add the **CalDAV** account again using the same server address, port, SSL setting, username, password, and account path.
+Once Contacts syncs, go back to **System Settings > Internet Accounts > Add Account > Other**. Choose **CalDAV Account** and select **Manual**. Use the same full HTTPS DAV URL, account email and Bridge DAV password. Click **Sign In**.
+
+Your SilentSuite calendars should appear in Calendar after the Bridge finishes syncing.
 
 ## Running the Bridge at Login
 
@@ -116,11 +99,14 @@ macOS may limit sync to recent events. Open **Calendar > Settings > Accounts**, 
 
 ### Apple Internet Accounts still fails during principal discovery
 
-Current Bridge builds provide an authenticated, non-enumerating `/principals/` discovery container while keeping your account's normal `/your@email.com/` path canonical. If HTTPS + Advanced setup still fails, collect an ordered, redacted bridge trace for support. Include the method, path, Depth value, status, and returned href classes for paths such as:
+If setup stalls, note whether you tried CardDAV or CalDAV and which account type you selected. For that attempt, share only the `method`, `target`, `level` (Depth) and `status` fields from each `DAV request completed` line in order. For example, a redirect and a successful login challenge might look like this.
 
-- `/principals/`
-- `/.well-known/caldav`
-- `/.well-known/carddav`
-- `/your@email.com/`
+```text
+method=PROPFIND target=well_known level=0 status=301
+method=PROPFIND target=root level=0 status=401
+method=PROPFIND target=root level=0 status=207
+```
 
-Do **not** include passwords, Authorization headers, session tokens, contact/calendar contents, or full private logs. Apple may also probe `/principals/your@email.com/`. For an authenticated exact same-account probe, the Bridge resolves that compatibility path to the canonical `/your@email.com/` account home; it does not create a separate principal or storage namespace.
+If a request has no completion line, mark it as unfinished. If there are no DAV requests, say so and include just the failure category from any `TLS handshake failed` line.
+
+Keep account URLs, email addresses, passwords, authorization headers, tokens, contact and calendar data, and full logs private.

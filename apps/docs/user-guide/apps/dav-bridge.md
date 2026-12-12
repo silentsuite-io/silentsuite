@@ -162,15 +162,23 @@ You can always find these URLs on the dashboard at `http://localhost:37358/`.
 
 ### macOS Apple Internet Accounts HTTPS setup
 
-Most DAV clients can use the default local HTTP bridge URL. macOS Apple Internet Accounts is stricter: use **Advanced** setup with **Use SSL** checked and a trusted localhost certificate.
+On macOS, use **Manual** setup with the full HTTPS DAV URL from the Bridge dashboard.
 
-On the Mac that runs the bridge:
+On the Mac that runs the Bridge, open Terminal and run the setup command.
 
 ```bash
 silentsuite-bridge --setup-macos-apple-accounts
 ```
 
-Then trust the generated localhost certificate in **Keychain Access** with **Trust > Secure Sockets Layer (SSL)** set to **Always Trust**, restart the bridge, and use the `https://` DAV URLs shown in the dashboard.
+In **Keychain Access**, open the generated localhost certificate and set **Trust > Secure Sockets Layer (SSL)** to **Always Trust**. If Bridge starts at login, restart it with this command.
+
+```bash
+launchctl kickstart -k gui/$(id -u)/io.silentsuite.bridge
+```
+
+If you started Bridge manually, stop it with **Control-C** and run `silentsuite-bridge` again.
+
+Open `https://localhost:37358/` and copy your account's **CalDAV/CardDAV URL**. In **System Settings > Internet Accounts**, add a **CardDAV Account** first. Choose **Manual** and paste the full URL (for example, `https://localhost:37358/you@example.com/`) into **Server Address**. Use your SilentSuite account email and Bridge DAV password. Repeat for **CalDAV Account** with the same details.
 
 ::: warning HTTPS is all-or-nothing for one bridge profile
 Enabling bridge SSL switches every configured listener (loopback and remote) from HTTP to HTTPS. Existing Thunderbird, Evolution, or KDE clients configured with `http://localhost:37358/` must be updated to the dashboard's `https://` URL and may need to trust the same localhost certificate. Running simultaneous HTTP and HTTPS listeners is not part of this bridge mode. For a remote listener, the remote IP or hostname must also be in the certificate's SANs (see the Remote DAV Access section).

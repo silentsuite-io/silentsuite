@@ -481,12 +481,10 @@ def canonical_principal_alias_path(path: str, user: str) -> str:
     return path
 
 
-# Radicale answers 401 before reading the request body, and its server closes
-# the connection after every response. Closing a socket with unread body bytes
-# makes the OS send a TCP reset, which can make a client lose the 401 challenge
-# instead of retrying with credentials (Apple Contacts, issue #992). Reading a
-# small unread body first lets the connection close cleanly.
-_UNAUTHORIZED_BODY_DRAIN_LIMIT = 1024 * 1024
+# Radicale challenges and redirects discovery probes before reading the body.
+# Its server closes after each response, so unread bytes can cause a TCP reset
+# that costs the client the 401 challenge or the well-known redirect.
+_BODY_DRAIN_LIMIT = 1024 * 1024
 _BODY_DRAIN_CHUNK = 64 * 1024
 
 
@@ -535,7 +533,7 @@ def _drain_unread_body(environ, body: _TrackedRequestBody) -> str:
     remaining = _content_length(environ) - body.consumed
     if remaining <= 0:
         return "none"
-    if remaining > _UNAUTHORIZED_BODY_DRAIN_LIMIT:
+    if remaining > _BODY_DRAIN_LIMIT:
         return "skipped_large"
     try:
         while remaining > 0:
@@ -638,7 +636,9 @@ class Application(RadicaleApplication):
             activity.dav_request.reset(activity_token)
             _request_diagnostics.reset(token)
         details["duration"] = _duration_bucket(monotonic() - started)
-        if response[0].startswith("401 "):
+        if response[0].startswith("401 ") or (
+            method == "PROPFIND" and details["target"] == "well_known" and response[0].startswith("301 ")
+        ):
             details["drain"] = _drain_unread_body(environ, body) if body is not None else "none"
         status = _status_category(response[0])
         if evidence is not None:
