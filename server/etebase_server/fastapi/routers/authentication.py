@@ -22,15 +22,33 @@ from fastapi.responses import JSONResponse
 from typing_extensions import Literal
 
 from etebase_server.django import app_settings, models
-from etebase_server.django.models import HeldUsername, LoginEmailChange, SignupPass, UserInfo, sha256_hex
+from etebase_server.django.models import (
+    HeldUsername,
+    LoginEmailChange,
+    MfaPendingLogin,
+    SignupPass,
+    UserInfo,
+    sha256_hex,
+)
 from etebase_server.django.signals import user_signed_up
 from etebase_server.django.token_auth.models import REFRESH_GRACE_PERIOD, AuthToken, generate_key, get_default_expiry
 from etebase_server.django.utils import CallbackContext, create_user, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
+from .. import mfa_service
 from ..db_hack import django_db_cleanup_decorator
 from ..dependencies import AuthData, get_auth_data, get_authenticated_user, token_scheme
-from ..exceptions import AuthenticationFailed, HttpError, transform_validation_error
+from ..exceptions import (
+    AuthenticationFailed,
+    HttpError,
+    MfaAlreadyEnabled,
+    MfaChallengeExpired,
+    MfaDisabled,
+    MfaInvalidCode,
+    MfaRequired,
+    MfaTooManyAttempts,
+    transform_validation_error,
+)
 from ..msgpack import AuthMsgpackRoute, MsgpackResponse
 from ..utils import (
     BaseModel,
@@ -65,7 +83,7 @@ class LoginResponse(BaseModel):
     username: str
     challenge: bytes
     host: str
-    action: Literal["login", "changePassword", "changeLoginEmail"]
+    action: Literal["login", "changePassword", "changeLoginEmail", "mfaEnroll", "mfaDisable", "mfaRegenerate"]
 
 
 class UserOut(BaseModel):
@@ -137,7 +155,18 @@ class Login(Authentication):
             raise HttpError("invalid_response", "Invalid authentication response.") from None
 
 
-class ChangePasswordResponse(LoginResponse):
+class MfaStepUpFields(BaseModel):
+    """Optional step-up fields carried inside a signed request.
+
+    When MFA is enabled the server requires both; old clients fail closed
+    because they never populate them.
+    """
+
+    mfaMethod: t.Optional[Literal["totp", "recovery"]] = None
+    mfaCode: t.Optional[str] = None
+
+
+class ChangePasswordResponse(LoginResponse, MfaStepUpFields):
     loginPubkey: bytes
     encryptedContent: bytes
 
@@ -151,7 +180,7 @@ class ChangePassword(Authentication):
             raise HttpError("invalid_response", "Invalid authentication response.") from None
 
 
-class ChangeLoginEmailResponse(LoginResponse):
+class ChangeLoginEmailResponse(LoginResponse, MfaStepUpFields):
     newUsername: str
 
 
@@ -162,6 +191,47 @@ class ChangeLoginEmail(Authentication):
             return ChangeLoginEmailResponse(**msgpack_decode(self.response))
         except (msgpack.UnpackException, ValueError, TypeError):
             raise HttpError("invalid_response", "Invalid authentication response.") from None
+
+
+class MfaActionResponse(LoginResponse, MfaStepUpFields):
+    pass
+
+
+class MfaSignedRequest(Authentication):
+    @cached_property
+    def response_data(self) -> MfaActionResponse:
+        try:
+            return MfaActionResponse(**msgpack_decode(self.response))
+        except (msgpack.UnpackException, ValueError, TypeError):
+            raise HttpError("invalid_response", "Invalid authentication response.") from None
+
+
+class MfaVerifyIn(BaseModel):
+    mfaToken: str
+    method: Literal["totp", "recovery"]
+    code: str
+
+
+class MfaConfirmIn(BaseModel):
+    enrollmentToken: str
+    code: str
+
+
+class MfaEnrollOut(BaseModel):
+    secret: str
+    provisioningUri: str
+    enrollmentToken: str
+
+
+class MfaRecoveryCodesOut(BaseModel):
+    recoveryCodes: t.List[str]
+
+
+class MfaStatusOut(BaseModel):
+    enabled: bool
+    methods: t.List[str]
+    recoveryCodesRemaining: int
+    enrollmentAvailable: bool
 
 
 class UserSignup(BaseModel):
@@ -268,6 +338,8 @@ def login(data: Login, request: Request, refreshable: bool = False):
     host = request.headers.get("Host")
     # Reject bad proofs without queuing unauthenticated traffic on the row lock.
     validate_login_request(data.response_data, data, user, "login", host)
+    mfa_token = None
+    ret = None
     with transaction.atomic():
         # Password changes take the same lock. Replace get_login_user's cached
         # reverse relation before checking again and issuing a token.
@@ -275,9 +347,151 @@ def login(data: Login, request: Request, refreshable: bool = False):
         validate_login_request(data.response_data, data, user, "login", host)
         if refreshable and not User.objects.filter(pk=user.pk, is_active=True).exists():
             raise AuthenticationFailed(detail="User inactive or deleted.")
-        ret = LoginOut.from_orm(user, refreshable=refreshable)
+        if mfa_service.is_mfa_enabled(user):
+            # Fail before handing out a continuation if the server cannot
+            # decrypt the factor later.  This is the fail-closed boundary.
+            mfa_service.get_mfa_key()
+            mfa_token, _ = mfa_service.create_pending_login(user, refreshable=refreshable)
+        else:
+            ret = LoginOut.from_orm(user, refreshable=refreshable)
+    if mfa_token is not None:
+        # The transaction above committed the short-lived challenge; raising
+        # here must not roll it back.
+        raise MfaRequired(mfa_token, mfa_service.active_methods(user))
     user_logged_in.send(sender=user.__class__, request=None, user=user)
     return MsgpackResponse(ret, headers=SESSION_RESPONSE_HEADERS)
+
+
+def _validate_mfa_signed_proof(data: MfaSignedRequest, request: Request, user: UserType, action: str) -> None:
+    """Lock the login material and verify the password-derived signature."""
+    host = request.headers.get("Host")
+    with transaction.atomic():
+        user.userinfo = UserInfo.objects.select_for_update().get(owner=user)
+        validate_login_request(data.response_data, data, user, action, host)
+
+
+@authentication_router.post("/mfa/verify/", response_model=RefreshableLoginOut | LoginOut)
+def mfa_verify(data: MfaVerifyIn, request: Request):
+    ip_hash = mfa_service.ip_digest(request)
+    retry_after = mfa_service.check_rate_limit("mfa_verify", user=None, ip_hash=ip_hash)
+    if retry_after:
+        raise MfaTooManyAttempts(retry_after)
+    pending = mfa_service.get_pending_login(data.mfaToken)
+    if pending is None:
+        raise MfaInvalidCode()
+    user = pending.user
+    retry_after = mfa_service.check_rate_limit("mfa_verify", user=user, ip_hash=ip_hash)
+    if retry_after:
+        raise MfaTooManyAttempts(retry_after)
+    mfa_service.pending_login_result(pending)
+    if not User.objects.filter(pk=user.pk, is_active=True).exists() or not mfa_service.is_mfa_enabled(user):
+        mfa_service.consume_pending_login(pending)
+        raise MfaChallengeExpired()
+    try:
+        with transaction.atomic():
+            locked = MfaPendingLogin.objects.select_for_update().get(pk=pending.pk)
+            # Re-check after taking the row lock: a concurrent request may
+            # have consumed the challenge while we waited.
+            mfa_service.pending_login_result(locked)
+            if not mfa_service.verify_factor(user, data.method, data.code):
+                raise MfaInvalidCode()
+            mfa_service.consume_pending_login(locked)
+            ret = LoginOut.from_orm(user, refreshable=locked.refreshable)
+    except MfaInvalidCode:
+        failed = MfaPendingLogin.objects.filter(pk=pending.pk).first()
+        if failed is not None:
+            mfa_service.record_pending_failure(failed)
+        mfa_service.record_rate_limit_event("mfa_verify", user=user, ip_hash=ip_hash)
+        raise
+    mfa_service.audit("login_verified", user=user, request=request, method=data.method)
+    user_logged_in.send(sender=user.__class__, request=None, user=user)
+    return MsgpackResponse(ret, headers=SESSION_RESPONSE_HEADERS)
+
+
+@authentication_router.get("/mfa/status/", response_model=MfaStatusOut)
+def mfa_status(user: UserType = Depends(get_authenticated_user)):
+    enabled = mfa_service.is_mfa_enabled(user)
+    return MsgpackResponse(
+        MfaStatusOut(
+            enabled=enabled,
+            methods=mfa_service.active_methods(user),
+            recoveryCodesRemaining=mfa_service.recovery_codes_remaining(user),
+            enrollmentAvailable=settings.ETEBASE_MFA_ENROLLMENT_ENABLED and not enabled,
+        ),
+        headers=SESSION_RESPONSE_HEADERS,
+    )
+
+
+@authentication_router.post("/mfa/enroll/", response_model=MfaEnrollOut)
+def mfa_enroll(data: MfaSignedRequest, request: Request, auth_data: AuthData = Depends(get_auth_data)):
+    if not settings.ETEBASE_MFA_ENROLLMENT_ENABLED:
+        raise MfaDisabled()
+    user = auth_data.user
+    _validate_mfa_signed_proof(data, request, user, "mfaEnroll")
+    if mfa_service.is_mfa_enabled(user):
+        raise MfaAlreadyEnabled()
+    token, secret, uri = mfa_service.start_totp_enrollment(user)
+    mfa_service.audit("enrollment_started", user=user, request=request)
+    return MsgpackResponse(
+        MfaEnrollOut(secret=secret, provisioningUri=uri, enrollmentToken=token),
+        headers=SESSION_RESPONSE_HEADERS,
+    )
+
+
+@authentication_router.post("/mfa/confirm/", response_model=MfaRecoveryCodesOut)
+def mfa_confirm(data: MfaConfirmIn, request: Request, auth_data: AuthData = Depends(get_auth_data)):
+    if not settings.ETEBASE_MFA_ENROLLMENT_ENABLED:
+        raise MfaDisabled()
+    user = auth_data.user
+    ip_hash = mfa_service.ip_digest(request)
+    retry_after = mfa_service.check_rate_limit("mfa_enroll_confirm", user=user, ip_hash=ip_hash)
+    if retry_after:
+        raise MfaTooManyAttempts(retry_after)
+    try:
+        codes = mfa_service.confirm_totp_enrollment(user, data.enrollmentToken, data.code, keep_key=auth_data.token.key)
+    except MfaInvalidCode:
+        mfa_service.record_rate_limit_event("mfa_enroll_confirm", user=user, ip_hash=ip_hash)
+        raise
+    mfa_service.audit("enabled", user=user, request=request)
+    return MsgpackResponse(
+        MfaRecoveryCodesOut(recoveryCodes=mfa_service.format_recovery_codes(codes)),
+        headers=SESSION_RESPONSE_HEADERS,
+    )
+
+
+@authentication_router.post("/mfa/disable/", status_code=status.HTTP_204_NO_CONTENT, responses=permission_responses)
+def mfa_disable(data: MfaSignedRequest, request: Request, auth_data: AuthData = Depends(get_auth_data)):
+    # Disabling must stay possible even when new enrollment is disabled.
+    user = auth_data.user
+    _validate_mfa_signed_proof(data, request, user, "mfaDisable")
+    mfa_service.consume_step_up_factor(
+        user,
+        data.response_data.mfaMethod,
+        data.response_data.mfaCode,
+        scope="mfa_disable",
+        request=request,
+    )
+    mfa_service.disable_mfa(user, keep_key=auth_data.token.key)
+    mfa_service.audit("disabled", user=user, request=request)
+
+
+@authentication_router.post("/mfa/regenerate/", response_model=MfaRecoveryCodesOut)
+def mfa_regenerate(data: MfaSignedRequest, request: Request, auth_data: AuthData = Depends(get_auth_data)):
+    user = auth_data.user
+    _validate_mfa_signed_proof(data, request, user, "mfaRegenerate")
+    mfa_service.consume_step_up_factor(
+        user,
+        data.response_data.mfaMethod,
+        data.response_data.mfaCode,
+        scope="mfa_regenerate",
+        request=request,
+    )
+    codes = mfa_service.regenerate_recovery_codes(user, keep_key=auth_data.token.key)
+    mfa_service.audit("recovery_regenerated", user=user, request=request)
+    return MsgpackResponse(
+        MfaRecoveryCodesOut(recoveryCodes=mfa_service.format_recovery_codes(codes)),
+        headers=SESSION_RESPONSE_HEADERS,
+    )
 
 
 @authentication_router.post("/refresh_session/", response_model=RefreshOut, responses=permission_responses)
@@ -317,6 +531,18 @@ def logout(authorization: str = Depends(token_scheme)):
 def change_password(data: ChangePassword, request: Request, auth_data: AuthData = Depends(get_auth_data)):
     user = auth_data.user
     host = request.headers.get("Host")
+    # Reject bad proofs and factors without queuing unauthenticated traffic on
+    # the row lock.  The factor is checked before the password transaction so
+    # its replay counter and rate-limit event survive a later failure.
+    validate_login_request(data.response_data, data, user, "changePassword", host)
+    if mfa_service.is_mfa_enabled(user):
+        mfa_service.consume_step_up_factor(
+            user,
+            data.response_data.mfaMethod,
+            data.response_data.mfaCode,
+            scope="mfa_change_password",
+            request=request,
+        )
     with transaction.atomic():
         user.userinfo = UserInfo.objects.select_for_update().get(owner=user)
         validate_login_request(data.response_data, data, user, "changePassword", host)

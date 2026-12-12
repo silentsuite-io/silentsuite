@@ -1,0 +1,461 @@
+"""Database and policy helpers for the MFA login gate and enrollment flows.
+
+The cryptographic transforms live in :mod:`etebase_server.mfa`; this module
+owns the state machine, transactions, replay protection, rate limiting and
+audit logging.  Routers stay thin so every path uses the same invariants.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import logging
+import secrets
+import urllib.parse
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import F, Q
+from django.utils import timezone
+from fastapi import Request
+
+from etebase_server import mfa
+from etebase_server.django.models import (
+    MfaPendingLogin,
+    MfaRateLimitEvent,
+    MfaRecoveryCode,
+    MfaState,
+    sha256_hex,
+)
+from etebase_server.django.token_auth.models import AuthToken
+from etebase_server.myauth.models import UserType
+
+from .exceptions import (
+    MfaAlreadyEnabled,
+    MfaChallengeExpired,
+    MfaEnrollmentExpired,
+    MfaInvalidCode,
+    MfaNotEnabled,
+    MfaStepUpRequired,
+    MfaTooManyAttempts,
+    MfaUnavailable,
+)
+
+logger = logging.getLogger("etebase_server.mfa")
+audit_logger = logging.getLogger("etebase_server.mfa.audit")
+
+PENDING_LOGIN_TTL = timedelta(minutes=5)
+ENROLLMENT_TTL = timedelta(minutes=15)
+MAX_PENDING_ATTEMPTS = 5
+MAX_ACTIVE_PENDING_LOGINS = 5
+RATE_LIMIT_WINDOW = timedelta(minutes=15)
+RATE_LIMIT_RETENTION = timedelta(days=1)
+
+# scope -> (failed attempts allowed per account, failed attempts allowed per source)
+RATE_LIMITS = {
+    "mfa_verify": (10, 30),
+    "mfa_enroll_confirm": (20, 60),
+    "mfa_disable": (10, 30),
+    "mfa_regenerate": (10, 30),
+    "mfa_change_password": (10, 30),
+    "mfa_login_email": (10, 30),
+}
+
+
+def get_mfa_key() -> bytes:
+    """Return the configured MFA encryption key, failing closed if unusable."""
+    try:
+        return mfa.decode_encryption_key(settings.ETEBASE_MFA_ENCRYPTION_KEY)
+    except Exception as exc:
+        # The message names the setting but never contains key material.
+        logger.error("MFA is unavailable: %s", exc)
+        raise MfaUnavailable() from None
+
+
+def is_mfa_enabled(user: UserType) -> bool:
+    return MfaState.objects.filter(user=user, totp_enabled_at__isnull=False).exists()
+
+
+def active_methods(user: UserType) -> list[str]:
+    if not is_mfa_enabled(user):
+        return []
+    methods = ["totp"]
+    if MfaRecoveryCode.objects.filter(user=user, consumed_at__isnull=True).exists():
+        methods.append("recovery")
+    return methods
+
+
+def recovery_codes_remaining(user: UserType) -> int:
+    return MfaRecoveryCode.objects.filter(user=user, consumed_at__isnull=True).count()
+
+
+def format_recovery_codes(codes: list[str]) -> list[str]:
+    return [mfa.format_recovery_code(code) for code in codes]
+
+
+def create_pending_login(user: UserType, *, refreshable: bool) -> tuple[str, MfaPendingLogin]:
+    """Create the short-lived continuation returned after password proof.
+
+    The raw token is returned to the caller exactly once; only its SHA-256
+    digest is stored.  A password holder cannot grow the table without bound:
+    at most five live challenges exist per account.
+    """
+    now = timezone.now()
+    token = "mfa_" + secrets.token_urlsafe(32)
+    with transaction.atomic():
+        active = MfaPendingLogin.objects.filter(user=user, consumed_at__isnull=True, expires_at__gt=now)
+        if active.count() >= MAX_ACTIVE_PENDING_LOGINS:
+            oldest = active.order_by("created_at").first()
+            if oldest is not None:
+                MfaPendingLogin.objects.filter(pk=oldest.pk).update(consumed_at=now)
+        pending = MfaPendingLogin.objects.create(
+            user=user,
+            challenge_hash=sha256_hex(token),
+            expires_at=now + PENDING_LOGIN_TTL,
+            refreshable=refreshable,
+        )
+    return token, pending
+
+
+def get_pending_login(token: str, *, for_update: bool = False) -> MfaPendingLogin | None:
+    if not isinstance(token, str) or not token.startswith("mfa_") or len(token) > 128:
+        return None
+    queryset = MfaPendingLogin.objects.select_related("user")
+    if for_update:
+        queryset = queryset.select_for_update()
+    return queryset.filter(challenge_hash=sha256_hex(token)).first()
+
+
+def consume_pending_login(pending: MfaPendingLogin, now=None) -> None:
+    MfaPendingLogin.objects.filter(pk=pending.pk, consumed_at__isnull=True).update(consumed_at=now or timezone.now())
+
+
+def record_pending_failure(pending: MfaPendingLogin) -> bool:
+    """Increment the attempt counter. Returns True when the challenge is burned."""
+    now = timezone.now()
+    MfaPendingLogin.objects.filter(pk=pending.pk, consumed_at__isnull=True).update(
+        attempts=F("attempts") + 1, last_attempt_at=now
+    )
+    pending.refresh_from_db(fields=["attempts", "consumed_at", "last_attempt_at"])
+    if pending.attempts >= MAX_PENDING_ATTEMPTS and pending.consumed_at is None:
+        pending.consumed_at = now
+        pending.save(update_fields=["consumed_at"])
+    return pending.consumed_at is not None
+
+
+def verify_totp_for_user(user: UserType, code: str) -> bool:
+    """Verify a TOTP and advance the replay counter atomically.
+
+    Must run inside a transaction.  Returning False covers both a wrong code
+    and a replayed step; callers must not distinguish the two.
+    """
+    state = MfaState.objects.select_for_update().filter(user=user, totp_enabled_at__isnull=False).first()
+    if state is None or not state.totp_secret:
+        return False
+    if state.encryption_key_version != 1:
+        logger.error("MFA state uses unsupported key version %s", state.encryption_key_version)
+        raise MfaUnavailable()
+    key = get_mfa_key()
+    try:
+        secret = mfa.decrypt_totp_secret(bytes(state.totp_secret), key)
+    except Exception:
+        logger.exception("MFA TOTP secret could not be decrypted")
+        raise MfaUnavailable() from None
+    candidate = mfa.verify_totp(secret, code)
+    if candidate is None:
+        return False
+    updated = (
+        MfaState.objects.filter(pk=state.pk)
+        .filter(Q(last_accepted_totp_step__isnull=True) | Q(last_accepted_totp_step__lt=candidate))
+        .update(last_accepted_totp_step=candidate)
+    )
+    return updated == 1
+
+
+def verify_recovery_code(user: UserType, code: str) -> bool:
+    """Consume a matching recovery code with a single conditional update."""
+    try:
+        digest = mfa.recovery_code_hash(code)
+    except ValueError:
+        return False
+    updated = MfaRecoveryCode.objects.filter(
+        user=user, code_hash=digest, consumed_at__isnull=True
+    ).update(consumed_at=timezone.now())
+    return updated == 1
+
+
+def generate_recovery_codes(user: UserType) -> list[str]:
+    """Create one batch of recovery codes and store only their digests.
+
+    The caller is responsible for deleting an older batch inside the same
+    transaction when regenerating.
+    """
+    codes = mfa.generate_recovery_codes()
+    batch_id = uuid.uuid4()
+    MfaRecoveryCode.objects.bulk_create(
+        [
+            MfaRecoveryCode(
+                user=user,
+                code_hash=mfa.recovery_code_hash(code),
+                batch_id=batch_id,
+            )
+            for code in codes
+        ]
+    )
+    return codes
+
+
+def revoke_other_sessions(user: UserType, *, keep_key: str | None = None, clear_keep_refresh: bool = False) -> None:
+    """Revoke sessions after a security-state change.
+
+    When ``keep_key`` is given the current session survives; setting
+    ``clear_keep_refresh`` also removes its refresh grant so a stolen refresh
+    token cannot outlive an MFA enable/disable/regenerate.
+    """
+    sessions = AuthToken.objects.filter(user=user)
+    if keep_key is None:
+        sessions.delete()
+        return
+    if clear_keep_refresh:
+        sessions.filter(key=keep_key).update(refresh_digest=None)
+    sessions.exclude(key=keep_key).delete()
+
+
+def invalidate_pending_logins(user: UserType) -> None:
+    MfaPendingLogin.objects.filter(user=user, consumed_at__isnull=True).update(consumed_at=timezone.now())
+
+
+def client_ip(request: Request) -> str:
+    if settings.ETEBASE_BEHIND_PROXY:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",", 1)[0].strip()
+    return request.client.host if request.client else ""
+
+
+def ip_digest(request: Request) -> str | None:
+    address = client_ip(request)
+    if not address:
+        return None
+    return hmac.new(settings.SECRET_KEY.encode("utf-8"), address.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _retry_after(oldest_created_at, now) -> int:
+    remaining = (oldest_created_at + RATE_LIMIT_WINDOW - now).total_seconds()
+    return max(1, int(remaining) + 1)
+
+
+def check_rate_limit(scope: str, *, user: UserType | None, ip_hash: str | None) -> int:
+    """Return 0 when allowed, otherwise the Retry-After seconds."""
+    account_limit, ip_limit = RATE_LIMITS.get(scope, (10, 30))
+    now = timezone.now()
+    cutoff = now - RATE_LIMIT_WINDOW
+    if user is not None:
+        events = MfaRateLimitEvent.objects.filter(scope=scope, user=user, created_at__gt=cutoff)
+        if events.count() >= account_limit:
+            oldest = events.order_by("created_at").values_list("created_at", flat=True).first()
+            if oldest is not None:
+                return _retry_after(oldest, now)
+    if ip_hash:
+        events = MfaRateLimitEvent.objects.filter(scope=scope, ip_hash=ip_hash, created_at__gt=cutoff)
+        if events.count() >= ip_limit:
+            oldest = events.order_by("created_at").values_list("created_at", flat=True).first()
+            if oldest is not None:
+                return _retry_after(oldest, now)
+    return 0
+
+
+def record_rate_limit_event(scope: str, *, user: UserType | None, ip_hash: str | None) -> None:
+    MfaRateLimitEvent.objects.create(scope=scope, user=user, ip_hash=ip_hash)
+
+
+def cleanup_rate_limit_events(now=None) -> int:
+    cutoff = (now or timezone.now()) - RATE_LIMIT_RETENTION
+    deleted, _ = MfaRateLimitEvent.objects.filter(created_at__lt=cutoff).delete()
+    return deleted
+
+
+def audit(event: str, *, user: UserType | None = None, request: Request | None = None, **fields) -> None:
+    """Write a structured audit line without factor values or bearer secrets."""
+    request_id = request.headers.get("x-request-id") if request is not None else None
+    safe_fields = " ".join(
+        f"{key}={value}" for key, value in fields.items() if value is not None and key not in {"code", "token", "secret"}
+    )
+    audit_logger.info(
+        "mfa_event=%s user_id=%s request_id=%s %s",
+        event,
+        getattr(user, "pk", None),
+        request_id or "-",
+        safe_fields,
+    )
+
+
+def provisioning_uri(user: UserType, secret: bytes) -> str:
+    issuer = settings.ETEBASE_MFA_ISSUER
+    label = urllib.parse.quote(f"{issuer}:{user.username or user.email}", safe="")
+    secret_b32 = base64.b32encode(secret).decode("ascii").rstrip("=")
+    query = urllib.parse.urlencode(
+        {
+            "secret": secret_b32,
+            "issuer": issuer,
+            "algorithm": "SHA1",
+            "digits": mfa.TOTP_DIGITS,
+            "period": mfa.TOTP_PERIOD_SECONDS,
+        }
+    )
+    return f"otpauth://totp/{label}?{query}"
+
+
+def start_totp_enrollment(user: UserType) -> tuple[str, str, str]:
+    """Create a pending TOTP secret. Returns (enrollment token, manual key, URI)."""
+    key = get_mfa_key()
+    secret = mfa.generate_totp_secret()
+    ciphertext = mfa.encrypt_totp_secret(secret, key)
+    token = mfa.generate_enrollment_token()
+    now = timezone.now()
+    with transaction.atomic():
+        # Serialize concurrent enrollment attempts on the account.
+        type(user).objects.select_for_update().get(pk=user.pk)
+        state = MfaState.objects.select_for_update().filter(user=user).first()
+        if state is not None and state.totp_enabled_at is not None:
+            raise MfaAlreadyEnabled()
+        if state is None:
+            state = MfaState(user=user)
+        state.totp_secret = ciphertext
+        state.encryption_key_version = 1
+        state.totp_enabled_at = None
+        state.last_accepted_totp_step = None
+        state.totp_pending_expires_at = now + ENROLLMENT_TTL
+        state.enrollment_token_hash = mfa.hash_token(token)
+        state.save()
+    secret_b32 = base64.b32encode(secret).decode("ascii").rstrip("=")
+    return token, secret_b32, provisioning_uri(user, secret)
+
+
+def confirm_totp_enrollment(
+    user: UserType, enrollment_token: str, code: str, *, keep_key: str | None = None
+) -> list[str]:
+    """Confirm the first TOTP, activate MFA and return the recovery codes once."""
+    now = timezone.now()
+    with transaction.atomic():
+        state = MfaState.objects.select_for_update().filter(user=user).first()
+        if state is None or state.totp_enabled_at is not None or not state.totp_secret:
+            raise MfaNotEnabled()
+        if state.totp_pending_expires_at is None or state.totp_pending_expires_at <= now:
+            raise MfaEnrollmentExpired()
+        if not state.enrollment_token_hash or not hmac.compare_digest(
+            state.enrollment_token_hash, mfa.hash_token(enrollment_token)
+        ):
+            raise MfaInvalidCode()
+        key = get_mfa_key()
+        try:
+            secret = mfa.decrypt_totp_secret(bytes(state.totp_secret), key)
+        except Exception:
+            logger.exception("MFA enrollment secret could not be decrypted")
+            raise MfaUnavailable() from None
+        candidate = mfa.verify_totp(secret, code)
+        if candidate is None:
+            raise MfaInvalidCode()
+        state.totp_enabled_at = now
+        state.last_accepted_totp_step = candidate
+        state.totp_pending_expires_at = None
+        state.enrollment_token_hash = None
+        state.save(
+            update_fields=[
+                "totp_enabled_at",
+                "last_accepted_totp_step",
+                "totp_pending_expires_at",
+                "enrollment_token_hash",
+                "updated_at",
+            ]
+        )
+        MfaRecoveryCode.objects.filter(user=user).delete()
+        codes = generate_recovery_codes(user)
+        invalidate_pending_logins(user)
+        revoke_other_sessions(user, keep_key=keep_key, clear_keep_refresh=True)
+    return codes
+
+
+def verify_factor(user: UserType, method: str, code: str) -> bool:
+    if method == "totp":
+        return verify_totp_for_user(user, code)
+    if method == "recovery":
+        return verify_recovery_code(user, code)
+    return False
+
+
+def consume_step_up_factor(
+    user: UserType, method: str | None, code: str | None, *, scope: str, request: Request
+) -> None:
+    """Require and consume a factor for a sensitive authenticated action.
+
+    The caller has already proved password possession by signing the request,
+    so a missing or wrong factor must fail closed.  Verification runs in its
+    own transaction: the replay counter and any rate-limit event must survive
+    a later failure of the action itself.
+    """
+    if not is_mfa_enabled(user):
+        raise MfaNotEnabled()
+    ip_hash = ip_digest(request)
+    retry_after = check_rate_limit(scope, user=user, ip_hash=ip_hash)
+    if retry_after:
+        raise MfaTooManyAttempts(retry_after)
+    if method not in ("totp", "recovery") or not code:
+        raise MfaStepUpRequired(active_methods(user))
+    with transaction.atomic():
+        valid = verify_factor(user, method, code)
+    if not valid:
+        record_rate_limit_event(scope, user=user, ip_hash=ip_hash)
+        raise MfaInvalidCode()
+
+
+def disable_mfa(user: UserType, *, keep_key: str | None = None) -> None:
+    with transaction.atomic():
+        state = MfaState.objects.select_for_update().filter(user=user, totp_enabled_at__isnull=False).first()
+        if state is None:
+            raise MfaNotEnabled()
+        state.totp_secret = None
+        state.totp_enabled_at = None
+        state.last_accepted_totp_step = None
+        state.totp_pending_expires_at = None
+        state.enrollment_token_hash = None
+        state.save(
+            update_fields=[
+                "totp_secret",
+                "totp_enabled_at",
+                "last_accepted_totp_step",
+                "totp_pending_expires_at",
+                "enrollment_token_hash",
+                "updated_at",
+            ]
+        )
+        MfaRecoveryCode.objects.filter(user=user).delete()
+        invalidate_pending_logins(user)
+        revoke_other_sessions(user, keep_key=keep_key, clear_keep_refresh=True)
+
+
+def regenerate_recovery_codes(user: UserType, *, keep_key: str | None = None) -> list[str]:
+    with transaction.atomic():
+        state = MfaState.objects.select_for_update().filter(user=user, totp_enabled_at__isnull=False).first()
+        if state is None:
+            raise MfaNotEnabled()
+        MfaRecoveryCode.objects.filter(user=user).delete()
+        codes = generate_recovery_codes(user)
+        invalidate_pending_logins(user)
+        revoke_other_sessions(user, keep_key=keep_key, clear_keep_refresh=True)
+    return codes
+
+
+def pending_login_result(pending: MfaPendingLogin) -> None:
+    """Raise the right error for a pending challenge that cannot be used."""
+    now = timezone.now()
+    if pending.consumed_at is not None:
+        raise MfaChallengeExpired()
+    if pending.expires_at <= now:
+        consume_pending_login(pending, now)
+        raise MfaChallengeExpired()
+    if pending.attempts >= MAX_PENDING_ATTEMPTS:
+        raise MfaTooManyAttempts(max(1, int((pending.expires_at - now).total_seconds()) + 1))

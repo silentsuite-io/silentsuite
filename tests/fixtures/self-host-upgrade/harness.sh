@@ -127,12 +127,15 @@ else:
 # revision, platform, migrations, runtime identity and volume writes are real.
 : > "$FIXTURE_WORK/images"
 mkdir "$FIXTURE_WORK/build"
-cat > "$FIXTURE_WORK/build/0042_upgrade_fixture.py" <<'PYTHON'
+# Depend on the newest real migration so the injected one stays the single leaf.
+FIXTURE_MIGRATION_LEAF=$(cd "$ROOT/server/etebase_server/django/migrations" && ls 0*.py | sort | tail -n 1)
+FIXTURE_MIGRATION_LEAF=${FIXTURE_MIGRATION_LEAF%.py}
+cat > "$FIXTURE_WORK/build/0042_upgrade_fixture.py" <<PYTHON
 from django.db import migrations
 
 
 class Migration(migrations.Migration):
-    dependencies = [("django_etebase", "0041_signup_pass")]
+    dependencies = [("django_etebase", "$FIXTURE_MIGRATION_LEAF")]
     operations = [migrations.RunSQL("CREATE TABLE upgrade_fixture_migrated (verified integer)")]
 PYTHON
 for tag in "$FIXTURE_TRANSITIONAL" "$FIXTURE_TRANSFERRED" "$FIXTURE_NEXT"; do
