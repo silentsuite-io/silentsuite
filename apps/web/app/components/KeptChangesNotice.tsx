@@ -75,9 +75,12 @@ function KeptChangesNoticeBody({ summary, onDeleted }: { summary: DeviceKeptChan
   })
 
   const count = summary.count
+  // Note text stored after the session end, under a key this browser keeps: said apart, and deleted with the rest.
+  const storedAfterEnd = summary.storedAfterEnd
+  const total = count + (storedAfterEnd?.count ?? 0)
   // Sending stops at the earliest keep's own time of day, so the time is shown with the date, in this
   // browser's zone: the provider's zone is the server's.
-  const date = format.dateTime(new Date(summary.keptUntil), {
+  const formatUntil = (until: number) => format.dateTime(new Date(until), {
     dateStyle: 'long',
     timeStyle: 'short',
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -108,12 +111,13 @@ function KeptChangesNoticeBody({ summary, onDeleted }: { summary: DeviceKeptChan
       className="space-y-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-800 dark:text-amber-200"
     >
       <p className="font-medium">{t('title')}</p>
-      <p>{t('kept', { count, date })}</p>
-      <p>{t('howToSend', { count })}</p>
+      {count > 0 && <p>{t('kept', { count, date: formatUntil(summary.keptUntil) })}</p>}
+      {storedAfterEnd && <p>{t('storedAfterEnd', { count: storedAfterEnd.count, date: formatUntil(storedAfterEnd.keptUntil) })}</p>}
+      <p>{t('howToSend', { count: total })}</p>
       {failed && <p role="alert" className="text-red-700 dark:text-red-400">{t('deleteFailed')}</p>}
       {confirming ? (
         <div className="space-y-2">
-          <p>{t('confirmDelete', { count })}</p>
+          <p>{t('confirmDelete', { count: total })}</p>
           <div className="flex flex-wrap items-center gap-2">
             <Button ref={confirmRef} type="button" variant="outline" disabled={deleting} onClick={() => { void deleteNow() }}>
               {t('confirm')}

@@ -21,6 +21,14 @@
  * Delete now. Every kept change is deleted 30 days after it was kept, unreadable
  * ones included.
  *
+ * Note text that a tab still signed in to the account stored after another tab
+ * ended its session stays in the offline queue, held, under the envelope key that
+ * tab put back (offline-queue asQueueWriter, data-cache sealQueuePayload): not
+ * under the account key, so this browser can open it. It makes the same promises
+ * as a kept change: the sign-in page counts it, Delete now deletes it, it is
+ * deleted 30 days after it was queued, and another account's sign-in deletes it
+ * (clearOtherAccounts). A sign-in as the account finds it in its queue.
+ *
  * Nothing here logs record content, note text, keys or the account's server.
  */
 import { create } from 'zustand'
@@ -38,6 +46,8 @@ import {
   type OfflineQueueAccountGuard,
   type QueueEntry,
   type SessionEndHold,
+  deleteNoteTextQueuedAfterSessionEnd,
+  getNoteTextQueuedAfterSessionEnd,
 } from '@/app/lib/offline-queue'
 import {
   openQueuePayload,
@@ -645,7 +655,8 @@ function itemRevisionReader(read: ((record: QueueEntry) => Promise<string | null
 
 /**
  * Deletes another account's kept changes, and those past 30 days by their stored time, as a
- * return does first (#1267). Needs no cache, so it also runs when a return cannot.
+ * return does first (#1267), and another account's note text stored after a session end, which the
+ * sign-in page counts with them. Needs no cache, so it also runs when a return cannot.
  */
 export async function deleteOtherKeptChanges(accountFingerprint: string, accountEpoch: number, now = Date.now(), storageStepMs = STORAGE_STEP_MS): Promise<void> {
   const clock = stepClock(storageStepMs)
@@ -653,6 +664,14 @@ export async function deleteOtherKeptChanges(accountFingerprint: string, account
     const all = await clock.step(readAll())
     assertCurrentAccountEpoch(accountEpoch)
     await deleteNotReturnable(all, accountFingerprint, () => isCurrent(accountEpoch) && !clock.expired, now, clock)
+    assertCurrentAccountEpoch(accountEpoch)
+    // A sign-up deletes it here, as it deletes the kept changes it is counted with; a login's queue clear
+    // (clearOtherAccounts) already did. The account boundary is checked in the delete's own transaction.
+    const deleted = await clock.step(deleteNoteTextQueuedAfterSessionEnd(
+      (record) => record.accountFingerprint !== accountFingerprint,
+      () => isCurrent(accountEpoch) && !clock.expired,
+    ))
+    if (deleted > 0) void refreshKeptChanges()
     assertCurrentAccountEpoch(accountEpoch)
   })()
   return Promise.race([work, clock.timedOut])
@@ -729,10 +748,11 @@ export async function restoreKeptChanges(input: {
 }): Promise<RestoreResult> {
   const clock = stepClock(input.storageStepMs ?? STORAGE_STEP_MS)
   const any = await Promise.race([clock.step(readAll()), clock.timedOut])
-  if (any.length === 0) return { restored: 0, unreadable: 0, unreadableIds: [], changedIds: [] }
   // Deleting another account's kept changes, and expired ones, sends nothing and needs no lock: they go
-  // at this start even when it cannot take the lock, or in a browser without Web Locks.
+  // at this start even when it cannot take the lock, or in a browser without Web Locks. Another account's
+  // note text stored after a session end goes with them, also when no change is kept.
   await deleteOtherKeptChanges(input.accountFingerprint, input.accountEpoch, input.now, input.storageStepMs)
+  if (any.length === 0) return { restored: 0, unreadable: 0, unreadableIds: [], changedIds: [] }
   if (!hasReplayLock()) {
     logger.warn('[kept-changes] Kept changes are not returned in a browser without Web Locks')
     return { restored: 0, unreadable: 0, unreadableIds: [], changedIds: [] }
@@ -953,30 +973,49 @@ export async function deleteKeptChanges(current?: () => boolean, accountFingerpr
   return deleteWhere((change) => accountFingerprint === undefined || !change || change.accountFingerprint === accountFingerprint, current)
 }
 
+/** Starts the id, in the sign-in page's list, of note text stored after a session end; kept change ids are hex. */
+const TEXT_STORED_AFTER_END = 'text-after-end:'
+
+/** Note text stored after a session end, while within 30 days of when it was queued. */
+async function readTextStoredAfterEnd(now: number): Promise<QueueEntry[]> {
+  return (await getNoteTextQueuedAfterSessionEnd()).filter((record) => record.createdAt + KEPT_CHANGES_MS > now)
+}
+
 /**
- * Delete now: deletes the kept changes `ids` names, those the notice counted, under the exclusive replay
- * lock, so a sign-in returning them in another tab runs wholly before or after it, and changes kept
- * meanwhile stay. Resolves how many it deleted: none when that return took them. Throws
- * ReplayLockNotGrantedError when the lock is not granted in time.
+ * Delete now: deletes the kept changes `ids` names, those the notice counted, and the note text stored
+ * after a session end it names, under the exclusive replay lock, so a sign-in returning them in another
+ * tab runs wholly before or after it, and changes kept meanwhile stay. Resolves how many it deleted: none
+ * when that return took them, or, for that text, once a sign-in as its account made it that session's
+ * again. Throws ReplayLockNotGrantedError when the lock is not granted in time.
  */
 export async function deleteKeptChangesNow(ids: readonly string[], lockWaitMs = REPLAY_LOCK_WAIT_MS): Promise<number> {
   const clock = stepClock(STORAGE_STEP_MS)
+  const keptIds = ids.filter((id) => !id.startsWith(TEXT_STORED_AFTER_END))
+  const textIds = new Set(ids.filter((id) => id.startsWith(TEXT_STORED_AFTER_END)).map((id) => id.slice(TEXT_STORED_AFTER_END.length)))
   const deleteAll = async () => {
-    const count = (await clock.step(readAll())).filter((change) => ids.includes(change.id)).length
-    await clock.step(deleteWhere((change) => change !== null && ids.includes(change.id)))
-    return count
+    const count = (await clock.step(readAll())).filter((change) => keptIds.includes(change.id)).length
+    await clock.step(deleteWhere((change) => change !== null && keptIds.includes(change.id)))
+    if (textIds.size === 0) return count
+    const text = await clock.step(deleteNoteTextQueuedAfterSessionEnd((record) => textIds.has(record.id)))
+    if (text > 0) void refreshKeptChanges()
+    return count + text
   }
   // Without Web Locks nothing is returned in this browser, so nothing can race the delete.
   if (!hasReplayLock()) return deleteAll()
   return underExclusiveLock(clock, lockWaitMs, deleteAll)
 }
 
-/** Deletes kept changes older than 30 days; run at every start. */
+/** Deletes kept changes older than 30 days, and note text stored after a session end 30 days ago; run at every start. */
 export async function deleteExpiredKeptChanges(now = Date.now()): Promise<void> {
   try {
     await deleteWhere((change) => !change || change.keptAt + KEPT_CHANGES_MS <= now)
   } catch (err) {
     logger.warn('[kept-changes] Expired changes could not be deleted', getSafeErrorDetails(err))
+  }
+  try {
+    if (await deleteNoteTextQueuedAfterSessionEnd((record) => !(record.createdAt + KEPT_CHANGES_MS > now)) > 0) void refreshKeptChanges()
+  } catch (err) {
+    logger.warn('[kept-changes] Expired note text stored after a session end could not be deleted', getSafeErrorDetails(err))
   }
 }
 
@@ -987,9 +1026,18 @@ interface HeldKeptChanges {
   summary: KeptChangesSummary
 }
 
-/** The kept changes on this device, for the sign-in page: Delete now deletes these ids only. */
+/**
+ * The kept changes on this device, for the sign-in page: `count` and `keptUntil` are theirs alone (when
+ * there are none, `keptUntil` is the text's). Delete now deletes these ids only, which name the note text
+ * stored after a session end too.
+ */
 export interface DeviceKeptChanges extends KeptChangesSummary {
   ids: readonly string[]
+  /**
+   * Note text a tab still signed in stored after its account's session ended here, under a key this
+   * browser keeps rather than the account key; `keptUntil` is when the first of it is past 30 days.
+   */
+  storedAfterEnd?: KeptChangesSummary
 }
 
 interface KeptChangesState {
@@ -1032,10 +1080,29 @@ export async function refreshKeptChanges(): Promise<void> {
   try {
     const now = Date.now()
     const live = (await readAll()).filter((change) => change.keptAt + KEPT_CHANGES_MS > now)
-    const summary: DeviceKeptChanges | null = live.length === 0 ? null : {
+    // A queue that cannot be read is not taken as holding no such text: the text the page last
+    // counted stays counted, with its ids for Delete now, until a read succeeds. The kept changes
+    // still update.
+    let storedAfterEnd: KeptChangesSummary | undefined
+    let textIds: string[]
+    try {
+      const text = await readTextStoredAfterEnd(now)
+      storedAfterEnd = text.length === 0 ? undefined : {
+        count: text.length,
+        keptUntil: Math.min(...text.map((record) => record.createdAt)) + KEPT_CHANGES_MS,
+      }
+      textIds = text.map((record) => `${TEXT_STORED_AFTER_END}${record.id}`)
+    } catch (err) {
+      logger.warn('[kept-changes] Note text stored after a session end could not be read', getSafeErrorDetails(err))
+      const shown = useKeptChangesStore.getState().summary
+      storedAfterEnd = shown?.storedAfterEnd
+      textIds = (shown?.ids ?? []).filter((id) => id.startsWith(TEXT_STORED_AFTER_END))
+    }
+    const summary: DeviceKeptChanges | null = live.length === 0 && !storedAfterEnd ? null : {
       count: live.length,
-      keptUntil: Math.min(...live.map((change) => change.keptAt)) + KEPT_CHANGES_MS,
-      ids: live.map((change) => change.id),
+      keptUntil: live.length > 0 ? Math.min(...live.map((change) => change.keptAt)) + KEPT_CHANGES_MS : storedAfterEnd!.keptUntil,
+      ids: [...live.map((change) => change.id), ...textIds],
+      ...(storedAfterEnd ? { storedAfterEnd } : {}),
     }
     const { unreadable, changed } = useKeptChangesStore.getState()
     const stillUnreadable = unreadable ? await readHeld(unreadable.accountFingerprint, unreadable.ids) : null

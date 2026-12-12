@@ -823,8 +823,9 @@ describe('useEtebaseStore.initialize incremental domain loading', () => {
 
     expect(keptMock.restoreKeptChanges).toHaveBeenCalledTimes(1)
     expect(keptMock.restoreKeptChanges).toHaveBeenCalledWith({ account: { id: 'account' }, accountFingerprint: 'fingerprint', accountEpoch: expect.any(Number), itemRevision: expect.any(Function) })
-    // The queue takes this account's writes again, even after its last session ended here.
-    expect(offlineQueueMock.reopenAfterSessionEnd).toHaveBeenCalledWith('fingerprint')
+    // The queue takes this account's writes again, even after its last session ended here; note text
+    // a tab stored after that end goes first once it is 30 days old, as kept changes do.
+    expect(offlineQueueMock.reopenAfterSessionEnd).toHaveBeenCalledWith('fingerprint', 30 * 24 * 60 * 60 * 1000)
     expect(offlineQueueMock.reopenAfterSessionEnd.mock.invocationCallOrder[0]).toBeLessThan(keptMock.restoreKeptChanges.mock.invocationCallOrder[0]!)
     expect(keptMock.restoreKeptChanges.mock.invocationCallOrder[0]).toBeLessThan(coreMock.listCollections.mock.invocationCallOrder[0]!)
     expect(keptMock.reportUnreadableKeptChanges).toHaveBeenCalledWith(null, [], [])

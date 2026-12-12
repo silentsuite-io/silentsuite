@@ -71,6 +71,29 @@ describe('sign-in page notice for kept changes (#1267)', () => {
     expect(screen.getByText('Sign in to the same account to send them. Signing in to another account, or signing up, deletes them.')).toBeInTheDocument()
   })
 
+  it('says how many notes have text another tab stored after the session ended, what it is encrypted with and when it is deleted, and counts it in Delete now', async () => {
+    useKeptChangesStore.setState({ summary: { count: 2, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1', 'kept-2', 'text-1'], storedAfterEnd: { count: 1, keptUntil: Date.UTC(2027, 0, 8, 12) } } })
+    renderNotice()
+
+    expect(screen.getByText(/Your session ended before 2 changes reached the server\./)).toBeInTheDocument()
+    expect(screen.getByText('Another tab stored the unsaved text of 1 note after the session ended. It is encrypted with a key this browser keeps, not with your account key, so this browser can decrypt it. It is deleted the first time SilentSuite opens here after January 8, 2027 at 12:00 PM.')).toBeInTheDocument()
+    expect(screen.getByText('Sign in to the same account to send them. Signing in to another account, or signing up, deletes them.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete now' }))
+    expect(screen.getByText("Delete 3 kept changes? They haven't reached the server and can't be recovered.")).toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete' })) })
+    expect(kept.deleteKeptChangesNow).toHaveBeenCalledWith(['kept-1', 'kept-2', 'text-1'])
+  })
+
+  it('shows only that text when nothing else is kept', () => {
+    useKeptChangesStore.setState({ summary: { count: 0, keptUntil: Date.UTC(2027, 0, 8, 12), ids: ['text-1', 'text-2'], storedAfterEnd: { count: 2, keptUntil: Date.UTC(2027, 0, 8, 12) } } })
+    renderNotice()
+
+    expect(screen.queryByText(/Your session ended before/)).toBeNull()
+    expect(screen.getByText('Another tab stored the unsaved text of 2 notes after the session ended. It is encrypted with a key this browser keeps, not with your account key, so this browser can decrypt it. Each text is deleted the first time SilentSuite opens here 30 days after it was first stored, the first after January 8, 2027 at 12:00 PM.')).toBeInTheDocument()
+    expect(screen.getByText('Sign in to the same account to send them. Signing in to another account, or signing up, deletes them.')).toBeInTheDocument()
+  })
+
   it("shows until when they can be sent in this browser's time zone, not the server's", () => {
     process.env.TZ = 'Europe/Berlin'
     useKeptChangesStore.setState({ summary: { count: 2, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1', 'kept-2'] } })
