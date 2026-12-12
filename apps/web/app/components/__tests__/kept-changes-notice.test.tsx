@@ -16,12 +16,20 @@ vi.mock('@/app/lib/kept-changes', async (importOriginal) => {
 import { useKeptChangesStore } from '@/app/lib/kept-changes'
 import { KeptChangesNotice } from '../KeptChangesNotice'
 
-function renderNotice() {
+function mountNotice(container?: HTMLElement) {
   return render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <KeptChangesNotice />
     </NextIntlClientProvider>,
+    container ? { container } : undefined,
   )
+}
+
+// The notice as it stands once its wait is over.
+function renderNotice(container?: HTMLElement) {
+  const view = mountNotice(container)
+  act(() => { vi.advanceTimersByTime(1000) })
+  return view
 }
 
 // The provider above stands for the server's zone; the notice uses this browser's zone, which the tests set.
@@ -31,19 +39,88 @@ const hostZone = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZ
 describe('sign-in page notice for kept changes (#1267)', () => {
   beforeEach(() => {
     process.env.TZ = 'UTC'
+    // The notice waits for a frame, which passes at once here, then for a second of fake time.
+    vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { run(0); return 0 })
     kept.deleteKeptChangesNow.mockReset().mockResolvedValue(1)
     kept.refreshKeptChanges.mockReset().mockResolvedValue(undefined)
     useKeptChangesStore.setState({ summary: null, unreadable: null, notKept: null })
   })
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
     process.env.TZ = hostZone
   })
 
   it('shows nothing when no change is kept', () => {
     const { container } = renderNotice()
-    expect(container).toBeEmptyDOMElement()
+    expect(container.textContent).toBe('')
+    // Nothing but the live region, which waits empty for the notice.
+    expect(container.querySelectorAll(':not([aria-live])')).toHaveLength(0)
     expect(kept.refreshKeptChanges).toHaveBeenCalledTimes(1)
+  })
+
+  // A screen reader reads what changes inside a live region it already has, not a region that
+  // arrives with its text.
+  it('has an empty polite live region before there is anything to say, and fills that same one', () => {
+    renderNotice()
+    const region = screen.getByTestId('kept-changes-live')
+    expect(region).toHaveAttribute('aria-live', 'polite')
+    expect(region).toBeEmptyDOMElement()
+
+    act(() => { useKeptChangesStore.setState({ summary: { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] } }) })
+
+    expect(screen.getByTestId('kept-changes-live')).toBe(region)
+    expect(region).toHaveTextContent(messages.KeptChanges.title)
+  })
+
+  it('adds a notice known at the first render after its live region, not with it', () => {
+    useKeptChangesStore.setState({ summary: { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] } })
+    const container = document.body.appendChild(document.createElement('div'))
+    const observer = new MutationObserver(() => {})
+    observer.observe(container, { childList: true, subtree: true })
+
+    renderNotice(container)
+
+    const notice = screen.getByTestId('kept-changes-notice')
+    const added = observer.takeRecords().find((record) => Array.from(record.addedNodes).includes(notice))
+    observer.disconnect()
+    expect((added?.target as Element | undefined)?.closest('[aria-live="polite"]') ?? null).not.toBeNull()
+  })
+
+  // Added two frames after mount, the notice was cut off on a reload with NVDA, which then announced
+  // the focused email field. A hidden tab runs no frames, so its second starts once it is shown.
+  it('adds the notice a second after the first frame', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run))
+    useKeptChangesStore.setState({ summary: { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] } })
+    mountNotice()
+    const region = screen.getByTestId('kept-changes-live')
+
+    act(() => { vi.advanceTimersByTime(60_000) })
+    expect(region).toBeEmptyDOMElement()
+
+    act(() => { frames.shift()!(0) })
+    act(() => { vi.advanceTimersByTime(999) })
+    expect(region).toBeEmptyDOMElement()
+
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(region).toHaveTextContent(messages.KeptChanges.title)
+  })
+
+  it('changes nothing in the notice when the same kept changes are read again', () => {
+    const summary = { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] }
+    useKeptChangesStore.setState({ summary })
+    const { container } = renderNotice()
+    expect(screen.getByTestId('kept-changes-notice')).toBeInTheDocument()
+    const observer = new MutationObserver(() => {})
+    observer.observe(container, { childList: true, characterData: true, subtree: true })
+
+    act(() => { useKeptChangesStore.setState({ summary: { ...summary, ids: [...summary.ids] } }) })
+
+    expect(observer.takeRecords()).toEqual([])
+    observer.disconnect()
   })
 
   it('says when the session end could not keep note text, even with no change kept', () => {
