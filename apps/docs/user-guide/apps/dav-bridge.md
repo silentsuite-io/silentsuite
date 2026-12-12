@@ -33,6 +33,40 @@ The bridge exposes every SilentSuite calendar, task list, and address book as it
 
 Follow the [Linux desktop bridge guide](./linux-bridge.md) for the stable installer, first-time setup, systemd auto-start, troubleshooting, and uninstall instructions.
 
+### macOS
+
+On macOS the bridge is a command-line program, not an app bundle, so there is no `.dmg` download. It runs on Apple Silicon and Intel Macs. Open **Terminal** and run the stable installer:
+
+```bash
+curl -fsSL https://silentsuite.io/bridge/install.sh | sh
+```
+
+The installer picks the build for your Mac, verifies its checksum against the release's `.sha256` file, installs it at `~/.local/bin/silentsuite-bridge` and removes the macOS quarantine flag so Gatekeeper does not block it. It then offers to sign you in and sets the bridge to start automatically when you log in to your Mac.
+
+If Terminal cannot find `silentsuite-bridge` afterwards, open a new Terminal window or run:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To download the binary yourself, use the current files on [GitHub Releases](https://github.com/silentsuite-io/silentsuite/releases):
+
+- `silentsuite-bridge-macos-arm64` and its `.sha256` file for Apple Silicon (M1 and later)
+- `silentsuite-bridge-macos-x86_64` and its `.sha256` file for Intel Macs
+
+The macOS downloads are not signed or notarized by Apple. After a manual download, save both files in Downloads and run the commands below. They check the file against its `.sha256` file first and stop if it does not match. Only after a match do they install it as `~/.local/bin/silentsuite-bridge`, make it executable and remove the quarantine flag:
+
+```bash
+cd ~/Downloads
+shasum -a 256 -c silentsuite-bridge-macos-arm64.sha256 &&
+  mkdir -p ~/.local/bin &&
+  mv silentsuite-bridge-macos-arm64 ~/.local/bin/silentsuite-bridge &&
+  chmod +x ~/.local/bin/silentsuite-bridge &&
+  xattr -d com.apple.quarantine ~/.local/bin/silentsuite-bridge
+```
+
+On an Intel Mac, use `x86_64` in place of `arm64` in both file names. Add `~/.local/bin` to `PATH` as shown above, then check the install with `silentsuite-bridge --version`. To use Calendar and Contacts on macOS, continue with [macOS Calendar & Contacts](./macos.md) after first-time setup.
+
 ### Windows
 
 Download the current Windows bridge binary directly:
@@ -298,6 +332,14 @@ The dashboard shows:
 - Recent sync log
 
 Use **Log out** to remove local bridge credentials while keeping that account's local cache for re-login. Use **Remove account** to delete local bridge credentials and that account's decrypted local bridge cache on this computer. Other configured accounts are not affected.
+
+## External Sharing
+
+If you share collections with another app or an AI agent through [External sharing](../external-sharing.md), one of your own apps has to keep those shares up to date. The Bridge can do this, so no browser tab needs to stay open.
+
+On the dashboard, turn on **Keep my shares up to date from this computer** under **External sharing** in the **Experimental** card. It is off by default. While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents into your encrypted collections. The card shows how many shares it publishes and when it last updated them.
+
+The setting only affects shares you've created or confirmed in the web app; it doesn't create shares. It covers Full access and Read only shares. Scheduling shares keep working without any app open and are updated by the signed-in web app; see [Scheduling Shares](../external-sharing.md#scheduling-shares).
 
 ## Auto-Start
 

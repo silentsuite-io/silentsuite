@@ -304,6 +304,10 @@ services:
       # TLS ends at the user's own reverse proxy; the router reaches the server over
       # the app network.
       ETEBASE_SECURE_SSL_REDIRECT: "false"
+      # Experimental two-factor authentication: enrollment off and no key.
+      # The server refuses enrollment without a key.
+      ETEBASE_MFA_ENROLLMENT_ENABLED: "false"
+      ETEBASE_MFA_ENCRYPTION_KEY: ""
     volumes:
       - /DATA/AppData/$AppID/server:/data
       - /DATA/AppData/$AppID/server-config:/etc/etebase-server:ro

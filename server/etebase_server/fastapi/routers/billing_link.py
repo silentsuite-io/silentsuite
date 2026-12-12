@@ -27,9 +27,17 @@ from etebase_server.django.models import (
 from etebase_server.django.utils import CallbackContext, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
+from .. import mfa_service
 from ..db_hack import django_db_cleanup_decorator
 from ..dependencies import get_authenticated_user
-from ..exceptions import CustomHttpException
+from ..exceptions import (
+    CustomHttpException,
+    MfaInvalidCode,
+    MfaNotEnabled,
+    MfaStepUpRequired,
+    MfaTooManyAttempts,
+    MfaUnavailable,
+)
 from ..request_limits import BoundedBodyRoute
 from ..utils import (
     BaseModel,
@@ -204,7 +212,19 @@ LOGIN_EMAIL_REQUESTS_PER_HOUR = 5
 
 
 def login_email_error(status_code: int, code: str, **extra: t.Any) -> JSONResponse:
-    return JSONResponse(status_code=status_code, content={"code": code, **extra})
+    return JSONResponse(status_code=status_code, content={"code": code, **extra}, headers={"Cache-Control": "no-store"})
+
+
+def step_up_error(exc: CustomHttpException) -> JSONResponse:
+    extra: dict[str, t.Any] = {}
+    methods = getattr(exc, "methods", None)
+    if methods:
+        extra["methods"] = methods
+    response = login_email_error(exc.status_code, exc.code, **extra)
+    retry_after = (exc.headers or {}).get("Retry-After")
+    if retry_after:
+        response.headers["Retry-After"] = retry_after
+    return response
 
 
 def try_again() -> JSONResponse:
@@ -266,6 +286,22 @@ def login_email_request(
     except (msgpack.UnpackException, ValueError, TypeError, KeyError, CustomHttpException):
         return invalid_signature
     host = request.headers.get("Host") or ""
+    try:
+        validate_login_request(response_data, data, user, "changeLoginEmail", host)
+    except (CustomHttpException, ValueError, TypeError):
+        return invalid_signature
+    factor_consumed = mfa_service.is_mfa_enabled(user)
+    if factor_consumed:
+        try:
+            mfa_service.consume_step_up_factor(
+                user,
+                response_data.mfaMethod,
+                response_data.mfaCode,
+                scope="mfa_login_email",
+                request=request,
+            )
+        except (MfaStepUpRequired, MfaInvalidCode, MfaTooManyAttempts, MfaUnavailable, MfaNotEnabled) as exc:
+            return step_up_error(exc)
     challenge_hash = sha256_hex(response_data.challenge)
     now = timezone.now()
     handoff = secrets.token_urlsafe(32)
@@ -278,6 +314,10 @@ def login_email_request(
             except (CustomHttpException, ValueError, TypeError):
                 # nacl raises ValueError for a signature of the wrong length.
                 return invalid_signature
+            # Enabling MFA takes the same lock. If it committed after the check
+            # above, this request carried no factor: fail closed.
+            if not factor_consumed and mfa_service.is_mfa_enabled(user):
+                return step_up_error(MfaStepUpRequired(mfa_service.active_methods(user)))
             if LoginEmailChange.objects.filter(challenge_hash=challenge_hash).exists():
                 return invalid_signature
             destination = canonical_login_email(response_data.newUsername)

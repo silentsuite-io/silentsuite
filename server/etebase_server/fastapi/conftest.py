@@ -47,7 +47,7 @@ def auth_app() -> FastAPI:
 
     @app.exception_handler(CustomHttpException)
     async def _custom_exception_handler(_request, exc: CustomHttpException):  # noqa: RUF029
-        return MsgpackResponse(status_code=exc.status_code, content=exc.as_dict)
+        return MsgpackResponse(status_code=exc.status_code, content=exc.as_dict, headers=exc.headers)
 
     return app
 

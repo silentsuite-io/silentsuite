@@ -100,6 +100,8 @@ start_stack() {
     -e CORS_ALLOWED_ORIGINS= \
     -e ETEBASE_SECURE_SSL_REDIRECT=false \
     -e TRUSTED_PROXY_IPS=127.0.0.1 \
+    -e ETEBASE_MFA_ENROLLMENT_ENABLED=false \
+    -e ETEBASE_MFA_ENCRYPTION_KEY= \
     --entrypoint /bin/sh "$server_image" /bootstrap/server-start.sh >/dev/null
 
   run "$tag-web-$suffix"
