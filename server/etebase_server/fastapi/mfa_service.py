@@ -18,7 +18,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Q
 from django.utils import timezone
 from fastapi import Request
 
@@ -53,6 +53,15 @@ MAX_PENDING_ATTEMPTS = 5
 MAX_ACTIVE_PENDING_LOGINS = 5
 RATE_LIMIT_WINDOW = timedelta(minutes=15)
 RATE_LIMIT_RETENTION = timedelta(days=1)
+
+# Consecutive wrong factors on an account (login and step-up together).  The
+# first LOCKOUT_FREE_FAILURES are free; each further failure doubles the
+# lockout, starting at LOCKOUT_BASE, until it reaches LOCKOUT_MAX at the 16th
+# failure.  From then on a password holder gets one guess a day until a factor
+# is accepted, instead of the ~960 a day the sliding window alone allowed.
+LOCKOUT_FREE_FAILURES = 4
+LOCKOUT_BASE = timedelta(minutes=1)
+LOCKOUT_MAX = timedelta(hours=24)
 
 # scope -> (failed attempts allowed per account, failed attempts allowed per source)
 RATE_LIMITS = {
@@ -134,26 +143,86 @@ def consume_pending_login(pending: MfaPendingLogin, now=None) -> None:
 
 
 def record_pending_failure(pending: MfaPendingLogin) -> bool:
-    """Increment the attempt counter. Returns True when the challenge is burned."""
+    """Count a wrong factor on a challenge. Returns True when the challenge is burned.
+
+    ``pending`` must be row-locked by the caller's transaction, so parallel
+    requests cannot get past MAX_PENDING_ATTEMPTS.
+    """
     now = timezone.now()
-    MfaPendingLogin.objects.filter(pk=pending.pk, consumed_at__isnull=True).update(
-        attempts=F("attempts") + 1, last_attempt_at=now
-    )
-    pending.refresh_from_db(fields=["attempts", "consumed_at", "last_attempt_at"])
+    pending.attempts += 1
+    pending.last_attempt_at = now
     if pending.attempts >= MAX_PENDING_ATTEMPTS and pending.consumed_at is None:
         pending.consumed_at = now
-        pending.save(update_fields=["consumed_at"])
+    pending.save(update_fields=["attempts", "last_attempt_at", "consumed_at"])
     return pending.consumed_at is not None
 
 
-def verify_totp_for_user(user: UserType, code: str) -> bool:
-    """Verify a TOTP and advance the replay counter atomically.
+def lockout_delay(failures: int) -> timedelta | None:
+    """Lockout after ``failures`` consecutive wrong factors, or None."""
+    if failures <= LOCKOUT_FREE_FAILURES:
+        return None
+    # The exponent cap only keeps the arithmetic small; LOCKOUT_MAX binds first.
+    exponent = min(failures - LOCKOUT_FREE_FAILURES - 1, 16)
+    return min(LOCKOUT_BASE * (2**exponent), LOCKOUT_MAX)
 
-    Must run inside a transaction.  Returning False covers both a wrong code
-    and a replayed step; callers must not distinguish the two.
+
+def _retry_after_until(until, now) -> int:
+    return max(1, int((until - now).total_seconds()) + 1)
+
+
+def lock_mfa_state(user: UserType, *, scope: str) -> MfaState:
+    """Lock the account's enabled MFA state before verifying a factor.
+
+    Must run inside a transaction that also records the verification result
+    (:func:`check_factor`).  Every factor check on the account (login and
+    step-up) takes this row lock first, so the lockout and the account's
+    sliding window are read and written without races.  Lock order is always
+    MFA state, then pending logins, as in :func:`disable_mfa`.
     """
     state = MfaState.objects.select_for_update().filter(user=user, totp_enabled_at__isnull=False).first()
-    if state is None or not state.totp_secret:
+    if state is None:
+        raise MfaNotEnabled()
+    state.user = user
+    now = timezone.now()
+    if state.locked_until is not None and state.locked_until > now:
+        raise MfaTooManyAttempts(_retry_after_until(state.locked_until, now))
+    retry_after = check_rate_limit(scope, user=user, ip_hash=None)
+    if retry_after:
+        raise MfaTooManyAttempts(retry_after)
+    return state
+
+
+def check_factor(state: MfaState, method: str, code: str, *, scope: str, ip_hash: str | None) -> bool:
+    """Verify a factor under :func:`lock_mfa_state` and record the outcome.
+
+    The failure counter, lockout and rate-limit event are written in the
+    caller's transaction.  On False the caller must let that transaction
+    commit (raise only after leaving it), or the failure is lost.
+    """
+    if verify_factor(state, method, code):
+        if state.failed_attempts or state.locked_until is not None:
+            MfaState.objects.filter(pk=state.pk).update(failed_attempts=0, locked_until=None)
+        return True
+    now = timezone.now()
+    failures = state.failed_attempts + 1
+    delay = lockout_delay(failures)
+    MfaState.objects.filter(pk=state.pk).update(
+        failed_attempts=failures, locked_until=now + delay if delay is not None else None
+    )
+    record_rate_limit_event(scope, user=state.user, ip_hash=ip_hash)
+    if delay is not None:
+        audit("locked_out", user=state.user, failures=failures, seconds=int(delay.total_seconds()))
+    return False
+
+
+def verify_totp(state: MfaState, code: str) -> bool:
+    """Verify a TOTP and advance the replay counter atomically.
+
+    ``state`` must be row-locked by the caller's transaction.  Returning False
+    covers both a wrong code and a replayed step; callers must not distinguish
+    the two.
+    """
+    if not state.totp_secret:
         return False
     if state.encryption_key_version != 1:
         logger.error("MFA state uses unsupported key version %s", state.encryption_key_version)
@@ -175,14 +244,14 @@ def verify_totp_for_user(user: UserType, code: str) -> bool:
     return updated == 1
 
 
-def verify_recovery_code(user: UserType, code: str) -> bool:
+def verify_recovery_code(state: MfaState, code: str) -> bool:
     """Consume a matching recovery code with a single conditional update."""
     try:
         digest = mfa.recovery_code_hash(code)
     except ValueError:
         return False
     updated = MfaRecoveryCode.objects.filter(
-        user=user, code_hash=digest, consumed_at__isnull=True
+        user_id=state.user_id, code_hash=digest, consumed_at__isnull=True
     ).update(consumed_at=timezone.now())
     return updated == 1
 
@@ -379,11 +448,11 @@ def confirm_totp_enrollment(
     return codes
 
 
-def verify_factor(user: UserType, method: str, code: str) -> bool:
+def verify_factor(state: MfaState, method: str, code: str) -> bool:
     if method == "totp":
-        return verify_totp_for_user(user, code)
+        return verify_totp(state, code)
     if method == "recovery":
-        return verify_recovery_code(user, code)
+        return verify_recovery_code(state, code)
     return False
 
 
@@ -394,21 +463,21 @@ def consume_step_up_factor(
 
     The caller has already proved password possession by signing the request,
     so a missing or wrong factor must fail closed.  Verification runs in its
-    own transaction: the replay counter and any rate-limit event must survive
-    a later failure of the action itself.
+    own transaction: the replay counter, failure counter and rate-limit event
+    must survive a later failure of the action itself.
     """
     if not is_mfa_enabled(user):
         raise MfaNotEnabled()
     ip_hash = ip_digest(request)
-    retry_after = check_rate_limit(scope, user=user, ip_hash=ip_hash)
+    retry_after = check_rate_limit(scope, user=None, ip_hash=ip_hash)
     if retry_after:
         raise MfaTooManyAttempts(retry_after)
     if method not in ("totp", "recovery") or not code:
         raise MfaStepUpRequired(active_methods(user))
     with transaction.atomic():
-        valid = verify_factor(user, method, code)
+        state = lock_mfa_state(user, scope=scope)
+        valid = check_factor(state, method, code, scope=scope, ip_hash=ip_hash)
     if not valid:
-        record_rate_limit_event(scope, user=user, ip_hash=ip_hash)
         raise MfaInvalidCode()
 
 

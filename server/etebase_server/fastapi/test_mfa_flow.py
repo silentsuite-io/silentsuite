@@ -12,6 +12,7 @@ from django.utils import timezone
 from etebase_server import mfa
 from etebase_server.django.models import MfaPendingLogin, MfaRecoveryCode, MfaState
 from etebase_server.django.token_auth.models import AuthToken
+from etebase_server.fastapi import mfa_service
 from etebase_server.fastapi.conftest import (
     AUTH_PREFIX,
     build_signed_response,
@@ -496,3 +497,102 @@ class TestMfaStepUp:
         )
 
         assert response.status_code == 401
+
+
+def test_lockout_delay_grows_and_caps():
+    assert [mfa_service.lockout_delay(n) for n in range(5)] == [None] * 5
+    assert mfa_service.lockout_delay(5) == timedelta(minutes=1)
+    assert mfa_service.lockout_delay(6) == timedelta(minutes=2)
+    assert mfa_service.lockout_delay(15) == timedelta(minutes=1024)
+    assert mfa_service.lockout_delay(16) == timedelta(hours=24)
+    assert mfa_service.lockout_delay(10**6) == timedelta(hours=24)
+
+
+@pytest.mark.django_db(transaction=True)
+class TestMfaLockout:
+    def test_consecutive_failures_lock_the_account_until_it_expires(
+        self, auth_client, user_factory, signing_key, mfa_env
+    ):
+        user = user_factory(username="test_mfa_lockout")
+        secret = _enable_mfa(user)
+        first = decode_response(_start_login(auth_client, "test_mfa_lockout", signing_key))["mfaToken"]
+        second = decode_response(_start_login(auth_client, "test_mfa_lockout", signing_key))["mfaToken"]
+
+        # Four failures on one challenge leave it usable; the fifth, on another
+        # challenge, locks the whole account.
+        for _ in range(4):
+            assert decode_response(_verify(auth_client, first, "000000"))["code"] == "mfa_invalid_code"
+        assert decode_response(_verify(auth_client, second, "000000"))["code"] == "mfa_invalid_code"
+        state = MfaState.objects.get(user=user)
+        assert state.failed_attempts == 5
+        assert state.locked_until is not None
+
+        locked = _verify(auth_client, first, _current_code(secret))
+        assert locked.status_code == 429
+        assert decode_response(locked)["code"] == "mfa_too_many_attempts"
+        assert 1 <= int(locked.headers["retry-after"]) <= 61
+        assert AuthToken.objects.count() == 0
+
+        MfaState.objects.filter(user=user).update(locked_until=timezone.now() - timedelta(seconds=1))
+        accepted = _verify(auth_client, first, _current_code(secret))
+        assert accepted.status_code == 200, decode_response(accepted)
+        state.refresh_from_db()
+        assert state.failed_attempts == 0
+        assert state.locked_until is None
+
+    def test_failure_after_an_expired_lock_locks_for_longer(self, auth_client, user_factory, signing_key, mfa_env):
+        user = user_factory(username="test_mfa_backoff")
+        _enable_mfa(user)
+        MfaState.objects.filter(user=user).update(failed_attempts=5, locked_until=timezone.now() - timedelta(seconds=1))
+        token = decode_response(_start_login(auth_client, "test_mfa_backoff", signing_key))["mfaToken"]
+
+        assert decode_response(_verify(auth_client, token, "000000"))["code"] == "mfa_invalid_code"
+
+        state = MfaState.objects.get(user=user)
+        assert state.failed_attempts == 6
+        assert state.locked_until > timezone.now() + timedelta(seconds=110)
+
+    def test_step_up_failures_share_the_account_lockout(self, auth_client, user_factory, signing_key, mfa_env):
+        codes = mfa.generate_recovery_codes()
+        user = user_factory(username="test_mfa_lock_step")
+        secret = _enable_mfa(user, recovery_codes=codes)
+        token = AuthToken.objects.create(user=user).key
+
+        for _ in range(5):
+            bad = _signed_action(
+                auth_client,
+                username="test_mfa_lock_step",
+                signing_key=signing_key,
+                action="mfaRegenerate",
+                token=token,
+                extra={"mfaMethod": "totp", "mfaCode": "000000"},
+            )
+            assert bad.status_code == 401
+            assert decode_response(bad)["code"] == "mfa_invalid_code"
+
+        locked = _signed_action(
+            auth_client,
+            username="test_mfa_lock_step",
+            signing_key=signing_key,
+            action="mfaRegenerate",
+            token=token,
+            extra={"mfaMethod": "recovery", "mfaCode": codes[0]},
+        )
+        assert locked.status_code == 429
+        assert decode_response(locked)["code"] == "mfa_too_many_attempts"
+        assert MfaRecoveryCode.objects.filter(user=user, consumed_at__isnull=True).count() == len(codes)
+
+        start = _start_login(auth_client, "test_mfa_lock_step", signing_key)
+        login = _verify(auth_client, decode_response(start)["mfaToken"], _current_code(secret))
+        assert login.status_code == 429
+
+    def test_unknown_challenge_tokens_do_not_count(self, auth_client, user_factory, mfa_env):
+        user = user_factory(username="test_mfa_lock_anon")
+        _enable_mfa(user)
+
+        for _ in range(10):
+            assert _verify(auth_client, "mfa_" + "x" * 43, "000000").status_code == 401
+
+        state = MfaState.objects.get(user=user)
+        assert state.failed_attempts == 0
+        assert state.locked_until is None

@@ -356,6 +356,11 @@ class MfaState(models.Model):
     # confirmed.  The expiry keeps abandoned setup secrets from living forever.
     totp_pending_expires_at = models.DateTimeField(null=True, blank=True)
     enrollment_token_hash = models.CharField(max_length=64, null=True, blank=True)
+    # Consecutive wrong factors across login and step-up, reset by any accepted
+    # factor.  Both are written under this row's lock in the same transaction as
+    # the verification, so parallel requests cannot exceed the limit.
+    failed_attempts = models.PositiveIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 

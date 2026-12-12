@@ -45,6 +45,7 @@ from ..exceptions import (
     MfaChallengeExpired,
     MfaDisabled,
     MfaInvalidCode,
+    MfaNotEnabled,
     MfaRequired,
     MfaTooManyAttempts,
     transform_validation_error,
@@ -380,29 +381,31 @@ def mfa_verify(data: MfaVerifyIn, request: Request):
     if pending is None:
         raise MfaInvalidCode()
     user = pending.user
-    retry_after = mfa_service.check_rate_limit("mfa_verify", user=user, ip_hash=ip_hash)
-    if retry_after:
-        raise MfaTooManyAttempts(retry_after)
     mfa_service.pending_login_result(pending)
     if not User.objects.filter(pk=user.pk, is_active=True).exists() or not mfa_service.is_mfa_enabled(user):
         mfa_service.consume_pending_login(pending)
         raise MfaChallengeExpired()
-    try:
-        with transaction.atomic():
-            locked = MfaPendingLogin.objects.select_for_update().get(pk=pending.pk)
-            # Re-check after taking the row lock: a concurrent request may
-            # have consumed the challenge while we waited.
-            mfa_service.pending_login_result(locked)
-            if not mfa_service.verify_factor(user, data.method, data.code):
-                raise MfaInvalidCode()
+    ret = None
+    with transaction.atomic():
+        # Lock the account's MFA state first, then the challenge, so the
+        # account lockout and the challenge's attempt cap hold under parallel
+        # requests.  A failure is recorded here and committed with this
+        # transaction; the error is raised only after it commits.
+        try:
+            state = mfa_service.lock_mfa_state(user, scope="mfa_verify")
+        except MfaNotEnabled:
+            raise MfaChallengeExpired() from None
+        locked = MfaPendingLogin.objects.select_for_update().get(pk=pending.pk)
+        # Re-check after taking the row lock: a concurrent request may have
+        # consumed the challenge while we waited.
+        mfa_service.pending_login_result(locked)
+        if mfa_service.check_factor(state, data.method, data.code, scope="mfa_verify", ip_hash=ip_hash):
             mfa_service.consume_pending_login(locked)
             ret = LoginOut.from_orm(user, refreshable=locked.refreshable)
-    except MfaInvalidCode:
-        failed = MfaPendingLogin.objects.filter(pk=pending.pk).first()
-        if failed is not None:
-            mfa_service.record_pending_failure(failed)
-        mfa_service.record_rate_limit_event("mfa_verify", user=user, ip_hash=ip_hash)
-        raise
+        else:
+            mfa_service.record_pending_failure(locked)
+    if ret is None:
+        raise MfaInvalidCode()
     mfa_service.audit("login_verified", user=user, request=request, method=data.method)
     user_logged_in.send(sender=user.__class__, request=None, user=user)
     return MsgpackResponse(ret, headers=SESSION_RESPONSE_HEADERS)
