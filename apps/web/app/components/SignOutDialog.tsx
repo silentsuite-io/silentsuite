@@ -15,7 +15,8 @@ const BUTTON_CLASS = 'rounded-lg px-4 py-2 max-md:min-h-[44px] text-sm font-medi
 
 /**
  * Asked before a sign-out that would delete changes only on this device (#1113 D1):
- * held, pending and failed offline changes and note text only in this page.
+ * held, pending and failed offline changes and note text only in the page of
+ * this tab or of another tab of this browser.
  * `changes` is null when they could not be counted, which counts as having changes.
  * The dialog is bound to the account it was opened for: once that account is no
  * longer this tab's, every action closes it without signing out. Log out and delete
