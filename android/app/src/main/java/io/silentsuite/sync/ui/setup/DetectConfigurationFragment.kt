@@ -88,17 +88,20 @@ class DetectConfigurationFragment : DialogFragment() {
     }
 
     private fun findConfiguration(credentials: LoginCredentials) {
+        val mfaPrompt = MfaCodePrompt.forFragment(this)
         lifecycleScope.launch {
             val data = try {
                 withContext(Dispatchers.IO) {
-                    BaseConfigurationFinder(requireContext(), credentials).findInitialConfiguration()
+                    BaseConfigurationFinder(requireContext(), credentials, mfaPrompt).findInitialConfiguration()
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Logger.log.warning("Configuration detection failed: ${e.javaClass.name}")
                 null
             }
-            onLoadFinished(data)
+            // The user may be in the authenticator app when the sign-in finishes; publish on return.
+            val host = activity ?: return@launch
+            publishWhenHostStarted(lifecycle, host.lifecycle) { onLoadFinished(data) }
         }
     }
 
@@ -123,9 +126,9 @@ class DetectConfigurationFragment : DialogFragment() {
             if (data.isFailed) {
                 Logger.log.warning("Failed login configuration ${data.error?.javaClass?.name}")
                 // no service found: show error message
-                requireFragmentManager().beginTransaction()
-                        .add(NothingDetectedFragment.newInstance(messageResource(data.error)), null)
-                        .commitAllowingStateLoss()
+                NothingDetectedFragment.forLoginError(data.error, messageResource(data.error))?.let {
+                    requireFragmentManager().beginTransaction().add(it, null).commitAllowingStateLoss()
+                }
             } else {
                 Logger.log.info("Found Etebase account")
                 if (!SetupSecretHolder.setPendingConfiguration(currentLease, data)) return
@@ -184,15 +187,23 @@ class DetectConfigurationFragment : DialogFragment() {
             return MaterialAlertDialogBuilder(requireActivity())
                     .setTitle(R.string.login_failed_title)
                     .setIcon(R.drawable.ic_error_dark)
-                    .setMessage(requireArguments().getInt(KEY_MESSAGE_RES))
+                    .setMessage(mfaMessage() ?: getString(requireArguments().getInt(KEY_MESSAGE_RES)))
                     .setPositiveButton(android.R.string.ok) { dialog, which ->
                         // dismiss
                     }
                     .create()
         }
 
+        private fun mfaMessage(): String? {
+            val kind = requireArguments().getString(KEY_MFA_KIND) ?: return null
+            val failure = MfaFailure(MfaFailure.Kind.valueOf(kind), requireArguments().getLong(KEY_MFA_RETRY_AFTER))
+            return MfaMessages.text(requireContext(), failure)
+        }
+
         companion object {
             private const val KEY_MESSAGE_RES = "message_res"
+            private const val KEY_MFA_KIND = "mfa_failure"
+            private const val KEY_MFA_RETRY_AFTER = "mfa_retry_after"
 
             fun newInstance(messageRes: Int): NothingDetectedFragment {
                 val args = Bundle()
@@ -200,6 +211,16 @@ class DetectConfigurationFragment : DialogFragment() {
                 val fragment = NothingDetectedFragment()
                 fragment.arguments = args
                 return fragment
+            }
+
+            /** The sign-in error dialog, or null after a cancelled two-factor step, which shows nothing. */
+            fun forLoginError(error: Throwable?, messageRes: Int): NothingDetectedFragment? = when {
+                error !is MfaFailure -> newInstance(messageRes)
+                error.kind == MfaFailure.Kind.Cancelled -> null
+                else -> newInstance(messageRes).apply {
+                    requireArguments().putString(KEY_MFA_KIND, error.kind.name)
+                    requireArguments().putLong(KEY_MFA_RETRY_AFTER, error.retryAfterSeconds)
+                }
             }
         }
     }

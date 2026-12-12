@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -235,7 +235,10 @@ function NotebookChip({ label, color, selected, onClick }: {
   )
 }
 
-function NoteRow({ note, notebook, selected, dateLabel, tabStop, onSelect, onFocus }: {
+// memo: the page re-renders on every selection, focus and editor change, and without it each of those
+// rendered all 5,000 rows again. A row draws only from these props (and the locale, which reaches it
+// through context), so the default shallow comparison is enough; the two handlers must stay stable.
+const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tabStop, onSelect, onFocus }: {
   note: Note
   /** Named on the row while the list spans several notebooks. */
   notebook?: Notebook
@@ -243,16 +246,16 @@ function NoteRow({ note, notebook, selected, dateLabel, tabStop, onSelect, onFoc
   dateLabel: string
   /** The list's one Tab stop; the arrow keys move between the other rows. */
   tabStop: boolean
-  /** Receives the click, whose `detail` is 0 when the keyboard opened the note. */
-  onSelect: (event: ReactMouseEvent<HTMLButtonElement>) => void
-  onFocus: () => void
+  /** Receives the row's note id and the click, whose `detail` is 0 when the keyboard opened the note. */
+  onSelect: (noteId: string, event: ReactMouseEvent<HTMLButtonElement>) => void
+  onFocus: (noteId: string) => void
 }) {
   const t = useTranslations('Notes')
   return (
     <button
       type="button"
-      onClick={onSelect}
-      onFocus={onFocus}
+      onClick={(event) => onSelect(note.id, event)}
+      onFocus={() => onFocus(note.id)}
       tabIndex={tabStop ? 0 : -1}
       data-note-id={note.id}
       aria-current={selected ? 'true' : undefined}
@@ -289,7 +292,7 @@ function NoteRow({ note, notebook, selected, dateLabel, tabStop, onSelect, onFoc
       </div>
     </button>
   )
-}
+})
 
 /**
  * A note whose closed editor is still saving, shown read-only as plain text
@@ -1262,6 +1265,17 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     setSelectedId((current) => (current === sourceId ? copyId : current))
   }, [setSelectedId])
 
+  // Stable, so a re-render of the page leaves the memoized rows alone (they get this one function).
+  const handleRowSelect = useCallback((noteId: string, event: ReactMouseEvent<HTMLButtonElement>) => {
+    setNewNoteId(null)
+    setCopiedNoteId(null)
+    setFocusPickerNoteId(null)
+    // A keyboard open (detail 0) moves focus to the title when the list
+    // hides; a pointer open leaves focus alone, so a tap raises no keyboard.
+    if (event.detail === 0) setFocusRequest({ kind: 'title-if-hidden', rowId: noteId })
+    setSelectedId(noteId)
+  }, [setSelectedId])
+
   // The list is one Tab stop: the row last moved to, else the open note, else the first row.
   const tabStopRowId = listedNotes.some((note) => note.id === activeRowId)
     ? activeRowId
@@ -1517,25 +1531,26 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                 <div className="min-h-0 flex-1">
                   <PullToRefresh>
                     {/* role="list" keeps the list semantics that list-style: none drops in Safari. */}
-                    <ul ref={listRef} role="list" className="space-y-1.5" onKeyDown={handleListKeyDown}>
+                    {/* A grid with a gap, not space-y: space-y is a sibling rule, so a row added at the top made the
+                        browser restyle every row after it, which cost about 200 ms at 5,000 rows with content-visibility. */}
+                    <ul ref={listRef} role="list" className="grid grid-cols-1 gap-1.5" onKeyDown={handleListKeyDown}>
                       {listedNotes.map((note) => (
-                        <li key={note.id}>
+                        // content-visibility: auto skips style, layout and paint for rows outside the
+                        // scroll area, while every row stays in the DOM, so the arrow, Home and End keys,
+                        // focus and find-in-page reach them. A row that gets focus or a find match is shown
+                        // first. The size is one row (3.75rem), remembered per row once it has been shown.
+                        // Safari 18 to 25 cannot find text in a skipped row (webkit.org/b/283846), so rows are
+                        // skipped only where anchor-name is supported (Safari 26, Chrome 125, Firefox 147).
+                        // An older browser draws every row.
+                        <li key={note.id} className="supports-[anchor-name:--a]:[content-visibility:auto] [contain-intrinsic-size:auto_3.75rem]">
                           <NoteRow
                             note={note}
                             notebook={showNotebookOnRows && note.notebookId ? notebookById.get(note.notebookId) : undefined}
                             selected={note.id === selectedId}
                             dateLabel={formatNoteDate(note.updated_at, dateFormat, timeFormat, locale)}
                             tabStop={note.id === tabStopRowId}
-                            onFocus={() => setActiveRowId(note.id)}
-                            onSelect={(event) => {
-                              setNewNoteId(null)
-                              setCopiedNoteId(null)
-                              setFocusPickerNoteId(null)
-                              // A keyboard open (detail 0) moves focus to the title when the list
-                              // hides; a pointer open leaves focus alone, so a tap raises no keyboard.
-                              if (event.detail === 0) setFocusRequest({ kind: 'title-if-hidden', rowId: note.id })
-                              setSelectedId(note.id)
-                            }}
+                            onFocus={setActiveRowId}
+                            onSelect={handleRowSelect}
                           />
                         </li>
                       ))}
