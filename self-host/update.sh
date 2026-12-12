@@ -338,8 +338,17 @@ check_effective_config() {
   ' "$RUN_DIR/source-config" >/dev/null || die "The effective images or services do not match the verified source."
   jq -e --arg server "$TARGET_IMAGE" '.services.server.image == $server' "$RUN_DIR/target-config" >/dev/null ||
     die "The effective server image does not match the verified target."
+  # Releases before the multi-factor settings have no MFA entries. Accept only
+  # their arrival with the disabled defaults (enrollment off, no key). Any other
+  # value, and any later change once the source has them, stays drift.
   cmp -s <(jq -S 'del(.services.server.image)' "$RUN_DIR/source-config") \
-    <(jq -S 'del(.services.server.image)' "$RUN_DIR/target-config") ||
+    <(jq -S --slurpfile source "$RUN_DIR/source-config" '
+      ["ETEBASE_MFA_ENROLLMENT_ENABLED", "ETEBASE_MFA_ENCRYPTION_KEY"] as $mfa |
+      del(.services.server.image) |
+      if ($source[0].services.server.environment | has($mfa[0]) or has($mfa[1]) | not) and
+        (.services.server.environment | [.[$mfa[]]]) == ["false", ""]
+      then del(.services.server.environment[$mfa[]]) else . end
+    ' "$RUN_DIR/target-config") ||
     die "The target changes the installed Compose services or resource bindings."
 
   assert_service "$SOURCE_ID" server "$SOURCE_IMAGE_ID" "$(service_hash server "$RUN_DIR/source-hashes")"

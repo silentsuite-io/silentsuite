@@ -3,6 +3,8 @@
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { resetConnectedCalendars } from './connected-calendars'
 import { recordSyncOutcome, recordWebSyncStep } from '@/app/lib/sync-activity'
+import { endSessionOnSyncRefusal, isSyncSessionRefusal } from '@/app/lib/sync-session-refusal'
+import type { KeepingAccount } from '@/app/lib/kept-changes'
 import type { ImportFacts } from '@/app/lib/import-report'
 import { create } from 'zustand'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
@@ -34,6 +36,7 @@ import {
   isLegacyEntry,
   isOfflineError,
   readOutstanding,
+  reopenAfterSessionEnd,
   replaceStub,
   remove as removeQueuedMutation,
   removeItemMutations as removeQueuedItemMutations,
@@ -478,16 +481,17 @@ function trackCollectionWithSyncEngine(
   collectionType: string,
   collectionUid: string,
   accountEpoch?: number,
-): void {
+): boolean {
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
-  if (!syncEngine || !androidDomainVisible(type)) return
+  if (!syncEngine || !androidDomainVisible(type)) return false
   if (isAndroidBundle) {
     const tracked = androidTrackedCollections.get(syncEngine) ?? new Set<string>()
-    if (tracked.has(collectionUid)) return
+    if (tracked.has(collectionUid)) return true
     tracked.add(collectionUid)
     androidTrackedCollections.set(syncEngine, tracked)
   }
   syncEngine.trackCollection(collectionType as CollectionType, collectionUid)
+  return true
 }
 
 function untrackCollectionWithSyncEngine(syncEngine: any | null, collectionUid: string): void {
@@ -856,14 +860,40 @@ export async function deleteHeldNoteRecord(known: HeldNoteRecordRef): Promise<bo
 }
 
 /**
+ * Changes kept when the account's last session ended return to the queue after the
+ * account is published (#1267): a reopen of held note text waits for them, or it
+ * would miss the text among them until the next load.
+ */
+let keptChangesReturn: { accountEpoch: number; returned: Promise<void>; settle: () => void } | null = null
+
+function startKeptChangesReturn(accountEpoch: number): void {
+  keptChangesReturn?.settle()
+  let settle!: () => void
+  const returned = new Promise<void>((resolve) => { settle = resolve })
+  keptChangesReturn = { accountEpoch, returned, settle }
+}
+
+function settleKeptChangesReturn(accountEpoch: number): void {
+  if (keptChangesReturn?.accountEpoch !== accountEpoch) return
+  keptChangesReturn.settle()
+  keptChangesReturn = null
+}
+
+/**
  * Opens this account's held refused-text records (#1113 D1): sealed v2 note records
  * held as 'base-changed' or 'retry-exhausted'. Only records of the current account fingerprint are read,
  * and each opens only under its own `<fingerprint>|notes|<itemUid>` binding. Each is
  * decoded on its own; one that does not open or validate is left as it is. Resolves
- * 'not-ready' when the key is not available yet, so nothing can be known.
+ * 'not-ready' when the key is not available yet, so nothing can be known. Reads the
+ * queue only once changes kept at the last session end are back in it.
  */
 export async function openHeldNoteRecords(): Promise<ReopenedHeldNote[] | 'not-ready'> {
   const accountEpoch = getAccountEpoch()
+  const returning = keptChangesReturn?.accountEpoch === accountEpoch ? keptChangesReturn.returned : null
+  if (returning) {
+    await returning
+    if (!isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
+  }
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
   if (!guard) return 'not-ready'
@@ -975,7 +1005,8 @@ export type NoteSaveRefusal = 'changed' | 'notebook-deleted'
  * copy never goes there.
  */
 const deletedNotebooks = new Map<string, { accountEpoch: number; mark: number }>()
-// Orders marks against notebook listings: a listing that began before a mark does not clear it.
+// Orders marks against listings: a listing that began before a mark does not clear it. Collection
+// creates take their marks from it too (`collectionCreated`).
 let deletedNotebookMarks = 0
 
 /** Whether a fresh read in this account found the notes notebook deleted or unreadable. */
@@ -1020,6 +1051,110 @@ function notebooksListedLive(collectionUids: Iterable<string>, listingStart: num
     const found = deletedNotebooks.get(uid)
     if (found && found.accountEpoch === accountEpoch && found.mark <= listingStart) deletedNotebooks.delete(uid)
   }
+}
+
+/**
+ * Collections of any type this tab created, each with a mark from the counter the listings read.
+ * A collection listing that reached the server before a create can answer after it: one that omits
+ * a collection created after it began keeps that collection, its items and its queued work, instead
+ * of taking it for deleted elsewhere. A listing that began at or after the mark decides alone. A
+ * mark retires once a later listing has listed or removed its collection and no listing that began
+ * before the mark is still out, and with its account.
+ */
+const createdCollections = new Map<string, {
+  type: CollectionTypeKey
+  accountEpoch: number
+  mark: number
+  settled: boolean
+  /** The sync engine the create tracked it with, if any. */
+  trackedBy: object | null
+}>()
+
+type CollectionListing = { start: number; accountEpoch: number }
+
+/** The types a full listing (initial discovery, a reconcile of every type) lists. */
+const LISTED_COLLECTION_TYPES: readonly CollectionTypeKey[] = COLLECTION_DEFINITIONS.map(([type]) => type)
+
+/** Collection listings still out: a mark outlives every one that began before it. */
+const runningCollectionListings = new Set<CollectionListing>()
+
+/** Marks and listings of an earlier account go. */
+function dropOtherAccountCreates(): void {
+  for (const [uid, created] of createdCollections) if (!isCurrentAccountEpoch(created.accountEpoch)) createdCollections.delete(uid)
+  for (const listing of runningCollectionListings) if (!isCurrentAccountEpoch(listing.accountEpoch)) runningCollectionListings.delete(listing)
+}
+
+/** A create the server confirmed: listings that began before now may not list it. */
+function collectionCreated(type: CollectionTypeKey, collectionUid: string, accountEpoch: number, trackedBy: object | null): void {
+  // No listing here covers another type (preferences), so its mark would never retire.
+  if (!isCurrentAccountEpoch(accountEpoch) || !LISTED_COLLECTION_TYPES.includes(type)) return
+  dropOtherAccountCreates()
+  createdCollections.set(collectionUid, { type, accountEpoch, mark: ++deletedNotebookMarks, settled: false, trackedBy })
+}
+
+/** Whether `syncEngine` has tracked this collection since its create here. */
+function trackedSinceCreate(collectionUid: string, syncEngine: object | null): boolean {
+  return syncEngine !== null && createdCollections.get(collectionUid)?.trackedBy === syncEngine
+}
+
+/** Starts a collection listing, before its first request; end it with `endCollectionListing`. */
+function beginCollectionListing(accountEpoch: number): CollectionListing {
+  dropOtherAccountCreates()
+  const listing = { start: deletedNotebookListingStart(), accountEpoch }
+  runningCollectionListings.add(listing)
+  return listing
+}
+
+/**
+ * Adds to `listed` (a listing's fresh result, changed in place) each collection of `types` that
+ * `held` (the store's collections now) has and the listing omits, when it was created after the
+ * listing began. Returns the uids kept.
+ */
+function keepCreatedSinceListing(
+  listed: Record<CollectionTypeKey, any[]>,
+  held: Record<CollectionTypeKey, any[]>,
+  listing: CollectionListing,
+  types: readonly CollectionTypeKey[],
+): Set<string> {
+  const kept = new Set<string>()
+  for (const type of types) {
+    const listedUids = new Set(listed[type].map((collection) => collection.uid))
+    const missing = held[type].filter((collection) => {
+      if (listedUids.has(collection.uid)) return false
+      const created = createdCollections.get(collection.uid)
+      return created?.type === type && created.accountEpoch === listing.accountEpoch && created.mark > listing.start
+    })
+    if (missing.length === 0) continue
+    listed[type] = [...listed[type], ...missing]
+    for (const collection of missing) kept.add(collection.uid)
+  }
+  if (kept.size) logger.debug(`[etebase-store] Kept ${kept.size} collection(s) created after their listing began`)
+  return kept
+}
+
+/** A listing of `types` was published: it decided on every collection of them created before it began. */
+function settleCreatedCollections(types: readonly CollectionTypeKey[], listing: CollectionListing): void {
+  for (const created of createdCollections.values()) {
+    if (created.accountEpoch === listing.accountEpoch && types.includes(created.type) && created.mark <= listing.start) created.settled = true
+  }
+}
+
+function endCollectionListing(listing: CollectionListing): void {
+  runningCollectionListings.delete(listing)
+  dropOtherAccountCreates()
+  for (const [uid, created] of createdCollections) {
+    if (!created.settled) continue
+    let olderOut = false
+    for (const running of runningCollectionListings) {
+      if (running.accountEpoch === created.accountEpoch && running.start < created.mark) olderOut = true
+    }
+    if (!olderOut) createdCollections.delete(uid)
+  }
+}
+
+/** Test only: the uids of collections created here that still hold a mark. */
+export function _createdCollectionMarksForTests(): string[] {
+  return [...createdCollections.keys()]
 }
 
 let deletedNotebookReconcile: { accountEpoch: number; running: Promise<void>; started: boolean; again: boolean } | null = null
@@ -1288,6 +1423,9 @@ async function updateNoteAtCapturedBase(
     }
   } catch (err) {
     if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
+    // A refused session token (401) ends the session and keeps this text (#1267): the sign-in
+    // page says what was kept, with no message to try again.
+    if (isSyncSessionRefusal(err) && await endSessionOnSyncRefusal(err)) return false
     if (!isOfflineError(err)) {
       console.error('[etebase-store] Failed to update notes item', getSafeErrorDetails(err))
       // An obligated save writes only after a fresh proof, so a failed read refuses it, as a
@@ -2966,8 +3104,9 @@ interface EtebaseActions {
 
   /**
    * List pending outgoing sharing invitations for the current account.
+   * Resolves to null when the list could not be read, so "none" is never confused with "unknown".
    */
-  listOutgoingInvitations: () => Promise<any[]>
+  listOutgoingInvitations: () => Promise<any[] | null>
 
   /**
    * Cancel an outgoing sharing invitation before it is accepted.
@@ -2987,9 +3126,16 @@ interface EtebaseActions {
 
   /**
    * Fetch the recipient's public key once and return a frozen token carrying its fingerprint for comparison.
-   * Nothing is sent until confirmCollectionInvite.
+   * Nothing is sent until confirmCollectionInvite. With `silent`, a failed lookup shows no toast;
+   * the caller reports it, and only if the user is still waiting for it.
    */
-  prepareCollectionInvite: (type: CollectionTypeKey, collectionUid: string, username: string, accessLevel: CollectionAccessLevel) => Promise<PendingCollectionInvite | null>
+  prepareCollectionInvite: (
+    type: CollectionTypeKey,
+    collectionUid: string,
+    username: string,
+    accessLevel: CollectionAccessLevel,
+    options?: { silent?: boolean },
+  ) => Promise<PendingCollectionInvite | null>
 
   /**
    * Send a prepared invite with the exact key captured at prepare time. Single-use.
@@ -3280,6 +3426,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       assertCurrent()
       resetConnectedCalendars()
       establishLogoutGeneration(logoutGenerationAtStart)
+      // Publishing the account lets the notes page reopen held text; kept changes return below.
+      startKeptChangesReturn(accountEpoch)
       set({ account, accountFingerprint })
       assertCurrent()
       logger.debug('[etebase-store] Session restored')
@@ -3293,9 +3441,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // The encrypted envelope is restored on every session: offline edits keep
       // their replay payload in that envelope (the queue entries themselves are
       // content-free), and it must still be readable after a reload.
+      let cacheIsThisAccounts = false
       try {
         await cacheEnsureFingerprint(accountFingerprint, accountEpoch)
         assertCurrentAccountEpoch(accountEpoch)
+        cacheIsThisAccounts = true
         await cacheEnsureEncryptedEnvelope(accountEpoch)
         assertCurrentAccountEpoch(accountEpoch)
       } catch (err) {
@@ -3305,6 +3455,53 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         logger.warn('[etebase-store] Cache fingerprint check failed', err)
       }
 
+      // Changes kept when this account's last session ended return to the queue before
+      // anything replays or reopens it; another account's kept changes are deleted (#1267).
+      try {
+        // A session of this account started: its writes may queue again after its last session end.
+        await reopenAfterSessionEnd(accountFingerprint)
+        assertCurrent()
+        const kept = await import('@/app/lib/kept-changes')
+        assertCurrent()
+        if (!cacheIsThisAccounts) {
+          // A cache that may still be another account's gets none of them: they stay kept for a later
+          // start. Another account's go now, as that needs no cache.
+          await kept.deleteOtherKeptChanges(accountFingerprint, accountEpoch)
+          throw new Error('The local cache fingerprint check failed')
+        }
+        // A kept edit, delete or move of an item returns only while the server holds the revision it
+        // was kept with, so it never replaces a change made since on another device.
+        const owners = new Map<string, Promise<any>>()
+        const itemRevision = async (record: QueueEntry): Promise<string | null> => {
+          const uid = record.collectionUid as string
+          let owner = owners.get(uid)
+          if (!owner) {
+            owner = core.getCollection(account, uid)
+            owners.set(uid, owner)
+          }
+          let collection: any
+          try {
+            collection = await owner
+          } catch (err) {
+            if (err instanceof Error && err.name === 'NotFoundError') return null
+            throw err
+          }
+          if (collection.isDeleted) return null
+          const item = await core.fetchItemFresh(account, collection, record.itemUid as string)
+          return item && !item.isDeleted ? item.etag : null
+        }
+        const { unreadableIds, changedIds } = await kept.restoreKeptChanges({ account: account as unknown as KeepingAccount, accountFingerprint, accountEpoch, itemRevision })
+        assertCurrent()
+        await kept.reportUnreadableKeptChanges(unreadableIds.length + changedIds.length > 0 ? accountFingerprint : null, unreadableIds, changedIds)
+      } catch (err) {
+        if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
+          throw new AccountBoundaryChangedError()
+        }
+        logger.warn('[etebase-store] Kept changes could not be restored', getSafeErrorDetails(err))
+      } finally {
+        settleKeptChangesReturn(accountEpoch)
+      }
+
       recordWebSyncStep(accountEpoch, 'session', 'recovered', sessionStartedAt)
 
       // 2. Discover existing collections. Only core domains get automatic defaults;
@@ -3312,9 +3509,13 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const discoveryStartedAt = Date.now()
       diagnostics.startPhase('ensureCollections')
       let collections: Record<CollectionTypeKey, any[]>
+      // The account is published above, so a create can run while this listing is out. A boundary
+      // change before its end below leaves it to `dropOtherAccountCreates`.
+      const listing = beginCollectionListing(accountEpoch)
       try {
         collections = await ensureCollectionsForAccount(account, core, accountEpoch)
       } catch (err) {
+        endCollectionListing(listing)
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
           throw new AccountBoundaryChangedError()
         }
@@ -3326,6 +3527,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         diagnostics.failActivePhase(err)
         diagnostics.persist()
         logger.warn('[etebase-store] Collection discovery failed', getSafeErrorDetails(err))
+        // A refused session token (401) ends the session, keeping local changes (#1267).
+        void endSessionOnSyncRefusal(err)
         pendingSyncEngineStart = { accountEpoch, onSuccessfulPoll: options?.onSuccessfulPoll }
         const failedState: Partial<DomainLoadState> = {}
         for (const [key] of COLLECTION_DEFINITIONS) {
@@ -3349,14 +3552,21 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
         return
       }
-      assertCurrentAccountEpoch(accountEpoch)
-      recordWebSyncStep(accountEpoch, 'discovery', 'recovered', discoveryStartedAt)
-      diagnostics.completePhase('ensureCollections', {
-        collectionCount: COLLECTION_DEFINITIONS.reduce((count, [key]) => count + collections[key].length, 0),
-      })
+      try {
+        assertCurrentAccountEpoch(accountEpoch)
+        recordWebSyncStep(accountEpoch, 'discovery', 'recovered', discoveryStartedAt)
+        diagnostics.completePhase('ensureCollections', {
+          collectionCount: COLLECTION_DEFINITIONS.reduce((count, [key]) => count + collections[key].length, 0),
+        })
 
-      assertCurrentAccountEpoch(accountEpoch)
-      set({ collections })
+        assertCurrentAccountEpoch(accountEpoch)
+        // A collection created after this listing began that it omits stays (and the engine tracks it).
+        keepCreatedSinceListing(collections, get().collections, listing, LISTED_COLLECTION_TYPES)
+        set({ collections })
+        settleCreatedCollections(LISTED_COLLECTION_TYPES, listing)
+      } finally {
+        endCollectionListing(listing)
+      }
       diagnostics.startPhase('hydrateLists')
       await hydrateListStores(collections, accountEpoch)
       assertCurrentAccountEpoch(accountEpoch)
@@ -3428,6 +3638,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           recordWebSyncStep(accountEpoch, 'download', 'failed', downloadStartedAt, key, err)
           diagnostics.failActivePhase(err)
           logger.warn(`[etebase-store] Failed to load ${key} items`, getSafeErrorDetails(err))
+          void endSessionOnSyncRefusal(err)
         }
 
         // Publish incrementally using the current live maps. Do not overwrite
@@ -3480,11 +3691,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       diagnostics.persist()
       logger.debug('[etebase-store] SyncEngine started')
     } catch (err) {
+      settleKeptChangesReturn(accountEpoch)
       if (!isCurrentAccountEpoch(accountEpoch)) return
       if (err instanceof AccountBoundaryChangedError) return
       diagnostics.failActivePhase(err)
       diagnostics.persist()
       console.error('[etebase-store] Initialization failed', getSafeErrorDetails(err))
+      // A refused session token (401) ends the session, keeping local changes (#1267).
+      if (isSyncSessionRefusal(err) && await endSessionOnSyncRefusal(err)) return
       // Don't clear the session -- the user might be offline
       // They can retry on next page load
       // Only a session-restore failure (missing/invalid/corrupt local session)
@@ -3527,7 +3741,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         ...collections,
         [type]: [...collections[type], collection],
       }
-      trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
+      const tracked = trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
+      // A collection listing already out may answer without it.
+      collectionCreated(type, collection.uid, accountEpoch, tracked ? syncEngine : null)
       set({ collections: newCollections })
       await hydrateListStores(newCollections, accountEpoch)
       return collection.uid
@@ -3693,11 +3909,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
 
     syncEngine?.pause?.()
+    let listing: CollectionListing | undefined
     try {
       const core = await import('@silentsuite/core')
       const previousCollections = get().collections
       const discoveryStartedAt = Date.now()
-      const listingStart = deletedNotebookListingStart()
+      listing = beginCollectionListing(accountEpoch)
+      const listingStart = listing.start
+      const listedTypes = scope ? [scope] : LISTED_COLLECTION_TYPES
       const discover = async () => {
         if (scope !== 'notes') return ensureCollectionsForAccount(account, core, accountEpoch)
         const notes = await core.listCollections(account, core.COLLECTION_TYPE_NOTES)
@@ -3714,6 +3933,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       assertCurrentAccountEpoch(accountEpoch)
       // A notes notebook found deleted or unreadable that this listing shows again is live.
       notebooksListedLive(activeCollections.notes.map((collection) => collection.uid), listingStart, accountEpoch)
+      // A collection created after this listing began that it omits stays, with its items and queued work.
+      const keptUids = keepCreatedSinceListing(activeCollections, get().collections, listing, listedTypes)
       const removedCollections = new Set<string>()
       const cleanupPromises: Promise<unknown>[] = []
       let removedCollectionCount = 0
@@ -3749,9 +3970,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
 
         for (const collection of activeCollections[type]) {
-          if (!previousUids.has(collection.uid)) {
-            trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
-          }
+          if (previousUids.has(collection.uid)) continue
+          // A kept collection this engine tracked from its create keeps its sync token: tracking it
+          // again resets it. One created before this engine existed is tracked here.
+          if (keptUids.has(collection.uid) && trackedSinceCreate(collection.uid, syncEngine)) continue
+          trackCollectionWithSyncEngine(syncEngine, type, colType, collection.uid, accountEpoch)
         }
       }
 
@@ -3779,6 +4002,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           domainLoadState: { ...state.domainLoadState, ...emptyDomainState },
         }
       })
+      settleCreatedCollections(listedTypes, listing)
       await Promise.all(cleanupPromises)
       assertCurrentAccountEpoch(accountEpoch)
       await hydrateListStores(get().collections, accountEpoch)
@@ -3807,6 +4031,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       console.error('[etebase-store] Failed to reconcile collections', getSafeErrorDetails(err))
       throw err
     } finally {
+      if (listing) endCollectionListing(listing)
       if (isCurrentAccountEpoch(accountEpoch) && get().syncEngine === syncEngine) syncEngine?.resume?.()
     }
   },
@@ -3876,7 +4101,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return []
       console.error('[etebase-store] Failed to list outgoing invitations', getSafeErrorDetails(err))
       showErrorToast('Failed to load sent sharing invitations. Please try again.')
-      return []
+      return null
     }
   },
 
@@ -3957,7 +4182,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  prepareCollectionInvite: async (type: CollectionTypeKey, collectionUid: string, username: string, accessLevel: CollectionAccessLevel) => {
+  prepareCollectionInvite: async (type: CollectionTypeKey, collectionUid: string, username: string, accessLevel: CollectionAccessLevel, options?: { silent?: boolean }) => {
     const accountEpoch = getAccountEpoch()
     const notesAccess = captureAndroidNotesAccess(type)
     const { account, collections, accountFingerprint } = get()
@@ -3985,7 +4210,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
       console.error('[etebase-store] Failed to fetch sharing profile', getSafeErrorDetails(err))
-      showErrorToast('Could not fetch the security fingerprint for that account. Please verify the username and try again.')
+      if (!options?.silent) showErrorToast('Could not fetch the security fingerprint for that account. Please verify the username and try again.')
       return null
     }
   },
@@ -5650,6 +5875,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!notesAccess()) return []
       if (service) recordWebSyncStep(accountEpoch, 'download', 'failed', startedAt, service, err)
       console.error(`[etebase-store] Failed to refresh ${type}`, getSafeErrorDetails(err))
+      // A refused session token (401) ends the session, keeping local changes (#1267).
+      void endSessionOnSyncRefusal(err)
       assertCurrentAccountEpoch(accountEpoch)
       set((state) => ({ domainLoadState: { ...state.domainLoadState, [type]: 'failed' } }))
       assertCurrentAccountEpoch(accountEpoch)
@@ -5662,6 +5889,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     pendingSyncEngineStart = null
     syncSession = undefined
     const epoch = bumpAccountEpoch()
+    dropOtherAccountCreates()
     resetConnectedCalendars()
     resetNoteContactLinks()
     resetBirthdayMarkers(leaving)

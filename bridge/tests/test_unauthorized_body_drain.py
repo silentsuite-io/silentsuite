@@ -1,9 +1,8 @@
-"""A 401 challenge must not leave a small request body unread (issue #992).
+"""Early DAV responses must not leave a small request body unread.
 
-Radicale answers 401 without reading the body, and its server closes the
+Radicale can challenge or redirect without reading the body. Its server closes the
 connection after each response. Unread body bytes at close make the OS send a
-TCP reset, which can cost the client the challenge it needs to retry with a
-password.
+TCP reset, which can cost the client the challenge or redirect.
 """
 
 import io
@@ -81,6 +80,15 @@ def test_anonymous_challenge_reads_the_whole_body(app, method):
     assert consumed == len(REPORT_BODY)
 
 
+@pytest.mark.parametrize("path", ["/.well-known/carddav", "/.well-known/caldav"])
+@pytest.mark.parametrize("auth", [None, _basic_auth()])
+def test_discovery_redirect_reads_only_the_propfind_body(app, path, auth):
+    status, consumed = _call(app, method="PROPFIND", path=path, body=APPLE_PRINCIPAL_BODY, auth=auth)
+
+    assert status == "301 Moved Permanently"
+    assert consumed == len(APPLE_PRINCIPAL_BODY)
+
+
 def test_wrong_password_challenge_reads_the_whole_body(app):
     status, consumed = _call(
         app, path=f"/{USERNAME}/", auth=_basic_auth(USERNAME, "wrong-" + PASSWORD)
@@ -91,7 +99,7 @@ def test_wrong_password_challenge_reads_the_whole_body(app):
 
 
 def test_body_larger_than_the_limit_is_left_alone(app, monkeypatch):
-    monkeypatch.setattr(bridge_application, "_UNAUTHORIZED_BODY_DRAIN_LIMIT", len(REPORT_BODY) - 1)
+    monkeypatch.setattr(bridge_application, "_BODY_DRAIN_LIMIT", len(REPORT_BODY) - 1)
 
     status, consumed = _call(app, path=f"/{USERNAME}/")
 

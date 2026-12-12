@@ -23,10 +23,10 @@ from dataclasses import dataclass
 
 from radicale.web import BaseWeb
 
-from .. import config, etebase_transport, sync_reports
+from .. import activity, config, etebase_transport, sync_reports
 from ..local_cache import CacheServerIdentityError
 from ..privacy_logging import bounded_exception_class
-from ..radicale.creds import Credentials
+from ..radicale.creds import CREDENTIALS_LOCK, Credentials
 from . import report as _report
 
 logger = logging.getLogger("silentsuite-bridge.web")
@@ -65,6 +65,7 @@ _sync_request_terminal_ttl = 300
 _dashboard_csrf_token = secrets.token_urlsafe(32)
 _report_failures = {}
 _report_forms = OrderedDict()
+_report_activity_forms = OrderedDict()
 _report_clear_controls = OrderedDict()
 _report_handles_lock = threading.Lock()
 _REPORT_HANDLE_LIMIT = 128
@@ -1252,6 +1253,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <div class="fingerprint-help">Apps update as items change or after a re-sync.</div>
         </div>
 
+        <div class="status-card" id="outboundSharingSettings">
+            <h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">Experimental</h3>
+            <h4 style="font-size:13px;color:#ccc;margin-bottom:8px;">External sharing</h4>
+            <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="outboundSharingEnabled" onchange="updateOutboundSharing(this)"{{OUTBOUND_SHARING_CHECKED}}> Keep my shares up to date from this computer</label>
+            <span id="outboundSharingSaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
+            <div class="fingerprint-help">While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents, so no browser tab needs to stay open. It only affects collections you've already shared in the web app.</div>
+            <div id="outboundSharingStatus" role="status" style="font-size:12px;color:#888;margin-top:6px;"></div>
+        </div>
+
         {{BIRTHDAYS_SETTINGS}}
         <script>
             (function() {
@@ -1598,6 +1608,69 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     })
                     .then(function() { box.disabled = false; });
             }
+            function outboundSharingStatusText(data) {
+                var status = data && data.outboundSharingStatus;
+                if (!data || data.outboundSharingEnabled !== true || !status) return '';
+                var count = status.shareCount;
+                var text = 'Publishing ' + count + (count === 1 ? ' share' : ' shares');
+                var last = status.lastSuccessfulUpdateAt ? new Date(status.lastSuccessfulUpdateAt) : null;
+                if (last && !isNaN(last.getTime())) {
+                    var pad = function(n) { return ('0' + n).slice(-2); };
+                    text += ' \u00b7 last update ' + pad(last.getHours()) + ':' + pad(last.getMinutes());
+                }
+                return text;
+            }
+            // Numbers each status read; a save also counts, so an answer that started earlier is dropped.
+            var outboundSharingReads = 0;
+            // Resolves to the setting the Bridge reads back, or null when it could not be read.
+            function showOutboundSharingStatus() {
+                var read = ++outboundSharingReads;
+                return fetch('/.web/api/settings')
+                    .then(handleJsonResponse)
+                    .then(function(data) {
+                        if (read !== outboundSharingReads) return null;
+                        var el = document.getElementById('outboundSharingStatus');
+                        if (el) el.textContent = outboundSharingStatusText(data);
+                        // Another dashboard may have changed the setting: show the saved value.
+                        var box = document.getElementById('outboundSharingEnabled');
+                        if (box && !box.disabled) box.checked = data.outboundSharingEnabled === true;
+                        return data.outboundSharingEnabled === true;
+                    })
+                    .catch(function() { return null; });
+            }
+            function updateOutboundSharing(box) {
+                var st = document.getElementById('outboundSharingSaveStatus');
+                var wanted = box.checked;
+                var failure = null;
+                outboundSharingReads += 1;
+                box.disabled = true;
+                st.textContent = 'Saving...';
+                st.style.color = '#888';
+                return fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({outboundSharingEnabled: wanted})})
+                    .then(handleJsonResponse)
+                    .then(function(data) { box.checked = data.outboundSharingEnabled === true; })
+                    .catch(function(error) { failure = (error && error.message) || 'request failed'; })
+                    .then(showOutboundSharingStatus)
+                    .then(function(enabled) {
+                        box.disabled = false;
+                        if (failure === null) {
+                            // A save from another dashboard may have landed after this one.
+                            if (enabled !== null) box.checked = enabled;
+                            st.textContent = 'Saved';
+                            return;
+                        }
+                        // A failed save can still have changed the file, for example when it was
+                        // written but not confirmed on disk. Show what the Bridge reads back.
+                        st.style.color = '#ff8a8a';
+                        if (enabled === null) {
+                            st.textContent = 'Not sure if saved: ' + failure + '. Reload the page to check.';
+                        } else {
+                            box.checked = enabled;
+                            st.textContent = (enabled === wanted ? 'Changed, but not confirmed: ' : 'Not saved: ') + failure;
+                        }
+                    });
+            }
+            showOutboundSharingStatus();
             // Live sync-status pill. Polls /api/progress every 2s so users see
             // a running sync without waiting for the 30s full-page refresh.
             function pollProgress() {
@@ -1616,8 +1689,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     }
                 }).catch(function() { /* ignore — next poll retries */ });
             }
+            var outboundSharingTicks = 0;
+            function pollDashboard() {
+                pollProgress();
+                // Every 10 s while External sharing is on, so a publisher that starts or
+                // changes after the page loaded shows up without a reload.
+                var box = document.getElementById('outboundSharingEnabled');
+                outboundSharingTicks += 1;
+                if (outboundSharingTicks % 5 === 0 && box && box.checked && !box.disabled) {
+                    showOutboundSharingStatus();
+                }
+            }
+            // The timer reads only while the setting is on; returning to the page reads it either way.
+            function readOutboundSharingOnFocus() {
+                var box = document.getElementById('outboundSharingEnabled');
+                if (box && !box.disabled) showOutboundSharingStatus();
+            }
             pollProgress();
-            setInterval(pollProgress, 2000);
+            setInterval(pollDashboard, 2000);
+            window.addEventListener('focus', readOutboundSharingOnFocus);
             Array.prototype.forEach.call(
                 document.querySelectorAll('#birthdaysSettings input[data-birthdays-account]'),
                 function(box) { readBirthdays(box); }
@@ -2001,7 +2091,8 @@ def _render_dashboard():
             account_attr = esc(user)
             ssl_note = (
                 '<div style="font-size:12px;color:#60a5fa;margin-top:6px;">'
-                "For Apple Internet Accounts, use Advanced setup with SSL and trust the localhost certificate."
+                "On macOS, trust the localhost certificate. In Internet Accounts, choose Manual and paste "
+                "the full HTTPS DAV URL into Server Address. Add CardDAV first, then CalDAV."
                 "</div>"
                 if config.SSL_ENABLED
                 else ""
@@ -2122,6 +2213,7 @@ def _render_dashboard():
     page = page.replace("{{SYNC_INTERVAL_DISPLAY}}", esc(_format_interval(interval)))
     page = page.replace("{{NETWORK_CARD}}", _render_network_card())
     page = page.replace("{{E2EE_LOCK_PREFIX_CHECKED}}", " checked" if config.E2EE_LOCK_PREFIX else "")
+    page = page.replace("{{OUTBOUND_SHARING_CHECKED}}", " checked" if config.outbound_sharing_enabled() else "")
     # Last, so nothing in it (account names) is taken for another placeholder.
     page = page.replace("{{BIRTHDAYS_SETTINGS}}", _render_birthdays_settings(users, esc))
 
@@ -2329,6 +2421,22 @@ def _render_report_page(marker=None):
     page = page.replace("{{SUPPORT_EMAIL_JSON}}", _script_json(_report.SUPPORT_EMAIL))
     page = page.replace("{{DIAGNOSTICS_JSON}}", _script_json(diagnostics))
     page = page.replace("{{DIAGNOSTICS_TEXT_JSON}}", _script_json(text))
+    frozen_activity = activity.snapshot(time.time(), diagnostics["app_version"])
+    activity_key = (
+        _remember_report_selection(_report_activity_forms, frozen_activity)
+        if frozen_activity is not None else None
+    )
+    activity_log = frozen_activity.payload if frozen_activity is not None else None
+    page = page.replace("{{ACTIVITY_SELECTION}}", _script_json(activity_key))
+    page = page.replace("{{ACTIVITY_JSON}}", _script_json(activity_log))
+    page = page.replace("{{ACTIVITY_PREVIEW}}",
+                        html.escape(_report.preview_text(activity_log)) if activity_log else "")
+    page = page.replace("{{ACTIVITY_DISABLED}}", "" if activity_log else "disabled")
+    page = page.replace("{{ACTIVITY_EMPTY_CLASS}}", "hidden" if activity_log else "note")
+    page = page.replace(
+        "{{ACTIVITY_TRIMMED_CLASS}}",
+        "note" if frozen_activity is not None and frozen_activity.dropped else "hidden",
+    )
     selection = _resolve_report_failure(marker)
     key = _remember_report_selection(_report_forms, selection) if selection is not None else None
     context = selection.context if selection is not None else None
@@ -2350,23 +2458,53 @@ def _handle_report_context(environ, *, clear=False):
     data, error = _read_json_body(environ)
     if error is not None:
         return error
-    if not isinstance(data, dict) or set(data) != {"selection"}:
+    if not isinstance(data, dict) or not data or (
+        set(data) != {"selection"} if clear else set(data) - {"selection", "activity_selection"}
+    ):
         return _json_response(400, {"ok": False})
+    if not clear:
+        with CREDENTIALS_LOCK:
+            stale = _stale_report_attachments(data)
+        if stale:
+            return _json_response(409, {"ok": False, "expired": True, **stale})
+        return _json_response(200, {"ok": True})
+
     key = data["selection"]
     selection = _get_report_selection(_report_forms, key)
-    if clear and selection is None:
+    if selection is None:
         selection = _get_report_selection(_report_clear_controls, key)
     if not _selection_current(selection):
         return _json_response(409, {"ok": False, "expired": True})
-    if clear:
-        if not sync_reports.clear(selection.user, selection.owner):
-            return _json_response(409, {"ok": False})
-        with _report_handles_lock:
-            for registry in (_report_forms, _report_clear_controls):
-                keys = [key for key, value in registry.items() if value.owner == selection.owner]
-                for key in keys:
-                    del registry[key]
+    if not sync_reports.clear(selection.user, selection.owner):
+        return _json_response(409, {"ok": False})
+    with _report_handles_lock:
+        for registry in (_report_forms, _report_clear_controls):
+            keys = [key for key, value in registry.items() if value.owner == selection.owner]
+            for key in keys:
+                del registry[key]
     return _json_response(200, {"ok": True})
+
+
+def _activity_selection_current(frozen):
+    return frozen is not None and activity.is_current(frozen)
+
+
+def _stale_report_attachments(selections):
+    stale = {}
+    if "selection" in selections and not _selection_current(
+        _get_report_selection(_report_forms, selections["selection"])
+    ):
+        stale["context_expired"] = True
+    if "activity_selection" in selections and not _activity_selection_current(
+        _get_report_selection(_report_activity_forms, selections["activity_selection"])
+    ):
+        stale["activity_expired"] = True
+    return stale
+
+
+def _report_selection_error(stale):
+    outcome = "activity_expired" if "activity_expired" in stale else "context_expired"
+    return _json_response(409, {"ok": False, "outcome": outcome, **stale})
 
 
 def _handle_report_send(environ):
@@ -2391,22 +2529,43 @@ def _handle_report_send(environ):
     if not isinstance(data, dict):
         return _json_response(400, {"ok": False, "outcome": "invalid", "error": "Invalid report."})
     key = data.pop("selection", None)
+    activity_key = data.pop("activity_selection", None)
     include_context = data.pop("include_sync_context", False)
     if type(include_context) is not bool:
         return _json_response(400, {"ok": False, "outcome": "invalid", "error": "Invalid sync history selection."})
+    if activity_key is not None and not isinstance(activity_key, str):
+        return _json_response(400, {"ok": False, "outcome": "invalid", "error": "Invalid Bridge activity selection."})
+    include_activity = activity_key is not None
+    selections = {}
+    if include_context:
+        selections["selection"] = key
+    if include_activity:
+        selections["activity_selection"] = activity_key
     selection = _get_report_selection(_report_forms, key)
-    if include_context and not _selection_current(selection):
-        return _json_response(409, {"ok": False, "outcome": "context_expired"})
+    frozen_activity = _get_report_selection(_report_activity_forms, activity_key)
+    if (include_context and selection is None) or (include_activity and frozen_activity is None):
+        with CREDENTIALS_LOCK:
+            return _report_selection_error(_stale_report_attachments(selections))
     try:
         body = _report.serialize_payload(_report.build_payload(
-            data, sync_context=selection.context if include_context else None,
+            data, sync_context=selection.context if include_context and selection else None,
+            activity_log=frozen_activity.payload if frozen_activity else None,
             guided=selection is not None,
         ))
     except _report.ReportError as exc:
         return _json_response(400, {"ok": False, "outcome": "invalid", "error": str(exc)})
 
-    outcome = _report.send_report(body, transport=_report_transport, has_sync_context=include_context)
-    if outcome == _report.OUTCOME_UNSUPPORTED_SYNC_CONTEXT:
+    if selections:
+        # Authorize the exact body against current credentials at dispatch.
+        # Leave the credential lock free during the remote POST.
+        with CREDENTIALS_LOCK:
+            stale = _stale_report_attachments(selections)
+        if stale:
+            return _report_selection_error(stale)
+    outcome = _report.send_report(
+        body, transport=_report_transport, has_sync_context=include_context, has_activity=include_activity,
+    )
+    if outcome in {_report.OUTCOME_UNSUPPORTED_SYNC_CONTEXT, _report.OUTCOME_UNSUPPORTED_ATTACHMENT}:
         return _json_response(400, {"ok": False, "outcome": outcome})
     if outcome == _report.OUTCOME_SENT:
         return _json_response(200, {"ok": True, "outcome": outcome})
@@ -2520,6 +2679,19 @@ REPORT_HTML = r"""<!DOCTYPE html>
                 <pre id="diagnosticsText">{{PREVIEW}}</pre>
             </div>
 
+            <div class="check" style="margin-top:16px;">
+                <input type="checkbox" id="includeActivity" autocomplete="off" {{ACTIVITY_DISABLED}}>
+                <label for="includeActivity">Include recent Bridge setup and sync details</label>
+            </div>
+            <div class="{{ACTIVITY_EMPTY_CLASS}}" id="activityEmpty">
+                No recent setup or sync details are available from this running Bridge.
+            </div>
+            <div class="hidden" id="activityPreview">
+                <div class="note">Recorded by this running Bridge in the last 7 days, for all accounts. No names, addresses or file contents. Activity from separate commands is unavailable here. Counts are grouped by hour and capped at 255. The text below is exactly what you’ll share.</div>
+                <div class="{{ACTIVITY_TRIMMED_CLASS}}">Some older details were not kept, to keep this report small.</div>
+                <pre id="activityText">{{ACTIVITY_PREVIEW}}</pre>
+            </div>
+
             <div class="{{SYNC_FIELDS_CLASS}}" id="syncContextFields">
                 <div class="check" style="margin-top:16px;">
                     <input type="checkbox" id="includeSyncContext" checked>
@@ -2552,11 +2724,15 @@ REPORT_HTML = r"""<!DOCTYPE html>
             var DIAGNOSTICS_TEXT = {{DIAGNOSTICS_TEXT_JSON}};
             var SELECTION = {{REPORT_SELECTION}};
             var context = {{SYNC_CONTEXT}};
+            var ACTIVITY_SELECTION = {{ACTIVITY_SELECTION}};
+            var activity = {{ACTIVITY_JSON}};
             var NO_DESCRIPTION = {{NO_DESCRIPTION}};
             var BODY_LIMIT = {{RELAY_BODY_LIMIT}};
 
             var include = document.getElementById('includeDiagnostics');
             var preview = document.getElementById('diagnosticsPreview');
+            var includeActivity = document.getElementById('includeActivity');
+            var activityPreview = document.getElementById('activityPreview');
             var includeSync = document.getElementById('includeSyncContext');
             var syncFields = document.getElementById('syncContextFields');
             var syncPreviewPanel = document.getElementById('syncContextPreview');
@@ -2565,7 +2741,8 @@ REPORT_HTML = r"""<!DOCTYPE html>
             var message = document.getElementById('reportMessage');
             var diagnosticsTouched = false;
             var sendLocked = false;
-            var legacyOnly = false;
+            var rejectedSync = false;
+            var rejectedActivity = false;
             var historyChannel = SELECTION && typeof BroadcastChannel === 'function'
                 ? new BroadcastChannel('silentsuite-report-history') : null;
 
@@ -2575,6 +2752,9 @@ REPORT_HTML = r"""<!DOCTYPE html>
             function field(id) { return document.getElementById(id).value; }
             function syncIncluded() {
                 return context !== null && kind() === 'problem' && includeSync.checked;
+            }
+            function activityIncluded() {
+                return activity !== null && includeActivity.checked;
             }
             function description() {
                 var value = field('reportDescription');
@@ -2592,16 +2772,19 @@ REPORT_HTML = r"""<!DOCTYPE html>
                 if (contact) body.contact_email = contact;
                 if (include.checked) body.diagnostics = DIAGNOSTICS;
                 if (syncIncluded()) body.sync_context = context;
+                if (activityIncluded()) body.activity_log = activity;
                 return new TextEncoder().encode(JSON.stringify(body));
             }
             function syncPreview() {
                 preview.classList.toggle('hidden', !include.checked);
+                activityPreview.classList.toggle('hidden', !activityIncluded());
                 syncFields.classList.toggle('hidden', context === null || kind() !== 'problem');
                 syncPreviewPanel.classList.toggle('hidden', !syncIncluded());
                 var oversized = finalBody().byteLength > BODY_LIMIT;
                 document.getElementById('reportSize').textContent = oversized
                     ? 'This report is too large to send. Shorten it or untick an attachment.' : '';
-                sendBtn.disabled = sendLocked || oversized || (legacyOnly && syncIncluded());
+                sendBtn.disabled = sendLocked || oversized ||
+                    (rejectedSync && syncIncluded()) || (rejectedActivity && activityIncluded());
             }
             function localRequest(action, data) {
                 return fetch('/.web/api/report' + action, {
@@ -2617,28 +2800,49 @@ REPORT_HTML = r"""<!DOCTYPE html>
                 showMessage(text, false);
                 syncPreview();
             }
+            function dropExpired(data) {
+                if (data.context_expired) dropContext('This sync history is no longer available.');
+                if (data.activity_expired) {
+                    activity = null;
+                    includeActivity.checked = false;
+                    includeActivity.disabled = true;
+                    document.getElementById('activityText').textContent = '';
+                    document.getElementById('activityEmpty').classList.remove('hidden');
+                    syncPreview();
+                }
+            }
+            function selections(includedOnly) {
+                var keys = {};
+                if (includedOnly ? syncIncluded() : context !== null) keys.selection = SELECTION;
+                if (includedOnly ? activityIncluded() : activity !== null) keys.activity_selection = ACTIVITY_SELECTION;
+                return keys;
+            }
             function refreshContext() {
-                if (context === null) return;
-                localRequest('/context', {selection: SELECTION}).then(function(response) {
-                    if (response.status === 409) dropContext('This sync history is no longer available.');
+                var keys = selections(false);
+                if (!Object.keys(keys).length) return;
+                localRequest('/context', keys).then(async function(response) {
+                    if (response.status === 409) dropExpired(await response.json());
                 }).catch(function() {});
             }
             if (historyChannel) historyChannel.addEventListener('message', refreshContext);
             window.addEventListener('focus', refreshContext);
 
             function withCurrentContext(action) {
-                if (!syncIncluded()) { action(); return; }
-                localRequest('/context', {selection: SELECTION}).then(function(response) {
+                var keys = selections(true);
+                if (!Object.keys(keys).length) { action(); return; }
+                localRequest('/context', keys).then(async function(response) {
                     if (response.status === 409) {
-                        dropContext('This sync history is no longer available. Try again to continue without it.');
-                    } else if (response.ok) {
-                        // Recheck local consent in case the report changed while the request was pending.
+                        dropExpired(await response.json());
+                        showMessage('Some report details are no longer available. Review the report and try again.', true);
+                    } else if (!response.ok) {
+                        showMessage('Could not check the report details. Try again or untick them.', true);
+                    } else if (JSON.stringify(keys) === JSON.stringify(selections(true))) {
                         action();
                     } else {
-                        showMessage('Could not check the sync history. Try again or untick it.', true);
+                        showMessage('The selected report details changed. Review them and try again.', true);
                     }
                 }).catch(function() {
-                    showMessage('Could not check the sync history. Try again or untick it.', true);
+                    showMessage('Could not check the report details. Try again or untick them.', true);
                 });
             }
             function showMessage(text, isError) {
@@ -2658,6 +2862,7 @@ REPORT_HTML = r"""<!DOCTYPE html>
                 if (contact) lines.push('', 'Reply email: ' + contact);
                 if (include.checked) lines.push('', 'Diagnostics:', DIAGNOSTICS_TEXT);
                 if (syncIncluded()) lines.push('', '--- Sync context ---', JSON.stringify(context, null, 2));
+                if (activityIncluded()) lines.push('', '--- Activity log ---', JSON.stringify(activity, null, 2));
                 return lines.join('\n');
             }
 
@@ -2676,6 +2881,8 @@ REPORT_HTML = r"""<!DOCTYPE html>
             });
 
             includeSync.addEventListener('change', syncPreview);
+            includeActivity.checked = false;
+            includeActivity.addEventListener('change', syncPreview);
             document.getElementById('reportForm').addEventListener('input', syncPreview);
             clearBtn.addEventListener('click', function() {
                 clearBtn.disabled = true;
@@ -2735,20 +2942,27 @@ REPORT_HTML = r"""<!DOCTYPE html>
                     contact_email: field('reportContact').trim(),
                     diagnostics: include.checked ? DIAGNOSTICS : null,
                     selection: SELECTION,
-                    include_sync_context: syncIncluded()
+                    include_sync_context: syncIncluded(),
+                    activity_selection: activityIncluded() ? ACTIVITY_SELECTION : null
                 };
                 localRequest('', request).then(async function(response) {
                     var data = await response.json();
                     if (response.status === 200 && data.outcome === 'sent') {
                         document.getElementById('reportForm').classList.add('hidden');
                         document.getElementById('reportThanks').classList.remove('hidden');
-                    } else if (response.status === 400 && data.outcome === 'unsupported_sync_context') {
-                        legacyOnly = true;
+                    } else if (response.status === 400 &&
+                               ['unsupported_sync_context', 'unsupported_attachment'].includes(data.outcome)) {
+                        rejectedSync = request.include_sync_context;
+                        rejectedActivity = request.activity_selection !== null;
                         sendLocked = false;
-                        showMessage('The report service rejected sync history. Copy or Email instead, or untick sync history and press Send again.', true);
-                    } else if (response.status === 409 && data.outcome === 'context_expired') {
+                        var text = rejectedActivity
+                            ? 'The report service rejected the added details. Copy or Email instead, or untick them and press Send again.'
+                            : 'The report service rejected sync history. Copy or Email instead, or untick sync history and press Send again.';
+                        showMessage(text, true);
+                    } else if (response.status === 409) {
                         sendLocked = false;
-                        dropContext('This sync history is no longer available. Press Send again to continue without it.');
+                        dropExpired(data);
+                        showMessage('Some report details are no longer available. Review the report and press Send again.', true);
                     } else if ((response.status === 400 || response.status === 413) && data.outcome === 'invalid') {
                         sendLocked = false;
                         showMessage(data.error || 'Please check the form.', true);
@@ -2906,15 +3120,16 @@ class Web(BaseWeb):
 
         # API endpoint for current settings
         if path == "/.web/api/settings":
+            from ..outbound_sharing import sharing_status
+
+            sharing_enabled = config.outbound_sharing_enabled()
             data = {
                 "syncInterval": config.SYNC_INTERVAL,
                 "e2eeLockPrefix": config.E2EE_LOCK_PREFIX,
+                config.OUTBOUND_SHARING_SETTING: sharing_enabled,
+                "outboundSharingStatus": sharing_status(sharing_enabled),
             }
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(data).encode(),
-            )
+            return _json_response(200, data)
 
         # Read-only Birthdays calendar state of one account (Settings card)
         if path == "/.web/api/accounts/birthdays":
@@ -2991,9 +3206,13 @@ class Web(BaseWeb):
             data, error_response = _read_json_body(environ)
             if error_response:
                 return error_response
+            if not isinstance(data, dict):
+                return _json_response(400, {"error": "Settings must be a JSON object"})
             # Checked before any write so a bad value never leaves a half-applied update.
-            if "e2eeLockPrefix" in data and not isinstance(data["e2eeLockPrefix"], bool):
-                return _json_response(400, {"error": "e2eeLockPrefix must be true or false"})
+            sharing = config.OUTBOUND_SHARING_SETTING
+            for key in ("e2eeLockPrefix", sharing):
+                if key in data and not isinstance(data[key], bool):
+                    return _json_response(400, {"error": f"{key} must be true or false"})
 
             if "syncInterval" in data:
                 new_interval = int(data["syncInterval"])
@@ -3060,10 +3279,16 @@ class Web(BaseWeb):
             saved = {"ok": True, "syncInterval": config.SYNC_INTERVAL}
             if "e2eeLockPrefix" in data:
                 saved["e2eeLockPrefix"] = config.E2EE_LOCK_PREFIX
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(saved).encode(),
-            )
+            if sharing in data:
+                try:
+                    config.save_settings({sharing: data[sharing]})
+                except config.SettingsDurabilityError:
+                    return _json_response(500, {"error": "External sharing setting was not confirmed durable"})
+                except config.SettingsLockError:
+                    return _json_response(503, {"error": "Another Bridge process is updating settings. Retry shortly."})
+                except (config.SettingsFileError, OSError):
+                    return _json_response(500, {"error": "Could not save the external sharing setting"})
+                saved[sharing] = config.outbound_sharing_enabled()
+            return _json_response(200, saved)
 
         return (404, {}, b"Not found")

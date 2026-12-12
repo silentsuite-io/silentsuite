@@ -54,7 +54,15 @@ These sizes come from the Etebase library the web app uses. The Android app uses
 
 - A deleted note keeps its ID. Its newest version is marked deleted and has no text (the web app keeps the encrypted title in it; Android blanks it when it can read the metadata). Earlier versions stay with their encrypted text, so deleting a note does not remove it from the server.
 - The mark is not encrypted, so the server can tell which notes and notebooks are deleted.
-- In the web app, a deleted notebook is only marked deleted. Its notes are not marked deleted and keep their encrypted text.
+- In the web app and on Android, a deleted notebook is only marked deleted. Its notes are not marked deleted and keep their encrypted text.
+- Before Android deletes a notebook, it fetches the notebook. If the server already holds it deleted, Android lists nothing and sends no delete, so the server sees only that fetch.
+  - Otherwise Android lists every note in it from the server again, deleted notes included, so the server sees those requests just before the delete. The server sets how many notes each page of that listing holds.
+  - If a page holds a note the app cannot show, the app stops listing there and refuses the delete. The server then sees the fetch, a listing that stops at that page, and no delete.
+  - So the server can tell that a delete was tried and refused, and a server that returns one note per page can tell which note the device could not show.
+  - The delete carries the notebook's sync position from the fetch, so the server refuses it if, in between, the notebook or any note in it changed, or someone joined the notebook or had their access to it changed.
+  - After such a refusal, Android fetches the notebook once more to see whether it was deleted in the meantime, so the server sees one more fetch.
+  - After a delete that ends as done, including one that finds the notebook already deleted, Android asks right away for a sync of calendars, contacts, tasks and Notes. After a refused or failed delete, a Notes sync can follow right away; after a failed one, that sync lists your collections again first.
+  - If a delete fails or is refused after the app sent it, or fails after the app found the notebook deleted already, the next sync of calendars, contacts, tasks or Notes lists your collections again, even within seconds of the last listing, so the server sees that listing. This includes a delete whose answer does not arrive.
 
 ## Sharing
 
@@ -82,6 +90,11 @@ The database stores no dates or times for collections, notes, versions, members 
 - With Notes turned on in a browser, the web app also reads the links collection after each of those checks, so the server can tell when a browser with Notes turned on is open. Before you link anything, it asks for collections of the links type and gets none. Once the collection exists, the request paths contain its ID.
 - While a link points to a note or contact that was deleted, each of those reads also fetches that note or contact by its ID to confirm it is gone, until you remove the link. Those paths contain the deleted item's ID and its notebook or address book ID, so the server can tell that this deleted item is linked to something.
 - On Android, Notes syncs start when you open the Notes screen, after you save a note, after each calendar, contact or task sync, and when you start one yourself. The automatic ones follow the Notes network settings.
+- On Android, deleting a notebook that holds notes that have not synced stops a Notes sync that is running or waiting to run. If the delete is refused, fails or is interrupted, that sync starts again.
+  - It runs under the Sync now setting if the sync that was running or the one waiting to run counted as one you started (you started it, or the app started it right after something you did), and under the automatic settings otherwise.
+  - After a failure or an interruption, or when a stopped sync was to list every collection (as after you accept an invitation), the sync that starts again first catches up from its saved sync position and then lists every collection.
+  - If the network settings stop it, that full listing waits for the next Notes sync. A delete that ends as done passes such a listing on to the syncs it asks for.
+  - The sync that starts again, and a full listing that waits for the next sync, hold only while the app keeps running.
 - The server image logs each request: client address, method, path with query string, and status. The line has no time of its own, but Docker's default log driver stores the time each line was written. Paths contain notebook and note IDs, and query strings contain sync positions, markers of how far your device has synced. Text pieces travel in request bodies, which this log does not record.
 - Sharing puts usernames in the log: the invite lookup has the username or email address in its query string, and changing a member's access or removing a member puts their username in the path.
 - A reverse proxy in front of the server can keep its own log, often with your browser's user agent. For the hosted service, see the [privacy policy](https://silentsuite.io/privacy).
@@ -100,7 +113,28 @@ Behind a proxy listed in `TRUSTED_PROXY_IPS`, the server logs the device address
 
 ## On your device
 
-The web app's queue of offline edits and the note text it keeps after a failed or refused save, and Android's store of unsynced changes, stay on your device with note content encrypted. The rest of each record in the web app's stores is not encrypted, such as note and notebook IDs, the revision of a queued delete, times, your account fingerprint (shown in **Settings → Security**), and for each waiting change its kind (a move or a delete, for example), retry count, whether it failed, and why it is held. Android's store names its files by note and notebook ID. The web app keeps the key for them in the same browser profile (see [Text That Was Not Saved](./notes.md#text-that-was-not-saved)). While you are signed in, the browser also holds your account's encryption key and the decrypted names of your notebooks. [What a Signed-In Browser Keeps](./encryption-explained.md#what-a-signed-in-browser-keeps) says where the key is kept and for how long, and that logging out removes both. **Report a problem** sends only what you type and fixed diagnostic values ([Reporting a Problem](./reporting-a-problem.md)).
+The web app's queue of offline edits and the note text it keeps after a failed or refused save, and Android's store of unsynced changes, stay on your device with note content encrypted.
+
+The rest of each record in the web app's stores is not encrypted, such as note and notebook IDs, the revision of a queued delete, times, your account fingerprint (shown in **Settings → Security**), and for each waiting change its kind (a move or a delete, for example), retry count, whether it failed, and why it is held.
+
+Android's store names its files by note and notebook ID. The web app keeps the key for them in the same browser profile (see [Text That Was Not Saved](./notes.md#text-that-was-not-saved)).
+
+While you are signed in, the browser also holds your account's encryption key and the decrypted names of your notebooks. [What a Signed-In Browser Keeps](./encryption-explained.md#what-a-signed-in-browser-keeps) says where the key is kept and for how long, and that logging out removes both.
+
+When a session ends without **Log out**:
+
+- The web app keeps these changes in the browser, with its copy of each item a change needs to be sent, encrypted with your account's own key instead, and sends none of it to the server. They are deleted 30 days later, the next time SilentSuite opens.
+- Until then, or until an account signs in or you log out in this browser, the web app's queue also keeps a record that your account's session ended here, with your account fingerprint and when it ended, so that no tab adds changes to a queue it is about to clear.
+- When you sign in again, before the web app puts back a kept edit, move or deletion of an item the page had loaded, it asks the server for that item and its calendar, task list, address book or notebook by their IDs, to check that the item did not change since the page last read it.
+  - It does not ask about an edit that carries the version it was made on, as contact and note edits do.
+  - It asks again each time SilentSuite opens signed in to that account, until the change is sent or deleted.
+  - The server can tell from these requests which items have changes kept in this browser, but not what the changes are.
+- When the sync server stopped accepting the session and the browser could not keep them all, you stay signed in instead, and nothing is deleted ([When Your Session Ends](./notes.md#when-your-session-ends)).
+- Without your account's key, only how many changes are kept, their sizes (for a large change, the size of each part), when they were kept, your account fingerprint and a value that is the same in all of your account's kept changes can be read.
+  - The fingerprint comes from your account's public key, which any SilentSuite account can look up by your username to share with you, so someone who has this browser's files and knows your username can tell that your account kept changes here.
+  - A kept change is encrypted again when a newer change of its item replaces it, so someone who watches this browser's files over time can tell that this happened.
+
+**Report a problem** sends only what you type and fixed diagnostic values ([Reporting a Problem](./reporting-a-problem.md)).
 
 ## Your account
 
