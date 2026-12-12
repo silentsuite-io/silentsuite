@@ -311,7 +311,8 @@ def test_render_dashboard_uses_https_urls_when_ssl_enabled(tmp_path, monkeypatch
 
     assert "https://127.0.0.1:37358/alice@example.com/" in html
     assert "http://127.0.0.1:37358/alice@example.com/" not in html
-    assert "Advanced setup with SSL" in html
+    assert "choose Manual and paste the full HTTPS DAV URL into Server Address" in html
+    assert "Add CardDAV first, then CalDAV" in html
 
 
 def test_render_dashboard_handles_no_accounts(tmp_path, monkeypatch):
