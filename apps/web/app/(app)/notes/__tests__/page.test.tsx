@@ -616,6 +616,19 @@ describe('NotesPage', () => {
     expect(screen.getByRole('textbox', { name: 'Note title' })).not.toHaveFocus()
   })
 
+  // jsdom has no layout, so the classes stand for what a browser draws: padding spaces the focus
+  // ring around the title, and equal negative margins keep the text and its underline in place.
+  it('pads the title inside its focus ring without moving the text or the underline', () => {
+    loaded([note('existing', { title: 'Existing' })])
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Existing/ }), { detail: 1 })
+
+    const title = screen.getByRole('textbox', { name: 'Note title' })
+    expect(title).toHaveClass('block', 'p-1.5', '-m-1.5', 'w-[calc(100%+0.75rem)]')
+    expect(title).not.toHaveClass('border-b')
+    expect(title.parentElement).toHaveClass('border-b', 'pb-2')
+  })
+
   it('labels each note with the time when edited today, otherwise the date', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 2, 5, 12, 0, 0))
