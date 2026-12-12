@@ -5,7 +5,7 @@ import { resetHostedEvents } from './hosted-events'
 import { resetConnectedCalendars } from './connected-calendars'
 import { recordSyncOutcome, recordWebSyncStep } from '@/app/lib/sync-activity'
 import { endSessionOnSyncRefusal, isSyncSessionRefusal } from '@/app/lib/sync-session-refusal'
-import { KEPT_CHANGES_MS, type KeepingAccount } from '@/app/lib/kept-changes'
+import { KEPT_CHANGES_MS, readKeptRecordPayload, type KeepingAccount } from '@/app/lib/kept-changes'
 import type { ImportFacts } from '@/app/lib/import-report'
 import { create } from 'zustand'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
@@ -934,6 +934,29 @@ export async function writeHeldNoteRecord(
     && entry.sealed.iv.length === sealed.iv.length && entry.sealed.iv.every((byte, i) => byte === sealed.iv[i])
   ))
   return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev, payload: written } : null
+}
+
+/**
+ * Whether this device still keeps exactly the text this page last wrote to a held note record or opened
+ * from it (#1113 D1): in the record, whose revision a Retry and replay move on too, or in the copy a
+ * session end kept of it (#1267). False when neither can be read in this account.
+ */
+export async function heldNoteTextStillKept(itemUid: string, known: HeldNoteRecordRef): Promise<boolean> {
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
+  if (!guard) return false
+  const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
+  assertGuard()
+  if (current?.rev === known.rev) return true
+  let plaintext: string | null = null
+  if (!current) plaintext = await readKeptRecordPayload(account as unknown as KeepingAccount, guard.accountFingerprint, known.id)
+  else if (current.sealed) {
+    const opened = await cacheOpenQueuePayload(current.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
+    if (opened.kind === 'opened') plaintext = opened.plaintext
+  }
+  assertGuard()
+  return plaintext !== null && await heldRecordPayloadDigest(plaintext) === known.payload
 }
 
 /** Deletes a held note record at its revision only (#1113 D1); false when it moved on or is gone. */

@@ -277,6 +277,7 @@ import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, get
 import { deleteKeptChanges, deleteKeptChangesNow, keepChanges, readKeptChangesSummary, refreshKeptChanges, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
 import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
 import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
+import * as otherTabs from '@/app/lib/note-text-in-other-tabs'
 import { getSessionScope, setSessionScope } from '@/app/lib/session-scope'
 
 const fixture = JSON.parse(readFileSync(resolve(__dirname, '../../../../../packages/core/fixtures/note-contact-link-root-v1.json'), 'utf8'))
@@ -2652,6 +2653,29 @@ describe('session end without Log out (#1267)', () => {
     expect(await getAll()).toEqual([])
     expect(await readKeptChangesSummary()).toBeNull()
     expect(useKeptChangesStore.getState().notKept).toBe('changes')
+  })
+
+  it.each([
+    ['could not keep tells the other tabs of this browser to read their held note text again', true, 1],
+    ['kept tells them nothing', false, 0],
+  ])('a Billing rejection whose changes it %s', async (_name, failKeep, told) => {
+    const removed = vi.spyOn(otherTabs, 'postHeldRecordsRemoved')
+    try {
+      await signInWithPendingChange()
+      await openEditorWithPageOnlyText()
+      hooks.failKeep = failKeep
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+      expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+      // The text went to its held record, which the clear then removed with the rest of the queue.
+      expect(idbFaults.heldNotePuts).toBeGreaterThan(0)
+      expect(await getAll()).toEqual([])
+      expect((await readKeptChangesSummary())?.count ?? 0).toBe(failKeep ? 0 : 2)
+      expect(removed).toHaveBeenCalledTimes(told)
+    } finally {
+      removed.mockRestore()
+    }
   })
 
   it('a Billing rejection with changes queued and no key to seal them says they were deleted', async () => {

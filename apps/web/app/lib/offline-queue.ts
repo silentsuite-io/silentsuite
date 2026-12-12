@@ -9,6 +9,7 @@ import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch
 import { withAccountStorageGuard } from '@/app/lib/account-storage-guard'
 import { captureAndroidNotesAccess } from '@/app/lib/android-presentation'
 import { storedEnvelopeKeyOpens } from '@/app/lib/data-cache'
+import { postHeldRecordsRemoved } from '@/app/lib/note-text-in-other-tabs'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 
@@ -266,7 +267,8 @@ export async function getNoteTextQueuedAfterSessionEnd(): Promise<QueueEntry[]> 
  * Deletes the note text queued after a session end that `which` selects (#1267), in one
  * transaction that reads the queue first: text whose account started a session again meanwhile is
  * that session's, and stays. With `current`, nothing is deleted once it turns false, checked in that
- * transaction after the read and again before it commits (AccountBoundaryChangedError). Resolves how
+ * transaction after the read and again before it commits (AccountBoundaryChangedError). The tab that
+ * stored the text may still be open and count it as kept: the other tabs are told. Resolves how
  * many records it deleted.
  */
 export async function deleteNoteTextQueuedAfterSessionEnd(which: (record: QueueEntry) => boolean, current?: () => boolean): Promise<number> {
@@ -293,7 +295,10 @@ export async function deleteNoteTextQueuedAfterSessionEnd(which: (record: QueueE
     }
     request.onerror = () => reject(request.error)
     tx.oncomplete = () => {
-      if (deleted > 0) notifyListeners()
+      if (deleted > 0) {
+        notifyListeners()
+        postHeldRecordsRemoved()
+      }
       resolve(deleted)
     }
   })
@@ -1241,8 +1246,13 @@ export async function clearAll(current?: () => boolean, keepSessionEnded = false
   const db = await openDB()
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
+    // A session end's keep took what it kept out of the queue: note text still there is deleted here,
+    // such as another account's, or all of it when the keep failed.
+    let noteTextRemoved = !keepSessionEnded
     tx.oncomplete = () => {
       if (!current || current()) notifyListeners()
+      // A tab still signed in to the account that text belongs to may count it as kept.
+      if (noteTextRemoved) postHeldRecordsRemoved()
       resolve()
     }
     // Its boundary check (withAccountStorageGuard) is what aborts with no error: an account change, never a full disk.
@@ -1257,7 +1267,11 @@ export async function clearAll(current?: () => boolean, keepSessionEnded = false
       request.onsuccess = () => {
         const cursor = request.result
         if (!cursor) return
-        if (!isSessionEndedRecord(cursor.value as QueueEntry)) cursor.delete()
+        const entry = cursor.value as QueueEntry
+        if (!isSessionEndedRecord(entry)) {
+          cursor.delete()
+          if (isSealedNoteText(entry)) noteTextRemoved = true
+        }
         cursor.continue()
       }
     })
@@ -1294,6 +1308,7 @@ async function clearMatchingEntries(matches: (entry: QueueEntry) => boolean, gua
     const store = tx.objectStore(STORE_NAME)
     const abort = failOnStorageError(tx, reject)
     const request = store.openCursor()
+    let noteTextRemoved = false
     request.onsuccess = () => {
       try { assertCurrent() } catch (err) {
         abort(err)
@@ -1305,11 +1320,16 @@ async function clearMatchingEntries(matches: (entry: QueueEntry) => boolean, gua
         return
       }
       const entry = cursor.value as QueueEntry
-      if (matches(entry)) cursor.delete()
+      if (matches(entry)) {
+        cursor.delete()
+        if (isSealedNoteText(entry)) noteTextRemoved = true
+      }
       cursor.continue()
     }
     tx.oncomplete = () => {
       if (!current || current()) notifyListeners(guard)
+      // A tab still signed in to the account that text belongs to may count it as kept.
+      if (noteTextRemoved) postHeldRecordsRemoved()
       resolve()
     }
   })
