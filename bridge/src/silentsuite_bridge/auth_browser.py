@@ -22,6 +22,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
 from dataclasses import dataclass, field
@@ -92,7 +93,7 @@ def _auth_error_message(exc):
     not from a SilentSuite server each get their own text. Anything else,
     including server details the bridge does not know, gets a neutral one.
     """
-    if isinstance(exc, etebase_transport.ClientCertificateError):
+    if isinstance(exc, (etebase_transport.ClientCertificateError, etebase_transport.MfaError)):
         return exc.user_message
     if isinstance(exc, _etebase_sdk.Error):
         error_text = str(exc)
@@ -121,15 +122,21 @@ def _record_sign_in_failure(exc, message=None):
     activity.observe(code)
 
 
-def authenticate_and_store_account(email, password, server_url=None):
-    """Authenticate with Etebase and persist one bridge account."""
+def authenticate_and_store_account(email, password, server_url=None, mfa=None):
+    """Authenticate with Etebase and persist one bridge account.
+
+    Raises ``etebase_transport.MfaRequired`` when a 2FA code is needed; pass
+    it as ``mfa=(method, code)`` on the next call.
+    """
     email = (email or "").strip()
     server_url = (server_url or "").strip() or config.ETEBASE_SERVER_URL
     if not email or not password:
         raise ValueError("Email and password are required.")
 
     try:
-        stored_session = etebase_transport.login_session(Account, Client, server_url, email, password)
+        stored_session = etebase_transport.login_session(Account, Client, server_url, email, password, mfa)
+    except etebase_transport.MfaRequired:
+        raise
     except Exception as exc:
         message = _auth_error_message(exc)
         _record_sign_in_failure(exc, message)
@@ -145,6 +152,64 @@ def authenticate_and_store_account(email, password, server_url=None):
         config.ETEBASE_SERVER_URL = server_url
     logger.info("Authentication successful")
     return AuthenticatedAccount(result.username, server_url, result.dav_password)
+
+MFA_WINDOW_SECONDS = 300
+_MFA_METHODS = frozenset({"totp", "recovery"})
+_pending_lock = threading.Lock()
+# attempt id -> (email, password, server_url, deadline). Memory only: a browser
+# sign-in that needs a code keeps its password here for the 2FA window, so
+# each code can be sent with a fresh login.
+_pending_sign_ins = {}
+
+
+@dataclass(frozen=True)
+class PendingMfa:
+    """A browser sign-in waiting for a 2FA code."""
+
+    attempt: str
+    error: str | None = None
+
+
+def _hold_for_mfa(email, password, server_url, deadline, error=None, attempt=None):
+    attempt = attempt or secrets.token_urlsafe(24)
+    with _pending_lock:
+        _pending_sign_ins[attempt] = (email, password, server_url, deadline)
+    return PendingMfa(attempt, error)
+
+
+def sign_in(email, password, server_url=None):
+    """Return the account, or ``PendingMfa`` when a 2FA code is needed."""
+    try:
+        return authenticate_and_store_account(email, password, server_url)
+    except etebase_transport.MfaRequired:
+        return _hold_for_mfa(email, password, server_url, time.monotonic() + MFA_WINDOW_SECONDS)
+
+
+def continue_sign_in(attempt, method, code):
+    """Send a 2FA code for a pending sign-in; another ``PendingMfa`` means try again."""
+    now = time.monotonic()
+    with _pending_lock:
+        for key, pending in list(_pending_sign_ins.items()):
+            if pending[3] <= now:
+                del _pending_sign_ins[key]
+        pending = _pending_sign_ins.pop(attempt, None) if isinstance(attempt, str) else None
+    if pending is None:
+        raise AuthenticationError(etebase_transport.MfaError("mfa_challenge_expired").user_message)
+    email, password, server_url, deadline = pending
+    code = code.strip() if isinstance(code, str) else ""
+    if method not in _MFA_METHODS or not code or len(code) > 64:
+        return _hold_for_mfa(email, password, server_url, deadline, etebase_transport.MFA_INVALID_MESSAGE, attempt)
+    try:
+        return authenticate_and_store_account(email, password, server_url, (method, code))
+    except etebase_transport.MfaRequired:
+        return _hold_for_mfa(email, password, server_url, deadline, etebase_transport.MFA_INVALID_MESSAGE, attempt)
+
+
+def cancel_sign_in(attempt):
+    if isinstance(attempt, str):
+        with _pending_lock:
+            _pending_sign_ins.pop(attempt, None)
+
 
 # Simple HTML auth page
 AUTH_PAGE_HTML = """<!DOCTYPE html>
@@ -200,7 +265,7 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             font-size: 14px;
             color: #ccc;
         }
-        input[type="email"], input[type="password"], input[type="url"] {
+        input[type="email"], input[type="password"], input[type="url"], input[type="text"] {
             width: 100%;
             padding: 12px 14px;
             background: #111;
@@ -242,6 +307,17 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             font-size: 14px;
             display: none;
         }
+        .link-btn {
+            width: auto;
+            padding: 0;
+            margin-top: 14px;
+            margin-right: 16px;
+            background: none;
+            color: #aaa;
+            font-size: 14px;
+            font-weight: 400;
+            text-decoration: underline;
+        }
         .spinner {
             display: none;
             text-align: center;
@@ -282,6 +358,16 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
 
             <button type="submit" id="submitBtn">Sign In</button>
         </form>
+        <form id="mfaForm" hidden>
+            <h1>Two-factor authentication</h1>
+            <p class="subtitle" id="mfaHint">Enter the 6-digit code from your authenticator app.</p>
+            <label for="mfaCode">2FA code</label>
+            <input type="text" id="mfaCode" name="code" required autocomplete="one-time-code"
+                   inputmode="numeric" maxlength="64">
+            <button type="submit" id="mfaSubmit">Verify</button>
+            <button type="button" class="link-btn" id="mfaSwitch">Use a recovery code</button>
+            <button type="button" class="link-btn" id="mfaBack">Back</button>
+        </form>
         <div class="spinner" id="spinner">Authenticating...</div>
         <div id="davPasswordResult" hidden>
             <h1>Save your DAV password</h1>
@@ -296,20 +382,77 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
         const spinner = document.getElementById('spinner');
         const errorDiv = document.getElementById('error');
 
-        form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            errorDiv.style.display = 'none';
-            btn.disabled = true;
-            spinner.style.display = 'block';
+        const mfaForm = document.getElementById('mfaForm');
+        const mfaCode = document.getElementById('mfaCode');
+        const mfaSubmit = document.getElementById('mfaSubmit');
+        let mfaAttempt = '';
+        let mfaMethod = 'totp';
 
-            const data = new URLSearchParams(new FormData(form));
+        function setMfaMethod(method) {
+            mfaMethod = method;
+            const recovery = method === 'recovery';
+            document.getElementById('mfaHint').textContent = recovery
+                ? 'Enter one of your recovery codes.'
+                : 'Enter the 6-digit code from your authenticator app.';
+            document.getElementById('mfaSwitch').textContent = recovery
+                ? 'Use a code from your app instead'
+                : 'Use a recovery code';
+            mfaCode.inputMode = recovery ? 'text' : 'numeric';
+            mfaCode.autocomplete = recovery ? 'off' : 'one-time-code';
+            mfaCode.placeholder = recovery ? 'XXXX-XXXX-XXXX-XXXX' : '';
+            mfaCode.value = '';
+            mfaCode.focus();
+        }
+
+        function showSignIn(message) {
+            mfaAttempt = '';
+            mfaForm.hidden = true;
+            form.style.display = '';
+            btn.disabled = false;
+            mfaSubmit.disabled = false;
+            if (message) {
+                errorDiv.textContent = message;
+                errorDiv.style.display = 'block';
+            }
+        }
+
+        document.getElementById('mfaSwitch').addEventListener('click', () => {
+            errorDiv.style.display = 'none';
+            setMfaMethod(mfaMethod === 'totp' ? 'recovery' : 'totp');
+        });
+        document.getElementById('mfaBack').addEventListener('click', () => {
+            const data = new URLSearchParams({csrf_token: form.csrf_token.value, attempt: mfaAttempt, cancel: '1'});
+            fetch('/auth/mfa', {method: 'POST', body: data}).catch(() => {});
+            errorDiv.style.display = 'none';
+            showSignIn('');
+        });
+
+        async function submitSignIn(path, data, button) {
+            errorDiv.style.display = 'none';
+            button.disabled = true;
+            spinner.style.display = 'block';
             try {
-                const resp = await fetch('/auth', {
+                const resp = await fetch(path, {
                     method: 'POST',
                     body: data
                 });
                 const result = await resp.json();
-                if (result.success) {
+                if (result.mfaRequired) {
+                    spinner.style.display = 'none';
+                    form.password.value = '';
+                    form.style.display = 'none';
+                    mfaForm.hidden = false;
+                    button.disabled = false;
+                    if (!mfaAttempt) setMfaMethod('totp');
+                    mfaAttempt = result.attempt;
+                    if (result.error) {
+                        errorDiv.textContent = result.error;
+                        errorDiv.style.display = 'block';
+                        mfaCode.value = '';
+                        mfaCode.focus();
+                    }
+                } else if (result.success) {
+                    mfaForm.hidden = true;
                     form.reset();
                     // The callback listener can close as soon as this response arrives.
                     const showSetup = () => {
@@ -329,17 +472,27 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
                         showSetup();
                     }
                 } else {
-                    errorDiv.textContent = result.error;
-                    errorDiv.style.display = 'block';
-                    btn.disabled = false;
                     spinner.style.display = 'none';
+                    showSignIn(result.error);
                 }
             } catch (err) {
                 errorDiv.textContent = 'Connection error: ' + err.message;
                 errorDiv.style.display = 'block';
-                btn.disabled = false;
+                button.disabled = false;
                 spinner.style.display = 'none';
             }
+        }
+
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            submitSignIn('/auth', new URLSearchParams(new FormData(form)), btn);
+        });
+        mfaForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const data = new URLSearchParams({
+                csrf_token: form.csrf_token.value, attempt: mfaAttempt, method: mfaMethod, code: mfaCode.value
+            });
+            submitSignIn('/auth/mfa', data, mfaSubmit);
         });
     </script>
 </body>
@@ -837,7 +990,7 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
         if not self._trusted_request(state_changing=True):
             self.send_error(403)
             return
-        if self.path == "/auth":
+        if self.path in {"/auth", "/auth/mfa"}:
             try:
                 content_length = int(self.headers.get("Content-Length", 0))
                 if content_length < 0:
@@ -863,8 +1016,18 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
                 })
                 return
 
+            attempt = params.get("attempt", [""])[0]
+            if self.path == "/auth/mfa" and params.get("cancel"):
+                cancel_sign_in(attempt)
+                self._json_response(200, {"success": False, "cancelled": True})
+                return
             try:
-                result = authenticate_and_store_account(email, password, server_url)
+                if self.path == "/auth/mfa":
+                    result = continue_sign_in(
+                        attempt, params.get("method", [""])[0], params.get("code", [""])[0],
+                    )
+                else:
+                    result = sign_in(email, password, server_url)
             except ValueError as exc:
                 log_bounded_failure(
                     logger,
@@ -902,6 +1065,15 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
                 self._json_response(500, {
                     "success": False,
                     "error": "Authentication could not be completed.",
+                })
+                return
+
+            if isinstance(result, PendingMfa):
+                self._json_response(200, {
+                    "success": False,
+                    "mfaRequired": True,
+                    "attempt": result.attempt,
+                    "error": result.error,
                 })
                 return
 

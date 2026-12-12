@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import multiprocessing
 import os
 import secrets
@@ -27,6 +28,7 @@ from .tls import https_context
 _LOCK = threading.Lock()
 _transport = None
 _MAX_BODY = 50 * 1024 * 1024
+_MAX_MFA_REPLY = 1024 * 1024
 _TIMEOUT = 120
 _HEADERS = ("Accept", "Authorization", "Content-Type", "User-Agent")
 _SESSION_PREFIX = "bridge-mtls-v1:"
@@ -55,6 +57,84 @@ class ClientCertificateError(ConnectionError):
             )
         return ("The server rejected the Bridge client certificate. "
                 "Configure a valid certificate and key, then try again.")
+
+
+# The server's ``detail`` for a login that needs a second factor (``mfa_required``).
+_MFA_REQUIRED_DETAIL = "A second factor is required to complete sign-in."
+_MFA_LOGIN_PATH = "api/v1/authentication/login/"
+_MFA_VERIFY_PATH = "api/v1/authentication/mfa/verify/"
+MFA_INVALID_MESSAGE = "That code didn't work. Try again."
+
+
+class MfaRequired(Exception):
+    """The account needs a 2FA code. ``invalid`` means the last code was refused."""
+
+    def __init__(self, invalid=False):
+        super().__init__("A 2FA code is required")
+        self.invalid = invalid
+
+
+class MfaError(Exception):
+    """The server ended a 2FA sign-in with ``code``; ``retry_after`` is in seconds."""
+
+    def __init__(self, code, retry_after=None):
+        super().__init__(code)
+        self.code = code
+        self.retry_after = retry_after
+
+    @property
+    def user_message(self):
+        if self.code == "mfa_challenge_expired":
+            return "This sign-in took too long. Sign in again."
+        if self.code == "mfa_too_many_attempts":
+            minutes = max(1, math.ceil((self.retry_after or 60) / 60))
+            count, unit = (minutes, "minute") if minutes < 60 else (math.ceil(minutes / 60), "hour")
+            return f"Too many attempts. Try again in {count} {unit}{'' if count == 1 else 's'}."
+        if self.code == "mfa_unavailable":
+            return "Two-factor sign-in isn't available right now. Try again later."
+        return "Sign-in failed. Try again."
+
+
+class _MfaContinuation:
+    """Finish one relayed login with a code the user already entered.
+
+    The SDK's HTTP client gives up after 30 seconds, so the relay never waits
+    for the user: each code is sent with a fresh password login, and the
+    relay answers that login's ``mfa_required`` with the ``/mfa/verify/``
+    reply, which the SDK reads as if ``/login/`` had returned it.
+    """
+
+    def __init__(self, method, code):
+        self.method = method
+        self.code = code
+        self.error = None
+
+    def finish(self, challenge, send):
+        """Return the reply for the SDK, or None to pass the 401 through."""
+        try:
+            token = msgpack.unpackb(challenge, raw=False).get("mfaToken")
+        except (ValueError, TypeError, AttributeError, msgpack.UnpackException):
+            return None
+        if not isinstance(token, str):
+            return None
+        status, headers, body = send(
+            _MFA_VERIFY_PATH,
+            msgpack.packb({"mfaToken": token, "method": self.method, "code": self.code}, use_bin_type=True),
+        )
+        if status != 200:
+            try:
+                code = msgpack.unpackb(body, raw=False).get("code")
+            except (ValueError, TypeError, AttributeError, msgpack.UnpackException):
+                code = None
+            if code == "mfa_invalid_code":
+                self.error = MfaRequired(invalid=True)
+            else:
+                retry_after = headers.get("Retry-After", "")
+                self.error = MfaError(
+                    code if isinstance(code, str) else "mfa_failed",
+                    int(retry_after) if retry_after.isdigit() else None,
+                )
+        return status, headers.get("Content-Type"), body
 
 
 def _certificate_alert(error):
@@ -97,10 +177,10 @@ def _probe_client_certificate(server_url):
     return None
 
 
-def _server_key(url):
+def _server_key(url, schemes=("https",)):
     server = urlsplit(url)
     if (
-        server.scheme != "https"
+        server.scheme not in schemes
         or not server.hostname
         or server.username is not None
         or server.password is not None
@@ -109,7 +189,7 @@ def _server_key(url):
         or server.fragment
     ):
         return None
-    return server.hostname, server.port or 443, server.path.rstrip("/")
+    return server.hostname, server.port or (443 if server.scheme == "https" else 80), server.path.rstrip("/")
 
 
 def _start_worker(target, *args):
@@ -220,20 +300,29 @@ def _login_worker(send, proxy, url, server_url, username, password):
             if detail in {_CERT_REQUIRED, _CERT_REJECTED}:
                 send.send(("client_certificate", detail))
                 return
-            if detail not in {"User not found", "Wrong password for user.", "Unauthorized", "NotFound"}:
+            if detail not in {
+                "User not found", "Wrong password for user.", "Unauthorized", "NotFound", _MFA_REQUIRED_DETAIL,
+            }:
                 detail = "Temporary server error" if detail.startswith("error sending request") else "Sign-in failed"
             send.send(("error", detail))
 
 
-def login_session(account_class, client_class, server_url, username, password):
+def login_session(account_class, client_class, server_url, username, password, mfa=None):
+    """Sign in and return the session to store.
+
+    Raise ``MfaRequired`` when the account needs a 2FA code; call again with
+    ``mfa=(method, code)``, where method is "totp" or "recovery".
+    """
     relay = _relay(server_url)
-    if relay is None:
+    if relay is None and mfa is None:
         from etebase import etebase_python
 
         try:
             return account_class.login(client_class("silentsuite-bridge", server_url), username, password).save(None)
         except etebase_python.Error as exc:
             detail = str(exc)
+            if detail == _MFA_REQUIRED_DETAIL:
+                raise MfaRequired() from exc
             if detail.startswith(("error sending request", "request or response body error")):
                 # The SDK's transport suffix varies with the OS/TLS backend.
                 # Only a verified alert from the fresh HTTPS connection is specific.
@@ -243,19 +332,46 @@ def login_session(account_class, client_class, server_url, username, password):
                         raise ClientCertificateError(alert) from exc
             raise
 
-    sync_url, login_url = relay
-    proxy = urlunsplit(("http", urlsplit(sync_url).netloc, "", "", ""))
-    process, pipe = _start_worker(_login_worker, proxy, login_url, server_url, username, password)
+    listener = continuation = None
+    if mfa is None:
+        login_url = relay[1]
+    else:
+        # A login with a code goes through a relay in this process, which
+        # posts the code when the server asks for it. The SDK runs in the
+        # worker, so this relay never waits on a native call in its own process.
+        server = _server_key(server_url, ("https", "http"))
+        if server is None:
+            raise ValueError("Two-factor sign-in needs an http or https server URL")
+        tls = https_context() if urlsplit(server_url).scheme == "https" else None
+        if relay is not None:
+            tls.load_cert_chain(os.environ["SILENTSUITE_BRIDGE_MTLS_CERT"], os.environ["SILENTSUITE_BRIDGE_MTLS_KEY"])
+        continuation = _MfaContinuation(*mfa)
+        listener, (_, login_url) = _bind_relay(server, tls, continuation)
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+    proxy = urlunsplit(("http", urlsplit(login_url).netloc, "", "", ""))
     try:
-        result, session = _receive_worker(pipe, _TIMEOUT)
+        process, pipe = _start_worker(_login_worker, proxy, login_url, server_url, username, password)
+        try:
+            result, session = _receive_worker(pipe, _TIMEOUT)
+        finally:
+            _stop_worker(process)
     finally:
-        _stop_worker(process)
+        if listener is not None:
+            listener.shutdown()
+            listener.server_close()
+    if continuation is not None and continuation.error is not None:
+        raise continuation.error
     if result == "client_certificate":
         raise ClientCertificateError(session)
     if result != "ok":
+        if session == _MFA_REQUIRED_DETAIL:
+            raise MfaRequired()
         from etebase import etebase_python
 
         raise etebase_python.Error(session)
+    if relay is None:
+        # Same SDK session as a direct login: the worker restored the real URL.
+        return session
 
     # This provenance marker is written only after real SDK login and stores
     # its original server independently of the mutable account URL setting.
@@ -282,12 +398,33 @@ def restore(account_class, client_class, server_url, session, *, offline=False):
     return account
 
 
-def _bind_relay(server, tls):
+def _bind_relay(server, tls, mfa=None):
     hostname, port, base_path = server
     capability = secrets.token_urlsafe(32)
     login_capability = secrets.token_urlsafe(32)
     authority_host = f"[{hostname}]" if ":" in hostname else hostname.encode("idna").decode("ascii")
     login_authority = f"{authority_host}:{port}" if port != 80 else authority_host
+
+    def _connect():
+        if tls is None:
+            return http.client.HTTPConnection(hostname, port, timeout=120)
+        return http.client.HTTPSConnection(hostname, port, context=tls, timeout=120)
+
+    def _send(api_path, body, request_headers):
+        """POST one msgpack request upstream and return status, headers and body."""
+        headers = {name: request_headers[name] for name in ("Accept", "User-Agent") if name in request_headers}
+        headers["Content-Type"] = "application/msgpack"
+        connection = _connect()
+        try:
+            connection.request("POST", f"{base_path}/{api_path}", body, headers)
+            response = connection.getresponse()
+            payload = response.read(_MAX_MFA_REPLY + 1)
+            if len(payload) > _MAX_MFA_REPLY:
+                raise ValueError("2FA reply is too large")
+            reply_headers = {name: response.getheader(name, "") for name in ("Content-Type", "Retry-After")}
+            return response.status, reply_headers, payload
+        finally:
+            connection.close()
 
     class RelayHandler(BaseHTTPRequestHandler):
         def setup(self):
@@ -341,7 +478,7 @@ def _bind_relay(server, tls):
             if request.query:
                 path += f"?{request.query}"
             headers = {name: self.headers[name] for name in _HEADERS if name in self.headers}
-            upstream = http.client.HTTPSConnection(hostname, port, context=tls, timeout=120)
+            upstream = _connect()
             try:
                 body = self.rfile.read(size) if lengths else None
                 if body is not None and len(body) != size:
@@ -349,6 +486,16 @@ def _bind_relay(server, tls):
                     return
                 upstream.request(self.command, path, body, headers)
                 response = upstream.getresponse()
+                reply = None
+                if (
+                    mfa is not None and is_login and self.command == "POST"
+                    and api_path == _MFA_LOGIN_PATH and response.status == 401
+                ):
+                    challenge = response.read(_MAX_MFA_REPLY + 1)
+                    upstream.close()
+                    if len(challenge) <= _MAX_MFA_REPLY:
+                        reply = mfa.finish(challenge, lambda target, data: _send(target, data, headers))
+                    reply = reply or (401, response.getheader("Content-Type"), challenge)
             except (OSError, ValueError, http.client.HTTPException) as exc:
                 upstream.close()
                 alert = _certificate_alert(exc)
@@ -361,6 +508,15 @@ def _bind_relay(server, tls):
                     self.wfile.write(payload)
                 else:
                     self.send_error(502, "Could not reach the mTLS server")
+                return
+            if reply is not None:
+                status, content_type, payload = reply
+                self.send_response(status)
+                if content_type:
+                    self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
                 return
             try:
                 self.send_response(response.status)
