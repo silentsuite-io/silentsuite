@@ -33,6 +33,39 @@ The bridge exposes every SilentSuite calendar, task list, and address book as it
 
 Follow the [Linux desktop bridge guide](./linux-bridge.md) for the stable installer, first-time setup, systemd auto-start, troubleshooting, and uninstall instructions.
 
+### macOS
+
+On macOS the bridge is a command-line program, not an app bundle, so there is no `.dmg` download. It runs on Apple Silicon and Intel Macs. Open **Terminal** and run the stable installer:
+
+```bash
+curl -fsSL https://silentsuite.io/bridge/install.sh | sh
+```
+
+The installer picks the build for your Mac, verifies its checksum against the release's `.sha256` file, installs it at `~/.local/bin/silentsuite-bridge` and removes the macOS quarantine flag so Gatekeeper does not block it. It then offers to sign you in and sets the bridge to start automatically when you log in to your Mac.
+
+If Terminal cannot find `silentsuite-bridge` afterwards, open a new Terminal window or run:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+To download the binary yourself, use the current files on [GitHub Releases](https://github.com/silentsuite-io/silentsuite/releases):
+
+- `silentsuite-bridge-macos-arm64` and its `.sha256` file for Apple Silicon (M1 and later)
+- `silentsuite-bridge-macos-x86_64` and its `.sha256` file for Intel Macs
+
+The macOS downloads are not signed or notarized by Apple. After a manual download, compare the checksum, then make the file executable and remove the quarantine flag before you run it:
+
+```bash
+cd ~/Downloads
+shasum -a 256 silentsuite-bridge-macos-arm64
+chmod +x silentsuite-bridge-macos-arm64
+xattr -d com.apple.quarantine silentsuite-bridge-macos-arm64
+./silentsuite-bridge-macos-arm64 --version
+```
+
+Use the `x86_64` file name on an Intel Mac. To use Calendar and Contacts on macOS, continue with [macOS Calendar & Contacts](./macos.md) after first-time setup.
+
 ### Windows
 
 Download the current Windows bridge binary directly:
