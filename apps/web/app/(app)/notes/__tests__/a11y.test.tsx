@@ -623,6 +623,32 @@ describe('Notes list semantics', () => {
     expect(tabStops()).toEqual([row(/Gamma/)])
   })
 
+  // jsdom applies no stylesheet, so this pins only the classes and that every row stays in the DOM.
+  // Whether a browser skips a row, shows it on focus or finds its text is not visible here.
+  it('lets the browser skip rows outside the scroll area without removing them', () => {
+    loaded(threeNotes())
+    renderWithIntl(<NotesPage />)
+    const items = within(screen.getByRole('list')).getAllByRole('listitem')
+    expect(items).toHaveLength(3)
+    for (const item of items) {
+      // Behind @supports: Safari 18 to 25 cannot find text in a skipped row, and they lack anchor-name.
+      expect(item).toHaveClass('supports-[anchor-name:--a]:[content-visibility:auto]', '[contain-intrinsic-size:auto_3.75rem]')
+      expect(item).not.toHaveClass('[content-visibility:auto]')
+      expect(item.querySelector('[data-note-id]')).not.toBeNull()
+    }
+  })
+
+  // jsdom applies no stylesheet and measures no time. This pins the class names only: space-y is a sibling
+  // rule, and with content-visibility a row added at the top restyled every row after it (about 200 ms at
+  // 5,000 rows in Chromium, 5 ms with a grid gap), so the spacing must not come back as space-y.
+  it('spaces the rows with a grid gap, not a sibling rule', () => {
+    loaded(threeNotes())
+    renderWithIntl(<NotesPage />)
+    const list = screen.getByRole('list')
+    expect(list).toHaveClass('grid', 'grid-cols-1', 'gap-1.5')
+    expect(list.className).not.toMatch(/space-y/)
+  })
+
   it('moves focus with Up, Down, Home and End without opening a note', () => {
     loaded(threeNotes())
     renderWithIntl(<NotesPage />)

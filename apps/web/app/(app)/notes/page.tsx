@@ -1465,9 +1465,18 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
                 <div className="min-h-0 flex-1">
                   <PullToRefresh>
                     {/* role="list" keeps the list semantics that list-style: none drops in Safari. */}
-                    <ul ref={listRef} role="list" className="space-y-1.5" onKeyDown={handleListKeyDown}>
+                    {/* A grid with a gap, not space-y: space-y is a sibling rule, so a row added at the top made the
+                        browser restyle every row after it, which cost about 200 ms at 5,000 rows with content-visibility. */}
+                    <ul ref={listRef} role="list" className="grid grid-cols-1 gap-1.5" onKeyDown={handleListKeyDown}>
                       {listedNotes.map((note) => (
-                        <li key={note.id}>
+                        // content-visibility: auto skips style, layout and paint for rows outside the
+                        // scroll area, while every row stays in the DOM, so the arrow, Home and End keys,
+                        // focus and find-in-page reach them. A row that gets focus or a find match is shown
+                        // first. The size is one row (3.75rem), remembered per row once it has been shown.
+                        // Safari 18 to 25 cannot find text in a skipped row (webkit.org/b/283846), so rows are
+                        // skipped only where anchor-name is supported (Safari 26, Chrome 125, Firefox 147).
+                        // An older browser draws every row.
+                        <li key={note.id} className="supports-[anchor-name:--a]:[content-visibility:auto] [contain-intrinsic-size:auto_3.75rem]">
                           <NoteRow
                             note={note}
                             notebook={showNotebookOnRows && note.notebookId ? notebookById.get(note.notebookId) : undefined}
