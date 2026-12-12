@@ -125,6 +125,7 @@ When a session ends without **Log out**:
 
 - The web app keeps these changes in the browser, with its copy of each item a change needs to be sent, encrypted with your account's own key instead, and sends none of it to the server. They are deleted 30 days later, the next time SilentSuite opens.
 - Until then, or until an account signs in or you log out in this browser, the web app's queue also keeps a record that your account's session ended here, with your account fingerprint and when it ended, so that no tab adds changes to a queue it is about to clear.
+  - While note text that a tab still signed in stored after that end is left, the record stays too, even past those 30 days.
 - When you sign in again, before the web app puts back a kept edit, move or deletion of an item the page had loaded, it asks the server for that item and its calendar, task list, address book or notebook by their IDs, to check that the item did not change since the page last read it.
   - It does not ask about an edit that carries the version it was made on, as contact and note edits do.
   - It asks again each time SilentSuite opens signed in to that account, until the change is sent or deleted.
@@ -133,6 +134,8 @@ When a session ends without **Log out**:
 - Without your account's key, only how many changes are kept, their sizes (for a large change, the size of each part), when they were kept, your account fingerprint and a value that is the same in all of your account's kept changes can be read.
   - The fingerprint comes from your account's public key, which any SilentSuite account can look up by your username to share with you, so someone who has this browser's files and knows your username can tell that your account kept changes here.
   - A kept change is encrypted again when a newer change of its item replaces it, so someone who watches this browser's files over time can tell that this happened.
+- Note text that a tab still signed in stored after another tab ended the session is not one of these changes. It is encrypted with a key this browser keeps, so anyone who can use this browser profile, or who has a copy of its files, can read it until it is deleted: by **Delete now** on the sign-in page, when another account opens in this browser, or the next time SilentSuite opens here 30 days after it was first stored. If you sign in again as the same account before then, it stays until it is sent or you discard it ([When Your Session Ends](./notes.md#when-your-session-ends)).
+  - That key also decrypts the copy of your account's data that tab stored in this browser, and stays after the text is deleted, until another account opens in this browser or you log out there.
 
 **Report a problem** sends only what you type and fixed diagnostic values ([Reporting a Problem](./reporting-a-problem.md)).
 
