@@ -1430,3 +1430,70 @@ describe('NotesPage', () => {
     expect(storeMock.noteState.deleteNote).toHaveBeenCalledWith('note-1')
   })
 })
+
+describe('NotesPage notebook order: the default first, then by name', () => {
+  const book = (id: string, name: string, over: Partial<Notebook> = {}): Notebook =>
+    ({ id, name, color: '#111111', visible: true, accessLevel: 1, ...over })
+  // As the server lists them. The default, "Work", is neither first here nor first by name.
+  const SERVER_ORDER = [
+    book('t10', 'Test10'),
+    book('t2', 'test2'),
+    book('hidden', 'Hidden', { visible: false }),
+    book('read', 'Recipes', { accessLevel: 0 }),
+    book('work', 'Work'),
+  ]
+  const optionNames = (name: string) =>
+    within(screen.getByRole('combobox', { name })).getAllByRole('option').map((option) => option.textContent)
+
+  beforeEach(() => {
+    localStorage.clear()
+    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    coldRestore()
+    storeMock.noteState.closingNoteIds = []
+    storeMock.notebookState.activeListId = 'work'
+    storeMock.authState.canWrite.mockReturnValue(true)
+    useSidebarStore.setState({ isExpanded: true })
+  })
+
+  it('lists the chips in that order', () => {
+    loaded([note('n', { title: 'Packing list', notebookId: 'work' })], SERVER_ORDER)
+    renderWithIntl(<NotesPage />)
+    const chips = screen.getByRole('group', { name: 'Show notes from' })
+    expect(within(chips).getAllByRole('button').map((chip) => chip.textContent))
+      .toEqual(['All', 'Work', 'Recipes', 'test2', 'Test10'])
+  })
+
+  it('lists the move picker in that order', () => {
+    loaded([note('n', { title: 'Packing list', notebookId: 't10' })], SERVER_ORDER)
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+    expect(optionNames('Notebook')).toEqual(['Work', 'test2', 'Test10'])
+  })
+
+  it('keeps the open note\'s read-only notebook at its place by name in the move picker', () => {
+    loaded([note('n', { title: 'Soup', notebookId: 'read' })], SERVER_ORDER)
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Soup/ }))
+    expect(optionNames('Notebook')).toEqual(['Work', 'Recipes', 'test2', 'Test10'])
+  })
+
+  it('lists the notebooks for a copy in that order', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('Worker', OkWorker)
+    storeMock.noteState.updateNote.mockReset().mockImplementation(async (_id: string, _patch: unknown, capture?: { onRefused?: (reason?: 'notebook-deleted') => void }) => {
+      capture?.onRefused?.('notebook-deleted')
+      return false
+    })
+    loaded([note('n', { title: 'Packing list', content: 'tent', notebookId: 't10' })], SERVER_ORDER)
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+    fireEvent.change(await noteBody(), { target: { value: 'tent and stove' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    // The first option is the prompt to choose one.
+    expect(optionNames('Notebook for the copy').slice(1)).toEqual(['Work', 'test2'])
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+})

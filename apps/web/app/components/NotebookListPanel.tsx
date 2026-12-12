@@ -10,6 +10,7 @@ import { CollectionListItem } from '@/app/components/CollectionListItem'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canDeleteCollection } from '@/app/lib/collection-access'
+import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 
 /** The message for each reason a notebook delete was refused. */
 const DELETE_REFUSAL_KEY = {
@@ -142,7 +143,7 @@ export function NotebookListPanel() {
       </div>
 
       <div className="space-y-0.5">
-        {lists.map((list) => (
+        {sortNotebooksForDisplay(lists, activeListId).map((list) => (
           <CollectionListItem
             kind="notes"
             key={list.id}

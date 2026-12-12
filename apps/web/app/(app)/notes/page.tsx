@@ -41,6 +41,7 @@ import {
 import { canWriteNotebook, newNoteNotebook, useNotebookStore, type Notebook } from '@/app/stores/use-notebook-store'
 import { NoteNotCreatedError, type NoteNotCreatedReason } from '@/app/lib/note-not-created'
 import { foldForSearch, noteMatchesFoldedQuery } from '@/app/lib/note-search-fold'
+import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useSyncStore } from '@/app/stores/use-sync-store'
@@ -1128,7 +1129,9 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       .sort((a, b) => (b.updated_at.getTime() || 0) - (a.updated_at.getTime() || 0))
   }, [notes, notebooks])
 
-  const visibleNotebooks = useMemo(() => notebooks.filter((notebook) => notebook.visible), [notebooks])
+  // The order the chips and both notebook pickers list them in.
+  const orderedNotebooks = useMemo(() => sortNotebooksForDisplay(notebooks, activeListId), [notebooks, activeListId])
+  const visibleNotebooks = useMemo(() => orderedNotebooks.filter((notebook) => notebook.visible), [orderedNotebooks])
   const notebookById = useMemo(() => new Map(notebooks.map((notebook) => [notebook.id, notebook])), [notebooks])
   const filteredNotebook = notebookFilter === 'all' ? null : notebookById.get(notebookFilter) ?? null
   // Rows name their notebook only while the list mixes several.
@@ -1160,8 +1163,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   // Save as a copy goes to the note's own notebook while it is writable. Once that is gone or
   // found deleted, it goes to a shown, writable notebook the user chooses.
   const copyTargets = useMemo(
-    () => notebooks.filter((notebook) => notebook.id !== selectedNote?.notebookId && notebook.visible && canWriteNotebook(notebook)),
-    [notebooks, selectedNote?.notebookId],
+    () => orderedNotebooks.filter((notebook) => notebook.id !== selectedNote?.notebookId && notebook.visible && canWriteNotebook(notebook)),
+    [orderedNotebooks, selectedNote?.notebookId],
   )
   const canCopySelected = canEditSelected || (selectedNotebookGone && canWrite && copyTargets.length > 0)
   // Where New note puts a note: the filtered notebook, the starred default,
@@ -1185,11 +1188,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   // Offline is all that keeps New note off: the empty states then say so instead of inviting a note.
   const createNeedsConnection = !isOnline && canWrite && newNoteTarget !== undefined
   // The picker offers every shown writable notebook, plus the note's own so it always shows.
-  const pickerNotebooks = useMemo(() => {
-    const targets = notebooks.filter((notebook) => notebook.visible && canWriteNotebook(notebook))
-    const own = selectedNote?.notebookId ? notebookById.get(selectedNote.notebookId) : undefined
-    return own && !targets.includes(own) ? [own, ...targets] : targets
-  }, [notebooks, notebookById, selectedNote?.notebookId])
+  const pickerNotebooks = useMemo(
+    () => orderedNotebooks.filter((notebook) => notebook.id === selectedNote?.notebookId || (notebook.visible && canWriteNotebook(notebook))),
+    [orderedNotebooks, selectedNote?.notebookId],
+  )
 
   // A note whose move is running keeps its selection when the store swaps in the
   // copy, so handleMove can still follow it to the copy's id.
