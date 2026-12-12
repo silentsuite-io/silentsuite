@@ -27,6 +27,7 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import io.silentsuite.sync.ui.setup.MfaCodeProvider
 import io.silentsuite.sync.ui.setup.MfaFailure
 import io.silentsuite.sync.ui.setup.MfaLoginInterceptor
 import io.silentsuite.sync.ui.setup.MfaMessages
@@ -116,7 +117,7 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         Logger.log.info("Loging in with old password")
                         // The native SDK cannot add the second factor that a password change needs, so
                         // accounts with 2FA change it on the web. The declined challenge expires unused.
-                        val mfa = MfaLoginInterceptor { _, _, _ -> null }
+                        val mfa = MfaLoginInterceptor(MfaCodeProvider { _, _, _ -> null })
                         val http = httpClient.okHttpClient.newBuilder().addInterceptor(mfa).build()
                         val client = EtebaseClientCertificates.client(applicationContext, http, settings.uri?.toString())
                         val etebase = try {
