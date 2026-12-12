@@ -90,11 +90,23 @@ before storing it, even with the setting off.
 
 ## macOS Apple Internet Accounts
 
-Apple Internet Accounts may require the local bridge to use HTTPS with a trusted localhost certificate. To generate or reuse a localhost certificate and print the Keychain setup steps, run this on the Mac that hosts the bridge:
+Use **Manual** setup with the full HTTPS DAV URL from the Bridge dashboard. To generate or reuse a localhost certificate and save the HTTPS settings, run this on the Mac that hosts the Bridge.
 
 ```bash
 silentsuite-bridge --setup-macos-apple-accounts
 ```
+
+In **Keychain Access**, set **Trust > Secure Sockets Layer (SSL)** to **Always Trust** for the localhost certificate. If Bridge starts at login, restart the existing agent in Terminal.
+
+```bash
+launchctl kickstart -k gui/$(id -u)/io.silentsuite.bridge
+```
+
+If you started Bridge manually, stop it with **Control-C** and run `silentsuite-bridge` again.
+
+Open the HTTPS dashboard and copy your account's **CalDAV/CardDAV URL**. In **System Settings > Internet Accounts**, add a **CardDAV Account** first. Choose **Manual** and paste the full URL (for example, `https://localhost:37358/you@example.com/`) into **Server Address**. Use your SilentSuite account email and Bridge DAV password. Repeat for **CalDAV Account** with the same details.
+
+See [macOS Calendar & Contacts](https://docs.silentsuite.io/user-guide/apps/macos) for troubleshooting and how to share a redacted discovery trace.
 
 For an explicitly configured private Tailscale listener, add only the hostname or IP
 that clients will use in the DAV URL. Prefer the stable MagicDNS name when available:
@@ -126,8 +138,6 @@ certificate again, and the hostname in each DAV client URL must exactly match
 one of its DNS/IP SANs. Keep the listener on a private network such as Tailscale;
 this certificate option does not make public Internet exposure safe.
 
-On macOS, this persists bridge SSL settings, opens the certificate for Keychain, and prints the Advanced account setup fields. Trust the certificate in Keychain with **Secure Sockets Layer (SSL)** set to **Always Trust**, restart the bridge, then use the dashboard's `https://localhost:37358/your@example.com/` DAV URL.
-
 Enabling bridge SSL switches every configured listener (loopback and remote) to HTTPS. Existing HTTP clients using the same bridge profile must switch to `https://` and trust the localhost certificate (and, for a remote listener, the remote IP/hostname must be in the certificate's SANs). The bridge does not expose simultaneous HTTP and HTTPS listeners in this mode.
 
 Advanced/headless configuration keys:
@@ -135,8 +145,6 @@ Advanced/headless configuration keys:
 - `sslEnabled` / `SILENTSUITE_BRIDGE_SSL`
 - `sslCertFile` / `SILENTSUITE_BRIDGE_SSL_CERT`
 - `sslKeyFile` / `SILENTSUITE_BRIDGE_SSL_KEY`
-
-If Apple Internet Accounts still fails after HTTPS setup, collect redacted bridge logs for `/principals/`, `/.well-known/caldav`, and `/.well-known/carddav`. Do not include passwords or session tokens; this evidence determines whether a later DAV discovery compatibility shim is needed.
 
 The ordinary Bridge cache contains decrypted calendar, contact and task data. For a machine with a connected work calendar, follow the [host retirement steps](#retire-a-host-with-a-connected-calendar).
 

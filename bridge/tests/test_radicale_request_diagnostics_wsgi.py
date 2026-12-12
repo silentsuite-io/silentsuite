@@ -401,7 +401,7 @@ def test_request_categories_use_only_fixed_values(app, sink, path, depth, child,
 )
 def test_unauthorized_body_drain_reports_outcome(app, sink, monkeypatch, expect, length_delta, limit, outcome):
     body = b'<d:propfind xmlns:d="DAV:"><marker-element/></d:propfind>'
-    monkeypatch.setattr(bridge_application, "_UNAUTHORIZED_BODY_DRAIN_LIMIT", limit)
+    monkeypatch.setattr(bridge_application, "_BODY_DRAIN_LIMIT", limit)
 
     status, errors = _request(app, body=body, content_length=len(body) + length_delta, expect=expect)
 
