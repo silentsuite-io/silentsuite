@@ -334,7 +334,7 @@ def login_session(account_class, client_class, server_url, username, password, m
 
     listener = continuation = None
     if mfa is None:
-        login_url = relay[1]
+        relay_url, login_url = relay
     else:
         # A login with a code goes through a relay in this process, which
         # posts the code when the server asks for it. The SDK runs in the
@@ -346,9 +346,9 @@ def login_session(account_class, client_class, server_url, username, password, m
         if relay is not None:
             tls.load_cert_chain(os.environ["SILENTSUITE_BRIDGE_MTLS_CERT"], os.environ["SILENTSUITE_BRIDGE_MTLS_KEY"])
         continuation = _MfaContinuation(*mfa)
-        listener, (_, login_url) = _bind_relay(server, tls, continuation)
+        listener, (relay_url, login_url) = _bind_relay(server, tls, continuation)
         threading.Thread(target=listener.serve_forever, daemon=True).start()
-    proxy = urlunsplit(("http", urlsplit(login_url).netloc, "", "", ""))
+    proxy = urlunsplit(("http", urlsplit(relay_url).netloc, "", "", ""))
     try:
         process, pipe = _start_worker(_login_worker, proxy, login_url, server_url, username, password)
         try:
