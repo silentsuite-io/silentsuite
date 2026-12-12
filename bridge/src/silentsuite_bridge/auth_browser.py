@@ -475,12 +475,17 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             setMfaMethod(mfaMethod === 'totp' ? 'recovery' : 'totp');
         });
         // Closing the tab at the code step forgets the password at once; the
-        // server-side timer is the fallback if this beacon is lost.
+        // server-side timer is the fallback if this request is lost. Use a
+        // cors-mode fetch, not sendBeacon: Firefox sends a beacon with
+        // "Origin: null" under this page's no-referrer policy, which the
+        // server refuses.
         window.addEventListener('pagehide', () => {
             if (mfaAttempt) {
-                navigator.sendBeacon('/auth/mfa', new URLSearchParams({
-                    csrf_token: form.csrf_token.value, attempt: mfaAttempt, cancel: '1'
-                }));
+                fetch('/auth/mfa', {
+                    method: 'POST',
+                    keepalive: true,
+                    body: new URLSearchParams({csrf_token: form.csrf_token.value, attempt: mfaAttempt, cancel: '1'})
+                }).catch(() => {});
             }
         });
         document.getElementById('mfaBack').addEventListener('click', () => {

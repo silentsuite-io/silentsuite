@@ -516,29 +516,32 @@ def test_leaving_the_setup_page_cancels_its_code_step(browser_login):
     thread.start()
     origin = f"http://127.0.0.1:{server.server_address[1]}"
 
-    def beacon(fields):
-        # What navigator.sendBeacon sends on pagehide: a form POST with the page's Origin.
+    def cancel(fields, request_origin=origin):
+        # The pagehide request: a form POST carrying the page's Origin.
         connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
         try:
             connection.request("POST", "/auth/mfa", urlencode(fields), {
-                "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "Origin": origin,
+                "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "Origin": request_origin,
             })
             response = connection.getresponse()
-            return response.status, json.loads(response.read())
+            return response.status, response.read()
         finally:
             connection.close()
 
     try:
         page = auth_browser.AUTH_PAGE_HTML
-        assert "addEventListener('pagehide'" in page and "navigator.sendBeacon('/auth/mfa'" in page
+        assert "addEventListener('pagehide'" in page and "keepalive: true" in page
+        assert "sendBeacon" not in page
 
         pending = auth_browser.sign_in("alice@example.com", "secret", owner=server)
-        assert beacon({"csrf_token": "wrong", "attempt": pending.attempt, "cancel": "1"})[0] == 403
+        fields = {"csrf_token": "expected-token", "attempt": pending.attempt, "cancel": "1"}
+        assert cancel({**fields, "csrf_token": "wrong"})[0] == 403
+        # A beacon under no-referrer arrives with "Origin: null"; it stays refused.
+        assert cancel(fields, "null")[0] == 403
         assert pending.attempt in auth_browser._pending_sign_ins
 
-        assert beacon({"csrf_token": "expected-token", "attempt": pending.attempt, "cancel": "1"}) == (
-            200, {"success": False, "cancelled": True},
-        )
+        status, body = cancel(fields)
+        assert (status, json.loads(body)) == (200, {"success": False, "cancelled": True})
         assert auth_browser._pending_sign_ins == {}
 
         # The listener is still serving the sign-in page after the cancel.
