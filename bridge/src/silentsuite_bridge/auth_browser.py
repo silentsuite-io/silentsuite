@@ -204,7 +204,12 @@ def _hold_for_mfa(email, password, server_url, deadline, owner, error=None):
     timer.daemon = True
     with _pending_lock:
         _pending_sign_ins[attempt] = _PendingSignIn(email, password, server_url, deadline, owner, timer)
-    timer.start()
+        try:
+            timer.start()
+        except BaseException:
+            # Without its timer the entry could outlive the 2FA window.
+            del _pending_sign_ins[attempt]
+            raise
     return PendingMfa(attempt, error)
 
 
@@ -469,6 +474,15 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             errorDiv.style.display = 'none';
             setMfaMethod(mfaMethod === 'totp' ? 'recovery' : 'totp');
         });
+        // Closing the tab at the code step forgets the password at once; the
+        // server-side timer is the fallback if this beacon is lost.
+        window.addEventListener('pagehide', () => {
+            if (mfaAttempt) {
+                navigator.sendBeacon('/auth/mfa', new URLSearchParams({
+                    csrf_token: form.csrf_token.value, attempt: mfaAttempt, cancel: '1'
+                }));
+            }
+        });
         document.getElementById('mfaBack').addEventListener('click', () => {
             const data = new URLSearchParams({csrf_token: form.csrf_token.value, attempt: mfaAttempt, cancel: '1'});
             fetch('/auth/mfa', {method: 'POST', body: data}).catch(() => {});
@@ -507,6 +521,7 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
                         mfaCode.focus();
                     }
                 } else if (result.success) {
+                    mfaAttempt = '';
                     mfaForm.hidden = true;
                     form.reset();
                     // The callback listener can close as soon as this response arrives.

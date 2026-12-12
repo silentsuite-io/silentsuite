@@ -1361,12 +1361,20 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 document.getElementById('dashboardLoginSubmit').disabled = false;
                 document.getElementById('dashboardMfaSubmit').disabled = false;
             }
-            function cancelDashboardMfa() {
+            function sendDashboardMfaCancel() {
+                if (!dashboardMfaAttempt) return;
                 fetch('/.web/api/accounts/login/mfa', {
                     method:'POST',
+                    keepalive: true,
                     headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
                     body: JSON.stringify({attempt: dashboardMfaAttempt, cancel: true})
                 }).catch(function() {});
+            }
+            // Leaving the page at the code step forgets the pending sign-in
+            // at once; its timer is the fallback if this request is lost.
+            window.addEventListener('pagehide', sendDashboardMfaCancel);
+            function cancelDashboardMfa() {
+                sendDashboardMfaCancel();
                 setAccountStatus('', false);
                 showDashboardSignIn();
             }
@@ -1398,6 +1406,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             if (data.error) setDashboardMfaMethod(dashboardMfaMethod);
                             return;
                         }
+                        dashboardMfaAttempt = '';
                         setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         if (password) password.value = '';
                         if (data.davPassword) {

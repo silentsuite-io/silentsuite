@@ -9,7 +9,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import MagicMock, patch
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
+from urllib.request import urlopen
 
 import msgpack
 import pytest
@@ -495,3 +496,55 @@ Account.restore(Client("silentsuite-bridge", url), session, None)
             thread.join()
     assert not errors
     assert events.count("authentication/mfa/verify/") == 3
+
+
+def test_a_timer_that_cannot_start_leaves_no_password_behind(browser_login, monkeypatch):
+    def refuse(_self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(auth_browser.threading.Timer, "start", refuse)
+
+    with pytest.raises(RuntimeError):
+        auth_browser.sign_in("alice@example.com", "secret")
+    assert auth_browser._pending_sign_ins == {}
+
+
+def test_leaving_the_setup_page_cancels_its_code_step(browser_login):
+    server = auth_browser.BoundedAuthHTTPServer(("127.0.0.1", 0), auth_browser.AuthCallbackHandler)
+    server.csrf_token = "expected-token"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    origin = f"http://127.0.0.1:{server.server_address[1]}"
+
+    def beacon(fields):
+        # What navigator.sendBeacon sends on pagehide: a form POST with the page's Origin.
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        try:
+            connection.request("POST", "/auth/mfa", urlencode(fields), {
+                "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "Origin": origin,
+            })
+            response = connection.getresponse()
+            return response.status, json.loads(response.read())
+        finally:
+            connection.close()
+
+    try:
+        page = auth_browser.AUTH_PAGE_HTML
+        assert "addEventListener('pagehide'" in page and "navigator.sendBeacon('/auth/mfa'" in page
+
+        pending = auth_browser.sign_in("alice@example.com", "secret", owner=server)
+        assert beacon({"csrf_token": "wrong", "attempt": pending.attempt, "cancel": "1"})[0] == 403
+        assert pending.attempt in auth_browser._pending_sign_ins
+
+        assert beacon({"csrf_token": "expected-token", "attempt": pending.attempt, "cancel": "1"}) == (
+            200, {"success": False, "cancelled": True},
+        )
+        assert auth_browser._pending_sign_ins == {}
+
+        # The listener is still serving the sign-in page after the cancel.
+        with urlopen(origin + "/", timeout=5) as response:
+            assert response.status == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
