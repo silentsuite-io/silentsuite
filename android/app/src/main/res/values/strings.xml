@@ -361,14 +361,6 @@
     <string name="mfa_err_expired">This sign-in took too long. Sign in again.</string>
     <string name="mfa_err_locked">Too many attempts. Try again in %1$s.</string>
     <string name="mfa_err_unavailable">Two-factor sign-in isn\'t available right now. Try again later.</string>
-    <plurals name="mfa_minutes">
-        <item quantity="one">%d minute</item>
-        <item quantity="other">%d minutes</item>
-    </plurals>
-    <plurals name="mfa_hours">
-        <item quantity="one">%d hour</item>
-        <item quantity="other">%d hours</item>
-    </plurals>
     <string name="mfa_change_password_on_web">Change your password on the web.</string>
     <string name="mfa_open_web">Open</string>
     <string name="login_connection_error">Couldn\'t connect. Check your connection and try again.</string>

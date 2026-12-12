@@ -317,14 +317,6 @@
     <string name="mfa_err_expired">Die Anmeldung hat zu lange gedauert. Melde dich erneut an.</string>
     <string name="mfa_err_locked">Zu viele Versuche. Versuch es in %1$s erneut.</string>
     <string name="mfa_err_unavailable">Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.</string>
-    <plurals name="mfa_minutes">
-        <item quantity="one">%d Minute</item>
-        <item quantity="other">%d Minuten</item>
-    </plurals>
-    <plurals name="mfa_hours">
-        <item quantity="one">%d Stunde</item>
-        <item quantity="other">%d Stunden</item>
-    </plurals>
     <string name="mfa_change_password_on_web">Ändere dein Passwort im Web.</string>
     <string name="mfa_open_web">Öffnen</string>
     <string name="login_connection_error">Verbindung fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.</string>

@@ -108,4 +108,13 @@
         <item quantity="one">%d Notiz, die du verschoben hast, ist in ihrem alten Notizbuch möglicherweise schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Ihr neues Notizbuch wurde gelöscht oder du hast den Zugriff darauf verloren, und der Text, den sie dort hatte, wird unter „Nicht synchronisierter Text“ aufbewahrt. Prüfe ihr altes Notizbuch.</item>
         <item quantity="other">%d Notizen, die du verschoben hast, sind in ihren alten Notizbüchern möglicherweise schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Ihre neuen Notizbücher wurden gelöscht oder du hast den Zugriff darauf verloren, und der Text, den sie dort hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt. Prüfe ihre alten Notizbücher.</item>
     </plurals>
+    <!-- Two-factor sign-in lockout wait. -->
+    <plurals name="mfa_minutes">
+        <item quantity="one">%d Minute</item>
+        <item quantity="other">%d Minuten</item>
+    </plurals>
+    <plurals name="mfa_hours">
+        <item quantity="one">%d Stunde</item>
+        <item quantity="other">%d Stunden</item>
+    </plurals>
 </resources>
