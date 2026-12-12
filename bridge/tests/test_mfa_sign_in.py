@@ -14,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import MagicMock, patch
 from urllib.parse import urlencode, urlsplit
-from urllib.request import _proxy_bypass_macosx_sysconf, urlopen
+from urllib.request import _proxy_bypass_macosx_sysconf, _proxy_bypass_winreg_override, urlopen
 
 import msgpack
 import pytest
@@ -682,6 +682,26 @@ def test_code_step_matches_system_proxy_exceptions_on_the_host_name(
     server = etebase_transport._mfa_server("https://vault.internal.test/")
 
     assert etebase_transport._upstream_proxy("https", server) == (None if bypassed else ("127.0.0.1", 3128, {}))
+
+
+@pytest.mark.parametrize(("url", "override", "bypassed"), [
+    ("https://vault.internal.test/", "*.internal.test", True),
+    ("https://[2001:db8::1:2]/", "2001:db8::1", False),
+])
+def test_code_step_matches_windows_proxy_overrides_on_the_whole_host(
+    no_proxy_settings, monkeypatch, url, override, bypassed,
+):
+    # The Windows matcher strips a trailing ":digits" as a port, which must not
+    # shorten an IPv6 address into one that is on the override list.
+    monkeypatch.setattr(etebase_transport, "getproxies_environment", dict)
+    monkeypatch.setattr(etebase_transport, "getproxies", lambda: {"https": "http://127.0.0.1:3128"})
+    monkeypatch.setattr(
+        etebase_transport, "proxy_bypass", lambda host: _proxy_bypass_winreg_override(host, override),
+    )
+
+    proxy = etebase_transport._upstream_proxy("https", etebase_transport._mfa_server(url))
+
+    assert proxy == (None if bypassed else ("127.0.0.1", 3128, {}))
 
 
 @pytest.mark.parametrize(("url", "variable", "proxy"), [

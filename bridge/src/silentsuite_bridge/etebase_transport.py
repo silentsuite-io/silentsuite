@@ -234,8 +234,9 @@ def _bypasses_proxy(hostname, port):
     environment = getproxies_environment()
     if not environment:
         # The macOS and Windows exception lists match the whole input against
-        # names like "*.example.test", so they get the bare host name.
-        return bool(proxy_bypass(hostname))
+        # names like "*.example.test", so they get the host without a port.
+        # They also strip a trailing ":digits" as a port, so IPv6 is bracketed.
+        return bool(proxy_bypass(f"[{hostname}]" if ":" in hostname else hostname))
     if ":" not in hostname:
         # Host and port, as urllib checks a netloc: "host:port" entries match too.
         return bool(proxy_bypass_environment(f"{hostname}:{port}", environment))
