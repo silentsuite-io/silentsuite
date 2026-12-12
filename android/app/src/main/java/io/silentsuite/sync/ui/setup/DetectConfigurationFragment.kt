@@ -17,7 +17,6 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.setup.BaseConfigurationFinder.Configuration
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.withStarted
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -101,7 +100,8 @@ class DetectConfigurationFragment : DialogFragment() {
                 null
             }
             // The user may be in the authenticator app when the sign-in finishes; publish on return.
-            lifecycle.withStarted { onLoadFinished(data) }
+            val host = activity ?: return@launch
+            publishWhenHostStarted(lifecycle, host.lifecycle) { onLoadFinished(data) }
         }
     }
 

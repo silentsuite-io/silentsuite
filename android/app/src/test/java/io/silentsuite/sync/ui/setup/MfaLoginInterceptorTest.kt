@@ -5,8 +5,10 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -56,7 +58,8 @@ class MfaLoginInterceptorTest {
         "methods" to listOf("totp", "recovery"))
     private val loginOut = byteArrayOf(0x81.toByte(), 0xa5.toByte()) + "token".toByteArray() + byteArrayOf(0xa1.toByte(), 'k'.code.toByte())
 
-    private var now = 0L
+    /** Advanced by prompts on the client thread and by the server thread in one test. */
+    @Volatile private var now = 0L
     private val timeouts = mutableListOf<Long>()
 
     private fun login(vararg answers: MfaCode?): Pair<Response, MfaLoginInterceptor> =
@@ -182,13 +185,29 @@ class MfaLoginInterceptorTest {
         assertEquals(1, server.requestCount)
     }
 
-    @Test fun `a wrong code near expiry ends without another prompt or verify`() {
+    @Test fun `an answer given at or past expiry is not sent`() {
         server.enqueue(msgpack(401, mfaRequired))
-        server.enqueue(msgpack(401, pack("code" to "mfa_invalid_code", "detail" to "x")))
 
-        // The wrong code is typed just as the challenge runs out.
-        val (_, mfa) = loginWith({ now += MfaLoginInterceptor.CHALLENGE_MILLIS; MfaCode("totp", "000000") },
-            { error("no second prompt") })
+        // The code is typed just as the challenge runs out.
+        val (response, mfa) = loginWith({ now += MfaLoginInterceptor.CHALLENGE_MILLIS; MfaCode("totp", "000000") })
+
+        assertEquals(401, response.code)
+        assertEquals(MfaFailure.Kind.Expired, mfa.failure()?.kind)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `a timely wrong code whose answer arrives after expiry ends without another prompt`() {
+        val wrong = msgpack(401, pack("code" to "mfa_invalid_code", "detail" to "x"))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.path!!.endsWith("/mfa/verify/")) {
+                    now += MfaLoginInterceptor.CHALLENGE_MILLIS
+                    wrong
+                } else msgpack(401, mfaRequired)
+        }
+
+        val (_, mfa) = loginWith({ MfaCode("totp", "000000") }, { error("no second prompt") })
+
         assertEquals(MfaFailure.Kind.Expired, mfa.failure()?.kind)
         assertEquals(1, asked.size)
         assertEquals(2, server.requestCount)
@@ -225,13 +244,31 @@ class MfaLoginInterceptorTest {
         assertNull(mfa.failure())
     }
 
-    @Test fun `an oversized error body is not read as an MFA answer`() {
-        val padded = pack("code" to "mfa_required", "detail" to "x".repeat(64 * 1024), "mfaToken" to "pending-token",
-            "methods" to listOf("totp"))
-        server.enqueue(msgpack(401, padded))
+    /** A complete mfa_required map of exactly [size] bytes. */
+    private fun challengeOfSize(size: Int): ByteArray {
+        val base = pack("code" to "mfa_required", "detail" to "", "mfaToken" to "pending-token", "methods" to listOf("totp"))
+        // The empty detail takes a one-byte header; a detail of 256 to 65,535 bytes takes three.
+        val bytes = pack("code" to "mfa_required", "detail" to "x".repeat(size - base.size - 2),
+            "mfaToken" to "pending-token", "methods" to listOf("totp"))
+        assertEquals(size, bytes.size)
+        return bytes
+    }
 
-        val (_, mfa) = login()
+    @Test fun `a challenge of exactly 64 KiB is read`() {
+        server.enqueue(msgpack(401, challengeOfSize(64 * 1024)))
 
+        val (_, mfa) = login(null)
+
+        assertEquals(1, asked.size)
+        assertEquals(MfaFailure.Kind.Cancelled, mfa.failure()?.kind)
+    }
+
+    @Test fun `a complete 64 KiB challenge with one byte more is not read as an MFA answer`() {
+        server.enqueue(msgpack(401, challengeOfSize(64 * 1024) + 0xc0.toByte()))
+
+        val (response, mfa) = login()
+
+        assertEquals(401, response.code)
         assertNull(mfa.failure())
         assertEquals(0, asked.size)
     }

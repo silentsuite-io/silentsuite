@@ -53,8 +53,9 @@ internal class MfaCodePrompt(
         val code = try {
             answer.get(timeoutMillis, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
-            // From here on the user's input is ignored; completing also closes the prompt.
-            if (answer.complete(null)) null else answer.getNow(null)
+            // An answer racing the timeout is dropped too; completing also closes the prompt.
+            answer.complete(null)
+            null
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             answer.complete(null)

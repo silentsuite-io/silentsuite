@@ -1,6 +1,7 @@
 package io.silentsuite.sync.ui.setup
 
 import android.content.Context
+import android.os.SystemClock
 import io.silentsuite.sync.R
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -39,8 +40,8 @@ class MfaFailure(val kind: Kind, val retryAfterSeconds: Long = 0) : IOException(
  */
 class MfaLoginInterceptor(
     private val codes: MfaCodeProvider,
-    /** Monotonic milliseconds; a test seam. */
-    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    /** Milliseconds that keep counting while the device sleeps, like the server's clock; a test seam. */
+    private val clock: () -> Long = { SystemClock.elapsedRealtime() },
 ) : Interceptor {
     private val failure = AtomicReference<MfaFailure?>()
 
@@ -74,8 +75,9 @@ class MfaLoginInterceptor(
             val remaining = deadline - clock()
             if (remaining <= 0) return end(MfaFailure.Kind.Expired)
             val code = codes.requestCode(methods, invalidCodes > 0, remaining)
-                // A deliberate cancel shows nothing; an unanswered prompt has run out of time.
-                ?: return end(if (clock() >= deadline) MfaFailure.Kind.Expired else MfaFailure.Kind.Cancelled)
+            // Past the deadline nothing is sent, answered or not. Before it, a cancel shows nothing.
+            if (clock() >= deadline) return end(MfaFailure.Kind.Expired)
+            if (code == null) return end(MfaFailure.Kind.Cancelled)
             val verify = chain.proceed(verifyRequest(request, token, code))
             if (verify.isSuccessful) return verify
             val verifyError = errorOf(verify)?.get("code")
