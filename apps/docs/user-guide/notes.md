@@ -112,9 +112,13 @@ Safari can delete the text this browser keeps, which includes edits waiting to s
 
 Logging out deletes this browser's offline storage, and the account key and notebook names the browser keeps while you are signed in ([What a Signed-In Browser Keeps](./encryption-explained.md#what-a-signed-in-browser-keeps) explains where they are kept).
 
-Before deleting anything, the app counts the changes that are only on this device: edits waiting to sync, changes that failed or are held, and note text that was not saved in that tab. It does this for **Log out** in the menu at the top right, and for **Sign out of this device** in Security settings on a self-hosted server.
+Before deleting anything, the app counts the changes that are only on this device: edits waiting to sync, changes that failed or are held, and note text that was not saved, in the tab you log out from and in any other open SilentSuite tab in this browser. It does this for **Log out** in the menu at the top right, and for **Sign out of this device** in Security settings on a self-hosted server.
+
+Logging out signs out every SilentSuite tab in this browser, so the app asks the other tabs that have note text that was not saved. A tab that does not answer within a second, for example one paused in the browser's developer tools, makes the count fail. Without Web Locks, for example in Safari before 15.4 or on a page opened over plain HTTP (localhost and 127.0.0.1 are fine), only the note text in the tab you log out from is counted.
 
 If there are any, or if they cannot be counted, the app says how many and offers **Sync now**, **Cancel**, and **Log out and delete**, which asks once more before deleting them. The count includes changes still kept from an earlier session end, for any account, which **Log out** deletes too.
+
+**Sync now** saves the note text of the tab you log out from and sends the changes waiting to sync. Another tab saves its own note text, a moment after you stop typing there, and the count after **Sync now** includes only what is still not saved.
 
 ### When Your Session Ends
 
