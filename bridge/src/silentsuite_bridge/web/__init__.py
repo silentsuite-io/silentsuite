@@ -1408,8 +1408,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             if (data.error) setDashboardMfaMethod(dashboardMfaMethod);
                             return;
                         }
-                        dashboardMfaAttempt = '';
-                        document.getElementById('dashboardMfaCode').value = '';
+                        // Reset to the password step, so Add / Re-authenticate Account
+                        // opens a fresh form; sign-in stays off until the page reloads.
+                        showDashboardSignIn();
+                        document.getElementById('dashboardLoginSubmit').disabled = true;
                         setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         if (password) password.value = '';
                         if (data.davPassword) {

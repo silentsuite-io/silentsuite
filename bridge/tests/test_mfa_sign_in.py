@@ -642,6 +642,25 @@ def test_code_step_skips_the_proxy_for_a_bypassed_server(
     assert [path for path, _ in requests] == MFA_PATHS
 
 
+@pytest.mark.parametrize(("url", "no_proxy", "bypassed"), [
+    ("https://private.test:8443/", "private.test:8443", True),
+    ("https://private.test:8443/", "private.test:9443", False),
+    ("https://private.test/", "private.test:8443", False),
+    ("https://[2001:db8::1]/", "2001:db8::1", True),
+    ("https://[2001:db8::1]:8443/", "[2001:db8::1]:8443", True),
+    ("https://[2001:db8::1:2]/", "2001:db8::1", False),
+    ("https://[2001:db8::1:2]/", "[2001:db8::1]", False),
+    ("https://[2001:db8::1]:8443/", "[2001:db8::1]:9443", False),
+])
+def test_code_step_matches_no_proxy_on_the_full_server_address(no_proxy_settings, monkeypatch, url, no_proxy, bypassed):
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    monkeypatch.setenv("NO_PROXY", no_proxy)
+
+    proxy = etebase_transport._upstream_proxy("https", etebase_transport._mfa_server(url))
+
+    assert proxy == (None if bypassed else ("127.0.0.1", 3128, {}))
+
+
 @pytest.mark.parametrize(("url", "variable", "proxy"), [
     ("https://server.test/", "HTTPS_PROXY", "socks5://127.0.0.1:1080"),
     ("https://server.test/", "ALL_PROXY", "https://127.0.0.1:3128"),

@@ -21,7 +21,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.parse import unquote, urlsplit, urlunsplit
-from urllib.request import HTTPSHandler, build_opener, getproxies, proxy_bypass
+from urllib.request import HTTPSHandler, build_opener, getproxies, getproxies_environment, proxy_bypass
 
 import msgpack
 
@@ -222,7 +222,26 @@ def _is_loopback(hostname):
         return False
 
 
-def _upstream_proxy(scheme, hostname):
+def _bypasses_proxy(hostname, port):
+    """Whether NO_PROXY (or the system bypass list) covers this server."""
+    if ":" not in hostname:
+        # Host and port, as urllib checks a netloc: "host:port" entries match too.
+        return bool(proxy_bypass(f"{hostname}:{port}"))
+    # urllib reads the last group of a bare IPv6 address as a port, so it gets
+    # the bracketed form; a bare IPv6 NO_PROXY entry is compared as an address.
+    if proxy_bypass(f"[{hostname}]:{port}"):
+        return True
+    address = ipaddress.ip_address(hostname)
+    for entry in getproxies_environment().get("no", "").split(","):
+        try:
+            if ipaddress.ip_address(entry.strip()) == address:
+                return True
+        except ValueError:
+            pass
+    return False
+
+
+def _upstream_proxy(scheme, server):
     """Return (host, port, headers) of the user's proxy for this server, or None.
 
     The password step's SDK applied the user's proxy and bypass settings. The
@@ -230,7 +249,7 @@ def _upstream_proxy(scheme, hostname):
     """
     proxies = getproxies()
     proxy_url = proxies.get(scheme) or proxies.get("all")
-    if not proxy_url or proxy_bypass(hostname):
+    if not proxy_url or _bypasses_proxy(server[0], server[1]):
         return None
     try:
         proxy = urlsplit(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
@@ -409,7 +428,7 @@ def login_session(account_class, client_class, server_url, username, password, m
             # An enrolled mTLS server is reached directly, as its password step was.
             tls.load_cert_chain(os.environ["SILENTSUITE_BRIDGE_MTLS_CERT"], os.environ["SILENTSUITE_BRIDGE_MTLS_KEY"])
         else:
-            upstream_proxy = _upstream_proxy(scheme, server[0])
+            upstream_proxy = _upstream_proxy(scheme, server)
         continuation = _MfaContinuation(*mfa)
         listener, (relay_url, login_url) = _bind_relay(server, tls, continuation, upstream_proxy)
         threading.Thread(target=listener.serve_forever, daemon=True).start()

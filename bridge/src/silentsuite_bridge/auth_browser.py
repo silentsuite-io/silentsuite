@@ -525,7 +525,8 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
                     if (!mfaAttempt) {
                         setMfaMethod('totp');
                         // Show the server this code goes to, also when Advanced changed it.
-                        serverName.textContent = form.server_url.value.trim() || defaultServer;
+                        // Read the submitted value: the field stays editable while waiting.
+                        serverName.textContent = (data.get('server_url') || '').trim() || defaultServer;
                     }
                     mfaAttempt = result.attempt;
                     if (result.error) {
