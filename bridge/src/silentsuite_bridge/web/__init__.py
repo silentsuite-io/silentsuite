@@ -1240,7 +1240,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         <div class="login-actions">
                             <button id="dashboardMfaSubmit" class="account-action-btn primary" type="submit">Verify</button>
                             <button id="dashboardMfaSwitch" class="account-action-btn" type="button" onclick="switchDashboardMfa()">Use a recovery code</button>
-                            <button class="account-action-btn" type="button" onclick="cancelDashboardMfa()">Back</button>
+                            <button id="dashboardMfaBack" class="account-action-btn" type="button" onclick="cancelDashboardMfa()">Back</button>
                         </div>
                     </form>
                 </div>
@@ -1370,8 +1370,13 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 setAccountStatus('', false);
                 showDashboardSignIn();
             }
+            function setDashboardMfaBusy(busy) {
+                document.getElementById('dashboardMfaSwitch').disabled = busy;
+                document.getElementById('dashboardMfaBack').disabled = busy;
+            }
             function sendDashboardLogin(path, body, btn) {
                 btn.disabled = true;
+                setDashboardMfaBusy(true);
                 setAccountStatus('Signing in...', false);
                 fetch(path, {
                     method:'POST',
@@ -1381,6 +1386,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     .then(handleJsonResponse)
                     .then(function(data) {
                         var password = document.getElementById('dashboardPassword');
+                        setDashboardMfaBusy(false);
                         if (data.mfaRequired) {
                             if (password) password.value = '';
                             document.getElementById('dashboardLoginForm').hidden = true;
@@ -1402,6 +1408,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     })
                     .catch(function(error) {
                         setAccountStatus(error.message || 'Account sign-in failed.', true);
+                        setDashboardMfaBusy(false);
                         showDashboardSignIn();
                     });
             }

@@ -156,9 +156,10 @@ def authenticate_and_store_account(email, password, server_url=None, mfa=None):
 MFA_WINDOW_SECONDS = 300
 _MFA_METHODS = frozenset({"totp", "recovery"})
 _pending_lock = threading.Lock()
-# attempt id -> (email, password, server_url, deadline). Memory only: a browser
-# sign-in that needs a code keeps its password here for the 2FA window, so
-# each code can be sent with a fresh login.
+# attempt id -> _PendingSignIn. Memory only: a browser sign-in that needs a
+# code keeps its password here until its 2FA window ends, so each code can
+# be sent with a fresh login. A timer drops it at the deadline even if no
+# further request arrives.
 _pending_sign_ins = {}
 
 
@@ -170,45 +171,93 @@ class PendingMfa:
     error: str | None = None
 
 
-def _hold_for_mfa(email, password, server_url, deadline, error=None, attempt=None):
-    attempt = attempt or secrets.token_urlsafe(24)
+@dataclass
+class _PendingSignIn:
+    email: str
+    password: str = field(repr=False)
+    server_url: str
+    deadline: float
+    owner: object
+    timer: threading.Timer = field(repr=False)
+
+
+def _drop(attempt):
+    """Remove one pending sign-in; the caller holds ``_pending_lock``."""
+    pending = _pending_sign_ins.pop(attempt, None)
+    if pending is not None:
+        pending.timer.cancel()
+    return pending
+
+
+def _expire(attempt):
     with _pending_lock:
-        _pending_sign_ins[attempt] = (email, password, server_url, deadline)
+        _drop(attempt)
+
+
+def _hold_for_mfa(email, password, server_url, deadline, owner, error=None):
+    """Keep a sign-in for its next code under a new attempt id, until ``deadline``."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise AuthenticationError(etebase_transport.MfaError("mfa_challenge_expired").user_message)
+    attempt = secrets.token_urlsafe(24)
+    timer = threading.Timer(remaining, _expire, (attempt,))
+    timer.daemon = True
+    with _pending_lock:
+        _pending_sign_ins[attempt] = _PendingSignIn(email, password, server_url, deadline, owner, timer)
+    timer.start()
     return PendingMfa(attempt, error)
 
 
-def sign_in(email, password, server_url=None):
-    """Return the account, or ``PendingMfa`` when a 2FA code is needed."""
+def _take(attempt, owner):
+    """Remove and return a live pending sign-in that belongs to ``owner``."""
+    now = time.monotonic()
+    with _pending_lock:
+        for key in [key for key, pending in _pending_sign_ins.items() if pending.deadline <= now]:
+            _drop(key)
+        pending = _pending_sign_ins.get(attempt) if isinstance(attempt, str) else None
+        if pending is None or pending.owner is not owner:
+            return None
+        return _drop(attempt)
+
+
+def sign_in(email, password, server_url=None, owner=None):
+    """Return the account, or ``PendingMfa`` when a 2FA code is needed.
+
+    ``owner`` scopes the attempt to one sign-in page (None for the dashboard).
+    """
+    # Resolve the server once, so every code goes to the server that asked for it.
+    server_url = (server_url or "").strip() or config.ETEBASE_SERVER_URL
     try:
         return authenticate_and_store_account(email, password, server_url)
     except etebase_transport.MfaRequired:
-        return _hold_for_mfa(email, password, server_url, time.monotonic() + MFA_WINDOW_SECONDS)
+        return _hold_for_mfa(email, password, server_url, time.monotonic() + MFA_WINDOW_SECONDS, owner)
 
 
-def continue_sign_in(attempt, method, code):
+def continue_sign_in(attempt, method, code, owner=None):
     """Send a 2FA code for a pending sign-in; another ``PendingMfa`` means try again."""
-    now = time.monotonic()
-    with _pending_lock:
-        for key, pending in list(_pending_sign_ins.items()):
-            if pending[3] <= now:
-                del _pending_sign_ins[key]
-        pending = _pending_sign_ins.pop(attempt, None) if isinstance(attempt, str) else None
+    pending = _take(attempt, owner)
     if pending is None:
         raise AuthenticationError(etebase_transport.MfaError("mfa_challenge_expired").user_message)
-    email, password, server_url, deadline = pending
+    retry = (pending.email, pending.password, pending.server_url, pending.deadline, owner,
+             etebase_transport.MFA_INVALID_MESSAGE)
     code = code.strip() if isinstance(code, str) else ""
     if method not in _MFA_METHODS or not code or len(code) > 64:
-        return _hold_for_mfa(email, password, server_url, deadline, etebase_transport.MFA_INVALID_MESSAGE, attempt)
+        return _hold_for_mfa(*retry)
     try:
-        return authenticate_and_store_account(email, password, server_url, (method, code))
+        return authenticate_and_store_account(pending.email, pending.password, pending.server_url, (method, code))
     except etebase_transport.MfaRequired:
-        return _hold_for_mfa(email, password, server_url, deadline, etebase_transport.MFA_INVALID_MESSAGE, attempt)
+        return _hold_for_mfa(*retry)
 
 
-def cancel_sign_in(attempt):
-    if isinstance(attempt, str):
-        with _pending_lock:
-            _pending_sign_ins.pop(attempt, None)
+def cancel_sign_in(attempt, owner=None):
+    _take(attempt, owner)
+
+
+def clear_pending_sign_ins(owner):
+    """Forget every pending sign-in of one sign-in page, e.g. when it closes."""
+    with _pending_lock:
+        for key in [key for key, pending in _pending_sign_ins.items() if pending.owner is owner]:
+            _drop(key)
 
 
 # Simple HTML auth page
@@ -427,9 +476,15 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             showSignIn('');
         });
 
+        function setBusy(busy) {
+            document.getElementById('mfaSwitch').disabled = busy;
+            document.getElementById('mfaBack').disabled = busy;
+        }
+
         async function submitSignIn(path, data, button) {
             errorDiv.style.display = 'none';
             button.disabled = true;
+            setBusy(true);
             spinner.style.display = 'block';
             try {
                 const resp = await fetch(path, {
@@ -480,6 +535,8 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
                 errorDiv.style.display = 'block';
                 button.disabled = false;
                 spinner.style.display = 'none';
+            } finally {
+                setBusy(false);
             }
         }
 
@@ -1018,16 +1075,16 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
 
             attempt = params.get("attempt", [""])[0]
             if self.path == "/auth/mfa" and params.get("cancel"):
-                cancel_sign_in(attempt)
+                cancel_sign_in(attempt, self.server)
                 self._json_response(200, {"success": False, "cancelled": True})
                 return
             try:
                 if self.path == "/auth/mfa":
                     result = continue_sign_in(
-                        attempt, params.get("method", [""])[0], params.get("code", [""])[0],
+                        attempt, params.get("method", [""])[0], params.get("code", [""])[0], self.server,
                     )
                 else:
-                    result = sign_in(email, password, server_url)
+                    result = sign_in(email, password, server_url, self.server)
             except ValueError as exc:
                 log_bounded_failure(
                     logger,
@@ -1181,6 +1238,7 @@ def browser_login(running_bridge=False):
     finally:
         server.shutdown()
         server.server_close()
+        clear_pending_sign_ins(server)
 
     email = server.authenticated_email
     if email:

@@ -61,6 +61,8 @@ class ClientCertificateError(ConnectionError):
 
 # The server's ``detail`` for a login that needs a second factor (``mfa_required``).
 _MFA_REQUIRED_DETAIL = "A second factor is required to complete sign-in."
+# The detail of a 503 ``mfa_unavailable`` reply to the login itself.
+_MFA_UNAVAILABLE_DETAIL = "Second-factor authentication is temporarily unavailable on this server."
 _MFA_LOGIN_PATH = "api/v1/authentication/login/"
 _MFA_VERIFY_PATH = "api/v1/authentication/mfa/verify/"
 MFA_INVALID_MESSAGE = "That code didn't work. Try again."
@@ -301,7 +303,8 @@ def _login_worker(send, proxy, url, server_url, username, password):
                 send.send(("client_certificate", detail))
                 return
             if detail not in {
-                "User not found", "Wrong password for user.", "Unauthorized", "NotFound", _MFA_REQUIRED_DETAIL,
+                "User not found", "Wrong password for user.", "Unauthorized", "NotFound",
+                _MFA_REQUIRED_DETAIL, _MFA_UNAVAILABLE_DETAIL,
             }:
                 detail = "Temporary server error" if detail.startswith("error sending request") else "Sign-in failed"
             send.send(("error", detail))
@@ -323,6 +326,8 @@ def login_session(account_class, client_class, server_url, username, password, m
             detail = str(exc)
             if detail == _MFA_REQUIRED_DETAIL:
                 raise MfaRequired() from exc
+            if detail == _MFA_UNAVAILABLE_DETAIL:
+                raise MfaError("mfa_unavailable") from exc
             if detail.startswith(("error sending request", "request or response body error")):
                 # The SDK's transport suffix varies with the OS/TLS backend.
                 # Only a verified alert from the fresh HTTPS connection is specific.
@@ -366,6 +371,8 @@ def login_session(account_class, client_class, server_url, username, password, m
     if result != "ok":
         if session == _MFA_REQUIRED_DETAIL:
             raise MfaRequired()
+        if session == _MFA_UNAVAILABLE_DETAIL:
+            raise MfaError("mfa_unavailable")
         from etebase import etebase_python
 
         raise etebase_python.Error(session)

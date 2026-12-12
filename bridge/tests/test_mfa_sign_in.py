@@ -6,7 +6,9 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import MagicMock, patch
 from urllib.parse import urlsplit
 
 import msgpack
@@ -146,6 +148,20 @@ def test_relay_passes_other_requests_through(mfa_upstream):
     assert [path for path, _ in requests] == ["/base/api/v1/authentication/login_challenge/"]
 
 
+def test_initial_login_reports_unavailable_2fa():
+    class Account:
+        @staticmethod
+        def login(*_args):
+            raise auth_browser._etebase_sdk.Error(etebase_transport._MFA_UNAVAILABLE_DETAIL)
+
+    with pytest.raises(etebase_transport.MfaError) as raised:
+        etebase_transport.login_session(Account, lambda *_: None, "https://server.test", "a@example.com", "pw")
+    assert raised.value.code == "mfa_unavailable"
+    assert auth_browser._auth_error_message(raised.value) == (
+        "Two-factor sign-in isn't available right now. Try again later."
+    )
+
+
 def test_direct_login_reports_that_a_code_is_needed():
     class Account:
         @staticmethod
@@ -223,11 +239,14 @@ def browser_login(monkeypatch):
 
     def authenticate(email, password, server_url=None, mfa=None):
         calls.append(mfa)
+        outcome.setdefault("servers", []).append(server_url)
         if mfa is None:
             raise etebase_transport.MfaRequired()
         if mfa[1] in outcome:
             raise outcome[mfa[1]]
         if mfa[1] != "123456":
+            if "late" in outcome:
+                outcome["late"]()
             raise etebase_transport.MfaRequired(invalid=True)
         return AuthenticatedAccount(email, server_url or "https://server.test")
 
@@ -236,19 +255,37 @@ def browser_login(monkeypatch):
     return calls, outcome
 
 
-def test_browser_sign_in_keeps_the_attempt_until_the_code_works(browser_login):
+def test_browser_sign_in_rotates_the_attempt_until_the_code_works(browser_login):
     calls, _ = browser_login
 
     pending = auth_browser.sign_in("alice@example.com", "secret")
     assert isinstance(pending, auth_browser.PendingMfa) and pending.error is None
 
     retry = auth_browser.continue_sign_in(pending.attempt, "totp", "000000")
-    assert retry == auth_browser.PendingMfa(pending.attempt, "That code didn't work. Try again.")
+    assert retry.error == "That code didn't work. Try again."
+    assert retry.attempt != pending.attempt
 
-    account = auth_browser.continue_sign_in(pending.attempt, "totp", " 123456 ")
+    # The rejected attempt id is gone: it cannot start another login.
+    with pytest.raises(AuthenticationError, match="took too long"):
+        auth_browser.continue_sign_in(pending.attempt, "totp", "123456")
+    assert len(calls) == 2
+
+    account = auth_browser.continue_sign_in(retry.attempt, "totp", " 123456 ")
     assert account.username == "alice@example.com"
     assert calls == [None, ("totp", "000000"), ("totp", "123456")]
     assert auth_browser._pending_sign_ins == {}
+
+
+def test_browser_sign_in_keeps_the_server_it_started_with(browser_login, monkeypatch):
+    _, outcome = browser_login
+    monkeypatch.setattr(config, "ETEBASE_SERVER_URL", "https://first.example.test")
+
+    pending = auth_browser.sign_in("alice@example.com", "secret", "")
+    monkeypatch.setattr(config, "ETEBASE_SERVER_URL", "https://second.example.test")
+    retry = auth_browser.continue_sign_in(pending.attempt, "totp", "000000")
+    auth_browser.continue_sign_in(retry.attempt, "totp", "123456")
+
+    assert outcome["servers"] == ["https://first.example.test"] * 3
 
 
 def test_browser_sign_in_expires_and_cancels(browser_login, monkeypatch):
@@ -264,6 +301,52 @@ def test_browser_sign_in_expires_and_cancels(browser_login, monkeypatch):
     auth_browser.cancel_sign_in(pending.attempt)
     with pytest.raises(AuthenticationError, match="took too long"):
         auth_browser.continue_sign_in(pending.attempt, "totp", "123456")
+
+
+def test_a_rejected_code_after_the_deadline_is_not_kept(browser_login, monkeypatch):
+    _, outcome = browser_login
+    clock = [1000.0]
+    monkeypatch.setattr(auth_browser.time, "monotonic", lambda: clock[0])
+    outcome["late"] = lambda: clock.__setitem__(0, clock[0] + auth_browser.MFA_WINDOW_SECONDS + 1)
+
+    pending = auth_browser.sign_in("alice@example.com", "secret")
+    with pytest.raises(AuthenticationError, match="took too long"):
+        auth_browser.continue_sign_in(pending.attempt, "totp", "000000")
+    assert auth_browser._pending_sign_ins == {}
+
+
+def test_an_idle_sign_in_is_dropped_without_another_request(browser_login, monkeypatch):
+    monkeypatch.setattr(auth_browser, "MFA_WINDOW_SECONDS", 0.05)
+
+    auth_browser.sign_in("alice@example.com", "secret")
+    assert len(auth_browser._pending_sign_ins) == 1
+    deadline = time.monotonic() + 5
+    while auth_browser._pending_sign_ins and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert auth_browser._pending_sign_ins == {}
+
+
+def test_closing_the_sign_in_page_drops_its_pending_sign_ins(browser_login):
+    page = MagicMock()
+    page.authenticated_email = None
+    auth_browser.sign_in("alice@example.com", "secret", owner=page)
+    dashboard = auth_browser.sign_in("bob@example.com", "secret")
+    event = MagicMock()
+    event.wait.return_value = False  # the page times out
+
+    with (
+        patch.object(auth_browser.config, "ensure_data_dir"),
+        patch.object(auth_browser, "BoundedAuthHTTPServer", return_value=page),
+        patch.object(auth_browser.threading, "Event", return_value=event),
+        patch.object(auth_browser.threading, "Thread"),
+        patch.object(auth_browser.webbrowser, "open"),
+    ):
+        assert auth_browser.browser_login() is None
+
+    assert list(auth_browser._pending_sign_ins) == [dashboard.attempt]
+    # An attempt from one page cannot be used from another.
+    with pytest.raises(AuthenticationError, match="took too long"):
+        auth_browser.continue_sign_in(dashboard.attempt, "totp", "123456", owner=page)
 
 
 def test_browser_sign_in_ends_on_lockout(browser_login):
@@ -306,7 +389,7 @@ def test_dashboard_login_returns_and_finishes_the_code_step(browser_login, monke
     status, retry = post("/.web/api/accounts/login/mfa", {"attempt": step["attempt"], "method": "totp", "code": "1"})
     assert (status, retry["error"]) == (200, "That code didn't work. Try again.")
 
-    status, done = post("/.web/api/accounts/login/mfa", {"attempt": step["attempt"], "method": "totp", "code": "123456"})
+    status, done = post("/.web/api/accounts/login/mfa", {"attempt": retry["attempt"], "method": "totp", "code": "123456"})
     assert status == 200 and done["ok"] is True
 
     status, step = post("/.web/api/accounts/login", {"email": "alice@example.com", "password": "secret"})
