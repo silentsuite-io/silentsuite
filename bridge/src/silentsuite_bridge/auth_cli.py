@@ -42,10 +42,11 @@ def reset_dav_password(username):
 def _ask_mfa_code():
     """Return (method, code) for a 2FA sign-in, or None when nothing is entered."""
     try:
-        code = input('2FA code (or "r" to use a recovery code): ').strip()
+        # Codes are secrets too: read them without echo, like the password.
+        code = getpass.getpass('2FA code (or "r" to use a recovery code): ').strip()
         method = "totp"
         if code.lower() == "r":
-            code = input("Recovery code: ").strip()
+            code = getpass.getpass("Recovery code: ").strip()
             method = "recovery"
     except EOFError:
         return None

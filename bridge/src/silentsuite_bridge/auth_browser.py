@@ -441,6 +441,8 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
         const mfaSubmit = document.getElementById('mfaSubmit');
         let mfaAttempt = '';
         let mfaMethod = 'totp';
+        const serverName = document.querySelector('.server-info code');
+        const defaultServer = serverName.textContent;
 
         function setMfaMethod(method) {
             mfaMethod = method;
@@ -455,12 +457,15 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             mfaCode.autocomplete = recovery ? 'off' : 'one-time-code';
             mfaCode.placeholder = recovery ? 'XXXX-XXXX-XXXX-XXXX' : '';
             mfaCode.value = '';
-            mfaCode.focus();
+            if (!mfaForm.hidden) mfaCode.focus();
         }
 
         function showSignIn(message) {
             mfaAttempt = '';
             mfaForm.hidden = true;
+            // Forget the entered code and start the next code step from the app code.
+            setMfaMethod('totp');
+            serverName.textContent = defaultServer;
             form.style.display = '';
             btn.disabled = false;
             mfaSubmit.disabled = false;
@@ -517,7 +522,11 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
                     form.style.display = 'none';
                     mfaForm.hidden = false;
                     button.disabled = false;
-                    if (!mfaAttempt) setMfaMethod('totp');
+                    if (!mfaAttempt) {
+                        setMfaMethod('totp');
+                        // Show the server this code goes to, also when Advanced changed it.
+                        serverName.textContent = form.server_url.value.trim() || defaultServer;
+                    }
                     mfaAttempt = result.attempt;
                     if (result.error) {
                         errorDiv.textContent = result.error;
@@ -528,6 +537,7 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
                 } else if (result.success) {
                     mfaAttempt = '';
                     mfaForm.hidden = true;
+                    mfaCode.value = '';
                     form.reset();
                     // The callback listener can close as soon as this response arrives.
                     const showSetup = () => {

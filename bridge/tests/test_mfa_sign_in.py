@@ -1,8 +1,12 @@
 """Two-factor sign-in: relay continuation, CLI prompt and browser steps."""
 
+import base64
 import http.client
 import json
 import os
+import select
+import socket
+import ssl
 import subprocess
 import sys
 import threading
@@ -18,6 +22,7 @@ import pytest
 import silentsuite_bridge.auth_browser as auth_browser
 from silentsuite_bridge import auth_cli, config, etebase_transport
 from silentsuite_bridge.auth_browser import AuthenticatedAccount, AuthenticationError
+from tests.test_listener_isolation import _generate_localhost_certificate, _has_openssl
 
 LOGIN_REPLY = msgpack.packb({"token": "fixture"}, use_bin_type=True)
 
@@ -50,8 +55,7 @@ def _verify_reply(handler, body):
         _reply(handler, 401, {"code": "mfa_invalid_code", "detail": "Invalid"})
 
 
-@pytest.fixture
-def mfa_upstream():
+def _start_mfa_upstream(tls=None):
     requests = []
 
     class Upstream(BaseHTTPRequestHandler):
@@ -72,7 +76,15 @@ def mfa_upstream():
                 _reply(self, 201, {"echo": True})
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    if tls is not None:
+        server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, requests
+
+
+@pytest.fixture
+def mfa_upstream():
+    server, requests = _start_mfa_upstream()
     try:
         yield server, requests
     finally:
@@ -183,7 +195,8 @@ def test_lockout_message_rounds_retry_after_up(seconds, text):
 
 
 def test_cli_asks_for_a_code_until_the_server_accepts_it(monkeypatch, capsys):
-    answers = iter(["alice@example.com", "000000", "r", "K7M2-QX9D-AAAA-BBBB"])
+    # Only the email is read with echo; the password and every code are hidden.
+    answers = iter(["secret", "000000", "r", "K7M2-QX9D-AAAA-BBBB"])
     calls = []
 
     def login_session(*args):
@@ -196,8 +209,8 @@ def test_cli_asks_for_a_code_until_the_server_accepts_it(monkeypatch, capsys):
         return "stored-session"
 
     monkeypatch.setattr(config, "ensure_data_dir", lambda: None)
-    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
-    monkeypatch.setattr(auth_cli.getpass, "getpass", lambda _prompt: "secret")
+    monkeypatch.setattr("builtins.input", lambda _prompt: "alice@example.com")
+    monkeypatch.setattr(auth_cli.getpass, "getpass", lambda _prompt: next(answers))
     monkeypatch.setattr(etebase_transport, "login_session", login_session)
     monkeypatch.setattr(
         auth_cli, "store_authenticated_account",
@@ -211,8 +224,8 @@ def test_cli_asks_for_a_code_until_the_server_accepts_it(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(("answers", "error", "message"), [
-    (["alice@example.com", ""], None, "Error: Authentication failed."),
-    (["alice@example.com", "123456"], etebase_transport.MfaError("mfa_too_many_attempts", 120),
+    (["secret", ""], None, "Error: Authentication failed."),
+    (["secret", "123456"], etebase_transport.MfaError("mfa_too_many_attempts", 120),
      "Error: Too many attempts. Try again in 2 minutes."),
 ])
 def test_cli_stops_on_cancel_or_lockout(monkeypatch, capsys, answers, error, message):
@@ -224,8 +237,8 @@ def test_cli_stops_on_cancel_or_lockout(monkeypatch, capsys, answers, error, mes
         raise error
 
     monkeypatch.setattr(config, "ensure_data_dir", lambda: None)
-    monkeypatch.setattr("builtins.input", lambda _prompt: next(answers))
-    monkeypatch.setattr(auth_cli.getpass, "getpass", lambda _prompt: "secret")
+    monkeypatch.setattr("builtins.input", lambda _prompt: "alice@example.com")
+    monkeypatch.setattr(auth_cli.getpass, "getpass", lambda _prompt: next(answers))
     monkeypatch.setattr(etebase_transport, "login_session", login_session)
 
     with pytest.raises(SystemExit):
@@ -496,6 +509,152 @@ Account.restore(Client("silentsuite-bridge", url), session, None)
             thread.join()
     assert not errors
     assert events.count("authentication/mfa/verify/") == 3
+
+
+def _raise_mfa_required(*_args):
+    raise auth_browser._etebase_sdk.Error(etebase_transport._MFA_REQUIRED_DETAIL)
+
+
+@pytest.mark.parametrize("url", ["http://server.test/", "http://192.0.2.10:8000/", "http://localhost.server.test/"])
+def test_two_factor_sign_in_refuses_clear_text_to_a_remote_server(url):
+    account = type("Account", (), {"login": staticmethod(_raise_mfa_required)})
+    # Refused when the server first asks for a code, and again if a code is sent anyway.
+    for mfa in (None, ("totp", "123456")):
+        with pytest.raises(etebase_transport.MfaError) as raised:
+            etebase_transport.login_session(account, lambda *_: None, url, "a@example.com", "pw", mfa)
+        assert raised.value.code == "mfa_insecure_server"
+    assert auth_browser._auth_error_message(raised.value) == (
+        "Two-factor sign-in needs a secure connection. Use an https:// server address."
+    )
+
+
+@pytest.mark.parametrize("url", ["http://localhost:8000/", "http://127.0.0.1:8000/", "http://[::1]:8000/"])
+def test_two_factor_sign_in_allows_http_on_this_computer(url):
+    assert etebase_transport._mfa_server(url)[1] == 8000
+
+
+@pytest.fixture
+def no_proxy_settings(monkeypatch):
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.delenv("SILENTSUITE_BRIDGE_MTLS_SERVER_URL", raising=False)
+
+
+@pytest.fixture
+def https_mfa_upstream(tmp_path, monkeypatch, no_proxy_settings):
+    if not _has_openssl():
+        pytest.skip("openssl required to generate test certificates")
+    cert, key = _generate_localhost_certificate(tmp_path)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(cert, key)
+    server, requests = _start_mfa_upstream(tls)
+    monkeypatch.setattr(etebase_transport, "https_context", lambda: ssl.create_default_context(cafile=str(cert)))
+    try:
+        yield f"https://localhost:{server.server_port}/base", requests
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def connect_proxy():
+    """An HTTP proxy that only tunnels CONNECT, recording each target and its credentials."""
+    tunnels = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_CONNECT(self):  # noqa: N802
+            self.close_connection = True
+            tunnels.append((self.path, self.headers.get("Proxy-Authorization")))
+            host, _, port = self.path.rpartition(":")
+            with socket.create_connection((host, int(port)), timeout=5) as upstream:
+                self.send_response(200)
+                self.end_headers()
+                peers = {self.connection: upstream, upstream: self.connection}
+                while readable := select.select(list(peers), [], [], 5)[0]:
+                    for sock in readable:
+                        data = sock.recv(65536)
+                        if not data:
+                            return
+                        peers[sock].sendall(data)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield server.server_port, tunnels
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
+def fake_sdk_worker(monkeypatch):
+    """Stand in for the SDK login worker: one proxy-form login through the code relay."""
+    def start(_target, relay_proxy, login_url, *_args):
+        relay = urlsplit(relay_proxy)
+        connection = http.client.HTTPConnection(relay.hostname, relay.port, timeout=10)
+        try:
+            connection.request(
+                "POST", login_url + "api/v1/authentication/login/", msgpack.packb({"fixture": 1}),
+                {"Host": urlsplit(login_url).netloc, "Content-Type": "application/msgpack"},
+            )
+            response = connection.getresponse()
+            ok = (response.status, response.read()) == (200, LOGIN_REPLY)
+        finally:
+            connection.close()
+        return None, ("ok", "session") if ok else ("error", "Unauthorized")
+
+    monkeypatch.setattr(etebase_transport, "_start_worker", start)
+    monkeypatch.setattr(etebase_transport, "_receive_worker", lambda result, _timeout: result)
+    monkeypatch.setattr(etebase_transport, "_stop_worker", lambda _process: None)
+
+
+MFA_PATHS = ["/base/api/v1/authentication/login/", "/base/api/v1/authentication/mfa/verify/"]
+
+
+def test_code_step_goes_through_the_users_proxy(https_mfa_upstream, connect_proxy, fake_sdk_worker, monkeypatch):
+    url, requests = https_mfa_upstream
+    proxy_port, tunnels = connect_proxy
+    monkeypatch.setenv("HTTPS_PROXY", f"http://user:p%40ss@127.0.0.1:{proxy_port}")
+
+    session = etebase_transport.login_session(None, None, url, "a@example.com", "pw", ("totp", "123456"))
+
+    assert session == "session"
+    authorization = "Basic " + base64.b64encode(b"user:p@ss").decode()
+    # The login and the verify each tunnel to the server; TLS stays end to end.
+    assert tunnels == [(f"localhost:{urlsplit(url).port}", authorization)] * 2
+    assert [path for path, _ in requests] == MFA_PATHS
+
+
+def test_code_step_skips_the_proxy_for_a_bypassed_server(
+    https_mfa_upstream, connect_proxy, fake_sdk_worker, monkeypatch,
+):
+    url, requests = https_mfa_upstream
+    proxy_port, tunnels = connect_proxy
+    monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{proxy_port}")
+    monkeypatch.setenv("NO_PROXY", "localhost")
+
+    assert etebase_transport.login_session(None, None, url, "a@example.com", "pw", ("totp", "123456")) == "session"
+    assert tunnels == []
+    assert [path for path, _ in requests] == MFA_PATHS
+
+
+@pytest.mark.parametrize(("url", "variable", "proxy"), [
+    ("https://server.test/", "HTTPS_PROXY", "socks5://127.0.0.1:1080"),
+    ("https://server.test/", "ALL_PROXY", "https://127.0.0.1:3128"),
+    ("http://localhost:8000/", "HTTP_PROXY", "http://127.0.0.1:3128"),
+])
+def test_code_step_fails_closed_on_a_proxy_it_cannot_use(no_proxy_settings, monkeypatch, url, variable, proxy):
+    monkeypatch.setenv(variable, proxy)
+
+    with pytest.raises(etebase_transport.MfaError) as raised:
+        etebase_transport.login_session(None, None, url, "a@example.com", "pw", ("totp", "123456"))
+    assert raised.value.user_message == (
+        "Bridge can't use this proxy for two-factor sign-in. Set an http:// proxy or add the server to NO_PROXY."
+    )
 
 
 def test_a_timer_that_cannot_start_leaves_no_password_behind(browser_login, monkeypatch):

@@ -8,7 +8,9 @@ upstream hostname without making an unencrypted connection to that host.
 
 from __future__ import annotations
 
+import base64
 import http.client
+import ipaddress
 import json
 import math
 import multiprocessing
@@ -19,7 +21,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.parse import unquote, urlsplit, urlunsplit
-from urllib.request import HTTPSHandler, build_opener
+from urllib.request import HTTPSHandler, build_opener, getproxies, proxy_bypass
 
 import msgpack
 
@@ -94,6 +96,11 @@ class MfaError(Exception):
             return f"Too many attempts. Try again in {count} {unit}{'' if count == 1 else 's'}."
         if self.code == "mfa_unavailable":
             return "Two-factor sign-in isn't available right now. Try again later."
+        if self.code == "mfa_insecure_server":
+            return "Two-factor sign-in needs a secure connection. Use an https:// server address."
+        if self.code == "mfa_proxy_unsupported":
+            return ("Bridge can't use this proxy for two-factor sign-in. "
+                    "Set an http:// proxy or add the server to NO_PROXY.")
         return "Sign-in failed. Try again."
 
 
@@ -194,6 +201,53 @@ def _server_key(url, schemes=("https",)):
     return server.hostname, server.port or (443 if server.scheme == "https" else 80), server.path.rstrip("/")
 
 
+def _mfa_server(server_url):
+    """Return the server key for a code step; refuse clear text to a remote host."""
+    server = _server_key(server_url, ("https", "http"))
+    if server is None:
+        raise ValueError("Two-factor sign-in needs an http or https server URL")
+    if urlsplit(server_url).scheme == "http" and not _is_loopback(server[0]):
+        # The code and the pending sign-in token never cross a network in clear
+        # text. Only a server on this computer (local testing) may use http.
+        raise MfaError("mfa_insecure_server")
+    return server
+
+
+def _is_loopback(hostname):
+    if hostname.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
+def _upstream_proxy(scheme, hostname):
+    """Return (host, port, headers) of the user's proxy for this server, or None.
+
+    The password step's SDK applied the user's proxy and bypass settings. The
+    code step's SDK talks only to the local relay, so the relay applies them.
+    """
+    proxies = getproxies()
+    proxy_url = proxies.get(scheme) or proxies.get("all")
+    if not proxy_url or proxy_bypass(hostname):
+        return None
+    try:
+        proxy = urlsplit(proxy_url if "://" in proxy_url else f"http://{proxy_url}")
+        port = proxy.port or 80
+    except ValueError:
+        proxy = None
+    # Only a CONNECT tunnel through an http:// proxy to an https server keeps the
+    # code inside TLS that is verified against the server. Anything else fails closed.
+    if scheme != "https" or proxy is None or proxy.scheme != "http" or not proxy.hostname:
+        raise MfaError("mfa_proxy_unsupported")
+    headers = {}
+    if proxy.username is not None:
+        credentials = f"{unquote(proxy.username)}:{unquote(proxy.password or '')}".encode()
+        headers["Proxy-Authorization"] = "Basic " + base64.b64encode(credentials).decode("ascii")
+    return proxy.hostname, port, headers
+
+
 def _start_worker(target, *args):
     ctx = multiprocessing.get_context("spawn")
     receive, send = ctx.Pipe(duplex=False)
@@ -286,7 +340,8 @@ def _login_worker(send, proxy, url, server_url, username, password):
 
     with send:
         # The URL is HTTP only between this SDK worker and its explicit local
-        # proxy. The proxy checks the exact request target and uses verified mTLS.
+        # proxy. The proxy checks the exact request target, verifies TLS to the
+        # server and applies the user's own proxy settings upstream.
         for key in list(os.environ):
             if key.lower() in {"http_proxy", "https_proxy", "all_proxy", "no_proxy"}:
                 del os.environ[key]
@@ -325,6 +380,8 @@ def login_session(account_class, client_class, server_url, username, password, m
         except etebase_python.Error as exc:
             detail = str(exc)
             if detail == _MFA_REQUIRED_DETAIL:
+                # Refuse an insecure server before asking for a code it can't take.
+                _mfa_server(server_url)
                 raise MfaRequired() from exc
             if detail == _MFA_UNAVAILABLE_DETAIL:
                 raise MfaError("mfa_unavailable") from exc
@@ -344,14 +401,17 @@ def login_session(account_class, client_class, server_url, username, password, m
         # A login with a code goes through a relay in this process, which
         # posts the code when the server asks for it. The SDK runs in the
         # worker, so this relay never waits on a native call in its own process.
-        server = _server_key(server_url, ("https", "http"))
-        if server is None:
-            raise ValueError("Two-factor sign-in needs an http or https server URL")
-        tls = https_context() if urlsplit(server_url).scheme == "https" else None
+        server = _mfa_server(server_url)
+        scheme = urlsplit(server_url).scheme
+        tls = https_context() if scheme == "https" else None
+        upstream_proxy = None
         if relay is not None:
+            # An enrolled mTLS server is reached directly, as its password step was.
             tls.load_cert_chain(os.environ["SILENTSUITE_BRIDGE_MTLS_CERT"], os.environ["SILENTSUITE_BRIDGE_MTLS_KEY"])
+        else:
+            upstream_proxy = _upstream_proxy(scheme, server[0])
         continuation = _MfaContinuation(*mfa)
-        listener, (relay_url, login_url) = _bind_relay(server, tls, continuation)
+        listener, (relay_url, login_url) = _bind_relay(server, tls, continuation, upstream_proxy)
         threading.Thread(target=listener.serve_forever, daemon=True).start()
     proxy = urlunsplit(("http", urlsplit(relay_url).netloc, "", "", ""))
     try:
@@ -405,7 +465,7 @@ def restore(account_class, client_class, server_url, session, *, offline=False):
     return account
 
 
-def _bind_relay(server, tls, mfa=None):
+def _bind_relay(server, tls, mfa=None, proxy=None):
     hostname, port, base_path = server
     capability = secrets.token_urlsafe(32)
     login_capability = secrets.token_urlsafe(32)
@@ -415,7 +475,14 @@ def _bind_relay(server, tls, mfa=None):
     def _connect():
         if tls is None:
             return http.client.HTTPConnection(hostname, port, timeout=120)
-        return http.client.HTTPSConnection(hostname, port, context=tls, timeout=120)
+        if proxy is None:
+            return http.client.HTTPSConnection(hostname, port, context=tls, timeout=120)
+        # CONNECT tunnel: the proxy sees only host and port; TLS is still
+        # verified against the server's own name.
+        proxy_host, proxy_port, proxy_headers = proxy
+        connection = http.client.HTTPSConnection(proxy_host, proxy_port, context=tls, timeout=120)
+        connection.set_tunnel(hostname, port, proxy_headers)
+        return connection
 
     def _send(api_path, body, request_headers):
         """POST one msgpack request upstream and return status, headers and body."""

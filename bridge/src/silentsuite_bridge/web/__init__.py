@@ -1348,7 +1348,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 code.autocomplete = recovery ? 'off' : 'one-time-code';
                 code.placeholder = recovery ? 'XXXX-XXXX-XXXX-XXXX' : '';
                 code.value = '';
-                code.focus();
+                if (!document.getElementById('dashboardMfaForm').hidden) code.focus();
             }
             function switchDashboardMfa() {
                 setAccountStatus('', false);
@@ -1357,6 +1357,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             function showDashboardSignIn() {
                 dashboardMfaAttempt = '';
                 document.getElementById('dashboardMfaForm').hidden = true;
+                // Forget the entered code and start the next code step from the app code.
+                setDashboardMfaMethod('totp');
                 document.getElementById('dashboardLoginForm').hidden = false;
                 document.getElementById('dashboardLoginSubmit').disabled = false;
                 document.getElementById('dashboardMfaSubmit').disabled = false;
@@ -1407,6 +1409,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             return;
                         }
                         dashboardMfaAttempt = '';
+                        document.getElementById('dashboardMfaCode').value = '';
                         setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         if (password) password.value = '';
                         if (data.davPassword) {
