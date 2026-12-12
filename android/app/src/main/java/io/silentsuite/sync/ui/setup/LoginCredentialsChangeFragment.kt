@@ -83,10 +83,11 @@ class LoginCredentialsChangeFragment : DialogFragment() {
     }
 
     private fun findConfiguration(credentials: LoginCredentials) {
+        val mfaPrompt = MfaCodePrompt(this)
         lifecycleScope.launch {
             val data = try {
                 withContext(Dispatchers.IO) {
-                    BaseConfigurationFinder(requireContext(), credentials).findInitialConfiguration()
+                    BaseConfigurationFinder(requireContext(), credentials, mfaPrompt).findInitialConfiguration()
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -111,12 +112,12 @@ class LoginCredentialsChangeFragment : DialogFragment() {
                 SetupSecretHolder.CommitKind.DISMISSAL,
             ).all { SetupSecretHolder.commitIfCurrent(currentOperation, it) }) return
         if (data != null) {
-            if (data.isFailed)
-            // no service found: show error message
-                parentFragmentManager.beginTransaction()
-                        .add(NothingDetectedFragment.newInstance(messageResource(data.error)), null)
-                        .commitAllowingStateLoss()
-            else {
+            if (data.isFailed) {
+                // no service found: show error message
+                NothingDetectedFragment.forLoginError(data.error, messageResource(data.error))?.let {
+                    parentFragmentManager.beginTransaction().add(it, null).commitAllowingStateLoss()
+                }
+            } else {
                 val settings: AccountSettings
 
                 try {
@@ -175,7 +176,7 @@ class LoginCredentialsChangeFragment : DialogFragment() {
             return MaterialAlertDialogBuilder(requireActivity())
                     .setTitle(R.string.login_failed_title)
                     .setIcon(R.drawable.ic_error_dark)
-                    .setMessage(requireArguments().getInt(KEY_MESSAGE_RES))
+                    .setMessage(mfaMessage() ?: getString(requireArguments().getInt(KEY_MESSAGE_RES)))
                     .setNeutralButton(R.string.login_view_logs) { _, _ ->
                         startActivity(DebugInfoActivity.newIntent(requireContext()))
                     }
@@ -185,8 +186,16 @@ class LoginCredentialsChangeFragment : DialogFragment() {
                     .create()
         }
 
+        private fun mfaMessage(): String? {
+            val kind = requireArguments().getString(KEY_MFA_KIND) ?: return null
+            val failure = MfaFailure(MfaFailure.Kind.valueOf(kind), requireArguments().getLong(KEY_MFA_RETRY_AFTER))
+            return MfaMessages.text(requireContext(), failure)
+        }
+
         companion object {
             private const val KEY_MESSAGE_RES = "message_res"
+            private const val KEY_MFA_KIND = "mfa_failure"
+            private const val KEY_MFA_RETRY_AFTER = "mfa_retry_after"
 
             fun newInstance(messageRes: Int): NothingDetectedFragment {
                 val args = Bundle()
@@ -194,6 +203,16 @@ class LoginCredentialsChangeFragment : DialogFragment() {
                 val fragment = NothingDetectedFragment()
                 fragment.arguments = args
                 return fragment
+            }
+
+            /** The sign-in error dialog, or null after a cancelled two-factor step, which shows nothing. */
+            fun forLoginError(error: Throwable?, messageRes: Int): NothingDetectedFragment? = when {
+                error !is MfaFailure -> newInstance(messageRes)
+                error.kind == MfaFailure.Kind.Cancelled -> null
+                else -> newInstance(messageRes).apply {
+                    requireArguments().putString(KEY_MFA_KIND, error.kind.name)
+                    requireArguments().putLong(KEY_MFA_RETRY_AFTER, error.retryAfterSeconds)
+                }
             }
         }
     }

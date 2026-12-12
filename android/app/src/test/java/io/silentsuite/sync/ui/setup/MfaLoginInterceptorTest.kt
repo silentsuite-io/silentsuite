@@ -1,0 +1,190 @@
+package io.silentsuite.sync.ui.setup
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+import org.msgpack.core.MessagePack
+
+class MfaLoginInterceptorTest {
+    private lateinit var server: MockWebServer
+    private val asked = mutableListOf<Pair<List<String>, Boolean>>()
+
+    @Before fun start() {
+        server = MockWebServer()
+        server.start()
+    }
+
+    @After fun stop() = server.shutdown()
+
+    private fun pack(vararg entries: Pair<String, Any>): ByteArray {
+        val packer = MessagePack.newDefaultBufferPacker()
+        packer.packMapHeader(entries.size)
+        for ((key, value) in entries) {
+            packer.packString(key)
+            when (value) {
+                is String -> packer.packString(value)
+                is List<*> -> {
+                    packer.packArrayHeader(value.size)
+                    value.forEach { packer.packString(it as String) }
+                }
+                else -> error("unsupported")
+            }
+        }
+        return packer.toByteArray()
+    }
+
+    private fun unpackStrings(bytes: ByteArray): Map<String, String> {
+        val unpacker = MessagePack.newDefaultUnpacker(bytes)
+        return (0 until unpacker.unpackMapHeader()).associate { unpacker.unpackString() to unpacker.unpackString() }
+    }
+
+    private fun msgpack(code: Int, body: ByteArray) = MockResponse().setResponseCode(code)
+        .setHeader("Content-Type", "application/msgpack").setBody(Buffer().write(body))
+
+    private val mfaRequired = pack("code" to "mfa_required", "detail" to "x", "mfaToken" to "pending-token",
+        "methods" to listOf("totp", "recovery"))
+    private val loginOut = byteArrayOf(0x81.toByte(), 0xa5.toByte()) + "token".toByteArray() + byteArrayOf(0xa1.toByte(), 'k'.code.toByte())
+
+    private fun login(vararg answers: MfaCode?): Pair<Response, MfaLoginInterceptor> {
+        val queue = ArrayDeque(answers.toList())
+        val mfa = MfaLoginInterceptor { methods, invalid ->
+            asked += methods to invalid
+            queue.removeFirst()
+        }
+        val client = OkHttpClient.Builder().addInterceptor(mfa).build()
+        val request = Request.Builder().url(server.url("/api/v1/authentication/login/"))
+            .header("Accept", "application/msgpack")
+            .post(byteArrayOf(0x80.toByte()).toRequestBody("application/msgpack".toMediaType())).build()
+        return client.newCall(request).execute() to mfa
+    }
+
+    @Test fun `mfa_required asks for a code and returns the verify response as the login response`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(200, loginOut))
+
+        val (response, mfa) = login(MfaCode("totp", "123456"))
+
+        assertEquals(200, response.code)
+        assertArrayEquals(loginOut, response.body!!.bytes())
+        assertNull(mfa.failure())
+        assertEquals(listOf(listOf("totp", "recovery") to false), asked)
+        assertEquals("/api/v1/authentication/login/", server.takeRequest().path)
+        val verify = server.takeRequest()
+        assertEquals("POST", verify.method)
+        assertEquals("/api/v1/authentication/mfa/verify/", verify.path)
+        assertEquals("application/msgpack", verify.getHeader("Accept"))
+        assertEquals("application/msgpack", verify.getHeader("Content-Type"))
+        assertEquals(mapOf("mfaToken" to "pending-token", "method" to "totp", "code" to "123456"),
+            unpackStrings(verify.body.readByteArray()))
+    }
+
+    @Test fun `an invalid code asks again with the error and the next code can finish`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(401, pack("code" to "mfa_invalid_code", "detail" to "x")))
+        server.enqueue(msgpack(200, loginOut))
+
+        val (response, mfa) = login(MfaCode("totp", "000000"), MfaCode("totp", "123456"))
+
+        assertEquals(200, response.code)
+        assertNull(mfa.failure())
+        assertEquals(listOf(false, true), asked.map { it.second })
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test fun `a recovery code is sent with the recovery method`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(200, loginOut))
+
+        login(MfaCode("recovery", "K7M2-QX9D-4TRB-PL0A"))
+
+        server.takeRequest()
+        assertEquals(mapOf("mfaToken" to "pending-token", "method" to "recovery", "code" to "K7M2-QX9D-4TRB-PL0A"),
+            unpackStrings(server.takeRequest().body.readByteArray()))
+    }
+
+    @Test fun `a lockout reports the Retry-After wait`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(429, pack("code" to "mfa_too_many_attempts", "detail" to "x")).setHeader("Retry-After", "120"))
+
+        val (response, mfa) = login(MfaCode("totp", "000000"))
+
+        assertEquals(429, response.code)
+        assertEquals(MfaFailure.Kind.Locked, mfa.failure()?.kind)
+        assertEquals(120L, mfa.failure()?.retryAfterSeconds)
+    }
+
+    @Test fun `an expired challenge ends the sign-in`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(401, pack("code" to "mfa_challenge_expired", "detail" to "x")))
+
+        val (_, mfa) = login(MfaCode("totp", "123456"))
+
+        assertEquals(MfaFailure.Kind.Expired, mfa.failure()?.kind)
+        assertEquals(1, asked.size)
+    }
+
+    @Test fun `an unavailable server is reported`() {
+        server.enqueue(msgpack(401, mfaRequired))
+        server.enqueue(msgpack(503, pack("code" to "mfa_unavailable", "detail" to "x")))
+
+        val (_, mfa) = login(MfaCode("totp", "123456"))
+
+        assertEquals(MfaFailure.Kind.Unavailable, mfa.failure()?.kind)
+    }
+
+    @Test fun `cancel returns the original 401 without calling verify`() {
+        server.enqueue(msgpack(401, mfaRequired))
+
+        val (response, mfa) = login(null)
+
+        assertEquals(401, response.code)
+        assertArrayEquals(mfaRequired, response.body!!.bytes())
+        assertEquals(MfaFailure.Kind.Cancelled, mfa.failure()?.kind)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `an ordinary wrong password is left to the SDK`() {
+        val wrongPassword = pack("code" to "wrong_password", "detail" to "x")
+        server.enqueue(msgpack(401, wrongPassword))
+
+        val (response, mfa) = login()
+
+        assertEquals(401, response.code)
+        assertArrayEquals(wrongPassword, response.body!!.bytes())
+        assertNull(mfa.failure())
+        assertEquals(0, asked.size)
+    }
+
+    @Test fun `lockout waits round up to minutes and show hours from one hour`() {
+        assertEquals(MfaMessages.Wait(1, false), MfaMessages.lockWait(1))
+        assertEquals(MfaMessages.Wait(1, false), MfaMessages.lockWait(60))
+        assertEquals(MfaMessages.Wait(2, false), MfaMessages.lockWait(61))
+        assertEquals(MfaMessages.Wait(59, false), MfaMessages.lockWait(3540))
+        assertEquals(MfaMessages.Wait(1, true), MfaMessages.lockWait(3600))
+        assertEquals(MfaMessages.Wait(2, true), MfaMessages.lockWait(3601))
+        assertEquals(MfaMessages.Wait(24, true), MfaMessages.lockWait(86400))
+    }
+
+    @Test fun `the decoder accepts only one complete map with string keys`() {
+        assertEquals("mfa_required", MfaMsgpack.decodeMap(mfaRequired)?.get("code"))
+        assertEquals(listOf("totp", "recovery"), MfaMsgpack.decodeMap(mfaRequired)?.get("methods"))
+        assertNull(MfaMsgpack.decodeMap(mfaRequired.copyOf(mfaRequired.size - 1)))
+        assertNull(MfaMsgpack.decodeMap(mfaRequired + 0xc0.toByte()))
+        assertNull(MfaMsgpack.decodeMap(byteArrayOf()))
+        // A map32 header claiming far more entries than the bytes that follow.
+        assertNull(MfaMsgpack.decodeMap(byteArrayOf(0xdf.toByte(), 0x7f, 0xff.toByte(), 0xff.toByte(), 0xff.toByte())))
+        // Nesting past the cap.
+        assertNull(MfaMsgpack.decodeMap(byteArrayOf(0x81.toByte(), 0xa1.toByte(), 'a'.code.toByte()) + ByteArray(20) { 0x91.toByte() } + 0xc0.toByte()))
+    }
+}
