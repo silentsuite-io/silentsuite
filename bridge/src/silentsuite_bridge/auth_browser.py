@@ -564,6 +564,8 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             } catch (err) {
                 errorDiv.textContent = 'Connection error: ' + err.message;
                 errorDiv.style.display = 'block';
+                // Never leave a code on screen after a failed attempt.
+                mfaCode.value = '';
                 button.disabled = false;
                 spinner.style.display = 'none';
             } finally {

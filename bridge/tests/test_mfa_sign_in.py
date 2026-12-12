@@ -55,7 +55,7 @@ def _verify_reply(handler, body):
         _reply(handler, 401, {"code": "mfa_invalid_code", "detail": "Invalid"})
 
 
-def _start_mfa_upstream(tls=None):
+def _start_mfa_upstream(tls=None, gate=None):
     requests = []
 
     class Upstream(BaseHTTPRequestHandler):
@@ -66,6 +66,8 @@ def _start_mfa_upstream(tls=None):
             body = msgpack.unpackb(self.rfile.read(int(self.headers["Content-Length"])), raw=False)
             requests.append((self.path, body))
             if self.path == "/base/api/v1/authentication/login/":
+                if gate is not None:
+                    gate.wait(10)
                 _reply(self, 401, {
                     "code": "mfa_required", "detail": etebase_transport._MFA_REQUIRED_DETAIL,
                     "mfaToken": "pending-token", "methods": ["totp", "recovery"],
@@ -159,6 +161,68 @@ def test_relay_passes_other_requests_through(mfa_upstream):
 
     assert (status, msgpack.unpackb(body)) == (201, {"echo": True})
     assert [path for path, _ in requests] == ["/base/api/v1/authentication/login_challenge/"]
+
+
+def _login_worker_with_timeout(timeout):
+    """Stand in for the SDK login worker, which stops waiting after ``timeout``."""
+    def start(_target, relay_proxy, login_url, *_args):
+        relay = urlsplit(relay_proxy)
+        connection = http.client.HTTPConnection(relay.hostname, relay.port, timeout=timeout)
+        try:
+            connection.request(
+                "POST", login_url + "api/v1/authentication/login/", msgpack.packb({"fixture": 1}),
+                {"Host": urlsplit(login_url).netloc, "Content-Type": "application/msgpack"},
+            )
+            response = connection.getresponse()
+            ok = (response.status, response.read()) == (200, LOGIN_REPLY)
+        except TimeoutError:
+            ok = False
+        finally:
+            connection.close()
+        return None, ("ok", "session") if ok else ("error", "Unauthorized")
+    return start
+
+
+@pytest.mark.parametrize("worker_waits", [False, True])
+def test_a_late_login_reply_spends_the_code_only_while_the_worker_waits(monkeypatch, worker_waits):
+    gate = threading.Event()
+    upstream, requests = _start_mfa_upstream(gate=gate)
+    finished = threading.Event()
+    finish = etebase_transport._MfaContinuation.finish
+
+    def spy(self, challenge, send):
+        try:
+            return finish(self, challenge, send)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(etebase_transport._MfaContinuation, "finish", spy)
+    monkeypatch.setattr(etebase_transport, "_start_worker", _login_worker_with_timeout(10 if worker_waits else 0.3))
+    monkeypatch.setattr(etebase_transport, "_receive_worker", lambda result, _timeout: result)
+    monkeypatch.setattr(etebase_transport, "_stop_worker", lambda _process: None)
+    url = f"http://127.0.0.1:{upstream.server_port}/base"
+    try:
+        if worker_waits:
+            # Positive control: the 401 arrives late, but the worker still waits for it.
+            threading.Timer(0.3, gate.set).start()
+            assert etebase_transport.login_session(
+                None, None, url, "a@example.com", "pw", ("recovery", "K7M2-QX9D-AAAA-BBBB"),
+            ) == "session"
+            assert finished.wait(5)
+            assert [path for path, _ in requests] == MFA_PATHS
+        else:
+            with pytest.raises(Exception, match="Unauthorized"):
+                etebase_transport.login_session(
+                    None, None, url, "a@example.com", "pw", ("recovery", "K7M2-QX9D-AAAA-BBBB"),
+                )
+            # The worker has ended; only now does the server answer the login.
+            gate.set()
+            assert finished.wait(5)
+            assert [path for path, _ in requests] == MFA_PATHS[:1]
+    finally:
+        gate.set()
+        upstream.shutdown()
+        upstream.server_close()
 
 
 def test_initial_login_reports_unavailable_2fa():
@@ -728,6 +792,12 @@ def test_a_timer_that_cannot_start_leaves_no_password_behind(browser_login, monk
     with pytest.raises(RuntimeError):
         auth_browser.sign_in("alice@example.com", "secret")
     assert auth_browser._pending_sign_ins == {}
+
+
+def test_a_failed_code_request_clears_the_code_field():
+    page = auth_browser.AUTH_PAGE_HTML
+    failure = page[page.index("} catch (err) {"):page.index("} finally {", page.index("} catch (err) {"))]
+    assert "mfaCode.value = '';" in failure
 
 
 def test_leaving_the_setup_page_cancels_its_code_step(browser_login):

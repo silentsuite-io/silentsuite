@@ -39,6 +39,8 @@ _transport = None
 _MAX_BODY = 50 * 1024 * 1024
 _MAX_MFA_REPLY = 1024 * 1024
 _TIMEOUT = 120
+# The SDK's HTTP client gives up on a request after this many seconds.
+_SDK_TIMEOUT = 30
 _HEADERS = ("Accept", "Authorization", "Content-Type", "User-Agent")
 _SESSION_PREFIX = "bridge-mtls-v1:"
 
@@ -124,6 +126,13 @@ class _MfaContinuation:
         self.method = method
         self.code = code
         self.error = None
+        self._lock = threading.Lock()
+        self._closed = False
+
+    def close(self):
+        """Refuse to verify from now on: no SDK is left to take the session."""
+        with self._lock:
+            self._closed = True
 
     def finish(self, challenge, send):
         """Return the reply for the SDK, or None to pass the 401 through."""
@@ -133,6 +142,11 @@ class _MfaContinuation:
             return None
         if not isinstance(token, str):
             return None
+        with self._lock:
+            # A late login reply must not spend the code, which may be a
+            # single-use recovery code, after the login worker has ended.
+            if self._closed:
+                return None
         status, headers, body = send(
             _MFA_VERIFY_PATH,
             msgpack.packb({"mfaToken": token, "method": self.method, "code": self.code}, use_bin_type=True),
@@ -451,6 +465,8 @@ def login_session(account_class, client_class, server_url, username, password, m
         try:
             result, session = _receive_worker(pipe, _TIMEOUT)
         finally:
+            if continuation is not None:
+                continuation.close()
             _stop_worker(process)
     finally:
         if listener is not None:
@@ -503,16 +519,20 @@ def _bind_relay(server, tls, mfa=None, proxy=None):
     login_capability = secrets.token_urlsafe(32)
     authority_host = f"[{hostname}]" if ":" in hostname else hostname.encode("idna").decode("ascii")
     login_authority = f"{authority_host}:{port}" if port != 80 else authority_host
+    # A code relay serves only the SDK in the login worker, which stops
+    # reading after _SDK_TIMEOUT; waiting longer upstream only delays a reply
+    # nobody takes.
+    timeout = 120 if mfa is None else _SDK_TIMEOUT
 
     def _connect():
         if tls is None:
-            return http.client.HTTPConnection(hostname, port, timeout=120)
+            return http.client.HTTPConnection(hostname, port, timeout=timeout)
         if proxy is None:
-            return http.client.HTTPSConnection(hostname, port, context=tls, timeout=120)
+            return http.client.HTTPSConnection(hostname, port, context=tls, timeout=timeout)
         # CONNECT tunnel: the proxy sees only host and port; TLS is still
         # verified against the server's own name.
         proxy_host, proxy_port, proxy_headers = proxy
-        connection = http.client.HTTPSConnection(proxy_host, proxy_port, context=tls, timeout=120)
+        connection = http.client.HTTPSConnection(proxy_host, proxy_port, context=tls, timeout=timeout)
         connection.set_tunnel(hostname, port, proxy_headers)
         return connection
 
