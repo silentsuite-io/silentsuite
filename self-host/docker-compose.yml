@@ -70,6 +70,12 @@ services:
       # Neither covers the installation-owner login or the Django admin panel.
       ETEBASE_MAX_AUTH_REQUEST_BYTES: ${ETEBASE_MAX_AUTH_REQUEST_BYTES:-65536}
       ETEBASE_MAX_REQUEST_BYTES: ${ETEBASE_MAX_REQUEST_BYTES:-67108864}
+      # Experimental two-factor authentication. Enrollment stays off unless
+      # enabled. The key encrypts authenticator secrets; with no key the server
+      # refuses enrollment. Back the key up with the database. update.sh accepts
+      # these two entries arriving with exactly these defaults.
+      ETEBASE_MFA_ENROLLMENT_ENABLED: ${ETEBASE_MFA_ENROLLMENT_ENABLED:-false}
+      ETEBASE_MFA_ENCRYPTION_KEY: ${ETEBASE_MFA_ENCRYPTION_KEY:-}
     volumes:
       - server_data:/data
       - ./success.html:/app/etebase_server/templates/success.html:ro

@@ -38,6 +38,8 @@ REQUIRED_SERVER_ENVIRONMENT = {
     "TRUSTED_PROXY_IPS",
     "ETEBASE_MAX_AUTH_REQUEST_BYTES",
     "ETEBASE_MAX_REQUEST_BYTES",
+    "ETEBASE_MFA_ENROLLMENT_ENABLED",
+    "ETEBASE_MFA_ENCRYPTION_KEY",
 }
 
 # Operator-adjustable request-body limits and their documented defaults (bytes).
@@ -127,6 +129,25 @@ def test_request_limits_plumbed_with_documented_defaults():
     environment = COMPOSE_DOCUMENT["services"]["server"]["environment"]
     for name, default in REQUEST_LIMIT_DEFAULTS.items():
         assert environment.get(name) == f"${{{name}:-{default}}}", name
+
+
+def test_mfa_settings_default_to_off_with_no_key():
+    # update.sh accepts these entries arriving on an older installation only
+    # with exactly these defaults, so changing them breaks existing upgrades.
+    environment = COMPOSE_DOCUMENT["services"]["server"]["environment"]
+    assert environment["ETEBASE_MFA_ENROLLMENT_ENABLED"] == "${ETEBASE_MFA_ENROLLMENT_ENABLED:-false}"
+    assert environment["ETEBASE_MFA_ENCRYPTION_KEY"] == "${ETEBASE_MFA_ENCRYPTION_KEY:-}"
+    updater = (SELF_HOST / "update.sh").read_text(encoding="utf-8")
+    assert '["ETEBASE_MFA_ENROLLMENT_ENABLED", "ETEBASE_MFA_ENCRYPTION_KEY"] as $mfa' in updater
+    assert '== ["false", ""]' in updater
+
+
+def test_configuration_docs_document_mfa_settings():
+    text = CONFIGURATION_DOC.read_text(encoding="utf-8")
+    assert "| `ETEBASE_MFA_ENROLLMENT_ENABLED` | No | `false` |" in text
+    assert "| `ETEBASE_MFA_ENCRYPTION_KEY` | For 2FA | empty |" in text
+    assert "## Multi-factor authentication" in text
+    assert "experimental" in text.split("## Multi-factor authentication", 1)[1].split("\n## ", 1)[0]
 
 
 def test_env_example_documents_request_limits():

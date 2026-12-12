@@ -41,6 +41,13 @@ retry_rejected() {
   if "$@"; then echo "Expected command to fail: $*" >&2; exit 1; fi
 }
 
+rejected_with() {
+  local message="$1"
+  shift
+  if "$@" 2> "$FIXTURE_WORK/rejection"; then echo "Expected command to fail: $*" >&2; exit 1; fi
+  grep -qF "$message" "$FIXTURE_WORK/rejection" || { cat "$FIXTURE_WORK/rejection" >&2; exit 1; }
+}
+
 server_id() { "$FIXTURE_REAL_DOCKER" inspect --format '{{.Id}}' silentsuite-server; }
 server_health() { "$FIXTURE_REAL_DOCKER" inspect --format '{{.State.Health.Status}}' silentsuite-server; }
 server_state() { "$FIXTURE_REAL_DOCKER" inspect --format '{{.State.Running}}' silentsuite-server; }
@@ -187,6 +194,16 @@ cp docker-compose.override.yml "$FIXTURE_WORK/override"
 printf '\n# operator override\n' >> docker-compose.override.yml
 retry_rejected "${upgrade[@]}"
 cp "$FIXTURE_WORK/override" docker-compose.override.yml
+# The prior release passes no multi-factor settings; the target adds them.
+# Only their disabled defaults may arrive, so a value set early is drift.
+drift="The target changes the installed Compose services or resource bindings."
+cp .env "$FIXTURE_WORK/env"
+printf 'ETEBASE_MFA_ENROLLMENT_ENABLED=true\n' >> .env
+rejected_with "$drift" "${upgrade[@]}"
+cp "$FIXTURE_WORK/env" .env
+printf 'ETEBASE_MFA_ENCRYPTION_KEY=%s\n' "$(head -c 32 /dev/zero | base64 | tr '+/' '-_' | tr -d '=')" >> .env
+rejected_with "$drift" "${upgrade[@]}"
+cp "$FIXTURE_WORK/env" .env
 [ "$(server_id)" = "$SOURCE_ID" ] && [ "$(server_health)" = healthy ]
 
 FIXTURE_FAULT=backup retry_rejected "${upgrade[@]}"
@@ -201,6 +218,10 @@ retry_rejected "${upgrade[@]}"
 "${upgrade[@]}"
 [ "$(jq -r .tag server-image.json)" = "$FIXTURE_TRANSITIONAL" ]
 assert_original_bindings
+"$FIXTURE_REAL_DOCKER" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' silentsuite-server > "$FIXTURE_WORK/server-env"
+grep -qxF ETEBASE_MFA_ENROLLMENT_ENABLED=false "$FIXTURE_WORK/server-env"
+grep -qxF ETEBASE_MFA_ENCRYPTION_KEY= "$FIXTURE_WORK/server-env"
+rm -- "$FIXTURE_WORK/server-env"
 probe read
 retry_rejected ./update.sh upgrade --version "$PRIOR"
 FIXTURE_PUBLISHER_ID=999 retry_rejected ./update.sh upgrade --version "$FIXTURE_TRANSFERRED"
