@@ -1218,7 +1218,7 @@ describe('session end without Log out (#1267)', () => {
     expect(await deleteHeldNoteRecord(before)).toBe(true)
     const after = await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, undefined)
     if (!after || after === 'blocked') throw new Error('control: the text after the end was not stored')
-    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, after)).toEqual({ id: after.id, rev: after.rev + 1 })
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, after)).toEqual({ id: after.id, rev: after.rev + 1, payload: expect.any(String) })
     expect((await getNoteTextQueuedAfterSessionEnd()).map((record) => record.id)).toEqual([after.id])
     expect(requests).toEqual([])
   })
@@ -1232,7 +1232,7 @@ describe('session end without Log out (#1267)', () => {
     // The trigger: a same-account sign-in elsewhere reopens the queue just after this write sealed its text.
     hooks.afterSeal = async () => { await reopenAfterSessionEnd(fingerprint) }
 
-    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, stored)).toEqual({ id: stored.id, rev: stored.rev + 1 })
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, stored)).toEqual({ id: stored.id, rev: stored.rev + 1, payload: expect.any(String) })
     expect(hooks.afterSeal).toBeNull()
     expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
     expect((await getAll()).filter((record) => record.collectionType === 'notes').map((record) => record.id)).toEqual([stored.id])
@@ -1271,9 +1271,9 @@ describe('session end without Log out (#1267)', () => {
     const shown = useKeptChangesStore.getState().summary!
     expect(shown.storedAfterEnd?.count).toBe(1)
     const next = await writeHeldNoteRecord('note-1', 'notebook-1', { ...draft, content: TYPED + ' more' }, base, undefined, first)
-    expect(next).toEqual({ id: first.id, rev: first.rev + 1 })
+    expect(next).toEqual({ id: first.id, rev: first.rev + 1, payload: expect.any(String) })
     expect(await deleteKeptChangesNow(shown.ids)).toBe(1)
-    expect(await getNoteTextQueuedAfterSessionEnd()).toMatchObject([next])
+    expect(await getNoteTextQueuedAfterSessionEnd()).toMatchObject([{ id: first.id, rev: first.rev + 1 }])
     await refreshKeptChanges()
     expect(await deleteKeptChangesNow(useKeptChangesStore.getState().summary!.ids)).toBe(1)
     expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])

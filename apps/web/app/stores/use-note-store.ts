@@ -168,7 +168,8 @@ const closingNoteSaves = new Map<string, number>()
 const noteCopyAttempts = new Map<string, { attempt: NoteCopyAttempt; accountEpoch: number }>()
 const noteCopiesInFlight = new Map<string, { running: Promise<NoteCopyResult>; accountEpoch: number }>()
 // The held note record (#1113 D1) this page wrote or reopened for a note's held text, at its revision.
-// `stored` is the text the record holds, or null when the record could not be updated and may hold older text.
+// `stored` is the text the record holds, or null when the record could not be updated and may hold older
+// text, or holds what another tab stored.
 const heldNoteRecords = new Map<string, { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; accountEpoch: number }>()
 // Per note, the chain of writes that make its held record match its held text, in order.
 const heldRecordWrites = new Map<string, Promise<HeldTextDurability>>()
@@ -351,10 +352,11 @@ async function recacheOwnNoteItem(id: string, notebookId: string | undefined, st
 }
 
 /**
- * Where a note's held text is: in its sealed record; only in this page; or 'blocked',
- * when a record of it exists that this page could not update.
+ * Where a note's held text is: in its sealed record; only in this page; 'blocked',
+ * when a record of it exists that this page could not update; or 'other-tab', only
+ * in this page because the record holds what another tab of this browser stored.
  */
-type HeldTextDurability = 'stored' | 'page-only' | 'blocked'
+type HeldTextDurability = 'stored' | 'page-only' | 'blocked' | 'other-tab'
 
 type NoteText = { title: string; content: string }
 
@@ -399,11 +401,14 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
     const reason = held.failed === 'changed' || held.failed === 'unproved' ? 'base-changed' : 'retry-exhausted'
     const ref = await writeHeldNoteRecord(id, collectionUid, held.draft, held.base, getNoteCopyAttempt(id)?.stored, known?.ref, reason)
     if (!isCurrentAccountEpoch(accountEpoch)) return 'page-only'
-    if (ref === 'blocked') {
-      // The record still exists and may hold older text or another copy: it stays known, so no copy
-      // goes out without it, and the text counts as only in this page.
+    if (ref === 'blocked' || ref === 'other-tab') {
+      // 'blocked': the record still exists and may hold older text or another copy: it stays known,
+      // so no copy goes out without it. 'other-tab': another tab stored its own text or copy there
+      // since, which this page never replaces or deletes; it stays known, so later writes leave it
+      // too, and once it is gone this page's text goes into a new record. Either way the text
+      // counts as only in this page (leave prompt, Log out).
       if (known && heldNoteRecords.get(id)?.ref === known.ref) heldNoteRecords.set(id, { ...known, stored: null, accountEpoch })
-      return 'blocked'
+      return ref
     }
     if (!ref) {
       if (known && heldNoteRecords.get(id)?.ref === known.ref) heldNoteRecords.delete(id)
@@ -783,10 +788,12 @@ async function runNoteCopy(
     noteCopyAttempts.set(id, { attempt, accountEpoch })
     // The copy goes into the held text's record before it is sent (#1113 D1), so a lost
     // response and a reload still re-send this same item. Text kept in its record is
-    // never copied with an item the record does not hold.
+    // never copied with an item the record does not hold. Text whose record another tab
+    // has filled since is in no record, so it is copied from this page, as text that never
+    // had one: a retry here re-sends this same item, and no reload can reopen the text.
     const where = await storeHeldText(id)
     if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
-    if (where === 'stored' ? !attempt.stored : hadRecord) return failed('unconfirmed')
+    if (where === 'stored' ? !attempt.stored : where !== 'other-tab' && hadRecord) return failed('unconfirmed')
     if (!notesAccess()) return { kind: 'stale' }
     // Counts as sent from here on, unless the upload reports that nothing it sent landed:
     // nothing left this page, or the server refused the copy.
