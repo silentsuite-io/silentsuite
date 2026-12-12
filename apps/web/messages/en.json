@@ -1189,6 +1189,7 @@
     "errLocked": "Too many attempts. Try again in {time}.",
     "errUnavailable": "Two-factor sign-in isn't available right now. Try again later.",
     "errEnrollExpired": "This setup took too long. Start again.",
-    "errFailed": "Something went wrong. Try again."
+    "errFailed": "Something went wrong. Try again.",
+    "errStorage": "Could not save this setting. Check that browser storage is available and try again."
   }
 }

@@ -1189,6 +1189,7 @@
     "errLocked": "Zu viele Versuche. Versuch es in {time} erneut.",
     "errUnavailable": "Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.",
     "errEnrollExpired": "Die Einrichtung hat zu lange gedauert. Starte sie neu.",
-    "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal."
+    "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal.",
+    "errStorage": "Die Einstellung konnte nicht gespeichert werden. Prüfe, ob der Browserspeicher verfügbar ist, und versuche es erneut."
   }
 }

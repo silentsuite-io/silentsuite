@@ -1,6 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
+import { formatRetryAfter, mfaErrorFromSdk } from '@/app/lib/mfa'
 import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
@@ -190,6 +191,8 @@ interface AuthState {
   isAuthenticated: boolean
   isLoading: boolean
   error: string | null
+  /** The last sign-in ended at the 2FA code step (Back): nothing was signed in, and no error to show. */
+  signInCancelled: boolean
   /** Login found a valid encrypted account whose paid signup was never finished. */
   signupUnfinished: boolean
   desktopAuthIssue: DesktopAuthIssue | null
@@ -1035,10 +1038,18 @@ function isWrongCredentials(err: Error, raw: string): boolean {
     || raw.includes('wrong password') || raw.includes('user not found')
 }
 
+const MFA_UNAVAILABLE_MESSAGE = "Two-factor sign-in isn't available right now. Try again later."
+
+/** The user left the 2FA code step (Back): an explicit outcome, not an error. */
+function isSignInCancelled(err: unknown): boolean {
+  return err instanceof Error && err.name === 'MfaLoginCancelled'
+}
+
 function authErrorMessage(err: unknown): string {
   if (!(err instanceof Error)) return 'Login failed'
-  // The user left the 2FA code step: nothing went wrong, so nothing to show.
-  if (err.name === 'MfaLoginCancelled') return ''
+  const mfa = mfaErrorFromSdk(err)
+  if (mfa?.kind === 'unavailable') return MFA_UNAVAILABLE_MESSAGE
+  if (mfa?.kind === 'locked') return `Too many attempts. Try again in ${formatRetryAfter(mfa.retryAfterSeconds ?? 60, 'en')}.`
   const raw = err.message.toLowerCase()
   if (isWrongCredentials(err, raw)) return 'Invalid email or password. Please try again.'
   if (raw.includes('not found') || raw.includes('404')) return 'No account found with this email. Please sign up first.'
@@ -2177,7 +2188,7 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
     const previous = active?.marker ?? readDesktopAdmission()
     const hadPending = desktopPending?.principal
     desktopPending = null
-    set({ isLoading: true, error: null, desktopAuthIssue: null })
+    set({ isLoading: true, error: null, signInCancelled: false, desktopAuthIssue: null })
     let fresh: DepartingSyncSession | null = null
     let retained = false
     try {
@@ -2205,7 +2216,9 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
       retained = admitted || op.current()
       return admitted
     } catch (error) {
-      if (op.current()) {
+      if (op.current() && isSignInCancelled(error)) {
+        set({ isLoading: false, signInCancelled: true })
+      } else if (op.current()) {
         const message = authErrorMessage(error)
         if (fresh || message === AUTH_TEMPORARY_UNAVAILABLE_MESSAGE) set({ isLoading: false, desktopAuthIssue: 'serverUnreachable' })
         else set({ isLoading: false, error: message })
@@ -2330,6 +2343,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isAuthenticated: false,
   isLoading: false,
   error: null,
+  signInCancelled: false,
   signupUnfinished: false,
   desktopAuthIssue: null,
   desktopReadOnly: true,
@@ -2740,7 +2754,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
     pending = { ...pending, billingSessionUserId: undefined, sessionBoundary: password ? boundary : pending.sessionBoundary }
-    set({ pendingSignup: pending, isLoading: true, error: null })
+    set({ pendingSignup: pending, isLoading: true, error: null, signInCancelled: false })
     try {
       if (password) {
         // Recover the existing account, never sign up or re-submit payment.
@@ -2760,6 +2774,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       await establishSignupBillingSession(pending, get, set)
     } catch (error) {
+      if (get().pendingSignup === pending && isSignInCancelled(error)) {
+        set({ isLoading: false, signInCancelled: true })
+        throw error
+      }
       if (get().pendingSignup === pending) {
         const message = password
           ? 'Could not sign in. Check your existing account password and try again. Your payment will not be submitted again.'
@@ -2822,7 +2840,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
     const stillAttempting = () => attempt === loginAttempt && generation()
-    set({ isLoading: true, error: null, signupUnfinished: false, signupPrefillEmail: null })
+    set({ isLoading: true, error: null, signInCancelled: false, signupUnfinished: false, signupPrefillEmail: null })
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
       const { savedSession, accountFingerprint } = await etebaseLogIn(email, password, serverUrl)
@@ -2943,6 +2961,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       })
     } catch (err) {
       if (!stillAttempting()) return
+      if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
     }
@@ -2950,7 +2969,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   unlockEtebaseSession: async (email: string, password: string, serverUrl?: string) => {
     if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl); return }
-    set({ isLoading: true, error: null })
+    set({ isLoading: true, error: null, signInCancelled: false })
     const unlockingUser = get().user
     // A Billing user's session lives on the hosted server only; a custom
     // server could hold an unrelated account under the same name or id.
@@ -3026,6 +3045,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       else localStorage.removeItem('silentsuite-server-url')
       set({ isLoading: false })
     } catch (err) {
+      if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
     }

@@ -185,19 +185,27 @@ describe('requestLoginEmailChange', () => {
     const live = { authToken: 'tok-live', serverUrl: 'https://server.test/' }
     state.live = live
     core.logIn.mockRejectedValue(Object.assign(new Error('mfa'), { name: 'UnauthorizedError', content: { code: 'mfa_required' } }))
-    expect(await requestLoginEmailChange('new@example.test', 'pw')).toBe('mfa-required')
+    expect(await requestLoginEmailChange('new@example.test', 'pw')).toEqual({ mfa: { kind: 'required' } })
     expect(fetchMock).not.toHaveBeenCalled()
 
     fetchMock
       .mockImplementationOnce(async () => json(401, { code: 'mfa_invalid_code' }))
       .mockImplementationOnce(async () => json(200, { handoff: 'h'.repeat(43), expiresIn: 120 }))
       .mockImplementationOnce(async () => json(200, { status: 'sent' }))
-    expect(await requestLoginEmailChange('new@example.test', 'pw', { method: 'totp', code: '123456' })).toBe('mfa-invalid')
+    expect(await requestLoginEmailChange('new@example.test', 'pw', { method: 'totp', code: '123456' })).toEqual({ mfa: { kind: 'invalid' } })
     expect(await requestLoginEmailChange('new@example.test', 'pw', { method: 'recovery', code: 'AAAA-BBBB-CCCC-DDDD' })).toBe('sent')
     expect(core.signLoginEmailChange).toHaveBeenLastCalledWith(live, 'new@example.test', { method: 'recovery', code: 'AAAA-BBBB-CCCC-DDDD' })
     expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Token tok-live')
     // The unfinished sign-in left no session to log out.
     expect(core.logout).not.toHaveBeenCalled()
+  })
+
+  it('keeps the lockout wait and the server-listed methods for 2FA answers', async () => {
+    state.live = { authToken: 'tok-live', serverUrl: 'https://server.test/' }
+    core.logIn.mockRejectedValue(Object.assign(new Error('mfa'), { name: 'UnauthorizedError', content: { code: 'mfa_required', methods: ['totp'] } }))
+    expect(await requestLoginEmailChange('new@example.test', 'pw')).toEqual({ mfa: { kind: 'required', methods: ['totp'] } })
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ code: 'mfa_too_many_attempts' }), { status: 429, headers: { 'Retry-After': '600' } }))
+    expect(await requestLoginEmailChange('new@example.test', 'pw', { method: 'totp', code: '123456' })).toEqual({ mfa: { kind: 'locked', retryAfterSeconds: 600 } })
   })
 
   it.each([

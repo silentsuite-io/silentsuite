@@ -57,7 +57,8 @@ function MfaCodeStep({ challenge }: { challenge: MfaChallenge }) {
         )}
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" size="sm" className="max-md:min-h-[44px]" onClick={() => challenge.answer(null)}>
+          {/* Disabled while a code is checked: a late success must not sign in after Back. */}
+          <Button type="button" variant="secondary" size="sm" className="max-md:min-h-[44px]" disabled={busy} onClick={() => challenge.answer(null)}>
             {t('back')}
           </Button>
           {!expired && (

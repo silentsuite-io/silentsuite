@@ -2,16 +2,15 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { isHostedAccount, requestLoginEmailChange, type LoginEmailRequestResult } from '@/app/lib/login-email-change'
-import { useTranslations } from 'next-intl'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { MfaCodeField, mfaFactor } from '@/app/components/mfa-code-field'
-import { fetchMfaStatus, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
+import { MfaCodeField, mfaFactor, useMfaErrorText } from '@/app/components/mfa-code-field'
+import { fetchMfaStatus, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 const DEVICE_NOTE = 'Phones and the desktop Bridge that are signed in keep syncing. They keep showing your old email. Before you sign out on a device to use the new email there, open it and make sure everything has synced: signing out of the Android app removes its local copy of your calendars, contacts and tasks, and the desktop Bridge keeps unsynced changes only under the old account.'
 const RECEIPT_NOTE = 'Card receipts from the payment provider may still go to your old address.'
 
-const MESSAGES: Record<Exclude<LoginEmailRequestResult, 'mfa-required' | 'mfa-invalid'>, string> = {
+const MESSAGES: Record<Extract<LoginEmailRequestResult, string>, string> = {
   sent: 'Check your new inbox and open the link there to finish the change.',
   unknown: 'If that address can receive email, a confirmation link is on its way. Open it to finish the change.',
   rejected: 'We could not deliver email to that address. Check it and try again.',
@@ -36,7 +35,8 @@ export function ChangeLoginEmail() {
   const [mfaMethod, setMfaMethod] = useState<MfaMethod>('totp')
   const [mfaCode, setMfaCode] = useState('')
   // Shown when 2FA is on, or once the server asked for a code (status unknown).
-  const mfaShown = mfaStatus?.enabled === true || result === 'mfa-required' || result === 'mfa-invalid'
+  const mfaResult = typeof result === 'object' && result ? result.mfa : null
+  const mfaShown = mfaStatus?.enabled === true || mfaResult !== null
 
   useEffect(() => {
     const account = useEtebaseStore.getState().account as { serverUrl: string; authToken: string | null } | null
@@ -53,7 +53,7 @@ export function ChangeLoginEmail() {
     if (busy) return
     const factor = mfaShown ? mfaFactor(mfaMethod, mfaCode) : undefined
     if (factor === null) {
-      setResult('mfa-required')
+      setResult({ mfa: { kind: 'required' } })
       return
     }
     setBusy(true)
@@ -127,12 +127,12 @@ export function ChangeLoginEmail() {
           value={mfaCode}
           onChange={setMfaCode}
           onMethodChange={setMfaMethod}
-          recoveryAvailable={mfaStatus ? mfaStatus.recoveryCodesRemaining > 0 : true}
+          recoveryAvailable={mfaStatus ? mfaStatus.recoveryCodesRemaining > 0 : mfaResult?.methods?.includes('recovery') ?? true}
         />
       )}
       {result && (
         <p role={pending ? 'status' : 'alert'} className={`text-xs ${pending ? 'text-[rgb(var(--primary-text))]' : 'text-red-400'}`}>
-          {result === 'mfa-required' || result === 'mfa-invalid' ? <MfaResultText result={result} /> : MESSAGES[result]}
+          {typeof result === 'object' ? <MfaResultText error={result.mfa} /> : MESSAGES[result]}
         </p>
       )}
       <p className="text-xs text-[rgb(var(--muted))]">{DEVICE_NOTE} {RECEIPT_NOTE}</p>
@@ -146,7 +146,7 @@ export function ChangeLoginEmail() {
         </button>
         <button
           type="button"
-          onClick={() => { setOpen(false); setResult(null); setPassword('') }}
+          onClick={() => { setOpen(false); setResult(null); setPassword(''); setMfaCode(''); setMfaMethod('totp') }}
           className="rounded-md border border-[rgb(var(--border))] px-3 py-1.5 text-sm text-[rgb(var(--foreground))] max-md:min-h-[44px]"
         >
           Close
@@ -156,7 +156,6 @@ export function ChangeLoginEmail() {
   )
 }
 
-function MfaResultText({ result }: { result: 'mfa-required' | 'mfa-invalid' }) {
-  const t = useTranslations('TwoFactor')
-  return <>{result === 'mfa-required' ? t('enterTotp') : t('errInvalid')}</>
+function MfaResultText({ error }: { error: MfaError }) {
+  return <>{useMfaErrorText()(error)}</>
 }

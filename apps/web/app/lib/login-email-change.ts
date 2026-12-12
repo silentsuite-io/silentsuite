@@ -14,7 +14,7 @@ import type { SessionIdentity } from '@/app/lib/session-scope'
 import { fetchWhoami, serverBase } from '@/app/lib/sync-session-identity'
 import { useAuthStore, type User } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import type { MfaFactor } from '@/app/lib/mfa'
+import { mfaErrorFrom, mfaErrorFromSdk, type MfaError, type MfaFactor } from '@/app/lib/mfa'
 
 /** Same canonical form as the rest of the web app's email handling. */
 export function normalizeLoginEmail(email: string): string {
@@ -142,7 +142,8 @@ export type LoginEmailRequestResult =
   | 'sent' | 'rejected' | 'unknown'
   | 'unavailable' | 'invalid-email' | 'same-email' | 'wrong-password'
   | 'rate-limited' | 'try-again' | 'account-changed' | 'failed'
-  | 'mfa-required' | 'mfa-invalid'
+  /** A 2FA answer (code needed, wrong code, lockout with its wait, unavailable). */
+  | { mfa: MfaError }
 
 function problemCode(body: unknown): string | null {
   if (!body || typeof body !== 'object') return null
@@ -181,8 +182,10 @@ export async function requestLoginEmailChange(newEmail: string, password: string
       // With 2FA on, mfa_required means the password is right. The sign-in is
       // not finished; this session signs instead, with the code the user gave
       // (a code works once, so it cannot also finish the sign-in).
+      const mfaError = mfaErrorFromSdk(err)
+      if (mfaError && !core.isMfaRequiredError(err)) return { mfa: mfaError }
       if (core.isMfaRequiredError(err)) {
-        if (!mfa) return 'mfa-required'
+        if (!mfa) return { mfa: mfaError ?? { kind: 'required' } }
         signer = useEtebaseStore.getState().account as typeof signer
         if (!signer?.authToken) return 'failed'
       } else {
@@ -202,8 +205,10 @@ export async function requestLoginEmailChange(newEmail: string, password: string
     const serverBody: unknown = await serverRes.json().catch(() => null)
     if (!serverRes.ok) {
       const code = problemCode(serverBody)
-      if (code === 'mfa_required') return 'mfa-required'
-      if (code === 'mfa_invalid_code') return 'mfa-invalid'
+      if (code?.startsWith('mfa_')) {
+        const { methods } = (serverBody ?? {}) as { methods?: unknown }
+        return { mfa: mfaErrorFrom(serverRes.status, code, serverRes.headers.get('Retry-After'), methods) }
+      }
       if (serverRes.status === 429) return 'rate-limited'
       if (serverRes.status === 503 || code === 'try_again') return 'try-again'
       if (code === 'same_destination') return 'same-email'

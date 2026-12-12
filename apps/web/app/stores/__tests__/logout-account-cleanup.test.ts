@@ -1039,6 +1039,23 @@ describe('hosted signup after pending sign-out', () => {
     expect(await getAll()).toEqual(queue)
   })
 
+  it('signup recovery: Back at the 2FA code step is not reported as a wrong password', async () => {
+    const { checkpoint } = preparePaidRecovery(false)
+    useAuthStore.setState({ pendingSignup: { ...useAuthStore.getState().pendingSignup!, provisionedUser: userB } })
+    const { completeMfaLogin, useMfaPromptStore } = await import('@/app/lib/mfa')
+    etebaseLogIn.mockImplementationOnce(async () => {
+      await completeMfaLogin('https://server.test', { mfaToken: 'pending', methods: ['totp'] })
+      return { savedSession: SESSION_B, accountFingerprint: FP_B }
+    })
+    const recovery = useAuthStore.getState().recoverCompletedSignupSession('synthetic-password')
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    useMfaPromptStore.getState().challenge!.answer(null)
+    await expect(recovery).rejects.toMatchObject({ name: 'MfaLoginCancelled' })
+    expect(useAuthStore.getState()).toMatchObject({ error: null, signInCancelled: true, isLoading: false })
+    expect(useAuthStore.getState().pendingSignup).toMatchObject(checkpoint)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it('keeps paid recovery available when password sign-in cannot clear storage', async () => {
     const { checkpoint, context, pending } = preparePaidRecovery(false)
     useAuthStore.setState({ pendingSignup: { ...useAuthStore.getState().pendingSignup!, provisionedUser: userB } })

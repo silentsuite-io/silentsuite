@@ -15,7 +15,12 @@ export type MfaMethod = 'totp' | 'recovery'
 export interface MfaFactor { method: MfaMethod; code: string }
 
 export type MfaErrorKind = 'invalid' | 'expired' | 'locked' | 'unavailable' | 'enroll-expired' | 'required' | 'failed'
-export interface MfaError { kind: MfaErrorKind; retryAfterSeconds?: number }
+export interface MfaError {
+  kind: MfaErrorKind
+  retryAfterSeconds?: number
+  /** With 'required': the factors the account accepts, as the server listed them. */
+  methods?: MfaMethod[]
+}
 
 export interface MfaStatus {
   enabled: boolean
@@ -40,18 +45,25 @@ function mfaUrl(serverUrl: string, route: string): string {
   return `${serverBase(serverUrl)}/api/v1/authentication/mfa/${route}/`
 }
 
+function knownMethods(value: unknown): MfaMethod[] | undefined {
+  return Array.isArray(value) ? value.filter((m): m is MfaMethod => m === 'totp' || m === 'recovery') : undefined
+}
+
 function parseRetryAfter(value: string | null | undefined): number | undefined {
   const seconds = Number(value)
   return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : undefined
 }
 
 /** Map a server answer (status, error code, Retry-After) to what the UI says. */
-export function mfaErrorFrom(status: number, code: unknown, retryAfter?: string | null): MfaError {
+export function mfaErrorFrom(status: number, code: unknown, retryAfter?: string | null, methods?: unknown): MfaError {
   if (status === 429) return { kind: 'locked', retryAfterSeconds: parseRetryAfter(retryAfter) }
   if (code === 'mfa_invalid_code') return { kind: 'invalid' }
   if (code === 'mfa_challenge_expired') return { kind: 'expired' }
   if (code === 'mfa_enrollment_expired') return { kind: 'enroll-expired' }
-  if (code === 'mfa_required') return { kind: 'required' }
+  if (code === 'mfa_required') {
+    const listed = knownMethods(methods)
+    return listed ? { kind: 'required', methods: listed } : { kind: 'required' }
+  }
   if (status === 503 || code === 'mfa_unavailable') return { kind: 'unavailable' }
   return { kind: 'failed' }
 }
@@ -59,10 +71,10 @@ export function mfaErrorFrom(status: number, code: unknown, retryAfter?: string 
 /** The same mapping for an error the SDK threw (change password). */
 export function mfaErrorFromSdk(err: unknown): MfaError | null {
   if (!(err instanceof Error)) return null
-  const { status, content, retryAfter } = err as Error & { status?: number; content?: { code?: unknown }; retryAfter?: string | null }
+  const { status, content, retryAfter } = err as Error & { status?: number; content?: { code?: unknown; methods?: unknown }; retryAfter?: string | null }
   const code = content?.code
-  if (status === 429 || code === 'mfa_too_many_attempts') return mfaErrorFrom(429, code, retryAfter)
-  if (typeof code === 'string' && code.startsWith('mfa_')) return mfaErrorFrom(status ?? 401, code)
+  if (code === 'mfa_too_many_attempts') return mfaErrorFrom(429, code, retryAfter)
+  if (typeof code === 'string' && code.startsWith('mfa_')) return mfaErrorFrom(status ?? 401, code, null, content?.methods)
   return null
 }
 
@@ -89,8 +101,8 @@ async function call(
   const bytes = new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0)))
   const body = bytes.length ? core.decodeMfaResponse(bytes) : null
   if (res.ok) return { ok: true, status: res.status, body }
-  const code = (body as { code?: unknown } | null)?.code
-  return { ok: false, error: mfaErrorFrom(res.status, code, res.headers.get('Retry-After')) }
+  const { code, methods } = (body ?? {}) as { code?: unknown; methods?: unknown }
+  return { ok: false, error: mfaErrorFrom(res.status, code, res.headers.get('Retry-After'), methods) }
 }
 
 function isLoginResponse(value: unknown): value is { token: string; user: any } {

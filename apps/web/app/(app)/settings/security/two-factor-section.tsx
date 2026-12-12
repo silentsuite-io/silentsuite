@@ -112,7 +112,11 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
     void run(async (account) => {
       const result = await confirmMfaEnrollment(account, enrollment.enrollmentToken, code)
       if (result.ok) reset({ kind: 'codes', codes: result.codes })
-      else setError(result.error)
+      else if (result.error.kind === 'enroll-expired') {
+        // The setup is gone on the server: drop its key and offer Turn on again, with the reason.
+        reset({ kind: 'idle' })
+        setError(result.error)
+      } else setError(result.error)
     })
   }
 
@@ -213,7 +217,7 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
           <p className="text-xs text-[rgb(var(--muted))]">{t('signsOutOthers')} {t('olderClients')}</p>
           {errorLine}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" size="sm" className={buttonClass} onClick={() => reset({ kind: 'idle' })}>{t('cancel')}</Button>
+            <Button type="button" variant="secondary" size="sm" className={buttonClass} disabled={busy} onClick={() => reset({ kind: 'idle' })}>{t('cancel')}</Button>
             <Button type="submit" size="sm" className={buttonClass} disabled={busy || code.length !== 6}>{t('continue')}</Button>
           </div>
         </form>
@@ -256,7 +260,7 @@ export function TwoFactorSection({ status, reload }: { status: MfaStatus | null;
           <p className="text-xs text-[rgb(var(--muted))]">{view.action === 'disable' ? t('offWarn') : t('newCodesWarn')}</p>
           {errorLine}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" size="sm" className={buttonClass} onClick={() => reset({ kind: 'idle' })}>{t('cancel')}</Button>
+            <Button type="button" variant="secondary" size="sm" className={buttonClass} disabled={busy} onClick={() => reset({ kind: 'idle' })}>{t('cancel')}</Button>
             <Button type="submit" size="sm" className={buttonClass} disabled={busy || !mfaFactor(method, code)}>{t('confirm')}</Button>
           </div>
         </form>
@@ -296,7 +300,7 @@ export function MfaExperimentSetting() {
         />
       </div>
       <p id="2fa-experiment-description" className="text-sm text-[rgb(var(--muted))]">{t('expHint')}</p>
-      {error && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">Could not save this setting. Check that browser storage is available and try again.</p>}
+      {error && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('errStorage')}</p>}
     </div>
   )
 }

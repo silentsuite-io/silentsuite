@@ -179,6 +179,15 @@ function RestoreDiagnosticsSection() {
 // Change Password Section
 // ---------------------------------------------------------------------------
 
+/**
+ * Offer "Use a recovery code" when codes are left; with the status unknown, as
+ * the server listed the methods, or else always (the server decides).
+ */
+function recoveryAvailable(status: MfaStatus | null, error: MfaError | null): boolean {
+  if (status) return status.recoveryCodesRemaining > 0
+  return error?.methods ? error.methods.includes('recovery') : true
+}
+
 function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
   const [success, setSuccess] = useState(false)
   const [apiError, setApiError] = useState<string | null>(null)
@@ -239,7 +248,14 @@ function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
         // With 2FA on, the server asks for a code only after the password is
         // right. The sign-in is not finished: the one code entered here goes
         // to the change itself (a code works once), and the pending sign-in expires.
-        if (!core.isMfaRequiredError(err)) throw new Error('Current password is incorrect')
+        if (!core.isMfaRequiredError(err)) {
+          const mfa = mfaErrorFromSdk(err)
+          if (mfa) {
+            setMfaError(mfa)
+            return
+          }
+          throw new Error('Current password is incorrect')
+        }
       }
 
       // Clean up the test session
@@ -361,7 +377,7 @@ function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
             value={mfaCode}
             onChange={setMfaCode}
             onMethodChange={setMfaMethod}
-            recoveryAvailable={(mfaStatus?.recoveryCodesRemaining ?? 0) > 0}
+            recoveryAvailable={recoveryAvailable(mfaStatus, mfaError)}
           />
         )}
         {mfaError && <p role="alert" className="text-xs text-red-400">{mfaErrorText(mfaError)}</p>}
