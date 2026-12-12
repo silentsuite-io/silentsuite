@@ -567,7 +567,7 @@ def test_apple_contacts_discovery_and_sync_logs_bounded_steps(tmp_path, monkeypa
     sync_report = b'<d:sync-collection xmlns:d="DAV:"><d:sync-level>1</d:sync-level></d:sync-collection>'
     multiget = b'<cr:addressbook-multiget xmlns:cr="urn:ietf:params:xml:ns:carddav"/>'
     steps = [
-        ("PROPFIND", "/.well-known/carddav", "0", b"", accounts, "301", "well_known", ""),
+        ("PROPFIND", "/.well-known/carddav", "0", APPLE_PRINCIPAL_BODY, accounts, "301", "well_known", ""),
         ("PROPFIND", f"/principals{home}", "0", APPLE_PRINCIPAL_BODY, accounts, "207", "principal_alias",
          "body=prop responses=1 "),
         ("PROPFIND", home, "1", APPLE_PRINCIPAL_BODY, contacts, "207", "home",
@@ -590,9 +590,10 @@ def test_apple_contacts_discovery_and_sync_logs_bounded_steps(tmp_path, monkeypa
         )
         assert status.startswith(f"{code} ")
         fields = f"method={method} target={target} level={level} client={client}"
+        drain = "drain=drained " if code == "301" else ""
         expected.extend((
             f"DAV request received ({fields})",
-            f"DAV request completed ({fields} {result}duration=under_1s status={code})",
+            f"DAV request completed ({fields} {result}duration=under_1s {drain}status={code})",
         ))
 
     assert [record.getMessage() for record in caplog.records if record.name == "silentsuite-bridge.dav"] == expected
