@@ -71,6 +71,9 @@ ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED = env_flag("ETEBASE_HOSTED_SIGNUP_PASS_REQUI
 ETEBASE_OUTBOUND_CALDAV_ENABLED = env_flag("ETEBASE_OUTBOUND_CALDAV_ENABLED")
 ETEBASE_OUTBOUND_CALDAV_SAFE_INGRESS = env_flag("ETEBASE_OUTBOUND_CALDAV_SAFE_INGRESS")
 ETEBASE_OUTBOUND_CALDAV_ORIGIN = os.environ.get("ETEBASE_OUTBOUND_CALDAV_ORIGIN", "")
+# Only trust X-Forwarded-For when an operator explicitly says the server is
+# behind a proxy that overwrites the header.
+ETEBASE_BEHIND_PROXY = env_flag("ETEBASE_BEHIND_PROXY")
 # Largest accepted request body in bytes: authentication and billing-link routes, then all other
 # MsgpackRoute (sync API) routes. The owner-login router and Django admin are not covered.
 ETEBASE_MAX_AUTH_REQUEST_BYTES = env_byte_limit("ETEBASE_MAX_AUTH_REQUEST_BYTES", 65536, 65536, 1073741824)
@@ -256,6 +259,15 @@ if "DJANGO_MEDIA_ROOT" in os.environ:
 if env_flag("ETEBASE_DISABLE_SIGNUP"):
     ETEBASE_CREATE_USER_FUNC = "etebase_server.django.utils.create_user_blocked"
 
+# MFA secrets are encrypted with a separately managed, base64url-encoded
+# 32-byte key.  Do not derive this from SECRET_KEY: operators must be able to
+# rotate and restore the MFA key independently.
+ETEBASE_MFA_ENCRYPTION_KEY = os.environ.get("ETEBASE_MFA_ENCRYPTION_KEY")
+# Enrollment is opt-in.  This flag must never disable enforcement for an
+# account that already has a confirmed factor.
+ETEBASE_MFA_ENROLLMENT_ENABLED = env_flag("ETEBASE_MFA_ENROLLMENT_ENABLED")
+ETEBASE_MFA_ISSUER = os.environ.get("ETEBASE_MFA_ISSUER", "SilentSuite")
+
 # ──────────────────────────────────────────────────────────────────────
 # Production HTTPS and secure-cookie defaults (SEC-R7.8)
 #
@@ -275,7 +287,7 @@ if not DEBUG:
     SECURE_REFERRER_POLICY = "same-origin"
 
 # Only set the proxy SSL header when explicitly behind a trusted reverse proxy.
-if os.environ.get("ETEBASE_BEHIND_PROXY", "").lower() in ("1", "true", "yes"):
+if ETEBASE_BEHIND_PROXY:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 # Make an `etebase_server_settings` module available to override settings.

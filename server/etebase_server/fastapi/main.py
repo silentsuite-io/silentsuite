@@ -110,7 +110,7 @@ def create_application(prefix="", middlewares=[]):
 
     @app.exception_handler(CustomHttpException)
     async def custom_exception_handler(request: Request, exc: CustomHttpException):
-        return MsgpackResponse(status_code=exc.status_code, content=exc.as_dict)
+        return MsgpackResponse(status_code=exc.status_code, content=exc.as_dict, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):
