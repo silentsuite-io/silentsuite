@@ -158,7 +158,10 @@ export async function etebaseLogIn(
 ): Promise<EtebaseAuthResult> {
   await new Promise((r) => setTimeout(r, 50))
   const { logIn, saveSession, getAccountFingerprint } = await import('@silentsuite/core')
-  const account = await logIn(serverUrl || ETEBASE_SERVER_URL, email, password)
+  const { completeMfaLogin } = await import('@/app/lib/mfa')
+  const server = serverUrl || ETEBASE_SERVER_URL
+  // With 2FA on, the code step opens here for every sign-in path; leaving it throws MfaLoginCancelled.
+  const account = await logIn(server, email, password, { onMfaRequired: (content) => completeMfaLogin(server, content) })
   const authToken = (account as any).authToken as string
   const savedSession = await saveSession(account)
   let accountFingerprint: string | undefined

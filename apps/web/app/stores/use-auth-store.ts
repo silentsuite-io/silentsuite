@@ -1037,6 +1037,8 @@ function isWrongCredentials(err: Error, raw: string): boolean {
 
 function authErrorMessage(err: unknown): string {
   if (!(err instanceof Error)) return 'Login failed'
+  // The user left the 2FA code step: nothing went wrong, so nothing to show.
+  if (err.name === 'MfaLoginCancelled') return ''
   const raw = err.message.toLowerCase()
   if (isWrongCredentials(err, raw)) return 'Invalid email or password. Please try again.'
   if (raw.includes('not found') || raw.includes('404')) return 'No account found with this email. Please sign up first.'

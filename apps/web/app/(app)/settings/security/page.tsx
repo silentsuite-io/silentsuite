@@ -14,6 +14,9 @@ import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
+import { TwoFactorSection, useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
+import { MfaCodeField, mfaFactor, useMfaErrorText } from '@/app/components/mfa-code-field'
+import { mfaErrorFromSdk, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
 import { captureAccountOwner, classifyAccountMode, isAccountOwner, readStoredServerUrl, type AccountMode } from './account-mode'
 import {
   buildRestoreDiagnosticsCopyText,
@@ -176,9 +179,16 @@ function RestoreDiagnosticsSection() {
 // Change Password Section
 // ---------------------------------------------------------------------------
 
-function ChangePasswordSection() {
+function ChangePasswordSection({ mfaStatus }: { mfaStatus: MfaStatus | null }) {
   const [success, setSuccess] = useState(false)
   const [apiError, setApiError] = useState<string | null>(null)
+  const [mfaAsked, setMfaAsked] = useState(false)
+  // Shown when 2FA is on, or once the server asked for a code (status unknown).
+  const mfaEnabled = mfaStatus?.enabled === true || mfaAsked
+  const [mfaMethod, setMfaMethod] = useState<MfaMethod>('totp')
+  const [mfaCode, setMfaCode] = useState('')
+  const [mfaError, setMfaError] = useState<MfaError | null>(null)
+  const mfaErrorText = useMfaErrorText()
 
   const {
     register,
@@ -193,6 +203,12 @@ function ChangePasswordSection() {
   const onSubmit = async (data: PasswordFormData) => {
     setSuccess(false)
     setApiError(null)
+    setMfaError(null)
+    const factor = mfaEnabled ? mfaFactor(mfaMethod, mfaCode) : undefined
+    if (factor === null) {
+      setMfaError({ kind: 'required' })
+      return
+    }
 
     try {
       const { user } = useAuthStore.getState()
@@ -219,13 +235,16 @@ function ChangePasswordSection() {
       let testAccount: Awaited<ReturnType<typeof core.logIn>> | null = null
       try {
         testAccount = await core.logIn(serverUrl, email, data.currentPassword)
-      } catch {
-        throw new Error('Current password is incorrect')
+      } catch (err) {
+        // With 2FA on, the server asks for a code only after the password is
+        // right. The sign-in is not finished: the one code entered here goes
+        // to the change itself (a code works once), and the pending sign-in expires.
+        if (!core.isMfaRequiredError(err)) throw new Error('Current password is incorrect')
       }
 
       // Clean up the test session
       try {
-        await core.logout(testAccount)
+        if (testAccount) await core.logout(testAccount)
       } catch {
         // Non-critical — proceed even if cleanup fails
       }
@@ -238,8 +257,14 @@ function ChangePasswordSection() {
       }
 
       try {
-        await core.changePassword(account, data.newPassword)
-      } catch {
+        await core.changePassword(account, data.newPassword, factor)
+      } catch (err) {
+        const stepUp = mfaErrorFromSdk(err)
+        if (stepUp) {
+          if (stepUp.kind === 'required') setMfaAsked(true)
+          setMfaError(stepUp)
+          return
+        }
         throw new Error('Failed to change password. Please try again.')
       }
 
@@ -287,6 +312,7 @@ function ChangePasswordSection() {
         setApiError('Password changed, but other sessions may not have been signed out.')
       }
       reset()
+      setMfaCode('')
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Something went wrong')
     }
@@ -327,6 +353,18 @@ function ChangePasswordSection() {
           )}
         </div>
 
+        {mfaEnabled && (
+          <MfaCodeField
+            id="change-password-mfa-code"
+            compact
+            method={mfaMethod}
+            value={mfaCode}
+            onChange={setMfaCode}
+            onMethodChange={setMfaMethod}
+            recoveryAvailable={(mfaStatus?.recoveryCodesRemaining ?? 0) > 0}
+          />
+        )}
+        {mfaError && <p role="alert" className="text-xs text-red-400">{mfaErrorText(mfaError)}</p>}
         {apiError && <p className="text-xs text-red-400">{apiError}</p>}
         {success && <p className="text-xs text-[rgb(var(--success-text))]">Password updated successfully. Other sessions have been signed out.</p>}
 
@@ -346,11 +384,13 @@ export default function SecurityPage() {
   const android = useTranslations('AndroidSettings')
   const user = useAuthStore((s) => s.user)
   const accountMode = useAccountMode(user)
+  const mfa = useMfaStatus()
   return (
     <div className="space-y-6">
       <AccountFingerprintSection />
       <RestoreDiagnosticsSection />
-      <ChangePasswordSection />
+      <TwoFactorSection status={mfa.status} reload={mfa.reload} />
+      <ChangePasswordSection mfaStatus={mfa.status} />
       {isAndroidBundle && (
         <Link href="/settings/android/#account" className="text-sm text-[rgb(var(--primary-text))] underline">{android('removeAccount')}</Link>
       )}

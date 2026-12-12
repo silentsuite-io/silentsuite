@@ -14,6 +14,7 @@ import type { SessionIdentity } from '@/app/lib/session-scope'
 import { fetchWhoami, serverBase } from '@/app/lib/sync-session-identity'
 import { useAuthStore, type User } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import type { MfaFactor } from '@/app/lib/mfa'
 
 /** Same canonical form as the rest of the web app's email handling. */
 export function normalizeLoginEmail(email: string): string {
@@ -141,6 +142,7 @@ export type LoginEmailRequestResult =
   | 'sent' | 'rejected' | 'unknown'
   | 'unavailable' | 'invalid-email' | 'same-email' | 'wrong-password'
   | 'rate-limited' | 'try-again' | 'account-changed' | 'failed'
+  | 'mfa-required' | 'mfa-invalid'
 
 function problemCode(body: unknown): string | null {
   if (!body || typeof body !== 'object') return null
@@ -156,7 +158,7 @@ function problemCode(body: unknown): string | null {
  * sends the confirmation link to the new address. The fresh session is always
  * logged out again.
  */
-export async function requestLoginEmailChange(newEmail: string, password: string): Promise<LoginEmailRequestResult> {
+export async function requestLoginEmailChange(newEmail: string, password: string, mfa?: MfaFactor): Promise<LoginEmailRequestResult> {
   const user = useAuthStore.getState().user
   if (!isHostedAccount(user)) return 'failed'
   const epoch = getAccountEpoch()
@@ -170,25 +172,38 @@ export async function requestLoginEmailChange(newEmail: string, password: string
 
   const core = await import('@silentsuite/core')
   let fresh: Awaited<ReturnType<typeof core.logIn>> | null = null
+  let signer: Awaited<ReturnType<typeof core.logIn>> | null = null
   try {
     try {
       fresh = await core.logIn(ETEBASE_SERVER_URL, username, password)
+      signer = fresh
     } catch (err) {
-      const message = err instanceof Error ? err.message.toLowerCase() : ''
-      return message.includes('401') || message.includes('unauthorized') || message.includes('wrong') || message.includes('password')
-        ? 'wrong-password'
-        : 'failed'
+      // With 2FA on, mfa_required means the password is right. The sign-in is
+      // not finished; this session signs instead, with the code the user gave
+      // (a code works once, so it cannot also finish the sign-in).
+      if (core.isMfaRequiredError(err)) {
+        if (!mfa) return 'mfa-required'
+        signer = useEtebaseStore.getState().account as typeof signer
+        if (!signer?.authToken) return 'failed'
+      } else {
+        const message = err instanceof Error ? err.message.toLowerCase() : ''
+        return message.includes('401') || message.includes('unauthorized') || message.includes('wrong') || message.includes('password')
+          ? 'wrong-password'
+          : 'failed'
+      }
     }
-    if (!current()) return 'account-changed'
-    const signed = await core.signLoginEmailChange(fresh, email)
-    const serverRes = await fetch(`${serverBase(fresh.serverUrl)}/api/v1/billing/login-email/request/`, {
+    if (!current() || !signer) return 'account-changed'
+    const signed = await core.signLoginEmailChange(signer, email, mfa)
+    const serverRes = await fetch(`${serverBase(signer.serverUrl)}/api/v1/billing/login-email/request/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/msgpack', Authorization: 'Token ' + fresh.authToken },
+      headers: { 'Content-Type': 'application/msgpack', Authorization: 'Token ' + signer.authToken },
       body: core.encodeLoginEmailChangeRequest(signed) as BodyInit,
     })
     const serverBody: unknown = await serverRes.json().catch(() => null)
     if (!serverRes.ok) {
       const code = problemCode(serverBody)
+      if (code === 'mfa_required') return 'mfa-required'
+      if (code === 'mfa_invalid_code') return 'mfa-invalid'
       if (serverRes.status === 429) return 'rate-limited'
       if (serverRes.status === 503 || code === 'try_again') return 'try-again'
       if (code === 'same_destination') return 'same-email'

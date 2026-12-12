@@ -46,6 +46,6 @@ describe('Change email button', () => {
     fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'pw' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send confirmation link' }))
     expect(await screen.findByText(text)).toBeInTheDocument()
-    expect(mocks.request).toHaveBeenCalledWith('new@example.test', 'pw')
+    expect(mocks.request).toHaveBeenCalledWith('new@example.test', 'pw', undefined)
   })
 })
