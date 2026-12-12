@@ -244,6 +244,8 @@ describe('StartOS package runtime wiring', () => {
       'CORS_ALLOWED_ORIGINS',
       'ETEBASE_SECURE_SSL_REDIRECT',
       'TRUSTED_PROXY_IPS',
+      'ETEBASE_MFA_ENROLLMENT_ENABLED',
+      'ETEBASE_MFA_ENCRYPTION_KEY',
     ]
     const block = main().slice(main().indexOf("addDaemon('server'"), main().indexOf("addDaemon('web'"))
     const packageNames = [...block.matchAll(/^\s+([A-Z][A-Z0-9_]+):/gm)].map((m) => m[1])
@@ -251,6 +253,8 @@ describe('StartOS package runtime wiring', () => {
     for (const name of names) expect(smoke()).toContain(`-e ${name}=`)
     expect(block).toContain("ETEBASE_DISABLE_DJANGO_ADMIN: 'true'")
     expect(block).toContain("TRUSTED_PROXY_IPS: '127.0.0.1'")
+    expect(block).toContain("ETEBASE_MFA_ENROLLMENT_ENABLED: 'false'")
+    expect(block).toContain("ETEBASE_MFA_ENCRYPTION_KEY: ''")
   })
 
   it('reuses the Umbrel bootstrap scripts with only the loopback database host changed', () => {
