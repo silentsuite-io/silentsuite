@@ -27,7 +27,7 @@ from etebase_server.fastapi.conftest import (
     login_challenge,
     msgpack_post,
 )
-from etebase_server.fastapi.test_mfa_flow import MFA_KEY, _enable_mfa
+from etebase_server.fastapi.test_mfa_flow import MFA_KEY, _enable_mfa, _wrong_code
 
 pytestmark = [
     pytest.mark.postgres_only,
@@ -62,18 +62,18 @@ def run_together(client, requests):
     return Counter(decode_response(response)["code"] for response in responses)
 
 
-def verify_request(token):
+def verify_request(token, code):
     return lambda own: msgpack_post(
-        own, f"{AUTH_PREFIX}/mfa/verify/", {"mfaToken": token, "method": "totp", "code": "000000"}
+        own, f"{AUTH_PREFIX}/mfa/verify/", {"mfaToken": token, "method": "totp", "code": code}
     )
 
 
 def test_parallel_wrong_codes_on_one_challenge_stop_at_its_cap(auth_client, user_factory, mfa_settings):
     user = user_factory(username="test_mfa_par_one")
-    _enable_mfa(user)
+    wrong = _wrong_code(_enable_mfa(user))
     token, _ = mfa_service.create_pending_login(user, refreshable=False)
 
-    codes = run_together(auth_client, [verify_request(token) for _ in range(12)])
+    codes = run_together(auth_client, [verify_request(token, wrong) for _ in range(12)])
 
     assert set(codes) <= ERROR_CODES, codes
     assert codes["mfa_invalid_code"] == mfa_service.MAX_PENDING_ATTEMPTS
@@ -88,7 +88,7 @@ def test_parallel_login_and_step_up_failures_stop_at_the_account_lockout(
     auth_client, user_factory, signing_key, mfa_settings
 ):
     user = user_factory(username="test_mfa_par_many")
-    _enable_mfa(user)
+    wrong = _wrong_code(_enable_mfa(user))
     # Four challenges allow 20 attempts between them; the account allows 5.
     tokens = [mfa_service.create_pending_login(user, refreshable=False)[0] for _ in range(4)]
     session = AuthToken.objects.create(user=user).key
@@ -102,7 +102,7 @@ def test_parallel_login_and_step_up_failures_stop_at_the_account_lockout(
                 challenge_bytes=challenge["challenge"],
                 signing_key=signing_key,
                 action="mfaRegenerate",
-                extra={"mfaMethod": "totp", "mfaCode": "000000"},
+                extra={"mfaMethod": "totp", "mfaCode": wrong},
             )
         )
 
@@ -111,7 +111,7 @@ def test_parallel_login_and_step_up_failures_stop_at_the_account_lockout(
             own, f"{AUTH_PREFIX}/mfa/regenerate/", body, headers={"Authorization": f"Token {session}"}
         )
 
-    requests = [verify_request(token) for token in tokens for _ in range(3)]
+    requests = [verify_request(token, wrong) for token in tokens for _ in range(3)]
     requests += [step_up_request(body) for body in step_up_bodies]
     codes = run_together(auth_client, requests)
 

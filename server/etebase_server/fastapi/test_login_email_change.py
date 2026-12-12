@@ -1069,3 +1069,30 @@ def test_login_email_request_requires_step_up_when_mfa_enabled(client, settings,
 
     assert accepted.status_code == 200, accepted.content[:300]
     assert LoginEmailChange.objects.filter(user=user).count() == 1
+
+
+def test_login_email_step_up_answers_json_when_mfa_is_unavailable(client, settings, user_factory, signing_key):
+    user = user_factory(username="mfa-down@example.com", email="mfa-down@example.com")
+    secret = _enable_mfa_for(user, settings)
+    settings.ETEBASE_MFA_ENCRYPTION_KEY = None
+    challenge_response, challenge_data = login_challenge(client, user.username)
+    assert challenge_response.status_code == 200
+    body = msgpack_encode(
+        build_signed_response(
+            username=user.username,
+            challenge_bytes=challenge_data["challenge"],
+            signing_key=signing_key,
+            action="changeLoginEmail",
+            extra={
+                "newUsername": "mfa-down-new@example.com",
+                "mfaMethod": "totp",
+                "mfaCode": mfa.totp_at(secret, mfa.current_totp_step()),
+            },
+        )
+    )
+
+    response = post_request(client, token_for(user), body)
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "mfa_unavailable"
+    assert not LoginEmailChange.objects.exists()

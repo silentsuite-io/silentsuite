@@ -36,12 +36,11 @@ class Command(BaseCommand):
         self.stdout.write(f"Deleted {deleted} MFA rate-limit event(s).")
 
         # A state row with no secret, no enabled factor and no codes holds no
-        # security decision; removing it keeps the one-to-one table tidy.
-        stale = MfaState.objects.filter(
+        # security decision; removing it keeps the one-to-one table tidy.  One
+        # conditional DELETE re-checks every predicate on the row it removes,
+        # so an enrollment that starts meanwhile keeps its row.
+        MfaState.objects.filter(
             totp_enabled_at__isnull=True,
             totp_secret__isnull=True,
             totp_pending_expires_at__isnull=True,
-        )
-        for state in stale:
-            if not MfaRecoveryCode.objects.filter(user_id=state.user_id).exists():
-                state.delete()
+        ).exclude(user_id__in=MfaRecoveryCode.objects.values("user_id")).delete()

@@ -47,6 +47,7 @@ from ..exceptions import (
     MfaInvalidCode,
     MfaNotEnabled,
     MfaRequired,
+    MfaStepUpRequired,
     MfaTooManyAttempts,
     transform_validation_error,
 )
@@ -538,7 +539,8 @@ def change_password(data: ChangePassword, request: Request, auth_data: AuthData 
     # the row lock.  The factor is checked before the password transaction so
     # its replay counter and rate-limit event survive a later failure.
     validate_login_request(data.response_data, data, user, "changePassword", host)
-    if mfa_service.is_mfa_enabled(user):
+    factor_consumed = mfa_service.is_mfa_enabled(user)
+    if factor_consumed:
         mfa_service.consume_step_up_factor(
             user,
             data.response_data.mfaMethod,
@@ -549,7 +551,13 @@ def change_password(data: ChangePassword, request: Request, auth_data: AuthData 
     with transaction.atomic():
         user.userinfo = UserInfo.objects.select_for_update().get(owner=user)
         validate_login_request(data.response_data, data, user, "changePassword", host)
+        # Enabling MFA takes the same lock. If it committed after the check
+        # above, this request carried no factor: fail closed.
+        if not factor_consumed and mfa_service.is_mfa_enabled(user):
+            raise MfaStepUpRequired(mfa_service.active_methods(user))
         save_changed_password(data, user)
+        # A login started with the old password must not complete after this.
+        mfa_service.invalidate_pending_logins(user)
         sessions = AuthToken.objects.filter(user=user)
         caller = auth_data.token
         # Disable renewal before deleting other sessions. If renewal won the row lock,

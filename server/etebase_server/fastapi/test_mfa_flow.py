@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import base64
 from datetime import timedelta
+from io import StringIO
 
 import nacl.signing
 import pytest
+from django.core.management import call_command
 from django.utils import timezone
+from starlette.requests import Request
 
 from etebase_server import mfa
 from etebase_server.django.models import MfaPendingLogin, MfaRecoveryCode, MfaState
@@ -34,6 +37,13 @@ def mfa_env(settings):
 
 def _current_code(secret: bytes) -> str:
     return mfa.totp_at(secret, mfa.current_totp_step())
+
+
+def _wrong_code(secret: bytes) -> str:
+    """A code that no step near now accepts, so a wrong-code test cannot pass by chance."""
+    step = mfa.current_totp_step()
+    accepted = {mfa.totp_at(secret, near) for near in range(step - 3, step + 4)}
+    return next(code for code in (f"{n:06d}" for n in range(10**6)) if code not in accepted)
 
 
 def _enable_mfa(user, *, secret: bytes | None = None, recovery_codes: list[str] | None = None) -> bytes:
@@ -141,11 +151,11 @@ class TestMfaLoginGate:
 
     def test_verify_rejects_wrong_code(self, auth_client, user_factory, signing_key, mfa_env):
         user = user_factory(username="test_mfa_wrong")
-        _enable_mfa(user)
+        secret = _enable_mfa(user)
         start = _start_login(auth_client, "test_mfa_wrong", signing_key)
         token = decode_response(start)["mfaToken"]
 
-        response = _verify(auth_client, token, "000000")
+        response = _verify(auth_client, token, _wrong_code(secret))
 
         assert response.status_code == 401
         assert decode_response(response)["code"] == "mfa_invalid_code"
@@ -171,7 +181,7 @@ class TestMfaLoginGate:
         token = decode_response(start)["mfaToken"]
 
         for _ in range(5):
-            response = _verify(auth_client, token, "000000")
+            response = _verify(auth_client, token, _wrong_code(secret))
             assert response.status_code == 401
 
         final = _verify(auth_client, token, _current_code(secret))
@@ -404,7 +414,7 @@ class TestMfaStepUp:
             signing_key=signing_key,
             action="mfaDisable",
             token=token,
-            extra={"mfaMethod": "totp", "mfaCode": "000000"},
+            extra={"mfaMethod": "totp", "mfaCode": _wrong_code(secret)},
         )
         assert bad.status_code == 401
         assert decode_response(bad)["code"] == "mfa_invalid_code"
@@ -468,6 +478,35 @@ class TestMfaStepUp:
         assert missing.status_code == 401
         assert decode_response(missing)["code"] == "mfa_required"
 
+    def test_change_password_cancels_pending_logins(self, auth_client, user_factory, signing_key, mfa_env):
+        codes = mfa.generate_recovery_codes()
+        user = user_factory(username="test_mfa_pw_pending")
+        secret = _enable_mfa(user, recovery_codes=codes)
+        token, _ = self._session(auth_client, "test_mfa_pw_pending", signing_key, secret)
+        pending = decode_response(_start_login(auth_client, "test_mfa_pw_pending", signing_key))["mfaToken"]
+
+        changed = _signed_change_password(
+            auth_client,
+            username="test_mfa_pw_pending",
+            signing_key=signing_key,
+            token=token,
+            extra={
+                "loginPubkey": bytes(signing_key.verify_key),
+                "encryptedContent": b"\x00" * 64,
+                "mfaMethod": "recovery",
+                "mfaCode": codes[0],
+            },
+        )
+        assert changed.status_code == 204, decode_response(changed)
+        # Make a fresh TOTP acceptable again, so only the cancellation can refuse it.
+        MfaState.objects.filter(user=user).update(last_accepted_totp_step=mfa.current_totp_step() - 2)
+
+        late = _verify(auth_client, pending, _current_code(secret))
+
+        assert late.status_code == 401
+        assert decode_response(late)["code"] == "mfa_challenge_expired"
+        assert list(AuthToken.objects.filter(user=user).values_list("key", flat=True)) == [token]
+
     def test_refresh_token_revoked_by_enrollment(self, auth_client, user_factory, signing_key, mfa_env):
         user_factory(username="test_mfa_refresh")
         login = _start_login(auth_client, "test_mfa_refresh", signing_key, refreshable=True)
@@ -521,8 +560,8 @@ class TestMfaLockout:
         # Four failures on one challenge leave it usable; the fifth, on another
         # challenge, locks the whole account.
         for _ in range(4):
-            assert decode_response(_verify(auth_client, first, "000000"))["code"] == "mfa_invalid_code"
-        assert decode_response(_verify(auth_client, second, "000000"))["code"] == "mfa_invalid_code"
+            assert decode_response(_verify(auth_client, first, _wrong_code(secret)))["code"] == "mfa_invalid_code"
+        assert decode_response(_verify(auth_client, second, _wrong_code(secret)))["code"] == "mfa_invalid_code"
         state = MfaState.objects.get(user=user)
         assert state.failed_attempts == 5
         assert state.locked_until is not None
@@ -542,11 +581,11 @@ class TestMfaLockout:
 
     def test_failure_after_an_expired_lock_locks_for_longer(self, auth_client, user_factory, signing_key, mfa_env):
         user = user_factory(username="test_mfa_backoff")
-        _enable_mfa(user)
+        secret = _enable_mfa(user)
         MfaState.objects.filter(user=user).update(failed_attempts=5, locked_until=timezone.now() - timedelta(seconds=1))
         token = decode_response(_start_login(auth_client, "test_mfa_backoff", signing_key))["mfaToken"]
 
-        assert decode_response(_verify(auth_client, token, "000000"))["code"] == "mfa_invalid_code"
+        assert decode_response(_verify(auth_client, token, _wrong_code(secret)))["code"] == "mfa_invalid_code"
 
         state = MfaState.objects.get(user=user)
         assert state.failed_attempts == 6
@@ -565,7 +604,7 @@ class TestMfaLockout:
                 signing_key=signing_key,
                 action="mfaRegenerate",
                 token=token,
-                extra={"mfaMethod": "totp", "mfaCode": "000000"},
+                extra={"mfaMethod": "totp", "mfaCode": _wrong_code(secret)},
             )
             assert bad.status_code == 401
             assert decode_response(bad)["code"] == "mfa_invalid_code"
@@ -596,3 +635,35 @@ class TestMfaLockout:
         state = MfaState.objects.get(user=user)
         assert state.failed_attempts == 0
         assert state.locked_until is None
+
+
+@pytest.mark.django_db(transaction=True)
+def test_cleanup_deletes_only_mfa_state_without_a_decision(user_factory):
+    empty = user_factory(username="test_mfa_clean_empty")
+    enrolling = user_factory(username="test_mfa_clean_enrolling")
+    with_codes = user_factory(username="test_mfa_clean_codes")
+    MfaState.objects.create(user=empty)
+    MfaState.objects.create(
+        user=enrolling,
+        totp_secret=b"ciphertext",
+        totp_pending_expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    MfaState.objects.create(user=with_codes)
+    MfaRecoveryCode.objects.create(user=with_codes, code_hash=mfa.recovery_code_hash(mfa.generate_recovery_code()))
+
+    call_command("cleanup_mfa", stdout=StringIO())
+
+    assert set(MfaState.objects.values_list("user_id", flat=True)) == {enrolling.pk, with_codes.pk}
+
+
+def test_client_ip_ignores_client_supplied_forwarded_for(settings):
+    settings.ETEBASE_BEHIND_PROXY = True
+    request = Request(
+        {
+            "type": "http",
+            "headers": [(b"x-forwarded-for", b"203.0.113.9, 198.51.100.7")],
+            "client": ("198.51.100.7", 4321),
+        }
+    )
+
+    assert mfa_service.client_ip(request) == "198.51.100.7"

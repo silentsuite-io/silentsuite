@@ -28,6 +28,7 @@ from etebase_server.django.models import (
     MfaRateLimitEvent,
     MfaRecoveryCode,
     MfaState,
+    UserInfo,
     sha256_hex,
 )
 from etebase_server.django.token_auth.models import AuthToken
@@ -82,6 +83,18 @@ def get_mfa_key() -> bytes:
         # The message names the setting but never contains key material.
         logger.error("MFA is unavailable: %s", exc)
         raise MfaUnavailable() from None
+
+
+def lock_account(user: UserType) -> UserInfo:
+    """Take the per-account row lock that login and change_password hold.
+
+    Login decides between a session and an MFA challenge under this lock, so
+    every change to the MFA state takes it too; otherwise a password login that
+    overlaps enabling MFA can commit a session after the other sessions were
+    revoked.  Lock order is always: this lock, then the MFA state, then pending
+    logins (as :func:`lock_mfa_state` and ``mfa_verify`` take them).
+    """
+    return UserInfo.objects.select_for_update().get(owner=user)
 
 
 def is_mfa_enabled(user: UserType) -> bool:
@@ -294,14 +307,21 @@ def revoke_other_sessions(user: UserType, *, keep_key: str | None = None, clear_
 
 
 def invalidate_pending_logins(user: UserType) -> None:
+    """Cancel every open MFA login of the account.
+
+    Locks the MFA state first (``mfa_verify`` holds it while it completes a
+    login), so a login being verified either commits its session before this
+    returns, where the caller's session revocation sees it, or finds its
+    challenge consumed.
+    """
+    MfaState.objects.select_for_update().filter(user=user).first()
     MfaPendingLogin.objects.filter(user=user, consumed_at__isnull=True).update(consumed_at=timezone.now())
 
 
 def client_ip(request: Request) -> str:
-    if settings.ETEBASE_BEHIND_PROXY:
-        forwarded = request.headers.get("x-forwarded-for")
-        if forwarded:
-            return forwarded.split(",", 1)[0].strip()
+    # The leftmost X-Forwarded-For entry is whatever the client sent, so it
+    # would let one source spread its failures over many rate-limit buckets.
+    # Behind a proxy, the ASGI server's proxy-header handling sets client.host.
     return request.client.host if request.client else ""
 
 
@@ -386,8 +406,8 @@ def start_totp_enrollment(user: UserType) -> tuple[str, str, str]:
     token = mfa.generate_enrollment_token()
     now = timezone.now()
     with transaction.atomic():
-        # Serialize concurrent enrollment attempts on the account.
-        type(user).objects.select_for_update().get(pk=user.pk)
+        # Serialize with logins and other MFA changes on the account.
+        lock_account(user)
         state = MfaState.objects.select_for_update().filter(user=user).first()
         if state is not None and state.totp_enabled_at is not None:
             raise MfaAlreadyEnabled()
@@ -410,6 +430,7 @@ def confirm_totp_enrollment(
     """Confirm the first TOTP, activate MFA and return the recovery codes once."""
     now = timezone.now()
     with transaction.atomic():
+        lock_account(user)
         state = MfaState.objects.select_for_update().filter(user=user).first()
         if state is None or state.totp_enabled_at is not None or not state.totp_secret:
             raise MfaNotEnabled()
@@ -483,6 +504,7 @@ def consume_step_up_factor(
 
 def disable_mfa(user: UserType, *, keep_key: str | None = None) -> None:
     with transaction.atomic():
+        lock_account(user)
         state = MfaState.objects.select_for_update().filter(user=user, totp_enabled_at__isnull=False).first()
         if state is None:
             raise MfaNotEnabled()
@@ -508,6 +530,7 @@ def disable_mfa(user: UserType, *, keep_key: str | None = None) -> None:
 
 def regenerate_recovery_codes(user: UserType, *, keep_key: str | None = None) -> list[str]:
     with transaction.atomic():
+        lock_account(user)
         state = MfaState.objects.select_for_update().filter(user=user, totp_enabled_at__isnull=False).first()
         if state is None:
             raise MfaNotEnabled()
