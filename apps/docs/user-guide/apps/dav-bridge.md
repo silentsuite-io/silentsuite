@@ -54,17 +54,18 @@ To download the binary yourself, use the current files on [GitHub Releases](http
 - `silentsuite-bridge-macos-arm64` and its `.sha256` file for Apple Silicon (M1 and later)
 - `silentsuite-bridge-macos-x86_64` and its `.sha256` file for Intel Macs
 
-The macOS downloads are not signed or notarized by Apple. After a manual download, compare the checksum, then make the file executable and remove the quarantine flag before you run it:
+The macOS downloads are not signed or notarized by Apple. After a manual download, save both files in Downloads and run the commands below. They check the file against its `.sha256` file first and stop if it does not match. Only after a match do they install it as `~/.local/bin/silentsuite-bridge`, make it executable and remove the quarantine flag:
 
 ```bash
 cd ~/Downloads
-shasum -a 256 silentsuite-bridge-macos-arm64
-chmod +x silentsuite-bridge-macos-arm64
-xattr -d com.apple.quarantine silentsuite-bridge-macos-arm64
-./silentsuite-bridge-macos-arm64 --version
+shasum -a 256 -c silentsuite-bridge-macos-arm64.sha256 &&
+  mkdir -p ~/.local/bin &&
+  mv silentsuite-bridge-macos-arm64 ~/.local/bin/silentsuite-bridge &&
+  chmod +x ~/.local/bin/silentsuite-bridge &&
+  xattr -d com.apple.quarantine ~/.local/bin/silentsuite-bridge
 ```
 
-Use the `x86_64` file name on an Intel Mac. To use Calendar and Contacts on macOS, continue with [macOS Calendar & Contacts](./macos.md) after first-time setup.
+On an Intel Mac, use `x86_64` in place of `arm64` in both file names. Add `~/.local/bin` to `PATH` as shown above, then check the install with `silentsuite-bridge --version`. To use Calendar and Contacts on macOS, continue with [macOS Calendar & Contacts](./macos.md) after first-time setup.
 
 ### Windows
 
