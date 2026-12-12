@@ -304,6 +304,21 @@
     <string name="login_forgot_password_message">SilentSuite kann ein vergessenes Passwort nicht zurücksetzen und deine verschlüsselten Daten nicht für dich wiederherstellen. Dein Passwort schützt deine Verschlüsselungsschlüssel.\n\nSieh in deinem Passwortmanager nach, ob dort ein Passwort gespeichert ist. Um dein Passwort in den Einstellungen zu ändern, brauchst du dein aktuelles Passwort.\n\nWenn du auf einem anderen Gerät noch Zugriff auf deine Daten hast, behalte diesen Zugriff und sichere alle Daten, die du kannst, bevor du dich abmeldest oder das Konto entfernst.</string>
     <string name="login_failed_title">Anmeldung fehlgeschlagen</string>
     <string name="login_wrong_username_or_password">E-Mail oder Passwort ist falsch.</string>
+
+    <!-- Zwei-Faktor-Authentifizierung bei der Anmeldung; derselbe Wortlaut wie in der Web-App. -->
+    <string name="mfa_title">Zwei-Faktor-Authentifizierung</string>
+    <string name="mfa_enter_totp">Gib den 6-stelligen Code aus deiner Authenticator-App ein.</string>
+    <string name="mfa_enter_recovery">Gib einen deiner Wiederherstellungscodes ein.</string>
+    <string name="mfa_use_recovery">Wiederherstellungscode verwenden</string>
+    <string name="mfa_use_totp">Stattdessen Code aus der App verwenden</string>
+    <string name="mfa_verify">Prüfen</string>
+    <string name="mfa_cancel">Abbrechen</string>
+    <string name="mfa_err_invalid">Dieser Code hat nicht funktioniert. Versuch es noch einmal.</string>
+    <string name="mfa_err_expired">Die Anmeldung hat zu lange gedauert. Melde dich erneut an.</string>
+    <string name="mfa_err_locked">Zu viele Versuche. Versuch es in %1$s erneut.</string>
+    <string name="mfa_err_unavailable">Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.</string>
+    <string name="mfa_change_password_on_web">Ändere dein Passwort im Web.</string>
+    <string name="mfa_open_web">Öffnen</string>
     <string name="login_connection_error">Verbindung fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.</string>
     <string name="login_client_certificate_required">Dieser Server verlangt ein Clientzertifikat. Installiere es auf diesem Gerät und wähle es in den erweiterten Anmeldeeinstellungen aus.</string>
     <string name="login_client_certificate_rejected">Der Server hat dein Clientzertifikat abgelehnt. Wähle ein gültiges Zertifikat für diesen Server aus oder bitte deine Administration um ein neues.</string>

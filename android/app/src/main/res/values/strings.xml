@@ -348,6 +348,21 @@
 
     <string name="login_failed_title">Sign-in failed</string>
     <string name="login_wrong_username_or_password">Email or password is incorrect.</string>
+
+    <!-- Two-factor authentication at sign-in; the same wording as the web app. -->
+    <string name="mfa_title">Two-factor authentication</string>
+    <string name="mfa_enter_totp">Enter the 6-digit code from your authenticator app.</string>
+    <string name="mfa_enter_recovery">Enter one of your recovery codes.</string>
+    <string name="mfa_use_recovery">Use a recovery code</string>
+    <string name="mfa_use_totp">Use a code from your app instead</string>
+    <string name="mfa_verify">Verify</string>
+    <string name="mfa_cancel">Cancel</string>
+    <string name="mfa_err_invalid">That code didn\'t work. Try again.</string>
+    <string name="mfa_err_expired">This sign-in took too long. Sign in again.</string>
+    <string name="mfa_err_locked">Too many attempts. Try again in %1$s.</string>
+    <string name="mfa_err_unavailable">Two-factor sign-in isn\'t available right now. Try again later.</string>
+    <string name="mfa_change_password_on_web">Change your password on the web.</string>
+    <string name="mfa_open_web">Open</string>
     <string name="login_connection_error">Couldn\'t connect. Check your connection and try again.</string>
     <string name="login_client_certificate_required">This server requires a client certificate. Install one on this device, then select it under Choose client certificate.</string>
     <string name="login_client_certificate_rejected">The server rejected your client certificate. Select a valid certificate for this server or ask your administrator for a new one.</string>

@@ -110,4 +110,13 @@
         <item quantity="one">%d note you moved may already be deleted in its old notebook: its delete there was sent before the move stopped. Its new notebook was deleted or you lost access to it, and the text it had there is kept in Unsynced text. Check its old notebook.</item>
         <item quantity="other">%d notes you moved may already be deleted in their old notebooks: their deletes there were sent before the moves stopped. Their new notebooks were deleted or you lost access to them, and the text they had there is kept in Unsynced text. Check their old notebooks.</item>
     </plurals>
+    <!-- Two-factor sign-in lockout wait. -->
+    <plurals name="mfa_minutes">
+        <item quantity="one">%d minute</item>
+        <item quantity="other">%d minutes</item>
+    </plurals>
+    <plurals name="mfa_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
 </resources>

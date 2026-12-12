@@ -11,6 +11,7 @@ package io.silentsuite.sync.ui
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.app.Dialog
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -19,17 +20,23 @@ import android.widget.TextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.Constants
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
+import io.silentsuite.sync.ui.setup.MfaCodeProvider
+import io.silentsuite.sync.ui.setup.MfaFailure
+import io.silentsuite.sync.ui.setup.MfaLoginInterceptor
+import io.silentsuite.sync.ui.setup.MfaMessages
 import com.google.android.material.textfield.TextInputLayout
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.URI
 
 open class ChangeEncryptionPasswordActivity : BaseActivity() {
 
@@ -76,6 +83,26 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                 }.show()
     }
 
+    private fun showChangeOnWeb(settings: AccountSettings) {
+        val builder = MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.mfa_title)
+                .setMessage(R.string.mfa_change_password_on_web)
+        // Only the hosted service has a known web app; a self-hosted server's address may differ.
+        val server = URI(Constants.etebaseServiceUrl)
+        if ((settings.uri ?: server).host == server.host) {
+            builder.setPositiveButton(R.string.mfa_open_web) { _, _ ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW,
+                            Constants.webAppUri.buildUpon().appendEncodedPath("settings/security").build()))
+                } catch (_: ActivityNotFoundException) {
+                }
+            }.setNegativeButton(R.string.mfa_cancel, null)
+        } else {
+            builder.setPositiveButton(android.R.string.ok, null)
+        }
+        builder.show()
+    }
+
     fun changePasswordDo(old_password: String, new_password: String) {
         val settings = AccountSettings(this, account)
 
@@ -88,8 +115,16 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                     passwordChangeOverride?.let { return@withContext it(this@ChangeEncryptionPasswordActivity, old_password, new_password) }
                     HttpClient.Builder(this@ChangeEncryptionPasswordActivity).setForeground(true).build().use { httpClient ->
                         Logger.log.info("Loging in with old password")
-                        val client = EtebaseClientCertificates.client(applicationContext, httpClient.okHttpClient, settings.uri?.toString())
-                        val etebase = com.etebase.client.Account.login(client, account.name, old_password)
+                        // The native SDK cannot add the second factor that a password change needs, so
+                        // accounts with 2FA change it on the web. The declined challenge expires unused.
+                        val mfa = MfaLoginInterceptor(MfaCodeProvider { _, _, _ -> null })
+                        val http = httpClient.okHttpClient.newBuilder().addInterceptor(mfa).build()
+                        val client = EtebaseClientCertificates.client(applicationContext, http, settings.uri?.toString())
+                        val etebase = try {
+                            com.etebase.client.Account.login(client, account.name, old_password)
+                        } catch (e: Exception) {
+                            throw mfa.failure() ?: e
+                        }
                         Logger.log.info("Login successful")
 
                         if (ExactAccountRouting.validate(account, accountCreationId, io.silentsuite.sync.App.accountType,
@@ -121,6 +156,17 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
 
                 syncRequestOverride?.invoke(applicationContext, account)
                     ?: requestSync(applicationContext, account, userInitiated = false)
+            } catch (e: MfaFailure) {
+                progress.dismiss()
+                // Declining the code step here means the account has 2FA; anything else is an error.
+                val message = MfaMessages.text(this@ChangeEncryptionPasswordActivity, e)
+                if (message == null) showChangeOnWeb(settings)
+                else MaterialAlertDialogBuilder(this@ChangeEncryptionPasswordActivity)
+                        .setTitle(R.string.change_password_failed)
+                        .setIcon(R.drawable.ic_error_dark)
+                        .setMessage(message)
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
             } catch (e: Exception) {
                 changePasswordError(e)
             }
