@@ -1,6 +1,6 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getMessagesForLocale } from '@/i18n/messages'
 import { showErrorToast, useToastStore } from '@/app/stores/use-toast-store'
 import { ToastContainer } from '../Toast'
@@ -11,6 +11,13 @@ function renderToasts(locale: 'en' | 'de' | 'it') {
       <ToastContainer />
     </NextIntlClientProvider>,
   )
+}
+
+/** The stack holds only a few toasts, so a list of messages is read one at a time. */
+function shownFor(message: string) {
+  act(() => useToastStore.setState({ toasts: [] }))
+  act(() => showErrorToast(message))
+  return screen.getByRole('alert')
 }
 
 describe('ToastContainer', () => {
@@ -36,17 +43,11 @@ describe('ToastContainer', () => {
 
   it('translates collection create and delete failures, including counts', () => {
     renderToasts('de')
-    act(() => showErrorToast('Failed to create task list. Please try again.'))
-    act(() => showErrorToast('Failed to delete address book. Please try again.'))
-    act(() => showErrorToast('Deleted 2 of 5 contacts. Please try again to delete the rest.'))
-    act(() => showErrorToast('Only an admin of this shared calendar can delete it.'))
-    act(() => showErrorToast("This data hasn't finished loading yet. Retry sync, then try again."))
-    const alerts = screen.getAllByRole('alert')
-    expect(alerts[0]).toHaveTextContent('Die Aufgabenliste konnte nicht erstellt werden. Bitte versuche es erneut.')
-    expect(alerts[1]).toHaveTextContent('Das Adressbuch konnte nicht gelöscht werden. Bitte versuche es erneut.')
-    expect(alerts[2]).toHaveTextContent('2 von 5 Kontakten gelöscht. Versuche es erneut, um den Rest zu löschen.')
-    expect(alerts[3]).toHaveTextContent('Nur Admins dieses geteilten Kalenders können ihn löschen.')
-    expect(alerts[4]).toHaveTextContent('Diese Daten sind noch nicht vollständig geladen.')
+    expect(shownFor('Failed to create task list. Please try again.')).toHaveTextContent('Die Aufgabenliste konnte nicht erstellt werden. Bitte versuche es erneut.')
+    expect(shownFor('Failed to delete address book. Please try again.')).toHaveTextContent('Das Adressbuch konnte nicht gelöscht werden. Bitte versuche es erneut.')
+    expect(shownFor('Deleted 2 of 5 contacts. Please try again to delete the rest.')).toHaveTextContent('2 von 5 Kontakten gelöscht. Versuche es erneut, um den Rest zu löschen.')
+    expect(shownFor('Only an admin of this shared calendar can delete it.')).toHaveTextContent('Nur Admins dieses geteilten Kalenders können ihn löschen.')
+    expect(shownFor("This data hasn't finished loading yet. Retry sync, then try again.")).toHaveTextContent('Diese Daten sind noch nicht vollständig geladen.')
   })
 
   it('renders collection messages in Italian and reproduces the English text exactly', () => {
@@ -73,7 +74,76 @@ describe('ToastContainer', () => {
       // Near misses stay untranslated rather than being forced into a pattern.
       'Failed to create Work calendar. Please try again.',
     ]
-    for (const message of messages) act(() => showErrorToast(message))
-    screen.getAllByRole('alert').forEach((alert, i) => expect(alert.textContent).toBe(messages[i]))
+    for (const message of messages) expect(shownFor(message).textContent).toBe(message)
+  })
+})
+
+describe('ToastContainer repeats', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    useToastStore.setState({ toasts: [] })
+  })
+
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+
+  it('restarts the timer of a toast that is raised again', () => {
+    vi.useFakeTimers()
+    renderToasts('en')
+    act(() => showErrorToast('Server said no.'))
+    wait(4000)
+    act(() => showErrorToast('Server said no.'))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+
+    wait(4600)
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+    expect(screen.getByRole('alert')).toHaveClass('opacity-100')
+    wait(400)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('brings back a toast that is fading out', () => {
+    vi.useFakeTimers()
+    renderToasts('en')
+    act(() => showErrorToast('Server said no.'))
+    wait(4800)
+    expect(screen.getByRole('alert')).toHaveClass('opacity-0')
+    act(() => showErrorToast('Server said no.'))
+
+    expect(screen.getByRole('alert')).toHaveClass('opacity-100')
+    wait(400)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('keeps a toast that is raised again while its dismiss fade runs', () => {
+    vi.useFakeTimers()
+    renderToasts('en')
+    act(() => showErrorToast('Server said no.'))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    wait(100)
+    act(() => showErrorToast('Server said no.'))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+
+    wait(1000)
+    expect(screen.getByRole('alert')).toHaveClass('opacity-100')
+  })
+
+  it('puts up a repeat as a new element, so it is announced again', () => {
+    vi.useFakeTimers()
+    renderToasts('en')
+    act(() => showErrorToast('Server said no.'))
+    const first = screen.getByRole('alert')
+    act(() => showErrorToast('Server said no.'))
+
+    expect(screen.getByRole('alert')).not.toBe(first)
+  })
+
+  it('still dismisses on the button', () => {
+    vi.useFakeTimers()
+    renderToasts('en')
+    act(() => showErrorToast('Server said no.'))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+
+    wait(300)
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 })

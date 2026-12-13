@@ -43,7 +43,7 @@ export function OfflineToast() {
 
   return (
     <div
-      className={`fixed bottom-4 left-1/2 z-50 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-slate-800 px-4 py-2.5 text-sm text-amber-200 shadow-lg transition-opacity duration-300 ${fadeOut ? 'opacity-0' : 'opacity-100'}`}
+      className={`pointer-events-auto self-center flex items-center gap-2 rounded-lg border border-amber-500/30 bg-slate-800 px-4 py-2.5 text-sm text-amber-200 shadow-lg transition-opacity duration-300 ${fadeOut ? 'opacity-0' : 'opacity-100'}`}
       role="status"
       aria-live="polite"
     >

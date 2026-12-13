@@ -58,9 +58,10 @@ export default function AuthenticatedShell({ children }: { children: React.React
             </div>
             <RightSidebarSlot />
             <BottomNav />
-            <OfflineToast />
             <FeedbackPrompt />
-            <ToastContainer />
+            <ToastContainer>
+              <OfflineToast />
+            </ToastContainer>
             <ReleaseNotesDialog />
           </div>
         </NotificationProvider>

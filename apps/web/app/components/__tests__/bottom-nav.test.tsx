@@ -80,6 +80,31 @@ describe('BottomNav', () => {
     expect(mobileNav).toHaveClass('fixed', 'bottom-0', 'md:hidden', 'bottom-nav-safe')
   })
 
+  it('publishes the height it takes for the toast stack, and follows it', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(96)
+    let resized = () => {}
+    const observed: ResizeObserverOptions[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { resized = callback }
+      observe(_target: Element, options: ResizeObserverOptions) { observed.push(options) }
+      disconnect() {}
+    })
+    onTestFinished(() => { height.mockRestore(); vi.unstubAllGlobals() })
+    const published = () => document.documentElement.style.getPropertyValue('--bottom-nav-height')
+
+    const { unmount } = renderWithIntl(<BottomNav />)
+    expect(published()).toBe('96px')
+    // The safe-area padding counts too.
+    expect(observed).toEqual([{ box: 'border-box' }])
+
+    height.mockReturnValue(0) // md and up: display none
+    resized()
+    expect(published()).toBe('0px')
+
+    unmount()
+    expect(published()).toBe('')
+  })
+
   it('shows five Android tabs with Notes pointing to its experimental control', () => {
     nav.android = true
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
