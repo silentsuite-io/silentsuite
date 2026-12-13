@@ -20,13 +20,14 @@ Turning Notes off hides it again. It does not delete notes or stop them from syn
 
 ## Notebooks
 
-Notes are grouped into notebooks. Each notebook is its own encrypted collection, and you can share one the same way you share a calendar or task list.
+Notes are grouped into notebooks. Each notebook is its own encrypted collection, and you can share one the same way you share a calendar or task list. The sidebar, the chips and the notebook pickers list the default notebook first, then the others by name, with numbers in number order (Test2 before Test10).
 
 - With more than one visible notebook, a row of notebook chips above the list narrows it. **All** shows every visible notebook, and each row then names its notebook.
-- The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's name or color square to show or hide it. Its actions menu has **Rename**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. A notebook you create becomes the default at once, so your next new note goes there, unless the list is narrowed to another notebook (see [Create a Note](#create-a-note)). Choose **Set as default** on another notebook to change it.
+- The sidebar lists your notebooks. To create one, select the **+** button (**Add notebook**) next to the **Notebooks** heading. Select a notebook's name or color square to show or hide it. Its actions menu has **Rename**, **Set as default**, **Change color**, and **Delete notebook**. The default notebook is marked with a star. Choose **Set as default** on another notebook to change it.
 - When the sidebar is collapsed, the folder button next to **New note** opens it. On a phone, that button opens the notebooks sheet.
+- Each notebook you can write to also has a **+** button on its row, which creates a note in that notebook (see [Create a Note](#create-a-note)). Read-only notebooks have none.
 - A notebook's name and color sync to your other devices. Which notebooks are hidden, and which one is the default, is kept in this browser only: until you log out if you chose "Keep me signed in on this device" or use a self-hosted server, and otherwise only in the current tab.
-- A note whose title and details this browser cannot decrypt is left out of the list, and the other notes still load, also when another device changes it later. The list does not say that a note was left out; an export does count it. A notebook that holds such a note cannot be deleted from the web app; see [Delete a Notebook](#delete-a-notebook).
+- A note whose title and details this browser cannot decrypt is left out of the list, and the other notes still load, also when another device changes it later. The list does not say that a note was left out; an export does count it. A notebook that holds such a note cannot be deleted from the web app or the Android app; see [Delete a Notebook](#delete-a-notebook).
 
 ### Delete a Notebook
 
@@ -35,7 +36,9 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 - You cannot delete your last notebook. Create another one first.
 - Only an admin of a shared notebook can delete it. For other members, **Delete notebook** is turned off; they can leave the notebook instead: select it in **Settings → Sharing**, then **Leave**. A self-hosted SilentSuite server enforces this only from v0.5.22-beta. An older server also accepts the delete from members who can write to the notebook, for example from an earlier version of the web app, so on such a server, share a notebook read-only with anyone who should not be able to delete it.
 - The web app does not delete a notebook while a note in it has changes that are not on the server yet, such as a note marked **Not saved**. It also refuses while this browser cannot confirm that it shows everything in the notebook, for example after a change on another device or for a note just moved there. Nor does it delete a notebook that holds a note this browser cannot read, because a delete cannot be undone and the web app cannot show you that note. In each case a message says why, and nothing is deleted.
+- The Android app does not delete a notebook that holds a note it cannot show either; see [Notes on Android](./apps/android.md#notebooks).
 - Deleting a notebook needs a connection.
+- A default notebook that is deleted, or that you no longer have access to, leaves no default until you choose **Set as default** on another notebook.
 
 ## Create a Note
 
@@ -45,7 +48,13 @@ Deleting a notebook removes it and every note in it from your apps. The server k
 
 The note saves automatically (see [Saving](#saving)). Creating a note needs a connection.
 
-New notes go to the notebook the list is narrowed to. With **All** selected, they go to the default notebook, or, if there is none, to the notebook of the note you are reading, or else to the first notebook by name. Hidden and read-only notebooks are skipped.
+New notes go to the notebook the list is narrowed to. With **All** selected, they go to the default notebook, or, if there is none, to the notebook of the note you are reading, or else to the first notebook by name, in the sidebar's order. Hidden and read-only notebooks are skipped.
+
+To choose the notebook yourself, select the **+** on its row in the sidebar (**New note in** and the notebook's name). On a phone, open the notebooks sheet with the folder button first; it closes once the note is created, unless you are typing a notebook name or confirming a delete in it then.
+
+- A hidden notebook is shown again.
+- The default notebook and the notebook the list is narrowed to stay as they are. If the list is narrowed to another notebook, the new note opens but is not in the list until you select **All** or its notebook.
+- The button is turned off while you are offline, without an active subscription on the hosted service, while notes are still loading and while another note is being created.
 
 The words under the **New note** button, for example "in Personal Notes", name the notebook the next note goes to. They change when you narrow the list or set another default, and, while there is no default that is shown and can be written to, when you open a note. A long name is cut short there; pointing at it shows the whole name, and a screen reader reads the whole name as the button's description. Nothing is shown there while the button is turned off for lack of a subscription, or when no notebook you can write to is shown. If that notebook is shared, other members can read the new note.
 
@@ -71,7 +80,7 @@ Text files dropped on their own go in where you drop them. When you paste an ima
 
 Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. Notebook names in the sidebar, the notebook chips and the notebook menu are not marked this way.
 
-Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** is turned off, while your account has no active subscription.
+Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 
 ## Move a Note
 
@@ -101,13 +110,23 @@ Text the browser has not stored yet, such as typing in the last moments before t
 
 A note whose last save is still running opens read-only until that save ends.
 
+Safari can delete the text this browser keeps, which includes edits waiting to sync:
+
+- **The rule.** Safari deletes a website's stored data after seven days of Safari use without a tap, click or key press on that website. Scrolling does not count.
+- **The Home Screen app.** On iPhone and iPad, SilentSuite opened from the Home Screen as a web app is exempt from that rule. See [Safari or the Home Screen app](./apps/web.md#safari-or-the-home-screen-app).
+- **The notice.** In Safari, and in other browsers built on Apple's WebKit engine, such as Chrome and Firefox on iPhone, a note marked **Not saved** shows a notice that says so and offers **Save as a copy**.
+
 ### Log Out
 
 Logging out deletes this browser's offline storage, and the account key and notebook names the browser keeps while you are signed in ([What a Signed-In Browser Keeps](./encryption-explained.md#what-a-signed-in-browser-keeps) explains where they are kept).
 
-Before deleting anything, the app counts the changes that are only on this device: edits waiting to sync, changes that failed or are held, and note text that was not saved in that tab. It does this for **Log out** in the menu at the top right, and for **Sign out of this device** in Security settings on a self-hosted server.
+Before deleting anything, the app counts the changes that are only on this device: edits waiting to sync, changes that failed or are held, and note text that was not saved, in the tab you log out from and in any other open SilentSuite tab in this browser. It does this for **Log out** in the menu at the top right, and for **Sign out of this device** in Security settings on a self-hosted server.
+
+Logging out signs out every SilentSuite tab in this browser, so the app asks the other tabs that have note text that was not saved. A tab that does not answer within a second, for example one paused in the browser's developer tools, makes the count fail. Without Web Locks, for example in Safari before 15.4 or on a page opened over plain HTTP (localhost and 127.0.0.1 are fine), only the note text in the tab you log out from is counted.
 
 If there are any, or if they cannot be counted, the app says how many and offers **Sync now**, **Cancel**, and **Log out and delete**, which asks once more before deleting them. The count includes changes still kept from an earlier session end, for any account, which **Log out** deletes too.
+
+**Sync now** saves the note text of the tab you log out from and sends the changes waiting to sync. Another tab saves its own note text, a moment after you stop typing there, and the count after **Sync now** includes only what is still not saved.
 
 ### When Your Session Ends
 
@@ -151,7 +170,7 @@ The sign-in page then says how many changes are kept and until when they can be 
 - **Delete now** deletes the changes it counted, after one confirmation, then says they were deleted. **Log out** deletes them too.
   - Changes kept after it counted, for example when a session ends in another tab, stay kept, and the notice then shows them.
   - If a sign-in in another tab put them back first, to be sent, nothing is deleted, and the page says so.
-- They are deleted **30 days** after the session ended, the next time SilentSuite opens in this browser. Safari on iPhone and iPad can delete them sooner: it deletes a website's storage after seven days of use without a visit to that website, unless the website was added to the Home Screen.
+- They are deleted **30 days** after the session ended, the next time SilentSuite opens in this browser. Safari can delete them sooner: it deletes a website's storage after seven days of Safari use without a tap, click or key press on that website, unless on iPhone or iPad the website runs from the Home Screen.
 
 A note save refused because the session ended takes you to the sign-in page, which says what was kept, unless the browser could not store the note's text or keep the changes, as described in this section.
 
@@ -271,9 +290,11 @@ What happens to a note's links:
 
 Edits made while offline to a note that is already open are encrypted locally and sent when you reconnect, unless the note changed somewhere else in the meantime. Then your edit stays in this browser and is not sent (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)). A note you delete while offline leaves the list at once, and the delete is sent when you reconnect. If the note has changes still waiting in this browser, the delete does not happen while you are offline, and no message says why. On the hosted service with "Keep me signed in on this device" off (the default), edits and deletes still waiting when you close the tab can be lost: opening SilentSuite in a new tab while you are online and no other tab is signed in to the same account signs you out and deletes them, as it does text that was not saved (see [Text That Was Not Saved](#text-that-was-not-saved)).
 
-In the web app, creating a note, moving one to another notebook, saving one as a copy, and deleting a notebook need a connection. While you are offline, **New note** and the notebook menu in the editor are turned off, and the page says why. They turn on again when the connection returns. In the Android app, a move works offline and is sent at the next sync.
+In Safari and other WebKit-based browsers, such as Chrome and Firefox on iPhone, the offline banner adds that the browser can delete edits kept on this device after seven days of browsing without using SilentSuite. See [Text That Was Not Saved](#text-that-was-not-saved).
 
-Reloading the web app while offline cannot show your note list.
+In the web app, creating a note, moving one to another notebook, saving one as a copy, and deleting a notebook need a connection. While you are offline, **New note**, the **+** on each notebook row and the notebook menu in the editor are turned off, and the page says why. They turn on again when the connection returns. In the Android app, a move works offline and is sent at the next sync.
+
+Reloading the web app while offline opens the app ([Offline](./apps/web.md#offline) in the web app guide), but it cannot show your note list.
 
 ## Sharing
 

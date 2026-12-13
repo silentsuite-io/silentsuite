@@ -147,6 +147,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
           // TLS ends at StartOS; the router reaches the server over loopback.
           ETEBASE_SECURE_SSL_REDIRECT: 'false',
           TRUSTED_PROXY_IPS: '127.0.0.1',
+          // Experimental two-factor authentication: enrollment off and no key.
+          // The server refuses enrollment without a key.
+          ETEBASE_MFA_ENROLLMENT_ENABLED: 'false',
+          ETEBASE_MFA_ENCRYPTION_KEY: '',
         },
       },
       ready: {

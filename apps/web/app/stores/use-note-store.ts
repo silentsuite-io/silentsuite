@@ -35,6 +35,7 @@ import { endSessionOnSyncRefusal, isSyncSessionRefusal } from '@/app/lib/sync-se
 import { NoteNotCreatedError, type NoteNotCreatedReason } from '@/app/lib/note-not-created'
 import { androidDomainCanWrite, androidDomainVisible, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
+import { noteTextInPageChanged } from '@/app/lib/note-text-in-other-tabs'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canWriteNotebook, newNoteNotebook, useNotebookStore } from '@/app/stores/use-notebook-store'
 
@@ -419,10 +420,12 @@ function editorSaveRunsOverTextNotHeld(): boolean {
  * unsaved typing or running save exists, a leave listener is installed; it asks only
  * when, at that moment, some text exists only in this page (held text or typing its
  * record does not hold, a closing save, a copy) or a save runs over text its record
- * does not hold.
+ * does not hold. Every call also tells other tabs' Log out count whether this page
+ * has such text (note-text-in-other-tabs).
  */
 function syncUnloadGuard(): void {
   if (typeof window === 'undefined') return
+  noteTextInPageChanged(noteTextOnlyInPage)
   const needed = heldNoteDrafts.size > 0 || heldNoteRecords.size > 0 || closingNoteSaves.size > 0 || noteCopiesInFlight.size > 0
     || editorHasUnsavedWork()
   if (needed && !unloadGuard) {

@@ -39,6 +39,8 @@ ENVIRONMENT = {
         "ETEBASE_DISABLE_DJANGO_ADMIN": "true",
         "CORS_ALLOWED_ORIGINS": "",
         "ETEBASE_SECURE_SSL_REDIRECT": "false",
+        "ETEBASE_MFA_ENROLLMENT_ENABLED": "false",
+        "ETEBASE_MFA_ENCRYPTION_KEY": "",
     },
     "postgres": {
         "POSTGRES_DB": "silentsuite", "POSTGRES_USER": "silentsuite",

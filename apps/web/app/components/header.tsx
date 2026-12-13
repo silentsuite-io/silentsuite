@@ -70,8 +70,9 @@ export function Header() {
     }
   }, [menuOpen])
 
-  // Log out deletes this device's offline changes and held note text, so it counts them
-  // first; a count that fails counts as having changes (#1113 D1).
+  // Log out deletes this device's offline changes and the note text held in this
+  // browser's tabs, so it counts them first; a count that fails counts as having
+  // changes (#1113 D1).
   const logoutCheckRunning = useRef(false)
   const handleLogout = async () => {
     if (logoutCheckRunning.current) return

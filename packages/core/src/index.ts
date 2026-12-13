@@ -9,10 +9,14 @@ export {
   getAccountFingerprint,
   changePassword,
   signLoginEmailChange,
+  signMfaAction,
+  isMfaRequiredError,
+  encodeMfaRequest,
+  decodeMfaResponse,
   encodeLoginEmailChangeRequest,
   logout,
 } from './etebase/client.js';
-export type { LoginEmailChangeSignature } from './etebase/client.js';
+export type { LoginEmailChangeSignature, MfaFactor, LogInOptions } from './etebase/client.js';
 
 // Etebase constants
 export {
@@ -23,6 +27,7 @@ export {
   COLLECTION_TYPE_PREFERENCES,
   COLLECTION_TYPE_LABEL_INDEX,
   COLLECTION_TYPE_NOTE_CONTACT_LINKS,
+  COLLECTION_TYPE_SHARING_APPROVALS,
 } from './etebase/constants.js';
 export type { CollectionType } from './etebase/constants.js';
 

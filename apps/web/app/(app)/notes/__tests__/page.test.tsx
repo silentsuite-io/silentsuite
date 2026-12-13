@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NotesPage from '../page'
+import { NotebookListPanel } from '@/app/components/NotebookListPanel'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import itMessages from '../../../../messages/it.json'
 import type { Note } from '@silentsuite/core'
@@ -39,6 +40,7 @@ const storeMock = vi.hoisted(() => ({
     moveNote: vi.fn(),
     saveNoteCopy: vi.fn(),
     editingPaused: false,
+    closingNoteIds: [] as string[],
     canWriteNote: (note: Note) => {
       const notebook = storeMock.notebookState.lists.find((list) => list.id === note.notebookId)
       return notebook?.accessLevel === 1 || notebook?.accessLevel === 2
@@ -73,7 +75,8 @@ vi.mock('@/app/stores/use-note-store', () => ({
 
 vi.mock('@/app/stores/use-notebook-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/app/stores/use-notebook-store')>()),
-  useNotebookStore: (selector: (state: typeof storeMock.notebookState) => unknown) => selector(storeMock.notebookState),
+  // The notebook panel reads the whole state, the page one field at a time.
+  useNotebookStore: (selector: (state: typeof storeMock.notebookState) => unknown = (state) => state) => selector(storeMock.notebookState),
 }))
 
 vi.mock('@/app/stores/use-sync-store', () => ({
@@ -253,6 +256,7 @@ describe('NotesPage', () => {
     storeMock.noteState.isLoading = true
     coldRestore()
     storeMock.noteState.notes = []
+    storeMock.noteState.closingNoteIds = []
     storeMock.notebookState.lists = []
     storeMock.noteState.createNote.mockReset().mockResolvedValue(note('new-note', { title: 'Untitled' }))
     storeMock.noteState.updateNote.mockReset().mockResolvedValue(true)
@@ -328,6 +332,89 @@ describe('NotesPage', () => {
     expect(screen.getByRole('button', { name: 'Salva come copia' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Mostra la versione più recente' })).toBeInTheDocument()
     expect(screen.queryByText('Save as a copy')).not.toBeInTheDocument()
+  })
+
+  describe('text size in fields on phones and touch screens', () => {
+    // iOS Safari zooms the page in when a focused field's text is under 16px. jsdom applies no
+    // stylesheet, so this reads the classes: a field is fine when it has a size of text-base or
+    // larger at every width, or both touch classes that make it text-base below md and on a
+    // coarse pointer. The editor's own size is tested in MarkdownEditor.test.tsx; the textarea here
+    // is its stand-in, and a stand-in has no size of its own.
+    const AT_LEAST_BASE = ['text-base', 'text-lg', 'text-xl', 'text-2xl', 'text-3xl']
+    const TOUCH_CLASSES = ['max-md:text-base', '[@media(pointer:coarse)]:text-base']
+
+    function smallFields(): string[] {
+      const fields = [...document.querySelectorAll('select, textarea, input')].filter((field) => {
+        if (field.matches('textarea[aria-label="Note body"]')) return false
+        const type = field.getAttribute('type')
+        return !(field instanceof HTMLInputElement && ['checkbox', 'radio', 'color', 'hidden'].includes(type ?? ''))
+      })
+      return fields
+        .filter((field) => {
+          const classes = field.className.split(/\s+/)
+          return !AT_LEAST_BASE.some((name) => classes.includes(name)) && !TOUCH_CLASSES.every((name) => classes.includes(name))
+        })
+        .map((field) => field.getAttribute('aria-label') ?? (field as HTMLSelectElement).labels?.[0]?.textContent?.trim() ?? field.tagName)
+    }
+
+    it('gives every field of an open note 16px on a phone, the notebook pickers and search included', async () => {
+      loaded([note('note-1', { title: 'Packing list', content: 'tent' })], [NOTEBOOK, WORK])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+      await noteBody()
+
+      expect(screen.getByRole('combobox', { name: 'Notebook' })).toBeInTheDocument()
+      expect(screen.getByRole('searchbox', { name: 'Search notes' })).toBeInTheDocument()
+      expect(smallFields()).toEqual([])
+    })
+
+    it('also covers the notebook picker for the copy while a save is refused', async () => {
+      vi.useFakeTimers()
+      storeMock.noteState.updateNote.mockImplementation(async (_id: string, _patch: unknown, capture?: { onRefused?: (reason?: 'notebook-deleted') => void }) => {
+        capture?.onRefused?.('notebook-deleted')
+        return false
+      })
+      loaded([note('note-1', { title: 'Packing list', content: 'tent' })], [NOTEBOOK, WORK])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+      fireEvent.change(await noteBody(), { target: { value: 'tent and stove' } })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500)
+      })
+
+      expect(screen.getByRole('combobox', { name: 'Notebook for the copy' })).toBeInTheDocument()
+      expect(smallFields()).toEqual([])
+    })
+
+    it('notices a small field: one without the touch classes is listed', async () => {
+      loaded([note('note-1', { title: 'Packing list', content: 'tent' })], [NOTEBOOK, WORK])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+      await noteBody()
+      const picker = screen.getByRole('combobox', { name: 'Notebook' })
+      picker.classList.remove('max-md:text-base')
+      expect(smallFields()).toEqual([expect.stringMatching(/^Notebook/)])
+    })
+
+    it('shows the same body size in the preview and in the closing view on a phone', async () => {
+      loaded([note('note-1', { title: 'Packing list', content: 'tent' })], [NOTEBOOK, WORK])
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+      await noteBody()
+      fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+      const bodyClasses = (element: HTMLElement) => element.className.split(/\s+/)
+      const preview = await screen.findByTestId('note-preview')
+      expect(bodyClasses(preview)).toEqual(expect.arrayContaining(['text-[0.9375rem]', 'max-md:text-[1rem]', '[@media(pointer:coarse)]:text-[1rem]']))
+
+      // The closing view takes the editor's place while a closing save runs.
+      storeMock.noteState.closingNoteIds = ['note-1']
+      cleanup()
+      renderWithIntl(<NotesPage />)
+      fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+      const closingBody = screen.getByText('tent', { selector: 'div.whitespace-pre-wrap' })
+      expect(bodyClasses(closingBody)).toEqual(expect.arrayContaining(['text-[0.9375rem]', 'max-md:text-[1rem]', '[@media(pointer:coarse)]:text-[1rem]']))
+    })
   })
 
   it('shows the translated Cancel button in the note deletion dialog', () => {
@@ -529,6 +616,19 @@ describe('NotesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Untitled/ }), { detail: 1 })
     expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveValue('Untitled')
     expect(screen.getByRole('textbox', { name: 'Note title' })).not.toHaveFocus()
+  })
+
+  // jsdom has no layout, so the classes stand for what a browser draws: padding spaces the focus
+  // ring around the title, and equal negative margins keep the text and its underline in place.
+  it('pads the title inside its focus ring without moving the text or the underline', () => {
+    loaded([note('existing', { title: 'Existing' })])
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Existing/ }), { detail: 1 })
+
+    const title = screen.getByRole('textbox', { name: 'Note title' })
+    expect(title).toHaveClass('block', 'p-1.5', '-m-1.5', 'w-[calc(100%+0.75rem)]')
+    expect(title).not.toHaveClass('border-b')
+    expect(title.parentElement).toHaveClass('border-b', 'pb-2')
   })
 
   it('labels each note with the time when edited today, otherwise the date', () => {
@@ -828,6 +928,19 @@ describe('NotesPage', () => {
     expect(saveState()).toHaveTextContent('Not saved')
   })
 
+  it('cuts a long notebook name on its filter chip and keeps the whole name on the button', () => {
+    const LONG = 'Reading list and book notes for the long winter evenings by the fire'
+    loaded([note('a', { title: 'Alpha' })], [NOTEBOOK, { id: 'l', name: LONG, color: '#222', visible: true, accessLevel: 2 }])
+    renderWithIntl(<NotesPage />)
+
+    const chips = screen.getByRole('group', { name: 'Show notes from' })
+    const chip = within(chips).getByRole('button', { name: LONG })
+    expect(chip).toHaveAttribute('title', LONG)
+    // jsdom has no layout, so the cut itself is pinned by the label's classes.
+    expect(within(chip).getByText(LONG)).toHaveClass('max-w-[12rem]', 'truncate')
+    expect(within(chips).getByRole('button', { name: 'All' })).not.toHaveAttribute('title')
+  })
+
   it('filters by notebook, names each note\'s notebook in the combined view, and has a per-notebook empty state', () => {
     const EMPTY: Notebook = { id: 'notes-3', name: 'Empty', color: '#10b981', visible: true, accessLevel: 2 }
     loaded([
@@ -886,18 +999,64 @@ describe('NotesPage', () => {
     await vi.waitFor(() => expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: 'z' }))
   })
 
-  it('names a notebook created just now once it is the starred default', () => {
-    const OLD: Notebook = { id: 'a', name: 'Archive Team', color: '#222', visible: true, accessLevel: 2 }
-    const FRESH: Notebook = { id: 'f', name: 'Ideas', color: '#333', visible: true, accessLevel: 1 }
-    loaded([], [OLD])
-    const view = renderWithIntl(<NotesPage />)
-    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Archive Team')
+  // The real notebook panel beside the page, on the same store state: creating a notebook must not
+  // move where New note goes.
+  async function createNotebookBesidePage(view: ReturnType<typeof renderWithIntl>) {
+    const setActiveList = (id: string) => { storeMock.notebookState.activeListId = id }
+    Object.assign(storeMock.notebookState, { setActiveList, toggleVisibility: vi.fn(), getNextColor: () => '#10b981' })
+    Object.assign(storeMock.etebaseState, {
+      createCollection: vi.fn(async (_type: string, name: string) => {
+        storeMock.notebookState.lists = [...storeMock.notebookState.lists, { id: 'new', name, color: '#10b981', visible: true, accessLevel: 1 }]
+        return 'new'
+      }),
+      deleteCollection: vi.fn(),
+      updateCollectionMeta: vi.fn(),
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    const input = screen.getByRole('textbox', { name: 'Notebook name' })
+    fireEvent.change(input, { target: { value: 'Travel' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await vi.waitFor(() => expect(screen.queryByRole('textbox', { name: 'Notebook name' })).not.toBeInTheDocument())
+    // The mocked store does not notify, so render again with what the create left behind.
+    view.rerender(<><NotebookListPanel /><NotesPage /></>)
+    expect(screen.getByRole('button', { name: 'Open Travel actions' })).toBeInTheDocument()
+  }
 
-    // What the notebook panel leaves behind after a create: the list has it and it is starred.
-    storeMock.notebookState.lists = [OLD, FRESH]
-    storeMock.notebookState.activeListId = 'f'
-    view.rerender(<NotesPage />)
-    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Ideas')
+  const RECIPES: Notebook = { id: 'r', name: 'Recipes', color: '#333', visible: true, accessLevel: 1 }
+
+  it.each([
+    ['another notebook is the default', 'notes-1', 'Personal Notes', 'notes-1'],
+    ['there is no default', 'all', 'Recipes', 'r'],
+  ])('keeps New note where it was when a notebook is created while a note is open and %s', async (_case, starred, name, id) => {
+    loaded([note('n', { title: 'Soup', notebookId: 'r' })], [NOTEBOOK, RECIPES])
+    storeMock.notebookState.activeListId = starred
+    const view = renderWithIntl(<><NotebookListPanel /><NotesPage /></>)
+    fireEvent.click(screen.getByRole('button', { name: /Soup/ }))
+    expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveValue('Soup')
+    const chips = screen.getByRole('group', { name: 'Show notes from' })
+    expect(within(chips).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent(`in ${name}`)
+
+    await createNotebookBesidePage(view)
+
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent(`in ${name}`)
+    fireEvent.click(screen.getByRole('button', { name: 'New note' }))
+    await vi.waitFor(() => expect(storeMock.noteState.createNote).toHaveBeenCalledWith({ notebookId: id }))
+  })
+
+  it('keeps the default when a notebook is created while the list is narrowed to another', async () => {
+    loaded([note('n', { title: 'Soup', notebookId: 'r' })], [NOTEBOOK, RECIPES])
+    storeMock.notebookState.activeListId = 'notes-1'
+    const view = renderWithIntl(<><NotebookListPanel /><NotesPage /></>)
+    const chip = (name: string) => within(screen.getByRole('group', { name: 'Show notes from' })).getByRole('button', { name })
+    fireEvent.click(chip('Recipes'))
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Recipes')
+
+    await createNotebookBesidePage(view)
+
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Recipes')
+    fireEvent.click(chip('All'))
+    expect(screen.getByTestId('new-note-target')).toHaveTextContent('in Personal Notes')
   })
 
   it('keeps the whole notebook name for a screen reader and a tooltip when the visible text is cut short', () => {
@@ -1343,5 +1502,72 @@ describe('NotesPage', () => {
     expect(screen.queryByRole('dialog', { name: 'Delete note?' })).not.toBeInTheDocument()
     await vi.waitFor(() => expect(storeMock.noteState.deleteNote).toHaveBeenCalledTimes(1))
     expect(storeMock.noteState.deleteNote).toHaveBeenCalledWith('note-1')
+  })
+})
+
+describe('NotesPage notebook order: the default first, then by name', () => {
+  const book = (id: string, name: string, over: Partial<Notebook> = {}): Notebook =>
+    ({ id, name, color: '#111111', visible: true, accessLevel: 1, ...over })
+  // As the server lists them. The default, "Work", is neither first here nor first by name.
+  const SERVER_ORDER = [
+    book('t10', 'Test10'),
+    book('t2', 'test2'),
+    book('hidden', 'Hidden', { visible: false }),
+    book('read', 'Recipes', { accessLevel: 0 }),
+    book('work', 'Work'),
+  ]
+  const optionNames = (name: string) =>
+    within(screen.getByRole('combobox', { name })).getAllByRole('option').map((option) => option.textContent)
+
+  beforeEach(() => {
+    localStorage.clear()
+    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    coldRestore()
+    storeMock.noteState.closingNoteIds = []
+    storeMock.notebookState.activeListId = 'work'
+    storeMock.authState.canWrite.mockReturnValue(true)
+    useSidebarStore.setState({ isExpanded: true })
+  })
+
+  it('lists the chips in that order', () => {
+    loaded([note('n', { title: 'Packing list', notebookId: 'work' })], SERVER_ORDER)
+    renderWithIntl(<NotesPage />)
+    const chips = screen.getByRole('group', { name: 'Show notes from' })
+    expect(within(chips).getAllByRole('button').map((chip) => chip.textContent))
+      .toEqual(['All', 'Work', 'Recipes', 'test2', 'Test10'])
+  })
+
+  it('lists the move picker in that order', () => {
+    loaded([note('n', { title: 'Packing list', notebookId: 't10' })], SERVER_ORDER)
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+    expect(optionNames('Notebook')).toEqual(['Work', 'test2', 'Test10'])
+  })
+
+  it('keeps the open note\'s read-only notebook at its place by name in the move picker', () => {
+    loaded([note('n', { title: 'Soup', notebookId: 'read' })], SERVER_ORDER)
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Soup/ }))
+    expect(optionNames('Notebook')).toEqual(['Work', 'Recipes', 'test2', 'Test10'])
+  })
+
+  it('lists the notebooks for a copy in that order', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('Worker', OkWorker)
+    storeMock.noteState.updateNote.mockReset().mockImplementation(async (_id: string, _patch: unknown, capture?: { onRefused?: (reason?: 'notebook-deleted') => void }) => {
+      capture?.onRefused?.('notebook-deleted')
+      return false
+    })
+    loaded([note('n', { title: 'Packing list', content: 'tent', notebookId: 't10' })], SERVER_ORDER)
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Packing list/ }))
+    fireEvent.change(await noteBody(), { target: { value: 'tent and stove' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    // The first option is the prompt to choose one.
+    expect(optionNames('Notebook for the copy').slice(1)).toEqual(['Work', 'test2'])
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
   })
 })

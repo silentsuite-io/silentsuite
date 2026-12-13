@@ -700,24 +700,32 @@ def _handle_account_mutation(environ, action):
     return _account_mutation_response(action, result)
 
 
-def _handle_account_login(environ):
+def _handle_account_login(environ, mfa_step=False):
     data, error_response = _read_json_body(environ)
     if error_response:
         return error_response
     if not isinstance(data, dict):
         return _json_response(400, {"error": "JSON object is required"})
 
+    from .. import auth_browser
+
+    if mfa_step and data.get("cancel"):
+        auth_browser.cancel_sign_in(data.get("attempt"))
+        return _json_response(200, {"ok": True, "cancelled": True})
     email = (data.get("email") or "").strip()
     password = data.get("password") or ""
     server_url = (data.get("serverUrl") or "").strip()
-    if not email or not password:
+    if not mfa_step and (not email or not password):
         return _json_response(400, {"error": "Email and password are required"})
 
     try:
-        from ..auth_browser import AuthenticationError, authenticate_and_store_account
+        from ..auth_browser import AuthenticationError
         from ..radicale.storage import refresh_sync_thread
 
-        result = authenticate_and_store_account(email, password, server_url)
+        if mfa_step:
+            result = auth_browser.continue_sign_in(data.get("attempt"), data.get("method"), data.get("code"))
+        else:
+            result = auth_browser.sign_in(email, password, server_url)
     except AuthenticationError as exc:
         logger.warning(
             "Dashboard account sign-in failed (%s)",
@@ -731,6 +739,8 @@ def _handle_account_login(environ):
     except Exception:
         logger.warning("Dashboard account sign-in failed")
         return _json_response(500, {"error": "Account sign-in failed"})
+    if isinstance(result, auth_browser.PendingMfa):
+        return _json_response(200, {"mfaRequired": True, "attempt": result.attempt, "error": result.error})
 
     sync_started = True
     message = "Account added or re-authenticated. The bridge will start syncing it now."
@@ -1222,6 +1232,17 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             {{LOGIN_CANCEL}}
                         </div>
                     </form>
+                    <form id="dashboardMfaForm" onsubmit="submitDashboardMfa(event)" hidden>
+                        <h4>Two-factor authentication</h4>
+                        <p id="dashboardMfaHint">Enter the 6-digit code from your authenticator app.</p>
+                        <label for="dashboardMfaCode">2FA code</label>
+                        <input type="text" id="dashboardMfaCode" name="code" required autocomplete="one-time-code" inputmode="numeric" maxlength="64">
+                        <div class="login-actions">
+                            <button id="dashboardMfaSubmit" class="account-action-btn primary" type="submit">Verify</button>
+                            <button id="dashboardMfaSwitch" class="account-action-btn" type="button" onclick="switchDashboardMfa()">Use a recovery code</button>
+                            <button id="dashboardMfaBack" class="account-action-btn" type="button" onclick="cancelDashboardMfa()">Back</button>
+                        </div>
+                    </form>
                 </div>
                 {{ACCOUNT_LIST}}
             </div>
@@ -1251,6 +1272,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="e2eeLockPrefix" onchange="updateE2eeLockPrefix(this)"{{E2EE_LOCK_PREFIX_CHECKED}}> Show a lock (🔒) on events, tasks and contacts in your apps</label>
             <span id="e2eeLockPrefixStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
             <div class="fingerprint-help">Apps update as items change or after a re-sync.</div>
+        </div>
+
+        <div class="status-card" id="outboundSharingSettings">
+            <h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">Experimental</h3>
+            <h4 style="font-size:13px;color:#ccc;margin-bottom:8px;">External sharing</h4>
+            <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="outboundSharingEnabled" onchange="updateOutboundSharing(this)"{{OUTBOUND_SHARING_CHECKED}}> Keep my shares up to date from this computer</label>
+            <span id="outboundSharingSaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
+            <div class="fingerprint-help">While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents, so no browser tab needs to stay open. It only affects collections you've already shared in the web app.</div>
+            <div id="outboundSharingStatus" role="status" style="font-size:12px;color:#888;margin-top:6px;"></div>
         </div>
 
         {{BIRTHDAYS_SETTINGS}}
@@ -1302,26 +1332,87 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 document.getElementById('davPassword').textContent = '';
                 window.location.replace('/');
             }
-            function submitDashboardLogin(event) {
-                event.preventDefault();
-                var form = document.getElementById('dashboardLoginForm');
-                var btn = document.getElementById('dashboardLoginSubmit');
-                var formData = new FormData(form);
+            var dashboardMfaAttempt = '';
+            var dashboardMfaMethod = 'totp';
+            function setDashboardMfaMethod(method) {
+                var recovery = method === 'recovery';
+                var code = document.getElementById('dashboardMfaCode');
+                dashboardMfaMethod = method;
+                document.getElementById('dashboardMfaHint').textContent = recovery
+                    ? 'Enter one of your recovery codes.'
+                    : 'Enter the 6-digit code from your authenticator app.';
+                document.getElementById('dashboardMfaSwitch').textContent = recovery
+                    ? 'Use a code from your app instead'
+                    : 'Use a recovery code';
+                code.inputMode = recovery ? 'text' : 'numeric';
+                code.autocomplete = recovery ? 'off' : 'one-time-code';
+                code.placeholder = recovery ? 'XXXX-XXXX-XXXX-XXXX' : '';
+                code.value = '';
+                if (!document.getElementById('dashboardMfaForm').hidden) code.focus();
+            }
+            function switchDashboardMfa() {
+                setAccountStatus('', false);
+                setDashboardMfaMethod(dashboardMfaMethod === 'totp' ? 'recovery' : 'totp');
+            }
+            function showDashboardSignIn() {
+                dashboardMfaAttempt = '';
+                document.getElementById('dashboardMfaForm').hidden = true;
+                // Forget the entered code and start the next code step from the app code.
+                setDashboardMfaMethod('totp');
+                document.getElementById('dashboardLoginForm').hidden = false;
+                document.getElementById('dashboardLoginSubmit').disabled = false;
+                document.getElementById('dashboardMfaSubmit').disabled = false;
+            }
+            function sendDashboardMfaCancel() {
+                if (!dashboardMfaAttempt) return;
+                fetch('/.web/api/accounts/login/mfa', {
+                    method:'POST',
+                    keepalive: true,
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({attempt: dashboardMfaAttempt, cancel: true})
+                }).catch(function() {});
+            }
+            // Leaving the page at the code step forgets the pending sign-in
+            // at once; its timer is the fallback if this request is lost.
+            window.addEventListener('pagehide', sendDashboardMfaCancel);
+            function cancelDashboardMfa() {
+                sendDashboardMfaCancel();
+                setAccountStatus('', false);
+                showDashboardSignIn();
+            }
+            function setDashboardMfaBusy(busy) {
+                document.getElementById('dashboardMfaSwitch').disabled = busy;
+                document.getElementById('dashboardMfaBack').disabled = busy;
+            }
+            function sendDashboardLogin(path, body, btn) {
                 btn.disabled = true;
+                setDashboardMfaBusy(true);
                 setAccountStatus('Signing in...', false);
-                fetch('/.web/api/accounts/login', {
+                fetch(path, {
                     method:'POST',
                     headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
-                    body: JSON.stringify({
-                        email: formData.get('email'),
-                        password: formData.get('password'),
-                        serverUrl: formData.get('serverUrl')
-                    })
+                    body: JSON.stringify(body)
                 })
                     .then(handleJsonResponse)
                     .then(function(data) {
-                        setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         var password = document.getElementById('dashboardPassword');
+                        setDashboardMfaBusy(false);
+                        if (data.mfaRequired) {
+                            if (password) password.value = '';
+                            document.getElementById('dashboardLoginForm').hidden = true;
+                            document.getElementById('dashboardMfaForm').hidden = false;
+                            if (!dashboardMfaAttempt) setDashboardMfaMethod('totp');
+                            dashboardMfaAttempt = data.attempt;
+                            btn.disabled = false;
+                            setAccountStatus(data.error || '', Boolean(data.error));
+                            if (data.error) setDashboardMfaMethod(dashboardMfaMethod);
+                            return;
+                        }
+                        // Reset to the password step, so Add / Re-authenticate Account
+                        // opens a fresh form; sign-in stays off until the page reloads.
+                        showDashboardSignIn();
+                        document.getElementById('dashboardLoginSubmit').disabled = true;
+                        setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         if (password) password.value = '';
                         if (data.davPassword) {
                             showDavPassword(data.davPassword);
@@ -1331,8 +1422,26 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     })
                     .catch(function(error) {
                         setAccountStatus(error.message || 'Account sign-in failed.', true);
-                        btn.disabled = false;
+                        setDashboardMfaBusy(false);
+                        showDashboardSignIn();
                     });
+            }
+            function submitDashboardLogin(event) {
+                event.preventDefault();
+                var formData = new FormData(document.getElementById('dashboardLoginForm'));
+                sendDashboardLogin('/.web/api/accounts/login', {
+                    email: formData.get('email'),
+                    password: formData.get('password'),
+                    serverUrl: formData.get('serverUrl')
+                }, document.getElementById('dashboardLoginSubmit'));
+            }
+            function submitDashboardMfa(event) {
+                event.preventDefault();
+                sendDashboardLogin('/.web/api/accounts/login/mfa', {
+                    attempt: dashboardMfaAttempt,
+                    method: dashboardMfaMethod,
+                    code: document.getElementById('dashboardMfaCode').value
+                }, document.getElementById('dashboardMfaSubmit'));
             }
             function accountAction(path, button, confirmMessage) {
                 var account = button.getAttribute('data-account');
@@ -1599,6 +1708,69 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     })
                     .then(function() { box.disabled = false; });
             }
+            function outboundSharingStatusText(data) {
+                var status = data && data.outboundSharingStatus;
+                if (!data || data.outboundSharingEnabled !== true || !status) return '';
+                var count = status.shareCount;
+                var text = 'Publishing ' + count + (count === 1 ? ' share' : ' shares');
+                var last = status.lastSuccessfulUpdateAt ? new Date(status.lastSuccessfulUpdateAt) : null;
+                if (last && !isNaN(last.getTime())) {
+                    var pad = function(n) { return ('0' + n).slice(-2); };
+                    text += ' \u00b7 last update ' + pad(last.getHours()) + ':' + pad(last.getMinutes());
+                }
+                return text;
+            }
+            // Numbers each status read; a save also counts, so an answer that started earlier is dropped.
+            var outboundSharingReads = 0;
+            // Resolves to the setting the Bridge reads back, or null when it could not be read.
+            function showOutboundSharingStatus() {
+                var read = ++outboundSharingReads;
+                return fetch('/.web/api/settings')
+                    .then(handleJsonResponse)
+                    .then(function(data) {
+                        if (read !== outboundSharingReads) return null;
+                        var el = document.getElementById('outboundSharingStatus');
+                        if (el) el.textContent = outboundSharingStatusText(data);
+                        // Another dashboard may have changed the setting: show the saved value.
+                        var box = document.getElementById('outboundSharingEnabled');
+                        if (box && !box.disabled) box.checked = data.outboundSharingEnabled === true;
+                        return data.outboundSharingEnabled === true;
+                    })
+                    .catch(function() { return null; });
+            }
+            function updateOutboundSharing(box) {
+                var st = document.getElementById('outboundSharingSaveStatus');
+                var wanted = box.checked;
+                var failure = null;
+                outboundSharingReads += 1;
+                box.disabled = true;
+                st.textContent = 'Saving...';
+                st.style.color = '#888';
+                return fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({outboundSharingEnabled: wanted})})
+                    .then(handleJsonResponse)
+                    .then(function(data) { box.checked = data.outboundSharingEnabled === true; })
+                    .catch(function(error) { failure = (error && error.message) || 'request failed'; })
+                    .then(showOutboundSharingStatus)
+                    .then(function(enabled) {
+                        box.disabled = false;
+                        if (failure === null) {
+                            // A save from another dashboard may have landed after this one.
+                            if (enabled !== null) box.checked = enabled;
+                            st.textContent = 'Saved';
+                            return;
+                        }
+                        // A failed save can still have changed the file, for example when it was
+                        // written but not confirmed on disk. Show what the Bridge reads back.
+                        st.style.color = '#ff8a8a';
+                        if (enabled === null) {
+                            st.textContent = 'Not sure if saved: ' + failure + '. Reload the page to check.';
+                        } else {
+                            box.checked = enabled;
+                            st.textContent = (enabled === wanted ? 'Changed, but not confirmed: ' : 'Not saved: ') + failure;
+                        }
+                    });
+            }
+            showOutboundSharingStatus();
             // Live sync-status pill. Polls /api/progress every 2s so users see
             // a running sync without waiting for the 30s full-page refresh.
             function pollProgress() {
@@ -1617,8 +1789,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     }
                 }).catch(function() { /* ignore — next poll retries */ });
             }
+            var outboundSharingTicks = 0;
+            function pollDashboard() {
+                pollProgress();
+                // Every 10 s while External sharing is on, so a publisher that starts or
+                // changes after the page loaded shows up without a reload.
+                var box = document.getElementById('outboundSharingEnabled');
+                outboundSharingTicks += 1;
+                if (outboundSharingTicks % 5 === 0 && box && box.checked && !box.disabled) {
+                    showOutboundSharingStatus();
+                }
+            }
+            // The timer reads only while the setting is on; returning to the page reads it either way.
+            function readOutboundSharingOnFocus() {
+                var box = document.getElementById('outboundSharingEnabled');
+                if (box && !box.disabled) showOutboundSharingStatus();
+            }
             pollProgress();
-            setInterval(pollProgress, 2000);
+            setInterval(pollDashboard, 2000);
+            window.addEventListener('focus', readOutboundSharingOnFocus);
             Array.prototype.forEach.call(
                 document.querySelectorAll('#birthdaysSettings input[data-birthdays-account]'),
                 function(box) { readBirthdays(box); }
@@ -2002,7 +2191,8 @@ def _render_dashboard():
             account_attr = esc(user)
             ssl_note = (
                 '<div style="font-size:12px;color:#60a5fa;margin-top:6px;">'
-                "For Apple Internet Accounts, use Advanced setup with SSL and trust the localhost certificate."
+                "On macOS, trust the localhost certificate. In Internet Accounts, choose Manual and paste "
+                "the full HTTPS DAV URL into Server Address. Add CardDAV first, then CalDAV."
                 "</div>"
                 if config.SSL_ENABLED
                 else ""
@@ -2123,6 +2313,7 @@ def _render_dashboard():
     page = page.replace("{{SYNC_INTERVAL_DISPLAY}}", esc(_format_interval(interval)))
     page = page.replace("{{NETWORK_CARD}}", _render_network_card())
     page = page.replace("{{E2EE_LOCK_PREFIX_CHECKED}}", " checked" if config.E2EE_LOCK_PREFIX else "")
+    page = page.replace("{{OUTBOUND_SHARING_CHECKED}}", " checked" if config.outbound_sharing_enabled() else "")
     # Last, so nothing in it (account names) is taken for another placeholder.
     page = page.replace("{{BIRTHDAYS_SETTINGS}}", _render_birthdays_settings(users, esc))
 
@@ -3029,15 +3220,16 @@ class Web(BaseWeb):
 
         # API endpoint for current settings
         if path == "/.web/api/settings":
+            from ..outbound_sharing import sharing_status
+
+            sharing_enabled = config.outbound_sharing_enabled()
             data = {
                 "syncInterval": config.SYNC_INTERVAL,
                 "e2eeLockPrefix": config.E2EE_LOCK_PREFIX,
+                config.OUTBOUND_SHARING_SETTING: sharing_enabled,
+                "outboundSharingStatus": sharing_status(sharing_enabled),
             }
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(data).encode(),
-            )
+            return _json_response(200, data)
 
         # Read-only Birthdays calendar state of one account (Settings card)
         if path == "/.web/api/accounts/birthdays":
@@ -3079,6 +3271,11 @@ class Web(BaseWeb):
                 return _csrf_error()
             return _handle_account_login(environ)
 
+        if path == "/.web/api/accounts/login/mfa":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            return _handle_account_login(environ, mfa_step=True)
+
         # Local account actions
         if path == "/.web/api/accounts/logout":
             if not _has_valid_csrf(environ):
@@ -3114,9 +3311,13 @@ class Web(BaseWeb):
             data, error_response = _read_json_body(environ)
             if error_response:
                 return error_response
+            if not isinstance(data, dict):
+                return _json_response(400, {"error": "Settings must be a JSON object"})
             # Checked before any write so a bad value never leaves a half-applied update.
-            if "e2eeLockPrefix" in data and not isinstance(data["e2eeLockPrefix"], bool):
-                return _json_response(400, {"error": "e2eeLockPrefix must be true or false"})
+            sharing = config.OUTBOUND_SHARING_SETTING
+            for key in ("e2eeLockPrefix", sharing):
+                if key in data and not isinstance(data[key], bool):
+                    return _json_response(400, {"error": f"{key} must be true or false"})
 
             if "syncInterval" in data:
                 new_interval = int(data["syncInterval"])
@@ -3183,10 +3384,16 @@ class Web(BaseWeb):
             saved = {"ok": True, "syncInterval": config.SYNC_INTERVAL}
             if "e2eeLockPrefix" in data:
                 saved["e2eeLockPrefix"] = config.E2EE_LOCK_PREFIX
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(saved).encode(),
-            )
+            if sharing in data:
+                try:
+                    config.save_settings({sharing: data[sharing]})
+                except config.SettingsDurabilityError:
+                    return _json_response(500, {"error": "External sharing setting was not confirmed durable"})
+                except config.SettingsLockError:
+                    return _json_response(503, {"error": "Another Bridge process is updating settings. Retry shortly."})
+                except (config.SettingsFileError, OSError):
+                    return _json_response(500, {"error": "Could not save the external sharing setting"})
+                saved[sharing] = config.outbound_sharing_enabled()
+            return _json_response(200, saved)
 
         return (404, {}, b"Not found")

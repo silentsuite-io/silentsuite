@@ -17,8 +17,10 @@ Compose and container runtime settings are environment variables in the `.env` f
 | `TRUSTED_PROXY_IPS` | No | `127.0.0.1` | Comma-separated reverse proxy IPs allowed to set `X-Forwarded-*` headers. Prefer exact addresses. CIDR subnets are also accepted, but trusting an address or subnet is only safe if nothing except your proxy can reach the server from it. Never use `*`. The installer writes `127.0.0.1,docker-gateway`: `docker-gateway` is the Docker network gateway a proxy on the host connects from through the `127.0.0.1` port, looked up each time the server starts. Remove it if you publish the port on any other address. |
 | `ETEBASE_MAX_AUTH_REQUEST_BYTES` | No | `65536` | Largest request body, in bytes, accepted for sign-up, login, password change and billing-link requests. Allowed range: `65536` to `1073741824`. |
 | `ETEBASE_MAX_REQUEST_BYTES` | No | `67108864` | Largest request body, in bytes, accepted for the app's other sync API requests (collections, items, members and invitations), including sync batches and attachment uploads. Allowed range: `1048576` to `1073741824`. |
+| `ETEBASE_MFA_ENROLLMENT_ENABLED` | No | `false` | Experimental. Allows accounts to enroll an authenticator app as a second factor. Turning it off stops new enrollment only; accounts that already enrolled still need their second factor. See [Multi-factor authentication](#multi-factor-authentication). |
+| `ETEBASE_MFA_ENCRYPTION_KEY` | For 2FA | empty | Base64url-encoded 32-byte key that encrypts authenticator secrets at rest. With no key the server refuses enrollment. Generate it once, back it up with the database and never commit it. |
 
-After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `SERVER_PORT`), recreate the server container:
+After changing a server runtime setting in `.env` (`ETEBASE_DISABLE_SIGNUP`, `ETEBASE_BOOTSTRAP_ADMIN_TOKEN`, `ETEBASE_DISABLE_DJANGO_ADMIN`, `TRUSTED_PROXY_IPS`, `ETEBASE_MAX_AUTH_REQUEST_BYTES`, `ETEBASE_MAX_REQUEST_BYTES`, `ETEBASE_MFA_ENROLLMENT_ENABLED`, `ETEBASE_MFA_ENCRYPTION_KEY`, `SERVER_PORT`), recreate the server container:
 
 ```bash
 docker compose up -d --force-recreate server
@@ -41,6 +43,25 @@ docker exec -it silentsuite-server python manage.py changepassword admin
 See [Admin Dashboard](./admin-dashboard.md) for the admin panel itself.
 
 The PostgreSQL values (`DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`) are different. They initialize a fresh database the first time the PostgreSQL volume is created; an existing database keeps its stored name, user, and password regardless of what `.env` or `etebase-server.ini` later say. Changing them on an existing installation requires making the corresponding change inside PostgreSQL first, then updating `.env` and the `[database]` section of the ini to match. Recreating containers alone does not apply such a change, and the server will fail to start on a mismatched password. Never delete the database volume to apply a configuration change; that destroys every account and sync row.
+
+## Multi-factor authentication
+
+Two-factor authentication (2FA) is experimental. It is off unless you turn it on, and each account then chooses whether to enroll an authenticator app. To allow enrollment, generate an encryption key once:
+
+```bash
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '='
+```
+
+Add both values to `.env`, then recreate the server container:
+
+```bash
+ETEBASE_MFA_ENROLLMENT_ENABLED=true
+ETEBASE_MFA_ENCRYPTION_KEY=<generated-key>
+```
+
+`ETEBASE_MFA_ENROLLMENT_ENABLED` only controls new enrollment. Once an account has confirmed a second factor, every sign-in to it needs that factor, whatever the flag says. The server stores authenticator secrets encrypted with `ETEBASE_MFA_ENCRYPTION_KEY`, never in plaintext. Back the key up together with the database and keep it as private as the database password: restoring the database without the key leaves enrolled accounts unable to sign in. Changing the key is not supported yet, because existing secrets stay encrypted with the key that created them.
+
+Set these values only after your installation runs a release whose `docker-compose.yml` passes them to the server. The updater accepts a target that adds them only while `.env` leaves them unset.
 
 ## Advanced Variables
 
