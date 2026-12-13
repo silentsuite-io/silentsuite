@@ -47,6 +47,11 @@ vi.mock('@/app/stores/use-note-store', () => ({
 
 import { NotebookListPanel } from '../NotebookListPanel'
 
+// The notebook-store mock above stands in for the hook alone. The panel also asks which notebooks can be
+// written to, so the real function is added to the mocked module.
+const { canWriteNotebook } = await vi.importActual<typeof import('@/app/stores/use-notebook-store')>('@/app/stores/use-notebook-store')
+Object.assign(await import('@/app/stores/use-notebook-store'), { canWriteNotebook })
+
 describe('NotebookListPanel', () => {
   beforeEach(() => {
     updateCollectionMeta.mockClear()
