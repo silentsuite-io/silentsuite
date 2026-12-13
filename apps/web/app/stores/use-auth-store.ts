@@ -1,6 +1,9 @@
 'use client'
 
 import { create } from 'zustand'
+import { cancelMfaSignIns, captureMfaAttempt, mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
+import { resolveLocale } from '@/i18n/locale'
+import { getMessagesForLocale } from '@/i18n/messages'
 import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
@@ -190,6 +193,8 @@ interface AuthState {
   isAuthenticated: boolean
   isLoading: boolean
   error: string | null
+  /** The last sign-in ended at the 2FA code step (Back): nothing was signed in, and no error to show. */
+  signInCancelled: boolean
   /** Login found a valid encrypted account whose paid signup was never finished. */
   signupUnfinished: boolean
   desktopAuthIssue: DesktopAuthIssue | null
@@ -1035,8 +1040,27 @@ function isWrongCredentials(err: Error, raw: string): boolean {
     || raw.includes('wrong password') || raw.includes('user not found')
 }
 
+/**
+ * A 2FA error from before the code step (server unavailable, lockout) in the
+ * page's language: the store has no React context, so it reads <html lang>.
+ */
+function mfaPageText(err: unknown): string | null {
+  const mfa = mfaErrorFromSdk(err)
+  if (mfa?.kind !== 'unavailable' && mfa?.kind !== 'locked') return null
+  const locale = resolveLocale(typeof document === 'undefined' ? undefined : document.documentElement.lang)
+  const messages = (getMessagesForLocale(locale) as { TwoFactor: Record<string, string> }).TwoFactor
+  return mfaErrorMessage(mfa, (key, values) => messages[key]!.replace(/\{(\w+)\}/g, (_, name: string) => values?.[name] ?? ''), locale)
+}
+
+/** The user left the 2FA code step (Back): an explicit outcome, not an error. */
+function isSignInCancelled(err: unknown): boolean {
+  return err instanceof Error && err.name === 'MfaLoginCancelled'
+}
+
 function authErrorMessage(err: unknown): string {
   if (!(err instanceof Error)) return 'Login failed'
+  const mfa = mfaPageText(err)
+  if (mfa) return mfa
   const raw = err.message.toLowerCase()
   if (isWrongCredentials(err, raw)) return 'Invalid email or password. Please try again.'
   if (raw.includes('not found') || raw.includes('404')) return 'No account found with this email. Please sign up first.'
@@ -2175,7 +2199,7 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
     const previous = active?.marker ?? readDesktopAdmission()
     const hadPending = desktopPending?.principal
     desktopPending = null
-    set({ isLoading: true, error: null, desktopAuthIssue: null })
+    set({ isLoading: true, error: null, signInCancelled: false, desktopAuthIssue: null })
     let fresh: DepartingSyncSession | null = null
     let retained = false
     try {
@@ -2203,7 +2227,9 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
       retained = admitted || op.current()
       return admitted
     } catch (error) {
-      if (op.current()) {
+      if (op.current() && isSignInCancelled(error)) {
+        set({ isLoading: false, signInCancelled: true })
+      } else if (op.current()) {
         const message = authErrorMessage(error)
         if (fresh || message === AUTH_TEMPORARY_UNAVAILABLE_MESSAGE) set({ isLoading: false, desktopAuthIssue: 'serverUnreachable' })
         else set({ isLoading: false, error: message })
@@ -2328,6 +2354,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isAuthenticated: false,
   isLoading: false,
   error: null,
+  signInCancelled: false,
   signupUnfinished: false,
   desktopAuthIssue: null,
   desktopReadOnly: true,
@@ -2454,6 +2481,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isLoading: false,
       })
     } catch (err) {
+      // Back at the 2FA code step of an existing account: nothing was written, the form stays as it was.
+      if (isSignInCancelled(err)) {
+        if (get().pendingSignup === existing) set({ isLoading: false, signInCancelled: true })
+        throw err
+      }
       if (isOwnerOperationFailure(err) || err instanceof HostedSignupRefusedError || err instanceof ExistingAccountPasswordError) {
         // Keep the typed error and its fixed message; never remap it as an account conflict.
         if (get().pendingSignup === existing) set({ error: err.message, isLoading: false })
@@ -2738,7 +2770,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
     pending = { ...pending, billingSessionUserId: undefined, sessionBoundary: password ? boundary : pending.sessionBoundary }
-    set({ pendingSignup: pending, isLoading: true, error: null })
+    set({ pendingSignup: pending, isLoading: true, error: null, signInCancelled: false })
     try {
       if (password) {
         // Recover the existing account, never sign up or re-submit payment.
@@ -2758,9 +2790,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       await establishSignupBillingSession(pending, get, set)
     } catch (error) {
+      if (get().pendingSignup === pending && isSignInCancelled(error)) {
+        set({ isLoading: false, signInCancelled: true })
+        throw error
+      }
       if (get().pendingSignup === pending) {
         const message = password
-          ? 'Could not sign in. Check your existing account password and try again. Your payment will not be submitted again.'
+          ? mfaPageText(error) ?? 'Could not sign in. Check your existing account password and try again. Your payment will not be submitted again.'
           : error instanceof Error ? error.message : SIGNUP_SESSION_ERROR
         set({ error: message, isLoading: false })
         throw new Error(message)
@@ -2820,10 +2856,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
     const stillAttempting = () => attempt === loginAttempt && generation()
-    set({ isLoading: true, error: null, signupUnfinished: false, signupPrefillEmail: null })
+    const mfaAttempt = captureMfaAttempt()
+    set({ isLoading: true, error: null, signInCancelled: false, signupUnfinished: false, signupPrefillEmail: null })
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
-      const { savedSession, accountFingerprint } = await etebaseLogIn(email, password, serverUrl)
+      const { savedSession, accountFingerprint } = await etebaseLogIn(email, password, serverUrl, mfaAttempt)
       try {
         await admitReplacement(boundary, stillAttempting, { fingerprint: accountFingerprint })
       } catch {
@@ -2941,6 +2978,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       })
     } catch (err) {
       if (!stillAttempting()) return
+      if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
     }
@@ -2948,7 +2986,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   unlockEtebaseSession: async (email: string, password: string, serverUrl?: string) => {
     if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl); return }
-    set({ isLoading: true, error: null })
+    set({ isLoading: true, error: null, signInCancelled: false })
     const unlockingUser = get().user
     // A Billing user's session lives on the hosted server only; a custom
     // server could hold an unrelated account under the same name or id.
@@ -2983,11 +3021,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     const unlockEpoch = getAccountEpoch()
     const unlockGeneration = readLogoutGeneration()
+    // A Log out (here or in another tab) after this point opens no 2FA code step for this unlock.
+    const mfaAttempt = captureMfaAttempt()
     const boundary = captureSessionBoundary()
     const current = () => get().user === unlockingUser && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
-      const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl)
+      const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl, mfaAttempt)
       let identity: import('@/app/lib/session-scope').SessionIdentity | null = null
       if (principal !== null) {
         const { verifySessionPrincipal } = await import('@/app/lib/login-email-change')
@@ -3024,6 +3064,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       else localStorage.removeItem('silentsuite-server-url')
       set({ isLoading: false })
     } catch (err) {
+      if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
     }
@@ -3915,6 +3956,12 @@ export function watchSignedOutElsewhere(): () => void {
     stopHandler()
   }
 }
+
+// Every session end clears the user: Log out, a logout in another tab, a refused or invalid session.
+// A 2FA code step still waiting then (an unlock, for example) closes without sending its code.
+useAuthStore.subscribe((state, previous) => {
+  if (previous.user && !state.user) cancelMfaSignIns()
+})
 
 useAuthStore.subscribe((state, previous) => {
   if (!state.pendingSignup) { signupRedirectCheckpoint.resetMemory(); return }
