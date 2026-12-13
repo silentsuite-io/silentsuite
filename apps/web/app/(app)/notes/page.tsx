@@ -39,6 +39,7 @@ import {
   type StoredNote,
 } from '@/app/stores/use-note-store'
 import { canWriteNotebook, newNoteNotebook, useNotebookStore, type Notebook } from '@/app/stores/use-notebook-store'
+import { useNotebookNewNoteStore } from '@/app/stores/use-notebook-new-note-store'
 import { NoteNotCreatedError, type NoteNotCreatedReason } from '@/app/lib/note-not-created'
 import { foldForSearch, noteMatchesFoldedQuery } from '@/app/lib/note-search-fold'
 import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
@@ -1187,7 +1188,9 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const createInFlight = useRef(false)
   const [creating, setCreating] = useState(false)
   // The offline queue refuses a new note, so New note is off until there is a connection.
-  const canCreateNote = canWrite && isOnline && !isLoading && newNoteTarget !== undefined && !creating
+  // A notebook row's "+" names its notebook, so it needs no target of New note's own.
+  const canStartNote = canWrite && isOnline && !isLoading && !creating
+  const canCreateNote = canStartNote && newNoteTarget !== undefined
   const offlineNoticeId = useId()
   // Visible words for where New note puts a note, read out as the button's description.
   // A note cannot be created without a subscription, so no target is promised then.
@@ -1218,15 +1221,35 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     if (notebookFilter !== 'all' && !visibleNotebooks.some((notebook) => notebook.id === notebookFilter)) setNotebookFilter('all')
   }, [notebookFilter, visibleNotebooks])
 
-  const handleCreate = useCallback(async () => {
-    if (!newNoteTarget || !canCreateNote || createInFlight.current) return
+  const handleCreate = useCallback(async (rowNotebookId?: string) => {
+    const notebookId = rowNotebookId ?? newNoteTarget?.id
+    if (!notebookId || !canStartNote || createInFlight.current) return
     createInFlight.current = true
     setCreating(true)
+    // A note in a hidden notebook is not listed, and would be deselected at once.
+    const showRowNotebook = () => {
+      const { lists, toggleVisibility } = useNotebookStore.getState()
+      if (lists.some((list) => list.id === rowNotebookId && !list.visible)) toggleVisibility(rowNotebookId!)
+    }
     try {
-      const created = await createNote({ notebookId: newNoteTarget.id })
+      const created = await createNote({ notebookId })
+      // A name being typed or a delete waiting to be confirmed, in the sidebar or the phone sheet,
+      // keeps the focus and the sheet. A name field saves on blur, so the title taking focus would
+      // save half a name, and closing the sheet fires no blur and drops the name or the question.
+      // An empty field without focus is one whose notebook is still being created.
+      const panelInUse = rowNotebookId !== undefined && (
+        document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
+        || Array.from(document.querySelectorAll<HTMLInputElement>('[data-notebook-panel] input[type="text"]'))
+          .some((field) => field.value !== '' || field === document.activeElement)
+      )
+      if (rowNotebookId) {
+        showRowNotebook()
+        // On a phone the notebooks sheet covers the editor.
+        if (!panelInUse) setCollectionSheetOpen(false)
+      }
       setQuery('')
       setCopiedNoteId(null)
-      setNewNoteId(created.id)
+      setNewNoteId(panelInUse ? null : created.id)
       setSelectedId(created.id)
     } catch (err) {
       // Nothing was added locally. A reason the store can name is worded here; any other
@@ -1234,14 +1257,23 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       if (err instanceof NoteNotCreatedError) {
         // A queued create is not a failure, so it is a warning, not an error.
         const message = t(NOT_CREATED_KEY[err.reason])
-        if (err.reason === 'queued') showWarningToast(message)
-        else showErrorToast(message)
+        if (err.reason === 'queued') {
+          // The note is added on reconnect, and must be listed then.
+          if (rowNotebookId) showRowNotebook()
+          showWarningToast(message)
+        } else showErrorToast(message)
       }
     } finally {
       createInFlight.current = false
       setCreating(false)
     }
-  }, [canCreateNote, createNote, newNoteTarget, setSelectedId, t])
+  }, [canStartNote, createNote, newNoteTarget, setSelectedId, t])
+
+  useEffect(() => {
+    if (!canStartNote) return
+    useNotebookNewNoteStore.setState({ createInNotebook: (notebookId) => void handleCreate(notebookId) })
+    return () => useNotebookNewNoteStore.setState({ createInNotebook: null })
+  }, [canStartNote, handleCreate])
 
   // The moved note is a new Etebase item, so the selection follows its new id,
   // unless another note, or none, was opened while the move ran.

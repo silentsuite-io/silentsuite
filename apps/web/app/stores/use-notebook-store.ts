@@ -108,7 +108,8 @@ export const useNotebookStore = create<NotebookState>()(
         }))
         set({
           lists: merged,
-          activeListId: current.activeListId === 'all' || remoteIds.has(current.activeListId) ? current.activeListId : lists[0]!.id,
+          // A default that is gone leaves none, never one the user did not choose.
+          activeListId: current.activeListId === 'all' || remoteIds.has(current.activeListId) ? current.activeListId : 'all',
         })
       },
 

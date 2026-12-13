@@ -222,6 +222,7 @@
     "notebookFilterLabel": "Notizen anzeigen aus",
     "notebookLabel": "Notizbuch",
     "newNoteTarget": "in {name}",
+    "newNoteInNotebook": "Neue Notiz in {name}",
     "newNoteOffline": "„Neue Notiz“ ist deaktiviert, solange du offline bist. Eine neue Notiz braucht eine Verbindung.",
     "moveOffline": "Verschieben ist deaktiviert, solange du offline bist. Eine Verschiebung braucht eine Verbindung.",
     "emptyOfflineDescription": "Neue Notizen brauchen eine Verbindung, daher ist „Neue Notiz“ deaktiviert, solange du offline bist.",

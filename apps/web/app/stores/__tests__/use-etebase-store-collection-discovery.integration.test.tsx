@@ -1075,7 +1075,7 @@ describe('a collection listing sent before a create and answered after it', () =
     expect(await control.listed(NOTES, 1)).toEqual([SHARED])
     expect(noteCollections()).toEqual([SHARED])
     expect(notebooks()).toEqual([SHARED])
-    expect(useNotebookStore.getState().activeListId).toBe(SHARED)
+    expect(useNotebookStore.getState().activeListId).toBe('all')
     expect(useEtebaseStore.getState().itemCollectionMap.has('note-1')).toBe(false)
     expect(await queued()).not.toContain('delete:note-1-deleted')
   })
