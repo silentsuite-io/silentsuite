@@ -709,7 +709,7 @@ internal class PendingNotesStore private constructor(
                 }
                 else -> {
                     val updated = e.withSent(e.revision)
-                    start = SendStart.Ready(updated)
+                    start = SendStart.Ready(updated, firstSend = e.revision !in e.sent)
                     // The upload carries this version: no note saved again after its entry went may take it.
                     if (updated.version > highWater) highWater = updated.version
                     if (updated === e) Change.Keep else Change.Write(updated)
@@ -720,8 +720,11 @@ internal class PendingNotesStore private constructor(
     }
 
     sealed class SendStart {
-        /** The snapshot to upload, with its revision recorded as sent. */
-        data class Ready(val entry: PendingEntry) : SendStart()
+        /**
+         * The snapshot to upload, with its revision recorded as sent. [firstSend]: that revision was not in the sent list
+         * before, so no upload that may have landed carried it ([dropRefusedSend]).
+         */
+        data class Ready(val entry: PendingEntry, val firstSend: Boolean = false) : SendStart()
         data class Refused(val reason: Refusal) : SendStart()
         /**
          * A move's delete of the original ([PendingEntry.move]), and the run has not just fetched its copy: nothing is
@@ -859,6 +862,33 @@ internal class PendingNotesStore private constructor(
     }
 
     /**
+     * Takes a plain pending delete's [revision] back out of the sent list after the server refused the upload that first
+     * carried it ([SendStart.Ready.firstSend]) with an answer about the note or its notebook (403, 404 or another 4xx other
+     * than 401, 408, 409, 425 and 429), and its copy of the note, fetched after that, showed the upload did not land
+     * (NotePushStep): no other
+     * upload carried the revision, so a drop of the delete can say it was not deleted ([HoldOutcome.deleteSent]). Only
+     * while the entry is that pending delete as it was sent ([sentVersion], [revision] the newest in its list); otherwise
+     * nothing is written, and the revision stays as one that may have landed. An edit or a new note keeps every revision
+     * it was sent as, whatever the answer: the 409 decision ([NotePushPolicy.decide]) and the check for a note that never
+     * reached the server ([neverReachedServer]) read the list, and a refusal alone does not show that no attempt of the
+     * upload landed. So does a move's delete of the original ([PendingEntry.move]): an attempt the server commits after
+     * the fetch can still have landed, and its notice must then not say the original stays, which could lead the user to
+     * delete the only copy left. False when nothing was written.
+     */
+    fun dropRefusedSend(noteUid: String, sentVersion: Long, revision: String): Boolean = locked {
+        var applied = false
+        update(noteUid) { read ->
+            val e = (read as? Read.Present)?.entry
+            if (e == null || e.state != PendingEntry.State.DELETE || e.move != null || e.version != sentVersion ||
+                e.revision != revision || e.sent.lastOrNull() != revision) Change.Keep else {
+                applied = true
+                Change.Write(e.copy(sent = e.sent.dropLast(1)))
+            }
+        }
+        applied
+    }
+
+    /**
      * Moves the entry's text to the holding area: kept, readable, never pushed. [sentVersion] is given
      * when the reason is about the content (a rejection, a repeated conflict, a note that could not be
      * built for its upload), so a newer change is not held with it; a reason about the notebook
@@ -912,9 +942,10 @@ internal class PendingNotesStore private constructor(
     }
 
     /**
-     * [deleteSent] and [moveDelete] describe a dropped delete as it was when removed: sent at least once (its own revision
-     * is in [PendingEntry.sent]: a send whose answer never came back may have landed, so the server may already hold the
-     * note deleted), and a move's delete of the original ([PendingEntry.move]).
+     * [deleteSent] and [moveDelete] describe a dropped delete as it was when removed: its own revision still counted as
+     * sent ([PendingEntry.sent], which a plain delete leaves only through [dropRefusedSend]: a send whose answer never came
+     * back may have landed, so the server may already hold the note deleted), and a move's delete of the original
+     * ([PendingEntry.move]).
      */
     enum class HoldOutcome(val deleteSent: Boolean = false, val moveDelete: Boolean = false) {
         HELD,
@@ -1085,6 +1116,15 @@ internal class PendingNotesStore private constructor(
     /** A write whose rename went through but whose directory sync failed: the new content is there until a power loss. */
     class WriteNotSynced(cause: IOException) : IOException("the write is not synced yet", cause)
 
+    /**
+     * Thrown by [deleteNote] when the delete's own step went through, or may still, though the call failed ([cause]).
+     * [inPlace]: its pending delete was renamed into place, or the never-synced note's file unlinked, before the directory
+     * sync failed, so the note is deleted on this device until a power loss. Otherwise the first write of its pending
+     * delete stopped before its rename and left its file: recovery commits it when it is complete and removes it when it
+     * is not, so the delete may stand or not.
+     */
+    class DeleteMayStand(cause: IOException, val inPlace: Boolean) : IOException("the delete may stand", cause)
+
     // ---- deleting a note ----
 
     /**
@@ -1115,6 +1155,13 @@ internal class PendingNotesStore private constructor(
      * [landedRevision] is the revision of the note's landed record that the editor read when it built [deleted] with no
      * entry, or null when it read none; with no entry, any other record there answers [NoteDelete.Changed], and one that
      * does not decode [NoteDelete.LandedUnreadable].
+     *
+     * A failure says which step threw, decided here under the lock, since a read after the failure can fail as well and
+     * then cannot tell a delete from nothing. [DeleteMayStand] when the delete's own step went through or may still: its
+     * pending delete renamed into place, or the never-synced note's file unlinked, before the directory sync failed, or the
+     * first write of its pending delete stopped before its rename and left its file, which recovery commits when complete.
+     * Any other exception leaves the note's own entry as it was, though a step before it (the counter, the notebook copy,
+     * a replaced original) may have changed.
      */
     fun deleteNote(
         noteUid: String,
@@ -1139,6 +1186,9 @@ internal class PendingNotesStore private constructor(
         // Set once the delete's own step went through, though it may not last a power loss: a never-synced note's file
         // unlinked, or a pending delete renamed into place. It stands in this process from then on, whatever a read says.
         var tookEffect = false
+        // Set when the first write of the note's pending delete starts, with no committed file beside it: one stopped before
+        // its rename leaves its file, and recovery commits it when it is complete.
+        var firstWrite = false
         val outcome = try {
             when (read) {
                 Read.Missing -> when {
@@ -1152,6 +1202,7 @@ internal class PendingNotesStore private constructor(
                         notebookCopy?.let { putNotebookLocked(notebookUid, it) }
                         val entry = fromLanded(PendingEntry(noteUid, notebookUid, PendingEntry.State.DELETE, nextVersion(), revision,
                             isCreate = false, blob = deleted))
+                        firstWrite = true
                         try {
                             writeAtomically(noteFile(noteUid), PendingCodec.encodeEntry(entry))
                         } catch (unsynced: WriteNotSynced) {
@@ -1211,12 +1262,21 @@ internal class PendingNotesStore private constructor(
                 }
             }
         } catch (failed: IOException) {
+            // What the caller is told is decided first, under the lock, before any read or write after the failure. A write
+            // stopped before its rename next to a committed file is removed unread by recovery, and rename(2) moves in one
+            // step or not at all; a check of the first write's file that fails counts it as there.
+            val answer = when {
+                tookEffect -> DeleteMayStand(failed, inPlace = true)
+                firstWrite && fileThere(noteFile(noteUid).name) -> DeleteMayStand(failed, inPlace = false)
+                else -> failed
+            }
             // A step that threw may still delete the copy: a rename or unlink that went through before its directory sync
             // failed, or a first write of its file stopped before the rename, which recovery commits. The originals waiting
-            // for it then go as ordinary deletes too, so none waits for a copy this device is deleting. A step known to have
-            // gone through counts though a read after it fails.
-            if (tookEffect || deleteTookEffect(noteUid, read)) waiting.forEach { ordinary(it) }
-            throw failed
+            // for it then go as ordinary deletes too, so none waits for a copy this device is deleting. Whenever the caller is
+            // told the delete may stand, they go, whatever a read after the failure says; a read that shows the delete counts
+            // as well.
+            if (answer is DeleteMayStand || deleteTookEffect(noteUid, read)) waiting.forEach { ordinary(it) }
+            throw answer
         }
         // The copy of moves that have not finished: the user deleted the note, so every original waiting for it goes as an
         // ordinary delete, whether or not the copy reached the server. A run never takes a copy deleted on this device for
@@ -3243,7 +3303,10 @@ internal class PendingNotesStore private constructor(
     private fun namesThere(names: Set<String>): Set<String> =
         if (followable()) names.filterTo(HashSet()) { fileThere(it) } else names
 
-    /** Whether the file [name], or the write beside it, is there, as [namedThere] asks it for each name. */
+    /**
+     * Whether the file [name], or the write beside it, is there, as [namedThere] asks it for each name and a failed
+     * [deleteNote] asks it of its first write: a check that fails counts as there.
+     */
     private fun fileThere(name: String): Boolean =
         name.isEmpty() || name == "." || name == ".." || '\u0000' in name || File(name).name != name ||
             listOf(name, name + NEW).any { presenceOf(File(dir, it)) != Presence.ABSENT }

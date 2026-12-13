@@ -69,6 +69,10 @@
         <item quantity="one">%d note you deleted was not deleted, because its notebook is read-only for you now. It shows again.</item>
         <item quantity="other">%d notes you deleted were not deleted, because their notebook is read-only for you now. They show again.</item>
     </plurals>
+    <plurals name="notes_deletes_not_done_read_only_sent">
+        <item quantity="one">%d note you deleted may already be deleted, or may still be there: this device tried to send its delete, and its notebook is now read-only for you. Check its notebook.</item>
+        <item quantity="other">%d notes you deleted may already be deleted, or may still be there: this device tried to send their deletes, and their notebooks are now read-only for you. Check their notebooks.</item>
+    </plurals>
     <plurals name="notes_deletes_not_done_rejected">
         <item quantity="one">%d note you deleted was not deleted, because the server refused the delete twice. It shows again.</item>
         <item quantity="other">%d notes you deleted were not deleted, because the server refused the delete twice. They show again.</item>

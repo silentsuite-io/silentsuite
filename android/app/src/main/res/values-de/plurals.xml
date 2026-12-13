@@ -68,6 +68,10 @@
         <item quantity="one">%d Notiz, die du gelöscht hast, wurde nicht gelöscht, weil ihr Notizbuch jetzt für dich schreibgeschützt ist. Sie erscheint wieder.</item>
         <item quantity="other">%d Notizen, die du gelöscht hast, wurden nicht gelöscht, weil ihr Notizbuch jetzt für dich schreibgeschützt ist. Sie erscheinen wieder.</item>
     </plurals>
+    <plurals name="notes_deletes_not_done_read_only_sent">
+        <item quantity="one">%d Notiz, die du gelöscht hast, ist möglicherweise schon gelöscht oder noch vorhanden: Dieses Gerät hat versucht, das Löschen zu senden, und ihr Notizbuch ist jetzt für dich schreibgeschützt. Prüfe ihr Notizbuch.</item>
+        <item quantity="other">%d Notizen, die du gelöscht hast, sind möglicherweise schon gelöscht oder noch vorhanden: Dieses Gerät hat versucht, das Löschen zu senden, und ihre Notizbücher sind jetzt für dich schreibgeschützt. Prüfe ihre Notizbücher.</item>
+    </plurals>
     <plurals name="notes_deletes_not_done_rejected">
         <item quantity="one">%d Notiz, die du gelöscht hast, wurde nicht gelöscht, weil der Server das Löschen zweimal abgelehnt hat. Sie erscheint wieder.</item>
         <item quantity="other">%d Notizen, die du gelöscht hast, wurden nicht gelöscht, weil der Server das Löschen zweimal abgelehnt hat. Sie erscheinen wieder.</item>

@@ -147,26 +147,34 @@ internal object NotePushPolicy {
          * on the server, since a send whose answer never came back may have landed.
          */
         MOVE_NOT_DONE_TEXT_HELD_DELETE_SENT,
+        /**
+         * As [READ_ONLY], for a delete whose revision is still counted as sent ([PendingEntry.sent], which a plain delete
+         * leaves only through PendingNotesStore.dropRefusedSend): a send whose answer never came back may have landed, so
+         * the note may already be deleted on the server.
+         */
+        READ_ONLY_DELETE_SENT,
     }
 
     /**
      * What the notebook list says about a pending delete dropped where an edit would have been held for [reason]
      * (PendingNotesStore.hold), or null when it says nothing: the notebook was deleted or this account can no
      * longer see it, so neither it nor the note shows. [moved]: the delete was a move's ([PendingEntry.move]). [sent]: it
-     * was sent at least once. Both as the store found the delete it dropped (PendingNotesStore.HoldOutcome); [sent]
-     * changes only a move's notice for a read-only notebook.
+     * was sent at least once and its revision is still counted as sent ([PendingEntry.sent], which a plain delete leaves
+     * only through PendingNotesStore.dropRefusedSend). Both as the store found the delete it dropped
+     * (PendingNotesStore.HoldOutcome); [sent] changes only the notice for a read-only notebook.
      */
     fun deleteNotDoneFor(reason: HeldReason, moved: Boolean = false, sent: Boolean = false): DeleteNotDone? = when (reason) {
         HeldReason.NOTEBOOK_DELETED, HeldReason.LOST_ACCESS -> null
-        // For a move, every other reason gets the one notice: the original stays in its notebook, beside the copy. A
-        // read-only notebook can stop a delete sent before with no answer to it, and that send may have landed, so then
-        // the notice says the original may already be deleted. Every other reason follows a server answer to this delete
-        // that shows the original there: a 4xx, or a 409 whose copy is not our deleted one (a landed delete ends as done).
+        // For a move, every other reason gets the one notice: the original stays in its notebook, beside the copy. For a
+        // move and a plain delete alike, a read-only notebook can stop a delete sent before with no answer to it, and that
+        // send may have landed, so then the notice says the note may already be deleted. Every other reason follows a
+        // server answer to this delete that shows the note there: a 4xx, or a 409 whose copy is not our deleted one (a
+        // landed delete ends as done).
         else -> if (moved) {
             if (sent && reason == HeldReason.READ_ONLY) DeleteNotDone.MOVED_ORIGINAL_KEPT_DELETE_SENT
             else DeleteNotDone.MOVED_ORIGINAL_KEPT
         } else when (reason) {
-            HeldReason.READ_ONLY -> DeleteNotDone.READ_ONLY
+            HeldReason.READ_ONLY -> if (sent) DeleteNotDone.READ_ONLY_DELETE_SENT else DeleteNotDone.READ_ONLY
             HeldReason.REJECTED -> DeleteNotDone.REJECTED
             else -> DeleteNotDone.NOT_BUILT
         }

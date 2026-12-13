@@ -30,7 +30,9 @@ internal data class PendingEntry(
     /**
      * Revision uids of ours that the server may hold as its current copy, capped at [MAX_SENT] with the
      * oldest end dropped first. Each send appends one, and a rebase puts the revision it was built on at
-     * the newest end.
+     * the newest end. A plain pending delete's send that the server refused, while it still had the
+     * note, takes its revision out again when it was the first to carry it
+     * (PendingNotesStore.dropRefusedSend).
      */
     val sent: List<String> = emptyList(),
     val failureCount: Int = 0,

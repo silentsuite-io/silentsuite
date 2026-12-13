@@ -7,9 +7,9 @@ import io.silentsuite.sync.ui.ExactAccountIdentity
 import java.security.MessageDigest
 
 /**
- * The notebook list's notice about pending deletes that a Notes run dropped without deleting the note
- * ([io.silentsuite.sync.notes.edit.NotePushStep.Result.deletesNotDone]): how many, by reason, for one exact account
- * generation, until the user dismisses it. Counts only: no note uid, title, notebook or text.
+ * The notebook list's notice about pending deletes that a Notes run dropped, where one that was sent may have landed
+ * before it was dropped ([io.silentsuite.sync.notes.edit.NotePushStep.Result.deletesNotDone]): how many, by reason, for
+ * one exact account generation, until the user dismisses it. Counts only: no note uid, title, notebook or text.
  *
  * Kept in app preferences under a SHA-256 of the account type, name and creation id, as SyncStatusStore keys an
  * identity, so a same-name account of another generation never shows this one's notice. A run adds to a count and
