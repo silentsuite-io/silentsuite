@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { registerScopedStore, tabScopedStateStorage } from '@/app/lib/session-scope'
+import { compareNotebookNames } from '@/app/lib/notebook-order'
 
 export interface Notebook {
   id: string
@@ -57,7 +58,7 @@ export function newNoteNotebook(
   }
   return lists
     .filter((list) => list.visible && canWriteNotebook(list))
-    .sort((a, b) => a.name.localeCompare(b.name))[0]
+    .sort(compareNotebookNames)[0]
 }
 
 /**
