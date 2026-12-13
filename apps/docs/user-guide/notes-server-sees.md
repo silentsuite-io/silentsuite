@@ -54,6 +54,9 @@ These sizes come from the Etebase library the web app uses. The Android app uses
 
 - A deleted note keeps its ID. Its newest version is marked deleted and has no text (the web app keeps the encrypted title in it; Android blanks it when it can read the metadata). Earlier versions stay with their encrypted text, so deleting a note does not remove it from the server.
 - The mark is not encrypted, so the server can tell which notes and notebooks are deleted.
+- When the server refuses an upload of a note's delete from Android with a 403, a 404 or another 4xx status other than 401, 408, 409, 425 and 429, for example because the notebook became read-only, Android fetches that note once by its ID, just after the refusal, so the server sees that request. The fetch tells a delete that did not land from one that did.
+  - It skips the fetch for the delete that ends a move, and when an earlier upload of the same delete got any other answer or none, or the check after an earlier refusal did not find the note still there.
+  - A delete that Android rebuilds over an earlier upload of its own after a conflict counts as a new delete.
 - In the web app and on Android, a deleted notebook is only marked deleted. Its notes are not marked deleted and keep their encrypted text.
 - Before Android deletes a notebook, it fetches the notebook. If the server already holds it deleted, Android lists nothing and sends no delete, so the server sees only that fetch.
   - Otherwise Android lists every note in it from the server again, deleted notes included, so the server sees those requests just before the delete. The server sets how many notes each page of that listing holds.
