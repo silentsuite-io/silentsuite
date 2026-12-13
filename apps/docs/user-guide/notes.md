@@ -56,7 +56,14 @@ To choose the notebook yourself, select the **+** on its row in the sidebar (**N
 - The default notebook and the notebook the list is narrowed to stay as they are. If the list is narrowed to another notebook, the new note opens but is not in the list until you select **All** or its notebook.
 - The button is turned off while you are offline, without an active subscription on the hosted service, while notes are still loading and while another note is being created.
 
-The words under the **New note** button, for example "in Personal Notes", name the notebook the next note goes to. They change when you narrow the list or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it shows the whole name, and a screen reader reads the whole name as the button's description. Nothing is shown there while the button is turned off for lack of a subscription, or when no notebook you can write to is shown. If that notebook is shared, other members can read the new note.
+**New note** has two parts. The left one creates a note in the notebook the right one names, for example "Personal Notes"; on a phone the right one shows that notebook as its color dot. The name changes when you narrow the list or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it while you are online shows the whole name, and a screen reader reads the whole name. If that notebook is shared, other members can read the new note.
+
+The right part opens a list of the notebooks you can write to (**New note in**), with a **Find a notebook** field. Choose one to create a single note there.
+
+- The default notebook and the notebook the list is narrowed to stay as they are. If the list is narrowed to another notebook, the new note opens but is not in the list until you select **All** or its notebook.
+- Hidden and read-only notebooks are not listed.
+- The right part is not shown when no notebook you can write to is shown, or without an active subscription on the hosted service.
+- Both parts are turned off while you are offline, while notes are still loading and while a note is being created. If the connection drops while the list is open, its notebooks are turned off and the list says why.
 
 ## Edit a Note
 
@@ -78,7 +85,7 @@ Images and other files cannot be added to a note yet. In these cases the note do
 
 Text files dropped on their own go in where you drop them. When you paste an image or a file that comes with text, such as its name or web address, the text goes in, as with any paste of text. Dragging an image from a web page works the same way in browsers that send its address as text, such as Firefox.
 
-Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. Notebook names in the sidebar, the notebook chips and the notebook menu are not marked this way.
+Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note** and the list it opens, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar, the notebook chips and the notebook menu are not marked this way.
 
 Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 

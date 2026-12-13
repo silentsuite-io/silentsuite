@@ -94,7 +94,8 @@ const NOTE: StoredNote = {
 const starred = () => screen.queryAllByLabelText('Default notebook')
   .map((star) => star.parentElement!.parentElement!.textContent)
 
-const target = () => screen.getByTestId('new-note-target')
+const namesTarget = (name: string) => expect(screen.getByRole('button', { name: /^Choose the notebook for a new note: / }))
+  .toHaveAccessibleName(`Choose the notebook for a new note: ${name}`)
 
 /** The next listing from the server no longer has the default notebook. */
 const defaultLeavesTheList = () => act(() => {
@@ -117,21 +118,21 @@ describe('a default notebook that leaves the list', () => {
 
   it('stars no other notebook, and New note follows the open note', () => {
     fireEvent.click(screen.getByRole('button', { name: /Trip plans/ }))
-    expect(target()).toHaveTextContent('in Ideas')
+    namesTarget('Ideas')
 
     defaultLeavesTheList()
 
     expect(screen.queryByRole('button', { name: 'Open Ideas actions' })).not.toBeInTheDocument()
     expect(starred()).toEqual([])
-    expect(target()).toHaveTextContent('in Journal')
+    namesTarget('Journal')
   })
 
   it('names the first notebook by name while no note is open', () => {
-    expect(target()).toHaveTextContent('in Ideas')
+    namesTarget('Ideas')
 
     defaultLeavesTheList()
 
     expect(starred()).toEqual([])
-    expect(target()).toHaveTextContent('in Archive')
+    namesTarget('Archive')
   })
 })
