@@ -19,7 +19,7 @@ describe('useNotebookStore', () => {
     expect(canWriteNotebook(undefined)).toBe(false)
   })
 
-  it('keeps local visibility and repairs a stale default when notebooks arrive from the server', () => {
+  it('keeps local visibility and clears a stale default when notebooks arrive from the server', () => {
     useNotebookStore.setState({ activeListId: 'missing' })
 
     useNotebookStore.getState().replaceListsFromRemote([
@@ -31,7 +31,7 @@ describe('useNotebookStore', () => {
       { id: 'notes-b', name: 'B renamed', color: '#333', visible: false, accessLevel: 2 },
       { id: 'notes-c', name: 'C', color: '#444', visible: true, accessLevel: 0 },
     ])
-    expect(useNotebookStore.getState().activeListId).toBe('notes-b')
+    expect(useNotebookStore.getState().activeListId).toBe('all')
   })
 
   it('drops stale notebooks and the stale default when the account has no note collections', () => {
