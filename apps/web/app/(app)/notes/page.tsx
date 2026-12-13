@@ -219,6 +219,7 @@ function NotebookChip({ label, color, selected, onClick }: {
       type="button"
       onClick={onClick}
       aria-pressed={selected}
+      title={color ? label : undefined}
       className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         selected
           ? 'border-transparent bg-[rgb(var(--primary-strong))] text-white'
@@ -232,7 +233,8 @@ function NotebookChip({ label, color, selected, onClick }: {
           aria-hidden="true"
         />
       )}
-      {label}
+      {/* Cut here, so a long name leaves "All" in view; the button's name and title keep all of it. */}
+      <span className="max-w-[12rem] truncate">{label}</span>
     </button>
   )
 }
@@ -822,25 +824,29 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, copyTargets, moveRu
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
-      <input
-        ref={titleRef}
-        type="text"
-        value={title}
-        onChange={(e) => {
-          setTitle(e.target.value)
-          schedule({ title: e.target.value })
-        }}
-        placeholder={t('titlePlaceholder')}
-        aria-label={t('titleLabel')}
-        readOnly={!canWrite || moving || moveRunning || copy === 'running'}
-        // Browser spellcheck and writing suggestions can send text to third-party
-        // services; the body editor disables them too.
-        spellCheck={false}
-        autoComplete="off"
-        data-gramm="false"
-        data-note-title
-        className={`w-full border-b border-[rgb(var(--border))] bg-transparent pb-2 text-lg font-semibold text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] ${!canWrite ? 'opacity-60' : ''}`}
-      />
+      {/* The underline is on a wrapper. The input's padding, cancelled by equal negative margins,
+          spaces the focus ring evenly around the title without moving the text or the line. */}
+      <div className={`border-b border-[rgb(var(--border))] pb-2 ${!canWrite ? 'opacity-60' : ''}`}>
+        <input
+          ref={titleRef}
+          type="text"
+          value={title}
+          onChange={(e) => {
+            setTitle(e.target.value)
+            schedule({ title: e.target.value })
+          }}
+          placeholder={t('titlePlaceholder')}
+          aria-label={t('titleLabel')}
+          readOnly={!canWrite || moving || moveRunning || copy === 'running'}
+          // Browser spellcheck and writing suggestions can send text to third-party
+          // services; the body editor disables them too.
+          spellCheck={false}
+          autoComplete="off"
+          data-gramm="false"
+          data-note-title
+          className="-m-1.5 block w-[calc(100%+0.75rem)] bg-transparent p-1.5 text-lg font-semibold text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))]"
+        />
+      </div>
       {/* Wraps when the column is narrow, so the buttons drop below the picker instead of overlapping it. */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <div

@@ -618,6 +618,19 @@ describe('NotesPage', () => {
     expect(screen.getByRole('textbox', { name: 'Note title' })).not.toHaveFocus()
   })
 
+  // jsdom has no layout, so the classes stand for what a browser draws: padding spaces the focus
+  // ring around the title, and equal negative margins keep the text and its underline in place.
+  it('pads the title inside its focus ring without moving the text or the underline', () => {
+    loaded([note('existing', { title: 'Existing' })])
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /Existing/ }), { detail: 1 })
+
+    const title = screen.getByRole('textbox', { name: 'Note title' })
+    expect(title).toHaveClass('block', 'p-1.5', '-m-1.5', 'w-[calc(100%+0.75rem)]')
+    expect(title).not.toHaveClass('border-b')
+    expect(title.parentElement).toHaveClass('border-b', 'pb-2')
+  })
+
   it('labels each note with the time when edited today, otherwise the date', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 2, 5, 12, 0, 0))
@@ -913,6 +926,19 @@ describe('NotesPage', () => {
       resolveSave(false)
     })
     expect(saveState()).toHaveTextContent('Not saved')
+  })
+
+  it('cuts a long notebook name on its filter chip and keeps the whole name on the button', () => {
+    const LONG = 'Reading list and book notes for the long winter evenings by the fire'
+    loaded([note('a', { title: 'Alpha' })], [NOTEBOOK, { id: 'l', name: LONG, color: '#222', visible: true, accessLevel: 2 }])
+    renderWithIntl(<NotesPage />)
+
+    const chips = screen.getByRole('group', { name: 'Show notes from' })
+    const chip = within(chips).getByRole('button', { name: LONG })
+    expect(chip).toHaveAttribute('title', LONG)
+    // jsdom has no layout, so the cut itself is pinned by the label's classes.
+    expect(within(chip).getByText(LONG)).toHaveClass('max-w-[12rem]', 'truncate')
+    expect(within(chips).getByRole('button', { name: 'All' })).not.toHaveAttribute('title')
   })
 
   it('filters by notebook, names each note\'s notebook in the combined view, and has a per-notebook empty state', () => {

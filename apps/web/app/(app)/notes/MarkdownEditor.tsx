@@ -110,6 +110,61 @@ const editorTheme = EditorView.theme({
     // The find fields and the go-to-line field (Mod-Alt-g), which sits in a .cm-dialog.
     '.cm-panel.cm-search .cm-textfield, .cm-dialog .cm-textfield': { fontSize: '1rem' },
   },
+  // Below md the bottom nav can cover the foot of the editor. At the end of a
+  // note, caretAboveNav can only lift the caret if the text can scroll that
+  // far, so it gets the nav's height (4rem holds it) and the safe-area inset
+  // as room under it.
+  '@media not all and (min-width: 768px)': {
+    '.cm-content': { paddingBottom: 'calc(4.75rem + env(safe-area-inset-bottom))' },
+  },
+})
+
+/** Reads how far the caret reaches under the app's bottom nav, and scrolls by that much. */
+const liftAboveNav = {
+  key: 'lift-above-nav',
+  read(view: EditorView): { covered: number; pageRoom: number } {
+    const nothing = { covered: 0, pageRoom: 0 }
+    // The class that pads BottomNav (bottom-nav.tsx) for the safe area.
+    const nav = view.dom.ownerDocument.querySelector('.bottom-nav-safe')?.getBoundingClientRect()
+    // No nav on the screen, or display: none from md up.
+    if (!nav?.height) return nothing
+    const { head, assoc } = view.state.selection.main
+    const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
+    if (!caret) return nothing
+    const page = view.dom.closest('main')
+    return {
+      // 5px clear of the nav, the margin CodeMirror itself leaves.
+      covered: caret.bottom + 5 - nav.top,
+      // The page moves no further than the editor's top, so the find panel there stays on screen.
+      pageRoom: page ? Math.max(0, view.dom.getBoundingClientRect().top - page.getBoundingClientRect().top) : 0,
+    }
+  },
+  write({ covered, pageRoom }: { covered: number; pageRoom: number }, view: EditorView) {
+    if (covered <= 0) return
+    let left = covered
+    // The page first, which keeps more of the note on screen, then the note.
+    const page = view.dom.closest('main')
+    if (page) {
+      const from = page.scrollTop
+      page.scrollTop = from + Math.min(left, pageRoom)
+      left -= page.scrollTop - from
+    }
+    view.scrollDOM.scrollTop += left
+  },
+}
+
+/**
+ * Keeps the caret above the bottom nav when typing, moving and pasting.
+ * CodeMirror brings the caret into view itself, but below md the flex boxes
+ * around the editor are shorter than it; CodeMirror takes them for scroll
+ * boxes and trims the caret to them, so it never scrolls the page, and a
+ * scroll margin (EditorView.scrollMargins) is trimmed away with it. This
+ * measures again after CodeMirror's own scroll and moves what the nav still
+ * covers.
+ */
+const caretAboveNav = EditorView.scrollHandler.of((view) => {
+  view.requestMeasure(liftAboveNav)
+  return false
 })
 
 const markdownHighlight = HighlightStyle.define([
@@ -774,6 +829,7 @@ export function MarkdownEditor({
           EditorView.lineWrapping,
           syntaxHighlighting(markdownHighlight),
           editorTheme,
+          caretAboveNav,
           compartments.label.of(EditorView.contentAttributes.of({ 'aria-label': initial.ariaLabel })),
           compartments.placeholder.of(placeholderFor(initial.placeholder)),
           compartments.readOnly.of(readOnlyExtension(initial.readOnly)),
