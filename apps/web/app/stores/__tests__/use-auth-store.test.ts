@@ -1827,7 +1827,7 @@ describe('useAuthStore', () => {
 
       await useAuthStore.getState().unlockEtebaseSession('new@example.com', 'password123')
 
-      expect(etebaseLogIn).toHaveBeenCalledWith('new@example.com', 'password123', undefined)
+      expect(etebaseLogIn).toHaveBeenCalledWith('new@example.com', 'password123', undefined, { epoch: expect.any(Number), generation: null })
       expect(principalCheck.verify).toHaveBeenCalledWith('mock-saved-session', '7')
       expect(secureStore.etebase_session).toBe('mock-saved-session')
       expect(vi.mocked(secureSet).mock.calls.at(-1)?.[2]).toMatchObject({ owner: 'user-1', identity })

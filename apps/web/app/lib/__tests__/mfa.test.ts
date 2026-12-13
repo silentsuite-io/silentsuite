@@ -6,9 +6,10 @@ vi.mock('@silentsuite/core', () => ({
   decodeMfaResponse: (bytes: Uint8Array) => JSON.parse(new TextDecoder().decode(bytes)),
 }))
 
-import { bumpAccountEpoch } from '../account-epoch'
+import { bumpAccountEpoch, LOGOUT_GENERATION_KEY } from '../account-epoch'
 import {
   cancelMfaSignIns,
+  captureMfaAttempt,
   completeMfaLogin,
   formatRetryAfter,
   MfaLoginCancelled,
@@ -42,8 +43,16 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.unstubAllGlobals()
+  cancelMfaSignIns()
   useMfaPromptStore.setState({ challenge: null })
+  localStorage.clear()
 })
+
+/** Another tab logs out: it writes a new generation, and this tab hears a storage event. */
+function logoutInAnotherTab() {
+  localStorage.setItem(LOGOUT_GENERATION_KEY, `other-tab-${Math.random()}`)
+  window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, newValue: localStorage.getItem(LOGOUT_GENERATION_KEY) }))
+}
 
 function sentBodies() {
   return fetchMock.mock.calls.map(([url, init]) => ({ url, body: JSON.parse(new TextDecoder().decode(init.body)) }))
@@ -54,7 +63,7 @@ describe('completeMfaLogin', () => {
     fetchMock.mockResolvedValueOnce(answer(200, LOGIN))
     const { ask, shown } = userTyping({ method: 'totp', code: '123456' })
 
-    await expect(completeMfaLogin(SERVER, PENDING, ask)).resolves.toEqual(LOGIN)
+    await expect(completeMfaLogin(SERVER, PENDING, { ask })).resolves.toEqual(LOGIN)
 
     expect(shown).toEqual([{ methods: ['totp', 'recovery'], error: null }])
     expect(sentBodies()).toEqual([{
@@ -69,7 +78,7 @@ describe('completeMfaLogin', () => {
       .mockResolvedValueOnce(answer(200, LOGIN))
     const { ask, shown } = userTyping({ method: 'totp', code: '000000' }, { method: 'totp', code: '654321' })
 
-    await expect(completeMfaLogin(SERVER, PENDING, ask)).resolves.toEqual(LOGIN)
+    await expect(completeMfaLogin(SERVER, PENDING, { ask })).resolves.toEqual(LOGIN)
     expect(shown.map((s) => s.error)).toEqual([null, { kind: 'invalid' }])
     expect(sentBodies().map((b) => b.body.code)).toEqual(['000000', '654321'])
   })
@@ -78,7 +87,7 @@ describe('completeMfaLogin', () => {
     fetchMock.mockResolvedValueOnce(answer(200, LOGIN))
     const { ask } = userTyping({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
 
-    await expect(completeMfaLogin(SERVER, PENDING, ask)).resolves.toEqual(LOGIN)
+    await expect(completeMfaLogin(SERVER, PENDING, { ask })).resolves.toEqual(LOGIN)
     expect(sentBodies()[0].body).toEqual({ mfaToken: 'pending-token', method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
   })
 
@@ -86,7 +95,7 @@ describe('completeMfaLogin', () => {
     fetchMock.mockResolvedValueOnce(answer(429, { code: 'mfa_too_many_attempts' }, { 'Retry-After': '125' }))
     const { ask, shown } = userTyping({ method: 'totp', code: '111111' }, null)
 
-    await expect(completeMfaLogin(SERVER, PENDING, ask)).rejects.toBeInstanceOf(MfaLoginCancelled)
+    await expect(completeMfaLogin(SERVER, PENDING, { ask })).rejects.toBeInstanceOf(MfaLoginCancelled)
     expect(shown[1].error).toEqual({ kind: 'locked', retryAfterSeconds: 125 })
     expect(formatRetryAfter(125, 'en')).toBe('3 minutes')
   })
@@ -95,14 +104,14 @@ describe('completeMfaLogin', () => {
     fetchMock.mockResolvedValueOnce(answer(401, { code: 'mfa_challenge_expired' }))
     const { ask, shown } = userTyping({ method: 'totp', code: '222222' }, null)
 
-    await expect(completeMfaLogin(SERVER, PENDING, ask)).rejects.toBeInstanceOf(MfaLoginCancelled)
+    await expect(completeMfaLogin(SERVER, PENDING, { ask })).rejects.toBeInstanceOf(MfaLoginCancelled)
     expect(shown[1].error).toEqual({ kind: 'expired' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('cancels without a request when the user goes back first', async () => {
     const { ask } = userTyping(null)
-    await expect(completeMfaLogin(SERVER, PENDING, ask)).rejects.toBeInstanceOf(MfaLoginCancelled)
+    await expect(completeMfaLogin(SERVER, PENDING, { ask })).rejects.toBeInstanceOf(MfaLoginCancelled)
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -139,6 +148,43 @@ describe('completeMfaLogin', () => {
     await expect(pending).rejects.toBeInstanceOf(MfaLoginCancelled)
     expect(fetchMock).not.toHaveBeenCalled()
     expect(useMfaPromptStore.getState().challenge).toBeNull()
+  })
+
+  it('opens no code step for an attempt that started before a logout', async () => {
+    const attempt = captureMfaAttempt()
+    logoutInAnotherTab()
+    await expect(completeMfaLogin(SERVER, PENDING, { attempt })).rejects.toBeInstanceOf(MfaLoginCancelled)
+    expect(useMfaPromptStore.getState().challenge).toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('closes a waiting code step when another tab logs out, with no account bound here', async () => {
+    const pending = completeMfaLogin(SERVER, PENDING)
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    const stale = useMfaPromptStore.getState().challenge!
+
+    logoutInAnotherTab()
+
+    expect(useMfaPromptStore.getState().challenge).toBeNull()
+    await expect(pending).rejects.toBeInstanceOf(MfaLoginCancelled)
+    stale.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
+    await Promise.resolve()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('a second code step ends the one it replaces as cancelled', async () => {
+    fetchMock.mockResolvedValueOnce(answer(200, LOGIN))
+    const first = completeMfaLogin(SERVER, PENDING)
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    const displaced = useMfaPromptStore.getState().challenge!
+    const second = completeMfaLogin(SERVER, { ...PENDING, mfaToken: 'second-token' })
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBe(displaced))
+
+    await expect(first).rejects.toBeInstanceOf(MfaLoginCancelled)
+    displaced.answer({ method: 'totp', code: '111111' })
+    useMfaPromptStore.getState().challenge!.answer({ method: 'totp', code: '222222' })
+    await expect(second).resolves.toEqual(LOGIN)
+    expect(sentBodies().map((b) => b.body)).toEqual([{ mfaToken: 'second-token', method: 'totp', code: '222222' }])
   })
 
   it('does not reopen the code step after a session end during a wrong-code check', async () => {

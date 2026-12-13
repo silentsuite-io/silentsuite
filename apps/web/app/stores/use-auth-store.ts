@@ -1,7 +1,7 @@
 'use client'
 
 import { create } from 'zustand'
-import { cancelMfaSignIns, mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
+import { cancelMfaSignIns, captureMfaAttempt, mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
 import { resolveLocale } from '@/i18n/locale'
 import { getMessagesForLocale } from '@/i18n/messages'
 import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
@@ -2856,10 +2856,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
     const stillAttempting = () => attempt === loginAttempt && generation()
+    const mfaAttempt = captureMfaAttempt()
     set({ isLoading: true, error: null, signInCancelled: false, signupUnfinished: false, signupPrefillEmail: null })
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
-      const { savedSession, accountFingerprint } = await etebaseLogIn(email, password, serverUrl)
+      const { savedSession, accountFingerprint } = await etebaseLogIn(email, password, serverUrl, mfaAttempt)
       try {
         await admitReplacement(boundary, stillAttempting, { fingerprint: accountFingerprint })
       } catch {
@@ -3020,11 +3021,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     const unlockEpoch = getAccountEpoch()
     const unlockGeneration = readLogoutGeneration()
+    // A Log out (here or in another tab) after this point opens no 2FA code step for this unlock.
+    const mfaAttempt = captureMfaAttempt()
     const boundary = captureSessionBoundary()
     const current = () => get().user === unlockingUser && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
-      const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl)
+      const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl, mfaAttempt)
       let identity: import('@/app/lib/session-scope').SessionIdentity | null = null
       if (principal !== null) {
         const { verifySessionPrincipal } = await import('@/app/lib/login-email-change')

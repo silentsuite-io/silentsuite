@@ -10,7 +10,7 @@
  */
 import { create } from 'zustand'
 import { serverBase } from '@/app/lib/sync-session-identity'
-import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { getAccountEpoch, isCurrentAccountEpoch, LOGOUT_GENERATION_KEY, readLogoutGeneration } from '@/app/lib/account-epoch'
 
 export type MfaMethod = 'totp' | 'recovery'
 export interface MfaFactor { method: MfaMethod; code: string }
@@ -168,9 +168,26 @@ export interface MfaChallenge {
 
 export const useMfaPromptStore = create<{ challenge: MfaChallenge | null }>(() => ({ challenge: null }))
 
-/** One sign-in waiting at the code step, bound to the account boundary it opened under. */
+/**
+ * What a sign-in attempt held when it started: this tab's account boundary and
+ * the logout generation in storage. Captured before the password goes to the
+ * server, even when no account is bound yet (an unlock, a first sign-in), and
+ * carried to the code step through the SDK callback.
+ */
+export interface MfaAttempt { epoch: number; generation: string | null | undefined }
+
+export function captureMfaAttempt(): MfaAttempt {
+  return { epoch: getAccountEpoch(), generation: readLogoutGeneration() }
+}
+
+/** False after a Log out here or in any other tab (only logouts write the generation). */
+function attemptCurrent(attempt: MfaAttempt): boolean {
+  return attempt.epoch === getAccountEpoch() && readLogoutGeneration() === attempt.generation && isCurrentAccountEpoch(attempt.epoch)
+}
+
+/** One sign-in at the code step, bound to the attempt that started it. */
 interface MfaSignIn {
-  epoch: number
+  attempt: MfaAttempt
   cancelled: boolean
   challenge: MfaChallenge | null
   /** Settles a waiting code step as cancelled. */
@@ -179,23 +196,55 @@ interface MfaSignIn {
 
 const waitingSignIns = new Set<MfaSignIn>()
 
+function owned(signIn: MfaSignIn): boolean {
+  return !signIn.cancelled && attemptCurrent(signIn.attempt)
+}
+
+function cancel(signIn: MfaSignIn): void {
+  signIn.cancelled = true
+  signIn.settle?.()
+  waitingSignIns.delete(signIn)
+  if (signIn.challenge && useMfaPromptStore.getState().challenge === signIn.challenge) useMfaPromptStore.setState({ challenge: null })
+  if (!waitingSignIns.size) stopWatchingLogouts()
+}
+
 /**
- * Log out or another session end (also from another tab): every waiting code
- * step closes as cancelled and sends no code, so a typed recovery code is not
- * used up for a session that is gone.
+ * Log out or another session end: every waiting code step closes as cancelled
+ * and sends no code, so a typed recovery code is not used up for a session
+ * that is gone.
  */
 export function cancelMfaSignIns(): void {
-  for (const signIn of waitingSignIns) {
-    signIn.cancelled = true
-    signIn.settle?.()
-  }
-  if (waitingSignIns.size) useMfaPromptStore.setState({ challenge: null })
+  for (const signIn of [...waitingSignIns]) cancel(signIn)
+}
+
+/** A logout in another tab: close the code steps it made stale, whether or not an account is bound here. */
+function dismissStaleSignIns(): void {
+  for (const signIn of [...waitingSignIns]) if (!owned(signIn)) cancel(signIn)
+}
+
+const onStorage = (event: StorageEvent) => {
+  if (event.key === LOGOUT_GENERATION_KEY || event.key === null) dismissStaleSignIns()
+}
+let watchingLogouts = false
+
+function watchLogouts(): void {
+  if (watchingLogouts || typeof window === 'undefined') return
+  window.addEventListener('storage', onStorage)
+  watchingLogouts = true
+}
+
+function stopWatchingLogouts(): void {
+  if (!watchingLogouts) return
+  window.removeEventListener('storage', onStorage)
+  watchingLogouts = false
 }
 
 function askForCode(methods: MfaMethod[], error: MfaError | null, signIn?: MfaSignIn): Promise<MfaFactor | null> {
   return new Promise((resolve) => {
     const challenge: MfaChallenge = { methods, error, answer: resolve }
     if (signIn) {
+      // One code step at a time: a sign-in it replaces ends as cancelled.
+      for (const other of [...waitingSignIns]) if (other !== signIn) cancel(other)
       signIn.challenge = challenge
       signIn.settle = () => resolve(null)
     }
@@ -207,32 +256,35 @@ function askForCode(methods: MfaMethod[], error: MfaError | null, signIn?: MfaSi
  * The SDK's `onMfaRequired`: ask for a code until the server accepts one, then
  * return the login response. Wrong codes, lockout and expiry are shown in the
  * code step; leaving it (Back), Log out or a session end throws MfaLoginCancelled.
+ * `attempt` is what the sign-in held when it started; a callback that arrives
+ * after a Log out opens no code step.
  */
 export async function completeMfaLogin(
   serverUrl: string,
   content: { mfaToken?: string; methods?: string[] },
-  ask: typeof askForCode = askForCode,
+  { attempt = captureMfaAttempt(), ask = askForCode }: { attempt?: MfaAttempt; ask?: typeof askForCode } = {},
 ): Promise<{ token: string; user: any }> {
   const methods = (content.methods ?? ['totp']).filter((m): m is MfaMethod => m === 'totp' || m === 'recovery')
   if (!content.mfaToken) throw new MfaLoginCancelled()
-  const signIn: MfaSignIn = { epoch: getAccountEpoch(), cancelled: false, challenge: null, settle: null }
-  // The account boundary moves on Log out and the logout generation on a logout in another tab.
-  const owned = () => !signIn.cancelled && isCurrentAccountEpoch(signIn.epoch)
+  const signIn: MfaSignIn = { attempt, cancelled: false, challenge: null, settle: null }
+  if (!owned(signIn)) throw new MfaLoginCancelled()
   waitingSignIns.add(signIn)
+  watchLogouts()
   let error: MfaError | null = null
   try {
     for (;;) {
-      if (!owned()) throw new MfaLoginCancelled()
+      if (!owned(signIn)) throw new MfaLoginCancelled()
       const factor = await ask(methods.length ? methods : ['totp'], error, signIn)
       signIn.settle = null
       // Checked right before the POST: a code typed for a session that ended is never sent.
-      if (!factor || !owned()) throw new MfaLoginCancelled()
+      if (!factor || !owned(signIn)) throw new MfaLoginCancelled()
       const result = await verifyMfaLogin(serverUrl, content.mfaToken, factor)
       if (result.ok) return result.login
       error = result.error
     }
   } finally {
     waitingSignIns.delete(signIn)
+    if (!waitingSignIns.size) stopWatchingLogouts()
     if (signIn.challenge && useMfaPromptStore.getState().challenge === signIn.challenge) useMfaPromptStore.setState({ challenge: null })
   }
 }

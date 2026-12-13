@@ -48,13 +48,13 @@ vi.mock('@/app/lib/secure-storage', async (importOriginal) => {
   }
 })
 
-import { useAuthStore, watchSignedOutElsewhere } from '../use-auth-store'
+import { useAuthStore } from '../use-auth-store'
 import { EtebaseTeardownError, useEtebaseStore } from '../use-etebase-store'
 import { getMountedNoteEditor, getNoteObligation, markNoteObligation, registerNoteEditor, resetNoteLifecycle, useNoteStore } from '../use-note-store'
 import { getContactOwner, hasContactFieldDraft, registerContactOwner, resetContactLifecycle, setContactFieldDraft } from '../use-contact-store'
 import { useCalendarStore } from '../use-calendar-store'
 import { usePreferencesStore } from '../use-preferences-store'
-import { bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
+import { boundLogoutGeneration, bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { clearAll as clearQueue, enqueue, getAll, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
 import { clearAll as clearCache, ensureEncryptedEnvelope, getMeta, putMeta } from '@/app/lib/data-cache'
@@ -1643,24 +1643,38 @@ describe('S2b hostedAccess: retryBillingConnection ownership', () => {
   })
 })
 
-describe('a 2FA code step waiting during unlock', () => {
-  /** Unlock for account A that stops at the code step; resolves with the prompt the user sees. */
-  async function unlockAtCodeStep() {
-    signInA()
-    mfaVerifyMock.mockReset().mockResolvedValue(new Response(null, { status: 500 }))
-    const { completeMfaLogin, useMfaPromptStore } = await import('@/app/lib/mfa')
-    etebaseLogIn.mockImplementationOnce(async () => {
-      await completeMfaLogin('https://server.test', { mfaToken: 'pending', methods: ['totp', 'recovery'] })
+describe('a 2FA code step and Log out', () => {
+  type Attempt = import('@/app/lib/mfa').MfaAttempt
+  /**
+   * etebaseLogIn as with 2FA on: the server's mfa_required reaches the code step
+   * with the attempt the caller captured, once `delivered` resolves.
+   */
+  async function withCodeStep(delivered: Promise<void> = Promise.resolve()) {
+    const { completeMfaLogin } = await import('@/app/lib/mfa')
+    etebaseLogIn.mockImplementationOnce(async (_email: string, _password: string, _server: string | undefined, attempt?: Attempt) => {
+      await delivered
+      await completeMfaLogin('https://server.test', { mfaToken: 'pending', methods: ['totp', 'recovery'] }, { attempt })
       return { savedSession: SESSION_A, accountFingerprint: FP_A }
     })
+  }
+
+  /** Unlock for account A with no account bound in this tab (the vault was not restored). */
+  async function unlockAtCodeStep() {
+    signInA()
+    const { useMfaPromptStore } = await import('@/app/lib/mfa')
+    await withCodeStep()
     const unlock = useAuthStore.getState().unlockEtebaseSession(userA.email, 'synthetic-password')
     await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
     return { unlock, prompt: useMfaPromptStore, stale: useMfaPromptStore.getState().challenge! }
   }
 
+  beforeEach(() => {
+    mfaVerifyMock.mockReset().mockResolvedValue(new Response(null, { status: 500 }))
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+  })
+
   it('closes on Log out and never sends the typed code', async () => {
     const { unlock, prompt, stale } = await unlockAtCodeStep()
-    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
 
     await useAuthStore.getState().logout()
 
@@ -1669,25 +1683,45 @@ describe('a 2FA code step waiting during unlock', () => {
     await unlock
     expect(prompt.getState().challenge).toBeNull()
     expect(mfaVerifyMock).not.toHaveBeenCalled()
-    expect(useAuthStore.getState().user).toBeNull()
   })
 
-  it('closes when another tab logs out and never sends the typed code', async () => {
-    establishLogoutGeneration(localStorage.getItem(LOGOUT_GENERATION_KEY))
+  it('closes when another tab logs out during an unbound unlock and never sends the typed code', async () => {
+    expect(boundLogoutGeneration()).toBeNull()
     const { unlock, prompt, stale } = await unlockAtCodeStep()
-    const stopWatching = watchSignedOutElsewhere()
-    try {
-      localStorage.setItem(LOGOUT_GENERATION_KEY, 'synthetic-other-tab-logout')
-      window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, newValue: 'synthetic-other-tab-logout' }))
 
-      expect(prompt.getState().challenge).toBeNull()
-      stale.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
-      await unlock
-      expect(prompt.getState().challenge).toBeNull()
-      expect(mfaVerifyMock).not.toHaveBeenCalled()
-      expect(useAuthStore.getState().user).toBeNull()
-    } finally {
-      stopWatching()
-    }
+    localStorage.setItem(LOGOUT_GENERATION_KEY, 'synthetic-other-tab-logout')
+    window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, newValue: 'synthetic-other-tab-logout' }))
+
+    expect(prompt.getState().challenge).toBeNull()
+    stale.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
+    await unlock
+    expect(prompt.getState().challenge).toBeNull()
+    expect(mfaVerifyMock).not.toHaveBeenCalled()
+  })
+
+  it('a challenge delivered after Log out opens no code step; a new sign-in then gets one', async () => {
+    signInA()
+    const { useMfaPromptStore } = await import('@/app/lib/mfa')
+    let deliver!: () => void
+    await withCodeStep(new Promise((resolve) => { deliver = resolve }))
+    const unlock = useAuthStore.getState().unlockEtebaseSession(userA.email, 'synthetic-password')
+    await vi.waitFor(() => expect(etebaseLogIn).toHaveBeenCalledTimes(1))
+
+    await useAuthStore.getState().logout()
+    deliver()
+    await unlock
+    expect(useMfaPromptStore.getState().challenge).toBeNull()
+    expect(mfaVerifyMock).not.toHaveBeenCalled()
+
+    // Positive control: a genuine new sign-in after the logout asks for its code and sends it.
+    await withCodeStep()
+    const login = useAuthStore.getState().login(userA.email, 'synthetic-password')
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    useMfaPromptStore.getState().challenge!.answer({ method: 'totp', code: '123456' })
+    await vi.waitFor(() => expect(mfaVerifyMock).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge?.error).toBeTruthy())
+    useMfaPromptStore.getState().challenge!.answer(null)
+    await login
+    expect(useAuthStore.getState()).toMatchObject({ signInCancelled: true, error: null })
   })
 })
