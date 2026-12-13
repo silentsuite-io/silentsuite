@@ -221,6 +221,44 @@
   --line-alpha-floor: 1;
 }
 
+/* ---------------------------------------------------------------------------
+   SCROLLBARS: thin and theme-colored in the whole app, never hidden.
+   A browser that takes scrollbar-width or scrollbar-color uses them and ignores
+   the ::-webkit-scrollbar rules, which are for older ones. One that takes only
+   scrollbar-width draws its own thin bar. Increase contrast makes the themed
+   thumb solid through --line-alpha-floor.
+   --------------------------------------------------------------------------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(var(--muted) / max(0.2, var(--line-alpha-floor))) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--muted) / max(0.2, var(--line-alpha-floor)));
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--muted) / max(0.35, var(--line-alpha-floor)));
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgb(var(--muted) / max(0.15, var(--line-alpha-floor)));
+}
+
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--muted) / max(0.3, var(--line-alpha-floor)));
+}
+
 /* Schedule-X calendar theme overrides */
 .sx-silentsuite-calendar {
   --sx-color-primary: rgb(var(--primary-strong));
@@ -709,32 +747,6 @@
 }
 
 /* ---------------------------------------------------------------------------
-   11. SCROLLBAR STYLING – thin & subtle
-   --------------------------------------------------------------------------- */
-.sx-silentsuite-calendar ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-.sx-silentsuite-calendar ::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.sx-silentsuite-calendar ::-webkit-scrollbar-thumb {
-  background: rgb(var(--muted) / 0.2);
-  border-radius: 3px;
-}
-
-.sx-silentsuite-calendar ::-webkit-scrollbar-thumb:hover {
-  background: rgb(var(--muted) / 0.35);
-}
-
-.sx-silentsuite-calendar * {
-  scrollbar-width: thin;
-  scrollbar-color: rgb(var(--muted) / 0.2) transparent;
-}
-
-/* ---------------------------------------------------------------------------
    12. GENERAL CLEANUP
    --------------------------------------------------------------------------- */
 .sx-silentsuite-calendar .sx__calendar-wrapper,
@@ -803,14 +815,6 @@
   background: rgb(var(--surface));
 }
 
-.dark .sx-silentsuite-calendar ::-webkit-scrollbar-thumb {
-  background: rgb(var(--muted) / 0.15);
-}
-
-.dark .sx-silentsuite-calendar ::-webkit-scrollbar-thumb:hover {
-  background: rgb(var(--muted) / 0.3);
-}
-
 .dark .sx-silentsuite-calendar .sx__week-grid *:not(.sx__time-grid-event):not(.sx__time-grid-event-inner):not(.sx__current-time-indicator) {
   border-color: rgb(var(--border) / max(0.25, var(--line-alpha-floor)));
 }
@@ -832,7 +836,7 @@
 @media (max-width: 767px) {
   .mobile-calendar-grid-scroll {
     scrollbar-width: thin;
-    scrollbar-color: rgb(var(--muted) / 0.25) transparent;
+    scrollbar-color: rgb(var(--muted) / max(0.25, var(--line-alpha-floor))) transparent;
     -webkit-overflow-scrolling: touch;
   }
 
