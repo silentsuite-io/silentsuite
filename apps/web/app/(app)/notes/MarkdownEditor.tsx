@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Annotation,
   Compartment,
@@ -807,7 +807,11 @@ export function MarkdownEditor({
     onRefusedInputRef.current = onRefusedInput
   }, [onRefusedInput])
 
-  useEffect(() => {
+  // A layout effect like the ones below that bring it up to date, and declared
+  // before them: when React runs them all again on a mounted editor (<Activity>,
+  // Fast Refresh), they then bring the new view, built from the first props, up to
+  // the current ones.
+  useLayoutEffect(() => {
     const host = hostRef.current
     if (!host) return
     const initial = initialRef.current
@@ -857,7 +861,11 @@ export function MarkdownEditor({
   // it, and the parent would save either one as an edit. The replacement runs
   // with the history removed, and a new one is added back after it; a history
   // that stays configured through the replacement keeps its older steps.
-  useEffect(() => {
+  // A layout effect: the value it compares is the one React rendered in this same
+  // browser task, with every key reported before the render. A passive effect can
+  // run a task later, after another key, and would then take the older value for
+  // text from outside: the key was lost and the cursor left the place of typing.
+  useLayoutEffect(() => {
     const view = viewRef.current
     if (!view) return
     const current = view.state.doc.toString()
@@ -870,21 +878,23 @@ export function MarkdownEditor({
     view.dispatch({ effects: compartments.history.reconfigure(history()) })
   }, [value, compartments])
 
-  useEffect(() => {
+  // Layout effects too, so the editor never takes a key with the settings of the
+  // render before this one, or, built again, of its first render.
+  useLayoutEffect(() => {
     viewRef.current?.dispatch({ effects: compartments.readOnly.reconfigure(readOnlyExtension(readOnly)) })
   }, [readOnly, compartments])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current?.dispatch({ effects: compartments.placeholder.reconfigure(placeholderFor(placeholder)) })
   }, [placeholder, compartments])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current?.dispatch({
       effects: compartments.label.reconfigure(EditorView.contentAttributes.of({ 'aria-label': ariaLabel })),
     })
   }, [ariaLabel, compartments])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewRef.current?.dispatch({ effects: compartments.description.reconfigure(descriptionFor(ariaDescribedBy)) })
   }, [ariaDescribedBy, compartments])
 
