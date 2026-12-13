@@ -217,6 +217,7 @@ function NotebookChip({ label, color, selected, onClick }: {
       type="button"
       onClick={onClick}
       aria-pressed={selected}
+      title={color ? label : undefined}
       className={`inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         selected
           ? 'border-transparent bg-[rgb(var(--primary-strong))] text-white'
@@ -230,7 +231,8 @@ function NotebookChip({ label, color, selected, onClick }: {
           aria-hidden="true"
         />
       )}
-      {label}
+      {/* Cut here, so a long name leaves "All" in view; the button's name and title keep all of it. */}
+      <span className="max-w-[12rem] truncate">{label}</span>
     </button>
   )
 }
