@@ -87,25 +87,6 @@ final class SignIn: XCTestCase {
         XCTAssertEqual(title.value as? String, "Lunch")
         title.typeText("\n")
         XCTAssertTrue(title.waitForNonExistence(timeout: 15))
-        for name in ["Contacts", "Tasks", "Settings"] {
-            follow(name)
-            ready(web.staticTexts.matching(identifier: name).firstMatch)
-            shot(name)
-        }
-        XCTAssertFalse(web.links.matching(NSPredicate(format: "label BEGINSWITH 'Subscription'")).firstMatch.exists)
-        XCTAssertFalse(web.links["Notes"].exists)
-        follow("Experimental")
-        let notes = web.switches.matching(identifier: "Enable Notes").firstMatch
-        ready(notes)
-        XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
-        notes.tap()
-        follow("Open Notes")
-        ready(web.staticTexts.matching(identifier: "Notes").firstMatch)
-        shot("Notes")
-        follow("Settings")
-        follow("Security")
-        follow("Delete my account")
-        ready(web.staticTexts["Security handoff verified"])
         app.terminate()
         app.launchArguments = ["-checkStorage"]
         app.launch()
@@ -120,8 +101,38 @@ final class SignIn: XCTestCase {
         XCTAssertFalse(web.buttons["New event"].exists)
     }
 
+    func testViews() throws {
+        try login("hosted")
+        calendar()
+        for name in ["Contacts", "Tasks", "Settings"] {
+            follow(name)
+            ready(web.staticTexts.matching(identifier: name).firstMatch)
+            shot(name)
+        }
+        XCTAssertFalse(web.links.matching(NSPredicate(format: "label BEGINSWITH 'Subscription'")).firstMatch.exists)
+        XCTAssertFalse(web.links["Notes"].exists)
+        follow("Experimental")
+        let notes = web.switches.matching(identifier: "Enable Notes").firstMatch
+        ready(notes)
+        XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        // Use the center of the HTML checkbox, as for the remembered-session switch.
+        notes.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: notes)
+        let enabled = XCTWaiter.wait(for: [checked], timeout: 20)
+        shot("Experimental")
+        XCTAssertEqual(enabled, .completed)
+        follow("Open Notes")
+        ready(web.staticTexts.matching(identifier: "Notes").firstMatch)
+        shot("Notes")
+        follow("Settings")
+        follow("Security")
+        follow("Delete my account")
+        ready(web.staticTexts["Security handoff verified"])
+    }
+
     private func expectLogin() {
         ready(web.textFields.firstMatch)
+        XCTAssertTrue(web.staticTexts["Decrypting your workspace..."].waitForNonExistence(timeout: 30))
         XCTAssertTrue(web.textFields.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 30))
         XCTAssertFalse(web.links["Sign up"].exists)
     }
