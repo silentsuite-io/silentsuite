@@ -1,42 +1,39 @@
 {
-  "version": "0.5.25-beta",
+  "version": "0.5.26-beta",
   "en": {
     "changes": [
-      "Choose your language in account settings. Calendar, Tasks and Contacts are now in German and Italian too.",
-      "Tasks group under due-date headings, and quick add can set a due date.",
-      "Contacts can hold more vCard fields, and a contact can be just an organization.",
-      "Error screens and failed saves have a \"Report this problem\" link."
+      "You can reopen the web app offline if your browser has saved the pages.",
+      "Completed and cancelled tasks now have separate sections you can collapse.",
+      "On phones, messages appear above the navigation bar."
     ],
     "experimental": [
-      { "text": "Notes have keys for bold, italic, links and redo, and search ignores accents.", "href": "/settings/experimental#enable-notes" },
-      { "text": "The contacts map zooms and shows your contacts as markers.", "href": "/settings/experimental#enable-contacts-map" },
-      { "text": "Planning shows where a placed task went.", "href": "/settings/experimental#enable-planning" }
+      { "text": "Add a second sign-in step with an authenticator app.", "href": "/settings/experimental#enable-2fa-settings" },
+      { "text": "Share several calendars, task lists, address books or notebooks at once. Choose read-only access to prevent edits.", "href": "/settings/experimental#external-calendar-sharing" },
+      { "text": "Create a note directly from a notebook in the sidebar.", "href": "/settings/experimental#enable-notes" }
     ]
   },
   "it": {
     "changes": [
-      "Scegli la lingua nelle impostazioni dell’account. Calendario, Attività e Contatti sono ora disponibili anche in tedesco e in italiano.",
-      "Le attività sono raggruppate per data di scadenza e l’aggiunta rapida può impostare una scadenza.",
-      "I contatti possono contenere più campi vCard e un contatto può essere solo un’organizzazione.",
-      "Le schermate di errore e i salvataggi non riusciti hanno il link «Segnala questo problema»."
+      "Puoi riaprire l’app web offline se il browser ha salvato le pagine.",
+      "Le attività completate e quelle annullate hanno sezioni separate che puoi comprimere.",
+      "Sul telefono i messaggi appaiono sopra la barra di navigazione."
     ],
     "experimental": [
-      { "text": "Le note hanno scorciatoie per grassetto, corsivo, link e ripeti, e la ricerca ignora gli accenti.", "href": "/settings/experimental#enable-notes" },
-      { "text": "La mappa dei contatti si può ingrandire e mostra i tuoi contatti come segnaposto.", "href": "/settings/experimental#enable-contacts-map" },
-      { "text": "La pianificazione mostra dove è finita un’attività pianificata.", "href": "/settings/experimental#enable-planning" }
+      { "text": "Aggiungi un secondo passaggio all’accesso con un’app di autenticazione.", "href": "/settings/experimental#enable-2fa-settings" },
+      { "text": "Condividi più calendari, elenchi di attività, rubriche o blocchi appunti insieme. Puoi consentire la sola lettura.", "href": "/settings/experimental#external-calendar-sharing" },
+      { "text": "Crea una nota direttamente da un blocco appunti nella barra laterale.", "href": "/settings/experimental#enable-notes" }
     ]
   },
   "de": {
     "changes": [
-      "Wähle deine Sprache in den Kontoeinstellungen. Kalender, Aufgaben und Kontakte gibt es jetzt auch auf Deutsch und Italienisch.",
-      "Aufgaben werden nach Fälligkeitsdatum gruppiert, und die Schnelleingabe kann ein Fälligkeitsdatum setzen.",
-      "Kontakte können mehr vCard-Felder enthalten, und ein Kontakt kann nur eine Organisation sein.",
-      "Fehlerseiten und fehlgeschlagene Speicherungen haben den Link „Dieses Problem melden“."
+      "Du kannst die Web-App offline wieder öffnen, wenn dein Browser die Seiten gespeichert hat.",
+      "Erledigte und abgebrochene Aufgaben haben eigene Bereiche, die du einklappen kannst.",
+      "Auf dem Smartphone erscheinen Meldungen über der Navigationsleiste."
     ],
     "experimental": [
-      { "text": "Notizen haben Tastenkürzel für Fett, Kursiv, Links und Wiederholen, und die Suche ignoriert Akzente.", "href": "/settings/experimental#enable-notes" },
-      { "text": "Die Kontaktkarte lässt sich zoomen und zeigt deine Kontakte als Markierungen.", "href": "/settings/experimental#enable-contacts-map" },
-      { "text": "Die Planung zeigt, wohin eine eingeplante Aufgabe verschoben wurde.", "href": "/settings/experimental#enable-planning" }
+      { "text": "Ergänze die Anmeldung um einen zweiten Schritt mit einer Authenticator-App.", "href": "/settings/experimental#enable-2fa-settings" },
+      { "text": "Teile mehrere Kalender, Aufgabenlisten, Adressbücher oder Notizbücher auf einmal. Du kannst auch nur Leserechte vergeben.", "href": "/settings/experimental#external-calendar-sharing" },
+      { "text": "Erstelle eine Notiz direkt über ein Notizbuch in der Seitenleiste.", "href": "/settings/experimental#enable-notes" }
     ]
   }
 }
