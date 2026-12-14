@@ -6,7 +6,7 @@
 
 **Your calendar, tasks, and contacts. Private by design.**
 
-Open-source, zero-knowledge sync. Plaintext stays off the server; encryption keys stay on trusted devices.
+Open-source, zero-knowledge sync. Plaintext stays off the server unless you use External sharing. Encryption keys stay on trusted devices.
 
 [![Release](https://img.shields.io/github/v/release/silentsuite-io/silentsuite?logo=github&label=release)](https://github.com/silentsuite-io/silentsuite/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-0A1018.svg)](./LICENSE)
@@ -41,9 +41,11 @@ Open-source, zero-knowledge sync. Plaintext stays off the server; encryption key
 
 ---
 
-## Private sync without a readable cloud copy
+## Private sync by default
 
 SilentSuite encrypts calendar events, contacts, tasks, and notes on your device before syncing them. The hosted server stores ciphertext and does not receive the keys needed to read record contents.
+
+[External sharing](https://docs.silentsuite.io/user-guide/external-sharing) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 | Surface | What works today |
 |---|---|
@@ -61,7 +63,7 @@ Calendars expose where you will be. Contacts map your relationships. Tasks revea
 
 SilentSuite takes a different approach:
 
-- **Zero-knowledge record storage:** calendar, contact, and task contents reach the server as ciphertext.
+- **Zero-knowledge record storage:** calendar, contact, and task contents reach the server as ciphertext. External sharing adds a readable copy of the data you choose to share.
 - **Keys on trusted devices:** encryption and decryption happen client-side.
 - **Open source:** inspect the server, web app, Android adapter, Bridge, and self-hosting code.
 - **Practical exit paths:** export your data, use standard clients through the Bridge, or self-host.
@@ -80,7 +82,7 @@ SilentSuite takes a different approach:
 3. The sync server stores and distributes encrypted blobs.
 4. Another trusted client downloads and decrypts the records locally.
 
-By default the local Bridge serves plaintext DAV only on `localhost`; you can opt in to a [private-network listener](https://docs.silentsuite.io/user-guide/apps/dav-bridge). It sends encrypted records upstream. Hosted operation still requires account, billing, storage-size, sync-timing, IP-level, and other operational metadata. Event titles, contact fields, task contents, notes, descriptions, locations, and reminders remain encrypted.
+By default the local Bridge serves plaintext DAV only on `localhost`; you can opt in to a [private-network listener](https://docs.silentsuite.io/user-guide/apps/dav-bridge). It sends encrypted records upstream. Hosted operation still requires account, billing, storage-size, sync-timing, IP-level, and other operational metadata. Event titles, contact fields, task contents, notes, descriptions, locations, and reminders remain encrypted unless you share them through External sharing.
 
 Cryptographic building blocks include XChaCha20-Poly1305, Argon2id, libsodium, and the Etebase protocol.
 

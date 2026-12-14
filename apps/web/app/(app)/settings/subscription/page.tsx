@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { formatDate as formatDateUtil } from '@/app/lib/date'
+import { SUPPORT_EMAIL } from '@/app/lib/problem-report'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { classifyEndedHistory, ENDED_TITLES, parseAccountNotice, parseBillingDate, type BillingDate } from '@/app/lib/account-notice'
 import { fetchAuthenticatedAccountOffer } from '@/app/lib/billing-v2'
@@ -316,6 +317,7 @@ export default function SubscriptionPage() {
   const [loading, setLoading] = useState(true)
   const [offerQuote, setOfferQuote] = useState<{ price: string; planName: string; owner: OperationOwner; sequence: number } | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState(false)
+  const [cancelledHere, setCancelledHere] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<{ owner: OperationOwner; message: string } | null>(null)
   const [showPlanSelection, setShowPlanSelection] = useState(false)
@@ -633,6 +635,7 @@ export default function SubscriptionPage() {
       if (!ownerCurrent(owner)) return
       if (res.ok) {
         setShowCancelDialog(false)
+        setCancelledHere(true)
         await fetchSubscription(owner)
       } else {
         let detail: unknown
@@ -878,6 +881,19 @@ export default function SubscriptionPage() {
             </p>
           )}
         </div>
+
+        {pageOwned && cancelledHere && (data.cancelAtPeriodEnd || data.status === 'cancelled') && (
+          <p className="text-sm text-[rgb(var(--muted))]">
+            What made you cancel?{' '}
+            <a
+              href={`mailto:${SUPPORT_EMAIL}?subject=Subscription%20feedback`}
+              className="font-medium text-[rgb(var(--primary-text))] underline underline-offset-4"
+            >
+              Email feedback
+            </a>{' '}
+            (optional)
+          </p>
+        )}
 
         {purchaseAction && (
           <div className="space-y-1 border-t border-[rgb(var(--border))] pt-4">

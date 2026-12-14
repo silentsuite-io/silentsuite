@@ -150,7 +150,7 @@ web app or the mobile app and point it at your server:
 After the first account exists the bootstrap token is no longer needed; use the
 plain domain (`https://sync.example.com`) in your other apps.
 
-Your data is end-to-end encrypted. The server never sees your plaintext calendar entries, contacts, or tasks.
+Your data is end-to-end encrypted by default. [External sharing](../user-guide/external-sharing.md) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ## 5. Close Signups
 

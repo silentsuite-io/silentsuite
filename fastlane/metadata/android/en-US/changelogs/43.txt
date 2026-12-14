@@ -1,0 +1,1 @@
+Sign in with an authenticator or recovery code if you use two-factor authentication. Read Markdown in Notes and preview it while editing. Android now stops you from deleting a notebook if it contains a note the app cannot display.
