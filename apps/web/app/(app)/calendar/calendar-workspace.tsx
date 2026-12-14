@@ -343,18 +343,17 @@ function CalendarPageBody() {
     [currentView, currentDate, firstDayOfWeek],
   )
 
-  const visibleCalendarIds = useMemo(
-    () => {
-      const visibleIds = calendars.filter((calendar) => calendar.visible).map((calendar) => calendar.id)
-      const ids = calendars.length === 0 ? ['default'] : visibleIds
-      return new Set(custom?.calendars.length ? ids.filter(id => custom.calendars.includes(id)) : ids)
-    },
-    [calendars, custom],
-  )
+  // Search covers all visible calendars, even when the agenda shows a subset.
+  const visibleCalendarIds = useMemo(() => new Set(calendars.length === 0
+    ? ['default']
+    : calendars.filter(calendar => calendar.visible).map(calendar => calendar.id)), [calendars])
+  const viewCalendarIds = useMemo(() => custom?.calendars.length
+    ? new Set(custom.calendars.filter(id => visibleCalendarIds.has(id)))
+    : visibleCalendarIds, [custom, visibleCalendarIds])
 
   const visibleEvents = useMemo(
-    () => events.filter((event) => visibleCalendarIds.has(event.calendarId ?? 'default')),
-    [events, visibleCalendarIds],
+    () => events.filter((event) => viewCalendarIds.has(event.calendarId ?? 'default')),
+    [events, viewCalendarIds],
   )
 
   useEffect(() => {
@@ -713,16 +712,20 @@ function CalendarPageBody() {
           <div className={`flex flex-col flex-1 min-h-0 ${custom ? 'md:overflow-y-auto' : 'md:hidden'}`}>
             {custom || mobileCalendarMode === 'agenda' ? (
               <PullToRefresh>
-                <AgendaView
-                  events={visibleEvents}
-                  currentDate={currentDate}
-                  calendars={calendars}
-                  mode={custom?.days ?? 'upcoming'}
-                  onEventClick={(id, instanceDate) => {
-                    setSelectedEvent(id)
-                    setEventInstanceDate(instanceDate)
-                  }}
-                />
+                {custom?.calendars.length && viewCalendarIds.size === 0 ? (
+                  <p className="p-4 text-center text-sm text-[rgb(var(--muted))]">{customText('unavailable')}</p>
+                ) : (
+                  <AgendaView
+                    events={visibleEvents}
+                    currentDate={currentDate}
+                    calendars={calendars}
+                    mode={custom?.days ?? 'upcoming'}
+                    onEventClick={(id, instanceDate) => {
+                      setSelectedEvent(id)
+                      setEventInstanceDate(instanceDate)
+                    }}
+                  />
+                )}
               </PullToRefresh>
             ) : (
               <div className="mobile-calendar-grid-scroll flex flex-1 min-h-[520px] overflow-x-auto overflow-y-hidden pb-1">
