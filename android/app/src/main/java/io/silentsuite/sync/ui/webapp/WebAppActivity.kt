@@ -247,6 +247,7 @@ class WebAppActivity : BaseActivity() {
         // A comment preserves the exported HTML and its CSP script hashes.
         val languageMarker = "<!--android-web-language:$webLanguage-->".toByteArray()
 
+        var pageFailed = false
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val load = if (request.isForMainFrame) channel?.startMainRequest() else null
@@ -288,6 +289,7 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                pageFailed = false
                 channel?.navigationStarted()
             }
 
@@ -304,11 +306,17 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) channel?.navigationRefused()
+                if (request.isForMainFrame) {
+                    pageFailed = true
+                    channel?.navigationRefused()
+                }
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                if (request.isForMainFrame) channel?.navigationRefused()
+                if (request.isForMainFrame) {
+                    pageFailed = true
+                    channel?.navigationRefused()
+                }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -338,11 +346,13 @@ class WebAppActivity : BaseActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (view.canGoBack()) {
+                // A failed page and the sign-in form have no menu. Recovery must work without the bridge.
+                val url = view.url
+                val atLogin = url.isNullOrEmpty() || url == "about:blank" || Uri.parse(url).path == bundle.startPath
+                if (isHome && (pageFailed || (atLogin && !view.canGoBack())) && matchesBoundRow(row)) {
+                    openNativeDashboard(row, leaveWeb = false)
+                } else if (view.canGoBack()) {
                     view.goBack()
-                } else if (isHome && (view.url == null || view.url?.substringBefore('#') == bundle.originUrl + bundle.startPath)) {
-                    // Sign-in has no header. Keep the exact account reachable offline, before the bridge is ready.
-                    if (matchesBoundRow(row)) openNativeDashboard(row, leaveWeb = false)
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
