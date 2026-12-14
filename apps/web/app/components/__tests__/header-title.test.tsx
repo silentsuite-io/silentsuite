@@ -62,6 +62,30 @@ describe('Header route title', () => {
     expect(document.title).toBe('SilentSuite')
   })
 
+  it('opens the native overview only in the Android header', async () => {
+    const browser = renderHeader('en')
+    fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+    expect(screen.queryByRole('menuitem', { name: en.AndroidSettings.openSyncOverview })).toBeNull()
+    browser.unmount()
+
+    nav.android = true
+    const port = Object.assign(new EventTarget(), { postMessage: vi.fn() })
+    vi.stubGlobal('silentSuiteAndroidSettings', port)
+    try {
+      renderHeader('en')
+      fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: en.AndroidSettings.openSyncOverview }))
+      const request = JSON.parse(port.postMessage.mock.calls[0]![0])
+      expect(request).toMatchObject({ operation: 'openSyncOverview', args: {} })
+      port.dispatchEvent(new MessageEvent('message', {
+        data: JSON.stringify({ version: 1, id: request.id, ok: true, result: null }),
+      }))
+      expect(screen.queryByRole('menu')).toBeNull()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it.each([['/tasks/', 'Tasks'], ['/contacts/', 'Contacts']])('shows %s with the bundled header actions', (path, title) => {
     nav.android = true
     nav.pathname = path

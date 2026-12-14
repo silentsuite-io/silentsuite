@@ -77,6 +77,7 @@ describe('BottomNav', () => {
     // jsdom does not evaluate media queries, so assert the Tailwind classes the
     // (app)/layout.tsx `pb-20 md:pb-4` main padding is paired with.
     const mobileNav = renderNav('/notes')
+    expect(mobileNav).not.toHaveClass('border-t')
     expect(mobileNav).toHaveClass('fixed', 'bottom-0', 'md:hidden', 'bottom-nav-safe')
   })
 

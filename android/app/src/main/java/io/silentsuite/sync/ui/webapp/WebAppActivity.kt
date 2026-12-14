@@ -31,7 +31,6 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -323,14 +322,7 @@ class WebAppActivity : BaseActivity() {
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            if (isInternalEntry) {
-                val fallback = Button(this@WebAppActivity).apply {
-                    setText(R.string.web_home_dashboard)
-                    setOnClickListener { openNativeDashboard(row, leaveWeb = false) }
-                }
-                addView(fallback)
-                if (isHome) homeStatus = WebHomeStatus(this@WebAppActivity, row, this)
-            }
+            if (isHome) homeStatus = WebHomeStatus(this@WebAppActivity, row, this)
             addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         ViewCompat.setOnApplyWindowInsetsListener(container) { v, insets ->
@@ -348,6 +340,9 @@ class WebAppActivity : BaseActivity() {
             override fun handleOnBackPressed() {
                 if (view.canGoBack()) {
                     view.goBack()
+                } else if (isHome && (view.url == null || view.url?.substringBefore('#') == bundle.originUrl + bundle.startPath)) {
+                    // Sign-in has no header. Keep the exact account reachable offline, before the bridge is ready.
+                    if (matchesBoundRow(row)) openNativeDashboard(row, leaveWeb = false)
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()

@@ -296,6 +296,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
         ) : (
           <>
             <SettingsGroup title={t('account')} id="account">
+              {action(t('openSyncOverview'), { operation: 'openSyncOverview', args: {} })}
               <div className="flex flex-wrap gap-2">
                 {action(t('switchAccount'), { operation: 'openAccountPicker', args: {} })}
                 {action(t('addAccount'), { operation: 'addAccount', args: {} })}
@@ -320,7 +321,6 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               <Toggle label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
               {account?.hasLegacyWifiNetwork && action(t('removeSavedWifi'), { operation: 'clearLegacyWifiNetwork', args: {} })}
               <Toggle label={t('preferTasksOrg')} checked={device?.preferTasksOrg} onChange={enabled => void run({ operation: 'setPreferTasksOrg', args: { enabled } })} />
-              {action(t('openSyncOverview'), { operation: 'openSyncOverview', args: {} })}
             </SettingsGroup>
             <SettingsGroup title={t('nativeNotes')}>
               <Toggle label={t('enableNativeNotes')} checked={account?.notesEnabled} onChange={enabled => void run({ operation: 'setNotesEnabled', args: { enabled } })} />
