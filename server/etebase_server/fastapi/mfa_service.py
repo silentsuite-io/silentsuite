@@ -335,6 +335,8 @@ def ip_digest(request: Request) -> str | None:
 
 def rate_limit_wait(scope, limit, now, *, window=None, **filters) -> int:
     """Wait for a slot in a rolling window, scope-wide if no filters are given."""
+    if limit == 0:
+        return 0
     duration = window if window is not None else RATE_LIMIT_WINDOW
     events = MfaRateLimitEvent.objects.filter(scope=scope, created_at__gt=now - duration, **filters)
     recent = events.aggregate(total=Count("pk"), oldest=Min("created_at"))

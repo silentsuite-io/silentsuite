@@ -28,6 +28,12 @@ MFA_KEY = base64.urlsafe_b64encode(b"k" * 32).decode("ascii").rstrip("=")
 MFA_KEY_BYTES = b"k" * 32
 
 
+@pytest.mark.django_db
+def test_zero_rate_limit_allows_request(monkeypatch):
+    monkeypatch.setitem(mfa_service.RATE_LIMITS, "login", (0, 0))
+    assert mfa_service.check_rate_limit("login", user=None, ip_hash="test") == 0
+
+
 @pytest.fixture
 def mfa_env(settings):
     settings.ETEBASE_MFA_ENCRYPTION_KEY = MFA_KEY
