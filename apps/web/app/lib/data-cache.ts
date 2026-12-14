@@ -84,6 +84,17 @@ let dbPromise: Promise<IDBDatabase> | null = null
 let encryptedCacheAvailableForTests: boolean | null = null
 let envelopeKey: CryptoKey | null = null
 let envelopeReady = false
+/**
+ * The account the in-memory envelope key was loaded or made for, as cacheOwner named it in that
+ * account epoch; null when that is not known. Only that account's key is put back (restoreEnvelopeKey).
+ */
+let envelopeOwner: string | null = null
+/**
+ * The account this tab last confirmed the cache belongs to (ensureFingerprint), and the account
+ * epoch it did so in. A seal falls back to the in-memory envelope key only for that account, in
+ * that epoch (restoreEnvelopeKey).
+ */
+let cacheOwner: { accountFingerprint: string; accountEpoch: number } | null = null
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -256,10 +267,12 @@ export async function ensureEncryptedEnvelope(accountEpoch?: number): Promise<bo
   if (!hasWebCrypto()) {
     envelopeKey = null
     envelopeReady = false
+    envelopeOwner = null
     return false
   }
 
   if (envelopeKey && envelopeReady) return true
+  const loadedFor = () => accountEpoch !== undefined && cacheOwner?.accountEpoch === accountEpoch ? cacheOwner.accountFingerprint : null
 
   try {
     const existing = await getStoredEnvelopeKey()
@@ -267,6 +280,7 @@ export async function ensureEncryptedEnvelope(accountEpoch?: number): Promise<bo
     if (existing) {
       envelopeKey = existing
       envelopeReady = true
+      envelopeOwner = loadedFor()
       return true
     }
 
@@ -280,12 +294,14 @@ export async function ensureEncryptedEnvelope(accountEpoch?: number): Promise<bo
     if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
     envelopeKey = adopted
     envelopeReady = true
+    envelopeOwner = loadedFor()
     return true
   } catch (err) {
     if (err instanceof AccountBoundaryChangedError) throw err
     logger.warn('[data-cache] encrypted envelope unavailable', err)
     envelopeKey = null
     envelopeReady = false
+    envelopeOwner = null
     return false
   }
 }
@@ -306,18 +322,95 @@ async function encryptContent(content: string): Promise<{ iv: number[]; ct: numb
 }
 
 /**
+ * Puts this tab's in-memory envelope key back when the stored one is gone, as
+ * another tab's session end deletes it while this tab is still signed in, and
+ * resolves the key to seal with: the stored one, when another tab put one back
+ * first. Only for the caller's account epoch, in which this tab confirmed the
+ * cache's account, only for a key this tab loaded or made for that account (a
+ * tab signed out and signed in as another account keeps the first account's key
+ * in memory), and only while the cache's meta still names that account;
+ * the check and the put share one transaction, which aborts when the epoch
+ * moves before it commits. Only for that account's note text, and only when the
+ * caller asks (sealQueuePayload's `putKeyBack`): the held-text writer does, while
+ * that account's session-ended record says its session ended here, as held note
+ * text is the one write an ended session's queue still takes; an ordinary note
+ * save, which that queue refuses, does not. Null when no key may be
+ * put back, as a seal with no stored key answers; putStoredEnvelopeKey throws
+ * there instead, as a new key's setup must.
+ */
+async function restoreEnvelopeKey(accountEpoch: number | undefined, associatedData: string): Promise<CryptoKey | null> {
+  const key = envelopeKey
+  const owner = cacheOwner
+  if (accountEpoch === undefined || !key || !envelopeReady || owner?.accountEpoch !== accountEpoch) return null
+  if (envelopeOwner !== owner.accountFingerprint) return null
+  if (!associatedData.startsWith(`${owner.accountFingerprint}|notes|`)) return null
+  const db = await openDB()
+  return new Promise<CryptoKey | null>((resolve, reject) => {
+    const tx = db.transaction([STORE_CRYPTO, STORE_META], 'readwrite')
+    const cryptoStore = tx.objectStore(STORE_CRYPTO)
+    const metaStore = tx.objectStore(STORE_META)
+    const metaReq = metaStore.get(META_KEY)
+    let settled = false
+    let adopted: CryptoKey | null = null
+    const fail = (error: unknown) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
+    metaReq.onsuccess = () => {
+      // The cache is another account's now, or no account's: this tab's key is not put there.
+      if ((metaReq.result as CacheMeta | undefined)?.accountFingerprint !== owner.accountFingerprint) return
+      const existingReq = cryptoStore.get(ENVELOPE_KEY)
+      existingReq.onsuccess = () => {
+        const existing = existingReq.result as CryptoKey | undefined
+        adopted = existing ?? key
+        if (!existing) cryptoStore.put(key, ENVELOPE_KEY)
+        const commitGuard = metaStore.get(META_KEY)
+        commitGuard.onsuccess = () => {
+          try {
+            assertCurrentAccountEpoch(accountEpoch)
+          } catch {
+            fail(new AccountBoundaryChangedError())
+            try { tx.abort() } catch { /* transaction already finished */ }
+          }
+        }
+        commitGuard.onerror = () => fail(commitGuard.error)
+      }
+      existingReq.onerror = () => fail(existingReq.error)
+    }
+    metaReq.onerror = () => fail(metaReq.error)
+    tx.oncomplete = () => {
+      if (settled) return
+      settled = true
+      resolve(adopted)
+    }
+    tx.onerror = () => fail(tx.error)
+    tx.onabort = () => fail(tx.error ?? new DOMException('Transaction aborted', 'AbortError'))
+  })
+}
+
+/**
  * Seal offline-queue custody (#744 K4) under the freshly re-read stored
- * envelope key, with the record identity as AES-GCM associated data. Returns
- * null when no stored key exists; a key-read error throws to the caller.
+ * envelope key, with the record identity as AES-GCM associated data. When no
+ * stored key exists, it returns null, unless the caller passes `putKeyBack`, as
+ * only the held note-text writer does, and it resolves true: then it seals note
+ * text with this tab's in-memory key and puts that key back, as
+ * restoreEnvelopeKey allows. It is asked only when no key is stored, after the
+ * end that deleted the key wrote its session-ended record. A key-read error
+ * throws to the caller.
  */
 export async function sealQueuePayload(
   plaintext: string,
   associatedData: string,
   accountEpoch?: number,
+  options?: { putKeyBack?: () => Promise<boolean> },
 ): Promise<{ iv: number[]; ct: number[] } | null> {
   if (!hasWebCrypto()) return null
-  const key = await getStoredEnvelopeKey()
+  const stored = await getStoredEnvelopeKey()
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
+  const putKeyBack = !stored && options?.putKeyBack ? await options.putKeyBack() : false
+  if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
+  const key = stored ?? (putKeyBack ? await restoreEnvelopeKey(accountEpoch, associatedData) : null)
   if (!key) return null
   const iv = new Uint8Array(12)
   globalThis.crypto.getRandomValues(iv)
@@ -386,6 +479,18 @@ export async function openQueuePayload(
     }
   }
   return { kind: 'unreadable' }
+}
+
+/**
+ * Whether the stored envelope key opens offline-queue custody sealed under
+ * `associatedData`. One sealed with a key that a session end deleted since does
+ * not: queued after that end, it would open nowhere once the tab that sealed it
+ * is gone. Only the answer leaves this function.
+ */
+export async function storedEnvelopeKeyOpens(sealed: { iv: number[]; ct: number[] }, associatedData: string): Promise<boolean> {
+  if (!hasWebCrypto()) return false
+  const stored = await getStoredEnvelopeKey()
+  return stored !== null && await tryOpen(stored, sealed.iv, sealed.ct, associatedData) !== null
 }
 
 /** Lowercase-hex SHA-256 of a JSON canonical form. Only ever stored inside sealed payloads. */
@@ -710,6 +815,8 @@ export async function clearAll(current?: () => boolean): Promise<void> {
   if (current && !current()) throw new AccountBoundaryChangedError()
   envelopeKey = null
   envelopeReady = false
+  envelopeOwner = null
+  cacheOwner = null
   try {
     const db = await openDB()
     await new Promise<void>((resolve, reject) => {
@@ -821,7 +928,10 @@ export async function ensureFingerprint(accountFingerprint: string, accountEpoch
   if (result.eraseEnvelope && (!pendingSignOutCurrent || pendingSignOutCurrent())) {
     envelopeKey = null
     envelopeReady = false
+    envelopeOwner = null
   }
+  // The cache's meta names this account now, as this tab confirmed in this epoch.
+  if (accountEpoch !== undefined) cacheOwner = { accountFingerprint, accountEpoch }
   if (result.invalidated) {
     logger.warn('[data-cache] fingerprint or schema mismatch, clearing cache')
   }
@@ -941,6 +1051,8 @@ export async function _resetForTests(): Promise<void> {
   encryptedCacheAvailableForTests = null
   envelopeKey = null
   envelopeReady = false
+  envelopeOwner = null
+  cacheOwner = null
   pagePins = new Map()
   pagePinsOnly = false
 }
@@ -954,4 +1066,5 @@ export function _setEncryptedCacheAvailableForTests(value: boolean | null): void
 export function _setEnvelopeKeyForTests(key: CryptoKey | null): void {
   envelopeKey = key
   envelopeReady = key !== null
+  envelopeOwner = key ? cacheOwner?.accountFingerprint ?? null : null
 }

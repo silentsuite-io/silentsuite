@@ -28,7 +28,8 @@ globalThis.fetch = vi.fn(async (input: unknown) => {
 
 // Runs once, just before the kept records leave the queue: a replay in another tab.
 // beforeGetAll runs before each read of the whole queue, the one a failed keep makes to keep items whole included.
-const hooks = vi.hoisted(() => ({ beforeRemove: null as null | (() => Promise<void>), beforePut: null as null | (() => Promise<void>), beforeGetAll: null as null | (() => Promise<void>) }))
+// beforeTextRead runs before each read of the note text queued after a session end.
+const hooks = vi.hoisted(() => ({ beforeRemove: null as null | (() => Promise<void>), beforePut: null as null | (() => Promise<void>), beforeGetAll: null as null | (() => Promise<void>), beforeTextRead: null as null | (() => Promise<void>) }))
 vi.mock('@/app/lib/offline-queue', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/app/lib/offline-queue')>()
   return {
@@ -45,12 +46,16 @@ vi.mock('@/app/lib/offline-queue', async (importOriginal) => {
       await hooks.beforeGetAll?.()
       return real.getAll(...args)
     },
+    getNoteTextQueuedAfterSessionEnd: async () => {
+      await hooks.beforeTextRead?.()
+      return real.getNoteTextQueuedAfterSessionEnd()
+    },
   }
 })
 
 import { AccountBoundaryChangedError, getAccountEpoch } from '@/app/lib/account-epoch'
 import { clearAll as clearDataCache, ensureEncryptedEnvelope, ensureFingerprint, getItemsByType, openQueuePayload, putItem, putKeptItems, sealQueuePayload, _resetForTests as resetDataCache } from '@/app/lib/data-cache'
-import { getAll, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, remove, replay, _resetForTests as resetQueue, _setEncryptedQueuePersistenceAvailableForTests, type ConfirmedRemoteMutation, type QueueEntry } from '@/app/lib/offline-queue'
+import { clearAll as clearQueue, clearOtherAccounts, getAll, getNoteTextQueuedAfterSessionEnd, hasSessionEnded, holdQueueForSessionEnd, holdReplayLock, insertIfNoOutstanding, putKeptEntries, remove, reopenAfterSessionEnd, replay, _resetForTests as resetQueue, _setEncryptedQueuePersistenceAvailableForTests, type ConfirmedRemoteMutation, type QueueEntry } from '@/app/lib/offline-queue'
 import {
   deleteExpiredKeptChanges,
   deleteKeptChanges,
@@ -64,6 +69,7 @@ import {
   MAX_KEEP_ROUNDS,
   readKeptChangeIds,
   readKeptChangesSummary,
+  refreshKeptChanges,
   ReplayLockNotGrantedError,
   reportNotKept,
   reportUnreadableKeptChanges,
@@ -80,12 +86,18 @@ const fixture = JSON.parse(readFileSync(new URL('../../../../../packages/core/fi
 let account: KeepingAccount
 let fingerprint: string
 
-async function deleteDatabase(name: string) {
+/**
+ * Deletes a database before a test. A refresh an earlier test started without waiting for it can open
+ * the database again after the reset closed it; a delete that then resolved on `blocked` would leave
+ * that test's records for the next one. So a blocked delete closes the module's connection again and
+ * waits until the database is gone.
+ */
+async function deleteDatabase(name: string, closeConnection: () => Promise<void>) {
   await new Promise<void>((resolve) => {
     const req = indexedDB.deleteDatabase(name)
     req.onsuccess = () => resolve()
     req.onerror = () => resolve()
-    req.onblocked = () => resolve()
+    req.onblocked = () => { void closeConnection() }
   })
 }
 
@@ -107,11 +119,14 @@ beforeEach(async () => {
   await _resetKeptChangesForTests()
   await resetQueue()
   await resetDataCache()
-  for (const name of ['silentsuite-kept-changes', 'silentsuite-offline-queue', 'silentsuite-data-cache']) await deleteDatabase(name)
+  await deleteDatabase('silentsuite-kept-changes', _resetKeptChangesForTests)
+  await deleteDatabase('silentsuite-offline-queue', resetQueue)
+  await deleteDatabase('silentsuite-data-cache', resetDataCache)
   requests.length = 0
   hooks.beforeRemove = null
   hooks.beforePut = null
   hooks.beforeGetAll = null
+  hooks.beforeTextRead = null
 })
 afterEach(() => uninstallLocks())
 
@@ -1513,6 +1528,179 @@ describe('Delete now (#1267)', () => {
       release!()
     }
     expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+  })
+})
+
+describe('note text a tab still signed in stored after another tab\'s session end (#1267)', () => {
+  /** Another tab ends the account's session: it keeps the queue, clears it and records that the session ended. */
+  async function sessionEndedInAnotherTab() {
+    const hold = await holdQueueForSessionEnd(fingerprint, 1000)
+    await keepChanges({ account, accountFingerprint: fingerprint, current: () => true, hold: hold! })
+    await clearQueue(undefined, true)
+    hold!.release()
+  }
+
+  /** This tab, still signed in, stores held note text: the one write the ended queue takes. */
+  async function storeHeldTextAfterEnd(itemUid: string): Promise<QueueEntry> {
+    await ensureFingerprint(fingerprint, getAccountEpoch())
+    expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
+    const sealed = await sealQueuePayload(notePayload, `${fingerprint}|notes|${itemUid}`, getAccountEpoch(), { putKeyBack: () => hasSessionEnded(fingerprint) })
+    expect(await insertIfNoOutstanding(
+      { type: 'sealed-update', collectionType: 'notes', collectionUid: 'notebook-1', itemUid, sealed: sealed!, rev: 1, held: 'base-changed' },
+      { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint },
+    )).toBe(true)
+    const record = (await getAll()).find((entry) => entry.itemUid === itemUid)
+    expect(record).toBeDefined()
+    return record!
+  }
+
+  /** What the sign-in page reads. */
+  async function signInPageSummary() {
+    await refreshKeptChanges()
+    return useKeptChangesStore.getState().summary
+  }
+
+  it('the sign-in page counts it apart from the changes kept with the account key, and the kept ids Log out adds to its queue count leave it out', async () => {
+    await queueHeldNote()
+    await sessionEndedInAnotherTab()
+    const stored = await storeHeldTextAfterEnd('note-2')
+
+    const summary = await signInPageSummary()
+
+    expect(summary).toMatchObject({ count: 1, storedAfterEnd: { count: 1, keptUntil: stored.createdAt + KEPT_CHANGES_MS } })
+    expect(summary!.ids).toHaveLength(2)
+    expect(await readKeptChangeIds()).toHaveLength(1)
+  })
+
+  it('the sign-in page counts it when nothing else is kept', async () => {
+    await sessionEndedInAnotherTab()
+    await storeHeldTextAfterEnd('note-1')
+
+    expect(await signInPageSummary()).toMatchObject({ count: 0, storedAfterEnd: { count: 1 } })
+  })
+
+  it('Delete now deletes it with the kept changes the notice counted, and leaves text stored after it counted', async () => {
+    await queueHeldNote()
+    await sessionEndedInAnotherTab()
+    await storeHeldTextAfterEnd('note-2')
+    const counted = (await signInPageSummary())!.ids
+    // More text stored while the notice asks.
+    const later = await storeHeldTextAfterEnd('note-3')
+
+    expect(await deleteKeptChangesNow(counted)).toBe(2)
+
+    expect((await getAll()).map((record) => record.id)).toEqual([later.id])
+    expect(await readKeptChangeIds()).toEqual([])
+    expect(await signInPageSummary()).toMatchObject({ count: 0, storedAfterEnd: { count: 1 } })
+  })
+
+  it('Delete now leaves it once a sign-in as the account in another tab made it that session\'s text again', async () => {
+    await sessionEndedInAnotherTab()
+    const stored = await storeHeldTextAfterEnd('note-1')
+    const counted = (await signInPageSummary())!.ids
+    await reopenAfterSessionEnd(fingerprint)
+
+    expect(await deleteKeptChangesNow(counted)).toBe(0)
+
+    expect((await getAll()).map((record) => record.id)).toEqual([stored.id])
+  })
+
+  it('a queue that cannot be read keeps the text the sign-in page last counted, with its id for Delete now, while the kept changes still update', async () => {
+    await queueHeldNote()
+    await sessionEndedInAnotherTab()
+    const stored = await storeHeldTextAfterEnd('note-2')
+    const shown = await signInPageSummary()
+    expect(shown).toMatchObject({ count: 1, storedAfterEnd: { count: 1 } })
+    // The kept change goes, and the queue then cannot be read: the text is not taken for gone.
+    await deleteKeptChanges(undefined, fingerprint)
+    let failedReads = 0
+    hooks.beforeTextRead = async () => { failedReads += 1; throw new DOMException('synthetic: the queue cannot be read', 'UnknownError') }
+
+    const summary = await signInPageSummary()
+
+    expect(failedReads).toBeGreaterThan(0)
+    expect(summary).toMatchObject({ count: 0, storedAfterEnd: shown!.storedAfterEnd })
+    expect(summary!.ids).toEqual([`text-after-end:${stored.id}`])
+    // Once the queue reads again, the count is read from it.
+    hooks.beforeTextRead = null
+    expect(await signInPageSummary()).toMatchObject({ count: 0, storedAfterEnd: { count: 1 } })
+    expect(await deleteKeptChangesNow(summary!.ids)).toBe(1)
+    expect(await signInPageSummary()).toBeNull()
+  })
+
+  it('another account\'s start deletes it, as it deletes this account\'s kept changes, a sign-up included, also when nothing is kept; this account\'s start keeps it', async () => {
+    await sessionEndedInAnotherTab()
+    const stored = await storeHeldTextAfterEnd('note-1')
+    // Nothing was kept: the sign-in page counts the text alone.
+    expect(await readKeptChangeIds()).toEqual([])
+    expect(await signInPageSummary()).toMatchObject({ count: 0, storedAfterEnd: { count: 1 } })
+
+    // A start's return of kept changes, as every session start runs it.
+    await restoreKeptChanges({ account, accountFingerprint: fingerprint, accountEpoch: getAccountEpoch() })
+    expect((await getNoteTextQueuedAfterSessionEnd()).map((record) => record.id)).toEqual([stored.id])
+
+    await restoreKeptChanges({ account, accountFingerprint: 'another account', accountEpoch: getAccountEpoch() })
+    expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
+    expect(await signInPageSummary()).toBeNull()
+  })
+
+  it('another account\'s start that cannot use the cache deletes it too', async () => {
+    await sessionEndedInAnotherTab()
+    await storeHeldTextAfterEnd('note-1')
+
+    // What a start whose cache fingerprint check failed runs (use-etebase-store).
+    await deleteOtherKeptChanges('another account', getAccountEpoch())
+
+    expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
+  })
+
+  it('goes 30 days after it was stored, at the next start', async () => {
+    await sessionEndedInAnotherTab()
+    const stored = await storeHeldTextAfterEnd('note-1')
+
+    await deleteExpiredKeptChanges(stored.createdAt + KEPT_CHANGES_MS - 1)
+    expect((await getAll()).map((record) => record.id)).toEqual([stored.id])
+    await deleteExpiredKeptChanges(stored.createdAt + KEPT_CHANGES_MS)
+
+    expect(await getAll()).toEqual([])
+    expect(await signInPageSummary()).toBeNull()
+  })
+
+  it('is not counted past 30 days, before a start deletes it', async () => {
+    // The session ended, and the text was stored a second later, just over 30 days ago.
+    const ended = Date.now() - KEPT_CHANGES_MS - 2_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(ended)
+    try {
+      await sessionEndedInAnotherTab()
+      clock.mockReturnValue(ended + 1_000)
+      await storeHeldTextAfterEnd('note-1')
+    } finally {
+      clock.mockRestore()
+    }
+
+    // Still text stored after the session ended, only too old to count.
+    expect(await getNoteTextQueuedAfterSessionEnd()).toHaveLength(1)
+    expect(await signInPageSummary()).toBeNull()
+  })
+
+  it('never deletes, by age, a record of an account whose session did not end', async () => {
+    // Queued at time 100, by a session that is still on.
+    const record = await queueHeldNote()
+
+    await deleteExpiredKeptChanges(100 + KEPT_CHANGES_MS * 2)
+
+    expect((await getAll()).map((entry) => entry.id)).toEqual([record.id])
+  })
+
+  it('another account\'s sign-in deletes it', async () => {
+    await sessionEndedInAnotherTab()
+    await storeHeldTextAfterEnd('note-1')
+
+    // Every sign-in removes other accounts' queue records (clearOtherAccounts, use-auth-store).
+    await clearOtherAccounts('another synthetic account')
+
+    expect(await getAll()).toEqual([])
+    expect(await signInPageSummary()).toBeNull()
   })
 })
 
