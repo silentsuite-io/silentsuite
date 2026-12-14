@@ -574,7 +574,10 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
 }) {
   const collections = useEtebaseStore((s) => s.collections)
   const [listed, setListed] = useState<Grant[] | undefined>(enabled ? automatic : undefined)
-  useEffect(() => { if (automatic && enabled) setListed(automatic) }, [automatic, enabled])
+  useEffect(() => {
+    if (!enabled) setListed(undefined)
+    else if (automatic) setListed(automatic)
+  }, [automatic, enabled])
   const [manualPairing, setManualPairing] = useState(false)
   const [pairingRound, setPairingRound] = useState(0)
   const { waiting, failed } = useWaitingPairings(session, pairing || manualPairing, refresh, pairingRound, setListed)

@@ -1044,6 +1044,18 @@ it('recovers a lost finish via both lists and cancels the waiting grant even aft
   expect(screen.queryByText('Waiting for your agent to collect access')).toBeNull()
 })
 
+it('clears the automatic list on toggle-off and still allows manual listing', async () => {
+  const { state } = useAgentFetch()
+  state.grants = [pairedGrant]
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  await screen.findByText('My desk')
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  expect(screen.queryByText('My desk')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  await screen.findByText('My desk')
+})
+
 it('recovers an abandoned preparation through List shares without write access or the opt-in', async () => {
   const { state, waiting, paths } = useAgentFetch()
   state.waiting = [{ ...waiting, state: 'preparing' }]
