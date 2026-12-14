@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 import ssl
 import stat
 import subprocess
@@ -235,6 +236,22 @@ def test_preflight_symlinked_handoff(monkeypatch, client, tmp_path, capsys):
     client.assert_not_called()
     error = capsys.readouterr().err
     assert "symlinks" in error and "revoke" not in error and str(link) not in error
+    assert not list((tmp_path / "agent" / "shares").iterdir())
+
+
+def test_terminate_while_waiting(monkeypatch, client, tmp_path):
+    previous = signal.getsignal(signal.SIGTERM)
+    handoff = tmp_path.resolve() / "challenge"
+    client.return_value.getresponse.return_value = reply(201, START)
+
+    def terminate(seconds):
+        assert handoff.exists()
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+
+    pair.time.sleep.side_effect = terminate
+    assert run(monkeypatch, ARGS + ["--handoff-file", str(handoff)]) == 130
+    assert signal.getsignal(signal.SIGTERM) == previous
+    assert not handoff.exists()
     assert not list((tmp_path / "agent" / "shares").iterdir())
 
 

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import stat
 import sys
 import time
@@ -296,6 +297,7 @@ def main(args):
     if not handoff and not stdout_is_interactive():
         print("Redirected output requires --handoff-file in a private directory.", file=sys.stderr)
         return 2
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
     try:
         return _pair(server, web, request, handoff)
     except KeyboardInterrupt:
@@ -304,3 +306,5 @@ def main(args):
     except Exception:
         # Even exception text can contain a response body or a private path.
         return _fail("Could not complete pairing. " + _RECOVERY)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
