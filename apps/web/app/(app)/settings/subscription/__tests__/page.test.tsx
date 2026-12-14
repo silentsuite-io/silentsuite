@@ -846,6 +846,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     render(<SubscriptionPage />)
 
     await screen.findByText(/subscription will be cancelled/i)
+    expect(screen.queryByText(/what made you cancel/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /reactivate/i })).not.toBeInTheDocument()
   })
 })
@@ -1021,6 +1022,7 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     await confirmCancellation()
     const dialog = screen.getByRole('dialog')
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Try again.')
+    expect(screen.queryByText(/what made you cancel/i)).not.toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: /^cancel subscription$/i }))
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
     retry.release(json({}))
@@ -1328,6 +1330,9 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     await confirmCancellation()
 
     expect(await screen.findByText(/subscription will be cancelled/i)).toBeInTheDocument()
+    expect(screen.getByText(/what made you cancel/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Email feedback' }))
+      .toHaveAttribute('href', 'mailto:support@silentsuite.io?subject=Subscription%20feedback')
     expect(calls.cancels).toBe(1)
     expect(calls.gets).toBeGreaterThanOrEqual(2)
     expect(screen.queryByRole('dialog', { name: /cancel your subscription/i })).not.toBeInTheDocument()

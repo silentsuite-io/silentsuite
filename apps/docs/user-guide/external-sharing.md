@@ -3,9 +3,9 @@
 External sharing gives another app, a service or an AI agent access to calendars, task lists, address books or notebooks you pick. The recipient signs in with its own username and password and reads the collections over CalDAV, CardDAV or WebDAV. A Scheduling share is different: it lets a booking service see when you are busy and add bookings, without seeing your events. It is experimental and off by default.
 
 ::: warning Shared collections are not end-to-end encrypted
-The server normally stores your data encrypted and has no key to read it. A share works differently: so the other app can reach a collection, SilentSuite keeps a readable copy of it on the server for as long as the share exists. A Scheduling share keeps your combined busy times and the bookings people make readable instead. Collections you don't share stay end-to-end encrypted.
+SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. A Scheduling share keeps your combined busy times and bookings readable instead. The server also stores the recipient label and the time zone you enter. Collections you don't share stay end-to-end encrypted.
 
-Revoking a share deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
+[Revoking a share](#stop-sharing) deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
 :::
 
 ## Turn It On
@@ -14,6 +14,12 @@ Revoking a share deletes the readable copy and the login, so the recipient loses
 2. Open the External sharing page from that setting to create and manage shares.
 
 Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
+
+## Stop Sharing
+
+Turning off **External sharing** stops this browser from updating Full access and Read only shares. Every signed-in browser that can make changes keeps Scheduling shares current. Existing shares stay active.
+
+Under **Settings → Experimental → External sharing**, open **Manage existing shares** and select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop.
 
 ## Create a Share
 

@@ -205,7 +205,7 @@ class WebAppActivityRuntimeTest {
             }
             assertTrue(home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0)
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-            onView(withText(R.string.web_home_dashboard)).perform(click())
+            onMain { home.onBackPressedDispatcher.onBackPressed() }
             val dashboard = awaitNativeDashboard(account)
             onMain {
                 val menu = dashboard.findViewById<NavigationView>(R.id.nav_view).menu
@@ -451,7 +451,8 @@ class WebAppActivityRuntimeTest {
                 await("the signed-out page to observe that it is offline") {
                     true.takeIf { evaluateOrNull(scenario, "navigator.onLine") == false }
                 }
-                openStatusOverview(scenario, account, R.string.web_home_dashboard)
+                UiDevice.getInstance(instrumentation).pressBack()
+                finishExactOverview(account)
                 assertTrue("native overview must work before the document issues a Settings command", replies.isEmpty())
                 assertEquals(true, WebHome.choice(context, row))
                 assertTrue(WebCalendar.get().enabledProfile(row) != null)
@@ -976,6 +977,7 @@ class WebAppActivityRuntimeTest {
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readPresentation").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "readDeviceSettings").getString("error"))
+            assertEquals("unavailable", settingsCommand(scenario, "openSyncOverview").getString("error"))
             // Next's login router changes the URL without replacing the verified login document.
             evaluate(scenario, "history.replaceState(null, '', '/calendar/'); true")
             await("the same-document Calendar route can read presentation") {
@@ -983,6 +985,8 @@ class WebAppActivityRuntimeTest {
             }
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readDeviceSettings").getString("error"))
+            postSettings(scenario, "openSyncOverview", "{}")
+            finishExactOverview(account)
             val finished = AtomicReference<(() -> Unit)?>()
             val holding = AtomicBoolean(true)
             scenario.onActivity { activity ->

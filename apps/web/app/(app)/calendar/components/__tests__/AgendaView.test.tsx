@@ -198,3 +198,19 @@ describe('AgendaView empty state', () => {
     auth.canWrite = true
   })
 })
+
+it('shows the entire custom span, excludes its end, and respects display-zone midnight', () => {
+  prefs.defaultTimezone = 'America/New_York'
+  const events = Array.from({ length: 8 }, (_, i) => makeEvent(
+    String(i), `Event ${i}`, new Date(Date.UTC(2026, 5, i + 1, 9)), new Date(Date.UTC(2026, 5, i + 1, 10)),
+  ))
+  events.push(
+    makeEvent('late', 'Late', new Date('2026-06-15T03:30Z'), new Date('2026-06-15T04:30Z')),
+    makeEvent('next', 'Next span', new Date('2026-06-15T04:00Z'), new Date('2026-06-15T05:00Z')),
+  )
+  renderWithIntl(<AgendaView mode={14} currentDate={new Date(2026, 5, 1)} events={events} />)
+  expect(screen.getByText('Event 7')).toBeVisible()
+  expect(screen.getByText('Late')).toBeVisible()
+  expect(screen.queryByText('Next span')).toBeNull()
+  expect(screen.getByText('Sun, Jun 14')).toBeVisible()
+})

@@ -27,11 +27,15 @@ const configs = {
 const contentTypes = { ...ANDROID_CONTENT_TYPES, '.map': 'application/json' }
 const { positionals: [configName, output], values } = parseArgs({
   allowPositionals: true,
-  options: { export: { type: 'string' } },
+  options: { export: { type: 'string' }, ios: { type: 'boolean' } },
 })
 if (!Object.hasOwn(configs, configName) || !output) {
   throw new Error('Usage: build-bundle.mjs <production|fixture> <output> [--export <next-export>]')
 }
+const ios = values.ios
+// Always build the store export here. An arbitrary desktop export cannot be relabelled.
+if (ios && values.export) throw new Error('iOS requires a fresh store export')
+const include = ios ? (await import('../ios/paths.mjs')).iosPath : relative => !isBrowserOnly(relative)
 const config = configs[configName]
 const exportDir = path.resolve(values.export ?? path.join(webRoot, 'out'))
 const outDir = path.resolve(output)
@@ -41,6 +45,7 @@ if (!values.export) {
   const env = {
     ...process.env,
     SILENTSUITE_DESKTOP_BUNDLE: '1',
+    SILENTSUITE_IOS_STORE: ios ? '1' : '0',
     NEXT_TELEMETRY_DISABLED: '1',
     NEXT_PUBLIC_ETEBASE_SERVER_URL: config.sync,
     NEXT_PUBLIC_BILLING_API_URL: config.billing,
@@ -81,7 +86,7 @@ const files = Object.create(null)
 // Self-hosted users can choose their own HTTPS sync origin.
 const connectSources = ['https:', 'wss:']
 for (const relative of walk(exportDir)) {
-  if (isBrowserOnly(relative)) continue
+  if (!include(relative)) continue
   const extension = path.extname(relative).toLowerCase()
   const contentType = contentTypes[extension]
   if (!contentType) throw new Error(`No content type for exported file ${relative}`)
@@ -99,7 +104,10 @@ for (const relative of walk(exportDir)) {
   writeFileSync(path.join(outDir, asset), body)
 }
 
-for (const page of ['/', '/login/', '/calendar/', '/settings/language/', '/404.html']) {
+const required = ios
+  ? JSON.parse(readFileSync(path.join(webRoot, 'app/lib/ios-pages.json'), 'utf8'))
+  : ['/login/', '/calendar/', '/settings/language/']
+for (const page of ['/', ...required, '/404.html']) {
   if (!files[page]?.contentSecurityPolicy) throw new Error(`Missing exported page ${page}`)
 }
 
@@ -107,7 +115,7 @@ cpSync(path.join(root, 'LICENSE'), path.join(outDir, 'LICENSE-AGPL-3.0.txt'))
 cpSync(path.join(webRoot, 'app', 'fonts', 'inter', 'OFL.txt'), path.join(outDir, 'OFL.txt'))
 const manifest = {
   schemaVersion: 1, config: configName, startPath: '/login/', notFoundPath: '/404.html',
-  browserDestinations, files,
+  ...(ios ? { profile: 'ios-store' } : { browserDestinations }), files,
 }
 writeFileSync(path.join(outDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
 console.log(`Packaged ${Object.keys(files).length} desktop export paths in ${outDir}`)

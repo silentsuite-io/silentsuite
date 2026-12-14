@@ -1,6 +1,6 @@
 # How to Manage Your Tasks
 
-Your tasks are end-to-end encrypted. Only your devices can read them.
+Your tasks are end-to-end encrypted by default. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that task list.
 
 In the web app your tasks are at [app.silentsuite.io/tasks](https://app.silentsuite.io/tasks). Title, due date, priority and notes are all encrypted on your device before sync.
 
@@ -67,7 +67,7 @@ With the default settings:
 
 ## Import
 
-**Settings → Import** accepts `.ics` files with `VTODO` entries and Todoist `.csv` exports. The file is parsed in your browser, so its contents never reach the server unencrypted.
+**Settings → Import** accepts `.ics` files with `VTODO` entries and Todoist `.csv` exports. Your browser parses the file and encrypts the imported items for sync.
 
 If you imported into the wrong place, use **Settings → Import → Manage imported data** to clear a task list's tasks or delete an extra task list and everything inside it.
 

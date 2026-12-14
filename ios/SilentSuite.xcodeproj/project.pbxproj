@@ -1,0 +1,114 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		A00000000000000000000001 = {
+			isa = PBXProject;
+			buildConfigurationList = D00000000000000000000001;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			knownRegions = (en, Base);
+			mainGroup = A00000000000000000000002;
+			productRefGroup = A00000000000000000000003;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A00000000000000000000004, A00000000000000000000005);
+		};
+		A00000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				B00000000000000000000001, B00000000000000000000002, B00000000000000000000003,
+				B00000000000000000000004, B00000000000000000000005, B00000000000000000000008,
+				A00000000000000000000003,
+			);
+			sourceTree = "<group>";
+		};
+		A00000000000000000000003 = {isa = PBXGroup; children = (B00000000000000000000006, B00000000000000000000007); name = Products; sourceTree = "<group>"; };
+		A00000000000000000000004 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D00000000000000000000002;
+			buildPhases = (C00000000000000000000001, C00000000000000000000002);
+			buildRules = ();
+			dependencies = ();
+			name = SilentSuite;
+			productName = SilentSuite;
+			productReference = B00000000000000000000006;
+			productType = "com.apple.product-type.application";
+		};
+		A00000000000000000000005 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D00000000000000000000003;
+			buildPhases = (C00000000000000000000003, C00000000000000000000004);
+			buildRules = ();
+			dependencies = (A00000000000000000000006);
+			name = SilentSuiteUITests;
+			productName = SilentSuiteUITests;
+			productReference = B00000000000000000000007;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		A00000000000000000000006 = {isa = PBXTargetDependency; target = A00000000000000000000004; targetProxy = A00000000000000000000007; };
+		A00000000000000000000007 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000004; remoteInfo = SilentSuite; };
+
+		B00000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentSuite/SilentSuite.swift; sourceTree = "<group>"; };
+		B00000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = folder; path = WebBundle; sourceTree = "<group>"; };
+		B00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentSuiteUITests/SignIn.swift; sourceTree = "<group>"; };
+		B00000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text; path = SilentSuiteUITests/Fixture.txt; sourceTree = "<group>"; };
+		B00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = test/Probes.swift; sourceTree = "<group>"; };
+		B00000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = SilentSuite.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = SilentSuiteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B00000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = image.png; path = "../apps/web/public/icon-512.png"; sourceTree = "<group>"; };
+		E00000000000000000000001 = {isa = PBXBuildFile; fileRef = B00000000000000000000001; };
+		E00000000000000000000002 = {isa = PBXBuildFile; fileRef = B00000000000000000000002; };
+		E00000000000000000000003 = {isa = PBXBuildFile; fileRef = B00000000000000000000003; };
+		E00000000000000000000004 = {isa = PBXBuildFile; fileRef = B00000000000000000000004; };
+		E00000000000000000000005 = {isa = PBXBuildFile; fileRef = B00000000000000000000005; };
+		E00000000000000000000008 = {isa = PBXBuildFile; fileRef = B00000000000000000000008; };
+		C00000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000001, E00000000000000000000005); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000002, E00000000000000000000008); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000003 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000003); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000004 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
+
+		D00000000000000000000001 = {isa = XCConfigurationList; buildConfigurations = (D00000000000000000000004); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D00000000000000000000002 = {isa = XCConfigurationList; buildConfigurations = (D00000000000000000000005); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D00000000000000000000003 = {isa = XCConfigurationList; buildConfigurations = (D00000000000000000000006); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		D00000000000000000000004 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				// WebKit needs Keychain access for its WebCrypto master key, which unsigned simulator apps lack.
+				"CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]" = YES;
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+		};
+		D00000000000000000000005 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				INFOPLIST_KEY_CFBundleIconFile = "icon-512.png";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = io.silentsuite.ios;
+			};
+		};
+		D00000000000000000000006 = {
+			isa = XCBuildConfiguration;
+			name = Release;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = io.silentsuite.ios.uitests;
+				TEST_TARGET_NAME = SilentSuite;
+			};
+		};
+	};
+	rootObject = A00000000000000000000001;
+}

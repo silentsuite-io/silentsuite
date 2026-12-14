@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -33,9 +34,9 @@ function DesktopLoginNotice() {
   return (
     <div className="space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
       <p role="alert">{t(desktopAuthIssue)}</p>
-      {desktopAuthIssue === 'serverUnreachable' && <p>{t('connectionHelp')}</p>}
+      {desktopAuthIssue === 'serverUnreachable' && !isIOSStore && <p>{t('connectionHelp')}</p>}
       <div className="flex flex-wrap items-center gap-3">
-        {desktopAuthIssue === 'unfinished' && (
+        {desktopAuthIssue === 'unfinished' && !isIOSStore && (
           <DesktopBrowserLink href="/signup/" className="font-medium text-emerald-500 hover:underline">
             {t('finishInBrowser')}
           </DesktopBrowserLink>
@@ -262,7 +263,7 @@ export default function LoginPage() {
         </details>}
       </form>
 
-      {!isAndroidBundle && <p className="text-center text-sm text-[rgb(var(--muted))]">
+      {!isAndroidBundle && !isIOSStore && <p className="text-center text-sm text-[rgb(var(--muted))]">
         Don&apos;t have an account?{' '}
         <DesktopBrowserLink href="/signup" className="text-emerald-500 hover:underline">
           Sign up

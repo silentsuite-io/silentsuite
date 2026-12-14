@@ -214,6 +214,7 @@ internal class WebSettingsActions(
                                             }
                                         }
                                     }
+                                    io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
                                     if (allowed()) {
                                         if (switched || notesEditor(row) == "web") done()
                                         else complete(null, if (notesEditor(row) == "native")
@@ -242,6 +243,7 @@ internal class WebSettingsActions(
                             AccountSettings.writeNotesEditor(manager, account, row.creationId, profile,
                                 NotesEditor.NATIVE, enableNative = true)
                         }
+                        io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
                         val switched = notesEditor(row) == "native"
                         if (switched) runCatching {
                             NotesSyncCoordinator.request(activity, account, row.creationId, NotesSyncPolicy.Trigger.TOGGLE)
