@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
@@ -428,6 +429,24 @@ export default function SecurityPage() {
   const user = useAuthStore((s) => s.user)
   const accountMode = useAccountMode(user)
   const mfa = useMfaStatus()
+
+  if (isIOSStore) {
+    return (
+      <div className="space-y-6">
+        <AccountFingerprintSection />
+        {accountMode === 'local' && <DeleteAccountSection mode="local" />}
+        {accountMode === 'hosted' && (
+          <section className="space-y-2 rounded-lg border border-red-500/30 p-4 text-sm">
+            <p>Deletion opens in your browser. Check which account is signed in before confirming.</p>
+            <a className="inline-block py-3 text-red-600 underline dark:text-red-400"
+              href="https://app.silentsuite.io/settings/security" rel="noreferrer">
+              Delete my account
+            </a>
+          </section>
+        )}
+      </div>
+    )
+  }
   return (
     <div className="space-y-6">
       <AccountFingerprintSection />
