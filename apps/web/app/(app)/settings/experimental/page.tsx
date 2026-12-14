@@ -10,6 +10,7 @@ import { usePlanningDisposition, usePlanningDuration, usePlanningEnabled } from 
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { isValidPlanningDuration, PLANNING_DURATION_MAX, PLANNING_DURATION_MIN, useExperimentalStore, type ContactsMapMode, type PlanningDisposition } from '@/app/stores/use-experimental-store'
 import { AppearanceSetting } from './appearance-setting'
+import { CalendarViewsSetting } from './calendar-views-setting'
 import { MfaExperimentSetting } from '@/app/(app)/settings/security/two-factor-section'
 import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 
@@ -27,6 +28,7 @@ function ExperimentalSettings() {
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">{t('experimentalDescription')}</p>
       </div>
       {isAndroidBundle ? <AndroidSettingsControls experimental /> : <BrowserExperiments />}
+      <CalendarViewsSetting />
       <PlanningSetting />
       <ContactsMapSetting />
       {!isAndroidBundle && (

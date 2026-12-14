@@ -259,6 +259,31 @@ describe('CalendarPage calendar visibility', () => {
     }
   })
 
+  it('filters a named agenda without revealing hidden calendars or changing the built-in views', () => {
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
+      fingerprint: 'fp-a', enabled: true, views: [{ name: 'Sprint', days: 14, calendars: ['visible-cal', 'hidden-cal'] }],
+    }))
+    storeMock.calendarListState.calendars.push({ id: 'other', name: 'Other', visible: true, color: '#000000' })
+    storeMock.calendarState.events.push({ id: 'other-event', title: 'Other event', calendarId: 'other' } as CalendarEvent)
+    try {
+      renderWithIntl(<CalendarPage />)
+      const picker = screen.getAllByRole('combobox', { name: 'Custom calendar views' })[0]!
+      fireEvent.change(picker, { target: { value: 'Sprint' } })
+      const agenda = screen.getByTestId('mobile-agenda')
+      expect(agenda).toHaveAttribute('data-mode', '14')
+      expect(agenda).toHaveTextContent('Visible event')
+      expect(agenda).not.toHaveTextContent('Hidden event')
+      expect(agenda).not.toHaveTextContent('Other event')
+      fireEvent.click(screen.getAllByRole('button', { name: 'Next' })[1]!)
+      expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date('2026-06-15T12:00:00Z'))
+      fireEvent.click(screen.getByRole('button', { name: 'Agenda' }))
+      expect(screen.getByTestId('mobile-agenda')).toHaveTextContent('Other event')
+    } finally {
+      sessionStorage.removeItem('silentsuite-calendar-views')
+    }
+  })
+
   it('keeps hidden calendar events out of the mobile multi-day grids', () => {
     renderWithIntl(<CalendarPage />)
 
