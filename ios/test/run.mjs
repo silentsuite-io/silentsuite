@@ -45,15 +45,20 @@ function scenario(name, verify) {
     assert(sync.every(e => !e.origin || e.origin === APP_ORIGIN), 'Unexpected sync origin')
     verify(billing, sync)
     if (name === 'Hosted') {
-      screenshots(result)
-      for (const screen of ['Login', 'Calendar']) assert(existsSync(join(evidence, screen + '.png')))
+      console.log("Second client verified the encrypted event")
     }
     status[name] = true
   } finally {
+    if (name === 'Hosted' && existsSync(result)) {
+      screenshots(result)
+      if (status[name]) {
+        for (const screen of ['Login', 'Calendar']) assert(existsSync(join(evidence, screen + '.png')))
+      }
+    }
     // Limit diagnostics to the known test origins and request counts.
     for (const server of ['sync-a', 'sync-b', 'billing']) {
       const rows = log(server)
-      console.log(server, rows.length, 'expected origin', rows.filter(e => e.origin === APP_ORIGIN).length,
+      console.log(server, 'identity checks', rows.filter(e => e.authenticated && e.path.endsWith('/whoami/')).length, rows.length, 'expected origin', rows.filter(e => e.origin === APP_ORIGIN).length,
         'null origin', rows.filter(e => e.origin === 'null').length)
     }
   }
