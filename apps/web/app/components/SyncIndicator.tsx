@@ -123,27 +123,27 @@ export function SyncIndicator() {
           aria-label={t('preferencesUnverified')}
           className="text-xs text-amber-400"
         >
-          <span aria-hidden="true" className="md:hidden">!</span>
-          <span className="sr-only md:not-sr-only">{t('preferencesNeedSync')}</span>
+          <span aria-hidden="true" className="[@container(min-width:46rem)]:hidden">!</span>
+          <span className="sr-only [@container(min-width:46rem)]:not-sr-only">{t('preferencesNeedSync')}</span>
         </span>
       )}
       {isError && (
         <button
           onClick={handleSync}
-          className="hidden text-xs text-rose-400 hover:text-rose-300 md:inline"
+          className="hidden text-xs text-rose-400 hover:text-rose-300 [@container(min-width:46rem)]:inline"
         >
           {t('syncError')}
         </button>
       )}
       {/* Pending count label */}
       {!isError && pendingQueueCount > 0 && (
-        <span className="hidden text-xs text-amber-400 md:inline">
+        <span className="hidden text-xs text-amber-400 [@container(min-width:46rem)]:inline">
           {t('pendingCount', { count: pendingQueueCount })}
         </span>
       )}
 
       {!isError && heldQueueCount > 0 && (
-        <span className="hidden text-xs text-amber-400 md:inline">
+        <span className="hidden text-xs text-amber-400 [@container(min-width:46rem)]:inline">
           {t('needAttentionCount', { count: heldQueueCount })}
         </span>
       )}
