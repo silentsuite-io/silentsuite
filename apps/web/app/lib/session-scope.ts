@@ -7,6 +7,7 @@
  * when the tab closes (session restore can keep it longer), so this shrinks the
  * on-disk exposure rather than removing it.
  */
+import { offlineGeneration } from './offline-generation'
 import type { StateStorage } from 'zustand/middleware'
 import { canUseSession, readLogoutGeneration } from '@/app/lib/account-epoch'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
@@ -23,6 +24,11 @@ export const TAB_SESSION_KEY = 'silentsuite-tab-etebase-session'
  */
 export type SessionScope = 'tab' | 'device' | null
 let sessionScope: SessionScope = null
+let scopeVersion = 0
+
+export function sessionScopeVersion() {
+  return scopeVersion
+}
 /**
  * For 'device': the Billing user the stored session must belong to, checked on
  * every read; null for self-hosted, which has no Billing owner.
@@ -50,6 +56,10 @@ export function registerScopedStore(rehydrate: () => unknown): void {
 
 export function setSessionScope(scope: SessionScope, owner: string | null = null): void {
   const previous = sessionScope
+  if (scope !== previous || owner !== deviceOwner) {
+    scopeVersion++
+    privateNames = null
+  }
   sessionScope = scope
   deviceOwner = scope === 'device' ? owner : null
   if (previous === scope || (!isDesktopBundle && previous !== 'device' && scope !== 'device')) return
@@ -252,6 +262,25 @@ export function removeTabNames(): void {
   }
 }
 
+// Zustand and calendar views require synchronous reads. Only the admitted
+// account can supply an in-memory view of its encrypted preferences.
+type PrivateNames = {
+  current: () => boolean
+  values: Map<string, string>
+  save: (name: string, value: string | null) => void
+}
+let privateNames: PrivateNames | null = null
+
+export function publishPrivateNames(names: PrivateNames) {
+  if (!names.current()) return
+  privateNames = names
+  for (const rehydrate of scopedStores) {
+    if (!names.current()) return
+    void rehydrate()
+  }
+  window.dispatchEvent(new Event('silentsuite-calendar-views'))
+}
+
 /**
  * zustand storage for stores holding decrypted names: localStorage only while
  * this tab's session scope is 'device', sessionStorage otherwise (including
@@ -263,6 +292,7 @@ export const tabScopedStateStorage: StateStorage = {
     if (isDesktopBundle && sessionScope === null) return null
     const target = sessionScope === 'device' ? deviceStorage() : tabStorage()
     try {
+      if (offlineGeneration()) return privateNames?.current() ? privateNames.values.get(name) ?? null : null
       return target?.getItem(name) ?? null
     } catch {
       return null
@@ -273,7 +303,13 @@ export const tabScopedStateStorage: StateStorage = {
     const target = onDevice ? deviceStorage() : tabStorage()
     const other = onDevice ? tabStorage() : deviceStorage()
     try {
+      if (offlineGeneration()) {
+        if (privateNames?.current()) privateNames.save(name, value)
+        return
+      }
       target?.setItem(name, value)
+      // Another tab can opt in between the first check and setItem.
+      if (offlineGeneration()) target?.removeItem(name)
     } catch {
       // Quota or unavailable storage: the in-memory store stays authoritative.
     }
@@ -284,6 +320,7 @@ export const tabScopedStateStorage: StateStorage = {
     }
   },
   removeItem: (name) => {
+    if (privateNames?.current()) privateNames.save(name, null)
     for (const storage of [tabStorage(), deviceStorage()]) {
       try {
         storage?.removeItem(name)
