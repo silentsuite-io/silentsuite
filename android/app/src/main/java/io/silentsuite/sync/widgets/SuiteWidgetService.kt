@@ -149,15 +149,22 @@ private class SuiteFactory(val context: Context, val binding: WidgetBinding) : R
         }
     }
 
-    override fun getCount() = snapshot.rows.size
+    // A launcher can rebind the same adapter after clearViews without delivering
+    // onDataSetChanged. Reload once on the factory thread before serving stale rows.
+    private fun currentSnapshot(): Snapshot {
+        if (snapshot.revision != WidgetSettings.dataRevision.get()) onDataSetChanged()
+        return snapshot
+    }
+
+    override fun getCount() = currentSnapshot().rows.size
     override fun getViewTypeCount() = 1
     override fun getItemId(position: Int) = position.toLong()
     override fun hasStableIds() = false
     override fun getLoadingView(): RemoteViews? = null
 
     override fun getViewAt(position: Int): RemoteViews {
+        val current = currentSnapshot()
         val options = WidgetOptions.load(context, binding.id)
-        val current = snapshot
         val row = current.rows.getOrNull(position)?.takeIf {
             current.revision == WidgetSettings.dataRevision.get() && binding.token == options.token
         } ?: SuiteRow(context.getString(R.string.widget_loading))
