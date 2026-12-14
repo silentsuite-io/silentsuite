@@ -385,7 +385,7 @@ describe('useEtebaseStore.initialize restoreBlocked flag', () => {
     await useEtebaseStore.getState().initialize()
     expect(coreMock.createCollection).not.toHaveBeenCalled()
     expect(useEtebaseStore.getState().collections.notes).toHaveLength(1)
-    expect(coreMock.listItems).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uid: 'etebase.md.note' }), null)
+    expect(coreMock.listItems).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ uid: 'etebase.md.note' }), null, 100)
     expect(track).toHaveBeenCalledWith('etebase.md.note', 'etebase.md.note')
   })
 
@@ -606,6 +606,56 @@ describe('useEtebaseStore.initialize incremental domain loading', () => {
     expect(useEtebaseStore.getState().itemCache.size).toBe(0)
     expect(useEtebaseStore.getState().isInitialized).toBe(false)
     warnSpy.mockRestore()
+  })
+
+  // Run with pnpm --filter @silentsuite/web test use-etebase-store.test.ts -t "cold open" --reporter verbose
+  it('measures a cold open through the first usable domain and all 5,000 items', async () => {
+    await primeSuccessfulRestore()
+    const { listItems } = await vi.importActual<typeof import('@silentsuite/core')>('@silentsuite/core')
+    coreMock.listItems.mockImplementation(listItems)
+
+    // Model serial listing at 100 ms RTT and 20 Mbit/s. Count synthetic payload
+    // bytes only. Auth, SDK crypto, server work and rendering are outside this test.
+    let requests = 0
+    let bytes = 0
+    const snapshot = () => ({ requests, bytes, networkMs: requests * 100 + bytes / 2500 })
+    const discover = coreMock.listCollections.getMockImplementation()!
+    coreMock.listCollections.mockImplementation(async (...args) => {
+      requests++
+      bytes += 512
+      return discover(...args)
+    })
+    const sizes = new Map([['cal-1', 2501], ['task-1', 999], ['contact-1', 1000], ['note-1', 500]])
+    coreMock.restoreSession.mockReset().mockResolvedValue({
+      getCollectionManager: () => ({
+        getItemManager: ({ uid }: { uid: string }) => ({
+          list: async ({ stoken, limit = 50 }: { stoken?: string; limit?: number }) => {
+            requests++
+            const start = Number(stoken ?? 0)
+            const total = sizes.get(uid)!
+            const end = Math.min(start + limit, total)
+            const data = Array.from({ length: end - start }, (_, offset) => {
+              const index = start + offset
+              // One contact in ten carries a 32 KiB photo.
+              bytes += 2048 + (uid === 'contact-1' && index % 10 === 0 ? 32768 : 0)
+              return { uid: `${uid}-${index}` }
+            })
+            return { data, stoken: String(end), done: end === total }
+          },
+        }),
+      }),
+    })
+
+    let first: ReturnType<typeof snapshot> | undefined
+    await useEtebaseStore.getState().initialize({
+      onDomainLoaded: ({ type, status }) => {
+        if (type === 'calendar' && status === 'loaded') first = snapshot()
+      },
+    })
+    console.info('Cold open', { first, total: snapshot() })
+    expect(useEtebaseStore.getState().itemCache.size).toBe(5000)
+    expect(first).toMatchObject({ requests: 30, bytes: 5124096 })
+    expect(snapshot()).toMatchObject({ requests: 55, bytes: 13518848 })
   })
 
   it('invokes onDomainLoaded in calendar → tasks → contacts order with completed state visible', async () => {
