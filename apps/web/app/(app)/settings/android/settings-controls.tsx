@@ -2,9 +2,10 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button, Input } from '@silentsuite/ui'
-import { changeAndroidIntegration, publishAndroidIntegrations } from '@/app/lib/android-presentation'
+import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import {
@@ -105,6 +106,13 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
   const notes = useTranslations('AndroidNotes')
   const [busy, setBusy] = useState(false)
+  const router = useRouter()
+  const notesVisible = useAndroidNotesVisible()
+  const [openAfterSwitch, setOpenAfterSwitch] = useState(false)
+  useEffect(() => {
+    // The Notes tab links here for consent. Wait for the shell to verify the new owner and session.
+    if (openAfterSwitch && notesVisible && window.location.hash === '#notes') router.replace('/notes/')
+  }, [openAfterSwitch, notesVisible, router])
   const [checkingNotes, setCheckingNotes] = useState(false)
   const [blockedNotes, setBlockedNotes] = useState<'native' | 'web' | null>(null)
   const [error, setError] = useState('')
@@ -190,7 +198,9 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
         const attempt = await client.request(command)
         if (!stillCurrent()) return
         if (attempt) await finishWebNotesHandoff(client, attempt.attemptId, stillCurrent)
-        await updateSnapshot()
+        const next = await updateSnapshot()
+        if (!stillCurrent()) return
+        setOpenAfterSwitch(command.args.owner === 'web' && next.account.notesEditor === 'web' && window.location.hash === '#notes')
         window.dispatchEvent(new Event('focus'))
       } else {
         await client.request(command)
