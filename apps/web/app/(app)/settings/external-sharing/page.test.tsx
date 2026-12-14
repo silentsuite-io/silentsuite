@@ -969,6 +969,23 @@ async function reviewAgent() {
   await screen.findByRole('button', { name: 'Deny' })
 }
 
+it('keeps the typed agent code for retry after a rate-limited lookup', async () => {
+  const { routes } = useAgentFetch()
+  const lookup = routes['/pairings/lookup']!
+  routes['/pairings/lookup'] = () => new Response(null, { status: 429 })
+  renderSettings()
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  const typed = sampleCode.toLowerCase()
+  fireEvent.change(await screen.findByLabelText('Agent code'), { target: { value: typed } })
+  const review = screen.getByRole('button', { name: 'Review request' })
+  fireEvent.click(review)
+  await screen.findByText(/Could not find a pending request/)
+  expect(screen.getByLabelText('Agent code')).toHaveValue(typed)
+  routes['/pairings/lookup'] = lookup
+  fireEvent.click(review)
+  await screen.findByRole('button', { name: 'Deny' })
+})
+
 it('looks up only a manually entered code and can deny a request without eligible collections', async () => {
   const { request, send, paths } = useAgentFetch()
   request.kinds = ['notes']

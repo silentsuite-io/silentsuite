@@ -167,7 +167,6 @@ function ShareForms({ session, kinds, agentPairing, onCreated, onPairing }: {
     active.current = scope
     setBusy(true)
     setMessage('')
-    setCode('')
     try {
       if (review) {
         await scope.control.denyPairing(review)
@@ -179,6 +178,7 @@ function ShareForms({ session, kinds, agentPairing, onCreated, onPairing }: {
         if (!userCode) return
         const result = await scope.control.lookupPairing(userCode)
         scope.assertCurrent()
+        setCode('')
         setManual(false)
         setReview({ ...result, userCode })
       }
