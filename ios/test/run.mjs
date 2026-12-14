@@ -61,6 +61,15 @@ function scenario(name, verify, test = name) {
   try {
     run('xcodebuild', 'test-without-building', '-quiet', ...args(name === 'Production' ? 'production' : 'fixture'),
       '-only-testing:SilentSuiteUITests/SignIn/test' + test, '-resultBundlePath', result)
+  } catch (error) {
+    // Keep typed fixture inputs and raw test reports out of the workflow log.
+    if (existsSync(result)) {
+      const report = execFileSync('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', result])
+      for (const failure of JSON.parse(report).testFailures) {
+        console.error(name, 'failed at', failure.fileName, failure.lineNumber)
+      }
+    }
+    throw error
   } finally {
     if (screens.length && existsSync(result)) screenshots(result, screens)
   }
@@ -119,7 +128,6 @@ try {
     assert(!sync.some(e => e.path.includes('/billing/')))
   })
   scenario('Temporary', summary)
-  scenario('Views', summary)
   for (const state of ['unavailable', 'incomplete']) {
     fixtures.setBilling(state)
     scenario(state[0].toUpperCase() + state.slice(1), (billing, sync) => {
@@ -131,6 +139,9 @@ try {
     fixtures.setBilling(state)
     scenario(state, summary, 'ReadOnly')
   }
+
+  fixtures.setBilling('active')
+  scenario('Views', summary)
 
   // Rebuild without fixture code or data. Only open the empty sign-in form.
   rmSync('ios/WebBundle', { recursive: true })
