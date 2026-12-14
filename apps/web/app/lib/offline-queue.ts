@@ -5,9 +5,11 @@
  */
 import { isConnectedId } from './connected-calendar-id'
 import { logger } from '@/app/lib/logger'
-import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
+import { AccountBoundaryChangedError, assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { withAccountStorageGuard } from '@/app/lib/account-storage-guard'
 import { captureAndroidNotesAccess } from '@/app/lib/android-presentation'
+import { storedEnvelopeKeyOpens } from '@/app/lib/data-cache'
+import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 
 type CollectionTypeKey = 'calendar' | 'tasks' | 'contacts' | 'notes' | 'preferences'
@@ -214,8 +216,93 @@ function isSessionEndedRecord(value: { id?: unknown }): boolean {
   return typeof value.id === 'string' && value.id.startsWith(SESSION_ENDED_PREFIX)
 }
 
-/** Whether this account's session ended on this device and no session of it has started since (#1267). */
-async function hasSessionEnded(accountFingerprint: string): Promise<boolean> {
+/** Note text held in a sealed record (#1113 D1): the one write an ended session's queue still takes. */
+function isHeldNoteText<T extends Pick<QueueEntry, 'type' | 'collectionType' | 'held'>>(record: T | undefined): record is T {
+  return record?.type === 'sealed-update' && record.collectionType === 'notes'
+    && (record.held === 'base-changed' || record.held === 'retry-exhausted')
+}
+
+/** A note's sealed text, held or not. */
+function isSealedNoteText(record: Pick<QueueEntry, 'type' | 'collectionType'>): boolean {
+  return record.type === 'sealed-update' && record.collectionType === 'notes'
+}
+
+/**
+ * Of `values`, all of the queue's records: note text queued after its account's session ended on this
+ * device and before a session of it started again (#1267), which a tab still signed in to the account
+ * stored held (asQueueWriter takes nothing else then). A Retry in that tab since (casStub), or a
+ * replay that found the note gone, leaves it that text, held otherwise or not at all. Records left
+ * from before that end, as a clear that failed leaves them, are not among them.
+ */
+function noteTextQueuedAfterSessionEnd(values: readonly unknown[]): QueueEntry[] {
+  const endedAt = new Map<string, number>()
+  for (const value of values as Array<{ id?: unknown; accountFingerprint?: unknown; endedAt?: unknown }>) {
+    if (isSessionEndedRecord(value) && typeof value.accountFingerprint === 'string' && typeof value.endedAt === 'number') {
+      endedAt.set(value.accountFingerprint, value.endedAt)
+    }
+  }
+  return (values as QueueEntry[]).filter((record) => {
+    if (isSessionEndedRecord(record) || !isSealedNoteText(record) || typeof record.accountFingerprint !== 'string') return false
+    const ended = endedAt.get(record.accountFingerprint)
+    return ended !== undefined && typeof record.createdAt === 'number' && record.createdAt >= ended
+  })
+}
+
+/**
+ * Note text queued after its account's session ended on this device (#1267). Kept changes
+ * hold the rest of that session; the sign-in page counts this text with them (kept-changes.ts).
+ */
+export async function getNoteTextQueuedAfterSessionEnd(): Promise<QueueEntry[]> {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getAll()
+    request.onsuccess = () => resolve(noteTextQueuedAfterSessionEnd(request.result as unknown[]))
+    request.onerror = () => reject(request.error)
+  })
+}
+
+/**
+ * Deletes the note text queued after a session end that `which` selects (#1267), in one
+ * transaction that reads the queue first: text whose account started a session again meanwhile is
+ * that session's, and stays. With `current`, nothing is deleted once it turns false, checked in that
+ * transaction after the read and again before it commits (AccountBoundaryChangedError). Resolves how
+ * many records it deleted.
+ */
+export async function deleteNoteTextQueuedAfterSessionEnd(which: (record: QueueEntry) => boolean, current?: () => boolean): Promise<number> {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite')
+    const store = tx.objectStore(STORE_NAME)
+    // Only `current` aborts it on purpose: its commit check aborts with no error, as clearAll's does.
+    // Without `current`, an abort with no error is storage's.
+    const abort = failOnStorageError(tx, reject, () => (current ? new AccountBoundaryChangedError() : new DOMException('Transaction aborted', 'AbortError')))
+    const request = store.getAll()
+    let deleted = 0
+    request.onsuccess = () => {
+      if (current && !current()) {
+        abort(new AccountBoundaryChangedError())
+        return
+      }
+      for (const record of noteTextQueuedAfterSessionEnd(request.result as unknown[])) {
+        if (!which(record)) continue
+        store.delete(record.id)
+        deleted += 1
+      }
+      queueCommitGuard(store, tx, undefined, current)
+    }
+    request.onerror = () => reject(request.error)
+    tx.oncomplete = () => {
+      if (deleted > 0) notifyListeners()
+      resolve(deleted)
+    }
+  })
+}
+
+/**
+ * Whether this account's session ended on this device and no session of it has started since (#1267).
+ * The held note-text writer asks it before it puts the envelope key back (data-cache sealQueuePayload).
+ */
+export async function hasSessionEnded(accountFingerprint: string): Promise<boolean> {
   const db = await openDB()
   return new Promise((resolve, reject) => {
     const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getKey(sessionEndedId(accountFingerprint))
@@ -229,13 +316,30 @@ async function hasSessionEnded(accountFingerprint: string): Promise<boolean> {
  * account's session has not ended on this device: a session end holds the exclusive lock from
  * reading the records it keeps until it clears the queue, so a write runs wholly before it or sees
  * that the session ended. Without the lock in time, or once it ended, nothing is written.
+ *
+ * One write passes once the session ended: `record`, note text held in a sealed record (#1113 D1),
+ * from a tab still signed in to the account, that is, while its guard's account epoch is current.
+ * Another tab's session end leaves that text only in this tab's page; a later end of this tab
+ * keeps it with the rest, and the account's next start returns it. A tab whose account boundary
+ * moved on while its write waited, as the ending tab's own does, is refused here as before. So is
+ * text that the stored envelope key does not open: sealed before the end deleted that key, it would
+ * open nowhere once this tab is gone. It stays in the page, and a later write seals it again.
  */
-async function asQueueWriter<T>(guard: OfflineQueueAccountGuard, write: () => Promise<T>): Promise<T> {
+async function asQueueWriter<T>(
+  guard: OfflineQueueAccountGuard,
+  write: () => Promise<T>,
+  record?: Pick<QueueEntry, 'type' | 'collectionType' | 'held' | 'itemUid' | 'sealed'>,
+): Promise<T> {
   const release = await holdReplayLock('shared', REPLAY_LOCK_WAIT_MS)
   if (!release) throw new OfflineQueueRefusedError('The offline queue did not answer in time.')
   try {
     if (await hasSessionEnded(guard.accountFingerprint)) {
-      throw new OfflineQueueRefusedError('The session of this account ended on this device: sign in again to save changes.')
+      const heldNoteText = isHeldNoteText(record)
+      const signedInHere = isCurrentAccountEpoch(guard.accountEpoch) && guard.notesAccess?.() !== false
+      if (!heldNoteText || !signedInHere || !record.sealed || !record.itemUid
+        || !await storedEnvelopeKeyOpens(record.sealed, `${guard.accountFingerprint}|notes|${record.itemUid}`)) {
+        throw new OfflineQueueRefusedError('The session of this account ended on this device: sign in again to save changes.')
+      }
     }
     return await write()
   } finally {
@@ -440,17 +544,26 @@ export async function insertIfNoOutstanding(
   guard: OfflineQueueAccountGuard,
   /** Synchronous admission check, evaluated inside the transaction just before the put. */
   admit?: () => boolean,
+  /**
+   * Note text sealed with the envelope key put back after this account's session end (#1267): put
+   * only while that end's record is still there and the text counts after it, read in the same
+   * transaction, so the sign-in page counts it and it expires with the kept changes. The record's
+   * 30-day clear shares that store. Note text put while that end's record is there goes in only when
+   * it counts after it, asked or not.
+   */
+  afterSessionEnd = false,
 ): Promise<boolean> {
   if (!guard) throw new AccountBoundaryChangedError()
   assertGuard(guard)
   if (!entry.itemUid) return false
-  return asQueueWriter(guard, () => insertIfNoOutstandingNow(entry, guard, admit))
+  return asQueueWriter(guard, () => insertIfNoOutstandingNow(entry, guard, admit, afterSessionEnd), entry)
 }
 
 async function insertIfNoOutstandingNow(
   entry: Omit<QueueEntry, 'id' | 'createdAt' | 'retryCount' | 'status' | 'accountFingerprint'>,
   guard: OfflineQueueAccountGuard,
   admit?: () => boolean,
+  afterSessionEnd = false,
 ): Promise<boolean> {
   const db = await openDB()
   assertGuard(guard)
@@ -478,6 +591,9 @@ async function insertIfNoOutstandingNow(
           && (existing.itemUid === entry.itemUid || existing.tempId === entry.itemUid)
         ))
         if (outstanding) return
+        const endedHere = (request.result as Array<{ id?: unknown }>).some((value) => value.id === sessionEndedId(guard.accountFingerprint))
+        if ((afterSessionEnd || (endedHere && isSealedNoteText(record)))
+          && !noteTextQueuedAfterSessionEnd([...(request.result as unknown[]), record]).includes(record)) return
         if (admit && !admit()) return
         store.put(record)
         inserted = true
@@ -588,6 +704,13 @@ export async function casStub(
   rev: number | undefined,
   change: Partial<Pick<QueueEntry, 'held' | 'retryCount' | 'sealed'>> | 'delete',
   guard: OfflineQueueAccountGuard,
+  /**
+   * `newNoteText`: the change writes new note text (#1267). While this account's session-ended record
+   * is there, read in the same transaction, it goes only into a record counted after that end, so the
+   * sign-in page counts it and it expires with the kept changes; a record left from before the end, as
+   * a keep and a clear that both failed leave it, takes none.
+   */
+  options?: { newNoteText?: boolean },
 ): Promise<boolean> {
   if (!guard) throw new AccountBoundaryChangedError()
   assertGuard(guard)
@@ -599,12 +722,14 @@ export async function casStub(
     const store = tx.objectStore(STORE_NAME)
     const abort = failOnStorageError(tx, reject)
     const lookup = store.get(id)
+    const ended = options?.newNoteText && change !== 'delete' ? store.get(sessionEndedId(guard.accountFingerprint)) : null
     let applied = false
-    lookup.onsuccess = () => {
+    const apply = () => {
       try {
         assertGuard(guard)
         const current = lookup.result as QueueEntry | undefined
         if (!current?.sealed || current.accountFingerprint !== guard.accountFingerprint || current.rev !== rev) return
+        if (ended && ended.result !== undefined && !noteTextQueuedAfterSessionEnd([ended.result, current]).includes(current)) return
         if (change === 'delete') store.delete(id)
         else store.put({ ...current, ...change, rev: rev + 1 })
         applied = true
@@ -612,6 +737,13 @@ export async function casStub(
       } catch (err) {
         abort(err)
       }
+    }
+    // A transaction's requests succeed in order: the session-ended read comes after the lookup.
+    if (ended) {
+      ended.onsuccess = apply
+      ended.onerror = () => reject(ended.error)
+    } else {
+      lookup.onsuccess = apply
     }
     lookup.onerror = () => reject(lookup.error)
     tx.oncomplete = () => {
@@ -994,13 +1126,22 @@ export async function holdQueueForSessionEnd(accountFingerprint: string, waitMs:
  * A session of this account starts (#1267): writes may add to the queue again. The record that
  * its last session ended goes under the exclusive replay lock, so never inside another tab's
  * session end; when that lock is not granted in time it goes without it, as a session that just
- * started must be able to save.
+ * started must be able to save. With `keptForMs`, the account's note text queued after that end
+ * goes first once it is that old, as kept changes do: without the record it would be ordinary held
+ * text again, kept with no end. A failed delete leaves the text and still reopens.
  */
-export async function reopenAfterSessionEnd(accountFingerprint: string): Promise<void> {
+export async function reopenAfterSessionEnd(accountFingerprint: string, keptForMs?: number, now = Date.now()): Promise<void> {
   if (!accountFingerprint || !await hasSessionEnded(accountFingerprint)) return
   const unlock = await holdReplayLock('exclusive', REPLAY_LOCK_WAIT_MS)
   if (!unlock) logger.warn('OfflineQueue', 'The queue reopens without the replay lock')
   try {
+    if (keptForMs !== undefined) {
+      try {
+        await deleteNoteTextQueuedAfterSessionEnd((record) => record.accountFingerprint === accountFingerprint && !(record.createdAt + keptForMs > now))
+      } catch (err) {
+        logger.warn('OfflineQueue', 'Expired note text stored after a session end could not be deleted', getSafeErrorDetails(err))
+      }
+    }
     await writeSessionEnded(accountFingerprint, false)
   } finally {
     unlock?.()
@@ -1009,19 +1150,24 @@ export async function reopenAfterSessionEnd(accountFingerprint: string): Promise
 
 /**
  * Deletes the records that a session ended once they are `maxAgeMs` old (#1267), as kept changes are:
- * no tab still waits on one by then, and each names an account and when its session ended here.
+ * no tab still waits on one by then, and each names an account and when its session ended here. One
+ * stays while note text queued after it is left: that text counts with the kept changes until it goes
+ * itself (kept-changes.ts), and without this record it would be an ordinary queue record again.
  */
 export async function clearExpiredSessionEnded(maxAgeMs: number, now = Date.now()): Promise<void> {
   const db = await openDB()
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
-    const request = tx.objectStore(STORE_NAME).openCursor()
+    const store = tx.objectStore(STORE_NAME)
+    const request = store.getAll()
     request.onsuccess = () => {
-      const cursor = request.result
-      if (!cursor) return
-      const value = cursor.value as { id?: unknown; endedAt?: unknown }
-      if (isSessionEndedRecord(value) && !(typeof value.endedAt === 'number' && value.endedAt + maxAgeMs > now)) cursor.delete()
-      cursor.continue()
+      const values = request.result as Array<{ id?: unknown; accountFingerprint?: unknown; endedAt?: unknown }>
+      const textLeft = new Set(noteTextQueuedAfterSessionEnd(values).map((record) => record.accountFingerprint))
+      for (const value of values) {
+        if (!isSessionEndedRecord(value) || (typeof value.endedAt === 'number' && value.endedAt + maxAgeMs > now)) continue
+        if (typeof value.accountFingerprint === 'string' && textLeft.has(value.accountFingerprint)) continue
+        store.delete(value.id as string)
+      }
     }
     tx.oncomplete = () => resolve()
     failOnStorageError(tx, reject, () => new DOMException('Transaction aborted', 'AbortError'))

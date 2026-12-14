@@ -376,7 +376,8 @@ describe('offline queue: session-end writes (#1267) fail with their own error', 
   })
 
   it('clearExpiredSessionEnded rejects with a failed read\'s own error, not null', async () => {
-    requests = failRequests('openCursor', 'UnknownError')
+    // It reads the whole store at once: a record stays while note text queued after it is left.
+    requests = failRequests('getAll', 'UnknownError')
     const outcome = await settle(clearExpiredSessionEnded(0))
     requests.restore()
     expect(requests.failed()).toBe(1)

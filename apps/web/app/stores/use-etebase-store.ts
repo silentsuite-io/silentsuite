@@ -4,7 +4,7 @@ import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { resetConnectedCalendars } from './connected-calendars'
 import { recordSyncOutcome, recordWebSyncStep } from '@/app/lib/sync-activity'
 import { endSessionOnSyncRefusal, isSyncSessionRefusal } from '@/app/lib/sync-session-refusal'
-import type { KeepingAccount } from '@/app/lib/kept-changes'
+import { KEPT_CHANGES_MS, type KeepingAccount } from '@/app/lib/kept-changes'
 import type { ImportFacts } from '@/app/lib/import-report'
 import { create } from 'zustand'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
@@ -38,6 +38,7 @@ import {
   isQueueStorageFailure,
   readOutstanding,
   reopenAfterSessionEnd,
+  hasSessionEnded,
   replaceStub,
   remove as removeQueuedMutation,
   removeItemMutations as removeQueuedItemMutations,
@@ -813,11 +814,17 @@ export async function writeHeldNoteRecord(
     prior: [],
     ...(copy ? { copy } : {}),
   }
-  const sealed = await cacheSealQueuePayload(JSON.stringify(payload), `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
+  // After this account's session ended here, the text is stored only while that end's record is still
+  // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
+  const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
+  assertGuard()
+  const sealed = await cacheSealQueuePayload(JSON.stringify(payload), `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint) })
   assertGuard()
   if (!sealed) return null
+  // In place, the text goes only into a record that counts after this account's session end, while
+  // that end's record is there (casStub's `newNoteText`): one left from before the end takes none.
   if (known) {
-    const updated = await casStub(known.id, known.rev, { sealed, held: reason }, guard)
+    const updated = await casStub(known.id, known.rev, { sealed, held: reason }, guard, { newNoteText: true })
     assertGuard()
     if (updated) return { id: known.id, rev: known.rev + 1 }
     // The record moved on (the banner's Retry, replay holding it again): while it is still this
@@ -829,7 +836,7 @@ export async function writeHeldNoteRecord(
       const ours = isHeldTextReason(current.held) && typeof current.rev === 'number'
         && await isHeldRefusedTextRecord([current], itemUid, guard, accountEpoch)
       assertGuard()
-      if (!ours || !await casStub(current.id, current.rev, { sealed, held: reason }, guard)) return 'blocked'
+      if (!ours || !await casStub(current.id, current.rev, { sealed, held: reason }, guard, { newNoteText: true })) return 'blocked'
       assertGuard()
       return { id: current.id, rev: (current.rev as number) + 1 }
     }
@@ -837,6 +844,8 @@ export async function writeHeldNoteRecord(
   const inserted = await insertIfNoOutstanding(
     { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held: reason },
     guard,
+    undefined,
+    afterSessionEnd,
   )
   assertGuard()
   if (!inserted) return null
@@ -3527,7 +3536,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // anything replays or reopens it; another account's kept changes are deleted (#1267).
       try {
         // A session of this account started: its writes may queue again after its last session end.
-        await reopenAfterSessionEnd(accountFingerprint)
+        // Note text a tab stored after that end goes first once it is 30 days old, as kept changes do.
+        await reopenAfterSessionEnd(accountFingerprint, KEPT_CHANGES_MS)
         assertCurrent()
         const kept = await import('@/app/lib/kept-changes')
         assertCurrent()
