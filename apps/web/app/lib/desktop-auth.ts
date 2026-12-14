@@ -1,4 +1,5 @@
-import { BILLING_API_URL } from '@/app/lib/config'
+import { isIOSStore } from './ios-store'
+import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { parseAccountNotice, type AccountNotice } from '@/app/lib/account-notice'
 import { fetchWhoami } from '@/app/lib/sync-session-identity'
 import type { SessionIdentity } from '@/app/lib/session-scope'
@@ -20,6 +21,14 @@ export function desktopServerBase(server: string): string {
   const url = new URL(server)
   if ((url.protocol !== 'https:' && url.protocol !== 'http:') || url.username || url.password || url.search || url.hash) {
     throw new Error('Invalid sync server URL')
+  }
+  if (isIOSStore) {
+    const hosted = new URL(ETEBASE_SERVER_URL)
+    // An alternate spelling of the hosted server must never skip the access check.
+    if (url.protocol !== 'https:' || url.hostname.endsWith('.') ||
+        (url.hostname === hosted.hostname && url.href !== hosted.href)) {
+      throw new Error('Invalid sync server URL')
+    }
   }
   // Keep the base path for self-hosted installations behind a reverse proxy.
   return url.href.replace(/\/+$/, '')

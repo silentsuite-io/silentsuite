@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useForm } from 'react-hook-form'
@@ -424,6 +425,43 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
 // ---------------------------------------------------------------------------
 
 export default function SecurityPage() {
+  return isIOSStore ? <IOSSecurityPage /> : <WebSecurityPage />
+}
+
+function IOSSecurityPage() {
+  const user = useAuthStore((s) => s.user)
+  const accountMode = useAccountMode(user)
+  const checkingDeletion = useRef(false)
+  useEffect(() => {
+    if (accountMode !== 'hosted') return
+    const check = () => {
+      if (!checkingDeletion.current || document.visibilityState !== 'visible') return
+      checkingDeletion.current = false
+      void useAuthStore.getState().checkDesktopAccount()
+    }
+    document.addEventListener('visibilitychange', check)
+    return () => document.removeEventListener('visibilitychange', check)
+  }, [accountMode])
+
+  return (
+    <div className="space-y-6">
+      <AccountFingerprintSection />
+      {accountMode === 'local' && <DeleteAccountSection mode="local" />}
+      {accountMode === 'hosted' && (
+        <section className="space-y-2 rounded-lg border border-red-500/30 p-4 text-sm">
+          <p>Deletion opens in your browser. Check which account is signed in before confirming.</p>
+          <a className="inline-block py-3 text-red-600 underline dark:text-red-400"
+            onClick={() => { checkingDeletion.current = true }}
+            href="https://app.silentsuite.io/settings/security" rel="noreferrer">
+            Delete my account
+          </a>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function WebSecurityPage() {
   const android = useTranslations('AndroidSettings')
   const user = useAuthStore((s) => s.user)
   const accountMode = useAccountMode(user)

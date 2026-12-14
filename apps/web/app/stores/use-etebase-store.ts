@@ -396,7 +396,8 @@ async function loadInitialDomainItems(
 
     while (!done) {
       if (!notesAccess() || !androidDomainVisible(key)) return { itemCount, pageCount, seeds }
-      const response = await core.listItems(account, collection, stoken)
+      // Double the server default on cold opens. Photo-heavy pages can be large at the 500-item cap.
+      const response = await core.listItems(account, collection, stoken, 100)
       assertCurrentAccountEpoch(accountEpoch)
       if (!notesAccess()) return { itemCount, pageCount, seeds }
       pageCount += 1

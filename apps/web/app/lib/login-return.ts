@@ -1,4 +1,5 @@
 import { desktopBrowserDestination, isDesktopBundle } from '@/app/lib/desktop-bundle'
+import { isIOSStore, isIOSPage } from './ios-store'
 import browserPaths from './desktop-browser-paths.json'
 import { isAndroidAppPage, isAndroidBundle } from '@/app/lib/android-bundle'
 
@@ -17,6 +18,8 @@ export function safeReturnTo(raw: string | null): string {
 
     // Never bounce back into login after a successful unlock.
     if (url.pathname === '/login' || url.pathname.startsWith('/login/')) return fallback
+
+    if (isIOSStore) return isIOSPage(url.pathname) ? url.pathname : fallback
 
     if (isAndroidBundle) {
       if (!isAndroidAppPage(url.pathname)) return fallback
