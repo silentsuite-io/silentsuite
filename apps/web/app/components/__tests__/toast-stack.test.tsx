@@ -3,11 +3,12 @@ import path from 'node:path'
 import { act, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import type { EnqueuedEntry } from '@/app/lib/offline-queue'
 import { showErrorToast, useToastStore } from '@/app/stores/use-toast-store'
 
-const queue = vi.hoisted(() => ({ listeners: new Set<() => void>() }))
+const queue = vi.hoisted(() => ({ listeners: new Set<(entry: EnqueuedEntry) => void>() }))
 vi.mock('@/app/lib/offline-queue', () => ({
-  onEnqueue: (listener: () => void) => {
+  onEnqueue: (listener: (entry: EnqueuedEntry) => void) => {
     queue.listeners.add(listener)
     return () => { queue.listeners.delete(listener) }
   },
@@ -25,7 +26,9 @@ import { OfflineToast } from '../OfflineToast'
 import { ToastContainer } from '../Toast'
 
 const SAVED = 'Saved offline, will sync when connected'
-const enqueue = () => act(() => { for (const listener of queue.listeners) listener() })
+const enqueue = () => act(() => {
+  for (const listener of queue.listeners) listener({ type: 'create', collectionType: 'tasks', itemUid: 'task-1' })
+})
 const stack = () => document.querySelector('[data-toast-stack]') as HTMLElement
 
 function renderStack() {
