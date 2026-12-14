@@ -292,8 +292,8 @@ endpoints accept anonymous requests and use that address for rate limits.
 
 **Set `ETEBASE_OUTBOUND_CALDAV_WEB_ORIGIN` whenever the web app is on a
 different host or port from the DAV origin.** Use the web app's HTTPS origin
-without a path, query or fragment. With no override, the server uses
-`ETEBASE_OUTBOUND_CALDAV_ORIGIN`. An invalid web origin disables pairing.
+without a path, query or fragment. Leave the variable unset to use
+`ETEBASE_OUTBOUND_CALDAV_ORIGIN`. An empty or invalid value disables pairing.
 Setting a web origin alone leaves pairing off.
 
 For example, with DAV on `calendar.example.com` and approval on
