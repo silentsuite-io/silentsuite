@@ -54,10 +54,12 @@ function scenario(name, verify, test = name) {
   const result = join(work, name + '.xcresult')
   const before = log('billing').length
   const start = log('sync-a').length
-  const screens = name === 'Hosted' ? ['Calendar', 'Contacts', 'Tasks', 'Settings', 'Notes']
-    : name === 'Production' ? ['Login'] : []
+  const screens = {
+    Hosted: ['Calendar'], Views: ['Contacts', 'Tasks', 'Settings', 'Experimental', 'Notes'], Production: ['Login'],
+  }[name] ?? []
+  console.log('Testing', name)
   try {
-    run('xcodebuild', 'test-without-building', ...args(name === 'Production' ? 'production' : 'fixture'),
+    run('xcodebuild', 'test-without-building', '-quiet', ...args(name === 'Production' ? 'production' : 'fixture'),
       '-only-testing:SilentSuiteUITests/SignIn/test' + test, '-resultBundlePath', result)
   } finally {
     if (screens.length && existsSync(result)) screenshots(result, screens)
@@ -117,6 +119,7 @@ try {
     assert(!sync.some(e => e.path.includes('/billing/')))
   })
   scenario('Temporary', summary)
+  scenario('Views', summary)
   for (const state of ['unavailable', 'incomplete']) {
     fixtures.setBilling(state)
     scenario(state[0].toUpperCase() + state.slice(1), (billing, sync) => {
