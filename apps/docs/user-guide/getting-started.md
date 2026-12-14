@@ -30,7 +30,7 @@ Once set up, you can start adding:
 - **Tasks** -- see [Tasks](./tasks.md)
 - **Notes** (experimental) -- see [Notes](./notes.md)
 
-All data is encrypted on your device before syncing.
+Your devices encrypt your data before syncing. With [External sharing](./external-sharing.md), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ## 4. Add More Devices
 
