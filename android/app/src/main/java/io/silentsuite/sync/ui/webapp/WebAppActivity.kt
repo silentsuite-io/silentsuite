@@ -349,10 +349,10 @@ class WebAppActivity : BaseActivity() {
                 // A failed page and the sign-in form have no menu. Recovery must work without the bridge.
                 val url = view.url
                 val atLogin = url.isNullOrEmpty() || url == "about:blank" || Uri.parse(url).path == bundle.startPath
-                if (isHome && (pageFailed || (atLogin && !view.canGoBack())) && matchesBoundRow(row)) {
-                    openNativeDashboard(row, leaveWeb = false)
-                } else if (view.canGoBack()) {
+                if (view.canGoBack()) {
                     view.goBack()
+                } else if (isHome && (pageFailed || atLogin) && matchesBoundRow(row)) {
+                    openNativeDashboard(row, leaveWeb = false)
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
