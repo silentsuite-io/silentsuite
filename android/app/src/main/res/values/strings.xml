@@ -722,7 +722,7 @@
     <string name="web_settings_proxy_endpoint">Use %1$s, port %2$d, for native Android connections?</string>
     <string name="web_settings_proxy_endpoint_disabled">Save %1$s, port %2$d, and leave the Android proxy override off?</string>
     <string name="web_settings_disable_verbose_logging">Turn off verbose logging?</string>
-    <string name="web_settings_disable_widgets">Hide this account’s calendars from Android home screen widgets?</string>
+    <string name="web_settings_disable_widgets">Hide this account’s content from Android home screen widgets?</string>
     <string name="web_home_dashboard">Android sync overview</string>
     <string name="web_home_keep_android">Keep Android home</string>
     <string name="web_home_setup_modes_title">Choose what syncs to Android</string>
@@ -1104,7 +1104,7 @@
     <string name="report_problem_error_email">Enter a valid email address or leave this empty</string>
     <string name="report_problem_clip_label">SilentSuite problem report</string>
     <string name="settings_widgets_enabled">Home screen widgets (experimental)</string>
-    <string name="settings_widgets_enabled_summary">Shows this account’s visible calendars in home screen widgets, which disappear when this is off for every account.</string>
+    <string name="settings_widgets_enabled_summary">Shows visible calendars on your home screen. Choose other content in each widget. Your launcher can read what you show.</string>
     <string name="widget_agenda_title">Agenda</string>
     <string name="widget_agenda_window">Next 7 days</string>
     <string name="widget_agenda_description">Today and the next six days from your SilentSuite calendars.</string>

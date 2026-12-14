@@ -612,7 +612,7 @@
     <string name="web_settings_proxy_endpoint">%1$s (Port %2$d) für native Android-Verbindungen verwenden?</string>
     <string name="web_settings_proxy_endpoint_disabled">%1$s (Port %2$d) speichern und weiterhin die Proxy-Einstellungen des Systems verwenden?</string>
     <string name="web_settings_disable_verbose_logging">Ausführliche Protokollierung ausschalten?</string>
-    <string name="web_settings_disable_widgets">Die Kalender dieses Kontos in den Android-Startbildschirm-Widgets ausblenden?</string>
+    <string name="web_settings_disable_widgets">Die Inhalte dieses Kontos in den Android-Startbildschirm-Widgets ausblenden?</string>
     <string name="web_home_dashboard">Android-Synchronisierungsübersicht</string>
     <string name="web_home_keep_android">Android-Startansicht beibehalten</string>
     <string name="web_home_setup_modes_title">Wähle, was mit Android synchronisiert wird</string>
@@ -965,7 +965,7 @@
     <string name="report_problem_error_email">Gültige E-Mail-Adresse eingeben oder Feld leer lassen</string>
     <string name="report_problem_clip_label">SilentSuite-Problemmeldung</string>
     <string name="settings_widgets_enabled">Startbildschirm-Widgets (experimentell)</string>
-    <string name="settings_widgets_enabled_summary">Zeigt die sichtbaren Kalender dieses Kontos in Startbildschirm-Widgets an. Die Widgets verschwinden, wenn dies für alle Konten ausgeschaltet ist.</string>
+    <string name="settings_widgets_enabled_summary">Zeigt sichtbare Kalender auf dem Startbildschirm an. Weitere Inhalte wählst du pro Widget aus. Dein Launcher kann diese Inhalte lesen.</string>
     <string name="widget_agenda_title">Agenda</string>
     <string name="widget_agenda_window">Nächste 7 Tage</string>
     <string name="widget_agenda_description">Heute und die nächsten sechs Tage aus deinen SilentSuite-Kalendern.</string>

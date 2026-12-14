@@ -14,6 +14,15 @@ import java.time.ZoneOffset
 import java.util.Locale
 
 class MonthGridTest {
+    @Test fun `overflow reserves one line and never displaces a title that fits`() {
+        assertEquals(0, MonthGrid.titleCount(2, 0))
+        assertEquals(1, MonthGrid.titleCount(1, 1))
+        assertEquals(0, MonthGrid.titleCount(3, 1))
+        assertEquals(2, MonthGrid.titleCount(2, 2))
+        assertEquals(1, MonthGrid.titleCount(3, 2))
+        assertEquals(2, MonthGrid.titleCount(4, 3))
+    }
+
     private val clock = Clock.fixed(Instant.parse("2026-11-17T12:00:00Z"), ZoneOffset.UTC)
     private fun date(value: String) = LocalDate.parse(value)
 

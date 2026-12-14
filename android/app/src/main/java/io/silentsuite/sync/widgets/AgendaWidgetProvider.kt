@@ -24,6 +24,8 @@ class AgendaWidgetProvider : AppWidgetProvider() {
         updateAll(context)
     }
 
+    override fun onDeleted(context: Context, ids: IntArray) = WidgetOptions.delete(context, ids)
+
     override fun onDisabled(context: Context) { WidgetRefresh.schedule(context) }
 
     companion object {
@@ -41,10 +43,16 @@ class AgendaWidgetProvider : AppWidgetProvider() {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, AgendaWidgetProvider::class.java))
             if (ids.isEmpty()) return
-            WidgetSettings.dataRevision.incrementAndGet()
             val state = WidgetSettings.access(context).state
             for (id in ids) {
                 val views = RemoteViews(context.packageName, R.layout.widget_agenda)
+                val options = WidgetOptions.load(context, id)
+                options.style(context, views, android.R.id.background, id)
+                views.setTextColor(R.id.widget_agenda_title, options.ink)
+                views.setTextColor(R.id.widget_agenda_window, options.ink)
+                views.setTextColor(R.id.widget_status_text, options.ink)
+                views.setTextViewText(R.id.widget_agenda_window, if (options.days == 1)
+                    context.getString(R.string.widget_one_day) else context.getString(R.string.widget_range, options.days))
                 views.setOnClickPendingIntent(R.id.widget_header, action(context, id, WidgetActionActivity.TODAY))
                 views.setOnClickPendingIntent(R.id.widget_add, action(context, id, WidgetActionActivity.ADD))
                 views.setOnClickPendingIntent(R.id.widget_status, action(context, id, WidgetActionActivity.PERMISSION))
@@ -57,11 +65,13 @@ class AgendaWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_status_text, context.getString(stateMessage(state)))
                 views.setRemoteAdapter(R.id.widget_list, Intent(context, AgendaWidgetService::class.java).apply {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                    data = Uri.parse("silentsuite-widget://agenda/$id")
+                    data = Uri.parse("silentsuite-widget://agenda/$id/${options.token}")
                 })
                 val template = Intent(context, WidgetActionActivity::class.java).apply {
                     action = WidgetActionActivity.EVENT
-                    data = Uri.parse("silentsuite-widget://agenda/$id/event")
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    putExtra("token", options.token)
+                    data = Uri.parse("silentsuite-widget://agenda/$id/event/${options.token}")
                 }
                 val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
                 views.setPendingIntentTemplate(R.id.widget_list, PendingIntent.getActivity(context, id, template,

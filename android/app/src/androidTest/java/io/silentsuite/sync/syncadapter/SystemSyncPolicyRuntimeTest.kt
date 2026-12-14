@@ -32,6 +32,7 @@ import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.ui.setup.PostLoginSyncConfigurator
 import io.silentsuite.sync.utils.TaskProviderHandling
 import io.silentsuite.sync.widgets.WidgetSettings
+import io.silentsuite.sync.widgets.WidgetOptions
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -69,6 +70,19 @@ class SystemSyncPolicyRuntimeTest {
         assertEquals(0, ContentResolver.getIsSyncable(account, CalendarContract.AUTHORITY))
         assertFalse(ContentResolver.getSyncAutomatically(account, CalendarContract.AUTHORITY))
         assertTrue(ContentResolver.getPeriodicSyncs(account, CalendarContract.AUTHORITY).isEmpty())
+    }
+
+    @Test fun widgetSelectionsNeverFallBackToAnotherOptedInAccount() {
+        withCalendarLeaseAccounts { account, sibling ->
+            assertTrue(AccountSettings.writeWidgetsEnabled(manager, account, true))
+            assertTrue(AccountSettings.writeWidgetsEnabled(manager, sibling, true))
+            val options = WidgetOptions(accountKey = requireNotNull(WidgetOptions.identity(context, account)))
+            assertEquals(account, options.account(context))
+            assertNull(options.copy(accountKey = "removed-generation").account(context))
+            assertTrue(AccountSettings.writeWidgetsEnabled(manager, account, false))
+            assertNull(options.account(context))
+            assertTrue(sibling in WidgetSettings.optedIn(context))
+        }
     }
 
     @Test fun pausingWaitsForAnAdmittedRunAndKeepsCalendarRowsAndSiblingWidgets() {

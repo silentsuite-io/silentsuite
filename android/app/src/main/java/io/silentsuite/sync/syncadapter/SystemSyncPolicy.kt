@@ -20,8 +20,7 @@ import io.silentsuite.sync.ui.setup.AccountCreationRegistry
 import io.silentsuite.sync.ui.setup.ContextualPermissionPlan
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
 import io.silentsuite.sync.utils.TaskProviderHandling
-import io.silentsuite.sync.widgets.AgendaWidgetProvider
-import io.silentsuite.sync.widget.month.MonthWidgetProvider
+import io.silentsuite.sync.widgets.WidgetRefresh
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
@@ -181,9 +180,9 @@ internal class SystemSyncPolicy(
             val next = record.copy(settings = record.settings + (type to setting))
             if (!persist(row, next)) return@mutate Result.UNAVAILABLE
             if (!mode.allowsAndroid) cancelRuns(row, type)
-            if (type == Type.CALENDAR && mode.allowsAndroid != previous.mode.allowsAndroid) {
-                AgendaWidgetProvider.updateAll(app)
-                MonthWidgetProvider.requestUpdate(app)
+            if (mode.allowsAndroid != previous.mode.allowsAndroid) {
+                io.silentsuite.sync.widgets.WidgetSettings.clearViews(app)
+                WidgetRefresh.refresh(app)
             }
             apply(row, next, setOf(type))
         }

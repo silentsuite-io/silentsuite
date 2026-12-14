@@ -11,7 +11,7 @@ import android.content.pm.PackageManager
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
-import io.silentsuite.sync.widget.month.MonthWidgetProvider
+import android.widget.RemoteViews
 import java.util.concurrent.atomic.AtomicLong
 
 /** Shared opt-in and component gate. Add future widget providers to [providers]. */
@@ -40,25 +40,40 @@ object WidgetSettings {
         return Access(state, enabled)
     }
 
-    fun areWidgetsEnabled(context: Context): Boolean = access(context).accounts.isNotEmpty()
+    internal fun optedIn(context: Context): List<Account> = runCatching {
+        val manager = AccountManager.get(context)
+        manager.getAccountsByType(context.getString(R.string.account_type)).filter {
+            AccountSettings.widgetsEnabled(manager, it) && WidgetOptions.generation(context, it) != null
+        }
+    }.getOrDefault(emptyList())
+
+    fun areWidgetsEnabled(context: Context): Boolean = optedIn(context).isNotEmpty()
 
     internal fun providers(context: Context): List<ComponentName> =
-        listOf(ComponentName(context, AgendaWidgetProvider::class.java),
-            ComponentName(context, MonthWidgetProvider::class.java))
+        WidgetKind.entries.map { ComponentName(context, it.provider) }
 
-    /** Called after a verified switch write, never from application startup or account migration. */
+    /** Replace already-delivered launcher content before a provider can be disabled. */
+    internal fun clearViews(context: Context) {
+        dataRevision.incrementAndGet()
+        val manager = AppWidgetManager.getInstance(context)
+        for (provider in providers(context)) {
+            val ids = manager.getAppWidgetIds(provider)
+            if (ids.isNotEmpty()) manager.updateAppWidget(ids, RemoteViews(context.packageName, R.layout.widget_agenda_message).apply {
+                setTextViewText(R.id.widget_message, context.getString(R.string.widget_loading))
+            })
+        }
+    }
+
     fun applyComponentState(context: Context) {
-        // Clear previously delivered event views before PackageManager removes a disabled provider.
-        AgendaWidgetProvider.updateAll(context)
+        clearViews(context)
         val state = if (areWidgetsEnabled(context)) PackageManager.COMPONENT_ENABLED_STATE_ENABLED
             else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         for (provider in providers(context)) {
             if (context.packageManager.getComponentEnabledSetting(provider) != state)
                 context.packageManager.setComponentEnabledSetting(provider, state, PackageManager.DONT_KILL_APP)
         }
-        // Switching one account off need not emit a CalendarProvider change for the remaining widgets.
-        MonthWidgetProvider.requestUpdate(context)
-        WidgetRefresh.schedule(context)
+        WidgetRefresh.refresh(context)
+        WidgetRefresh.schedule(context, replaceContentJob = true)
     }
 
     internal fun hasPlacedWidgets(context: Context): Boolean {
