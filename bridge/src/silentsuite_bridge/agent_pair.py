@@ -52,6 +52,12 @@ def _origin(value):
     return value.removesuffix("/")
 
 
+def _server_origin(value):
+    parsed = urlsplit(_origin(value))
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+    return f"https://{host}" if parsed.port in (None, 443) else f"https://{host}:{parsed.port}"
+
+
 def _options(args):
     if args[:1] != ["pair"] or len(args) % 2 != 1:
         raise ValueError
@@ -74,7 +80,7 @@ def _options(args):
         if len(set(kinds)) != len(kinds) or not set(kinds) <= _HOMES.keys():
             raise ValueError
         request["kinds"] = kinds
-    server = _origin(options.get("--server", config.ETEBASE_STARTUP_SERVER_URL))
+    server = _server_origin(options.get("--server", config.ETEBASE_STARTUP_SERVER_URL))
     web = _origin(options["--web-origin"]) if "--web-origin" in options else None
     handoff = Path(options["--handoff-file"]).absolute() if "--handoff-file" in options else None
     return server, web, request, handoff
@@ -128,7 +134,8 @@ def _validate_login(data, server, request):
         raise ValueError
     if not _SECRET.fullmatch(data["username"]) or not _SECRET.fullmatch(data["password"]):
         raise ValueError
-    if data["davUrl"] != server + "/outbound-caldav/":
+    origin, separator, tail = data["davUrl"].partition("/outbound-caldav/")
+    if not separator or tail or origin.endswith("/") or _server_origin(origin) != server:
         raise ValueError
     if data["accessLevel"] not in ("read_only", request["accessLevel"]):
         raise ValueError
