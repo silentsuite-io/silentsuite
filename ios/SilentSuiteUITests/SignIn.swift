@@ -34,7 +34,10 @@ final class SignIn: XCTestCase {
             url.tap()
             url.typeText(server)
         } else if remember {
-            web.descendants(matching: .any).matching(identifier: "Keep me signed in on this device").firstMatch.tap()
+            let keep = web.switches.matching(identifier: "Keep me signed in on this device").firstMatch
+            ready(keep)
+            if keep.value as? String != "1" { keep.tap() }
+            XCTAssertEqual(keep.value as? String, "1")
         }
         email.tap()
         email.typeText("internal-qa-ios-\(name)@example.test")
@@ -48,9 +51,17 @@ final class SignIn: XCTestCase {
         ready(web.buttons.matching(identifier: "New event").firstMatch)
     }
 
+    private func verifyStorage() {
+        let marker = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Storage '")).firstMatch
+        ready(marker)
+        XCTAssertEqual(marker.label, "Storage verified")
+    }
+
     func testHosted() throws {
+        app.launchArguments = ["-checkSave"]
         try login("hosted")
         calendar()
+        verifyStorage()
         shot("Calendar")
         web.buttons.matching(identifier: "New event").firstMatch.tap()
         let title = web.textFields.matching(identifier: "Event title").firstMatch
@@ -65,8 +76,8 @@ final class SignIn: XCTestCase {
         app.terminate()
         app.launchArguments = ["-checkStorage"]
         app.launch()
+        verifyStorage()
         calendar()
-        ready(web.staticTexts.matching(identifier: "Storage verified").firstMatch)
     }
 
     func testCustom() throws {
