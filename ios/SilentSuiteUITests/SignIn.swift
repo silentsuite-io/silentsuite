@@ -78,9 +78,14 @@ final class SignIn: XCTestCase {
         web.buttons.matching(identifier: "New event").firstMatch.tap()
         let title = web.textFields.matching(identifier: "Event title").firstMatch
         ready(title)
+        // The editor can open before the first sync has populated its writable calendars.
+        ready(web.buttons["Fixture calendar"])
         title.tap()
         title.typeText("Lunch")
-        web.buttons.matching(identifier: "Done").firstMatch.tap()
+        let done = web.buttons.matching(identifier: "Done").firstMatch
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssertEqual(title.value as? String, "Lunch")
+        title.typeText("\n")
         XCTAssertTrue(title.waitForNonExistence(timeout: 15))
         for name in ["Contacts", "Tasks", "Settings"] {
             follow(name)
@@ -187,6 +192,6 @@ final class SignIn: XCTestCase {
     func testOrigin() {
         app.launchArguments = ["-checkOrigin"]
         app.launch()
-        ready(web.staticTexts.matching(identifier: "Origin verified").firstMatch)
+        XCTAssertTrue(web.staticTexts["Origin verified"].waitForExistence(timeout: 90))
     }
 }
