@@ -7,7 +7,7 @@ import secrets
 import stat
 import sys
 import time
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from http.client import HTTPSConnection
 from pathlib import Path
@@ -235,9 +235,13 @@ def _fail(message):
 def _pair(server, web, request, handoff):
     folder = Path(user_data_dir("silentsuite-agent", "silentsuite")) / "shares"
     target = folder / f"{secrets.token_hex(16)}.json"
-    with _private_file(target) as save_login, (
-        _private_file(handoff, transient=True) if handoff else nullcontext()
-    ) as save_challenge:
+    with ExitStack() as files:
+        try:
+            save_login = files.enter_context(_private_file(target))
+            save_challenge = files.enter_context(_private_file(handoff, transient=True)) if handoff else None
+        except (OSError, ValueError):
+            return _fail("Pairing did not start. Use private directories without symlinks for the login "
+                         "and handoff files and choose a new handoff filename.")
         deadline = time.monotonic() + 600
         status, start, _ = _post(server, _API, request, deadline)
         if status == 404:

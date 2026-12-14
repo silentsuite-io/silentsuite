@@ -227,6 +227,17 @@ def test_stop_and_clean_up(monkeypatch, client, tmp_path, capsys, failure, exit_
         assert value not in captured.err
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink")
+def test_preflight_symlinked_handoff(monkeypatch, client, tmp_path, capsys):
+    link = tmp_path.resolve() / "alias"
+    link.symlink_to(tmp_path.resolve())
+    assert run(monkeypatch, ARGS + ["--handoff-file", str(link / "challenge")]) == 1
+    client.assert_not_called()
+    error = capsys.readouterr().err
+    assert "symlinks" in error and "revoke" not in error and str(link) not in error
+    assert not list((tmp_path / "agent" / "shares").iterdir())
+
+
 def test_preflight_existing_handoff(monkeypatch, client, tmp_path):
     handoff = tmp_path.resolve() / "existing"
     handoff.write_text("untouched")
