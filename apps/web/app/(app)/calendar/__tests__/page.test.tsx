@@ -79,9 +79,9 @@ vi.mock('../components/CalendarViewSwitcher', () => ({
 }))
 
 vi.mock('../components/CalendarGrid', () => ({
-  CalendarGrid: ({ events, displayView }: { events: { title: string }[]; displayView?: 'threeDay' | 'sevenDay' }) => (
+  CalendarGrid: ({ events, displayView }: { events: { title: string }[]; displayView?: 'threeDay' | 'sevenDay' | 'week' | 'month' }) => (
     <div
-      data-testid={displayView === 'threeDay' ? 'mobile-three-day-grid' : displayView === 'sevenDay' ? 'mobile-seven-day-grid' : 'desktop-grid'}
+      data-testid={displayView === 'threeDay' ? 'mobile-three-day-grid' : displayView === 'sevenDay' ? 'mobile-seven-day-grid' : displayView ? `mobile-${displayView}-grid` : 'desktop-grid'}
       data-display-view={displayView ?? 'store'}
     >
       {events.map((event) => <span key={event.title}>{event.title}</span>)}
@@ -447,6 +447,24 @@ describe('CalendarPage mobile reachability', () => {
     fireEvent.click(sevenDays)
     expect(sevenDays).toHaveAttribute('aria-pressed', 'true')
     expect(storeMock.calendarState.setCurrentView).not.toHaveBeenCalledWith('sevenDay')
+  })
+
+  it('shows a real Week or Month grid and navigates over short months without changing desktop', () => {
+    calendarDomain('loaded')
+    storeMock.calendarState.currentDate = new Date(2026, 0, 31, 12)
+    renderWithIntl(<CalendarPage />)
+    const next = screen.getAllByRole('button', { name: 'Next' })[1]!
+    fireEvent.click(screen.getByRole('button', { name: 'Month' }))
+    expect(screen.getByTestId('mobile-month-grid')).toBeVisible()
+    fireEvent.click(next)
+    expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date(2026, 1, 28, 12))
+    fireEvent.click(screen.getByRole('button', { name: 'Week' }))
+    expect(screen.getByTestId('mobile-week-grid')).toBeVisible()
+    fireEvent.click(next)
+    expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date(2026, 1, 7, 12))
+    fireEvent.click(screen.getByRole('button', { name: 'Agenda' }))
+    expect(screen.getByTestId('mobile-agenda')).toBeVisible()
+    expect(storeMock.calendarState.setCurrentView).not.toHaveBeenCalled()
   })
 
   it('moves mobile multi-day navigation by the selected range without changing the desktop view', () => {

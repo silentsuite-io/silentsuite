@@ -372,6 +372,16 @@ describe('CalendarGrid timed-event integration', () => {
     expect(mocks.calendarState.setSelectedEvent).not.toHaveBeenCalled()
   })
 
+  it('opens the selected week on the phone without changing the desktop view', () => {
+    const openWeek = vi.fn()
+    render(<CalendarGrid events={[]} displayView="month" onOpenWeek={openWeek} />)
+    expect(mocks.latestConfig?.defaultView).toBe('month-grid')
+    act(() => mocks.latestConfig?.callbacks.onClickDate(Temporal.PlainDate.from('2026-07-18')))
+    expect(mocks.calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2026, 6, 18))
+    expect(openWeek).toHaveBeenCalledOnce()
+    expect(mocks.calendarState.setCurrentView).not.toHaveBeenCalled()
+  })
+
   it('pushes live timezone and view changes through the Schedule-X signals', async () => {
     const { rerender } = render(<StrictMode><CalendarGrid events={[event()]} /></StrictMode>)
     mocks.preferencesState.defaultTimezone = 'America/New_York'

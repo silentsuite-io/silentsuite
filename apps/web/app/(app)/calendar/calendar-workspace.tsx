@@ -76,7 +76,7 @@ function formatSearchResultDate(
 }
 
 type CalendarDateLabelView = 'week' | 'month' | 'threeDay' | 'sevenDay'
-type MobileCalendarMode = 'agenda' | 'threeDay' | 'sevenDay'
+type MobileCalendarMode = 'agenda' | CalendarDateLabelView
 
 function addDays(date: Date, days: number): Date {
   const next = new Date(date)
@@ -165,6 +165,7 @@ interface CreateDialogState {
 function CalendarPageBody() {
   const t = useTranslations('Collections')
   const calendarText = useTranslations('CalendarWorkspace')
+  const viewText = useTranslations('CalendarViewsSwitcher')
   const planningText = useTranslations('CalendarViewsPlanning')
   const locale = useLocale()
   const canWrite = useAuthStore((s) => s.canWrite())
@@ -194,6 +195,10 @@ function CalendarPageBody() {
   const [eventInstanceDate, setEventInstanceDate] = useState<Date | undefined>(undefined)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   const [mobileCalendarMode, setMobileCalendarMode] = useState<MobileCalendarMode>('agenda')
+  const mobileViews = [
+    ['agenda', calendarText('agenda')], ['week', viewText('week')], ['month', viewText('month')],
+    ['threeDay', calendarText('threeDays')], ['sevenDay', calendarText('sevenDays')],
+  ] as const
   const firstContentPaintLoggedRef = useRef(false)
 
   // Experimental planning view (#286): tasks beside the desktop week grid.
@@ -417,21 +422,20 @@ function CalendarPageBody() {
     [selectedEventId, events],
   )
 
-  const handleMobileNavigateBackward = useCallback(() => {
-    if (mobileCalendarMode !== 'agenda') {
-      setCurrentDate(addDays(currentDate, mobileCalendarMode === 'threeDay' ? -3 : -7))
-      return
+  function navigateMobile(direction: 1 | -1) {
+    if (mobileCalendarMode === 'agenda') {
+      if (direction === 1) navigateForward()
+      else navigateBackward()
+    } else if (mobileCalendarMode === 'month') {
+      // Moving from the 31st must not roll past a shorter month.
+      const next = new Date(currentDate)
+      next.setMonth(next.getMonth() + direction + 1, 0)
+      next.setDate(Math.min(currentDate.getDate(), next.getDate()))
+      setCurrentDate(next)
+    } else {
+      setCurrentDate(addDays(currentDate, direction * (mobileCalendarMode === 'threeDay' ? 3 : 7)))
     }
-    navigateBackward()
-  }, [currentDate, mobileCalendarMode, navigateBackward, setCurrentDate])
-
-  const handleMobileNavigateForward = useCallback(() => {
-    if (mobileCalendarMode !== 'agenda') {
-      setCurrentDate(addDays(currentDate, mobileCalendarMode === 'threeDay' ? 3 : 7))
-      return
-    }
-    navigateForward()
-  }, [currentDate, mobileCalendarMode, navigateForward, setCurrentDate])
+  }
 
   const searchResults = searchQuery.trim() !== '' ? (
     <div className="mt-2 max-w-md space-y-1">
@@ -532,7 +536,7 @@ function CalendarPageBody() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1">
             <button
-              onClick={handleMobileNavigateBackward}
+              onClick={() => navigateMobile(-1)}
               className="max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))] transition-colors"
               aria-label={calendarText('previous')}
             >
@@ -545,7 +549,7 @@ function CalendarPageBody() {
               {calendarText('today')}
             </button>
             <button
-              onClick={handleMobileNavigateForward}
+              onClick={() => navigateMobile(1)}
               className="max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))] transition-colors"
               aria-label={calendarText('next')}
             >
@@ -572,43 +576,22 @@ function CalendarPageBody() {
           )}
         </div>
         <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} className="px-1" />
-        <div className="flex items-center gap-1 px-1" role="group" aria-label={calendarText('mobileView')}>
-          <button
-            type="button"
-            onClick={() => setMobileCalendarMode('agenda')}
-            aria-pressed={mobileCalendarMode === 'agenda'}
-            className={`max-md:min-h-[44px] rounded-md px-3 text-sm font-medium transition-colors ${
-              mobileCalendarMode === 'agenda'
-                ? 'bg-[rgb(var(--primary-strong))] text-white'
-                : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
-            }`}
-          >
-            {calendarText('agenda')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileCalendarMode('threeDay')}
-            aria-pressed={mobileCalendarMode === 'threeDay'}
-            className={`max-md:min-h-[44px] rounded-md px-3 text-sm font-medium transition-colors ${
-              mobileCalendarMode === 'threeDay'
-                ? 'bg-[rgb(var(--primary-strong))] text-white'
-                : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
-            }`}
-          >
-            {calendarText('threeDays')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileCalendarMode('sevenDay')}
-            aria-pressed={mobileCalendarMode === 'sevenDay'}
-            className={`max-md:min-h-[44px] rounded-md px-3 text-sm font-medium transition-colors ${
-              mobileCalendarMode === 'sevenDay'
-                ? 'bg-[rgb(var(--primary-strong))] text-white'
-                : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
-            }`}
-          >
-            {calendarText('sevenDays')}
-          </button>
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={calendarText('mobileView')}>
+          {mobileViews.map(([view, label]) => (
+            <button
+              key={view}
+              type="button"
+              onClick={() => setMobileCalendarMode(view)}
+              aria-pressed={mobileCalendarMode === view}
+              className={`max-md:min-h-[44px] grow rounded-md px-2 text-sm font-medium transition-colors ${
+                mobileCalendarMode === view
+                  ? 'bg-[rgb(var(--primary-strong))] text-white'
+                  : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -720,6 +703,7 @@ function CalendarPageBody() {
                 <CalendarGrid
                   key={mobileCalendarMode}
                   displayView={mobileCalendarMode}
+                  onOpenWeek={() => setMobileCalendarMode('week')}
                   events={visibleEvents}
                   onSlotClick={handleSlotClick}
                   onEventClick={handleEventClick}
