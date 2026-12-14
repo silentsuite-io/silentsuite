@@ -57,7 +57,7 @@ The repository is a pnpm monorepo managed by Turborepo:
 
 ## Key Design Principles
 
-1. **End-to-end encryption by default.** External sharing requires an explicit choice of what to share.
+1. **Encryption is the architecture, not a feature.** There is no unencrypted sync mode. Everything is E2EE by default. External sharing adds a separate readable copy of what you choose to share.
 2. **Open source by default.** All code is open. The encryption can be audited.
 3. **No lock-in.** Standard Etebase protocol, not proprietary formats. Export anytime, self-host if you want.
 4. **Hosted or self-hosted.** Use the hosted service, or self-host to control the infrastructure that stores your encrypted data.

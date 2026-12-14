@@ -17,7 +17,7 @@ Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the 
 
 ## Stop Sharing
 
-Turning off **External sharing** only pauses updates from this browser. Existing shares stay active.
+Turning off **External sharing** stops this browser from updating Full access and Read only shares. Every signed-in browser that can make changes keeps Scheduling shares current. Existing shares stay active.
 
 Under **Settings → Experimental → External sharing**, open **Manage existing shares** and select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop.
 

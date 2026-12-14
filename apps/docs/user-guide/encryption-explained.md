@@ -18,7 +18,7 @@ Your devices encrypt the following content for sync.
 - Task titles, due dates, priorities, and notes
 - Note titles and Markdown bodies
 
-External sharing creates a separate readable copy without giving the server your encryption keys.
+There is no toggle to turn encryption on or off. Encryption is the architecture, not a feature. External sharing creates a separate readable copy without giving the server your encryption keys.
 
 ## What the Server Can See
 
