@@ -51,8 +51,11 @@ class AgendaWidgetProvider : AppWidgetProvider() {
                 views.setTextColor(R.id.widget_agenda_title, options.ink)
                 views.setTextColor(R.id.widget_agenda_window, options.ink)
                 views.setTextColor(R.id.widget_status_text, options.ink)
-                views.setTextViewText(R.id.widget_agenda_window, if (options.days == 1)
-                    context.getString(R.string.widget_one_day) else context.getString(R.string.widget_range, options.days))
+                views.setTextViewText(R.id.widget_agenda_window, when (options.days) {
+                    1 -> context.getString(R.string.widget_one_day)
+                    DAYS -> context.getString(R.string.widget_agenda_window)
+                    else -> context.getString(R.string.widget_range, options.days)
+                })
                 views.setOnClickPendingIntent(R.id.widget_header, action(context, id, WidgetActionActivity.TODAY))
                 views.setOnClickPendingIntent(R.id.widget_add, action(context, id, WidgetActionActivity.ADD))
                 views.setOnClickPendingIntent(R.id.widget_status, action(context, id, WidgetActionActivity.PERMISSION))

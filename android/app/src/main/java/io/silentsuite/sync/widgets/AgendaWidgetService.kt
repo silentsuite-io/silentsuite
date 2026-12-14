@@ -48,6 +48,8 @@ private class AgendaFactory(private val context: Context, private val id: Int,
         val rows = when {
             result.state != WidgetSettings.State.READY -> listOf(Row.Message(AgendaWidgetProvider.stateMessage(result.state)))
             result.failed -> listOf(Row.Message(R.string.widget_read_failed))
+            agendaDays.isEmpty() && selected == null && options.days == AgendaWidgetProvider.DAYS ->
+                listOf(Row.Message(R.string.widget_empty))
             agendaDays.isEmpty() -> listOf(Row.Message(R.string.widget_none))
             else -> agendaDays.flatMap { day ->
                 (if (selected == null) listOf(Row.Day(day.date)) else emptyList()) + if (day.events.isEmpty())

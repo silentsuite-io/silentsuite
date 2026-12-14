@@ -32,7 +32,9 @@ internal data class WidgetOptions(
 
     fun style(context: Context, views: RemoteViews, root: Int, id: Int) {
         val surface = if (dark) 0x102537 else 0xffffff
-        views.setInt(root, "setBackgroundColor", surface or ((if (translucent) 210 else 255) shl 24))
+        // Preserve the launcher background and system theme until the first explicit save.
+        if (token.isNotEmpty())
+            views.setInt(root, "setBackgroundColor", surface or ((if (translucent) 210 else 255) shl 24))
         views.setTextColor(R.id.widget_settings, ink)
         views.setOnClickPendingIntent(R.id.widget_settings, settings(context, id))
     }
@@ -55,10 +57,12 @@ internal data class WidgetOptions(
 
         fun load(context: Context, id: Int) = with(prefs(context, id)) {
             WidgetOptions(getString("accountKey", "").orEmpty(), getStringSet("calendars", null).orEmpty(),
-                getStringSet("choices", null).orEmpty(), getInt("days", 7), getBoolean("dark", true),
+                getStringSet("choices", null).orEmpty(), getInt("days", 7), getBoolean("dark",
+                    context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                        android.content.res.Configuration.UI_MODE_NIGHT_YES),
                 getBoolean("translucent", false), getBoolean("hidden", false), getBoolean("beneath", false),
                 DueFilter.entries.firstOrNull { it.name == getString("due", null) } ?: DueFilter.ALL,
-            getString("token", "").orEmpty())
+                getString("token", "").orEmpty())
         }
 
         fun delete(context: Context, ids: IntArray) {

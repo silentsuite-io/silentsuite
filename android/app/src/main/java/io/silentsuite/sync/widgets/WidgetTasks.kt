@@ -31,7 +31,7 @@ internal object WidgetTasks {
         check(state != null && state.readable && state.types.getValue(SystemSyncPolicy.Type.TASKS).manual)
         val authority = checkNotNull(TaskProviderHandling.getWantedTaskSyncProvider(context)).authority
         val selection = "${TaskLists.ACCOUNT_NAME}=? AND ${TaskLists.ACCOUNT_TYPE}=? AND " +
-            "${TaskLists.VISIBLE}=1 AND ${TaskLists.SYNC_ENABLED}=1 AND ${TaskLists._DELETED}=0"
+            "${TaskLists.VISIBLE}=1 AND ${TaskLists.SYNC_ENABLED}=1"
         return checkNotNull(context.contentResolver.query(TaskLists.getContentUri(authority),
             arrayOf(TaskLists._ID, TaskLists._SYNC_ID, TaskLists.LIST_NAME), selection,
             arrayOf(account.name, account.type), TaskLists.LIST_NAME)).use { cursor ->
