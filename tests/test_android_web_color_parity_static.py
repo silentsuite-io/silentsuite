@@ -164,7 +164,7 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 224, f"expected 224 Android resource XML files, found {len(files)}"
+    assert len(files) == 226, f"expected 226 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
         # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
@@ -203,6 +203,8 @@ def xml_files() -> list[Path]:
         "values-de/strings.xml", "values-de/plurals.xml",
         # The two-factor sign-in code dialog.
         "layout/dialog_mfa_code.xml",
+        # The web home's native sync recovery action and its ripple and focus ring.
+        "layout/web_home_sync_status.xml", "drawable/web_home_status_feedback.xml",
     } <= {
         path.relative_to(RES).as_posix() for path in files
     }
