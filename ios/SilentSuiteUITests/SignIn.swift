@@ -67,7 +67,7 @@ final class SignIn: XCTestCase {
 
     private func follow(_ name: String) {
         let link = web.links.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
-        ready(link)
+        XCTAssertTrue(link.waitForExistence(timeout: 45), "Expected link " + name)
         link.tap()
     }
 
@@ -115,13 +115,15 @@ final class SignIn: XCTestCase {
         let notes = web.switches.matching(identifier: "Enable Notes").firstMatch
         ready(notes)
         XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
-        // Use the center of the HTML checkbox, as for the remembered-session switch.
-        notes.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: notes)
-        let enabled = XCTWaiter.wait(for: [checked], timeout: 20)
+        // WebKit can combine the label and checkbox into one accessibility frame.
+        // Tap the label on the left of the row instead of the gap between them.
+        let row = (notes.frame.midY - web.frame.minY) / web.frame.height
+        web.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: row)).tap()
+        let open = web.links.matching(identifier: "Open Notes").firstMatch
+        let enabled = open.waitForExistence(timeout: 30)
         shot("Experimental")
-        XCTAssertEqual(enabled, .completed)
-        follow("Open Notes")
+        XCTAssertTrue(enabled)
+        open.tap()
         ready(web.staticTexts.matching(identifier: "Notes").firstMatch)
         shot("Notes")
         follow("Settings")
