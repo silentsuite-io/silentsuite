@@ -1018,9 +1018,9 @@ async function dropDurableMaterialAfterConfirmedTabOnly(current: () => boolean):
 
 // A closed worker cannot see localStorage. Remove its durable authority
 // when this marker goes away, unless a newer sign-in has already replaced it.
-function retireHostedReminders() {
+function retireHostedReminders(expired = false) {
   void import('@/app/lib/secure-storage').then(({ revokeHostedReminders }) =>
-    revokeHostedReminders(() => !localStorage.getItem(HOSTED_VALIDATION_REMEMBERED_KEY) || hostedAuthInvalidated())
+    revokeHostedReminders(() => !localStorage.getItem(HOSTED_VALIDATION_REMEMBERED_KEY) || hostedAuthInvalidated(), expired)
   ).catch(() => { /* The worker also enforces its sealed deadline. */ })
 }
 
@@ -1130,7 +1130,7 @@ function readHostedValidationMarker(): HostedValidationMarker | null {
     if (!marker.userId || marker.rememberDevice !== true) return null
     if (Date.now() - marker.validatedAt > HOSTED_REMEMBERED_MARKER_TTL_MS) {
       localStorage.removeItem(HOSTED_VALIDATION_REMEMBERED_KEY)
-      retireHostedReminders()
+      retireHostedReminders(true)
       return null
     }
     return marker

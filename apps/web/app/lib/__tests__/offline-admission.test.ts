@@ -119,15 +119,40 @@ it.each(['expired', 'owner', 'fingerprint', 'server', 'refused'])('withdraws acc
   expect(await admitOfflineCopy()).toBeNull()
 })
 
-it('discards a lost key without creating another on restore', async () => {
-  await admitOfflineCopy(true)
+it.each([true, false])('reuses the generation after renewed validation (observed expiry %s)', async observed => {
+  const first = (await admitOfflineCopy(true))!
+  const sealed = await first.seal('record', bytes)
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 8 * 86400000)
+  if (observed) {
+    expect(first.current()).toBe(false)
+    expect(await admitOfflineCopy()).toBeNull()
+    await secureGet(session)
+    expect(offlineGeneration()).toBe(first.generation)
+  }
+  localStorage.setItem(marker, JSON.stringify({ userId: owner, validatedAt: Date.now(), rememberDevice: true }))
+  const refreshed = (await admitOfflineCopy())!
+  expect(refreshed?.generation).toBe(first.generation)
+  expect([...(await refreshed.open('record', sealed))]).toEqual([...bytes])
+  names.setItem(name, 'renewed')
+  expect(localStorage.getItem(name)).toBeNull()
+})
+
+it('preserves opt-in across a lost key and rebuilds on the next authorized admission', async () => {
+  const first = (await admitOfflineCopy(true))!
   await secureRemove(REPLICA_KEY)
   expect(await admitOfflineCopy()).toBeNull()
   expect(await secureGet(REPLICA_KEY)).toBeNull()
-  expect(offlineGeneration()).toBeNull()
+  expect(offlineGeneration()).toBe('rebuild:' + first.generation)
+  names.setItem(name, 'stale')
+  expect(localStorage.getItem(name)).toBeNull()
+  expect(first.current()).toBe(false)
+  const next = (await admitOfflineCopy())!
+  expect(next.generation).not.toBe(first.generation)
+  names.setItem(name, 'new')
+  expect(localStorage.getItem(name)).toBeNull()
 })
 
-it('retries blocked deletion before another opt-in', async () => {
+it('clears a blocked deletion when the last handle closes even in tab scope', async () => {
   const access = (await admitOfflineCopy(true))!
   const db = await new Promise<IDBDatabase>(resolve => {
     const request = indexedDB.open(offlineDatabase(access.generation))
@@ -137,9 +162,12 @@ it('retries blocked deletion before another opt-in', async () => {
   expect(access.current()).toBe(false)
   expect(await secureGet(REPLICA_KEY)).toBeNull()
   expect(offlineGeneration()).toContain('deleting:')
+  setSessionScope('tab')
   db.close()
-  expect(await admitOfflineCopy(true)).toBeNull()
-  expect(offlineGeneration()).toBeNull()
+  await vi.waitFor(() => expect(offlineGeneration()).toBeNull())
+  names.setItem(name, 'tab-only')
+  expect(sessionStorage.getItem(name)).toBe('tab-only')
+  setSessionScope('device', owner)
   expect(await admitOfflineCopy(true)).toBeTruthy()
 })
 
@@ -223,4 +251,36 @@ it('does not overwrite a newer preference during opt-in', async () => {
   expect(offlineGeneration()).toBeNull()
   expect(names.getItem(name)).toBe('newer')
   expect(await secureGet(REPLICA_KEY)).toBeNull()
+})
+
+it.each(['logout', 'replacement'])('ends the opt-in on %s even with the key missing', async mode => {
+  await admitOfflineCopy(true)
+  await secureRemove(REPLICA_KEY)
+  if (mode === 'logout') await secureClear()
+  else {
+    expect(await admitOfflineCopy()).toBeNull()
+    await secureSet(session, 'replacement', { persist: true, owner, identity: { ...identity, id: 45 } })
+  }
+  await vi.waitFor(() => expect(offlineGeneration()).toBeNull())
+  expect(await admitOfflineCopy()).toBeNull()
+  expect(await secureGet(REPLICA_KEY)).toBeNull()
+})
+
+it('keeps the name fence while a lost generation is blocked and rejects a different profile', async () => {
+  const first = (await admitOfflineCopy(true))!
+  const db = await new Promise<IDBDatabase>(resolve => {
+    const request = indexedDB.open(offlineDatabase(first.generation))
+    request.onsuccess = () => resolve(request.result)
+  })
+  await secureRemove(REPLICA_KEY)
+  expect(await admitOfflineCopy()).toBeNull()
+  names.setItem(name, 'private')
+  expect(localStorage.getItem(name)).toBeNull()
+  db.close()
+  await ensureFingerprint('different')
+  vi.mocked(core.getAccountFingerprint).mockReturnValue('different')
+  useEtebaseStore.setState({ accountFingerprint: 'different' })
+  expect(await admitOfflineCopy()).toBeNull()
+  expect(await secureGet(REPLICA_KEY)).toBeNull()
+  expect(offlineGeneration()).toBe('rebuild:' + first.generation)
 })

@@ -10,21 +10,29 @@ export function offlineDatabase(generation: string) {
   return 'silentsuite-offline-' + generation
 }
 
-export function invalidateOfflineGeneration(generation: string) {
-  if (offlineGeneration() === generation) localStorage.setItem(OFFLINE_GENERATION, 'deleting:' + generation)
+export function invalidateOfflineGeneration(generation: string, rebuild = false) {
+  const marker = offlineGeneration()
+  if (marker === generation || marker === 'rebuild:' + generation) {
+    localStorage.setItem(OFFLINE_GENERATION, (rebuild ? 'rebuild:' : 'deleting:') + generation)
+  }
 }
 
 // Delete only this incarnation. A blocked request can complete long after
 // another tab has retried cleanup and enabled a different copy.
 export async function wipeOfflineGeneration(generation: string): Promise<boolean> {
   try {
-    const deleted = await new Promise<boolean>(resolve => {
+    return await new Promise<boolean>(resolve => {
       const request = indexedDB.deleteDatabase(offlineDatabase(generation))
       request.onblocked = request.onerror = () => resolve(false)
-      request.onsuccess = () => resolve(true)
+      // A blocked request can still succeed when the last tab closes. Clear
+      // its fence then, even if the caller already received false.
+      request.onsuccess = () => {
+        try {
+          if (offlineGeneration() === 'deleting:' + generation) localStorage.removeItem(OFFLINE_GENERATION)
+          resolve(true)
+        } catch { resolve(false) }
+      }
     })
-    if (deleted && offlineGeneration() === 'deleting:' + generation) localStorage.removeItem(OFFLINE_GENERATION)
-    return deleted
   } catch {
     return false
   }

@@ -5,7 +5,7 @@ import { isAndroidBundle } from './android-bundle'
 import { readMeta } from './data-cache'
 import { isDesktopBundle } from './desktop-bundle'
 import { isIOSStore } from './ios-store'
-import { offlineGeneration } from './offline-generation'
+import { offlineGeneration, wipeOfflineGeneration } from './offline-generation'
 import { devicePurposeKey, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
 import { isUserSelfHosted } from './self-hosted'
 import { normalizeServerUrl } from './server-url'
@@ -57,7 +57,7 @@ async function loadNames(access: OfflineAccess) {
 }
 
 // Called only after normal authentication. This grants no sync or edit rights.
-// Creation is reserved for an explicit opt-in, never a restore or a lost key.
+// Only explicit opt-in and recovery of that same account may create a key.
 export async function admitOfflineCopy(enable = false) {
   if (isDesktopBundle || isAndroidBundle || isIOSStore || getSessionScope() !== 'device') return null
   const binding = boundLogoutGeneration()
@@ -88,7 +88,10 @@ export async function admitOfflineCopy(enable = false) {
     }
     if (enable ? marker !== null : !marker) return null
     if ((await readMeta())?.accountFingerprint !== accountFingerprint || !eligible()) return null
-    const generation = marker ?? crypto.randomUUID()
+    const rebuildFrom = marker?.startsWith('rebuild:') ? marker.slice('rebuild:'.length) : undefined
+    if (rebuildFrom && !await wipeOfflineGeneration(rebuildFrom)) return null
+    const creating = enable || !!rebuildFrom
+    const generation = creating ? crypto.randomUUID() : marker!
     let admitted = false
     let retired = false
     const current = () => {
@@ -102,7 +105,7 @@ export async function admitOfflineCopy(enable = false) {
     // A preference can change in another tab while WebCrypto runs. Don't
     // replace a newer value with the one that was encrypted earlier.
     const originals = new Map<string, string | null>()
-    const preparing = () => current() || (enable && eligible() && offlineGeneration() === null
+    const preparing = () => current() || (creating && eligible() && offlineGeneration() === marker
       && [...originals].every(([name, value]) => localStorage.getItem(name) === value))
     const expires = owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
     if (!expires) return null
@@ -117,10 +120,11 @@ export async function admitOfflineCopy(enable = false) {
       if (!identity || identity.username !== saved.user?.username) return null
       principal = identity.id
       return identity
-    }, enable ? {
-      generation,
+    }, creating ? {
+      generation, rebuildFrom,
       async prepare(fresh) {
         const names = new Map<string, Sealed>()
+        if (rebuildFrom) return names
         for (const name of NAME_STORE_KEYS) {
           const value = localStorage.getItem(name)
           originals.set(name, value)
