@@ -1,6 +1,6 @@
 # How to Manage Your Contacts
 
-Your contacts are end-to-end encrypted. Only your devices can read them.
+Your contacts are end-to-end encrypted by default. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that address book.
 
 In the web app your address book is at [app.silentsuite.io/contacts](https://app.silentsuite.io/contacts). Names, emails, phone numbers, addresses, notes and photos are all encrypted on your device before sync.
 
@@ -52,7 +52,7 @@ You link a note to contacts from the note, with **Link contacts** ([Linked Conta
 
 ## Import
 
-**Settings → Import** accepts vCard (`.vcf`) files, including one file holding many contacts. This makes it straightforward to migrate from other services or consolidate contacts from multiple sources. The file is parsed in your browser, so its contents never reach the server unencrypted.
+**Settings → Import** accepts vCard (`.vcf`) files, including one file holding many contacts. This makes it straightforward to migrate from other services or consolidate contacts from multiple sources. Your browser parses the file and encrypts the imported items for sync.
 
 If you imported into the wrong place, use **Settings → Import → Manage imported data** to clear an address book's contacts or delete an extra address book and everything inside it.
 

@@ -702,7 +702,7 @@ a StartOS server yet and is not in the Start9 registry. See
 
 - PostgreSQL is only accessible within the Docker network (not exposed to the host)
 - Docker publishes the server port on host loopback only: `127.0.0.1:${SERVER_PORT:-3735}:3735`. Do not change this to `0.0.0.0` unless you put the server behind your own network firewall or proxy controls.
-- All sync traffic is end-to-end encrypted. The server never sees your plaintext data.
+- Sync is end-to-end encrypted by default. With [External sharing](https://docs.silentsuite.io/user-guide/external-sharing), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 - The server image is selected by an immutable digest, never by a mutable tag, so the bytes you verified at install time are the bytes that keep running.
 - Built on the [Etebase protocol](https://docs.etebase.com), an open standard for E2E encrypted data sync.
 

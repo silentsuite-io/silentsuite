@@ -1,6 +1,6 @@
 # What the Server Sees in Notes
 
-Note titles, note text and notebook names are encrypted on your device, and the server has no key to read them. It still sees some facts about your notes, listed here.
+Note titles, note text and notebook names are encrypted on your device, and the server has no key to read them. The details below describe encrypted sync. If you use [External sharing](./external-sharing.md), the server also keeps a readable copy of each notebook you share with an outside app.
 
 "The server" is the sync server your account uses: the hosted one, or your own if you self-host. Calendars, task lists, address books and notebooks are all collections. The web app also keeps collections for settings and labels. Once you link a note to a contact, it keeps one for those links too.
 

@@ -6,7 +6,7 @@ New hosted billing is annual only: Early Adopter access is **€36 annually (€
 
 ### What is SilentSuite?
 
-SilentSuite is a privacy-focused, end-to-end encrypted sync service for calendar, contacts, tasks, and notes. Your data is encrypted on your device before it reaches the server. The server never sees plaintext, not even collection names. It can see how many items each collection holds and how often each one changes, but not what is in them.
+SilentSuite syncs calendars, contacts, tasks and notes with end-to-end encryption by default. With [External sharing](./external-sharing.md), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ### Is SilentSuite free?
 
@@ -25,7 +25,7 @@ SilentSuite currently supports the web, Android, and compatible desktop clients.
 
 ### Can SilentSuite read my data?
 
-No. All data is encrypted on your device before it reaches the server. The server only stores encrypted blobs. Even if compelled by a court order, SilentSuite cannot produce plaintext data because it does not have the encryption keys.
+Not by default. Even if compelled by a court order, SilentSuite cannot produce the plaintext of records you haven't shared through External sharing because it does not have the encryption keys. If you use [External sharing](./external-sharing.md), the server can read the collections you share or, for scheduling, your combined busy times and bookings. [Revoke the share](./external-sharing.md#stop-sharing) to delete its readable copy and login.
 
 ### What encryption does SilentSuite use?
 
@@ -37,7 +37,7 @@ No. Your encryption keys are derived from your password, and the server never ha
 
 ### Are imports and exports also private?
 
-Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so their contents never reach the server in plaintext. Notes are exported the same way: they are decrypted and written as Markdown files in your browser.
+Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Notes are exported the same way: they are decrypted and written as Markdown files in your browser.
 
 ## Apps & Devices
 
@@ -51,7 +51,7 @@ Use the same channel for install and updates:
 
 ### How does the desktop Bridge work?
 
-It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desktop clients such as Thunderbird, Calendar on macOS and Evolution connect to that local address. The Bridge encrypts and decrypts against your silentsuite.io or self-hosted account, so plaintext stays on your computer. Install commands are in **Settings → Desktop** in the web app; see [SilentSuite Bridge](./apps/dav-bridge.md).
+It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desktop clients such as Thunderbird, Calendar on macOS and Evolution connect to that local address. The Bridge encrypts and decrypts against your silentsuite.io or self-hosted account, so local DAV access does not require External sharing. Install commands are in **Settings → Desktop** in the web app; see [SilentSuite Bridge](./apps/dav-bridge.md).
 
 ### Will offline edits sync when I reconnect?
 

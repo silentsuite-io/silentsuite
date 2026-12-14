@@ -1,6 +1,6 @@
 # How to Manage Your Calendar
 
-Your calendar events are end-to-end encrypted. Only your devices can read them.
+Your calendar events are end-to-end encrypted by default. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that calendar. For scheduling, the server keeps combined busy times and bookings instead.
 
 ## Overview
 
@@ -35,7 +35,7 @@ Each event can be all-day or have a start and end time. The time zone defaults t
 
 ## Import
 
-You can import events from `.ics` files in **Settings → Import**. This is useful for migrating from another calendar service or importing shared event files. The file is parsed in your browser, so its contents never reach the server unencrypted. Imported events keep their original time zones (`TZID`) and reminders (`VALARM`).
+You can import events from `.ics` files in **Settings → Import**. This is useful for migrating from another calendar service or importing shared event files. Your browser parses the file and encrypts the imported items for sync. Imported events keep their original time zones (`TZID`) and reminders (`VALARM`).
 
 When you select several `.ics` files at once, SilentSuite asks whether to create one calendar per file or import every file into a single calendar. Calendar names are suggested from the file metadata or filename before anything is imported.
 

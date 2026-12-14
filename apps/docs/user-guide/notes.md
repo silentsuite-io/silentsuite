@@ -1,6 +1,6 @@
 # How to Manage Your Notes
 
-Your notes are end-to-end encrypted: the server stores them encrypted and cannot read them. Only your devices can, and people you share a notebook with can read the notes in that notebook.
+Your notes are end-to-end encrypted by default. People you share a notebook with in SilentSuite can read its notes. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that notebook.
 
 Notes is an experimental feature and is off by default. You can use it in the web app, including in a phone's browser, and in the Android app. Most of this page describes the web app; [Notes on Android](./apps/android.md#notes-experimental) covers the Android app.
 

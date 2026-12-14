@@ -1,24 +1,24 @@
 # How Encryption Works
 
-SilentSuite uses end-to-end encryption (E2EE) so that the content of your calendars, contacts, tasks and notes is never readable by anyone except you -- not even the SilentSuite server.
+SilentSuite uses end-to-end encryption (E2EE) by default. With [External sharing](./external-sharing.md), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ## The Basics
 
 - All encryption and decryption happens **on your device**.
 - Your password is used to derive encryption keys using **Argon2** (a memory-hard key derivation function designed to resist brute-force attacks).
 - Data is encrypted using **XChaCha20-Poly1305**, a modern authenticated encryption algorithm.
-- Your calendar, contact, task and note content reaches the server only as **encrypted blobs**. It cannot decrypt them.
+- The server cannot decrypt the records your devices sync through Etebase.
 
 ## What's Encrypted
 
-All of your content:
+Your devices encrypt the following content for sync.
 
 - Calendar event titles, dates, locations, descriptions, and reminders
 - Contact names, emails, phone numbers, addresses, and notes
 - Task titles, due dates, priorities, and notes
 - Note titles and Markdown bodies
 
-There is no toggle to turn encryption on or off. Encryption is the architecture, not a feature.
+There is no toggle to turn encryption on or off. Encryption is the architecture, not a feature. External sharing creates a separate readable copy without giving the server your encryption keys.
 
 ## What the Server Can See
 
@@ -29,7 +29,7 @@ The server knows:
 - How many items each collection holds, and how often each one changes
 - When data was last synced
 
-The server **cannot** see:
+Without External sharing, the server **cannot** see:
 
 - The contents of any event, contact, task, or note
 - The names of your calendars, address books, task lists, or notebooks
