@@ -106,6 +106,7 @@ export const NAME_STORE_KEYS = [
   'silentsuite-contact-lists',
   'silentsuite-notebooks',
   'silentsuite-label-colors',
+  'silentsuite-calendar-views',
 ] as const
 
 function tabStorage(): Storage | null {

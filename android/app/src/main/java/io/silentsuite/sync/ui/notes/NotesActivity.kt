@@ -60,6 +60,13 @@ class NotesActivity : BaseActivity() {
             supportFragmentManager.commit {
                 replace(R.id.fragment_container, NotebookListFragment.newInstance(resolved, expectedCreationId))
             }
+            intent.getStringExtra(EXTRA_BOOK)?.let { book ->
+                supportFragmentManager.commit {
+                    replace(R.id.fragment_container, NoteViewFragment.newInstance(
+                        resolved, expectedCreationId, book, intent.getStringExtra(EXTRA_NOTE)))
+                    addToBackStack(null)
+                }
+            }
             // Opening the screen is one of the Notes sync triggers; rotation is not. It is not a
             // user sync gesture, so the run is automatic: it needs the automatic Notes network
             // setting and the account's own Wi-Fi rule.
@@ -130,6 +137,8 @@ class NotesActivity : BaseActivity() {
     }
 
     companion object {
+        internal const val EXTRA_BOOK = "widgetNotebook"
+        internal const val EXTRA_NOTE = "widgetNote"
         internal const val EXTRA_ACCOUNT = "account"
         internal const val EXTRA_CREATION_ID = "creationId"
 

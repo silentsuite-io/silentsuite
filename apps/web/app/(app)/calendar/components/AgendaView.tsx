@@ -11,13 +11,15 @@ import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { resolveUserTimezone, shortTimezoneLabel } from '@/app/lib/tz'
 import { formatLocale } from '@/app/lib/date'
-import { expandEventsForRange, floatingToDisplay, type DisplayEvent } from '../lib/calendar-grid-events'
+import { dateToPlainDate } from '../lib/all-day'
+import { expandEventsForRange, expandGridEventsForRange, floatingToDisplay, visibleDateRangeToInstantRange, type DisplayEvent } from '../lib/calendar-grid-events'
 
 interface AgendaViewProps {
   events: CalendarEvent[]
   currentDate: Date
   calendars?: CalendarList[]
-  mode?: 'day' | 'upcoming'
+  /** A number gives the length of a named agenda in calendar days. */
+  mode?: 'day' | 'upcoming' | number
   onEventClick?: (eventId: string, instanceDate?: Date) => void
 }
 
@@ -83,6 +85,7 @@ function collectionFallback(calendarId: string, personal: string): string {
 
 export function AgendaView({ events, currentDate, calendars = [], mode = 'day', onEventClick }: AgendaViewProps) {
   const t = useTranslations('CalendarViewsAgenda')
+  const customText = useTranslations('CustomCalendarViews')
   const locale = useLocale()
   const defaultTimezonePref = usePreferencesStore((s) => s.defaultTimezone)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
@@ -99,6 +102,20 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
   }, [calendars, t])
 
   const agendaEvents = useMemo(() => {
+    if (typeof mode === 'number') {
+      const start = dateToPlainDate(currentDate)
+      const dates = { start, end: start.add({ days: mode - 1 }) }
+      // All-day dates are local calendar dates. Timed events use midnight in the display zone.
+      const timed = expandGridEventsForRange(events.filter(event => !event.allDay),
+        visibleDateRangeToInstantRange(dates, userTz), userTz).events
+      const localStart = new Date(start.year, start.month - 1, start.day)
+      const localEnd = new Date(start.year, start.month - 1, start.day + mode)
+      const allDay = expandGridEventsForRange(events.filter(event => event.allDay),
+        { start: localStart, end: localEnd }).events
+      return [...timed, ...allDay].map(event => event.floating
+        ? { ...event, startDate: floatingToDisplay(event.startDate, userTz), endDate: floatingToDisplay(event.endDate, userTz) }
+        : event).sort(compareEvents)
+    }
     const range = getAgendaRange(currentDate, mode)
     // A floating event keeps its wall clock as browser-local fields, and the range's browser-local
     // day is the display-zone day it names, so it is expanded and compared before the projection
@@ -118,6 +135,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
   }, [events, currentDate, mode, userTz])
 
   if (agendaEvents.length === 0) {
+    if (typeof mode === 'number') return <p className="p-4 text-center text-sm text-[rgb(var(--muted))]">{customText('empty')}</p>
     return <CalendarEmptyState canWrite={canWrite} />
   }
 
@@ -152,6 +170,13 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
                   <p className="text-sm font-medium text-[rgb(var(--foreground))] truncate">
                     {event.title}
                   </p>
+                  {typeof mode === 'number' && (
+                    <span className="shrink-0 text-xs text-[rgb(var(--muted))]">
+                      {event.startDate.toLocaleDateString(formatLocale(locale), {
+                        weekday: 'short', month: 'short', day: 'numeric', timeZone: event.allDay ? undefined : userTz,
+                      })}
+                    </span>
+                  )}
                   {mode === 'upcoming' && (
                     <span className="shrink-0 text-xs text-[rgb(var(--muted))]">
                       {formatAgendaDate(event.startDate, currentDate, userTz, locale, { today: t('today'), tomorrow: t('tomorrow') })}

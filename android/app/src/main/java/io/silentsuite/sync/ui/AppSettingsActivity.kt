@@ -143,6 +143,7 @@ class AppSettingsActivity : BaseActivity() {
             admission.use {
                 if (AccountSettings.notesEnabled(manager, account) == enabled) return true
                 if (!AccountSettings.writeNotesEnabled(manager, account, enabled) || !current()) return false
+                io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(appContext)
                 notesToggleEffectOverride?.invoke(appContext, account, creationId, enabled) ?: run {
                     if (enabled) {
                         // The initial run uses the account's Sync now network policy.

@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { Lock, WifiOff, RefreshCw } from 'lucide-react'
 import Link from 'next/link'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
@@ -69,8 +70,8 @@ export function ReadOnlyBanner() {
           {title} {t('readOnlySafe')}
         </span>
       </div>
-      {/* The Android bundle has neither the subscription nor the export page. */}
-      {!isAndroidBundle && <div className="flex shrink-0 items-center gap-3">
+      {/* The Android and iOS bundles have neither the subscription nor the export page. */}
+      {!isAndroidBundle && !isIOSStore && <div className="flex shrink-0 items-center gap-3">
         <DesktopBrowserLink
           href="/settings/subscription"
           className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-amber-800 focus-visible:outline-amber-500 dark:bg-amber-400 dark:text-amber-950 dark:hover:bg-amber-300"

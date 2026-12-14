@@ -241,6 +241,7 @@ export interface EventClickInfo {
 interface CalendarGridProps {
   events: CalendarEvent[]
   displayView?: CalendarGridDisplayView
+  onOpenWeek?: () => void
   onSlotClick?: (event: SlotClickEvent) => void
   onEventClick?: (info: EventClickInfo) => void
   /** Drag data type accepted from outside the grid (week view only), e.g. a task from the planning panel. */
@@ -251,7 +252,7 @@ interface CalendarGridProps {
   externalDropMinutes?: number
 }
 
-export function CalendarGrid({ events, displayView, onSlotClick, onEventClick, externalDragType, onExternalDrop, externalDropMinutes = 30 }: CalendarGridProps) {
+export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onEventClick, externalDragType, onExternalDrop, externalDropMinutes = 30 }: CalendarGridProps) {
   const { resolvedTheme } = useTheme()
   const t = useTranslations('CalendarViewsGrid')
   const locale = useLocale()
@@ -490,12 +491,13 @@ export function CalendarGrid({ events, displayView, onSlotClick, onEventClick, e
 
   const handleClickDate = useCallback(
     (date: Temporal.PlainDate, _e?: UIEvent) => {
-      // Month view date click → switch to day view for that date
+      // A phone month opens its own week without changing the desktop view.
       const jsDate = plainDateToDate(date)
       setCurrentDate(jsDate)
-      setCurrentView('week')
+      if (onOpenWeek) onOpenWeek()
+      else setCurrentView('week')
     },
-    [setCurrentDate, setCurrentView],
+    [setCurrentDate, setCurrentView, onOpenWeek],
   )
 
   // Create views once and never re-create
@@ -761,7 +763,7 @@ export function CalendarGrid({ events, displayView, onSlotClick, onEventClick, e
         let newDate: Date
         if (effectiveView === 'threeDay' || effectiveView === 'sevenDay') {
           newDate = new Date(sxRangeStart)
-        } else if (storeState.currentView === 'week') {
+        } else if (effectiveView === 'week') {
           newDate = new Date(sxRangeStart)
           newDate.setDate(newDate.getDate() + 3) // mid-week avoids boundary issues
         } else {
@@ -789,7 +791,7 @@ export function CalendarGrid({ events, displayView, onSlotClick, onEventClick, e
 
     const interval = setInterval(checkSxRange, 1000)
     return () => clearInterval(interval)
-  }, [calendar, setCurrentDate])
+  }, [calendar, setCurrentDate, effectiveView])
 
   // Sync events to schedule-x when they change
   useEffect(() => {
@@ -1730,7 +1732,7 @@ export function CalendarGrid({ events, displayView, onSlotClick, onEventClick, e
       <div
         ref={rootRef}
         className="sx-silentsuite-calendar relative flex-1 min-h-0"
-        data-mobile-days={effectiveView === 'threeDay' ? '3' : effectiveView === 'sevenDay' ? '7' : undefined}
+        data-mobile-days={displayView && displayView !== 'month' ? effectiveWeekDays : undefined}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}

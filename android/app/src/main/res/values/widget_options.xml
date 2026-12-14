@@ -1,0 +1,51 @@
+<resources>
+    <string name="widget_settings_label">Widget settings</string>
+    <string name="widget_private_event">Busy</string>
+    <string name="widget_range">%1$d days</string>
+    <string name="widget_more">+%1$d</string>
+    <string name="widget_choose">Choose content</string>
+    <string name="widget_source_unavailable">Unavailable. Check sync and permissions or choose another source.</string>
+    <string name="widget_week">Week</string>
+    <string name="widget_next">Next event</string>
+    <string name="widget_favorites">Favorite contacts</string>
+    <string name="widget_birthdays">Upcoming birthdays</string>
+    <string name="widget_none">Nothing scheduled</string>
+    <string name="widget_call">Call</string>
+    <string name="widget_sms">Message</string>
+    <string name="widget_days_left">In %1$d days</string>
+    <string name="widget_tomorrow">Tomorrow</string>
+    <string name="widget_person">Contact</string>
+    <string name="widget_consent">Your launcher and anyone who can see your home screen can read this widget.</string>
+    <string name="widget_account">Choose an account</string>
+    <string name="widget_dark">Dark background</string>
+    <string name="widget_transparent">Translucent background</string>
+    <string name="widget_hidden">Hide names and titles</string>
+    <string name="widget_beneath">Tap a date for the agenda below the month</string>
+    <string name="widget_days">Days to show</string>
+    <string name="widget_select_sources">Choose what to show. Leave all unchecked to include everything visible.</string>
+    <string name="widget_select_phone">Choose at least one phone number</string>
+    <string name="widget_save">Save widget</string>
+    <string name="widget_quick">Quick actions</string>
+    <string name="widget_new_contact">New contact</string>
+    <string name="widget_destination">Check the destination account in the external editor before saving.</string>
+    <string name="widget_one_day">1 day</string>
+    <string name="widget_choose_again">A selection is no longer available. Choose again before saving.</string>
+    <string name="widget_tasks">Tasks</string>
+    <string name="widget_task">Task</string>
+    <string name="widget_add_task">Add task</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_pinned">Pinned note</string>
+    <string name="widget_recent">Recent notes</string>
+    <string name="widget_note">Note</string>
+    <string name="widget_add_note">New note</string>
+    <string name="widget_select_note">Choose one note</string>
+    <string name="widget_due">Due date</string>
+    <string-array name="widget_due_filters">
+        <item>All open tasks</item><item>Overdue or due today</item><item>Overdue</item>
+        <item>Due today</item><item>No due date</item>
+    </string-array>
+    <string name="widget_overdue">Overdue · %1$s</string>
+    <string name="widget_complete">Mark task complete?</string>
+    <string name="widget_book">Choose a notebook</string>
+    <string name="widget_list_label">Choose a task list</string>
+</resources>

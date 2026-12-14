@@ -458,6 +458,20 @@
     "experimental": "Sperimentali",
     "experimentalHint": "Funzionalità facoltative in sviluppo"
   },
+  "CustomCalendarViews": {
+    "empty": "Nessun evento in questa vista",
+    "title": "Viste personalizzate del calendario",
+    "description": "Crea agende da 1 a 31 giorni. Rimangono su questo dispositivo fino alla disconnessione.",
+    "name": "Nome della vista",
+    "days": "Numero di giorni",
+    "filter": "Scegli i calendari o lascia tutte le caselle vuote per includere tutti i calendari visibili.",
+    "add": "Aggiungi vista",
+    "remove": "Rimuovi",
+    "removeNamed": "Rimuovi {name}",
+    "span": "{count, plural, one {# giorno} other {# giorni}}",
+    "duplicate": "Scegli un altro nome.",
+    "error": "Impossibile salvare le viste del calendario. Riprova."
+  },
   "CalendarWorkspace": {
     "today": "Oggi",
     "previous": "Indietro",

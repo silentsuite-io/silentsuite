@@ -44,6 +44,8 @@ internal object WebSettingsProtocol {
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
 
+        val settingsOnly: Boolean get() = this != readPresentation && this != openSyncOverview
+
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
             return when (shape) {

@@ -7,6 +7,7 @@ import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { formatDaysLeft, useAccountTrialCountdown } from '@/app/hooks/use-trial-countdown'
 import { appPageHref, isAndroidAppPage, isAndroidBundle } from '@/app/lib/android-bundle'
+import { isIOSPage, isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 
 type SettingsLink = { label: string; href: string; hint: string; hostedOnly?: boolean; desktopOnly?: boolean }
@@ -31,7 +32,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
       links: [
         { label: android('account'), href: '/settings/account', hint: isAndroidBundle || isDesktopBundle ? t('accountHint') : t('accountHintWithLanguage') },
         { label: language('title'), href: '/settings/language', hint: t('languageHint'), desktopOnly: true },
-        { label: t('security'), href: '/settings/security', hint: t('securityHint') },
+        { label: t('security'), href: '/settings/security', hint: isIOSStore ? 'Account fingerprint' : t('securityHint') },
         { label: 'Subscription', href: '/settings/subscription', hint: 'Plan & billing', hostedOnly: true },
       ],
     },
@@ -69,6 +70,11 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   ]
 
 
+  if (isIOSStore) {
+    return settingsGroups.map(group => ({
+      ...group, links: group.links.filter(link => isIOSPage(link.href)),
+    })).filter(group => group.links.length > 0)
+  }
   if (isAndroidBundle) {
     return [...settingsGroups, { id: 'android', label: android('thisDevice'), links: [
       { label: android('title'), href: '/settings/android', hint: android('description') },

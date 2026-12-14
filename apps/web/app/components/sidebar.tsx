@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, type FocusEvent } from 'react'
 import Link from 'next/link'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
@@ -118,12 +119,12 @@ export function Sidebar() {
         </div>
 
         {/* Onboarding checklist */}
-        {isExpanded && !isAndroidBundle && <OnboardingChecklistAt width="md-up" />}
+        {isExpanded && !isAndroidBundle && !isIOSStore && <OnboardingChecklistAt width="md-up" />}
       </div>
 
       {/* Bottom section */}
       <div className="flex shrink-0 flex-col gap-1 border-t border-[rgb(var(--border))] px-2 py-2">
-        {isAdmin && !isAndroidBundle && (
+        {isAdmin && !isAndroidBundle && !isIOSStore && (
           <DesktopBrowserLink
             href="/admin"
             className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
@@ -144,7 +145,7 @@ export function Sidebar() {
             )}
           </DesktopBrowserLink>
         )}
-        {!isAndroidBundle && <TrialStatusLink expanded={isExpanded} />}
+        {!isAndroidBundle && !isIOSStore && <TrialStatusLink expanded={isExpanded} />}
         {!isAndroidBundle && <Link
           href="/settings"
           className={`group relative flex items-center gap-3 rounded-md px-2 py-2 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--surface))] ${
