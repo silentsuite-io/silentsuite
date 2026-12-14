@@ -20,7 +20,6 @@ private struct Workspace: UIViewRepresentable {
         config.setURLSchemeHandler(pages, forURLScheme: LocalPages.scheme)
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         #if IOS_FIXTURE
-        checkFixtureKeychain()
         installProbes(config.userContentController)
         #endif
         let view = WKWebView(frame: .zero, configuration: config)
