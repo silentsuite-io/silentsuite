@@ -358,6 +358,7 @@ In the web app:
 - After you delete a note, focus goes to the next note in the list, or to the one before it when the deleted note was last. If you moved focus somewhere else while the delete ran, it stays there.
 - After Enter adds a notebook in the sidebar, or Escape closes the new notebook's name field, focus returns to the **Add notebook** button.
 - Screen readers announce **Not saved**, **Could not move note** and **Saved as a copy**, and **Saved** or **Saved on this device** only when it follows **Not saved** (**Saved on this device** again with its new reason when the connection returns). **Unsaved changes**, **Saving…** and any other **Saved** or **Saved on this device** are shown but not announced, so typing is not interrupted. Going offline is announced once.
+- When a session ends with changes kept on the device, NVDA with Chrome reads the sign-in page's notice about them when it appears. Focus stays in the email field, and Shift+Tab reaches **Delete now**.
 
 ## Not Available Yet
 
