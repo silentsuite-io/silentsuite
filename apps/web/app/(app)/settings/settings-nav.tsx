@@ -32,7 +32,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
       links: [
         { label: android('account'), href: '/settings/account', hint: isAndroidBundle || isDesktopBundle ? t('accountHint') : t('accountHintWithLanguage') },
         { label: language('title'), href: '/settings/language', hint: t('languageHint'), desktopOnly: true },
-        { label: t('security'), href: '/settings/security', hint: t('securityHint') },
+        { label: t('security'), href: '/settings/security', hint: isIOSStore ? 'Account fingerprint' : t('securityHint') },
         { label: 'Subscription', href: '/settings/subscription', hint: 'Plan & billing', hostedOnly: true },
       ],
     },

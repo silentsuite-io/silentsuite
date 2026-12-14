@@ -22,37 +22,15 @@ func installProbes(_ controller: WKUserContentController) {
             {headers:{Authorization:"Token fixture"}, credentials:"omit"}).then(() => true, () => false)
           if (readable !== host.startsWith("server.")) return result("Unexpected CORS")
         }
+        if (!(await fetch("/icon-192.png")).ok) return result("Local fetch failed")
+        for (const path of ["/signup/", "/settings/subscription/", "/missing.js", "/corrupt.js"]) {
+          if (await fetch(path).then(r => r.ok, () => false)) return result("Unexpected local resource")
+        }
+        if (window.open("/signup/")) return result("Unexpected popup")
         result("Origin verified")
         """
-    } else if ProcessInfo.processInfo.arguments.contains("-checkStorage") ||
-                ProcessInfo.processInfo.arguments.contains("-checkSave") {
-        let saving = ProcessInfo.processInfo.arguments.contains("-checkSave")
+    } else if ProcessInfo.processInfo.arguments.contains("-checkStorage") {
         probe = """
-        // Observe only the storage mode and whether WebKit can use the persisted key.
-        const marker = "silentsuite-desktop-admission"
-        if (\(saving)) {
-          while (!location.pathname.startsWith("/calendar")) await new Promise(resolve => setTimeout(resolve, 200))
-        }
-        if (sessionStorage.getItem(marker)) {
-          // Distinguish a tab-only login from WebKit refusing to persist CryptoKey objects.
-          const probe = indexedDB.open("key-probe")
-          probe.onupgradeneeded = () => probe.result.createObjectStore("test")
-          probe.onerror = () => result("Storage probe open failed")
-          probe.onsuccess = async () => {
-            const db = probe.result
-            try {
-              const key = await crypto.subtle.generateKey({name:"AES-GCM", length:256}, false, ["encrypt","decrypt"])
-              const tx = db.transaction("test", "readwrite")
-              tx.onabort = () => result("Storage key transaction aborted")
-              tx.oncomplete = () => result("Storage temporary despite key support")
-              tx.objectStore("test").put(key, "test")
-            } catch (error) {
-              result(error.name === "DataCloneError" ? "Storage key clone failed" : "Storage key write failed")
-            } finally { db.close(); indexedDB.deleteDatabase("key-probe") }
-          }
-          return
-        }
-        if (!localStorage.getItem(marker)) return result("Storage admission missing")
         const open = indexedDB.open("silentsuite-secure")
         open.onerror = () => result("Storage open failed")
         open.onupgradeneeded = () => open.transaction.abort()

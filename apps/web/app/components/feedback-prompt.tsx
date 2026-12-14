@@ -7,6 +7,7 @@ import { useTranslations } from 'next-intl'
 import { buttonVariants } from '@silentsuite/ui'
 import { ACTIVITY_DOMAINS } from '@/app/lib/activity-log'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { isIOSStore } from '@/app/lib/ios-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { feedbackPromptAllowed, feedbackPromptDue, feedbackPromptTime, userIsBusy } from '@/app/lib/feedback-prompt'
 import { markSessionPopupShown, sessionPopupShown } from '@/app/lib/session-popup'
@@ -45,7 +46,7 @@ export function FeedbackPrompt() {
   const bodyId = useId()
 
   useEffect(() => {
-    if (isAndroidBundle) return
+    if (isAndroidBundle || isIOSStore) return
     const startedAt = Date.now()
     const timer = window.setInterval(() => {
       const epoch = getAccountEpoch()

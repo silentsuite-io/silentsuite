@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { useContactsMapMode } from '@/app/hooks/use-contacts-map-mode'
+import { isIOSStore } from '@/app/lib/ios-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { BrowserExperiments } from '@/app/(app)/settings/experimental/browser-experiments'
 import { AndroidSettingsControls } from '../android/settings-controls'
@@ -32,8 +33,8 @@ function ExperimentalSettings() {
       {!isAndroidBundle && (
         <>
           <AppearanceSetting />
-          <ExternalSharingSetting />
-          <MfaExperimentSetting />
+          {!isIOSStore && <ExternalSharingSetting />}
+          {!isIOSStore && <MfaExperimentSetting />}
         </>
       )}
     </section>

@@ -2,6 +2,7 @@ import type { MouseEvent } from 'react'
 import Link from 'next/link'
 import { establishReportSelection } from '@/app/lib/sync-activity'
 import type { ActivityDomain } from '@/app/lib/activity-log'
+import { isIOSStore } from '@/app/lib/ios-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { getSessionScope } from '@/app/lib/session-scope'
@@ -39,7 +40,7 @@ export function opensInNewTab(): boolean {
 /** "Report this problem". The Android app has its own report screen, so the link is never shown there. */
 export function ReportFailureLink(props: ReportFailureLinkProps) {
   const t = useTranslations('SettingsReport')
-  if (isAndroidBundle) return null
+  if (isAndroidBundle || isIOSStore) return null
   const linkProps = {
     onClick: (event: MouseEvent<HTMLAnchorElement>) => {
       if (props.reason && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {

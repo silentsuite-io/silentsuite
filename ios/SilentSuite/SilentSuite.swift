@@ -83,9 +83,12 @@ private final class LocalPages: NSObject, WKURLSchemeHandler, WKNavigationDelega
             return
         }
         if action.navigationType == .linkActivated, url.absoluteString == Self.security,
-           let source = action.sourceFrame.request.url, entry(source) != nil {
+           let source = webView.url, entry(source) != nil,
+           source.path == "/settings/security" || source.path == "/settings/security/" {
             decisionHandler(.cancel)
-            #if !IOS_FIXTURE
+            #if IOS_FIXTURE
+            webView.evaluateJavaScript("document.body.append('Security handoff verified')")
+            #else
             UIApplication.shared.open(url)
             #endif
             return
