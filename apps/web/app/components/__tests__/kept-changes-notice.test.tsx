@@ -16,12 +16,20 @@ vi.mock('@/app/lib/kept-changes', async (importOriginal) => {
 import { useKeptChangesStore } from '@/app/lib/kept-changes'
 import { KeptChangesNotice } from '../KeptChangesNotice'
 
-function renderNotice() {
+function mountNotice(container?: HTMLElement) {
   return render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <KeptChangesNotice />
     </NextIntlClientProvider>,
+    container ? { container } : undefined,
   )
+}
+
+// The notice as it stands once its wait is over.
+function renderNotice(container?: HTMLElement) {
+  const view = mountNotice(container)
+  act(() => { vi.advanceTimersByTime(1000) })
+  return view
 }
 
 // The provider above stands for the server's zone; the notice uses this browser's zone, which the tests set.
@@ -31,19 +39,88 @@ const hostZone = process.env.TZ ?? Intl.DateTimeFormat().resolvedOptions().timeZ
 describe('sign-in page notice for kept changes (#1267)', () => {
   beforeEach(() => {
     process.env.TZ = 'UTC'
+    // The notice waits for a frame, which passes at once here, then for a second of fake time.
+    vi.useFakeTimers()
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { run(0); return 0 })
     kept.deleteKeptChangesNow.mockReset().mockResolvedValue(1)
     kept.refreshKeptChanges.mockReset().mockResolvedValue(undefined)
     useKeptChangesStore.setState({ summary: null, unreadable: null, notKept: null })
   })
   afterEach(() => {
     cleanup()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
     process.env.TZ = hostZone
   })
 
   it('shows nothing when no change is kept', () => {
     const { container } = renderNotice()
-    expect(container).toBeEmptyDOMElement()
+    expect(container.textContent).toBe('')
+    // Nothing but the live region, which waits empty for the notice.
+    expect(container.querySelectorAll(':not([aria-live])')).toHaveLength(0)
     expect(kept.refreshKeptChanges).toHaveBeenCalledTimes(1)
+  })
+
+  // A screen reader reads what changes inside a live region it already has, not a region that
+  // arrives with its text.
+  it('has an empty polite live region before there is anything to say, and fills that same one', () => {
+    renderNotice()
+    const region = screen.getByTestId('kept-changes-live')
+    expect(region).toHaveAttribute('aria-live', 'polite')
+    expect(region).toBeEmptyDOMElement()
+
+    act(() => { useKeptChangesStore.setState({ summary: { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] } }) })
+
+    expect(screen.getByTestId('kept-changes-live')).toBe(region)
+    expect(region).toHaveTextContent(messages.KeptChanges.title)
+  })
+
+  it('adds a notice known at the first render after its live region, not with it', () => {
+    useKeptChangesStore.setState({ summary: { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] } })
+    const container = document.body.appendChild(document.createElement('div'))
+    const observer = new MutationObserver(() => {})
+    observer.observe(container, { childList: true, subtree: true })
+
+    renderNotice(container)
+
+    const notice = screen.getByTestId('kept-changes-notice')
+    const added = observer.takeRecords().find((record) => Array.from(record.addedNodes).includes(notice))
+    observer.disconnect()
+    expect((added?.target as Element | undefined)?.closest('[aria-live="polite"]') ?? null).not.toBeNull()
+  })
+
+  // Added two frames after mount, the notice was cut off on a reload with NVDA, which then announced
+  // the focused email field. A hidden tab runs no frames, so its second starts once it is shown.
+  it('adds the notice a second after the first frame', () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run))
+    useKeptChangesStore.setState({ summary: { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] } })
+    mountNotice()
+    const region = screen.getByTestId('kept-changes-live')
+
+    act(() => { vi.advanceTimersByTime(60_000) })
+    expect(region).toBeEmptyDOMElement()
+
+    act(() => { frames.shift()!(0) })
+    act(() => { vi.advanceTimersByTime(999) })
+    expect(region).toBeEmptyDOMElement()
+
+    act(() => { vi.advanceTimersByTime(1) })
+    expect(region).toHaveTextContent(messages.KeptChanges.title)
+  })
+
+  it('changes nothing in the notice when the same kept changes are read again', () => {
+    const summary = { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] }
+    useKeptChangesStore.setState({ summary })
+    const { container } = renderNotice()
+    expect(screen.getByTestId('kept-changes-notice')).toBeInTheDocument()
+    const observer = new MutationObserver(() => {})
+    observer.observe(container, { childList: true, characterData: true, subtree: true })
+
+    act(() => { useKeptChangesStore.setState({ summary: { ...summary, ids: [...summary.ids] } }) })
+
+    expect(observer.takeRecords()).toEqual([])
+    observer.disconnect()
   })
 
   it('says when the session end could not keep note text, even with no change kept', () => {
@@ -68,6 +145,29 @@ describe('sign-in page notice for kept changes (#1267)', () => {
     // The date and time are when sending stops for the earliest kept, not a deletion date: each is deleted
     // 30 days after it was kept, at the next start, and changes kept later stay longer.
     expect(screen.getByText('Your session ended before 2 changes reached the server. They are kept on this device, encrypted with your account key, and can be sent until January 6, 2027 at 12:00 PM. 30 days after it was kept, each is deleted the next time SilentSuite opens here.')).toBeInTheDocument()
+    expect(screen.getByText('Sign in to the same account to send them. Signing in to another account, or signing up, deletes them.')).toBeInTheDocument()
+  })
+
+  it('says how many notes have text another tab stored after the session ended, what it is encrypted with and when it is deleted, and counts it in Delete now', async () => {
+    useKeptChangesStore.setState({ summary: { count: 2, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1', 'kept-2', 'text-1'], storedAfterEnd: { count: 1, keptUntil: Date.UTC(2027, 0, 8, 12) } } })
+    renderNotice()
+
+    expect(screen.getByText(/Your session ended before 2 changes reached the server\./)).toBeInTheDocument()
+    expect(screen.getByText('Another tab stored the unsaved text of 1 note after the session ended. It is encrypted with a key this browser keeps, not with your account key, so this browser can decrypt it. It is deleted the first time SilentSuite opens here after January 8, 2027 at 12:00 PM.')).toBeInTheDocument()
+    expect(screen.getByText('Sign in to the same account to send them. Signing in to another account, or signing up, deletes them.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete now' }))
+    expect(screen.getByText("Delete 3 kept changes? They haven't reached the server and can't be recovered.")).toBeInTheDocument()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Delete' })) })
+    expect(kept.deleteKeptChangesNow).toHaveBeenCalledWith(['kept-1', 'kept-2', 'text-1'])
+  })
+
+  it('shows only that text when nothing else is kept', () => {
+    useKeptChangesStore.setState({ summary: { count: 0, keptUntil: Date.UTC(2027, 0, 8, 12), ids: ['text-1', 'text-2'], storedAfterEnd: { count: 2, keptUntil: Date.UTC(2027, 0, 8, 12) } } })
+    renderNotice()
+
+    expect(screen.queryByText(/Your session ended before/)).toBeNull()
+    expect(screen.getByText('Another tab stored the unsaved text of 2 notes after the session ended. It is encrypted with a key this browser keeps, not with your account key, so this browser can decrypt it. Each text is deleted the first time SilentSuite opens here 30 days after it was first stored, the first after January 8, 2027 at 12:00 PM.')).toBeInTheDocument()
     expect(screen.getByText('Sign in to the same account to send them. Signing in to another account, or signing up, deletes them.')).toBeInTheDocument()
   })
 

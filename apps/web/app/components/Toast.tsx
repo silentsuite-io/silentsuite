@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useState, useCallback, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { AlertCircle, AlertTriangle, CheckCircle, X } from 'lucide-react'
@@ -99,7 +99,7 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
 
   return (
     <div
-      className={`flex items-center gap-2 rounded-lg border bg-slate-800 px-4 py-2.5 text-sm shadow-lg transition-opacity duration-300 ${variantStyles[toast.variant]} ${fadeOut ? 'opacity-0' : 'opacity-100'}`}
+      className={`pointer-events-auto flex items-center gap-2 rounded-lg border bg-slate-800 px-4 py-2.5 text-sm shadow-lg transition-opacity duration-300 ${variantStyles[toast.variant]} ${fadeOut ? 'opacity-0' : 'opacity-100'}`}
       role={toast.variant === 'error' ? 'alert' : 'status'}
       aria-live={toast.variant === 'error' ? 'assertive' : 'polite'}
     >
@@ -116,7 +116,15 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
   )
 }
 
-export function ToastContainer() {
+/**
+ * The one stack for the app's toasts, so they never cover each other: the offline toast
+ * (`children`) centered on top, the store's toasts below it, bottom right (below sm, the full
+ * width). Below md it sits above the bottom nav, whose height BottomNav publishes; from md up the
+ * nav is hidden and that height is 0. The calendar's add button raises it further (globals.css).
+ * z-[65]: over the z-60 sheets and dialogs whichever reached the body first, under the z-70
+ * confirmations.
+ */
+export function ToastContainer({ children }: { children?: ReactNode }) {
   const toasts = useToastStore((s) => s.toasts)
   const [mounted, setMounted] = useState(false)
 
@@ -124,13 +132,22 @@ export function ToastContainer() {
     setMounted(true)
   }, [])
 
-  if (!mounted || toasts.length === 0) return null
+  if (!mounted) return null
 
   return createPortal(
-    <div className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 max-sm:left-4 max-sm:right-4">
-      {toasts.map((toast) => (
-        <ToastItem key={toast.id} toast={toast} />
-      ))}
+    // The stack itself takes no clicks: only its toasts do.
+    <div
+      data-toast-stack
+      className="pointer-events-none fixed inset-x-4 bottom-[calc(var(--bottom-nav-height,0px)+1rem)] z-[65] flex flex-col gap-2"
+    >
+      {children}
+      {toasts.length > 0 && (
+        <div className="flex flex-col gap-2 self-end max-sm:self-stretch">
+          {toasts.map((toast) => (
+            <ToastItem key={toast.id} toast={toast} />
+          ))}
+        </div>
+      )}
     </div>,
     document.body,
   )

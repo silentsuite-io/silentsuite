@@ -1004,6 +1004,14 @@ body.is-drag-moving * {
   }
 }
 
+/* Below md the calendar's add button (bottom-20 and h-14, FloatingAddButton.tsx) sits just above
+   the nav, so the toast stack goes above the button instead of over it. */
+@media not all and (min-width: 768px) {
+  body:has([data-floating-add]) [data-toast-stack] {
+    bottom: max(calc(5rem + 3.5rem + 0.5rem), calc(var(--bottom-nav-height, 0px) + 1rem));
+  }
+}
+
 /* The feedback card is not modal; it steps aside while a dialog or editor is open over the app. */
 body:has([aria-modal="true"]) [data-feedback-prompt] {
   display: none;

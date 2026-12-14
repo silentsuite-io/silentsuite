@@ -10,6 +10,9 @@ export interface ToastMessage {
   variant: ToastVariant
 }
 
+/** The stack holds this many: more would cover too much of a phone screen. */
+const MAX_TOASTS = 3
+
 interface ToastState {
   toasts: ToastMessage[]
 }
@@ -23,10 +26,12 @@ export const useToastStore = create<ToastState & ToastActions>((set) => ({
   toasts: [],
 
   addToast: (message, variant) => {
-    const id = crypto.randomUUID()
-    set((state) => ({
-      toasts: [...state.toasts, { id, message, variant }],
-    }))
+    set((state) => {
+      // A repeat replaces the toast on screen instead of stacking a second one. Its new id makes
+      // it a new element: a fresh timer, no leftover fade, and announced again.
+      const others = state.toasts.filter((t) => t.message !== message || t.variant !== variant)
+      return { toasts: [...others, { id: crypto.randomUUID(), message, variant }].slice(-MAX_TOASTS) }
+    })
   },
 
   removeToast: (id) => {

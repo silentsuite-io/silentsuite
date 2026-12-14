@@ -1,6 +1,6 @@
 # How to Manage Your Notes
 
-Your notes are end-to-end encrypted: the server stores them encrypted and cannot read them. Only your devices can, and people you share a notebook with can read the notes in that notebook.
+Your notes are end-to-end encrypted by default. People you share a notebook with in SilentSuite can read its notes. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that notebook.
 
 Notes is an experimental feature and is off by default. You can use it in the web app, including in a phone's browser, and in the Android app. Most of this page describes the web app; [Notes on Android](./apps/android.md#notes-experimental) covers the Android app.
 
@@ -94,7 +94,7 @@ A note cannot change notebooks on the server, so a move creates the note again i
 
 Changes save automatically 1.5 seconds after you stop typing, when you switch to another note or leave Notes, and when the browser tab is hidden, for example when you switch tabs. Each save is encrypted on your device before it is sent.
 
-A label next to the editor shows **Unsaved changes**, **Saving…**, **Saved**, or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
+A label next to the editor shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
 
 ### Text That Was Not Saved
 
@@ -147,7 +147,17 @@ Note text not yet saved is the exception. When the sync server no longer accepts
 
 When the session ends for another reason, that text is not kept: the sign-in page says so, and does not count it.
 
-In a second tab of the same account that notices after another tab already ended the session, the browser cannot store that text either: that end recorded that the session ended, which stops this browser from storing more changes for the account, and usually also deleted the key the text would be encrypted with. The second tab does as described above.
+A second tab of the same account that is still signed in after another tab ended the session still stores its note text, as any signed-in tab does.
+
+- If that end deleted the key the text is encrypted with, the second tab stores its own copy of that key again.
+  - If you close the second tab before its own session ends, the sign-in page counts that text beside the kept changes, and says that it is encrypted with a key this browser keeps, not with your account's key. **Delete now** deletes it with them, as does another account opening in this browser, and it is deleted 30 days after it was first stored, as described below.
+  - Until then, anyone who can use this browser profile, or who has a copy of its files, can read that text.
+  - The key, and the copy of the account's data the second tab stored with it, stay after that text is deleted, as for any tab signed in here: signing in again as the same account uses them, and another account's sign-in or **Log out** deletes them.
+- That end also recorded that the session ended, so this browser stores no other change for the account until you sign in again. That record stays while such text is left.
+- When the second tab's own session ends, its text is kept with the rest. If the browser cannot store the text, the second tab does as described above.
+  - If that end signs out in that tab only, because it cannot confirm that this browser's saved session and local data are still that tab's account's, the key and the copy of the account's data stay. This browser can then still read that copy until another account opens in this browser or you log out; signing in again as the same account uses them.
+- If that end had already kept earlier text of the same note, both texts come back when you sign in again, each listed at the top of the page.
+- An end that could not record that the session ended, because it could not hold the queue (in a browser without Web Locks, for example), still deletes the key. The second tab then cannot store that text, and does as described above when the browser cannot store it.
 
 The sign-in page then says how many changes are kept and until when they can be sent, and offers **Delete now**.
 
@@ -171,6 +181,8 @@ The sign-in page then says how many changes are kept and until when they can be 
   - Changes kept after it counted, for example when a session ends in another tab, stay kept, and the notice then shows them.
   - If a sign-in in another tab put them back first, to be sent, nothing is deleted, and the page says so.
 - They are deleted **30 days** after the session ended, the next time SilentSuite opens in this browser. Safari can delete them sooner: it deletes a website's storage after seven days of Safari use without a tap, click or key press on that website, unless on iPhone or iPad the website runs from the Home Screen.
+  - Note text a second tab stored after the session ended is deleted 30 days after that tab first stored it instead, even if the tab replaced it with newer text since: the next time SilentSuite opens in this browser after that, or when you sign in again as the same account after that, whichever comes first. If the browser cannot delete it at that sign-in, it stays, as if you had signed in before then.
+  - If you sign in again as the same account before then, that text is not deleted after 30 days. Held text stays in the banner with **Retry** and **Discard**, as described in [When a Note Changes in Two Places](#when-a-note-changes-in-two-places), and text you already retried in that tab is sent with the account's other waiting edits.
 
 A note save refused because the session ended takes you to the sign-in page, which says what was kept, unless the browser could not store the note's text or keep the changes, as described in this section.
 
@@ -305,6 +317,10 @@ What happens to a note's links:
 
 Edits made while offline to a note that is already open are encrypted locally and sent when you reconnect, unless the note changed somewhere else in the meantime. Then your edit stays in this browser and is not sent (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)). A note you delete while offline leaves the list at once, and the delete is sent when you reconnect. If the note has changes still waiting in this browser, the delete does not happen while you are offline, and no message says why. On the hosted service with "Keep me signed in on this device" off (the default), edits and deletes still waiting when you close the tab can be lost: opening SilentSuite in a new tab while you are online and no other tab is signed in to the same account signs you out and deletes them, as it does text that was not saved (see [Text That Was Not Saved](#text-that-was-not-saved)).
 
+While an edit waits, the editor says **Saved on this device. Waiting for a connection.**, or **Saved on this device. Waiting to sync.** once you are back online. When this browser reads the note from the server with your edit in it, the label says **Saved**. The label clears instead when the edit stops waiting another way: this browser held it (for example after a change somewhere else, which the banner explains), it was discarded, or it was sent while the note was closed or from another tab. Only the tab you typed in shows this label, and only until it reloads; the pending count at the top of the page still includes the edit.
+
+The **Saved offline, will sync when connected** message at the bottom of the page is not shown for changes to the note open in the editor, whose label says what happened to them. It still appears for other changes saved offline, such as a deleted note.
+
 In Safari and other WebKit-based browsers, such as Chrome and Firefox on iPhone, the offline banner adds that the browser can delete edits kept on this device after seven days of browsing without using SilentSuite. See [Text That Was Not Saved](#text-that-was-not-saved).
 
 In the web app, creating a note, moving one to another notebook, saving one as a copy, and deleting a notebook need a connection. While you are offline, **New note**, the **+** on each notebook row and the notebook menu in the editor are turned off, and the page says why. They turn on again when the connection returns. In the Android app, a move works offline and is sent at the next sync.
@@ -341,7 +357,8 @@ In the web app:
 - To move a note, choose the notebook in the notebook menu, press Tab to reach **Move**, and press Enter. Focus then sits on the notebook menu of the moved note.
 - After you delete a note, focus goes to the next note in the list, or to the one before it when the deleted note was last. If you moved focus somewhere else while the delete ran, it stays there.
 - After Enter adds a notebook in the sidebar, or Escape closes the new notebook's name field, focus returns to the **Add notebook** button.
-- Screen readers announce **Not saved**, **Could not move note** and **Saved as a copy**, and **Saved** only when it follows **Not saved**. **Unsaved changes**, **Saving…** and any other **Saved** are shown but not announced, so typing is not interrupted. Going offline is announced once.
+- Screen readers announce **Not saved**, **Could not move note** and **Saved as a copy**, and **Saved** or **Saved on this device** only when it follows **Not saved** (**Saved on this device** again with its new reason when the connection returns). **Unsaved changes**, **Saving…** and any other **Saved** or **Saved on this device** are shown but not announced, so typing is not interrupted. Going offline is announced once.
+- When a session ends with changes kept on the device, NVDA with Chrome reads the sign-in page's notice about them when it appears. Focus stays in the email field, and Shift+Tab reaches **Delete now**.
 
 ## Not Available Yet
 

@@ -70,6 +70,8 @@ const hooks = vi.hoisted(() => ({
   failKeep: false,
   // While set, the local data cache's owner cannot be read.
   failMetaRead: false,
+  // While set, runs once after a seal of a queue payload resolves, before its caller goes on.
+  afterSeal: null as (() => Promise<void>) | null,
   // While set, the stored session cannot be read: it reads as none, and the store's own check throws.
   failStoredSessionRead: false,
   // While set, the next hold of page-only note text waits for it; holdWaiting and holdReturned say where it is.
@@ -138,6 +140,10 @@ vi.mock('@/app/lib/secure-storage', async (importOriginal) => {
 })
 // The time each session end waits for a replay in another tab to let go of the queue.
 const queueWaits = vi.hoisted(() => [] as number[])
+// Each seal of a queue payload: the item it binds, and whether it may put the envelope key back;
+// then, once it finished, whether it sealed.
+const sealRequests = vi.hoisted(() => [] as Array<{ associatedData: string; putKeyBack: boolean }>)
+const sealResults = vi.hoisted(() => [] as Array<{ associatedData: string; sealed: boolean }>)
 vi.mock('@/app/lib/offline-queue', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/app/lib/offline-queue')>()
   return {
@@ -152,6 +158,15 @@ vi.mock('@/app/lib/data-cache', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/app/lib/data-cache')>()
   return {
     ...real,
+    sealQueuePayload: async (...args: Parameters<typeof real.sealQueuePayload>) => {
+      sealRequests.push({ associatedData: args[1], putKeyBack: typeof args[3]?.putKeyBack === 'function' })
+      const sealed = await real.sealQueuePayload(...args)
+      sealResults.push({ associatedData: args[1], sealed: sealed !== null })
+      const after = hooks.afterSeal
+      hooks.afterSeal = null
+      if (after) await after()
+      return sealed
+    },
     readMeta: async () => {
       if (hooks.failNextMetaRead) {
         hooks.failNextMetaRead = false
@@ -253,13 +268,13 @@ vi.stubGlobal('BroadcastChannel', undefined)
 import { endSessionOnSyncRefusal } from '@/app/lib/sync-session-refusal'
 import { CHANGES_NOT_KEPT_MESSAGE, endSessionAfterSyncRefusal, NOTE_TEXT_NOT_STORED_MESSAGE, refusedSessionWasReplaced, SERVER_SESSION_DELETE_WAIT_MS, useAuthStore } from '../use-auth-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
-import { openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
+import { deleteHeldNoteRecord, openHeldNoteRecords, useEtebaseStore, writeHeldNoteRecord } from '../use-etebase-store'
 import { beginClosingNoteSave, countNoteTextOnlyInPage, endClosingNoteSave, getHeldNoteDraft, holdNoteDraft, holdNoteTextOnlyInPage, isNoteSaveClosing, registerNoteEditor, resetNoteLifecycle, useNoteStore } from '../use-note-store'
 import { bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, isCurrentAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
 import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
-import { clearAll as clearQueue, enqueue, getAll, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
-import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, getMeta, openQueuePayload, sealedPayloadDigest, sealQueuePayload } from '@/app/lib/data-cache'
-import { deleteKeptChanges, keepChanges, readKeptChangesSummary, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
+import { clearAll as clearQueue, clearExpiredSessionEnded, enqueue, getAll, getNoteTextQueuedAfterSessionEnd, holdQueueForSessionEnd, holdReplayLock, putKeptEntries, reopenAfterSessionEnd, _resetForTests as resetQueue } from '@/app/lib/offline-queue'
+import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, getMeta, openQueuePayload, sealedPayloadDigest, sealQueuePayload, _resetForTests as forgetCacheKeyInMemory } from '@/app/lib/data-cache'
+import { deleteKeptChanges, deleteKeptChangesNow, keepChanges, readKeptChangesSummary, refreshKeptChanges, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
 import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
 import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 import { getSessionScope, setSessionScope } from '@/app/lib/session-scope'
@@ -313,6 +328,7 @@ beforeEach(async () => {
   hooks.afterStoredRead = null
   hooks.failKeep = false
   hooks.failMetaRead = false
+  hooks.afterSeal = null
   hooks.failStoredSessionRead = false
   hooks.holdGate = null
   hooks.holdWaiting = false
@@ -325,6 +341,8 @@ beforeEach(async () => {
   hooks.beforeCacheClear = null
   hooks.afterCacheClear = null
   queueWaits.length = 0
+  sealRequests.length = 0
+  sealResults.length = 0
   hooks.storageStepMs = null
   idbFaults.failHeldNotePuts = false
   idbFaults.failKeptPuts = false
@@ -1000,16 +1018,8 @@ describe('session end without Log out (#1267)', () => {
     expect(requests).toEqual([])
   })
 
-  /**
-   * Another tab of the account ends its session: it keeps the queue and clears it, then clears the
-   * local data cache there, as its own end does, the stored envelope key included. This tab keeps its
-   * envelope key in memory only, as a real second tab does.
-   */
-  async function anotherTabEndedTheSession() {
-    const ended = await holdQueueForSessionEnd(fingerprint, 1000)
-    await keepChanges({ account: account as never, accountFingerprint: fingerprint, current: () => true, hold: ended! })
-    await clearQueue(undefined, true)
-    ended!.release()
+  /** Another tab's session end clears the data cache, its stored envelope key included; this tab's memory stays. */
+  async function anotherTabClearedTheDataCache() {
     await new Promise<void>((resolve, reject) => {
       const request = indexedDB.open('silentsuite-data-cache')
       request.onerror = () => reject(request.error)
@@ -1021,34 +1031,257 @@ describe('session end without Log out (#1267)', () => {
         tx.onerror = () => reject(tx.error)
       }
     })
-    // This tab's key is still ready in memory, but nothing can be sealed without the stored one.
+  }
+
+  /**
+   * Another tab of the account ends its session: it keeps the queue and clears it, then clears the
+   * local data cache there, as its own end does, the stored envelope key included. This tab keeps its
+   * envelope key in memory only, as a real second tab does.
+   */
+  async function anotherTabEndedTheSession(kept = 1) {
+    const ended = await holdQueueForSessionEnd(fingerprint, 1000)
+    await keepChanges({ account: account as never, accountFingerprint: fingerprint, current: () => true, hold: ended! })
+    await clearQueue(undefined, true)
+    ended!.release()
+    await anotherTabClearedTheDataCache()
+    // The trigger: no envelope key is stored, and this tab's is still ready in memory. While the
+    // cache names no account, nothing is sealed with it.
+    expect(await storedEnvelopeKeys()).toBe(0)
     expect(await ensureEncryptedEnvelope(getAccountEpoch())).toBe(true)
     expect(await sealQueuePayload('synthetic payload', `${fingerprint}|notes|note-1`, getAccountEpoch())).toBeNull()
-    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(kept)
     expect(await getAll()).toEqual([])
     await expect(enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'list-1', itemUid: 'task-2' }, { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint }))
       .rejects.toThrow('The session of this account ended on this device')
   }
 
-  it('a sync-server 401 in a second tab, after another tab of the account ended its session, says the note text only in its page was not stored and stays signed in', async () => {
+  /** How many envelope keys the data cache stores. */
+  async function storedEnvelopeKeys(): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open('silentsuite-data-cache')
+      request.onerror = () => reject(request.error)
+      request.onsuccess = () => {
+        const db = request.result
+        const count = db.transaction('crypto', 'readonly').objectStore('crypto').count()
+        count.onsuccess = () => { db.close(); resolve(count.result) }
+        count.onerror = () => { db.close(); reject(count.error) }
+      }
+    })
+  }
+
+  it('a sync-server 401 in a second tab, after another tab of the account ended its session, stores the note text only in its page, keeps it and signs out', async () => {
     buildMode.selfHosted = true
     await signInWithPendingChange()
     await openEditorWithPageOnlyText()
     await anotherTabEndedTheSession()
+    let heldAtSignOut = -1
+    const stopWatching = useAuthStore.subscribe((state) => {
+      if (state.user === null && heldAtSignOut < 0) heldAtSignOut = idbFaults.heldNotePuts
+    })
 
     expect(await endSessionOnSyncRefusal(unauthorized())).toBe(true)
 
-    // That end cleared the stored envelope key, so this tab cannot seal its text: it stays, and says so.
-    await vi.waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(NOTE_TEXT_NOT_STORED_MESSAGE))
-    expect(useAuthStore.getState().user).toEqual(userA)
-    expect(useEtebaseStore.getState().account).not.toBeNull()
-    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
-    expect((await getAll()).filter(record => record.collectionType === 'notes')).toEqual([])
-    expect(await endSessionOnSyncRefusal(unauthorized())).toBe(false)
+    // The tab sealed its text with the key it holds in memory, put that key back, and its own end
+    // kept the text with the rest before it signed out.
+    await vi.waitFor(() => expect(useEtebaseStore.getState().account).toBeNull())
+    stopWatching()
+    expect(heldAtSignOut).toBeGreaterThan(0)
+    expect(useAuthStore.getState().user).toBeNull()
+    expect(showErrorToast).not.toHaveBeenCalled()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(2)
+    expect(await signInAgainAndReopenNoteText()).toEqual([TYPED])
     expect(requests).toEqual([])
   })
 
-  it('a Billing rejection in a second tab, after another tab of the account ended its session, signs out and says the note text only in its page was not kept', async () => {
+  it('a second tab whose held note text another tab\'s end kept stores its newer text in a new record, and both come back', async () => {
+    buildMode.selfHosted = true
+    await signInWithPendingChange()
+    useNoteStore.setState({ notes: [{ id: 'note-1', notebookId: 'notebook-1', title: 'Synthetic', content: 'saved text', created_at: new Date(0), updated_at: new Date(0), revision: 'rev-1' } as never] })
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    const earlier = { title: 'Synthetic', content: 'held before the other tab ended the session' }
+    holdNoteDraft('note-1', { draft: earlier, base, failed: 'changed' })
+    const heldRecords = async () => (await getAll()).filter(record => record.collectionType === 'notes' && record.held === 'base-changed')
+    await vi.waitFor(async () => expect(await heldRecords()).toHaveLength(1))
+    const [kept] = await heldRecords()
+    // The other tab's end keeps that record with the pending change and clears the queue.
+    await anotherTabEndedTheSession(2)
+
+    // Newer text of the note: the record this tab knows is gone, so it goes to a new one.
+    const later = { title: 'Synthetic', content: 'held after the other tab ended the session' }
+    holdNoteDraft('note-1', { draft: later, base, failed: 'changed' })
+    await vi.waitFor(async () => expect(await heldRecords()).toHaveLength(1))
+    expect((await heldRecords())[0].id).not.toBe(kept.id)
+
+    expect(await endSessionOnSyncRefusal(unauthorized())).toBe(true)
+
+    await vi.waitFor(() => expect(useEtebaseStore.getState().account).toBeNull())
+    expect(useAuthStore.getState().user).toBeNull()
+    expect(showErrorToast).not.toHaveBeenCalled()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(3)
+    // Neither text is lost: both come back held, each in its own record.
+    const reopened = await signInAgainAndReopenNoteText()
+    expect(reopened === 'not-ready' ? reopened : [...reopened].sort()).toEqual([earlier.content, later.content].sort())
+    expect(requests).toEqual([])
+  })
+
+  it('an ordinary note save in a second tab, after another tab of the account ended its session, is refused and puts no envelope key back; held text does', async () => {
+    await signInWithPendingChange()
+    await anotherTabEndedTheSession()
+    useNoteStore.setState({ notes: [{ id: 'note-1', notebookId: 'notebook-1', title: 'Synthetic', content: 'saved text', created_at: new Date(0), updated_at: new Date(0), revision: 'rev-1' } as never] })
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    const core = await import('@silentsuite/core')
+
+    const outcome = await useEtebaseStore.getState().updateItem('notes', 'note-1', TYPED, {
+      meta: core.noteToItemMeta({ title: 'Synthetic', updated_at: new Date() }),
+      sealIntent: 'note',
+      base,
+      collectionUid: 'notebook-1',
+      persistEncryptedOfflineContent: true,
+    }).catch((err: unknown) => err)
+
+    expect(outcome).not.toBe('queued')
+    // The save reached the seal, each time without asking to put the key back.
+    expect(sealRequests).not.toHaveLength(0)
+    expect(sealRequests).toEqual(sealRequests.map(() => ({ associatedData: `${fingerprint}|notes|note-1`, putKeyBack: false })))
+    expect(await storedEnvelopeKeys()).toBe(0)
+    expect((await getAll()).filter(record => record.collectionType === 'notes')).toEqual([])
+    // The control: held text of the same note, from the same tab, puts the key back and is stored.
+    holdNoteDraft('note-1', { draft: { title: 'Synthetic', content: TYPED }, base, failed: 'changed' })
+    await vi.waitFor(async () => expect((await getAll()).filter(record => record.collectionType === 'notes' && record.held === 'base-changed')).toHaveLength(1))
+    expect(sealRequests.at(-1)).toEqual({ associatedData: `${fingerprint}|notes|note-1`, putKeyBack: true })
+    expect(await storedEnvelopeKeys()).toBe(1)
+    expect(requests).toEqual([])
+  })
+
+  it('held note text sealed after another tab\'s end is not stored when the record that the session ended goes before its insert', async () => {
+    await signInWithPendingChange()
+    await anotherTabEndedTheSession()
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    // The 30-day clear of that record lands between the seal and the insert: no text is left yet.
+    hooks.afterSeal = () => clearExpiredSessionEnded(0, Date.now() + 1)
+
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, undefined)).toBeNull()
+    // Precondition: the seal put this tab's key back, so the record was there when it asked.
+    expect(sealResults).toContainEqual({ associatedData: `${fingerprint}|notes|note-1`, sealed: true })
+    expect(await storedEnvelopeKeys()).toBe(1)
+    // Not stored as an ordinary record, which the sign-in page would not count and nothing would expire.
+    expect((await getAll()).filter((record) => record.collectionType === 'notes')).toEqual([])
+
+    // The control: with the record there, the same write is stored.
+    await anotherTabEndedTheSession()
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, undefined)).not.toBeNull()
+    expect((await getAll()).filter((record) => record.collectionType === 'notes')).toHaveLength(1)
+    expect(requests).toEqual([])
+  })
+
+  it('held note text sealed after another tab\'s end with a key already put back is not stored when the record goes before its insert', async () => {
+    await signInWithPendingChange()
+    await anotherTabEndedTheSession()
+    // An earlier write of this tab put the key back; its text is gone since. Each write confirms the cache's account first.
+    await ensureFingerprint(fingerprint, getAccountEpoch())
+    expect(await sealQueuePayload('synthetic payload', `${fingerprint}|notes|note-9`, getAccountEpoch(), { putKeyBack: async () => true })).not.toBeNull()
+    expect(await storedEnvelopeKeys()).toBe(1)
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    hooks.afterSeal = () => clearExpiredSessionEnded(0, Date.now() + 1)
+
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, undefined)).toBeNull()
+    expect(sealResults).toContainEqual({ associatedData: `${fingerprint}|notes|note-1`, sealed: true })
+    expect((await getAll()).filter((record) => record.collectionType === 'notes')).toEqual([])
+  })
+
+  it('a record left from before another tab\'s end, as a keep and a clear that both failed leave it, takes no note text after that end', async () => {
+    await signInWithPendingChange()
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    const before = await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: 'held before the end' }, base, undefined, undefined)
+    if (!before || before === 'blocked') throw new Error('precondition: the text held before the end was not stored')
+    // The end comes in a later millisecond than that record: one in the same millisecond counts as after it.
+    const createdAt = (await getAll()).find((record) => record.id === before.id)!.createdAt
+    while (Date.now() <= createdAt) await new Promise((resolve) => setTimeout(resolve, 1))
+    // Another tab's end recorded that the session ended and deleted the key; its keep and its clear both failed.
+    const ended = await holdQueueForSessionEnd(fingerprint, 1000)
+    ended!.release()
+    await anotherTabClearedTheDataCache()
+    expect(await storedEnvelopeKeys()).toBe(0)
+    // Precondition: that record does not count after the end.
+    expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
+    const leftover = (await getAll()).find((record) => record.id === before.id)
+    expect(leftover?.rev).toBe(before.rev)
+
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, before)).toBe('blocked')
+    // That record is unchanged: no text from after the end goes where nothing counts it or deletes it.
+    expect((await getAll()).find((record) => record.id === before.id)).toEqual(leftover)
+    expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
+
+    // The control: once that record is gone, the same text is stored where it counts, and a later write updates it there.
+    expect(await deleteHeldNoteRecord(before)).toBe(true)
+    const after = await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, undefined)
+    if (!after || after === 'blocked') throw new Error('control: the text after the end was not stored')
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, after)).toEqual({ id: after.id, rev: after.rev + 1 })
+    expect((await getNoteTextQueuedAfterSessionEnd()).map((record) => record.id)).toEqual([after.id])
+    expect(requests).toEqual([])
+  })
+
+  it('held note text after another tab\'s end still updates its record when a sign-in in another tab reopens the queue during the write', async () => {
+    await signInWithPendingChange()
+    await anotherTabEndedTheSession()
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    const stored = await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, undefined)
+    if (!stored || stored === 'blocked') throw new Error('precondition: the text after the end was not stored')
+    // The trigger: a same-account sign-in elsewhere reopens the queue just after this write sealed its text.
+    hooks.afterSeal = async () => { await reopenAfterSessionEnd(fingerprint) }
+
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, stored)).toEqual({ id: stored.id, rev: stored.rev + 1 })
+    expect(hooks.afterSeal).toBeNull()
+    expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
+    expect((await getAll()).filter((record) => record.collectionType === 'notes').map((record) => record.id)).toEqual([stored.id])
+    expect(requests).toEqual([])
+  })
+
+  it('an end in another tab that recorded no session end here, as when it could not hold the queue, leaves the key deleted: held note text is not stored', async () => {
+    await signInWithPendingChange()
+    useNoteStore.setState({ notes: [{ id: 'note-1', notebookId: 'notebook-1', title: 'Synthetic', content: 'saved text', created_at: new Date(0), updated_at: new Date(0), revision: 'rev-1' } as never] })
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    // That end kept nothing and wrote no record that the session ended; it cleared the data cache.
+    await anotherTabClearedTheDataCache()
+    expect(await storedEnvelopeKeys()).toBe(0)
+
+    holdNoteDraft('note-1', { draft: { title: 'Synthetic', content: TYPED }, base, failed: 'changed' })
+    // The held-text writer sealed, and was refused the put-back: no record says the session ended here.
+    await vi.waitFor(() => expect(sealResults).toContainEqual({ associatedData: `${fingerprint}|notes|note-1`, sealed: false }))
+    expect(sealRequests).toContainEqual({ associatedData: `${fingerprint}|notes|note-1`, putKeyBack: true })
+
+    expect(await storedEnvelopeKeys()).toBe(0)
+    expect((await getAll()).filter((record) => record.collectionType === 'notes')).toEqual([])
+    expect(requests).toEqual([])
+    // The control: this tab's key goes back once the record is there, so the record was all that was missing.
+    expect(await sealQueuePayload('synthetic payload', `${fingerprint}|notes|note-1`, getAccountEpoch(), { putKeyBack: async () => true })).not.toBeNull()
+    expect(await storedEnvelopeKeys()).toBe(1)
+  })
+
+  it('note text a second tab stored after another tab ended the session is counted on the sign-in page once that tab is closed, and Delete now deletes it', async () => {
+    await signInWithPendingChange()
+    useNoteStore.setState({ notes: [{ id: 'note-1', notebookId: 'notebook-1', title: 'Synthetic', content: 'saved text', created_at: new Date(0), updated_at: new Date(0), revision: 'rev-1' } as never] })
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    await anotherTabEndedTheSession()
+    holdNoteDraft('note-1', { draft: { title: 'Synthetic', content: TYPED }, base, failed: 'changed' })
+    await vi.waitFor(async () => expect((await getAll()).filter(record => record.collectionType === 'notes' && record.held === 'base-changed')).toHaveLength(1))
+    // The second tab closes before its own session ends: nothing of it stays in memory.
+    useEtebaseStore.setState({ account: null, accountFingerprint: null })
+    useAuthStore.setState({ user: null, isAuthenticated: false })
+    await forgetCacheKeyInMemory()
+
+    await refreshKeptChanges()
+    const summary = useKeptChangesStore.getState().summary
+    expect(summary).toMatchObject({ count: 1, storedAfterEnd: { count: 1 } })
+    expect(await deleteKeptChangesNow(summary!.ids)).toBe(2)
+
+    expect(await getAll()).toEqual([])
+    expect(await readKeptChangesSummary()).toBeNull()
+    expect(await signInAgainAndReopenNoteText()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a Billing rejection in a second tab, after another tab of the account ended its session, keeps the note text only in its page and signs out', async () => {
     await signInWithPendingChange()
     await openEditorWithPageOnlyText()
     await anotherTabEndedTheSession()
@@ -1056,15 +1289,29 @@ describe('session end without Log out (#1267)', () => {
 
     expect(await useAuthStore.getState().refreshSession()).toBe(false)
 
-    // That end cleared the stored envelope key, so this tab cannot seal its text; a Billing rejection
-    // still signs out, and the sign-in page says the note text was not kept.
+    expect(useAuthStore.getState().user).toBeNull()
+    expect(useKeptChangesStore.getState().notKept).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(2)
+    expect(await signInAgainAndReopenNoteText()).toEqual([TYPED])
+  })
+
+  it('a Billing rejection in a second tab, after another tab of the account ended its session, still signs out and says the note text was not kept when storage refuses it', async () => {
+    await signInWithPendingChange()
+    await openEditorWithPageOnlyText()
+    await anotherTabEndedTheSession()
+    idbFaults.failHeldNotePuts = true
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    expect(idbFaults.heldNotePuts).toBeGreaterThan(0)
     expect(useAuthStore.getState().user).toBeNull()
     expect(useKeptChangesStore.getState().notKept).toBe('note-text')
     expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
     expect(await signInAgainAndReopenNoteText()).toEqual([])
   })
 
-  it('a refresh in a second tab that finds the session ended in another tab signs out, says the note text only in its page was not kept, and asks nothing of Billing', async () => {
+  it('a refresh in a second tab that finds the session ended in another tab keeps the note text only in its page, signs out, and asks nothing of Billing', async () => {
     await signInWithPendingChange()
     const stop = vi.fn()
     useEtebaseStore.setState({ syncEngine: { stop } as never })
@@ -1077,7 +1324,32 @@ describe('session end without Log out (#1267)', () => {
     // The editor closed as the page signed out, and its last save was not accepted.
     expect(editor.closed()).toBe(true)
     expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
-    // That end cleared the stored envelope key, so this tab cannot store its text: the sign-in page says so.
+    // That end deleted the stored envelope key; the held text puts this tab's back, so the text is kept.
+    expect(useKeptChangesStore.getState().notKept).toBeNull()
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(2)
+    expect(billingCalls()).toEqual([])
+    expect(stop).toHaveBeenCalled()
+    expect(useEtebaseStore.getState().account).toBeNull()
+    expect(requests).toEqual([])
+    expect(await signInAgainAndReopenNoteText()).toEqual([TYPED])
+  })
+
+  it('a refresh in a second tab that finds the session ended in another tab signs out, says the note text only in its page was not kept when storage refuses it, and asks nothing of Billing', async () => {
+    await signInWithPendingChange()
+    const stop = vi.fn()
+    useEtebaseStore.setState({ syncEngine: { stop } as never })
+    const editor = openEditorClosedAtSignOut()
+    await anotherTabEndedTheSession()
+    recordHostedSessionEnded()
+    idbFaults.failHeldNotePuts = true
+
+    expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+    // The editor closed as the page signed out, and its last save was not accepted.
+    expect(editor.closed()).toBe(true)
+    expect(useAuthStore.getState()).toMatchObject({ user: null, isAuthenticated: false })
+    // Storage refused the held text, so this tab could not store it: the sign-in page says so.
+    expect(idbFaults.heldNotePuts).toBeGreaterThan(0)
     expect(useKeptChangesStore.getState().notKept).toBe('note-text')
     expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
     // No Billing request: the shared cookie may already be a newer sign-in's.
@@ -1132,9 +1404,11 @@ describe('session end without Log out (#1267)', () => {
     await anotherTabEndedTheSession()
     recordHostedSessionEnded()
     const marker = localStorage.getItem('silentsuite-hosted-auth-invalidated')
-    // This tab's own save met the refused session first: it could not store its text, so it stayed.
+    // This tab's own save met the refused session first: storage refused its text, so it stayed.
+    idbFaults.failHeldNotePuts = true
     expect(await endSessionOnSyncRefusal(unauthorized())).toBe(true)
     await vi.waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(NOTE_TEXT_NOT_STORED_MESSAGE))
+    expect(idbFaults.heldNotePuts).toBeGreaterThan(0)
     expect(useAuthStore.getState().user).toEqual(userA)
     expect(editor.closed()).toBe(false)
 
@@ -1178,8 +1452,11 @@ describe('session end without Log out (#1267)', () => {
     openEditorClosedAtSignOut()
     await anotherTabEndedTheSession()
     recordHostedSessionEnded()
+    // Storage refused this tab's text, so the 401 kept it signed in.
+    idbFaults.failHeldNotePuts = true
     expect(await endSessionOnSyncRefusal(unauthorized())).toBe(true)
     await vi.waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(NOTE_TEXT_NOT_STORED_MESSAGE))
+    expect(idbFaults.heldNotePuts).toBeGreaterThan(0)
     establishLogoutGeneration(localStorage.getItem(LOGOUT_GENERATION_KEY))
     localStorage.setItem(LOGOUT_GENERATION_KEY, 'synthetic-logout-in-another-tab')
 
@@ -1708,6 +1985,27 @@ describe('session end without Log out (#1267)', () => {
     expect((await getMeta())?.accountFingerprint).toBe(fingerprint)
     expect(await secureGet('etebase_session', { storedOnly: true })).toBe(saved)
     expect(billingCalls()).toEqual([])
+    expect(requests).toEqual([])
+  })
+
+  it('a sync-server 401 in a second tab, after another tab of the account ended its session, stays signed in and says so when storage refuses the note text only in its page', async () => {
+    buildMode.selfHosted = true
+    await signInWithPendingChange()
+    await openEditorWithPageOnlyText()
+    await anotherTabEndedTheSession()
+    idbFaults.failHeldNotePuts = true
+
+    expect(await endSessionOnSyncRefusal(unauthorized())).toBe(true)
+
+    await vi.waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(NOTE_TEXT_NOT_STORED_MESSAGE))
+    expect(idbFaults.heldNotePuts).toBeGreaterThan(0)
+    expect(useAuthStore.getState().user).toEqual(userA)
+    expect(useEtebaseStore.getState().account).not.toBeNull()
+    expect(getHeldNoteDraft('note-1')?.draft.content).toBe(TYPED)
+    expect((await readKeptChangesSummary(fingerprint))?.count).toBe(1)
+    expect((await getAll()).filter(record => record.collectionType === 'notes')).toEqual([])
+    // A later refusal in this tab does not end the session again.
+    expect(await endSessionOnSyncRefusal(unauthorized())).toBe(false)
     expect(requests).toEqual([])
   })
 

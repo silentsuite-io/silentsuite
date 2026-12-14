@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
@@ -15,6 +16,23 @@ export function BottomNav() {
   const t = useTranslations('Navigation')
   const pathname = usePathname()
   const presentation = useAndroidPresentation()
+  const navRef = useRef<HTMLElement>(null)
+
+  // The toast stack sits above this nav (Toast.tsx): publish the height it takes, safe-area
+  // padding included. It is 0 from md up, where the nav is hidden.
+  useEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const root = document.documentElement.style
+    const publish = () => root.setProperty('--bottom-nav-height', `${nav.offsetHeight}px`)
+    publish()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish)
+    observer?.observe(nav, { box: 'border-box' })
+    return () => {
+      observer?.disconnect()
+      root.removeProperty('--bottom-nav-height')
+    }
+  }, [])
 
   const visibleItems = isAndroidBundle ? androidNavItems(notesEnabled).filter(({ href }) => {
     const domain = androidPageDomain(href)
@@ -23,6 +41,7 @@ export function BottomNav() {
 
   return (
     <nav
+      ref={navRef}
       aria-label={t('mobileNavigation')}
       className="fixed inset-x-0 bottom-0 z-50 flex border-t border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm bottom-nav-safe md:hidden"
     >
