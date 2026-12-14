@@ -612,7 +612,7 @@
     <string name="web_settings_proxy_endpoint">%1$s (Port %2$d) für native Android-Verbindungen verwenden?</string>
     <string name="web_settings_proxy_endpoint_disabled">%1$s (Port %2$d) speichern und weiterhin die Proxy-Einstellungen des Systems verwenden?</string>
     <string name="web_settings_disable_verbose_logging">Ausführliche Protokollierung ausschalten?</string>
-    <string name="web_settings_disable_widgets">Die Kalender dieses Kontos in den Android-Startbildschirm-Widgets ausblenden?</string>
+    <string name="web_settings_disable_widgets">Die Inhalte dieses Kontos in den Android-Startbildschirm-Widgets ausblenden?</string>
     <string name="web_home_keep_android">Android-Startansicht beibehalten</string>
     <string name="web_home_setup_modes_title">Wähle, was mit Android synchronisiert wird</string>
     <string name="web_home_setup_modes_message">Du kannst jeden Datentyp in der App anzeigen, mit Android synchronisieren oder beides. Für neue Kalendererinnerungen und Daten in Widgets muss der Kalender mit Android synchronisiert werden.</string>
@@ -964,7 +964,7 @@
     <string name="report_problem_error_email">Gültige E-Mail-Adresse eingeben oder Feld leer lassen</string>
     <string name="report_problem_clip_label">SilentSuite-Problemmeldung</string>
     <string name="settings_widgets_enabled">Startbildschirm-Widgets (experimentell)</string>
-    <string name="settings_widgets_enabled_summary">Zeigt die sichtbaren Kalender dieses Kontos in Startbildschirm-Widgets an. Die Widgets verschwinden, wenn dies für alle Konten ausgeschaltet ist.</string>
+    <string name="settings_widgets_enabled_summary">Zeigt sichtbare Kalender auf dem Startbildschirm an. Weitere Inhalte wählst du pro Widget aus. Dein Launcher kann diese Inhalte lesen.</string>
     <string name="widget_agenda_title">Agenda</string>
     <string name="widget_agenda_window">Nächste 7 Tage</string>
     <string name="widget_agenda_description">Heute und die nächsten sechs Tage aus deinen SilentSuite-Kalendern.</string>
@@ -1040,4 +1040,53 @@
     <string name="notes_uses_web_editor">Notizen verwenden auf diesem Gerät den Web-Editor.</string>
     <string name="notes_open_web_app">Web-App öffnen</string>
     <string name="web_notes_delete_warning">Kalender, Aufgaben, Kontakte und Notizen enthalten auf diesem Gerät möglicherweise nicht synchronisierte Änderungen. Öffne zuerst die Web-App, um zu synchronisieren. Wenn du ihre lokalen Daten löschst, gehen alle nicht synchronisierten Änderungen verloren.</string>
+    <string name="widget_settings_label">Widget-Einstellungen</string>
+    <string name="widget_private_event">Belegt</string>
+    <string name="widget_range">%1$d Tage</string>
+    <string name="widget_more">+%1$d</string>
+    <string name="widget_choose">Inhalte auswählen</string>
+    <string name="widget_source_unavailable">Nicht verfügbar. Prüfe Synchronisierung und Berechtigungen oder wähle eine andere Quelle.</string>
+    <string name="widget_week">Woche</string>
+    <string name="widget_next">Nächster Termin</string>
+    <string name="widget_favorites">Favoriten</string>
+    <string name="widget_birthdays">Nächste Geburtstage</string>
+    <string name="widget_none">Nichts geplant</string>
+    <string name="widget_call">Anrufen</string>
+    <string name="widget_sms">Nachricht</string>
+    <string name="widget_days_left">In %1$d Tagen</string>
+    <string name="widget_tomorrow">Morgen</string>
+    <string name="widget_person">Kontakt</string>
+    <string name="widget_consent">Dein Launcher und alle, die deinen Startbildschirm sehen, können dieses Widget lesen.</string>
+    <string name="widget_account">Konto auswählen</string>
+    <string name="widget_dark">Dunkler Hintergrund</string>
+    <string name="widget_transparent">Halbtransparenter Hintergrund</string>
+    <string name="widget_hidden">Namen und Titel ausblenden</string>
+    <string name="widget_beneath">Datum antippen, um die Agenda unter dem Monat anzuzeigen</string>
+    <string name="widget_days">Angezeigte Tage</string>
+    <string name="widget_select_sources">Wähle die Inhalte aus. Ohne Auswahl werden alle sichtbaren Inhalte angezeigt.</string>
+    <string name="widget_select_phone">Wähle mindestens eine Telefonnummer aus</string>
+    <string name="widget_save">Widget speichern</string>
+    <string name="widget_quick">Schnellaktionen</string>
+    <string name="widget_new_contact">Neuer Kontakt</string>
+    <string name="widget_destination">Prüfe vor dem Speichern das Zielkonto in der externen App.</string>
+    <string name="widget_one_day">1 Tag</string>
+    <string name="widget_choose_again">Eine Auswahl ist nicht mehr verfügbar. Wähle die Inhalte vor dem Speichern erneut aus.</string>
+    <string name="widget_tasks">Aufgaben</string>
+    <string name="widget_task">Aufgabe</string>
+    <string name="widget_add_task">Aufgabe hinzufügen</string>
+    <string name="widget_today">Heute</string>
+    <string name="widget_pinned">Angeheftete Notiz</string>
+    <string name="widget_recent">Letzte Notizen</string>
+    <string name="widget_note">Notiz</string>
+    <string name="widget_add_note">Neue Notiz</string>
+    <string name="widget_select_note">Wähle eine Notiz aus</string>
+    <string name="widget_due">Fälligkeit</string>
+    <string-array name="widget_due_filters">
+        <item>Alle offenen Aufgaben</item><item>Überfällig oder heute fällig</item><item>Überfällig</item>
+        <item>Heute fällig</item><item>Ohne Fälligkeitsdatum</item>
+    </string-array>
+    <string name="widget_overdue">Überfällig · %1$s</string>
+    <string name="widget_complete">Aufgabe als erledigt markieren?</string>
+    <string name="widget_book">Notizbuch auswählen</string>
+    <string name="widget_list_label">Aufgabenliste auswählen</string>
 </resources>

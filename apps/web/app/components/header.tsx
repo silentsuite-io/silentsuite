@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
@@ -186,7 +187,7 @@ export function Header() {
                 {android('openSyncOverview')}
               </button> : <DesktopBrowserLink
                 ref={(el) => { menuItemsRef.current[0] = el }}
-                href="/settings/account"
+                href={isIOSStore ? "/settings" : "/settings/account"}
                 onClick={() => setMenuOpen(false)}
                 role="menuitem"
                 tabIndex={-1}

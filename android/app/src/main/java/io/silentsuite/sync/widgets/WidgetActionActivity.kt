@@ -54,12 +54,16 @@ class WidgetActionActivity : ComponentActivity() {
                         val begin = intent.getLongExtra(BEGIN, Long.MIN_VALUE)
                         val end = intent.getLongExtra(END, Long.MIN_VALUE)
                         // Old launcher rows must not open an event after its account opted out or calendar was hidden.
+                        val widget = intent.getIntExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+                        val options = WidgetOptions.load(this@WidgetActionActivity, widget)
+                        if (WidgetKind.placed(this@WidgetActionActivity, widget) != WidgetKind.AGENDA ||
+                            intent.getStringExtra("token") != options.token) return@launch
                         val allowed = withContext(Dispatchers.IO) {
                             val zone = ZoneId.systemDefault()
-                            WidgetEventReader.read(this@WidgetActionActivity, LocalDate.now(zone), AgendaWidgetProvider.DAYS, zone)
+                            WidgetEventReader.read(this@WidgetActionActivity, LocalDate.now(zone), options.days, zone, options)
                                 .days.any { day -> day.events.any { it.eventId == id && it.begin == begin && it.end == end } }
                         }
-                        if (!allowed) {
+                        if (!allowed || options != WidgetOptions.load(this@WidgetActionActivity, widget)) {
                             Toast.makeText(this@WidgetActionActivity, R.string.widget_event_unavailable, Toast.LENGTH_SHORT).show()
                             return@launch
                         }

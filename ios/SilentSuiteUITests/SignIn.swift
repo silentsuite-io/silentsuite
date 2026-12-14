@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import XCTest
+
+@MainActor
+final class SignIn: XCTestCase {
+    let app = XCUIApplication()
+    var web: XCUIElement { app.webViews.firstMatch }
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
+    private func shot(_ name: String) {
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    private func ready(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 45), file: file, line: line)
+    }
+
+    private func login(_ name: String, server: String? = nil, remember: Bool = true) throws {
+        app.launch()
+        let email = web.textFields.firstMatch
+        ready(email)
+        // WebKit exposes form controls to accessibility before the loading view has gone.
+        XCTAssertTrue(web.staticTexts["Decrypting your workspace..."].waitForNonExistence(timeout: 30))
+        XCTAssertTrue(email.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        XCTAssertFalse(web.links["Sign up"].exists)
+        email.tap()
+        email.typeText("internal-qa-ios-\(name)@example.test")
+        web.staticTexts["Welcome back"].tap()
+        if let server {
+            web.descendants(matching: .any).matching(identifier: "Advanced Settings").firstMatch.tap()
+            let url = web.textFields.element(boundBy: 1)
+            ready(url)
+            url.tap()
+            url.typeText(server)
+            web.staticTexts["Welcome back"].tap()
+        } else if remember {
+            let keep = web.switches.matching(identifier: "Keep me signed in on this device").firstMatch
+            ready(keep)
+            if keep.value as? String != "1" {
+                keep.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: keep)
+            XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 10), .completed)
+        }
+        let password = web.secureTextFields.firstMatch
+        password.tap()
+        let fixture = try XCTUnwrap(Bundle(for: SignIn.self).url(forResource: "Fixture", withExtension: "txt"))
+        password.typeText(try String(contentsOf: fixture, encoding: .utf8) + "\n")
+    }
+
+    private func calendar() {
+        ready(web.buttons.matching(identifier: "New event").firstMatch)
+    }
+
+    private func verifyStorage() {
+        let marker = web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Storage '")).firstMatch
+        ready(marker)
+        XCTAssertEqual(marker.label, "Storage verified")
+    }
+
+    private func follow(_ name: String) {
+        let link = web.links.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 45), "Expected link " + name)
+        link.tap()
+    }
+
+    func testHosted() throws {
+        try login("hosted")
+        calendar()
+        shot("Calendar")
+        web.buttons.matching(identifier: "New event").firstMatch.tap()
+        let title = web.textFields.matching(identifier: "Event title").firstMatch
+        ready(title)
+        // The editor can open before the first sync has populated its writable calendars.
+        ready(web.buttons["Fixture calendar"])
+        title.tap()
+        title.typeText("Lunch")
+        let done = web.buttons.matching(identifier: "Done").firstMatch
+        XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 15))
+        XCTAssertEqual(title.value as? String, "Lunch")
+        title.typeText("\n")
+        XCTAssertTrue(title.waitForNonExistence(timeout: 15))
+        app.terminate()
+        app.launchArguments = ["-checkStorage"]
+        app.launch()
+        verifyStorage()
+        calendar()
+    }
+
+    // Run immediately after Hosted with the fixture returning a different principal.
+    func testMismatch() {
+        app.launch()
+        ready(web.staticTexts.matching(NSPredicate(format: "label CONTAINS 'signed in to a different account'")).firstMatch)
+        XCTAssertFalse(web.buttons["New event"].exists)
+    }
+
+    func testViews() throws {
+        try login("hosted")
+        calendar()
+        for name in ["Contacts", "Tasks", "Settings"] {
+            follow(name)
+            ready(web.staticTexts.matching(identifier: name).firstMatch)
+            shot(name)
+        }
+        XCTAssertFalse(web.links.matching(NSPredicate(format: "label BEGINSWITH 'Subscription'")).firstMatch.exists)
+        XCTAssertFalse(web.links["Notes"].exists)
+        follow("Experimental")
+        let notes = web.switches.matching(identifier: "Enable Notes").firstMatch
+        ready(notes)
+        XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        // WebKit can combine the label and checkbox into one accessibility frame.
+        // Tap the label on the left of the row instead of the gap between them.
+        let row = (notes.frame.midY - web.frame.minY) / web.frame.height
+        web.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: row)).tap()
+        let open = web.links.matching(identifier: "Open Notes").firstMatch
+        let enabled = open.waitForExistence(timeout: 30)
+        shot("Experimental")
+        XCTAssertTrue(enabled)
+        open.tap()
+        ready(web.staticTexts.matching(identifier: "Notes").firstMatch)
+        shot("Notes")
+        follow("Settings")
+        follow("Security")
+        follow("Delete my account")
+        ready(web.staticTexts["Security handoff verified"])
+    }
+
+    private func expectLogin() {
+        ready(web.textFields.firstMatch)
+        XCTAssertTrue(web.staticTexts["Decrypting your workspace..."].waitForNonExistence(timeout: 30))
+        XCTAssertTrue(web.textFields.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        XCTAssertFalse(web.links["Sign up"].exists)
+    }
+
+    func testProduction() {
+        app.launch()
+        expectLogin()
+        shot("Login")
+    }
+
+    func testTemporary() throws {
+        try login("hosted", remember: false)
+        calendar()
+        app.terminate()
+        app.launch()
+        expectLogin()
+    }
+
+    func testUnavailable() throws {
+        try denied("Can't check your subscription right now")
+    }
+
+    func testIncomplete() throws {
+        try denied("Your account isn't finished")
+    }
+
+    private func denied(_ message: String) throws {
+        try login("hosted")
+        ready(web.staticTexts[message])
+        ready(web.buttons["Check again"])
+        XCTAssertFalse(web.links["Finish in browser"].exists)
+        XCTAssertFalse(web.buttons["New event"].exists)
+    }
+
+    func testReadOnly() throws {
+        try login("hosted")
+        ready(web.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Your data is safe and read-only.'")).firstMatch)
+        ready(web.links["Settings"])
+        let create = web.buttons.matching(identifier: "New event").firstMatch
+        XCTAssertFalse(create.exists && create.isEnabled)
+        XCTAssertFalse(web.links["Reactivate"].exists)
+        XCTAssertFalse(web.links["Subscribe"].exists)
+        follow("Settings")
+        follow("Security")
+        ready(web.links["Delete my account"])
+    }
+
+    func testCustom() throws {
+        try login("custom", server: "https://server.ss-fixture.test:8445")
+        calendar()
+        app.terminate()
+        app.launch()
+        calendar()
+        follow("Settings")
+        follow("Security")
+        ready(web.descendants(matching: .any).matching(identifier: "Sign out of this device").firstMatch)
+        XCTAssertFalse(web.links["Delete my account"].exists)
+        web.descendants(matching: .any).matching(identifier: "User menu").firstMatch.tap()
+        let logout = web.descendants(matching: .any).matching(identifier: "Log out").firstMatch
+        ready(logout)
+        logout.tap()
+        expectLogin()
+        app.terminate()
+        app.launch()
+        expectLogin()
+    }
+
+    func testOrigin() {
+        app.launchArguments = ["-checkOrigin"]
+        app.launch()
+        XCTAssertTrue(web.staticTexts["Origin verified"].waitForExistence(timeout: 90))
+    }
+}

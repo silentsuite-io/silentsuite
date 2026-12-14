@@ -352,6 +352,57 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/log_paths" />
         </provider>
+        <activity android:name=".widgets.WidgetOptionsActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
+        <activity android:name=".widgets.SuiteActionActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
+        <service android:name=".widgets.SuiteWidgetService" android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <receiver android:name=".widgets.WeekWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_week">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.TasksWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_tasks">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.TodayWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_today">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.PinnedWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_pinned">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.RecentWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_recent">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.QuickWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_quick">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.NextWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_next">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_compact_info" />
+        </receiver>
+        <receiver android:name=".widgets.FavoritesWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_favorites">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.BirthdaysWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_birthdays">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
         <!-- Experimental home-screen widgets: enabled by the per-account switch only. -->
         <receiver android:name=".widgets.AgendaWidgetProvider" android:enabled="false"
             android:exported="false" android:label="@string/widget_agenda_title">
