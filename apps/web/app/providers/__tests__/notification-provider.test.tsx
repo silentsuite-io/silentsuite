@@ -8,7 +8,7 @@ import { NotificationProvider } from '../notification-provider'
 // #886 / plan-v2 §7 item 8 as superseded by plan-v2-alarm-amendment.md (cases A and B).
 // Real provider; stubbed boundaries only: calendar/preferences store selectors, window.Notification,
 // navigator.serviceWorker (controller.postMessage + ready registration with showNotification and
-// NO periodicSync). Fake clock. Semantic RED counts only after the real SCHEDULE_ALARMS post.
+// NO periodicSync). Fake clock. Semantic RED counts only after the real SCHEDULE_ALARMS_V2 post.
 
 const state = vi.hoisted(() => ({
   events: [] as CalendarEvent[],
@@ -51,12 +51,12 @@ class FakeNotification {
   }
 }
 
-type ScheduledAlarm = { id: string; title: string; time: string; triggerAt: number; triggerLabel: string }
+type ScheduledAlarm = { id: string; triggerAt: number }
 
 function scheduleMessages(): ScheduledAlarm[][] {
   return postMessage.mock.calls
     .map(([message]) => message as { type?: string; alarms?: ScheduledAlarm[] })
-    .filter((message) => message?.type === 'SCHEDULE_ALARMS')
+    .filter((message) => message?.type === 'SCHEDULE_ALARMS_V2')
     .map((message) => message.alarms ?? [])
 }
 
@@ -123,15 +123,8 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(messages.length).toBeGreaterThan(0) // setup boundary: the real post happened
     const alarms = messages[messages.length - 1]!
 
-    const id = `E_${ms('2026-03-09T18:00:00.000Z')}_-PT15M`
-    expect(alarms).toHaveLength(1)
-    expect(alarms[0]).toMatchObject({ id, triggerAt: ms('2026-03-09T17:45:00.000Z'), triggerLabel: '-PT15M' })
-    // Exclusion: neither the RFC instance nor a host-shifted one for 03-16.
-    expect(alarms.some((a) => a.id.includes(String(ms('2026-03-16T18:00:00.000Z'))))).toBe(false)
-    expect(alarms.some((a) => a.id.includes(String(ms('2026-03-16T17:00:00.000Z'))))).toBe(false)
-    // Negative window control: 03-23 is past now + 14 days (03-23T12:00Z).
-    expect(alarms.some((a) => a.id.includes(String(ms('2026-03-23T18:00:00.000Z'))))).toBe(false)
-    expect(alarms.some((a) => a.id.includes(String(ms('2026-03-23T17:00:00.000Z'))))).toBe(false)
+    expect(alarms).toEqual([{ id: expect.stringMatching(/^[0-9a-f-]{36}$/), triggerAt: ms('2026-03-09T17:45:00.000Z') }])
+    const id = alarms[0]!.id
 
     // Page timer: fires once at 17:45Z (5 h 45 min after the clock).
     await act(async () => {
@@ -141,7 +134,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(showNotification).toHaveBeenCalledTimes(1)
     expect(showNotification).toHaveBeenCalledWith(
       'Event in 15 minutes',
-      expect.objectContaining({ tag: id, data: { eventId: 'E', eventStart: ms('2026-03-09T18:00:00.000Z') } }),
+      expect.objectContaining({ tag: id, data: { alarmId: id } }),
     )
     expect(notificationConstructed).not.toHaveBeenCalled()
 
@@ -166,13 +159,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     const alarms = messages[messages.length - 1]!
 
     expect(alarms).toHaveLength(1)
-    expect(alarms[0]).toMatchObject({
-      id: `E_${ms('2026-03-23T18:00:00.000Z')}_-PT15M`,
-      triggerAt: ms('2026-03-23T17:45:00.000Z'),
-    })
-    expect(alarms.some((a) => a.id.includes(String(ms('2026-03-16T18:00:00.000Z'))))).toBe(false)
-    expect(alarms.some((a) => a.id.includes(String(ms('2026-03-16T17:00:00.000Z'))))).toBe(false)
-    expect(alarms.some((a) => a.id.includes(String(ms('2026-03-30T18:00:00.000Z'))))).toBe(false)
+    expect(alarms[0]?.triggerAt).toBe(ms('2026-03-23T17:45:00.000Z'))
 
     // Timer control (passes before and after the repair): no page notification within 31 h.
     await act(async () => {
@@ -240,7 +227,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     state.events = [occurrence('CANCELLED'), occurrence('CONFIRMED')]
     const view = render(<NotificationProvider>{null}</NotificationProvider>)
     await flushAsync()
-    expect(scheduleMessages().at(-1)?.map(a => a.id)).toEqual([`detached-CONFIRMED_${ms('2026-11-17T15:00:00Z')}_-PT15M`])
+    expect(scheduleMessages().at(-1)?.map(a => a.triggerAt)).toEqual([ms('2026-11-17T14:45:00Z')])
     view.unmount()
   })
 
@@ -264,9 +251,9 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
       'END:VCALENDAR'].join('\r\n'))]
     const view = render(<NotificationProvider>{null}</NotificationProvider>)
     await flushAsync()
-    expect(scheduleMessages().at(-1)?.map(a => [a.triggerAt, a.title])).toEqual([
-      [ms('2026-03-09T17:45:00Z'), 'Daily'],
-      [ms('2026-03-10T19:45:00Z'), 'Moved'],
+    expect(scheduleMessages().at(-1)?.map(a => a.triggerAt)).toEqual([
+      ms('2026-03-09T17:45:00Z'),
+      ms('2026-03-10T19:45:00Z'),
     ])
     view.unmount()
   })
@@ -282,10 +269,10 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     const view = render(<NotificationProvider>{null}</NotificationProvider>)
     await flushAsync()
     const alarms = scheduleMessages().at(-1) ?? []
-    expect(alarms.map(a => [a.triggerAt, a.title]).sort()).toEqual([
-      [ms('2026-03-09T17:45:00Z'), 'Daily'],
-      [ms('2026-03-11T17:45:00Z'), 'Daily'],
-      [ms('2026-03-11T17:45:00Z'), 'Moved'],
+    expect(alarms.map(a => a.triggerAt).sort()).toEqual([
+      ms('2026-03-09T17:45:00Z'),
+      ms('2026-03-11T17:45:00Z'),
+      ms('2026-03-11T17:45:00Z'),
     ].sort())
     expect(new Set(alarms.map(a => a.id)).size).toBe(3)
     view.unmount()
