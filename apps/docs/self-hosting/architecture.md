@@ -27,7 +27,7 @@ SilentSuite self-hosting runs two containers on a single Docker network. You pro
 
 | Service | Image | Role |
 |---|---|---|
-| **SilentSuite Server** | `ghcr.io/silent-suite/silentsuite-server` (pinned per release by digest) | Sync server built on the Etebase protocol. Handles encrypted data sync, user authentication, and the admin panel. All data is encrypted client-side; the server never sees plaintext. |
+| **SilentSuite Server** | `ghcr.io/silent-suite/silentsuite-server` (pinned per release by digest) | Sync server built on the Etebase protocol. Handles encrypted data sync, user authentication, and the admin panel. |
 | **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Database. Stores encrypted sync data and user accounts. Existing installations keep their installed digest. Only accessible within the Docker network. |
 
 The Compose file references no mutable image tag. The repository Compose file pins PostgreSQL 16.16-alpine to
@@ -43,7 +43,7 @@ cannot change what your instance runs.
 - PostgreSQL is not exposed to the host -- only the server container can reach it.
 - The SilentSuite server binds to `127.0.0.1:3735` -- not directly accessible from the network.
 - You bring your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) for TLS termination, security headers and certificates. Examples for each proxy, with the recommended security headers, are in [SELF-HOSTING.md](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/SELF-HOSTING.md#reverse-proxy-examples).
-- All sync data is end-to-end encrypted. The server stores only ciphertext.
+- Your devices encrypt sync data before upload. [External sharing](../user-guide/external-sharing.md) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ## Why No Web App Container?
 
