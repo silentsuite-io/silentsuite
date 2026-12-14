@@ -26,7 +26,13 @@ final class SignIn: XCTestCase {
         app.launch()
         let email = web.textFields.firstMatch
         ready(email)
+        // WebKit exposes form controls to accessibility before the loading view has gone.
+        XCTAssertTrue(web.staticTexts["Decrypting your workspace..."].waitForNonExistence(timeout: 30))
+        XCTAssertTrue(email.wait(for: \.isHittable, toEqual: true, timeout: 30))
         if name == "hosted" { shot("Login") }
+        email.tap()
+        email.typeText("internal-qa-ios-\(name)@example.test")
+        web.staticTexts["Welcome back"].tap()
         if let server {
             web.descendants(matching: .any).matching(identifier: "Advanced Settings").firstMatch.tap()
             let url = web.textFields.element(boundBy: 1)
@@ -36,11 +42,12 @@ final class SignIn: XCTestCase {
         } else if remember {
             let keep = web.switches.matching(identifier: "Keep me signed in on this device").firstMatch
             ready(keep)
-            if keep.value as? String != "1" { keep.tap() }
-            XCTAssertEqual(keep.value as? String, "1")
+            if keep.value as? String != "1" {
+                keep.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: keep)
+            XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 10), .completed)
         }
-        email.tap()
-        email.typeText("internal-qa-ios-\(name)@example.test")
         let password = web.secureTextFields.firstMatch
         password.tap()
         let fixture = try XCTUnwrap(Bundle(for: SignIn.self).url(forResource: "Fixture", withExtension: "txt"))
