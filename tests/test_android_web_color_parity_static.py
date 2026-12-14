@@ -164,7 +164,7 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 219, f"expected 219 Android resource XML files, found {len(files)}"
+    assert len(files) == 220, f"expected 220 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
         # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
@@ -199,6 +199,7 @@ def xml_files() -> list[Path]:
         "layout/widget_agenda_preview.xml", "xml/widget_agenda_info.xml",
         # German string resources; they hold no colors but stay in the scan.
         "values-de/strings.xml", "values-de/plurals.xml",
+        "xml/data_extraction_rules.xml",
         # The two-factor sign-in code dialog.
         "layout/dialog_mfa_code.xml",
     } <= {
