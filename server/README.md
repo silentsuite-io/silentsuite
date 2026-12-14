@@ -6,7 +6,7 @@ End-to-end encrypted sync server for calendar, contacts, and tasks. Built on the
 
 ## What is this?
 
-SilentSuite Server is the backend component of [SilentSuite](https://silentsuite.io), a privacy-focused sync service. It stores your calendar events, contacts, and tasks as encrypted blobs. The server never sees your data in plaintext. Encryption keys never leave your device.
+SilentSuite Server is the backend component of [SilentSuite](https://silentsuite.io), a privacy-focused sync service. It stores your calendar events, contacts, and tasks as encrypted blobs. Encryption keys stay on your devices. [External sharing](https://docs.silentsuite.io/user-guide/external-sharing) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 This project is based on the [Etebase server](https://github.com/etesync/server) by the EteSync contributors, modified and maintained by the SilentSuite team. See [NOTICE](./NOTICE) for attribution details.
 
@@ -28,7 +28,7 @@ This project is based on the [Etebase server](https://github.com/etesync/server)
                          └─────────────┘
 ```
 
-The server implements the Etebase protocol. All data is encrypted client-side before transmission. The server stores and syncs encrypted data without the ability to decrypt it.
+The server implements the Etebase protocol. Data synced through Etebase is encrypted client-side before transmission. The server stores and syncs encrypted data without the ability to decrypt it.
 
 ## Session renewal
 

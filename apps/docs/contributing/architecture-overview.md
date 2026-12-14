@@ -24,7 +24,7 @@ Client Devices                    Server
                              +------------------+
 ```
 
-All encryption and decryption happens on the client. The server only ever sees ciphertext.
+Etebase clients encrypt and decrypt content locally. [External sharing](../user-guide/external-sharing.md) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ## Monorepo Structure
 
@@ -57,7 +57,7 @@ The repository is a pnpm monorepo managed by Turborepo:
 
 ## Key Design Principles
 
-1. **Encryption is the architecture, not a feature.** There is no unencrypted mode. Everything is E2EE by default.
+1. **Encryption is the architecture, not a feature.** There is no unencrypted sync mode. Everything is E2EE by default. External sharing adds a separate readable copy of what you choose to share.
 2. **Open source by default.** All code is open. The encryption can be audited.
 3. **No lock-in.** Standard Etebase protocol, not proprietary formats. Export anytime, self-host if you want.
 4. **Hosted or self-hosted.** Use the hosted service, or self-host to control the infrastructure that stores your encrypted data.
