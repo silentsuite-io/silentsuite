@@ -30,7 +30,7 @@
         android:includeFontPadding="false" android:gravity="center"
         android:textSize="10sp" android:singleLine="true" android:ellipsize="end"
         android:importantForAccessibility="no" android:visibility="gone" />
-    <TextView android:id="@+id/widget_month_count" android:layout_width="match_parent"
+    <TextView android:id="@+id/widget_month_count" android:textColor="@color/semantic_on_surface" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:layout_marginHorizontal="1dp"
         android:includeFontPadding="false" android:gravity="center"
         android:textSize="10sp" android:singleLine="true" android:ellipsize="end"

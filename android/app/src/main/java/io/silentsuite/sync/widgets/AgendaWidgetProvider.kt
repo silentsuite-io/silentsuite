@@ -48,9 +48,7 @@ class AgendaWidgetProvider : AppWidgetProvider() {
                 val views = RemoteViews(context.packageName, R.layout.widget_agenda)
                 val options = WidgetOptions.load(context, id)
                 options.style(context, views, android.R.id.background, id)
-                views.setTextColor(R.id.widget_agenda_title, options.ink)
-                views.setTextColor(R.id.widget_agenda_window, options.ink)
-                views.setTextColor(R.id.widget_status_text, options.ink)
+                options.textColor(views, R.id.widget_agenda_title, R.id.widget_agenda_window, R.id.widget_status_text)
                 views.setTextViewText(R.id.widget_agenda_window, when (options.days) {
                     1 -> context.getString(R.string.widget_one_day)
                     DAYS -> context.getString(R.string.widget_agenda_window)

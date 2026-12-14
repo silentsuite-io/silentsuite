@@ -123,10 +123,11 @@ class MonthWidgetProvider : AppWidgetProvider() {
                 val byDate = result.days.associateBy { it.date }
                 val views = RemoteViews(context.packageName, R.layout.widget_month)
                 config.style(context, views, R.id.widget_month_root, id)
-                views.setTextColor(R.id.widget_month_title, config.ink)
-                views.setTextColor(R.id.widget_month_message, config.ink)
-                for (button in listOf(R.id.widget_month_previous, R.id.widget_month_next, R.id.widget_month_add))
-                    views.setInt(button, "setColorFilter", config.ink)
+                config.textColor(views, R.id.widget_month_title, R.id.widget_month_message, R.id.widget_selected_day)
+                if (config.token.isNotEmpty()) {
+                    for (button in listOf(R.id.widget_month_previous, R.id.widget_month_next, R.id.widget_month_add))
+                        views.setInt(button, "setColorFilter", config.ink)
+                }
                 val fullTitle = month.format(DateTimeFormatter.ofPattern(
                     DateFormat.getBestDateTimePattern(locale, "LLLLyyyy"), locale))
                 val titleSkeleton = if (month == todayMonth) "LLLLyyyy" else "LLLyyyy"
@@ -174,7 +175,6 @@ class MonthWidgetProvider : AppWidgetProvider() {
                     views.setViewVisibility(R.id.widget_selected_day, visible)
                     views.setViewVisibility(R.id.widget_month_agenda, visible)
                     if (config.beneath) {
-                        views.setTextColor(R.id.widget_selected_day, config.ink)
                         views.setTextViewText(R.id.widget_selected_day,
                             selected.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)))
                         views.setOnClickPendingIntent(R.id.widget_selected_day, calendarIntent(context, selected))
@@ -196,7 +196,7 @@ class MonthWidgetProvider : AppWidgetProvider() {
                     repeat(7) { offset ->
                         val weekday = days[offset].date.dayOfWeek
                         val label = RemoteViews(context.packageName, R.layout.widget_month_weekday)
-                        label.setTextColor(R.id.widget_month_weekday, config.ink)
+                        config.textColor(label, R.id.widget_month_weekday)
                         label.setTextViewText(R.id.widget_month_weekday, weekday.getDisplayName(TextStyle.NARROW_STANDALONE, locale))
                         label.setContentDescription(R.id.widget_month_weekday, weekday.getDisplayName(TextStyle.FULL_STANDALONE, locale))
                         views.addView(R.id.widget_month_weekdays, label)
@@ -215,7 +215,7 @@ class MonthWidgetProvider : AppWidgetProvider() {
                             cell.setInt(R.id.widget_month_number, "setWidth", (numberWidth * density).toInt())
                             cell.setInt(R.id.widget_month_number, "setHeight", (numberHeight * density).toInt())
                             if (layout != R.layout.widget_month_day_today)
-                                cell.setTextColor(R.id.widget_month_number, config.ink)
+                                config.textColor(cell, R.id.widget_month_number)
                             val events = byDate[day.date]?.events.orEmpty()
                             val shown = MonthGrid.titleCount(events.size, capacity)
                             val titles = events.take(shown).map { event ->
@@ -235,7 +235,7 @@ class MonthWidgetProvider : AppWidgetProvider() {
                                 }
                             }
                             val more = events.size - shown
-                            cell.setTextColor(R.id.widget_month_count, config.ink)
+                            config.textColor(cell, R.id.widget_month_count)
                             cell.setViewVisibility(R.id.widget_month_count, if (more > 0) View.VISIBLE else View.GONE)
                             val count = if (config.beneath) numbers.format(more) else context.getString(R.string.widget_more, more)
                             cell.setTextViewText(R.id.widget_month_count, count)

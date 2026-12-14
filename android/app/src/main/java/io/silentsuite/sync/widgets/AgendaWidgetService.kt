@@ -75,7 +75,7 @@ private class AgendaFactory(private val context: Context, private val id: Int,
         val zone = current.zone
         return when (val row = current.rows.getOrNull(position)) {
             is Row.Day -> RemoteViews(context.packageName, R.layout.widget_agenda_day).apply {
-                setTextColor(R.id.widget_day, options.ink)
+                options.textColor(this, R.id.widget_day)
                 val locale = context.resources.configuration.locales[0]
                 val pattern = DateFormat.getBestDateTimePattern(locale, "EEE MMM d")
                 val date = row.date.format(DateTimeFormatter.ofPattern(pattern, locale))
@@ -95,8 +95,7 @@ private class AgendaFactory(private val context: Context, private val id: Int,
                     else context.getString(R.string.widget_time_range, startLabel, endLabel)
                 }
                 RemoteViews(context.packageName, R.layout.widget_agenda_event).apply {
-                    setTextColor(R.id.widget_event_title, options.ink)
-                    setTextColor(R.id.widget_event_time, options.ink)
+                    options.textColor(this, R.id.widget_event_title, R.id.widget_event_time)
                     setTextViewText(R.id.widget_event_title, title)
                     setTextViewText(R.id.widget_event_time, time)
                     setInt(R.id.widget_event_color, "setBackgroundColor", event.calendarColor or (0xff shl 24))
@@ -114,7 +113,7 @@ private class AgendaFactory(private val context: Context, private val id: Int,
     }
 
     private fun message(text: Int): RemoteViews = RemoteViews(context.packageName, R.layout.widget_agenda_message).apply {
-        setTextColor(R.id.widget_message, WidgetOptions.load(context, id).ink)
+        WidgetOptions.load(context, id).textColor(this, R.id.widget_message)
         setTextViewText(R.id.widget_message, context.getString(text))
     }
 }

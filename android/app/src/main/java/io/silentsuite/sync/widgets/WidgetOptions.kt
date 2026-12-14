@@ -30,12 +30,17 @@ internal data class WidgetOptions(
 ) {
     val ink get() = if (dark) Color.WHITE else 0xff102537.toInt()
 
+    fun textColor(views: RemoteViews, vararg labels: Int) {
+        // A launcher can re-inflate cached views after a day/night switch without a provider update.
+        if (token.isNotEmpty()) for (label in labels) views.setTextColor(label, ink)
+    }
+
     fun style(context: Context, views: RemoteViews, root: Int, id: Int) {
         val surface = if (dark) 0x102537 else 0xffffff
         // Preserve the launcher background and system theme until the first explicit save.
         if (token.isNotEmpty())
             views.setInt(root, "setBackgroundColor", surface or ((if (translucent) 210 else 255) shl 24))
-        views.setTextColor(R.id.widget_settings, ink)
+        textColor(views, R.id.widget_settings)
         views.setOnClickPendingIntent(R.id.widget_settings, settings(context, id))
     }
 
