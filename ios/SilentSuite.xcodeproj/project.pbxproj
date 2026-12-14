@@ -78,6 +78,9 @@
 			name = Release;
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
+				// WebKit needs Keychain access for its WebCrypto master key, which unsigned simulator apps lack.
+				"CODE_SIGNING_ALLOWED[sdk=iphonesimulator*]" = YES;
+				"CODE_SIGN_IDENTITY[sdk=iphonesimulator*]" = "-";
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;

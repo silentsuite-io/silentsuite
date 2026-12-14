@@ -29,7 +29,7 @@ final class SignIn: XCTestCase {
         // WebKit exposes form controls to accessibility before the loading view has gone.
         XCTAssertTrue(web.staticTexts["Decrypting your workspace..."].waitForNonExistence(timeout: 30))
         XCTAssertTrue(email.wait(for: \.isHittable, toEqual: true, timeout: 30))
-        if name == "hosted" { shot("Login") }
+        XCTAssertFalse(web.links["Sign up"].exists)
         email.tap()
         email.typeText("internal-qa-ios-\(name)@example.test")
         web.staticTexts["Welcome back"].tap()
@@ -39,6 +39,7 @@ final class SignIn: XCTestCase {
             ready(url)
             url.tap()
             url.typeText(server)
+            web.staticTexts["Welcome back"].tap()
         } else if remember {
             let keep = web.switches.matching(identifier: "Keep me signed in on this device").firstMatch
             ready(keep)
@@ -64,11 +65,15 @@ final class SignIn: XCTestCase {
         XCTAssertEqual(marker.label, "Storage verified")
     }
 
+    private func follow(_ name: String) {
+        let link = web.links.matching(NSPredicate(format: "label BEGINSWITH %@", name)).firstMatch
+        ready(link)
+        link.tap()
+    }
+
     func testHosted() throws {
-        app.launchArguments = ["-checkSave"]
         try login("hosted")
         calendar()
-        verifyStorage()
         shot("Calendar")
         web.buttons.matching(identifier: "New event").firstMatch.tap()
         let title = web.textFields.matching(identifier: "Event title").firstMatch
@@ -77,14 +82,86 @@ final class SignIn: XCTestCase {
         title.typeText("Lunch")
         web.buttons.matching(identifier: "Done").firstMatch.tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 15))
-        ready(web.links.matching(identifier: "Contacts").firstMatch)
-        web.links.matching(identifier: "Contacts").firstMatch.tap()
-        ready(web.staticTexts.matching(identifier: "Contacts").firstMatch)
+        for name in ["Contacts", "Tasks", "Settings"] {
+            follow(name)
+            ready(web.staticTexts.matching(identifier: name).firstMatch)
+            shot(name)
+        }
+        XCTAssertFalse(web.links.matching(NSPredicate(format: "label BEGINSWITH 'Subscription'")).firstMatch.exists)
+        XCTAssertFalse(web.links["Notes"].exists)
+        follow("Experimental")
+        let notes = web.switches.matching(identifier: "Enable Notes").firstMatch
+        ready(notes)
+        XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        notes.tap()
+        follow("Open Notes")
+        ready(web.staticTexts.matching(identifier: "Notes").firstMatch)
+        shot("Notes")
+        follow("Settings")
+        follow("Security")
+        follow("Delete my account")
+        ready(web.staticTexts["Security handoff verified"])
         app.terminate()
         app.launchArguments = ["-checkStorage"]
         app.launch()
         verifyStorage()
         calendar()
+    }
+
+    // Run immediately after Hosted with the fixture returning a different principal.
+    func testMismatch() {
+        app.launch()
+        ready(web.staticTexts.matching(NSPredicate(format: "label CONTAINS 'signed in to a different account'")).firstMatch)
+        XCTAssertFalse(web.buttons["New event"].exists)
+    }
+
+    private func expectLogin() {
+        ready(web.textFields.firstMatch)
+        XCTAssertTrue(web.textFields.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 30))
+        XCTAssertFalse(web.links["Sign up"].exists)
+    }
+
+    func testProduction() {
+        app.launch()
+        expectLogin()
+        shot("Login")
+    }
+
+    func testTemporary() throws {
+        try login("hosted", remember: false)
+        calendar()
+        app.terminate()
+        app.launch()
+        expectLogin()
+    }
+
+    func testUnavailable() throws {
+        try denied("Can't check your subscription right now")
+    }
+
+    func testIncomplete() throws {
+        try denied("Your account isn't finished")
+    }
+
+    private func denied(_ message: String) throws {
+        try login("hosted")
+        ready(web.staticTexts[message])
+        ready(web.buttons["Check again"])
+        XCTAssertFalse(web.links["Finish in browser"].exists)
+        XCTAssertFalse(web.buttons["New event"].exists)
+    }
+
+    func testReadOnly() throws {
+        try login("hosted")
+        ready(web.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Your data is safe and read-only.'")).firstMatch)
+        ready(web.links["Settings"])
+        let create = web.buttons.matching(identifier: "New event").firstMatch
+        XCTAssertFalse(create.exists && create.isEnabled)
+        XCTAssertFalse(web.links["Reactivate"].exists)
+        XCTAssertFalse(web.links["Subscribe"].exists)
+        follow("Settings")
+        follow("Security")
+        ready(web.links["Delete my account"])
     }
 
     func testCustom() throws {
@@ -93,6 +170,18 @@ final class SignIn: XCTestCase {
         app.terminate()
         app.launch()
         calendar()
+        follow("Settings")
+        follow("Security")
+        ready(web.descendants(matching: .any).matching(identifier: "Sign out of this device").firstMatch)
+        XCTAssertFalse(web.links["Delete my account"].exists)
+        web.descendants(matching: .any).matching(identifier: "User menu").firstMatch.tap()
+        let logout = web.descendants(matching: .any).matching(identifier: "Log out").firstMatch
+        ready(logout)
+        logout.tap()
+        expectLogin()
+        app.terminate()
+        app.launch()
+        expectLogin()
     }
 
     func testOrigin() {
