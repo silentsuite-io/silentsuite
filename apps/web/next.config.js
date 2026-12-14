@@ -14,6 +14,10 @@ const androidBundle = process.env.SILENTSUITE_ANDROID_BUNDLE === '1'
 // The desktop app uses the same static export with its own sign-in flow.
 const desktopBundle = process.env.SILENTSUITE_DESKTOP_BUNDLE === '1'
 if (androidBundle && desktopBundle) throw new Error('choose one static bundle')
+const iosStore = process.env.SILENTSUITE_IOS_STORE === '1'
+if (iosStore && (!desktopBundle || process.env.NEXT_PUBLIC_SELF_HOSTED === 'true')) {
+  throw new Error('iOS requires the desktop export with hosted sign-in')
+}
 const staticBundle = androidBundle || desktopBundle
 
 const withNextIntl = createNextIntlPlugin(staticBundle ? './i18n/request.android.ts' : './i18n/request.ts')
@@ -56,6 +60,7 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_SENTRY_DSN: process.env.NEXT_PUBLIC_SENTRY_DSN ?? '',
     NEXT_PUBLIC_WEB_VITALS_ENABLED: process.env.NEXT_PUBLIC_WEB_VITALS_ENABLED === 'true' ? 'true' : 'false',
+    NEXT_PUBLIC_IOS_STORE: iosStore ? 'true' : 'false',
     NEXT_PUBLIC_ANDROID_BUNDLE: androidBundle ? 'true' : 'false',
     NEXT_PUBLIC_DESKTOP_BUNDLE: desktopBundle ? 'true' : 'false',
   },

@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   pathname: '/settings',
   android: false,
   desktop: false,
+  ios: false,
   selfHosted: false,
   isAdmin: false,
   redirect: vi.fn(),
@@ -25,6 +26,11 @@ vi.mock('@/app/lib/android-bundle', async importOriginal => ({
 vi.mock('@/app/lib/desktop-bundle', async importOriginal => ({
   ...await importOriginal<typeof import('@/app/lib/desktop-bundle')>(),
   get isDesktopBundle() { return state.desktop },
+}))
+
+vi.mock('@/app/lib/ios-store', async importOriginal => ({
+  ...await importOriginal<typeof import('@/app/lib/ios-store')>(),
+  get isIOSStore() { return state.ios },
 }))
 
 vi.mock('next/navigation', () => ({
@@ -85,6 +91,7 @@ describe('settings navigation', () => {
   beforeEach(() => {
     state.pathname = '/settings'
     state.desktop = false
+    state.ios = false
     state.android = false
     state.selfHosted = false
     state.isAdmin = false
@@ -100,6 +107,17 @@ describe('settings navigation', () => {
       addEventListener: (_: string, listener: () => void) => state.listeners.add(listener),
       removeEventListener: (_: string, listener: () => void) => state.listeners.delete(listener),
     })) as unknown as typeof window.matchMedia
+  })
+
+  it('limits the iOS settings to packaged pages and keeps deletion discoverable', () => {
+    state.desktop = state.ios = state.isAdmin = true
+    renderWithIntl(<SettingsPage />)
+    const links = navLinks()
+    expect(links.map(link => link.getAttribute('href'))).toEqual([
+      '/settings/language', '/settings/security', '/settings/experimental',
+    ])
+    expect(links[1]).toHaveTextContent('Account fingerprint')
+    expect(screen.queryByTestId('onboarding-checklist')).not.toBeInTheDocument()
   })
 
   it('shows only shipped Settings sections in Android, even for an admin', () => {

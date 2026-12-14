@@ -8,6 +8,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Color
+import io.silentsuite.sync.widgets.AgendaWidgetService
+import io.silentsuite.sync.widgets.WidgetOptions
 import android.os.Bundle
 import android.text.format.DateFormat
 import android.view.View
@@ -30,6 +33,13 @@ import java.util.concurrent.Executors
 class MonthWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
+            ACTION_SELECT -> {
+                val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+                if (id !in ids(context)) return
+                AppWidgetManager.getInstance(context).updateAppWidgetOptions(id, Bundle().apply {
+                    putString(SELECTED, intent.getStringExtra(SELECTED))
+                })
+            }
             ACTION_MONTH -> {
                 val manager = AppWidgetManager.getInstance(context)
                 val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -37,7 +47,10 @@ class MonthWidgetProvider : AppWidgetProvider() {
                 val target = intent.getStringExtra(EXTRA_MONTH).orEmpty()
                 if (target.isNotEmpty() && parseMonth(target) == null) return
                 // Empty means follow today across future month boundaries; other months stay pinned.
-                manager.updateAppWidgetOptions(id, Bundle().apply { putString(OPTION_MONTH, target) })
+                manager.updateAppWidgetOptions(id, Bundle().apply {
+                    putString(OPTION_MONTH, target)
+                    putString(SELECTED, "")
+                })
                 // Updating options delivers onAppWidgetOptionsChanged, which refreshes once.
             }
             ACTION_REFRESH, Intent.ACTION_LOCALE_CHANGED -> refreshAsync(context)
@@ -49,6 +62,8 @@ class MonthWidgetProvider : AppWidgetProvider() {
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, appWidgetId: Int, newOptions: Bundle) =
         refreshAsync(context)
+
+    override fun onDeleted(context: Context, ids: IntArray) = WidgetOptions.delete(context, ids)
 
     override fun onDisabled(context: Context) = WidgetRefresh.schedule(context)
 
@@ -67,6 +82,8 @@ class MonthWidgetProvider : AppWidgetProvider() {
 
     companion object {
         internal const val ACTION_REFRESH = "io.silentsuite.sync.widget.month.REFRESH"
+        private const val ACTION_SELECT = "io.silentsuite.sync.widget.month.SELECT"
+        private const val SELECTED = "selectedDay"
         private const val ACTION_MONTH = "io.silentsuite.sync.widget.month.MONTH"
         private const val EXTRA_MONTH = "month"
         private const val OPTION_MONTH = "io.silentsuite.sync.widget.month.displayed"
@@ -85,13 +102,7 @@ class MonthWidgetProvider : AppWidgetProvider() {
             YearMonth.parse(value).takeIf { it.year in 1..9999 }
         } catch (_: java.time.DateTimeException) { null }
 
-        // Cache only dates for this render; event titles and instances stay in the shared reader.
-        private data class Snapshot(
-            val state: WidgetSettings.State,
-            val failed: Boolean,
-            val markedDays: Set<LocalDate>
-        )
-
+        @Suppress("DEPRECATION")
         private fun updateAll(context: Context) {
             val widgetIds = ids(context)
             if (widgetIds.isEmpty()) return
@@ -99,17 +110,24 @@ class MonthWidgetProvider : AppWidgetProvider() {
             val clock = Clock.systemDefaultZone()
             val todayMonth = YearMonth.now(clock)
             val locale = context.resources.configuration.locales[0]
-            val results = mutableMapOf<YearMonth, Snapshot>()
+
             for (id in widgetIds) {
+                val config = WidgetOptions.load(context, id)
+                val revision = WidgetSettings.dataRevision.get()
                 val options = manager.getAppWidgetOptions(id)
                 val month = parseMonth(options.getString(OPTION_MONTH).orEmpty()) ?: todayMonth
                 val days = MonthGrid.days(month, MonthGrid.firstDay(locale), clock)
-                val result = results.getOrPut(month) {
-                    val read = WidgetEventReader.read(context, days.first().date, days.size, clock.zone)
-                    Snapshot(read.state, read.failed,
-                        read.days.filter { it.events.isNotEmpty() }.mapTo(mutableSetOf()) { it.date })
-                }
+                val selected = days.firstOrNull { it.date.toString() == options.getString(SELECTED) }?.date
+                    ?: if (month == todayMonth) LocalDate.now(clock) else month.atDay(1)
+                val result = WidgetEventReader.read(context, days.first().date, days.size, clock.zone, config)
+                val byDate = result.days.associateBy { it.date }
                 val views = RemoteViews(context.packageName, R.layout.widget_month)
+                config.style(context, views, R.id.widget_month_root, id)
+                config.textColor(views, R.id.widget_month_title, R.id.widget_month_message, R.id.widget_selected_day)
+                if (config.token.isNotEmpty()) {
+                    for (button in listOf(R.id.widget_month_previous, R.id.widget_month_next, R.id.widget_month_add))
+                        views.setInt(button, "setColorFilter", config.ink)
+                }
                 val fullTitle = month.format(DateTimeFormatter.ofPattern(
                     DateFormat.getBestDateTimePattern(locale, "LLLLyyyy"), locale))
                 val titleSkeleton = if (month == todayMonth) "LLLLyyyy" else "LLLyyyy"
@@ -152,11 +170,25 @@ class MonthWidgetProvider : AppWidgetProvider() {
                     views.setOnClickPendingIntent(R.id.widget_month_root, null)
                     // Use the smaller host bounds so the box fits in either orientation.
                     // The 88dp budget is 16dp outer padding + 48dp header + 24dp weekdays;
-                    // each day reserves another 6dp for the marker and its gap.
+                    // The inline agenda uses one third of the remaining space.
+                    val visible = if (config.beneath) View.VISIBLE else View.GONE
+                    views.setViewVisibility(R.id.widget_selected_day, visible)
+                    views.setViewVisibility(R.id.widget_month_agenda, visible)
+                    if (config.beneath) {
+                        views.setTextViewText(R.id.widget_selected_day,
+                            selected.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)))
+                        views.setOnClickPendingIntent(R.id.widget_selected_day, calendarIntent(context, selected))
+                        views.setRemoteAdapter(R.id.widget_month_agenda, Intent(context, AgendaWidgetService::class.java)
+                            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                            .putExtra(WidgetActionActivity.DATE, selected.toString())
+                            .setData(Uri.parse("silentsuite-widget://month/$id/$selected/${config.token}")))
+                    }
                     val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 280)
                     val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 300)
                     val numberWidth = minOf(32, (width - 16) / 7).coerceAtLeast(1)
-                    val numberHeight = minOf(32, (height - 88) / (days.size / 7) - 6).coerceAtLeast(1)
+                    val cellHeight = (if (config.beneath) (height - 108) * 2 / 3 else height - 88) / (days.size / 7)
+                    val numberHeight = (cellHeight - 14).coerceIn(14, 21)
+                    val capacity = if (config.beneath) 0 else ((cellHeight - numberHeight) / 14).coerceIn(1, 3)
                     val density = context.resources.displayMetrics.density
                     val numbers = NumberFormat.getIntegerInstance(locale)
                     val dateFormat = DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)
@@ -164,6 +196,7 @@ class MonthWidgetProvider : AppWidgetProvider() {
                     repeat(7) { offset ->
                         val weekday = days[offset].date.dayOfWeek
                         val label = RemoteViews(context.packageName, R.layout.widget_month_weekday)
+                        config.textColor(label, R.id.widget_month_weekday)
                         label.setTextViewText(R.id.widget_month_weekday, weekday.getDisplayName(TextStyle.NARROW_STANDALONE, locale))
                         label.setContentDescription(R.id.widget_month_weekday, weekday.getDisplayName(TextStyle.FULL_STANDALONE, locale))
                         views.addView(R.id.widget_month_weekdays, label)
@@ -173,7 +206,7 @@ class MonthWidgetProvider : AppWidgetProvider() {
                         val row = RemoteViews(context.packageName, R.layout.widget_month_week)
                         for (day in week) {
                             val layout = when {
-                                day.isToday -> R.layout.widget_month_day_today
+                                (if (config.beneath) day.date == selected else day.isToday) -> R.layout.widget_month_day_today
                                 !day.inMonth -> R.layout.widget_month_day_outside
                                 else -> R.layout.widget_month_day
                             }
@@ -181,21 +214,51 @@ class MonthWidgetProvider : AppWidgetProvider() {
                             cell.setTextViewText(R.id.widget_month_number, numbers.format(day.date.dayOfMonth))
                             cell.setInt(R.id.widget_month_number, "setWidth", (numberWidth * density).toInt())
                             cell.setInt(R.id.widget_month_number, "setHeight", (numberHeight * density).toInt())
-                            val marked = day.date in result.markedDays
-                            cell.setViewVisibility(R.id.widget_month_marker, if (marked) View.VISIBLE else View.INVISIBLE)
-                            val description = buildList {
+                            if (layout != R.layout.widget_month_day_today)
+                                config.textColor(cell, R.id.widget_month_number)
+                            val events = byDate[day.date]?.events.orEmpty()
+                            val shown = MonthGrid.titleCount(events.size, capacity)
+                            val titles = events.take(shown).map { event ->
+                                if (config.hidden) context.getString(R.string.widget_private_event)
+                                else event.title.ifBlank { context.getString(R.string.widget_untitled) }.take(60)
+                            }
+                            listOf(R.id.widget_month_first, R.id.widget_month_second).forEachIndexed { index, line ->
+                                cell.setViewVisibility(line, if (index < shown) View.VISIBLE else View.GONE)
+                                if (index < shown) {
+                                    val event = events[index]
+                                    val color = event.calendarColor or Color.BLACK
+                                    val chip = if (event.allDay) color else androidx.core.graphics.ColorUtils.blendARGB(
+                                        color, if (config.dark) 0xff102537.toInt() else Color.WHITE, 0.55f)
+                                    cell.setInt(line, "setBackgroundColor", chip)
+                                    cell.setTextColor(line, if (Color.luminance(chip) > 0.179f) Color.BLACK else Color.WHITE)
+                                    cell.setTextViewText(line, titles[index])
+                                }
+                            }
+                            val more = events.size - shown
+                            config.textColor(cell, R.id.widget_month_count)
+                            cell.setViewVisibility(R.id.widget_month_count, if (more > 0) View.VISIBLE else View.GONE)
+                            val count = if (config.beneath) numbers.format(more) else context.getString(R.string.widget_more, more)
+                            cell.setTextViewText(R.id.widget_month_count, count)
+                            cell.setContentDescription(R.id.widget_month_day, buildList {
                                 add(day.date.format(dateFormat))
                                 if (day.isToday) add(context.getString(R.string.widget_month_today))
-                                if (marked) add(context.getString(R.string.widget_month_has_events))
-                            }.joinToString(", ")
-                            cell.setContentDescription(R.id.widget_month_day, description)
-                            cell.setOnClickPendingIntent(R.id.widget_month_day, calendarIntent(context, day.date))
+                                addAll(titles)
+                                if (more > 0) add(count)
+                            }.joinToString(", "))
+                            val click = if (!config.beneath) calendarIntent(context, day.date) else
+                                PendingIntent.getBroadcast(context, id, Intent(context, MonthWidgetProvider::class.java)
+                                    .setAction(ACTION_SELECT).setData(Uri.parse("silentsuite-month://select/$id/${day.date}"))
+                                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id).putExtra(SELECTED, day.date.toString()),
+                                    PendingIntent.FLAG_IMMUTABLE)
+                            cell.setOnClickPendingIntent(R.id.widget_month_day, click)
                             row.addView(R.id.widget_month_week, cell)
                         }
                         views.addView(R.id.widget_month_weeks, row)
                     }
                 }
+                if (revision != WidgetSettings.dataRevision.get() || config != WidgetOptions.load(context, id)) continue
                 manager.updateAppWidget(id, views)
+                if (config.beneath) manager.notifyAppWidgetViewDataChanged(id, R.id.widget_month_agenda)
             }
         }
 

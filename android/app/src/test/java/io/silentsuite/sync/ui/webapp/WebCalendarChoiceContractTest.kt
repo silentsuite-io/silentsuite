@@ -9,6 +9,12 @@ import org.w3c.dom.Element
 
 class WebCalendarChoiceContractTest {
     @Test
+    fun onlyPresentationAndSyncOverviewAreAvailableOutsideSettings() {
+        val operations = WebSettingsProtocol.Operation.values().filterNot { it.settingsOnly }.map { it.name }
+        assertEquals(setOf("readPresentation", "openSyncOverview"), operations.toSet())
+    }
+
+    @Test
     fun englishLabelsStayShortAndWrapInSafeActionOrder() {
         val parser = DocumentBuilderFactory.newInstance().newDocumentBuilder()
         val resources = parser.parse(File("src/main/res/values/strings.xml")).getElementsByTagName("string")

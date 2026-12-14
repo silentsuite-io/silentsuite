@@ -458,6 +458,20 @@
     "experimental": "Experimental",
     "experimentalHint": "Optional features in development"
   },
+  "CustomCalendarViews": {
+    "empty": "No events in this view",
+    "title": "Custom calendar views",
+    "description": "Create agendas for 1 to 31 days. They stay on this device until you sign out.",
+    "name": "View name",
+    "days": "Number of days",
+    "filter": "Choose calendars or leave all unchecked to include every visible calendar.",
+    "add": "Add view",
+    "remove": "Remove",
+    "removeNamed": "Remove {name}",
+    "span": "{count, plural, one {# day} other {# days}}",
+    "duplicate": "Choose a different name.",
+    "error": "Could not save your calendar views. Try again."
+  },
   "CalendarWorkspace": {
     "today": "Today",
     "previous": "Previous",

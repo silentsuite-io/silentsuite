@@ -458,6 +458,20 @@
     "experimental": "Experimentell",
     "experimentalHint": "Optionale Funktionen in Entwicklung"
   },
+  "CustomCalendarViews": {
+    "empty": "Keine Termine in dieser Ansicht",
+    "title": "Eigene Kalenderansichten",
+    "description": "Erstelle Terminlisten für 1 bis 31 Tage. Sie bleiben bis zur Abmeldung auf diesem Gerät.",
+    "name": "Name der Ansicht",
+    "days": "Anzahl der Tage",
+    "filter": "Wähle Kalender aus oder lass alle Kästchen leer, um alle sichtbaren Kalender anzuzeigen.",
+    "add": "Ansicht hinzufügen",
+    "remove": "Entfernen",
+    "removeNamed": "{name} entfernen",
+    "span": "{count, plural, one {# Tag} other {# Tage}}",
+    "duplicate": "Wähle einen anderen Namen.",
+    "error": "Die Kalenderansichten konnten nicht gespeichert werden. Versuche es erneut."
+  },
   "CalendarWorkspace": {
     "today": "Heute",
     "previous": "Zurück",

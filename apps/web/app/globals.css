@@ -834,6 +834,15 @@
    17. MOBILE MULTI-DAY GRID – readable swipeable columns
    --------------------------------------------------------------------------- */
 @media (max-width: 767px) {
+  /* A phone month cell has room for a title or a time. Tapping the event shows both. */
+  .mobile-calendar-grid-scroll .sx__month-grid-event-time {
+    display: none;
+  }
+
+  .mobile-calendar-grid-scroll .sx__month-grid-event {
+    padding-inline: 2px !important;
+  }
+
   .mobile-calendar-grid-scroll {
     scrollbar-width: thin;
     scrollbar-color: rgb(var(--muted) / max(0.25, var(--line-alpha-floor))) transparent;

@@ -10,13 +10,16 @@
             android:layout_weight="1" android:layout_height="wrap_content" android:minHeight="56dp"
             android:orientation="vertical" android:gravity="center_vertical"
             android:contentDescription="@string/widget_open_today" android:background="@drawable/widget_touch_background">
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            <TextView android:id="@+id/widget_agenda_title" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="@string/widget_agenda_title" android:textColor="@color/semantic_on_surface"
                 android:textStyle="bold" android:textSize="20sp" android:maxLines="1" android:ellipsize="end" />
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            <TextView android:id="@+id/widget_agenda_window" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="@string/widget_agenda_window" android:textColor="@color/semantic_on_surface_variant"
                 android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
         </LinearLayout>
+        <TextView android:id="@+id/widget_settings" android:textColor="@color/semantic_on_surface" android:layout_width="40dp" android:layout_height="40dp"
+            android:gravity="center" android:text="⚙" android:textSize="21sp"
+            android:contentDescription="@string/widget_settings_label" />
         <ImageButton android:id="@+id/widget_add" android:layout_width="48dp" android:layout_height="48dp"
             android:src="@drawable/ic_widget_add" android:padding="12dp"
             android:background="@drawable/widget_add_background" android:contentDescription="@string/widget_add_event" />

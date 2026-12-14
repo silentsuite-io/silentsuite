@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
@@ -28,7 +29,7 @@ export default function SettingsPage() {
   return (
     <div className={`max-w-2xl space-y-4${isDesktopBundle ? '' : ' lg:hidden'}`}>
       {/* The sidebar holds the checklist from md up; phones get it here. */}
-      {!isAndroidBundle && <OnboardingChecklistAt width="below-md" />}
+      {!isAndroidBundle && !isIOSStore && <OnboardingChecklistAt width="below-md" />}
       <SettingsNav variant="overview" pathname="/settings" />
     </div>
   )

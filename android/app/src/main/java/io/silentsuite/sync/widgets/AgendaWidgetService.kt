@@ -15,10 +15,13 @@ import java.time.format.DateTimeFormatter
 import java.util.Date
 
 class AgendaWidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = AgendaFactory(applicationContext)
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = AgendaFactory(applicationContext,
+        intent.getIntExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, -1),
+        intent.getStringExtra(WidgetActionActivity.DATE)?.let { LocalDate.parse(it) })
 }
 
-private class AgendaFactory(private val context: Context) : RemoteViewsService.RemoteViewsFactory {
+private class AgendaFactory(private val context: Context, private val id: Int,
+                            private val selected: LocalDate?) : RemoteViewsService.RemoteViewsFactory {
     private sealed class Row {
         data class Day(val date: LocalDate) : Row()
         data class Event(val date: LocalDate, val event: WidgetEvent) : Row()
@@ -32,11 +35,12 @@ private class AgendaFactory(private val context: Context) : RemoteViewsService.R
 
     override fun onDataSetChanged() {
         val zone = ZoneId.systemDefault()
-        val today = LocalDate.now(zone)
+        val today = selected ?: LocalDate.now(zone)
         val revision = WidgetSettings.dataRevision.get()
+        val options = WidgetOptions.load(context, id)
         val identity = Binder.clearCallingIdentity()
         val result = try {
-            WidgetEventReader.read(context, today, AgendaWidgetProvider.DAYS, zone)
+            WidgetEventReader.read(context, today, if (selected == null) options.days else 1, zone, options)
         } finally {
             Binder.restoreCallingIdentity(identity)
         }
@@ -44,9 +48,11 @@ private class AgendaFactory(private val context: Context) : RemoteViewsService.R
         val rows = when {
             result.state != WidgetSettings.State.READY -> listOf(Row.Message(AgendaWidgetProvider.stateMessage(result.state)))
             result.failed -> listOf(Row.Message(R.string.widget_read_failed))
-            agendaDays.isEmpty() -> listOf(Row.Message(R.string.widget_empty))
+            agendaDays.isEmpty() && selected == null && options.days == AgendaWidgetProvider.DAYS ->
+                listOf(Row.Message(R.string.widget_empty))
+            agendaDays.isEmpty() -> listOf(Row.Message(R.string.widget_none))
             else -> agendaDays.flatMap { day ->
-                listOf(Row.Day(day.date)) + if (day.events.isEmpty())
+                (if (selected == null) listOf(Row.Day(day.date)) else emptyList()) + if (day.events.isEmpty())
                     listOf(Row.Message(R.string.widget_no_events_today))
                 else day.events.map { Row.Event(day.date, it) }
             }
@@ -65,9 +71,11 @@ private class AgendaFactory(private val context: Context) : RemoteViewsService.R
         // Reader checks consent before/after the query; a subsequent widget refresh invalidates
         // this snapshot, so queued rows cannot newly reveal an account that was just turned off.
         if (current.revision != WidgetSettings.dataRevision.get()) return message(R.string.widget_loading)
+        val options = WidgetOptions.load(context, id)
         val zone = current.zone
         return when (val row = current.rows.getOrNull(position)) {
             is Row.Day -> RemoteViews(context.packageName, R.layout.widget_agenda_day).apply {
+                options.textColor(this, R.id.widget_day)
                 val locale = context.resources.configuration.locales[0]
                 val pattern = DateFormat.getBestDateTimePattern(locale, "EEE MMM d")
                 val date = row.date.format(DateTimeFormatter.ofPattern(pattern, locale))
@@ -76,7 +84,7 @@ private class AgendaFactory(private val context: Context) : RemoteViewsService.R
             }
             is Row.Event -> {
                 val event = row.event
-                val title = event.title.takeIf { it.isNotBlank() } ?: context.getString(R.string.widget_untitled)
+                val title = if (options.hidden) context.getString(R.string.widget_private_event) else event.title.takeIf { it.isNotBlank() } ?: context.getString(R.string.widget_untitled)
                 val time = if (event.allDay) context.getString(R.string.widget_all_day) else {
                     val range = WidgetEvents.timedRange(event, row.date, zone)
                     val format = DateFormat.getTimeFormat(context)
@@ -87,6 +95,7 @@ private class AgendaFactory(private val context: Context) : RemoteViewsService.R
                     else context.getString(R.string.widget_time_range, startLabel, endLabel)
                 }
                 RemoteViews(context.packageName, R.layout.widget_agenda_event).apply {
+                    options.textColor(this, R.id.widget_event_title, R.id.widget_event_time)
                     setTextViewText(R.id.widget_event_title, title)
                     setTextViewText(R.id.widget_event_time, time)
                     setInt(R.id.widget_event_color, "setBackgroundColor", event.calendarColor or (0xff shl 24))
@@ -104,6 +113,7 @@ private class AgendaFactory(private val context: Context) : RemoteViewsService.R
     }
 
     private fun message(text: Int): RemoteViews = RemoteViews(context.packageName, R.layout.widget_agenda_message).apply {
+        WidgetOptions.load(context, id).textColor(this, R.id.widget_message)
         setTextViewText(R.id.widget_message, context.getString(text))
     }
 }

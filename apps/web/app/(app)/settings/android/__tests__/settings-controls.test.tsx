@@ -13,7 +13,10 @@ import {
   type AndroidSettingsResult,
 } from '@/app/lib/android-settings-channel'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
-import { androidDomainVisible, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+import { publishAndroidNotesOwner, androidDomainVisible, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+
+const replace = vi.hoisted(() => vi.fn())
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace }) }))
 
 const build = vi.hoisted(() => ({ android: true }))
 vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return build.android } }))
@@ -97,6 +100,32 @@ describe('Android Settings', () => {
     renderSettings(true)
     expect(screen.getByRole('group', { name: 'Notes' })).toHaveAttribute('id', 'notes')
     expect(screen.getByRole('button', { name: 'Use web Notes editor' })).toBeDisabled()
+  })
+
+  it('returns from the Notes tab only after the switch and a verified web session', async () => {
+    window.history.replaceState(null, '', '/settings/experimental/#notes')
+    let switched = false
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'beginNotesHandoff') switched = true
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, notesEditor: switched ? 'web' : 'native' }
+        : command.operation === 'readBirthdaysState' ? { enabled: false, blockedBy: null } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    try {
+      renderSettings(true)
+      const open = screen.getByRole('button', { name: 'Use web Notes editor' })
+      await waitFor(() => expect(open).toBeEnabled())
+      fireEvent.click(open)
+      await screen.findByText('Open Notes')
+      expect(replace).not.toHaveBeenCalled()
+      act(() => publishAndroidNotesOwner('web', () => 'verified'))
+      expect(replace).toHaveBeenCalledWith('/notes/')
+    } finally {
+      act(() => publishAndroidNotesOwner('native', () => null))
+      window.history.replaceState(null, '', '/')
+    }
   })
 
   it('keeps other controls available while Birthdays waits for its server state', async () => {

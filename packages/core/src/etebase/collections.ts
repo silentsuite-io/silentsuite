@@ -227,11 +227,13 @@ export async function listItems(
   account: Etebase.Account,
   collection: Etebase.Collection,
   stoken?: string | null,
+  limit?: number,
 ): Promise<ItemListResponse> {
   const collectionManager = account.getCollectionManager();
   const itemManager = collectionManager.getItemManager(collection);
   const response = await itemManager.list({
     stoken: stoken ?? undefined,
+    ...(limit === undefined ? {} : { limit }),
   });
   return {
     items: response.data,

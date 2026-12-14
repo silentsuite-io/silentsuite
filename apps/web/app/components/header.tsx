@@ -1,11 +1,14 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
-import { LogOut, Menu, Settings, Lock } from 'lucide-react'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
+import { showErrorToast } from '@/app/stores/use-toast-store'
+import { LogOut, Menu, Settings, Lock, RefreshCw } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -91,6 +94,19 @@ export function Header() {
     }
   }
 
+  const openSyncOverview = async () => {
+    setMenuOpen(false)
+    const client = connectAndroidSettings()
+    if (!client) return showErrorToast(android('controlUnavailable'))
+    try {
+      await client.request({ operation: 'openSyncOverview', args: {} })
+    } catch {
+      showErrorToast(android('controlUnavailable'))
+    } finally {
+      client.close()
+    }
+  }
+
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
     const items = menuItemsRef.current.filter(Boolean) as HTMLElement[]
     const idx = items.indexOf(document.activeElement as HTMLElement)
@@ -159,9 +175,19 @@ export function Header() {
                   {user?.email}
                 </p>
               </div>
-              {!isAndroidBundle && <DesktopBrowserLink
+              {isAndroidBundle ? <button
+                type="button"
                 ref={(el) => { menuItemsRef.current[0] = el }}
-                href="/settings/account"
+                onClick={openSyncOverview}
+                role="menuitem"
+                tabIndex={-1}
+                className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm [overflow-wrap:anywhere] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus:outline-none"
+              >
+                <RefreshCw className="h-4 w-4 shrink-0" />
+                {android('openSyncOverview')}
+              </button> : <DesktopBrowserLink
+                ref={(el) => { menuItemsRef.current[0] = el }}
+                href={isIOSStore ? "/settings" : "/settings/account"}
                 onClick={() => setMenuOpen(false)}
                 role="menuitem"
                 tabIndex={-1}

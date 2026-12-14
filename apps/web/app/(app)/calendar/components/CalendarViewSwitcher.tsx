@@ -8,7 +8,7 @@ const views: { value: CalendarView; label: 'week' | 'month'; shortLabel: 'weekSh
   { value: 'month', label: 'month', shortLabel: 'monthShort' },
 ]
 
-export function CalendarViewSwitcher() {
+export function CalendarViewSwitcher({ customActive, onSelect }: { customActive: boolean; onSelect: () => void }) {
   const t = useTranslations('CalendarViewsSwitcher')
   const currentView = useCalendarStore((s) => s.currentView)
   const setCurrentView = useCalendarStore((s) => s.setCurrentView)
@@ -22,10 +22,10 @@ export function CalendarViewSwitcher() {
       {views.map(({ value, label, shortLabel }) => (
         <button
           key={value}
-          onClick={() => setCurrentView(value)}
-          aria-pressed={currentView === value}
+          onClick={() => { onSelect(); setCurrentView(value) }}
+          aria-pressed={!customActive && currentView === value}
           className={`no-min-size px-3 py-1.5 text-sm font-medium transition-colors duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset ${
-            currentView === value
+            !customActive && currentView === value
               ? 'bg-[rgb(var(--primary-strong))] text-white focus-visible:ring-white'
               : 'bg-[rgb(var(--surface))] text-[rgb(var(--muted))] focus-visible:ring-emerald-500 hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--border))]'
           }`}
