@@ -536,15 +536,15 @@ function useWaitingPairings(session: Session, supported: boolean, refresh: Pairi
         const pending = await scope.control.pairings()
         scope.assertCurrent()
         for (const row of pending) deadlines.set(row.grantId, Date.parse(row.expiresAt))
-        const missing = [...deadlines].filter(([id]) => !pending.some((row) => row.grantId === id))
+        const missing = [...deadlines.keys()].filter((id) => !pending.some((row) => row.grantId === id))
         if (reconcile || missing.length) {
           // Pickup can move a grant between lists. Never infer expiry from the publisher's cached list.
           const grants = await scope.control.list()
           scope.assertCurrent()
           setManual(grants)
           reconcile = false
-          for (const [id, deadline] of missing) {
-            if (deadline <= started && !grants.some((g) => g.id === id)) {
+          for (const id of missing) {
+            if (!grants.some((g) => g.id === id)) {
               const { deleteGrantApproval } = await import('./approval')
               scope.assertCurrent()
               await deleteGrantApproval(id, scope).catch(() => undefined)

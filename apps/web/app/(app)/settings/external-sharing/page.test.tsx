@@ -1056,7 +1056,7 @@ it('recovers an abandoned preparation through List shares without write access o
   expect(screen.queryByRole('button', { name: /Confirm share/ })).toBeNull()
 })
 
-it.each(['active', 'absent', 'offline'])('rechecks both lists at expiry with the ordinary share %s', async (outcome) => {
+it.each(['active', 'absent', 'offline', 'clock behind'])('rechecks both lists when a pairing disappears (%s)', async (outcome) => {
   vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const { routes, paths, state, waiting } = useAgentFetch()
   state.waiting = [{ ...waiting, expiresAt: new Date(Date.now() + 30_000).toISOString() }]
@@ -1067,10 +1067,10 @@ it.each(['active', 'absent', 'offline'])('rechecks both lists at expiry with the
   paths.length = 0
   if (outcome === 'active') state.grants = [pairedGrant]
   if (outcome === 'offline') routes['/grants'] = () => new Response(null, { status: 503 })
-  vi.setSystemTime(Date.now() + 30_000)
+  if (outcome !== 'clock behind') vi.setSystemTime(Date.now() + 30_000)
   await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
   expect(paths.slice(0, 2)).toEqual(['/pairings', '/grants'])
-  if (outcome === 'absent') await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
+  if (outcome === 'absent' || outcome === 'clock behind') await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
   else expect(approval.remove).not.toHaveBeenCalled()
 })
 
