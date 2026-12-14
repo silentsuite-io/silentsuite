@@ -1,6 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #if IOS_FIXTURE
 import WebKit
+import Security
+
+// Run in the tested app's sandbox. Only status codes leave the simulator.
+func checkFixtureKeychain() {
+    let identity: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "io.silentsuite.ios.fixture",
+        kSecAttrAccount as String: UUID().uuidString
+    ]
+    let data = Data("simulator".utf8)
+    var item = identity
+    item[kSecValueData as String] = data
+    let add = SecItemAdd(item as CFDictionary, nil)
+    var query = identity
+    query[kSecReturnData as String] = true
+    var value: CFTypeRef?
+    let read = SecItemCopyMatching(query as CFDictionary, &value)
+    let remove = SecItemDelete(identity as CFDictionary)
+    let status = "Keychain add=\(add) read=\(read) match=\((value as? Data) == data) delete=\(remove)"
+    print(status)
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("keychain-\(UUID().uuidString).txt")
+    try? status.write(to: file, atomically: true, encoding: .utf8)
+}
 
 @MainActor
 func installProbes(_ controller: WKUserContentController) {
