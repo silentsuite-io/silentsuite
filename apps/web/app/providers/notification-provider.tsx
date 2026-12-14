@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { sendReminderSchedule } from '@/app/lib/reminder-schedule'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { NOTIFICATION_LOOKAHEAD_MS, NOTIFICATION_MAX_FUTURE_MS, MS_PER_MINUTE } from '@/app/lib/constants'
@@ -75,8 +76,6 @@ interface Reminder {
   alarmIndex: number
   occurrence: AlarmOccurrence
   triggerAt: number
-  triggerLabel: string
-  time: string
   title: string
   body: string
 }
@@ -120,7 +119,7 @@ function makeReminder(event: CalendarEvent, alarmIndex: number, timing: NonNulla
     : `${event.id}_${instance.getTime()}_${trigger}${relatedEnd ? `_end_${alarmIndex}` : alarmIndex ? `_${alarmIndex}` : ''}`
   const time = formatNotificationTime(absoluteAt !== undefined ? new Date(absoluteAt) : start)
   return {
-    id, event, alarmIndex, occurrence, triggerAt, time, triggerLabel: trigger,
+    id, event, alarmIndex, occurrence, triggerAt,
     title: offset < 0 && !relatedEnd ? `Event in ${formatTimeLabel(-offset)}` : title,
     body: `${title} · ${time}`,
   }
@@ -159,6 +158,8 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const pending = useRef(new Map<string, PendingReminder>())
   const eventsRef = useRef(events)
   const lifecycle = useRef(0)
+  const revision = useRef(0)
+  const handles = useRef(new Map<string, string>())
   const notificationSoundRef = useRef(notificationSound)
 
   // Keep sound preference ref in sync
@@ -190,6 +191,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const now = Date.now()
     const desired = new Map<string, Reminder>()
     const swAlarmData = []
+    const nextHandles = new Map<string, string>()
     const currentEvents = new Map<string, CalendarEvent>()
 
     for (const event of eventsRef.current) {
@@ -214,10 +216,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
         }
         for (const occurrence of occurrences) {
           const reminder = makeReminder(event, index, timing, occurrence)
-          const { id, time, triggerAt, triggerLabel } = reminder
+          const { id, triggerAt } = reminder
           if (triggerAt > now && triggerAt < now + NOTIFICATION_LOOKAHEAD_MS) desired.set(id, reminder)
           if (triggerAt > now && triggerAt < now + NOTIFICATION_MAX_FUTURE_MS) {
-            swAlarmData.push({ id, title: occurrence.title, time, triggerAt, triggerLabel })
+            const handle = handles.current.get(id) ?? crypto.randomUUID()
+            nextHandles.set(id, handle)
+            swAlarmData.push({ id: handle, title: occurrence.title, triggerAt })
           }
         }
       }
@@ -244,15 +248,16 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
     for (const [id, reminder] of desired) {
       const generation = lifecycle.current
+      const tag = nextHandles.get(id) ?? handles.current.get(id) ?? crypto.randomUUID()
       const handle = setTimeout(async () => {
         const entry = timers.get(id)
         if (!entry || entry.handle !== handle) return
         timers.delete(id)
-        const { event, occurrence, title, body } = entry.reminder
+        const { title, body } = entry.reminder
         const canDeliver = () => lifecycle.current === generation && Notification.permission === 'granted'
         if (!canDeliver()) return
         if (notificationSoundRef.current) playNotificationSound()
-        const options = { body, icon: '/icon-192.svg', tag: id, silent: !notificationSoundRef.current }
+        const options = { body, icon: '/icon-192.svg', tag, silent: !notificationSoundRef.current }
         if ('serviceWorker' in navigator) {
           try {
             const registration = await navigator.serviceWorker.ready
@@ -263,7 +268,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
                 { action: 'snooze', title: 'Snooze 5 min' },
                 { action: 'dismiss', title: 'Dismiss' },
               ],
-              data: { eventId: event.id, eventStart: occurrence.start.getTime() },
+              data: { alarmId: tag },
             } as NotificationOptions)
             return
           } catch {
@@ -275,7 +280,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       timers.set(id, { reminder, handle })
     }
 
-    navigator.serviceWorker?.controller?.postMessage({ type: 'SCHEDULE_ALARMS', alarms: swAlarmData })
+    handles.current = nextHandles
+    const worker = navigator.serviceWorker?.controller
+    const version = ++revision.current
+    if (worker) void sendReminderSchedule(worker, swAlarmData, () => revision.current === version).catch(() => {
+      // The active page still owns its timers if the worker has gone away.
+    })
   }, [])
 
   useEffect(() => {
@@ -285,6 +295,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     const onVisible = () => { if (document.visibilityState === 'visible') schedule() }
     document.addEventListener('visibilitychange', onVisible)
 
+    navigator.serviceWorker?.addEventListener?.('controllerchange', schedule)
     let active = true
     void navigator.serviceWorker?.ready.then(async (registration) => {
       if (!active || !('periodicSync' in registration)) return
@@ -295,7 +306,10 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
     return () => {
       active = false
+      navigator.serviceWorker?.removeEventListener?.('controllerchange', schedule)
       lifecycle.current++
+      revision.current++
+      handles.current.clear()
       clearInterval(interval)
       document.removeEventListener('visibilitychange', onVisible)
       for (const { handle } of timers.values()) clearTimeout(handle)

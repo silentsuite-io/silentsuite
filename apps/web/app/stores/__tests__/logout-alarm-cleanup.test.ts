@@ -3,6 +3,7 @@
 // and the real public/notification-worker.js, loaded into a minimal service
 // worker global that shares the same fake-indexeddb origin. All data is synthetic.
 import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,8 +12,12 @@ vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
 
 import { useAuthStore } from '../use-auth-store'
 import { useEtebaseStore } from '../use-etebase-store'
-import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
+import { secureClear, secureClearIfSession, secureRemove, secureRemoveIfEqual, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { clearAll as clearCache, getMeta, putMeta } from '@/app/lib/data-cache'
+
+import { ETEBASE_SERVER_URL } from '@/app/lib/config'
+import { sendReminderSchedule } from '@/app/lib/reminder-schedule'
+import { setSessionScope } from '@/app/lib/session-scope'
 
 const fetchMock = vi.fn()
 const realFetch = globalThis.fetch
@@ -22,11 +27,11 @@ vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
 })
 vi.stubGlobal('BroadcastChannel', undefined)
 
-type Alarm = { id: string; title: string; time: string; triggerAt: number; triggerLabel: string }
+type Alarm = { id: string; triggerAt: number; expires?: number }
 type Listener = (event: any) => void
 
 /** Load the real worker script into a fake ServiceWorkerGlobalScope. */
-function loadWorker(timers: { setTimeout?: unknown; clearTimeout?: unknown } = {}) {
+function loadWorker(timers: { setTimeout?: unknown; clearTimeout?: unknown } = {}, factory = indexedDB) {
   const listeners: Record<string, Listener> = {}
   // Notifications currently on screen, as getNotifications() returns them.
   const shown: { title: string; close: () => void }[] = []
@@ -43,7 +48,7 @@ function loadWorker(timers: { setTimeout?: unknown; clearTimeout?: unknown } = {
   const src = readFileSync(path.resolve(__dirname, '../../../public/notification-worker.js'), 'utf8')
   // setInterval is stubbed so the 30 s fallback loop does not keep the test alive.
   new Function('self', 'indexedDB', 'setInterval', 'setTimeout', 'clearTimeout', src)(
-    self, indexedDB, () => 0, timers.setTimeout ?? setTimeout, timers.clearTimeout ?? clearTimeout,
+    self, factory, () => 0, timers.setTimeout ?? setTimeout, timers.clearTimeout ?? clearTimeout,
   )
   return { listeners, showNotification, getNotifications, shown }
 }
@@ -66,7 +71,7 @@ function manualTimers() {
 
 function withAlarmStore<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T> | void): Promise<T | undefined> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open('silentsuite-alarms', 1)
+    const req = indexedDB.open('silentsuite-alarms', 2)
     req.onupgradeneeded = () => { req.result.createObjectStore('alarms', { keyPath: 'id' }) }
     req.onsuccess = () => {
       const db = req.result
@@ -89,10 +94,11 @@ async function waitFor(check: () => Promise<boolean>) {
   throw new Error('timed out')
 }
 
-async function scheduleOne(worker: ReturnType<typeof loadWorker>, alarm: Alarm) {
-  // Same payload shape notification-provider.tsx posts.
-  worker.listeners.message!({ data: { type: 'SCHEDULE_ALARMS', alarms: [alarm] } })
-  await waitFor(async () => (await readAlarmDb()).length === 1)
+async function scheduleOne(worker: ReturnType<typeof loadWorker>, triggerAt: number) {
+  const row = { id: crypto.randomUUID(), triggerAt }
+  worker.listeners.message!({ data: { type: 'SCHEDULE_ALARMS_V2', alarms: [row] } })
+  await waitFor(async () => (await readAlarmDb()).some(a => a.id === row.id))
+  return row
 }
 
 async function runPeriodicCheck(worker: ReturnType<typeof loadWorker>) {
@@ -119,8 +125,6 @@ describe('logout clears service-worker reminders', () => {
     sessionStorage.clear()
     await clearCache()
     await secureClear()
-    // Workers loaded by earlier tests keep connections open, so empty the store
-    // rather than deleting the database.
     await withAlarmStore('readwrite', store => { store.clear() })
     useAuthStore.setState({ user: userA, isAuthenticated: true, isLoading: false, error: null })
     useEtebaseStore.setState({ accountFingerprint: FP_A, syncEngine: null })
@@ -137,10 +141,7 @@ describe('logout clears service-worker reminders', () => {
 
   it('removes stored reminder records on logout', async () => {
     const worker = loadWorker()
-    await scheduleOne(worker, {
-      id: 'evt-1_1_-PT15M', title: 'Synthetic: appointment', time: '10:00',
-      triggerAt: Date.now() + 60 * 60 * 1000, triggerLabel: '-PT15M',
-    })
+    await scheduleOne(worker, Date.now() + 60 * 60 * 1000)
 
     await useAuthStore.getState().logout()
 
@@ -154,10 +155,7 @@ describe('logout clears service-worker reminders', () => {
   it('does not show the signed-out account\'s reminder when it comes due', async () => {
     const worker = loadWorker()
     const now = Date.now()
-    await scheduleOne(worker, {
-      id: 'evt-2_1_-PT15M', title: 'Synthetic: meeting', time: '11:00',
-      triggerAt: now + 60_000, triggerLabel: '-PT15M',
-    })
+    await scheduleOne(worker, now + 60_000)
 
     await useAuthStore.getState().logout()
 
@@ -175,10 +173,7 @@ describe('logout clears service-worker reminders', () => {
       controller,
       getRegistrations: async () => [{ active: controller, waiting: null, installing: null }],
     } })
-    await scheduleOne(worker, {
-      id: 'evt-4', title: 'Synthetic: lunch', time: '12:30',
-      triggerAt: Date.now() + 60 * 60 * 1000, triggerLabel: '-PT15M',
-    })
+    await scheduleOne(worker, Date.now() + 60 * 60 * 1000)
 
     await useAuthStore.getState().logout()
 
@@ -198,7 +193,7 @@ describe('logout clears service-worker reminders', () => {
     let snoozeDone: Promise<unknown> = Promise.resolve()
     worker.listeners.notificationclick!({
       action: 'snooze',
-      notification: { title: 'Synthetic: snoozed', body: 'Synthetic: snoozed · 07:00', tag: 'evt-9', data: {}, close: () => {} },
+      notification: { title: 'Synthetic: snoozed', body: 'Synthetic: snoozed · 07:00', tag: 'evt-9', data: { alarmId: crypto.randomUUID() }, close: () => {} },
       waitUntil: (p: Promise<unknown>) => { snoozeDone = p },
     })
 
@@ -234,10 +229,7 @@ describe('logout clears service-worker reminders', () => {
 
   it('worker drops all reminders on CLEAR_ALARMS', async () => {
     const worker = loadWorker()
-    await scheduleOne(worker, {
-      id: 'evt-5', title: 'Synthetic: call', time: '09:00',
-      triggerAt: Date.now() + 60 * 60 * 1000, triggerLabel: '-PT15M',
-    })
+    await scheduleOne(worker, Date.now() + 60 * 60 * 1000)
 
     worker.listeners.message!({ data: { type: 'CLEAR_ALARMS' } })
     await waitFor(async () => (await readAlarmDb()).length === 0)
@@ -249,20 +241,19 @@ describe('logout clears service-worker reminders', () => {
     worker.getNotifications.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
     let cleared: Promise<unknown> | undefined
     worker.listeners.message!({ data: { type: 'CLEAR_ALARMS' }, waitUntil: (done: Promise<unknown>) => { cleared = done } })
-    const reminder = { id: 'replacement-alarm', title: 'Replacement', time: '09:00', triggerAt: Date.now() + 60_000, triggerLabel: '-PT0M' }
-    await scheduleOne(worker, reminder)
+    const row = await scheduleOne(worker, Date.now() + 60_000)
     release([])
     if (cleared) await cleared
     else await vi.waitFor(async () => expect(await readAlarmDb()).toEqual([]))
-    expect(await readAlarmDb()).toEqual([reminder])
+    expect(await readAlarmDb()).toEqual([row])
   })
 
   it('a check already running when CLEAR_ALARMS arrives stops before the next reminder', async () => {
     const worker = loadWorker()
     const now = Date.now()
-    worker.listeners.message!({ data: { type: 'SCHEDULE_ALARMS', alarms: [
-      { id: 'evt-6a', title: 'Synthetic: first', time: '08:00', triggerAt: now - 1000, triggerLabel: '-PT0M' },
-      { id: 'evt-6b', title: 'Synthetic: second', time: '08:00', triggerAt: now - 1000, triggerLabel: '-PT0M' },
+    worker.listeners.message!({ data: { type: 'SCHEDULE_ALARMS_V2', alarms: [
+      { id: crypto.randomUUID(), triggerAt: now - 1000 },
+      { id: crypto.randomUUID(), triggerAt: now - 1000 },
     ] } })
     await waitFor(async () => (await readAlarmDb()).length === 2)
 
@@ -287,7 +278,7 @@ describe('logout clears service-worker reminders', () => {
     let snoozeDone: Promise<unknown> = Promise.resolve()
     worker.listeners.notificationclick!({
       action: 'snooze',
-      notification: { title: 'Synthetic: snoozed', body: 'Synthetic: snoozed · 07:00', tag: 'evt-7', data: {}, close: () => {} },
+      notification: { title: 'Synthetic: snoozed', body: 'Synthetic: snoozed · 07:00', tag: 'evt-7', data: { alarmId: crypto.randomUUID() }, close: () => {} },
       waitUntil: (p: Promise<unknown>) => { snoozeDone = p },
     })
     expect(timers.size).toBe(1)
@@ -314,9 +305,10 @@ describe('logout clears service-worker reminders', () => {
     const timers = manualTimers()
     const worker = loadWorker(timers)
     let snoozeDone: Promise<unknown> = Promise.resolve()
+    const row = await scheduleOne(worker, Date.now())
     worker.listeners.notificationclick!({
       action: 'snooze',
-      notification: { title: 'Synthetic: snoozed', body: 'Synthetic: snoozed · 07:00', tag: 'evt-8', data: {}, close: () => {} },
+      notification: { title: 'Synthetic: snoozed', body: 'Synthetic: snoozed · 07:00', tag: 'evt-8', data: { alarmId: row.id }, close: () => {} },
       waitUntil: (p: Promise<unknown>) => { snoozeDone = p },
     })
 
@@ -324,19 +316,252 @@ describe('logout clears service-worker reminders', () => {
     await snoozeDone
 
     expect(worker.showNotification).toHaveBeenCalledTimes(1)
-    expect(worker.showNotification.mock.calls[0]?.[0]).toBe('Synthetic: snoozed')
+    expect(worker.showNotification.mock.calls[0]?.[0]).toBe('Calendar reminder')
   })
 
   it('still stores and fires reminders while signed in', async () => {
     const worker = loadWorker()
-    await scheduleOne(worker, {
-      id: 'evt-3', title: 'Synthetic: control', time: '12:00',
-      triggerAt: Date.now() - 1000, triggerLabel: '-PT0M',
-    })
+    await scheduleOne(worker, Date.now() - 1000)
 
     await runPeriodicCheck(worker)
     expect(worker.showNotification).toHaveBeenCalledTimes(1)
-    expect(worker.showNotification.mock.calls[0]?.[0]).toBe('Synthetic: control')
+    expect(worker.showNotification.mock.calls[0]?.[0]).toBe('Calendar reminder')
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('closed-tab reminders', () => {
+  const identity = { id: 21, username: 'test@synthetic.invalid', loginVersion: 4 }
+  const account = { serverUrl: ETEBASE_SERVER_URL, authToken: 'synthetic' }
+  const owner = userA.id
+  const marker = 'silentsuite-hosted-validation-remembered'
+  const title = 'Synthetic private appointment'
+  const saved = 'synthetic-session'
+  const keyName = 'reminder-key-v1'
+
+  beforeEach(async () => {
+    localStorage.clear()
+    sessionStorage.clear()
+    await secureClear()
+    await withAlarmStore('readwrite', store => { store.clear() })
+    const core = await import('@silentsuite/core')
+    vi.spyOn(core, 'restoreSession').mockResolvedValue(account as any)
+    useEtebaseStore.setState({ account, accountFingerprint: FP_A })
+    useAuthStore.setState({ user: { ...userA, rememberDevice: true }, isAuthenticated: true, isLoading: false })
+    await secureSet('etebase_session', saved, { persist: true, owner, identity })
+    localStorage.setItem(marker, JSON.stringify({ userId: owner, validatedAt: Date.now(), rememberDevice: true }))
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  async function send(worker = loadWorker()) {
+    let write: Promise<void> | undefined
+    const postMessage = vi.fn(data => {
+      worker.listeners.message!({ data, waitUntil: (p: Promise<void>) => { write = p } })
+    })
+    await sendReminderSchedule({ postMessage } as any, [
+      { id: crypto.randomUUID(), title, triggerAt: Date.now() - 1000 },
+    ], () => true)
+    expect(write).toBeDefined()
+    await write
+    expect(JSON.stringify(postMessage.mock.calls)).not.toContain(title)
+    return worker
+  }
+
+  it('opens the sealed title after worker restart, including snooze by handle only', async () => {
+    await send()
+    const [row] = await readAlarmDb()
+    expect(Object.keys(row!).sort()).toEqual(['ct', 'expires', 'generation', 'id', 'iv', 'triggerAt'])
+    expect(await secureGet(keyName)).toMatchObject({ v: 1, key: { extractable: false } })
+    const timers = manualTimers()
+    const worker = loadWorker(timers)
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification.mock.calls[0]?.[0]).toBe(title)
+    const options = worker.showNotification.mock.calls[0]![1] as NotificationOptions
+    expect(JSON.stringify(options)).not.toContain(title)
+    worker.listeners.notificationclick!({ action: 'snooze', notification: { ...options, title: 'ignore', close() {} }, waitUntil() {} })
+    await timers.runAll()
+    expect(worker.showNotification.mock.calls.map(([text]) => text)).toEqual([title, title])
+  })
+
+  it.each(['tab', null] as const)('sends only an opaque handle and time for scope %s', async scope => {
+    setSessionScope(scope)
+    const worker = await send()
+    expect(Object.keys((await readAlarmDb())[0]!).sort()).toEqual(['id', 'triggerAt'])
+    expect(await secureGet(keyName)).toBeNull()
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification.mock.calls[0]?.[0]).toBe('Calendar reminder')
+  })
+
+  it.each([
+    ['secureRemove', () => secureRemove('etebase_session')],
+    ['conditional removal', () => secureRemoveIfEqual('etebase_session', saved)],
+    ['secureClear', () => secureClear()],
+    ['conditional clear', () => secureClearIfSession(async session => session === saved)],
+    ['new login generation', () => secureSet('etebase_session', 'replacement', { persist: true, owner, identity: { ...identity, loginVersion: 5 } })],
+    ['account switch', () => secureSet('etebase_session', 'replacement', { persist: true, owner: 'other', identity })],
+    ['invalidation', async () => {
+      localStorage.setItem('silentsuite-hosted-auth-invalidated', String(Date.now()))
+      await useAuthStore.getState().restoreSession()
+    }],
+    ['marker expiry', async () => {
+      localStorage.setItem(marker, JSON.stringify({ userId: owner, rememberDevice: true, validatedAt: 1 }))
+      const { reminderDeadline } = await import('../use-auth-store')
+      expect(reminderDeadline(owner)).toBeNull()
+    }],
+  ] as const)('revokes the key and deletes the schedule on %s', async (_, remove) => {
+    const worker = await send()
+    expect(await secureGet(keyName)).toBeTruthy()
+    await remove()
+    await waitFor(async () => (await readAlarmDb()).length === 0)
+    expect(await secureGet(keyName)).toBeNull()
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification).not.toHaveBeenCalled()
+  })
+
+  it('keeps the generation across renewal and a stale conditional delete', async () => {
+    const worker = await send()
+    await secureSet('etebase_session', 'renewed', { persist: true, owner, identity })
+    await secureRemoveIfEqual('etebase_session', saved)
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification.mock.calls[0]?.[0]).toBe(title)
+  })
+
+  it.each(['etebase_session_identity', keyName])('fails closed without %s', async key => {
+    const worker = await send()
+    await secureRemove(key)
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification).not.toHaveBeenCalled()
     expect(await readAlarmDb()).toEqual([])
+  })
+
+  it('cannot transplant a sealed title to another alarm', async () => {
+    const worker = await send()
+    const [row] = await readAlarmDb()
+    await withAlarmStore('readwrite', store => {
+      store.clear()
+      store.put({ ...row, id: crypto.randomUUID() })
+    })
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification.mock.calls[0]?.[0]).toBe('Calendar reminder')
+  })
+
+  it('expires the generation with no page open, even before the next trigger', async () => {
+    const worker = await send()
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 8 * 86400000 })
+    await runPeriodicCheck(worker)
+    expect(await secureGet(keyName)).toBeNull()
+    expect(await readAlarmDb()).toEqual([])
+    expect(worker.showNotification).not.toHaveBeenCalled()
+  })
+
+  it('never displays a title after logout during decryption', async () => {
+    const worker = await send()
+    const decrypt = crypto.subtle.decrypt.bind(crypto.subtle)
+    vi.spyOn(crypto.subtle, 'decrypt').mockImplementationOnce(async (...args) => {
+      const plain = await decrypt(...args)
+      await secureClear()
+      return plain
+    })
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification).not.toHaveBeenCalled()
+  })
+
+  it('withdraws reminders when Billing confirms a tab-only session', async () => {
+    await send()
+    sessionStorage.setItem('silentsuite-hosted-validation-session', JSON.stringify({
+      userId: owner, validatedAt: Date.now(), rememberDevice: false,
+    }))
+    fetchMock.mockResolvedValueOnce(Response.json({ ...userA, rememberDevice: false }))
+    expect(await useAuthStore.getState().refreshSession()).toBe(true)
+    await waitFor(async () => (await readAlarmDb()).length === 0)
+    expect(await secureGet(keyName)).toBeNull()
+  })
+
+  it('rejects a modified deadline and never uses an expired title', async () => {
+    const worker = await send()
+    const [row] = await readAlarmDb()
+    await withAlarmStore('readwrite', store => { store.put({ ...row, expires: row!.expires! - 1 }) })
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification.mock.calls[0]?.[0]).toBe('Calendar reminder')
+  })
+
+  it('binds a self-hosted schedule to the verified session on the configured server', async () => {
+    const serverUrl = 'https://own.example.test'
+    const local = { ...account, serverUrl }
+    localStorage.setItem('silentsuite-server-url', serverUrl)
+    const core = await import('@silentsuite/core')
+    vi.mocked(core.restoreSession).mockResolvedValue(local as any)
+    useEtebaseStore.setState({ account: local })
+    await secureSet('etebase_session', saved, { persist: true })
+    const sync = await import('@/app/lib/sync-session-identity')
+    const whoami = vi.spyOn(sync, 'fetchWhoami').mockResolvedValue(identity)
+    const worker = await send()
+    expect(whoami).toHaveBeenCalledTimes(1)
+    await runPeriodicCheck(worker)
+    expect(worker.showNotification.mock.calls[0]?.[0]).toBe(title)
+  })
+
+  it('never accepts a legacy schedule or snoozes from notification text', async () => {
+    const worker = loadWorker()
+    const waitUntil = vi.fn()
+    worker.listeners.message!({ data: { type: 'SCHEDULE_ALARMS', alarms: [{ id: 'legacy', title }] }, waitUntil })
+    worker.listeners.notificationclick!({ action: 'snooze', notification: { title, close() {} }, waitUntil })
+    expect(waitUntil).not.toHaveBeenCalled()
+    expect(await readAlarmDb()).toEqual([])
+  })
+})
+
+describe('reminder storage migration', () => {
+  function open(factory: IDBFactory, name: string, version: number, create?: (db: IDBDatabase) => void) {
+    return new Promise<IDBDatabase>((resolve, reject) => {
+      const request = factory.open(name, version)
+      request.onupgradeneeded = () => create?.(request.result)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+  }
+
+  it('waits out a blocked upgrade and discards v1 before reading any alarms', async () => {
+    const factory = new IDBFactory()
+    const old = await open(factory, 'silentsuite-alarms', 1, db => {
+      db.createObjectStore('alarms', { keyPath: 'id' }).put({ id: 'legacy', triggerAt: Date.now(), title: 'Private' })
+    })
+    const upgrading = new Promise<void>(resolve => { old.onversionchange = () => resolve() })
+    const worker = loadWorker({}, factory)
+    let migrated!: Promise<void>
+    worker.listeners.activate!({ waitUntil: (p: Promise<void>) => { migrated = p } })
+    await upgrading
+    expect(worker.showNotification).not.toHaveBeenCalled()
+    old.close()
+    await migrated
+    const db = await open(factory, 'silentsuite-alarms', 2)
+    const count = db.transaction('alarms').objectStore('alarms').count()
+    await new Promise(resolve => { count.onsuccess = resolve })
+    expect(count.result).toBe(0)
+    db.close()
+    await expect(open(factory, 'silentsuite-alarms', 1)).rejects.toMatchObject({ name: 'VersionError' })
+  })
+
+  it.each([false, true])('never creates or upgrades secure storage (existing DB %s)', async exists => {
+    const factory = new IDBFactory()
+    if (exists) (await open(factory, 'silentsuite-secure', 1)).close()
+    const worker = loadWorker({}, factory)
+    let done!: Promise<void>
+    worker.listeners.message!({ data: { type: 'SCHEDULE_ALARMS_V2', alarms: [{
+      id: crypto.randomUUID(), generation: crypto.randomUUID(), triggerAt: Date.now(), expires: Date.now() + 60000,
+      iv: new Uint8Array(12), ct: new ArrayBuffer(16),
+    }] }, waitUntil: (p: Promise<void>) => { done = p } })
+    await done
+    expect((await factory.databases()).filter(db => db.name === 'silentsuite-secure')).toHaveLength(exists ? 1 : 0)
+    if (exists) {
+      const db = await open(factory, 'silentsuite-secure', 2)
+      expect(db.objectStoreNames.length).toBe(0)
+      db.close()
+    }
   })
 })

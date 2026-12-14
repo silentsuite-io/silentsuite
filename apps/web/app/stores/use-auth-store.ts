@@ -1016,11 +1016,31 @@ async function dropDurableMaterialAfterConfirmedTabOnly(current: () => boolean):
   }
 }
 
+// A closed worker cannot see localStorage. Remove its durable authority
+// when this marker goes away, unless a newer sign-in has already replaced it.
+function retireHostedReminders() {
+  void import('@/app/lib/secure-storage').then(({ revokeHostedReminders }) =>
+    revokeHostedReminders(() => !localStorage.getItem(HOSTED_VALIDATION_REMEMBERED_KEY) || hostedAuthInvalidated())
+  ).catch(() => { /* The worker also enforces its sealed deadline. */ })
+}
+
+export function reminderDeadline(owner: string): number | null {
+  if (hostedAuthInvalidated()) {
+    retireHostedReminders()
+    return null
+  }
+  const marker = readHostedValidationMarker()
+  if (!marker?.rememberDevice || marker.userId !== owner || !Number.isSafeInteger(marker.validatedAt)
+    || marker.validatedAt > Date.now()) return null
+  return marker.validatedAt + HOSTED_REMEMBERED_MARKER_TTL_MS
+}
+
 function clearHostedValidationMarkers() {
   if (typeof window === 'undefined') return
   try {
     sessionStorage.removeItem(HOSTED_VALIDATION_SESSION_KEY)
     localStorage.removeItem(HOSTED_VALIDATION_REMEMBERED_KEY)
+    retireHostedReminders()
     localStorage.removeItem(HOSTED_ACTIVE_TABS_KEY)
     localStorage.removeItem(HOSTED_VALIDATION_INITIALIZED_KEY)
     stopHostedActiveTabHeartbeat()
@@ -1087,6 +1107,7 @@ function markHostedValidation(userId: string, rememberDevice: boolean) {
       localStorage.removeItem(HOSTED_AUTH_INVALIDATED_KEY)
       sessionStorage.setItem(HOSTED_VALIDATION_SESSION_KEY, JSON.stringify(marker))
       localStorage.removeItem(HOSTED_VALIDATION_REMEMBERED_KEY)
+      retireHostedReminders()
       startHostedActiveTabHeartbeat(userId)
     }
     localStorage.setItem(HOSTED_VALIDATION_INITIALIZED_KEY, 'true')
@@ -1109,6 +1130,7 @@ function readHostedValidationMarker(): HostedValidationMarker | null {
     if (!marker.userId || marker.rememberDevice !== true) return null
     if (Date.now() - marker.validatedAt > HOSTED_REMEMBERED_MARKER_TTL_MS) {
       localStorage.removeItem(HOSTED_VALIDATION_REMEMBERED_KEY)
+      retireHostedReminders()
       return null
     }
     return marker
@@ -1272,6 +1294,7 @@ function clearPersistedAccountState(current: () => boolean, strict: boolean): bo
   try {
     const invalidated = String(Date.now())
     localStorage.setItem(HOSTED_AUTH_INVALIDATED_KEY, invalidated)
+    retireHostedReminders()
     if (strict && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY) === null) complete = false
   } catch { complete = false }
   return complete && current()
@@ -3209,6 +3232,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     const invalidatedAt = typeof window !== 'undefined' ? localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY) : null
     if (invalidatedAt) {
+      retireHostedReminders()
       // A refused session that stays, its note text or changes not kept, stays signed in until Log
       // out, as its message says: each save shows an error. A Log out in another tab ends this tab.
       if (refusedSessionKeptSignedInEpoch === epoch && !hasLostLogoutGeneration()) return false
@@ -3360,6 +3384,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     if (typeof window !== 'undefined' && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) {
+      retireHostedReminders()
       // Signed out (here or in another tab): this tab's copy is no longer valid.
       removeTabMaterial()
       syncAdminCookie(false)
@@ -3625,7 +3650,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const storedServerUrl = typeof window !== 'undefined' ? localStorage.getItem('silentsuite-server-url') : null
     if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) return true
 
-    if (typeof window !== 'undefined' && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) return false
+    if (typeof window !== 'undefined' && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) {
+      retireHostedReminders()
+      return false
+    }
 
     // As in restoreSession: only this retry's own reset may replace its boundary token.
     const originalUser = get().user

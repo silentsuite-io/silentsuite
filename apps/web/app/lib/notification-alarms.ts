@@ -62,6 +62,24 @@ async function clearReminderRecords(current?: () => boolean): Promise<void> {
   } catch {
     // The direct clear below still runs.
   }
+  await clearRows(current)
+}
+
+export async function clearReminderGeneration(generation: string) {
+  if (!generation) return
+  await Promise.all([clearRows(undefined, generation), closeGeneration(generation)])
+}
+
+async function closeGeneration(generation: string) {
+  const registrations = await navigator.serviceWorker?.getRegistrations?.() ?? []
+  await Promise.all(registrations.map(async registration => {
+    for (const notification of await registration.getNotifications()) {
+      if (notification.data?.generation === generation) notification.close()
+    }
+  }))
+}
+
+async function clearRows(current?: () => boolean, generation?: string) {
   if (typeof indexedDB === 'undefined') {
     if (current) throw new Error('IndexedDB is not available')
     return
@@ -93,7 +111,16 @@ async function clearReminderRecords(current?: () => boolean): Promise<void> {
         tx.onerror = () => { db.close(); reject(tx.error) }
         tx.onabort = () => { db.close(); reject(tx.error) }
         const store = tx.objectStore(ALARM_STORE)
-        withAccountStorageGuard(store, current, () => store.clear())
+        withAccountStorageGuard(store, current, () => {
+          if (!generation) return store.clear()
+          const request = store.openCursor()
+          request.onsuccess = () => {
+            const cursor = request.result
+            if (!cursor) return
+            if (cursor.value.generation === generation) cursor.delete()
+            cursor.continue()
+          }
+        })
       } catch (error) {
         db.close()
         reject(error)

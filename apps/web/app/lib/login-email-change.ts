@@ -74,6 +74,11 @@ export async function verifySessionPrincipal(savedSession: string, principal: st
 
 let identitySync: Promise<void> | null = null
 
+/** Join an existing lookup without starting a request for each reminder refresh. */
+export function pendingLoginIdentity() {
+  return identitySync
+}
+
 /**
  * Ask the server who the saved session belongs to and, when allowed by
  * nextSessionIdentity, store that identity beside the session and patch the
