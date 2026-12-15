@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { registerScopedStore, tabScopedStateStorage } from '@/app/lib/session-scope'
+import { canWriteCollection } from '@/app/lib/collection-access'
 import { useAuthStore } from './use-auth-store'
 
 export interface CalendarList {
@@ -100,7 +101,8 @@ export const useCalendarListStore = create<CalendarListState>()(
       replaceCalendarsFromRemote: (calendars) => {
         if (calendars.length === 0) return
         const current = get()
-        const remoteIds = new Set(calendars.map((calendar) => calendar.id))
+        const writable = calendars.filter(c => canWriteCollection(c) && (!c.birthdayMarker || c.birthdayMarker === 'none'))
+          .map(c => c.id).sort()
         const currentById = new Map(current.calendars.map((calendar) => [calendar.id, calendar]))
         const merged = calendars.map((calendar) => ({
           ...calendar,
@@ -108,7 +110,7 @@ export const useCalendarListStore = create<CalendarListState>()(
         }))
         set({
           calendars: merged,
-          defaultCalendarId: remoteIds.has(current.defaultCalendarId) ? current.defaultCalendarId : calendars[0]!.id,
+          defaultCalendarId: writable.includes(current.defaultCalendarId) ? current.defaultCalendarId : writable[0] ?? 'default',
         })
       },
       getNextColor: () => {

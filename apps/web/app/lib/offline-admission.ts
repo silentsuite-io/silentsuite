@@ -9,7 +9,7 @@ import { offlineGeneration, wipeOfflineGeneration } from './offline-generation'
 import { devicePurposeKey, secureGetSessionWithIdentity, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
 import { isUserSelfHosted } from './self-hosted'
 import { normalizeServerUrl } from './server-url'
-import { getDeviceOwner, getSessionScope, NAME_STORE_KEYS, publishPrivateNames, sessionScopeVersion } from './session-scope'
+import { admittedPreference, ownedPreference, getDeviceOwner, getSessionScope, NAME_STORE_KEYS, publishPrivateNames, sessionScopeVersion } from './session-scope'
 import { fetchWhoami, serverBase } from './sync-session-identity'
 
 type Sealed = { iv: Uint8Array<ArrayBuffer>; ct: ArrayBuffer }
@@ -149,8 +149,9 @@ export async function admitOfflineCopy(enable = false) {
         const names = new Map<string, Sealed>()
         if (rebuildFrom) return names
         for (const name of NAME_STORE_KEYS) {
-          const value = localStorage.getItem(name)
-          originals.set(name, value)
+          const raw = localStorage.getItem(name)
+          originals.set(name, raw)
+          const value = admittedPreference(name, raw)
           if (value !== null) names.set(name, await records(fresh, preparing).seal(nameId(name), new TextEncoder().encode(value)))
         }
         return names
@@ -186,7 +187,7 @@ export async function admitOfflineCopy(enable = false) {
         if (!removed || !eligible() || offlineGeneration()) return false
         for (const [name, value] of values) {
           if (!eligible() || offlineGeneration()) return false
-          localStorage.setItem(name, value)
+          localStorage.setItem(name, ownedPreference(name, value, owner))
           if (offlineGeneration()) localStorage.removeItem(name)
         }
         return true

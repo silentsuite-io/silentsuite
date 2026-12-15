@@ -2749,16 +2749,25 @@ async function hydrateListStores(
           : unreadableIds.includes(uid) ? 'unknown' as const : 'none' as const
   )
 
-  if (!only || only === 'calendar') calendarListStore.useCalendarListStore.getState().replaceCalendarsFromRemote(
-    collections.calendar.map((collection, index) => ({
+  if (!only || only === 'calendar') {
+    const calendars = collections.calendar.map((collection, index) => ({
       id: collection.uid,
       name: getCollectionName(collection, index === 0 ? 'Personal' : `Calendar ${index + 1}`),
-      color: getCollectionColor(collection) || calendarListStore.DEFAULT_CALENDAR_COLORS[index % calendarListStore.DEFAULT_CALENDAR_COLORS.length],
+      color: getCollectionColor(collection) || '',
       visible: true,
       accessLevel: getCollectionAccessLevel(collection),
       birthdayMarker: birthdayMarkerOf(collection.uid),
-    })),
-  )
+    }))
+    // Assign in stable UID order without changing the displayed server order.
+    const palette = calendarListStore.DEFAULT_CALENDAR_COLORS
+    const used = new Set(calendars.map(c => c.color.toLowerCase()))
+    const unused = palette.filter(color => !used.has(color))
+    const missing = calendars.filter(c => !c.color).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    missing.forEach((calendar, index) => {
+      calendar.color = unused[index] ?? palette[(index - unused.length) % palette.length]
+    })
+    calendarListStore.useCalendarListStore.getState().replaceCalendarsFromRemote(calendars)
+  }
   if (!only || only === 'tasks') taskListStore.useTaskListStore.getState().replaceListsFromRemote(
     collections.tasks.map((collection, index) => ({
       id: collection.uid,
