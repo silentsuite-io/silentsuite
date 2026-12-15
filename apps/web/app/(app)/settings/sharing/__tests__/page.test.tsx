@@ -16,6 +16,12 @@ import { useEtebaseStore, type PendingCollectionInvite } from '@/app/stores/use-
 import SharingSettingsPage from '../page'
 import { distinctLabels } from '../sharing-model'
 
+const androidBuild = vi.hoisted(() => ({ android: false }))
+vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return androidBuild.android },
+}))
+
 const toastStoreMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 
 vi.mock('@/app/stores/use-toast-store', () => toastStoreMock)
@@ -1160,6 +1166,79 @@ describe('SharingSettingsPage share several collections', () => {
 
     expect(await screen.findByText('You can’t share with your own account.')).toBeInTheDocument()
     expect(sdk.invitationManager.fetchUserProfile).not.toHaveBeenCalled()
+  })
+})
+
+describe('Android invitations', () => {
+  const commands: unknown[] = []
+  beforeEach(() => {
+    androidBuild.android = true
+    commands.length = 0
+    const port = Object.assign(new EventTarget(), {
+      postMessage(raw: string) {
+        const { id, operation, args } = JSON.parse(raw)
+        commands.push({ operation, args })
+        port.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ version: 1, id, ok: true, result: null }) }))
+      },
+    })
+    vi.stubGlobal('silentSuiteAndroidSettings', port)
+  })
+  afterEach(() => {
+    androidBuild.android = false
+    vi.unstubAllGlobals()
+  })
+
+  it('cancels the selected sent invitation even without a web collection card', async () => {
+    const sent = { uid: 'out-1', username: 'ben', collection: 'android-only', accessLevel: 0 }
+    const { invitationManager } = setupCollections({}, { outgoing: [sent] })
+    const cancel = await screen.findByRole('button', { name: 'Cancel invite for ben to android-only' })
+    invitationManager.listOutgoing.mockResolvedValueOnce(page([]))
+    fireEvent.click(cancel)
+    await waitFor(() => expect(cancel).not.toBeInTheDocument())
+    expect(invitationManager.disinvite).toHaveBeenCalledWith(sent)
+    expect(commands).toEqual([])
+  })
+
+  it('requests native refresh only after confirmed acceptance, without sending invitation data', async () => {
+    const { invitationManager } = setupPage('calendar', [incomingInvitation()])
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    const confirm = screen.getByRole('button', { name: 'Fingerprint matches, accept' })
+    expect(commands).toEqual([])
+    fireEvent.click(confirm)
+    await screen.findByText('Invitation accepted. Shared collections are refreshing now.')
+    expect(invitationManager.accept).toHaveBeenCalledTimes(1)
+    expect(useEtebaseStore.getState().reconcileCollections).toHaveBeenCalledTimes(1)
+    expect(commands).toEqual([{ operation: 'refreshAfterInvitation', args: {} }])
+  })
+
+  it('declines without requesting native sync', async () => {
+    const { invitationManager } = setupPage('calendar', [incomingInvitation()])
+    fireEvent.click(await screen.findByRole('button', { name: 'Decline' }))
+    await screen.findByText('Declined the invitation from friend@example.com.')
+    expect(invitationManager.reject).toHaveBeenCalledTimes(1)
+    expect(commands).toEqual([])
+  })
+
+  it('keeps acceptance separate from a failed web refresh', async () => {
+    setupPage('calendar', [incomingInvitation()])
+    vi.mocked(useEtebaseStore.getState().reconcileCollections).mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fingerprint matches, accept' }))
+    await screen.findByText('Invitation accepted. Shared collections are refreshing now.')
+    expect(commands).toEqual([{ operation: 'refreshAfterInvitation', args: {} }])
+    expect(toastStoreMock.showErrorToast).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not request a refresh for a replacement account', async () => {
+    const { invitationManager } = setupPage('calendar', [incomingInvitation()])
+    let finish!: () => void
+    invitationManager.accept.mockImplementationOnce(() => new Promise<undefined>(resolve => { finish = () => resolve(undefined) }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Fingerprint matches, accept' }))
+    await waitFor(() => expect(invitationManager.accept).toHaveBeenCalledTimes(1))
+    switchAccount()
+    await act(async () => finish())
+    expect(commands).toEqual([])
   })
 })
 
