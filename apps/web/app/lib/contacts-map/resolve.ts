@@ -1,4 +1,4 @@
-// Local, exact-match place lookup for the experimental contacts map (#50).
+// Local, exact-match place lookup for the contacts map (#50).
 // Only an address's country and city are read; nothing here touches the network.
 import type { Contact } from '@silentsuite/core'
 
@@ -104,6 +104,15 @@ export function resolveCountry(index: CountryIndex, value: string): string | nul
   return index.keys.get(normalise(value)) ?? null
 }
 
+// A shared name can identify a country even when several towns there have that name.
+export function buildCityCountries(rows: readonly CityRow[]): Map<string, string> {
+  const pairs: Array<[string, string]> = []
+  for (const [code, display, , , ...rest] of rows) {
+    for (const name of [display, ...rest]) pairs.push([normalise(name), code])
+  }
+  return uniqueKeys(pairs)
+}
+
 /** City keys are scoped to their country; a name two places share in one country resolves to nothing. */
 export function buildCityIndex(rows: readonly CityRow[]): Map<string, number> {
   const pairs: Array<[string, number]> = []
@@ -133,12 +142,13 @@ export interface Placement {
 
 /**
  * Where each contact goes on the map: once per matched city, and once at the country's marker for a country where
- * none of its addresses matched a city. Contacts with no country that resolves are left out.
+ * none of its addresses matched a city. Only a blank country allows inference from the city.
  */
 export function placeContacts(
   contacts: ReadonlyArray<{ addresses: readonly AddressPlace[] }>,
   countryIndex: CountryIndex,
   cityIndex: Map<string, number> | null,
+  cityCountries?: ReadonlyMap<string, string>,
 ): Placement[] {
   const placements: Placement[] = []
   contacts.forEach((contact, index) => {
@@ -146,7 +156,9 @@ export function placeContacts(
     const countries = new Set<string>()
     for (const address of contact.addresses) {
       const { country, city } = address
-      const code = resolveCountry(countryIndex, country ?? '')
+      const code = country?.trim()
+        ? resolveCountry(countryIndex, country)
+        : cityCountries?.get(normalise(city ?? ''))
       if (!code) continue
       countries.add(code)
       const cityId = cityIndex ? resolveCity(cityIndex, code, city ?? '') : null
