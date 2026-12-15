@@ -6,7 +6,6 @@ import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { androidPageDomain, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { androidNavItems, browserDataNavItems, isAndroidNavItemActive, settingsNavItem } from './navigation-items'
 
 const browserItems = [...browserDataNavItems, settingsNavItem]
@@ -15,7 +14,6 @@ export function BottomNav() {
   const notesEnabled = useNotesEnabled()
   const t = useTranslations('Navigation')
   const pathname = usePathname()
-  const presentation = useAndroidPresentation()
   const navRef = useRef<HTMLElement>(null)
 
   // The toast stack sits above this nav (Toast.tsx): publish the height it takes, safe-area
@@ -34,10 +32,7 @@ export function BottomNav() {
     }
   }, [])
 
-  const visibleItems = isAndroidBundle ? androidNavItems(notesEnabled).filter(({ href }) => {
-    const domain = androidPageDomain(href)
-    return !domain || presentation[domain]
-  }) : browserItems.filter(({ href }) => href !== '/notes' || notesEnabled)
+  const visibleItems = isAndroidBundle ? androidNavItems(notesEnabled) : browserItems.filter(({ href }) => href !== '/notes' || notesEnabled)
 
   return (
     <nav

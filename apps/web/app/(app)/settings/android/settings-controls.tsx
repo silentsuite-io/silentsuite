@@ -314,7 +314,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 {action(t('removeAccount'), { operation: 'reviewRemoveAccount', args: {} }, account?.canRemoveAccount === false)}
               </div>
             </SettingsGroup>
-            <SettingsGroup title={t('systemSync')}>
+            <SettingsGroup title={t('systemSync')} id="system-sync">
               {integrationTypes.map(type => {
                 const current = account?.integrations[type]
                 return (

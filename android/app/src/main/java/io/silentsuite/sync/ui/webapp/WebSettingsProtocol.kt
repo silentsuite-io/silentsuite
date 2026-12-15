@@ -28,11 +28,12 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY }
+    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, PAGE, INTERVAL, THEME, PROXY }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
+        readSystemSync(Shape.PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
         openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
@@ -43,8 +44,6 @@ internal object WebSettingsProtocol {
         openUnsyncedNotes, reportProblem, setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
-
-        val settingsOnly: Boolean get() = this != readPresentation && this != openSyncOverview
 
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
@@ -58,6 +57,9 @@ internal object WebSettingsProtocol {
                 Shape.MODE -> args.keys == setOf("type", "mode") && type &&
                     (args["mode"] as? String) in setOf("both", "androidOnly", "webOnly")
                 Shape.TYPE -> args.keys == setOf("type") && type
+                Shape.PAGE -> args.keys == setOf("type", "offset", "revision") && type &&
+                    (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
+                    (args["revision"] as? Long)?.let { it >= 0L } == true
                 Shape.INTERVAL -> args.keys == setOf("seconds") && (args["seconds"] as? Long) in intervals
                 Shape.THEME -> args.keys == setOf("mode") && (args["mode"] as? String) in setOf("system", "light", "dark")
                 Shape.PROXY -> args["enabled"] is Boolean &&
@@ -78,6 +80,13 @@ internal object WebSettingsProtocol {
     }
 
     data class Request(val id: String, val operation: Operation, val args: Map<String, Any>) {
+        fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
+            Operation.readPresentation, Operation.openSyncOverview -> true
+            Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp -> path == "/${args["type"]}/"
+            Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
+            else -> settings
+        }
+
         val enabled: Boolean get() = args.getValue("enabled") as Boolean
         val proxyEndpoint: Endpoint? get() = endpoint(args["endpoint"])
         fun string(key: String) = args.getValue(key) as String

@@ -68,11 +68,6 @@ function androidNotesFingerprint() {
   return notesOwner && isCurrentAccountEpoch(notesOwner.epoch) ? notesOwner.readFingerprint() : null
 }
 
-export function useAndroidNotesOwned() {
-  return useSyncExternalStore(subscribe, () => isAndroidBundle && !!notesOwner &&
-    isCurrentAccountEpoch(notesOwner.epoch), () => false)
-}
-
 export function useAndroidNotesVisible() {
   return useSyncExternalStore(subscribe, () => isAndroidBundle && !!androidNotesFingerprint(), () => false)
 }
@@ -117,11 +112,6 @@ export function useAndroidPresentation() {
 
 export function androidPageDomain(pathname: string): WebDomain | undefined {
   return domains.find(domain => pathname === '/' + domain || pathname.startsWith('/' + domain + '/'))
-}
-
-export function firstAndroidPage(visible: Presentation, notesVisible = false) {
-  const first = domains.find(domain => visible[domain])
-  return first ? `/${first}/` : notesVisible ? '/notes/' : '/settings/'
 }
 
 export function androidDomainVisible(type: string): boolean {

@@ -357,6 +357,56 @@
     "confirmUnknown": "Any changes that are only on this device will be deleted when you log out. They cannot be recovered.",
     "deleteAndLogOut": "Delete and log out"
   },
+  "SystemSync": {
+    "title": {
+      "calendar": "Calendar sync",
+      "tasks": "Task sync",
+      "contacts": "Contact sync"
+    },
+    "open": {
+      "calendar": "Open calendar app",
+      "tasks": "Open tasks app",
+      "contacts": "Open contacts app"
+    },
+    "collections": {
+      "calendar": "Calendars",
+      "tasks": "Task lists",
+      "contacts": "Address books"
+    },
+    "syncNow": "Sync now",
+    "permissions": "Check permissions",
+    "lastSuccess": "Last successful sync · {time}",
+    "allTypes": "All synced types",
+    "noApp": "Couldn’t open a compatible app.",
+    "loadFailed": "Sync information is unavailable.",
+    "empty": "No collections yet.",
+    "untitled": "Untitled",
+    "readOnly": "Read only",
+    "removed": "Access removed",
+    "more": "Show more",
+    "status": {
+      "CHECKING": "Checking sync…",
+      "SYNCING": "Syncing…",
+      "SETTLING": "Finishing sync…",
+      "QUEUED": "Sync queued",
+      "REQUESTED": "Sync requested",
+      "NEVER_SYNCED": "Not synced yet",
+      "SYNCED": "Synced",
+      "INTERRUPTED": "Sync interrupted",
+      "NETWORK": "Check your connection",
+      "AUTHENTICATION": "Sign in again to sync",
+      "CONFIGURATION": "Check sync settings",
+      "PROVIDER": "Couldn’t access the system app",
+      "STORAGE": "Couldn’t access device storage",
+      "PARENT_REFRESH": "Couldn’t refresh address books",
+      "CHILD_REMOVED": "An address book was removed",
+      "UNKNOWN": "Sync failed",
+      "SYNC_PAUSED": "Device auto-sync is off",
+      "PERMISSION_NEEDED": "Permission required",
+      "TASK_APP_NEEDED": "Install a compatible tasks app",
+      "SETUP_NEEDED": "Setup needed"
+    }
+  },
   "AndroidSettings": {
     "controls": "Android controls",
     "experimentalControls": "Experimental Android controls",
@@ -392,7 +442,7 @@
       "contacts": "Android permissions for Contacts",
       "tasks": "Android permissions for Tasks"
     },
-    "integrationVisibility": "Use both to keep the tab and sync to Android. When you choose only Android, the tab is hidden and pending web changes wait until you show it again.",
+    "integrationVisibility": "Only sync to Android shows sync status instead of the editor. Pending web changes wait until you switch back.",
     "integrationCopies": "When you choose only this app, existing copies stay in Android and stop updating. For Calendar, Android stops scheduling new reminders and removes this account from widget data. Already scheduled reminders may still appear.",
     "syncInterval": "Sync interval",
     "manual": "Manually",

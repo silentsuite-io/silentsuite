@@ -9,9 +9,17 @@ import org.w3c.dom.Element
 
 class WebCalendarChoiceContractTest {
     @Test
-    fun onlyPresentationAndSyncOverviewAreAvailableOutsideSettings() {
-        val operations = WebSettingsProtocol.Operation.values().filterNot { it.settingsOnly }.map { it.name }
-        assertEquals(setOf("readPresentation", "openSyncOverview"), operations.toSet())
+    fun systemCommandsRequireTheMatchingTypeRoute() {
+        val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp")
+        for (op in WebSettingsProtocol.Operation.entries) {
+            val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))
+            val global = op.name == "readPresentation" || op.name == "openSyncOverview"
+            assertEquals(global || op.name in commands || op.name == "openIntegrationPermissions",
+                request.allowedOn("/calendar/", settings = false))
+            assertEquals(global, request.allowedOn("/contacts/", settings = false))
+            assertEquals(global, request.allowedOn("/notes/", settings = false))
+            assertEquals(op.name !in commands, request.allowedOn("/settings/", settings = true))
+        }
     }
 
     @Test
