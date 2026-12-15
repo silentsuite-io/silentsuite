@@ -452,6 +452,13 @@ it('resumes through initialization, real polling and membership reconciliation w
     await live.reconcileCollections()
     expect(useEtebaseStore.getState().collections.notes).toEqual([])
     await vi.waitFor(async () => expect((await disk())?.collections).toEqual([]))
+
+    const added = await f.create(domain)
+    groups.set(domain, [added])
+    vi.spyOn(core, 'createCollection').mockResolvedValueOnce(added)
+    expect(await live.createCollection('notes', 'New')).toBe(added.uid)
+    await engine.syncNow()
+    await vi.waitFor(async () => expect((await disk())?.collections.map(c => c.collection.uid)).toEqual([added.uid]))
   } finally {
     useEtebaseStore.getState().destroy()
     await secureClear()
@@ -487,4 +494,16 @@ it('replaces all rows of just the collection whose item cursor was rejected', as
     { ...f.page, previous: f.page.next, next: null, snapshot: true, items: [] },
   ] })
   expect((await f.read()).snapshot?.collections[0]).toMatchObject({ items: [], cursor: null })
+})
+
+it.each(['stale', 'missing'])('purges revoked data even with a %s local chain', async state => {
+  const { OfflineResume } = await import('../offline-resume')
+  const { useExperimentalStore } = await import('../../stores/use-experimental-store')
+  useExperimentalStore.setState({ hydrated: true, notesAccounts: [f.access.profile] })
+  const resume = new OfflineResume(f.account, f.access)
+  const rev = await f.commit(null)
+  if (state === 'stale') expect(await resume.read(domain)).toBeTruthy()
+  await f.delta(rev, []) // Another tab advanced the head and closed.
+  await resume.invalidate(domain)
+  expect(await f.read()).toEqual({ revision: null, snapshot: null })
 })

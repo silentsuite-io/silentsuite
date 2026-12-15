@@ -296,15 +296,12 @@ async function persist(
   return next
 }
 
-/** An unavailable domain has no head. It is different from a verified empty listing. */
-export async function discardOfflineSnapshot(access: OfflineAccess, domain: string, revision: string | null) {
+// Revocation supersedes even a newer revision written by another tab.
+// The transaction still checks the account and generation before deleting.
+export async function discardOfflineSnapshot(access: OfflineAccess, domain: string) {
   const slot = await slotFor(access, domain)
   await transaction(access, 'readwrite', store => {
-    const current = store.get(slot)
-    current.onsuccess = () => {
-      if ((current.result?.revision ?? null) !== revision || !access.current()) return store.transaction.abort()
-      store.delete(IDBKeyRange.bound([slot], [slot, []]))
-      store.delete(slot)
-    }
+    store.delete(IDBKeyRange.bound([slot], [slot, []]))
+    store.delete(slot)
   })
 }

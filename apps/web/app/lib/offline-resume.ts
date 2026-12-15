@@ -75,9 +75,10 @@ export class OfflineResume {
     this.covered.delete(domain)
     this.members.delete(domain)
     const chain = this.chains.get(domain)
-    if (!chain) return
+    // Even a tab that couldn't read the head can learn about a revocation.
+    if (!chain) return discardOfflineSnapshot(this.access, domain).catch(() => {})
     chain.pending = chain.pending.then(async () => {
-      await discardOfflineSnapshot(this.access, domain, chain.revision)
+      await discardOfflineSnapshot(this.access, domain)
       chain.revision = null
     }).catch(() => { chain.stopped = true })
     await chain.pending

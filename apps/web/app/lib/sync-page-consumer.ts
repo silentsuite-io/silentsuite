@@ -156,7 +156,13 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     },
     needsDomainSnapshot: type => {
       const domain = domains.get(type)
-      return !!domain && useEtebaseStore.getState().domainLoadState[domain] !== 'loaded'
+      if (!domain) return false
+      const state = useEtebaseStore.getState()
+      if (state.domainLoadState[domain] !== 'loaded') return true
+      // A local create can reach the engine before the next discovery.
+      // Its first page needs a new manifest containing the whole group.
+      const members = offline?.members.get(type)
+      return !!members && !!offline?.allowed(type) && state.collections[domain].some(c => !members.has(c.uid))
     },
     domainSnapshotApplied: type => {
       const domain = domains.get(type)

@@ -2638,7 +2638,7 @@ async function hydrateListStores(
   // Mark active Birthdays calendars (from their encrypted content marker) before they
   // are listed, so a managed calendar is never shown as editable. Never throws.
   const fingerprint = useEtebaseStore.getState().accountFingerprint
-  if (current && !current()) throw new AccountBoundaryChangedError()
+  if (current && !current()) return
   if (fingerprint && (!only || only === 'calendar')) {
     await projectBirthdayMarkers({
       epoch: accountEpoch,
@@ -2647,7 +2647,7 @@ async function hydrateListStores(
     }, collections.calendar)
     assertCurrentAccountEpoch(accountEpoch)
   }
-  if (current && !current()) throw new AccountBoundaryChangedError()
+  if (current && !current()) return
   // Saved with the list, so the next page load hides a Birthdays calendar until its marker is read.
   const markers = useBirthdayMarkerStore.getState().snapshot
   const markersRead = isBirthdayProjectionReady(markers, accountEpoch, fingerprint)
@@ -3611,12 +3611,18 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // that the remote account still grants access or has no newer changes.
       let offline: OfflineResume | undefined
       if (session && optedIn && cacheIsThisAccounts) {
+        const active = () => syncSession === session && (session.isActive?.() ?? true)
+        const assertSession = () => {
+          assertCurrent()
+          if (!active()) throw new AccountBoundaryChangedError()
+        }
         try {
           const { resumeOfflineCopy } = await import('../lib/offline-resume')
-          offline = await resumeOfflineCopy(account, () => syncSession === session && (session.isActive?.() ?? true))
+          offline = await resumeOfflineCopy(account, active)
         } catch { /* Continue with the ordinary online listing. */ }
-        assertCurrent()
-        if (offline && offline.current()) {
+        assertSession()
+        if (!offline?.current()) offline = undefined
+        if (offline) {
           session.offline = offline
           // Until local edits have been overlaid, don't expose an older base
           // for a domain that has pending work.
@@ -3624,7 +3630,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           for (const [key, domain] of loadOrder) {
             if (!offline.allowed(domain) || !androidDomainVisible(key)) continue
             const snapshot = await offline.read(domain)
-            assertCurrent()
+            assertSession()
             if (!snapshot || !offline.allowed(domain) || !queued || queued.some(row => row.collectionType === key)) continue
             const maps = {
               itemCache: new Map<string, any>(),
@@ -3649,12 +3655,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               collections: { ...state.collections, [key]: localCollections },
             }))
             await hydrateListStores(get().collections, accountEpoch, key, current)
-            if (!current()) throw new AccountBoundaryChangedError()
+            assertSession()
+            if (!current()) continue
             const applied = await options?.onDomainLoaded?.({
               type: key, status: 'loaded', itemCount: maps.itemCache.size, pageCount: 0,
               collectionCount: localCollections.length, local: { syncedAt: snapshot.syncedAt, current },
             })
-            if (!current()) throw new AccountBoundaryChangedError()
+            assertSession()
+            if (!current()) continue
             if (!applied) {
               set(state => ({ domainLoadState: { ...state.domainLoadState, [key]: 'failed' } }))
               continue
@@ -4135,6 +4143,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
         }
 
+        let clearAlarms: Promise<void> | undefined
         const removedFromDisk = offline?.members.get(colType)
         const revoked = removedUids.size > 0 || (removedFromDisk && [...removedFromDisk].some(uid => !activeUids.has(uid)))
         if (offline && (revoked || [...activeUids].some(uid => !previousUids.has(uid)))) {
@@ -4145,7 +4154,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (revoked) {
             cleanupPromises.push(offline.invalidate(colType))
             if (type === 'calendar') {
-              cleanupPromises.push(import('../lib/notification-alarms').then(m => m.clearReminderRecords(offline.current)))
+              // The calendar store change reschedules surviving reminders.
+              // Finish the old clear before triggering that change.
+              clearAlarms = import('../lib/notification-alarms').then(m => m.clearReminderRecords(offline.current))
+              cleanupPromises.push(clearAlarms)
             }
           } else offline.covered.delete(colType)
         }
@@ -4156,7 +4168,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           untrackCollectionWithSyncEngine(syncEngine, collectionUid)
           removedCollections.add(collectionUid)
           cleanupPromises.push(removeQueuedMutationsForCollection(type, collectionUid, true, accountEpoch, accountFingerprint))
-          cleanupPromises.push(removeItemsFromDomainStore(type, collectionUid, undefined, accountEpoch))
+          const remove = () => removeItemsFromDomainStore(type, collectionUid, undefined, accountEpoch)
+          cleanupPromises.push(clearAlarms ? clearAlarms.finally(remove) : remove())
         }
 
         for (const collection of activeCollections[type]) {
@@ -4203,7 +4216,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             offline.accepted(domain, [], [])
           }
         }
-        if (!scope) set({ offlineReplayBlocked: false })
+      }
+      // Successful discovery authorizes replay even if this session has
+      // permanently lost permission to use the local copy.
+      if (offline && !scope && syncSession?.offline === offline && syncSession.isActive?.() !== false && get().account === account) {
+        assertCurrentAccountEpoch(accountEpoch)
+        set({ offlineReplayBlocked: false })
       }
 
       // Initial discovery failed before the SyncEngine started: start it once
