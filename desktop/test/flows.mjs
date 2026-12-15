@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util'
 
 import { startFixtures } from './fixtures/start.mjs'
 import { APP_ORIGIN, HOSTED_SYNC, SYNC_A } from './fixtures/origins.mjs'
-import { captureExternal, externalOpens, FIXTURE_EMAIL, FIXTURE_PASSWORD, launch, lines, loadPlaywright, options, second, waitFor } from './lib.mjs'
+import { captureExternal, externalOpens, FIXTURE_PASSWORD, launch, lines, loadPlaywright, options, second, waitFor } from './lib.mjs'
 import { memory, snapshot } from './session.mjs'
 
 const { values: opt } = parseArgs({ options })
@@ -29,7 +29,7 @@ const proofPath = '/api/v1/billing/status-proof/'
 const whoamiPath = '/api/v1/authentication/whoami/'
 const collectionPath = '/api/v1/collection/'
 
-async function signIn(page, { email = FIXTURE_EMAIL, remember = true, selfHosted = false } = {}) {
+async function signIn(page, { email, remember = true, selfHosted = false }) {
   await page.getByLabel('Email address').fill(email)
   await page.getByLabel('Password', { exact: true }).fill(FIXTURE_PASSWORD)
   if (selfHosted) {
@@ -126,7 +126,11 @@ async function scenario(name, run) {
   fixtures.changePrincipal(false)
   const before = billing().length
   try {
-    await run({ open, report })
+    // Both sync hostnames share a database, and each second-client lookup signs in again.
+    // Give each scenario its own account so earlier logins cannot exhaust its rate limit.
+    const email = `desktop-${name.toLowerCase()}@example.test`
+    assert(second(opt, 'signup', HOSTED_SYNC, email).ok)
+    await run({ open, report, email })
     assert(billing().slice(before).every(entry => entry.method === 'POST' && entry.path === '/subscription/summary' &&
       entry.origin === APP_ORIGIN && entry.cookieNames.length === 0), 'Desktop used a cookie-based Billing route')
     report.passed = true
@@ -147,14 +151,13 @@ function assertUnadmitted(state) {
 }
 
 try {
-  assert(second(opt, 'signup', HOSTED_SYNC, FIXTURE_EMAIL).ok)
   assert(second(opt, 'signup', HOSTED_SYNC, secondEmail).ok)
 
-  await scenario('remembered-degraded-logout', async ({ open, report }) => {
+  await scenario('remembered-degraded-logout', async ({ open, report, email }) => {
     const current = await open()
     report.loginMemory = await memory(current.app)
     const begin = sync().length
-    await signIn(current.page)
+    await signIn(current.page, { email })
     await calendar(current.page).waitFor()
     const before = await snapshot(current)
     assert(before.wrapped && before.nonextractable && before.localAdmission && !before.tabAdmission)
@@ -178,7 +181,7 @@ try {
     await calendar(restored.page).waitFor()
     assert(summary() > restoring)
     await event(restored.page, 'Fixture event while Billing is unavailable')
-    await waitFor(() => second(opt, 'find', HOSTED_SYNC, FIXTURE_EMAIL, 'while Billing is unavailable').matches.length === 1,
+    await waitFor(() => second(opt, 'find', HOSTED_SYNC, email, 'while Billing is unavailable').matches.length === 1,
       'Previously admitted account could not write with Billing down')
 
     const beforeLogout = sync().length
@@ -194,9 +197,9 @@ try {
     assertUnadmitted(await snapshot(reopened))
   })
 
-  await scenario('temporary', async ({ open }) => {
+  await scenario('temporary', async ({ open, email }) => {
     const current = await open()
-    await signIn(current.page, { remember: false })
+    await signIn(current.page, { email, remember: false })
     await calendar(current.page).waitFor()
     const state = await snapshot(current)
     assert(state.tabSession && state.tabAdmission && !state.wrapped && !state.localAdmission)
@@ -205,9 +208,9 @@ try {
     assertUnadmitted(await snapshot(reopened))
   })
 
-  await scenario('desktop-language', async ({ open }) => {
+  await scenario('desktop-language', async ({ open, email }) => {
     const { page } = await open()
-    await signIn(page)
+    await signIn(page, { email })
     await calendar(page).waitFor()
     await page.getByRole('link', { name: 'Settings', exact: true }).filter({ visible: true }).first().click()
     await page.getByRole('navigation', { name: 'Settings' }).filter({ visible: true }).first()
@@ -237,11 +240,11 @@ try {
   })
 
   for (const state of ['missing', 'incomplete', 'unavailable', 'gateway']) {
-    await scenario('first-sign-in-' + state, async ({ open }) => {
+    await scenario('first-sign-in-' + state, async ({ open, email }) => {
       const current = await open()
       fixtures.setBilling(state)
       const before = sync().length
-      await signIn(current.page)
+      await signIn(current.page, { email })
       const pending = state === 'missing' || state === 'incomplete'
       await (pending ? unfinished(current.page) : unavailable(current.page)).waitFor()
       assertUnadmitted(await snapshot(current))
@@ -263,17 +266,17 @@ try {
   }
 
   for (const [state, writable] of [['immediateTrial', true], ['annualCardTrial', true], ['admin', true], ['trialEnded', false], ['expired', false]]) {
-    await scenario(state, async ({ open }) => {
+    await scenario(state, async ({ open, email }) => {
       fixtures.setBilling(state)
       const current = await open()
-      await signIn(current.page)
+      await signIn(current.page, { email })
       await calendarSearch(current.page).waitFor()
       assert.equal(new URL(current.page.url()).pathname.replace(/\/$/, ''), '/calendar')
       const session = await snapshot(current)
       assert(session.localAdmission)
       if (writable) {
         await event(current.page, 'Fixture edit ' + state)
-        await waitFor(() => second(opt, 'find', HOSTED_SYNC, FIXTURE_EMAIL, 'Fixture edit ' + state).matches.length === 1,
+        await waitFor(() => second(opt, 'find', HOSTED_SYNC, email, 'Fixture edit ' + state).matches.length === 1,
           'Writable Billing state did not permit a synced edit')
       } else {
         await current.page.getByText('Your data is safe and read-only.', { exact: false }).waitFor()
@@ -284,9 +287,9 @@ try {
     })
   }
 
-  await scenario('restore-mismatched-principal', async ({ open }) => {
+  await scenario('restore-mismatched-principal', async ({ open, email }) => {
     const current = await open()
-    await signIn(current.page)
+    await signIn(current.page, { email })
     await calendar(current.page).waitFor()
     const begin = sync().length
     const before = summary()
@@ -298,11 +301,11 @@ try {
     assert(!sync().slice(begin).some(entry => entry.path.startsWith(collectionPath)))
   })
 
-  await scenario('retry-after-and-coalescing', async ({ open }) => {
+  await scenario('retry-after-and-coalescing', async ({ open, email }) => {
     const initial = summary()
     fixtures.setBilling('limited', 'active')
     const { page } = await open()
-    await signIn(page)
+    await signIn(page, { email })
     await unavailable(page).waitFor()
     assert.equal(summary(), initial + 1)
     if (await retry(page).isEnabled()) await retry(page).click()
@@ -314,24 +317,24 @@ try {
     assert.equal(summary(), initial + 2)
   })
 
-  await scenario('expired-proof-retry', async ({ open }) => {
+  await scenario('expired-proof-retry', async ({ open, email }) => {
     const start = sync().length
     const initial = summary()
     fixtures.setBilling('expiredProof', 'active')
     const { page } = await open()
-    await signIn(page)
+    await signIn(page, { email })
     await calendar(page).waitFor()
     assert.equal(summary(), initial + 2)
     assert.equal(sync().slice(start).filter(entry => entry.path === proofPath && entry.method === 'POST').length, 2)
   })
 
-  await scenario('switch-with-offline-queue', async ({ open }) => {
+  await scenario('switch-with-offline-queue', async ({ open, email }) => {
     const { page } = await open()
-    await signIn(page)
+    await signIn(page, { email })
     await calendar(page).waitFor()
     const title = 'Fixture event queued for deletion by the first account'
     await event(page, title)
-    const firstAccountEvent = () => second(opt, 'find', HOSTED_SYNC, FIXTURE_EMAIL, title).matches
+    const firstAccountEvent = () => second(opt, 'find', HOSTED_SYNC, email, title).matches
     await waitFor(() => firstAccountEvent().length === 1, 'First account did not sync the event')
     await calendarSearch(page).fill(title)
     await page.getByRole('button', { name: /Fixture event queued for deletion by the first account.*Fixture calendar/ }).click()
@@ -354,16 +357,16 @@ try {
     assert.equal(await page.getByText(title, { exact: true }).count(), 0)
   })
 
-  await scenario('self-hosted-two-client', async ({ open }) => {
+  await scenario('self-hosted-two-client', async ({ open, email }) => {
     const start = billing().length
     const { page } = await open()
-    await signIn(page, { selfHosted: true })
+    await signIn(page, { email, selfHosted: true })
     await calendar(page).waitFor()
     const original = 'Synthetic desktop event'
     const edited = 'Synthetic desktop event edited by second client'
     await event(page, original)
-    assert.deepEqual(second(opt, 'find', SYNC_A, FIXTURE_EMAIL, original).matches, [original])
-    assert(second(opt, 'edit', SYNC_A, FIXTURE_EMAIL, original, edited).ok)
+    assert.deepEqual(second(opt, 'find', SYNC_A, email, original).matches, [original])
+    assert(second(opt, 'edit', SYNC_A, email, original, edited).ok)
     await page.reload()
     await page.getByRole('button', { name: edited }).filter({ visible: true }).waitFor()
     await calendarSearch(page).fill(edited)
