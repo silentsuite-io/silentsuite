@@ -340,12 +340,19 @@ elif [[ "${api_level}:${shard}" == "29:status-routes" ]]; then
       test "$(getprop sys.boot_completed)" = 1
       test -n "$(getprop dalvik.vm.heapsize)"
       old=$(pidof zygote)
+      test -n "$old"
       su 0 setprop sys.boot_completed 0
       test "$(getprop sys.boot_completed)" = 0
       su 0 setprop ctl.restart zygote
       until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done
       new=$(pidof zygote)
-      test "$new" -ne "$old"
+      test -n "$new"
+      # pidof can also see a fork before it gets its own process name.
+      for pid in $old; do
+        case " $new " in
+          *" $pid "*) echo "Zygote PID $pid survived restart" >&2; exit 1 ;;
+        esac
+      done
       echo "API 29 Zygote changed from $old to $new after boot"
       input keyevent 82
     '
