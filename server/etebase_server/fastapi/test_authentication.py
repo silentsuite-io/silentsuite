@@ -16,6 +16,7 @@ from __future__ import annotations
 import time as time_module
 from unittest.mock import patch
 
+import nacl.secret
 import nacl.signing
 import pytest
 from django.core.exceptions import PermissionDenied
@@ -26,6 +27,7 @@ from fastapi.testclient import TestClient
 from etebase_server.django import app_settings, models
 from etebase_server.django.app_settings_inner import AppSettings
 from etebase_server.django.token_auth.models import AuthToken
+from etebase_server.fastapi import mfa_service
 from etebase_server.fastapi.conftest import (
     AUTH_PREFIX,
     build_signed_response,
@@ -35,7 +37,8 @@ from etebase_server.fastapi.conftest import (
     perform_login,
 )
 from etebase_server.fastapi.db_hack import django_db_cleanup_decorator
-from etebase_server.fastapi.utils import msgpack_encode
+from etebase_server.fastapi.routers import authentication
+from etebase_server.fastapi.utils import msgpack_decode, msgpack_encode
 from etebase_server.myauth.models import get_typed_user_model
 
 
@@ -50,7 +53,7 @@ class TestLoginChallenge:
 
         response, _ = login_challenge(auth_client, username)
 
-        assert response.status_code == (200 if existing else 401)
+        assert response.status_code == 200
         assert worker_db_handles
         assert all(handle.closed for handle in worker_db_handles)
 
@@ -80,21 +83,53 @@ class TestLoginChallenge:
         assert isinstance(body["challenge"], bytes) and len(body["challenge"]) > 0
         assert body["version"] == 1
 
-    def test_returns_401_for_missing_user(self, auth_client):
-        response, _ = login_challenge(auth_client, "test_user_does_not_exist")
+    def test_unavailable_names_follow_the_login_protocol(self, auth_client, user_factory, user_salt):
+        user_factory(username="real")
+        user_factory(username="uninitialized", with_userinfo=False)
+        wrong_key = nacl.signing.SigningKey.generate()
+        salts = set()
+        sizes = set()
+        for name in ("real", "missing", "uninitialized"):
+            response, first = login_challenge(auth_client, name)
+            assert response.status_code == 200
+            _, second = login_challenge(auth_client, name.upper())
+            assert first["version"] == second["version"] == 1
+            assert len(first["salt"]) == 32
+            assert first["salt"] == second["salt"]
+            assert first["challenge"] != second["challenge"]
+            salts.add(first["salt"])
+            sizes.add(len(first["challenge"]))
+            proof = build_signed_response(username=name, challenge_bytes=first["challenge"], signing_key=wrong_key)
+            for change, code in [({}, "login_bad_signature"), ({"signature": b"short"}, "invalid_signature")]:
+                reply = msgpack_post(auth_client, f"{AUTH_PREFIX}/login/", {**proof, **change})
+                assert reply.status_code == 401
+                assert decode_response(reply)["code"] == code
+            invalid = build_signed_response(username=name, challenge_bytes=bytes(64), signing_key=wrong_key)
+            reply = msgpack_post(auth_client, f"{AUTH_PREFIX}/login/", invalid)
+            assert decode_response(reply)["code"] == "invalid_challenge"
+        assert len(sizes) == 1
+        assert user_salt in salts and len(salts) == 3
+        assert not AuthToken.objects.exists()
 
-        assert response.status_code == 401
-        assert decode_response(response)["code"] == "user_not_found"
-
-    def test_returns_401_when_user_has_no_userinfo(self, auth_client, user_factory):
-        # An account that exists in Django but never completed signup ends up
-        # without a UserInfo row — login should refuse to issue a challenge.
-        user_factory(username="test_user_uninit", with_userinfo=False)
-
-        response, _ = login_challenge(auth_client, "test_user_uninit")
-
-        assert response.status_code == 401
-        assert decode_response(response)["code"] == "user_not_init"
+    def test_challenge_integer_compatibility(self, auth_client, user_factory, signing_key, user_salt):
+        user = user_factory(username="legacy")
+        box = nacl.secret.SecretBox(authentication.get_encryption_key(user_salt))
+        sizes = set()
+        for pk in [1, 256, 2**31 - 1, authentication.SYNTHETIC_ID]:
+            payload = authentication.challenge_payload(pk)
+            decoded = msgpack_decode(payload)["userId"]
+            assert isinstance(decoded, int) and decoded == pk
+            sizes.add(len(box.encrypt(payload)))
+        assert len(sizes) == 1
+        assert authentication.SYNTHETIC_ID > 2**63 - 1
+        legacy = msgpack_encode({"timestamp": int(time_module.time()), "userId": user.pk})
+        for payload, expected in [(authentication.challenge_payload(authentication.SYNTHETIC_ID), 400), (legacy, 200)]:
+            proof = build_signed_response(username=user.username, challenge_bytes=bytes(box.encrypt(payload)),
+                                          signing_key=signing_key)
+            reply = msgpack_post(auth_client, f"{AUTH_PREFIX}/login/", proof)
+            assert reply.status_code == expected
+            if expected == 400:
+                assert decode_response(reply)["code"] == "wrong_user"
 
     def test_username_lookup_is_case_insensitive(self, auth_client, user_factory):
         # myauth.User normalises usernames to lowercase, so the challenge
@@ -112,7 +147,6 @@ class TestLogin:
     def test_login_rechecks_cached_password_material_after_lock(self, auth_client, user_factory, signing_key, monkeypatch):
         from etebase_server.django.models import UserInfo
         from etebase_server.django.token_auth.models import AuthToken
-        from etebase_server.fastapi.routers import authentication
 
         user = user_factory(username="test_user_login_race")
         replacement = nacl.signing.SigningKey.generate()
@@ -1024,3 +1058,53 @@ def test_ldap_lookup_uses_literal_username():
         directory.search_s.return_value = []
         assert not LDAPConnection().has_user("sam*)(test")
         directory.search_s.assert_called_once_with("dc=example", ldap.SCOPE_SUBTREE, filterstr=r"(uid=sam\2a\29\28test)")
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("login", [False, True])
+@pytest.mark.parametrize("peer", ["127.0.0.1", "::1", "172.18.0.1", "10.0.0.1", "192.168.1.1", "fd00::1", "8.8.8.8"])
+def test_login_source_budget(auth_app, monkeypatch, signing_key, login, peer):
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    monkeypatch.setattr(mfa_service, "LOGIN_SOURCE_LIMIT", 2)
+    app = ProxyHeadersMiddleware(auth_app, trusted_hosts="127.0.0.1")
+    client = TestClient(app, client=(peer, 1234))
+
+    def attempt(name):
+        if not login:
+            return login_challenge(client, name)[0]
+        body = build_signed_response(username=name, challenge_bytes=bytes(64), signing_key=signing_key)
+        return msgpack_post(client, f"{AUTH_PREFIX}/login/", body)
+
+    normal = 400 if login else 200
+    assert attempt("first").status_code == normal
+    assert attempt("second").status_code == normal
+    response = attempt("third")
+    if peer == "8.8.8.8":
+        assert response.status_code == 429
+        assert 0 < int(response.headers["Retry-After"]) <= 60
+    else:
+        assert response.status_code == normal
+        monkeypatch.setattr(mfa_service, "LOGIN_PAIR_LIMIT", 1)
+        assert attempt("THIRD").status_code == 429
+        monkeypatch.setattr(mfa_service, "LOGIN_PAIR_LIMIT", 10)
+        monkeypatch.setattr(mfa_service, "LOGIN_ACCOUNT_LIMIT", 1)
+        assert attempt("third").status_code == 429
+
+
+@pytest.mark.django_db(transaction=True)
+def test_login_alias_budgets_expire_without_extending_denials(auth_app, user_factory, monkeypatch):
+    user_factory(username="alias", email="alias@example.org")
+    monkeypatch.setattr(mfa_service, "LOGIN_PAIR_LIMIT", 1)
+    monkeypatch.setattr(mfa_service, "LOGIN_ACCOUNT_LIMIT", 2)
+    clients = [TestClient(auth_app, client=(f"10.0.0.{i}", 1234)) for i in range(1, 4)]
+    assert login_challenge(clients[0], "alias")[0].status_code == 200
+    assert login_challenge(clients[0], "ALIAS@example.org")[0].status_code == 429
+    assert login_challenge(clients[1], "alias@example.org")[0].status_code == 200
+    assert login_challenge(clients[2], "alias")[0].status_code == 429
+    events = models.MfaRateLimitEvent.objects.filter(scope__startswith="auth_")
+    assert events.count() == 4
+    old_ids = list(events.values_list("pk", flat=True))
+    events.update(created_at=mfa_service.timezone.now() - mfa_service.LOGIN_WINDOW)
+    assert login_challenge(clients[0], "alias")[0].status_code == 200
+    assert not events.filter(pk__in=old_ids).exists()

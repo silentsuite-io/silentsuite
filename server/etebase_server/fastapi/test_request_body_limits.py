@@ -288,7 +288,7 @@ def test_streamed_overflow_stops_receiving_and_never_decodes(prod_app, settings,
     if case == "auth":
         path, limit = LOGIN_CHALLENGE, AUTH_LIMIT
         # A normal username; the excess bytes sit in a field LoginChallengeIn ignores,
-        # so the unbounded baseline answers user_not_found instead of a database error.
+        # so a request within the limit receives a challenge.
         body = msgpack_encode({"username": "nobody-request-limits", "padding": b"\x00" * (8 * 16 * KIB)})
         chunks = _split(body, 16 * KIB)
     else:
@@ -639,8 +639,8 @@ def test_valid_overrides_are_applied(auth_value, default_value):
 def test_auth_body_exactly_at_default_limit_not_413(client):
     response = client.post(LOGIN_CHALLENGE, content=_username_body(AUTH_LIMIT), headers=_headers())
 
-    assert response.status_code == 401, response.content[:200]
-    assert decode_response(response)["code"] == "user_not_found"
+    assert response.status_code == 200, response.content[:200]
+    assert decode_response(response)["challenge"]
 
 
 def test_sdk_shaped_signup_succeeds(client, login_pubkey, encryption_pubkey):
@@ -762,11 +762,14 @@ def test_accept_negotiation_unchanged(client):
     assert default_response.headers["content-type"].startswith("application/json")
 
     # Custom errors render as msgpack whatever the Accept header says.
-    error = client.post(LOGIN_CHALLENGE, content=msgpack_encode({"username": "nobody-limits"}),
-                        headers={"Content-Type": "application/msgpack"})
-    assert error.status_code == 401
+    error = client.post(f"{AUTH_PREFIX}/login/", content=msgpack_encode({
+        "response": msgpack_encode({"username": "nobody-limits", "challenge": bytes(64),
+                                   "host": "testserver", "action": "login"}),
+        "signature": bytes(64),
+    }), headers={"Content-Type": "application/msgpack"})
+    assert error.status_code == 400
     assert error.headers["content-type"].startswith("application/msgpack")
-    assert decode_response(error)["code"] == "user_not_found"
+    assert decode_response(error)["code"] == "invalid_challenge"
 
 
 @pytest.mark.parametrize(
