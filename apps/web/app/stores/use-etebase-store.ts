@@ -3854,6 +3854,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
       for (const [key, domain] of loadOrder) {
         if (!androidDomainVisible(key) || offline?.covered.has(domain)) continue
+        const coverageEpoch = offline?.coverageEpoch(domain)
         const capture: AcceptedCollection[] | undefined = offline?.allowed(domain) ? [] : undefined
         const notesAccess = captureAndroidNotesAccess(key)
         const phase = `listItems:${key}` as const
@@ -3910,6 +3911,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         // Publish incrementally using the current live maps. Do not overwrite
         // previously painted domains with the snapshot from earlier awaits.
         assertCurrentAccountEpoch(accountEpoch)
+        if (coverageEpoch !== offline?.coverageEpoch(domain)) continue
         const persist = status === 'loaded' && capture
           ? offline?.prepare(domain, capture, typedCollections.map(c => c.uid)) : undefined
         set((state) => buildInitialDomainPublish(state, key, loadedMaps, domainLoadState, status))
@@ -3935,6 +3937,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
         assertCurrentAccountEpoch(accountEpoch)
         if (syncSession?.epoch === accountEpoch) {
+          // A replay during projection also supersedes the prepared bytes and cursors.
+          if (coverageEpoch !== offline?.coverageEpoch(domain)) continue
           if (applied && seeds) {
             if (capture && offline) {
               offline.covered.add(domain)

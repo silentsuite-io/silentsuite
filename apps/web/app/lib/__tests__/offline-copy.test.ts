@@ -334,7 +334,7 @@ it('rejects unfinished empty lists, blank cursors and a null reset of an existin
   expect((await f.read()).snapshot!.collections[0]!.cursor).toBe(f.page.next)
 })
 
-it.each(['sync', 'queued edit', 'conflicting edit', 'already saved'])('resumes through initialization and real polling with SDK objects (%s)', async scenario => {
+it.each(['sync', 'queued edit', 'conflicting edit', 'already saved', 'replay during refill'])('resumes through initialization and real polling with SDK objects (%s)', async scenario => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('', { url: 'https://app.example.invalid/' })
   for (const name of ['window', 'document', 'localStorage', 'sessionStorage', 'Event', 'location'] as const) {
@@ -360,6 +360,7 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved'])('resumes t
   let change = false
   let deleted = false
   let rejectToken = false
+  let duringRefill: (() => Promise<void>) | undefined
   const original = manager.getItemManager.bind(manager)
   vi.spyOn(account, 'getCollectionManager').mockReturnValue(manager)
   vi.spyOn(manager, 'list').mockImplementation(async (type: string) => {
@@ -375,6 +376,13 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved'])('resumes t
       if (rejectToken && stoken) {
         rejectToken = false
         throw new Error('stoken rejected')
+      }
+      if (duringRefill && !stoken) {
+        const run = duringRefill
+        duringRefill = undefined
+        const stale = note._clone()
+        await run()
+        return { data: [stale], done: true, stoken: 'before-second-write' }
       }
       const cursor = deleted ? 'deleted' : change ? 'changed' : 'first'
       if (!stoken && !change) return { data: [note], stoken: 'more', done: false }
@@ -416,18 +424,19 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved'])('resumes t
     await start()
     expect(events[0]).toBe('local-notes')
     expect(calls).toEqual(['first'])
-    const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: profile }
     const originalRevision = note.etag
-    if (scenario !== 'sync') {
+    const queueEdit = async (content: string) => {
+      const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: profile }
       const sealed = await sealQueuePayload(JSON.stringify({
-        v: 1, kind: 'note', body: { content: 'unsent text', meta: { name: 'unsent.md', mtime: 123 } },
-        base: { revision: originalRevision, digest: '0'.repeat(64) }, prior: [],
+        v: 1, kind: 'note', body: { content, meta: { name: 'unsent.md', mtime: 123 } },
+        base: { revision: note.etag, digest: '0'.repeat(64) }, prior: [],
       }), profile + '|notes|' + note.uid, guard.accountEpoch)
       expect(sealed).toBeTruthy()
       await queue.enqueue({ type: 'sealed-update', collectionType: 'notes', itemUid: note.uid,
         collectionUid: collection.uid, rev: 1, sealed: sealed! }, guard)
-      expect(JSON.stringify(await queue.getAll(guard))).not.toContain('unsent')
+      expect(JSON.stringify(await queue.getAll(guard))).not.toContain(content)
     }
+    if (scenario !== 'sync') await queueEdit('unsent text')
     useEtebaseStore.getState().destroy()
     events.length = calls.length = 0
     const kept = await import('../kept-changes')
@@ -478,7 +487,30 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved'])('resumes t
     if (scenario !== 'sync') {
       const write = vi.spyOn(core, 'updateItemIfUnchanged').mockResolvedValue({ kind: 'saved', item: note, etag: 'saved' })
       const replay = () => useSyncStore.getState().replayOfflineQueue()
-      if (scenario === 'already saved') {
+      if (scenario === 'replay during refill') {
+        expect(await replay()).toBe(1)
+        await note.setContent('unsent text')
+        note.encryptedItem.__markSaved()
+        change = true
+        await queueEdit('second edit')
+        const { OfflineResume } = await import('../offline-resume')
+        const accepted = vi.spyOn(OfflineResume.prototype, 'accepted')
+        duringRefill = async () => {
+          await replay()
+          await note.setContent('second edit')
+          note.encryptedItem.__markSaved()
+        }
+        await engine.syncNow()
+        expect(duringRefill).toBeUndefined()
+        expect(write).toHaveBeenCalledTimes(2)
+        expect(await queue.getAll()).toEqual([])
+        expect(accepted.mock.calls.some(([type]) => type === domain)).toBe(false)
+        expect(await disk()).toBeNull()
+        await engine.syncNow()
+        await vi.waitFor(async () => expect((await disk())?.collections[0]?.cursor).toBe('changed'))
+        const saved = (await disk())!.collections[0]!.items[0]!
+        expect(new TextDecoder().decode(await saved.getContent())).toBe('second edit')
+      } else if (scenario === 'already saved') {
         expect(await replay()).toBe(1)
         expect(write).not.toHaveBeenCalled()
         expect(await queue.getAll()).toEqual([])

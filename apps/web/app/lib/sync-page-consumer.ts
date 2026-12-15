@@ -208,14 +208,15 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (domain === 'notes') notebookReadStarts.set(collectionUid, notebookReadStart())
       const notesAccess = captureAndroidNotesAccess(domain)
       if (!notesAccess()) throw new core.SyncPageDeferred('Notes ownership changed')
-      const membership = offline?.members.get(type)
+      const coverageEpoch = offline?.coverageEpoch(type)
       const before = capture(collectionUid)
       const shownBefore = visibleRows(domain)
       return async (items, snapshot, current) => {
         const guard = () => {
           assertCurrentAccountEpoch(epoch)
           const state = useEtebaseStore.getState()
-          if (membership !== offline?.members.get(type) || !notesAccess() || !active() || !current() || state.account !== account || !state.collections[domain].some(c => c.uid === collectionUid)) {
+          if (coverageEpoch !== offline?.coverageEpoch(type)) throw new core.SyncPageDeferred('Offline coverage retired')
+          if (!notesAccess() || !active() || !current() || state.account !== account || !state.collections[domain].some(c => c.uid === collectionUid)) {
             throw new core.SyncPageDeferred('Collection changed during sync')
           }
         }
