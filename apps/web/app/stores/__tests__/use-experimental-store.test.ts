@@ -12,6 +12,22 @@ beforeEach(() => {
 })
 
 describe('experimental preferences', () => {
+  it('reads other accounts before writing and follows remote changes', () => {
+    const store = useExperimentalStore.getState()
+    store.hydrate()
+    store.setNotesEnabled('a', true)
+    localStorage.removeItem(key)
+    store.setNotesEnabled('b', true)
+    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(['b'])
+    const durations = 'silentsuite-experimental-planning-duration-v1'
+    localStorage.setItem(durations, '{"a":45}')
+    store.setPlanningDuration('b', 60)
+    expect(useExperimentalStore.getState().planningDurations).toEqual({ a: 45, b: 60 })
+    localStorage.removeItem(durations)
+    window.dispatchEvent(new StorageEvent('storage', { key: durations }))
+    expect(useExperimentalStore.getState().planningDurations).toEqual({})
+  })
+
   it('defaults off, persists explicit choices, and restores after a reload', () => {
     useExperimentalStore.getState().hydrate()
     expect(useExperimentalStore.getState().notesAccounts).toEqual([])

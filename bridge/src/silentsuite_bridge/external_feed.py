@@ -183,11 +183,8 @@ def split_feed(body):
         parts += [_pinned(body, c) for c in components]
         parts.append(b"END:VCALENDAR\r\n")
         size = sum(map(len, parts))
-        # Skip what the replica cannot hold rather than failing the whole feed.
-        if size > _EVENT_BYTES:
-            continue
-        # Dropping resources past the total would read as removals, so fail instead.
-        if total + size > _TOTAL_BYTES:
+        # A partial snapshot would turn oversized events into remote deletions.
+        if size > _EVENT_BYTES or total + size > _TOTAL_BYTES:
             raise ProviderError("incomplete")
         resource = b"".join(parts)
         try:

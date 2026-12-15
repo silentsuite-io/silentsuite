@@ -39,18 +39,6 @@ const NOT_TEXT: Record<string, { minimum: number; reason: string }> = {
   'app/(app)/calendar/components/EventDialog.tsx: text-emerald-500/80 on bg-[rgb(var(--background))]/60': { minimum: 3, reason: 'field icons in the event dialog (iconClass)' },
 }
 
-/**
- * Status colours (amber) that the appearance settings deliberately leave alone and that
- * already fall short in the original look. They must not get worse under any choice
- * (2 % tolerance for the hue of the tint behind them); the shortfall itself is tracked
- * separately.
- */
-const STATUS_UNCHANGED: Record<string, string> = {
-  'app/(app)/contacts/page.tsx: text-amber-400 on bg-emerald-600/15': 'favourite star icon in a selected contact row (amber-400 is below 3:1 on any light background)',
-  'app/(app)/settings/settings-nav.tsx: text-amber-700 on bg-[rgb(var(--primary))]/10': 'trial days note in the active settings item',
-  'app/(app)/settings/settings-nav.tsx: text-amber-700 on hover:bg-[rgb(var(--primary))]/5': 'trial days note in a hovered settings item',
-}
-
 type Prop = 'text' | 'bg'
 interface ClassColour { cls: string; prop: Prop; dark: boolean | null; value: string }
 interface Pair { file: string; text: ClassColour; bg: ClassColour | null; under: ClassColour | null }
@@ -218,7 +206,6 @@ const pairs: Pair[] = [
 ].filter(({ text, bg }) => ACCENT.test(text.cls) || (bg !== null && ACCENT.test(bg.cls)))
 
 const used = new Set<string>()
-const original = [resolveTokens({ dark: false }), resolveTokens({ dark: true })]
 
 /** Contrast of a text class over its background layers, composited over the page or surface. */
 function pairContrast(values: Record<string, string>, page: string, text: ClassColour, bg: ClassColour | null, under: ClassColour | null): number {
@@ -248,7 +235,7 @@ describe('accent class pairs keep 4.5:1 in every chosen appearance', () => {
       used.add(key)
       for (const page of ['background', 'surface']) {
         const ratio = pairContrast(values, page, text, bg, under)
-        const minimum = STATUS_UNCHANGED[key] ? pairContrast(original[state.dark ? 1 : 0]!, page, text, bg, under) * 0.98 : NOT_TEXT[key]?.minimum ?? 4.5
+        const minimum = NOT_TEXT[key]?.minimum ?? 4.5
         if (ratio < minimum) failures.add(`${key}${under ? ` (over ${under.cls})` : ''} over ${page}: ${ratio.toFixed(2)}`)
       }
     }
@@ -256,6 +243,6 @@ describe('accent class pairs keep 4.5:1 in every chosen appearance', () => {
   })
 
   it('lists only pairs the scan still finds', () => {
-    for (const key of [...Object.keys(NOT_TEXT), ...Object.keys(STATUS_UNCHANGED)]) expect(used.has(key), key).toBe(true)
+    for (const key of Object.keys(NOT_TEXT)) expect(used.has(key), key).toBe(true)
   })
 })

@@ -281,7 +281,7 @@ main() {
             LOGGED_IN=true
             info "Login complete."
         else
-            warn "Login did not complete. You can sign in later from the dashboard."
+            warn "Login did not complete. Run ${BINARY_NAME} --login to try again."
         fi
     fi
 
@@ -309,25 +309,18 @@ main() {
         if dashboard_ready; then BRIDGE_READY=true; fi
     fi
     if [ "$BRIDGE_READY" = true ]; then
-        info "Bridge dashboard is answering: ${DASHBOARD_URL}"
+        info "The configured listener answered."
     elif [ -n "$DASHBOARD_URL" ]; then
         warn "Bridge startup was not confirmed. Check the messages above, or run: ${BINARY_NAME} --no-tray"
     else
         info "$DASHBOARD_HINT"
     fi
 
-    # Print status and dashboard URL
+    # A responding listener alone cannot identify the sign-in page.
     step "Setup complete!"
     printf "\n  ${GREEN}Bridge installed.${NC}\n"
-    if [ -n "$DASHBOARD_URL" ]; then
-        printf "  Dashboard: ${BLUE}${DASHBOARD_URL}${NC}\n"
-    fi
     if [ "$LOGGED_IN" = false ]; then
-        if [ -n "$DASHBOARD_URL" ]; then
-            printf "  Sign in:   on the dashboard, or run ${BLUE}${BINARY_NAME} --login${NC}\n"
-        else
-            printf "  Sign in:   run ${BLUE}${BINARY_NAME} --login${NC}\n"
-        fi
+        printf "  Sign in:   run ${BLUE}%s --login${NC}\n" "$BINARY_NAME"
     fi
     printf "  Full docs: ${BLUE}https://docs.silentsuite.io/bridge${NC}\n\n"
 }

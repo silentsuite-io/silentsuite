@@ -116,6 +116,11 @@ function dateInputValue(date: Date | null | undefined): string {
     : ''
 }
 
+// A date-only input can resolve to 01:00 when a clock change skips midnight.
+function dateSource(iso: string) {
+  return iso ? { kind: 'date' as const, value: iso.replaceAll('-', '') } : undefined
+}
+
 function parseDateInput(value: string): Date | null {
   if (!value) return null
   const [y, m, d] = value.split('-').map(Number)
@@ -431,7 +436,7 @@ function TaskQuickAdd() {
         const due = parseDateInput(dueDate)
         // The explicit DATE identity keeps it date-only even where DST skips local midnight
         // and the parsed Date lands at 01:00.
-        const dueFields = due ? { due_date: due, due_ical: { kind: 'date' as const, value: dueDate.replaceAll('-', '') } } : {}
+        const dueFields = due ? { due_date: due, due_ical: dateSource(dueDate) } : {}
         await createTask({ title: trimmed, listId: defaultListId, ...dueFields })
         setTitle('')
         setDueDate('')
@@ -610,7 +615,9 @@ function TaskDialog({
           title: trimmed,
           description,
           start_date: parsedStart,
+          start_ical: dateSource(startDate),
           due_date: parsedDue,
+          due_ical: dateSource(dueDate),
           priority,
           status,
           ...progress,
@@ -636,8 +643,8 @@ function TaskDialog({
         ...(description !== was.description ? { description } : {}),
         // A date field only holds the day, so resending an untouched date would replace its
         // original time and time zone. Send a date only when it was changed or cleared.
-        ...(startDate !== was.start ? { start_date: parsedStart } : {}),
-        ...(dueDate !== was.due ? { due_date: parsedDue } : {}),
+        ...(startDate !== was.start ? { start_date: parsedStart, start_ical: dateSource(startDate) } : {}),
+        ...(dueDate !== was.due ? { due_date: parsedDue, due_ical: dateSource(dueDate) } : {}),
         ...(priority !== was.priority ? { priority } : {}),
         // Status, completion and progress are sent together, and only when one of them changed.
         ...(status !== was.status || percentComplete !== was.percentComplete ? { status, ...progress } : {}),
@@ -1019,7 +1026,7 @@ function DateInput({
   disabledTitle,
 }: {
   value: Date | null
-  onChange: (d: Date | null) => void
+  onChange: (iso: string) => void
   disabled?: boolean
   disabledTitle?: string
 }) {
@@ -1029,7 +1036,7 @@ function DateInput({
       <Calendar className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
       <TaskDateInput
         value={dateInputValue(value)}
-        onChange={(iso) => onChange(parseDateInput(iso ?? ''))}
+        onChange={(iso) => onChange(iso ?? '')}
         commitOnBlur
         readOnly={disabled}
         aria-label={tp('taskDueDate')}
@@ -1232,7 +1239,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
           <div className="flex items-center gap-4 flex-wrap">
             <DateInput
               value={task.due_date}
-              onChange={(d) => canWrite && updateTask(task.id, { due_date: d })}
+              onChange={(iso) => canWrite && updateTask(task.id, { due_date: parseDateInput(iso), due_ical: dateSource(iso) })}
               disabled={!canWrite}
               disabledTitle={readOnlyTitle}
             />

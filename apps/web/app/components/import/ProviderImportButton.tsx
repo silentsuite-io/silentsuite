@@ -69,6 +69,14 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
   const start = useCallback(async () => {
     if (run.current) return
     const popup = window.open('about:blank', provider.popupName, provider.popupFeatures)
+    // OAuth needs the opener, but the blank popup inherits a copy of this tab's session.
+    try {
+      popup?.sessionStorage.clear()
+    } catch {
+      try { popup?.close() } catch { /* already gone */ }
+      props.onError(provider.failedMessage)
+      return
+    }
     const controller = new AbortController()
     const current: { controller: AbortController; importer: ProviderImporter | null } = { controller, importer: null }
     run.current = current

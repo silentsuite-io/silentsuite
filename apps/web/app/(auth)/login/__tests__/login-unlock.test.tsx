@@ -1,5 +1,6 @@
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import LoginPage from '../page'
 
 const replace = vi.fn()
@@ -53,13 +54,13 @@ beforeEach(() => {
 
 describe('remembered sign-in', () => {
   it('defaults off in the browser', () => {
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
     expect(screen.getByLabelText(/keep me signed in/i)).not.toBeChecked()
   })
 
   it('defaults on in the account-bound Android view and can be turned off', async () => {
     build.android = true
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
     const remember = screen.getByLabelText(/keep me signed in/i)
     expect(remember).toBeChecked()
     fireEvent.click(remember)
@@ -76,7 +77,7 @@ describe('LoginPage unlock route', () => {
     authState.isAuthenticated = true
     searchParams = new URLSearchParams('reason=unlock&returnTo=/calendar')
 
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     expect(replace).not.toHaveBeenCalled()
     expect(screen.getByText(/Sign in again to unlock it on this browser/i)).toBeInTheDocument()
@@ -86,7 +87,7 @@ describe('LoginPage unlock route', () => {
     authState.isAuthenticated = true
     searchParams = new URLSearchParams('reason=unlock&returnTo=/calendar')
 
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     fireEvent.change(screen.getByLabelText(/Email address/i), {
       target: { value: 'user@example.com' },
@@ -106,7 +107,7 @@ describe('LoginPage unlock route', () => {
     authState.isAuthenticated = true
     searchParams = new URLSearchParams('reason=unlock&returnTo=/calendar')
     authState.unlockEtebaseSession.mockImplementationOnce(async () => { authState.signInCancelled = true })
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
     fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: 'user@example.com' } })
     fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'test-password' } })
     fireEvent.submit(screen.getByRole('button', { name: /log in/i }))
@@ -122,7 +123,7 @@ describe('LoginPage unlock route', () => {
     })
     searchParams = new URLSearchParams('reason=unlock&returnTo=/calendar')
 
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     fireEvent.change(screen.getByLabelText(/Email address/i), {
       target: { value: 'user@example.com' },
@@ -145,7 +146,7 @@ describe('LoginPage unlock route', () => {
       searchParams.set('reason', 'unlock')
       searchParams.set('returnTo', rawReturnTo)
 
-      const { unmount } = render(<LoginPage />)
+      const { unmount } = renderWithIntl(<LoginPage />)
       fireEvent.change(screen.getByLabelText(/Email address/i), {
         target: { value: 'user@example.com' },
       })
@@ -163,7 +164,7 @@ describe('LoginPage unlock route', () => {
     authState.isAuthenticated = false
     searchParams = new URLSearchParams('reason=unlock&returnTo=/calendar')
 
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     fireEvent.change(screen.getByLabelText(/Email address/i), {
       target: { value: 'user@example.com' },
@@ -181,7 +182,7 @@ describe('LoginPage unlock route', () => {
     authState.isAuthenticated = true
     searchParams = new URLSearchParams('returnTo=/tasks')
 
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     expect(replace).toHaveBeenCalledWith('/tasks')
   })
@@ -193,7 +194,7 @@ describe('LoginPage unlock route', () => {
     authState.isAuthenticated = true
     searchParams = new URLSearchParams(`returnTo=${encodedReturnTo}`)
 
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     expect(replace).toHaveBeenCalledWith('/calendar')
     expect(replace.mock.calls.every(([destination]) => destination === '/calendar')).toBe(true)
@@ -202,7 +203,7 @@ describe('LoginPage unlock route', () => {
 
 describe('LoginPage server selection', () => {
   async function submit(serverUrl: string) {
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
     fireEvent.change(screen.getByLabelText(/Email address/i), { target: { value: 'user@example.com' } })
     fireEvent.change(screen.getByLabelText(/^Password$/i), { target: { value: 'wrong-password' } })
     if (serverUrl) {
@@ -237,7 +238,7 @@ describe('LoginPage server error', () => {
   it('announces the server error to screen readers', () => {
     authState.error = 'Invalid email or password. Please try again.'
 
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     expect(screen.getByRole('alert')).toHaveTextContent('Invalid email or password. Please try again.')
   })

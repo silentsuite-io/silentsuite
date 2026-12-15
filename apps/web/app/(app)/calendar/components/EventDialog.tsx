@@ -50,6 +50,7 @@ function makeFormatTime(hour12: boolean, tz: string, locale: string) {
     })
   }
 }
+import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
@@ -519,7 +520,9 @@ export function EventDialog({
     futurePatch?: Partial<CalendarEvent>
   } | null>(null)
 
+  const [confirmDelete, setConfirmDelete] = useState(false)
   useAndroidOverlayBack(true, onClose)
+  useAndroidOverlayBack(confirmDelete, () => setConfirmDelete(false))
   useAndroidOverlayBack(scopeDialog !== null, () => setScopeDialog(null))
 
   // Refs
@@ -553,6 +556,7 @@ export function EventDialog({
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        if (confirmDelete) return
         if (scopeDialog) {
           setScopeDialog(null)
           return
@@ -562,7 +566,7 @@ export function EventDialog({
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose, scopeDialog])
+  }, [onClose, scopeDialog, confirmDelete])
 
   // ---------------------------------------------------------------------------
   // Build date objects from form state
@@ -873,7 +877,7 @@ export function EventDialog({
           } else if (result === 'retry-online') {
             setSaveError(te('connectBeforeSaving'))
           } else {
-            setSaveError(te(result === 'unconfirmed' ? 'unconfirmedSave' : 'notSaved'))
+            setSaveError(te(result === 'unconfirmed' ? 'unconfirmedSave' : 'reopenToEdit'))
           }
         } catch {
           if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('notSaved'))
@@ -919,14 +923,14 @@ export function EventDialog({
 
       setStartDateError(null)
       setStartDate(parsedDate)
-      // If end date is before start date, push it forward
-      if (parsedDate > endDate) {
-        setEndDate(parsedDate)
-        setEndDateInput(formatEventDateInput(parsedDate, dateFormat))
-        setEndDateError(null)
-      }
+      // Shift both dates by the same number of calendar days, including across DST.
+      const delta = civilOf(parsedDate, '00:00') - civilOf(startDate, '00:00')
+      const [nextEnd] = civilInputs(civilOf(endDate, '00:00') + delta)
+      setEndDate(nextEnd)
+      setEndDateInput(formatEventDateInput(nextEnd, dateFormat))
+      setEndDateError(null)
     },
-    [dateFormat, endDate, te],
+    [dateFormat, startDate, endDate, te],
   )
 
   const handleStartTimeChange = useCallback(
@@ -1510,7 +1514,7 @@ export function EventDialog({
                       <p className="mt-1 text-xs text-[rgb(var(--muted))]">{te('deleteEventDescription')}</p>
                     </div>
                     <button
-                      onClick={handleDelete}
+                      onClick={() => isRecurringNow ? void handleDelete() : setConfirmDelete(true)}
                       className={`inline-flex items-center justify-center gap-2 rounded-full border border-red-500/30 px-4 py-2 text-sm font-semibold text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400 ${focusRing}`}
                     >
                       <Trash2 className="h-4 w-4" />
@@ -1523,6 +1527,22 @@ export function EventDialog({
           </div>
         </div>
       </div>
+
+      {confirmDelete && isEdit && (
+        <div className="relative z-[202]">
+          <ConfirmDialog
+            title={te('confirmDeleteTitle')}
+            message={te('confirmDeleteMessage', { title: event.title })}
+            messageTranslate="no"
+            confirmLabel={te('deleteEvent')}
+            onCancel={() => setConfirmDelete(false)}
+            onConfirm={() => {
+              setConfirmDelete(false)
+              void handleDelete()
+            }}
+          />
+        </div>
+      )}
 
       {/* RecurrenceScopeDialog for recurring events */}
       {scopeDialog && (

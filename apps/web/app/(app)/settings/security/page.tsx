@@ -278,6 +278,7 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
             return
           }
           const failure = reauthFailure(err)
+          if (failure.kind === 'account-changed') throw accountChanged()
           if (failure.kind === 'wrong-password') throw new Error('Current password is incorrect')
           throw new Error(reauthFailureText(failure) ?? 'Failed to change password. Please try again.')
         }

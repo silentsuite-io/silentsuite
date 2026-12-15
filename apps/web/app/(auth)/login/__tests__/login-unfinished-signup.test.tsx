@@ -1,3 +1,4 @@
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
@@ -49,7 +50,7 @@ describe('login for an unfinished paid signup', () => {
   it('shows a plain /signup "Continue signup" link with no email in it', () => {
     authState.error = UNFINISHED
     authState.signupUnfinished = true
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
     expect(screen.getByRole('alert')).toHaveTextContent(UNFINISHED)
     expect(screen.getByRole('link', { name: 'Continue signup' })).toHaveAttribute('href', '/signup')
   })
@@ -58,7 +59,7 @@ describe('login for an unfinished paid signup', () => {
     bundles.android = true
     authState.error = UNFINISHED
     authState.signupUnfinished = true
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
     expect(screen.getByRole('alert')).toHaveTextContent(UNFINISHED)
     expect(screen.queryByRole('link', { name: 'Continue signup' })).not.toBeInTheDocument()
   })
@@ -68,7 +69,7 @@ describe('login for an unfinished paid signup', () => {
     'Account not fully set up. Please complete signup first.',
   ])('shows no signup link for "%s"', (error) => {
     authState.error = error
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
     expect(screen.getByRole('alert')).toHaveTextContent(error)
     expect(screen.queryByRole('link', { name: 'Continue signup' })).not.toBeInTheDocument()
   })

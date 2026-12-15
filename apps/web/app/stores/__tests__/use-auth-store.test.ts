@@ -3646,10 +3646,10 @@ describe('unfinished paid signup', () => {
       expect(useAuthStore.getState()).toMatchObject({ error: LEGACY, signupUnfinished: false, signupPrefillEmail: null })
     })
 
-    it('other failures keep their text', async () => {
+    it('a server failure suggests retrying sign-in', async () => {
       vi.mocked(fetch).mockResolvedValueOnce(problem(500, 'internal'))
       await useAuthStore.getState().login('other@example.com', 'password123')
-      expect(useAuthStore.getState()).toMatchObject({ error: 'Login failed. Please check your credentials.', signupUnfinished: false })
+      expect(useAuthStore.getState()).toMatchObject({ error: 'Sign-in is temporarily unavailable. Please wait a minute and try again. Your encrypted data is safe.', signupUnfinished: false })
     })
 
     it('the next login attempt and clearError reset the unfinished flag', async () => {

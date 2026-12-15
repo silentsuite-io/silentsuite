@@ -323,8 +323,8 @@ class TestSignup:
         tracked_models = (get_typed_user_model(), models.UserInfo, AuthToken)
         before = {model: model.objects.count() for model in tracked_models}
         with patch.object(app_settings, "CREATE_USER_FUNC", callback), patch(
-            "etebase_server.fastapi.routers.authentication.logger.exception"
-        ) as log_exception:
+            "etebase_server.fastapi.routers.authentication.logger.error"
+        ) as log_error:
             response = msgpack_post(auth_client, f"{AUTH_PREFIX}/signup/", body)
 
         assert response.status_code == 403
@@ -333,7 +333,7 @@ class TestSignup:
             "detail": "Signup is disabled for this server. Please refer to the README for more information.",
             "errors": None,
         }
-        log_exception.assert_not_called()
+        log_error.assert_not_called()
         for model in tracked_models:
             assert model.objects.count() == before[model]
 
@@ -344,14 +344,14 @@ class TestSignup:
         with patch(
             "etebase_server.fastapi.routers.authentication.create_user",
             side_effect=PermissionDenied("User not in the LDAP directory."),
-        ), patch("etebase_server.fastapi.routers.authentication.logger.exception") as log_exception:
+        ), patch("etebase_server.fastapi.routers.authentication.logger.error") as log_error:
             response = msgpack_post(auth_client, f"{AUTH_PREFIX}/signup/", body)
 
         assert response.status_code == 403
         assert decode_response(response) == {
             "code": "signup_disabled", "detail": "User not in the LDAP directory.", "errors": None,
         }
-        log_exception.assert_not_called()
+        log_error.assert_not_called()
         assert not get_typed_user_model().objects.filter(username="test_user_directory").exists()
 
     def test_signup_unexpected_creation_error_returns_safe_detail(
@@ -362,7 +362,7 @@ class TestSignup:
         with patch(
             "etebase_server.fastapi.routers.authentication.create_user",
             side_effect=Exception("raw database hostname secret"),
-        ), patch("etebase_server.fastapi.routers.authentication.logger.exception") as log_exception:
+        ), patch("etebase_server.fastapi.routers.authentication.logger.error") as log_error:
             response = msgpack_post(auth_client, f"{AUTH_PREFIX}/signup/", body)
 
         decoded = decode_response(response)
@@ -370,7 +370,7 @@ class TestSignup:
         assert decoded["code"] == "generic"
         assert decoded["detail"] == "An error occurred during signup. Please try again."
         assert "raw database hostname secret" not in decoded["detail"]
-        log_exception.assert_called_once_with("Unexpected signup error while creating user")
+        log_error.assert_called_once_with("Unexpected signup error while creating user")
 
     @override_settings(ETEBASE_BOOTSTRAP_ADMIN_TOKEN="bootstrap-secret")
     def test_first_signup_requires_bootstrap_token_when_configured(
@@ -1012,3 +1012,15 @@ def auth_duplicate_header_post(client, body, grant):
             (REGISTRATION_HEADER, grant),
         ],
     )
+
+
+@override_settings(LDAP_FILTER="(uid=%s)", LDAP_SEARCH_BASE="dc=example", LDAP_CACHE_TTL=1)
+def test_ldap_lookup_uses_literal_username():
+    ldap = pytest.importorskip("ldap")
+    from etebase_server.myauth.ldap import LDAPConnection
+
+    with patch.object(ldap, "initialize") as initialize:
+        directory = initialize.return_value
+        directory.search_s.return_value = []
+        assert not LDAPConnection().has_user("sam*)(test")
+        directory.search_s.assert_called_once_with("dc=example", ldap.SCOPE_SUBTREE, filterstr=r"(uid=sam\2a\29\28test)")

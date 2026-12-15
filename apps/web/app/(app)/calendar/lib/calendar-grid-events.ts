@@ -177,6 +177,7 @@ function expandEvents(
   displayRange: DateRange,
   gridSemantics: boolean,
   displayZone?: string,
+  overrideRange = displayRange,
 ): DisplayEventExpansion {
   const result: DisplayEvent[] = []
   let droppedCount = 0
@@ -195,7 +196,7 @@ function expandEvents(
       if (!override) continue
       replaced.add(override.instance.getTime())
       if (!override.changed) continue
-      const display = expandEvents([override.changed], displayRange, gridSemantics, displayZone)
+      const display = expandEvents([override.changed], overrideRange, gridSemantics, displayZone)
       droppedCount += display.droppedCount
       replacements.push(...display.events.map(occurrence => ({
         ...occurrence, id: `${event.id}__${override.instance.getTime()}`, masterId: event.id,
@@ -281,8 +282,8 @@ function expandEvents(
 }
 
 /** Preserve the established Agenda/list expansion contract. */
-export function expandEventsForRange(events: CalendarEvent[], range: DateRange): DisplayEvent[] {
-  return expandEvents(events, range, false).events
+export function expandEventsForRange(events: CalendarEvent[], range: DateRange, overrideRange?: DateRange): DisplayEvent[] {
+  return expandEvents(events, range, false, undefined, overrideRange).events
 }
 
 /** Grid-only half-open expansion with duration lookback and diagnostics. */
@@ -305,8 +306,11 @@ export function toScheduleXEvents(
     const color = calendarColors.get(e.calendarId ?? 'default') ?? '#10b981'
     const calendarId = e.calendarId ?? 'default'
     const colorClass = `sx-cal-color-${calendarId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
-    const renderAsTimedMonthBar =
-      currentView === 'month' && !e.allDay && isMultiDayTimedRange(e.startDate, e.endDate)
+    // Month bar helpers read local date fields. Give them the display zone's civil dates.
+    const timedMonth = currentView === 'month' && !e.allDay
+    const monthStart = timedMonth ? floatingFromDisplay(e.startDate, userTz) : e.startDate
+    const monthEnd = timedMonth ? floatingFromDisplay(e.endDate, userTz) : e.endDate
+    const renderAsTimedMonthBar = timedMonth && isMultiDayTimedRange(monthStart, monthEnd)
     const allDayMonthEnd = e.allDay ? toAllDayEndPlainDate(e.startDate, e.endDate) : null
     const renderAsAllDayMonthBar =
       currentView === 'month'
@@ -322,12 +326,12 @@ export function toScheduleXEvents(
       id: e.id,
       title: e.isRecurring ? `↻ ${e.title}` : e.title,
       start: e.allDay || renderAsTimedMonthBar
-        ? dateToPlainDate(e.startDate)
+        ? dateToPlainDate(monthStart)
         : toScheduleXDateTime(e.startDate, userTz),
       end: e.allDay
         ? allDayMonthEnd!
         : renderAsTimedMonthBar
-          ? toTimedMonthEndPlainDate(e.startDate, e.endDate)
+          ? toTimedMonthEndPlainDate(monthStart, monthEnd)
           : toScheduleXDateTime(e.endDate, userTz),
       description: e.description || undefined,
       location: e.location || undefined,
@@ -537,9 +541,12 @@ export function toScheduleXProjection(
             // Schedule-X ends its week and day ranges at 23:59:00 on the last visible day and drops
             // timed events that end later, so a segment reaching midnight ends at 23:59. A later
             // end would hide the segment whenever its day is the last visible column.
-            const scheduleEnd = Temporal.ZonedDateTime.compare(segmentEndExclusive, nextDayStart) === 0
-              ? laterZonedDateTime(segmentStart, nextDayStart.subtract({ minutes: 1 }))
-              : segmentEndExclusive
+            const reachesMidnight = Temporal.ZonedDateTime.compare(segmentEndExclusive, nextDayStart) === 0
+            const scheduleEnd = reachesMidnight ? nextDayStart.subtract({ minutes: 1 }) : segmentEndExclusive
+            // A start in the last minute needs a visible minute before that cutoff.
+            const scheduleStart = Temporal.ZonedDateTime.compare(segmentStart, scheduleEnd) >= 0
+              ? scheduleEnd.subtract({ minutes: 1 })
+              : segmentStart
             const base = toScheduleXEvents(
               [source],
               calendarColors,
@@ -549,7 +556,7 @@ export function toScheduleXProjection(
             )[0]!
             const event: CalendarEventExternal = {
               ...base,
-              start: segmentStart,
+              start: scheduleStart,
               end: scheduleEnd,
               _options: {
                 ...base._options,

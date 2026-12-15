@@ -81,7 +81,7 @@ import NotesPage from '../page'
 import { OfflineToast } from '@/app/components/OfflineToast'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, remove, replay } from '@/app/lib/offline-queue'
-import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { _resetForTests as resetDataCache, sealQueuePayload } from '@/app/lib/data-cache'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { _resetDeletedNotebooksForTests, useEtebaseStore } from '@/app/stores/use-etebase-store'
 import {
@@ -2208,8 +2208,8 @@ describe('#744 the rendered note editor saves only through its captured base', (
       }
     }
 
-    /** Marks the note's queue record held as another tab's replay would, writing IndexedDB directly. */
-    async function holdInAnotherTab(itemUid: string) {
+    /** Changes the queue record without notifying this tab, writing IndexedDB directly. */
+    async function changeInAnotherTab(itemUid: string, change: object) {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open('silentsuite-offline-queue')
         request.onsuccess = () => resolve(request.result)
@@ -2221,7 +2221,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
           const store = tx.objectStore('mutations')
           const all = store.getAll()
           all.onsuccess = () => {
-            for (const record of all.result) if (record.itemUid === itemUid) store.put({ ...record, held: 'base-changed' })
+            for (const record of all.result) if (record.itemUid === itemUid) store.put({ ...record, ...change })
           }
           tx.oncomplete = () => resolve()
           tx.onerror = () => reject(tx.error)
@@ -2338,13 +2338,43 @@ describe('#744 the rendered note editor saves only through its captured base', (
       expect(label()).toBe('')
     })
 
+    it('restores the queued label on undo and clears it for replacement text on return and reopen', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage()
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+      fireEvent.change(titleBox(), { target: { value: QUEUED_TITLE + 'x' } })
+      expect(label()).toBe('Unsaved changes')
+      fireEvent.change(titleBox(), { target: { value: QUEUED_TITLE } })
+      await settle()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      const [record] = await getAll(queueGuard())
+      const payload = await openRawStub(record)
+      payload.body.content += ' replacement'
+      const sealed = await sealQueuePayload(JSON.stringify(payload), `${FINGERPRINT}|notes|${item.uid}`, queueGuard().accountEpoch)
+      expect(sealed).not.toBeNull()
+      await changeInAnotherTab(item.uid, { sealed })
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      document.dispatchEvent(new harness.window.Event('visibilitychange'))
+      await settle()
+      expect(label()).toBe('')
+      fireEvent.click(otherRow())
+      await settle()
+      fireEvent.click(queuedRow())
+      await settle()
+      expect([titleBox().value, label()]).toEqual([QUEUED_TITLE, ''])
+    })
+
     it('stops saying the edit waits when this tab is shown again and another tab held it', async () => {
       const { item } = await openSavedNote()
       await queueTitleEdit()
       expect(label()).toBe(OFFLINE_LABEL)
 
       // Another tab's replay holds the record: the queue changes, and this tab's listeners hear nothing.
-      await holdInAnotherTab(item.uid)
+      await changeInAnotherTab(item.uid, { held: 'base-changed' })
       await settle()
       expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
       expect(label()).toBe(OFFLINE_LABEL)

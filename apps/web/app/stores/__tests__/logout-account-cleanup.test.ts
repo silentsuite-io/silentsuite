@@ -157,6 +157,25 @@ beforeEach(async () => {
   expect(await persisted()).toEqual(RETAINED_A)
 })
 
+describe('hosted sign-in after credential verification', () => {
+  it.each([429, 503, null])('keeps only matching offline data on a temporary exchange failure (%s)', async status => {
+    etebaseLogIn.mockResolvedValueOnce({ savedSession: SESSION_A, accountFingerprint: FP_A })
+    if (status) fetchMock.mockResolvedValueOnce(new Response(null, { status }))
+    else fetchMock.mockRejectedValueOnce(new TypeError('offline'))
+    await useAuthStore.getState().login(userA.email, 'synthetic-password')
+    expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, isLoading: false })
+    expect(useAuthStore.getState().error).toMatch(/wait/i)
+    expect(await persisted()).toEqual({ ...RETAINED_A, session: null })
+  })
+
+  it.each([[FP_B, 503], [null, 503], [FP_A, 401]] as const)('clears offline data for fingerprint %s and status %s', async (accountFingerprint, status) => {
+    etebaseLogIn.mockResolvedValueOnce({ savedSession: SESSION_A, accountFingerprint })
+    fetchMock.mockResolvedValueOnce(new Response(null, { status }))
+    await useAuthStore.getState().login(userA.email, 'synthetic-password')
+    expect(await persisted()).toEqual(CLEARED)
+  })
+})
+
 describe('sync server sign-out', () => {
   const accountA = () => ({ serverUrl: 'https://sync.synthetic.invalid/base/', authToken: 'synthetic-token-A' })
 
@@ -184,6 +203,8 @@ describe('sync server sign-out', () => {
       await useAuthStore.getState().logout()
 
       expect(syncLogoutMock).toHaveBeenCalledTimes(1)
+      expect(syncLogoutMock.mock.calls[0][1].keepalive).toBe(true)
+      expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/auth/session'), expect.objectContaining({ method: 'DELETE', keepalive: true }))
       expect(String(syncLogoutMock.mock.calls[0][0])).toBe('https://sync.synthetic.invalid/base/api/v1/authentication/logout/')
       expect(await persisted()).toEqual(CLEARED)
     },
@@ -771,6 +792,14 @@ describe('remembered sessions after a browser restart', () => {
     await useAuthStore.getState().restoreSession()
     expect(useAuthStore.getState().isAuthenticated).toBe(true)
     expect(await persisted()).toEqual(RETAINED_A)
+  })
+
+  it('removes the previous pending marker after publishing a new sign-out', async () => {
+    localStorage.setItem(LOGOUT_GENERATION_KEY, 'previous')
+    localStorage.setItem(pendingKey('previous'), '1')
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
+    await useAuthStore.getState().logout()
+    expect(localStorage.getItem(pendingKey('previous'))).toBeNull()
   })
 
   it('finishes local sign-out while the server request is still pending', async () => {
@@ -1682,6 +1711,18 @@ describe('a 2FA code step and Log out', () => {
     stale.answer({ method: 'recovery', code: 'K7M2-QX9D-4TRB-AAAA' })
     await unlock
     expect(prompt.getState().challenge).toBeNull()
+    expect(mfaVerifyMock).not.toHaveBeenCalled()
+  })
+
+  it('releases the login button when another tab logs out during the first code prompt', async () => {
+    const { useMfaPromptStore } = await import('@/app/lib/mfa')
+    await withCodeStep()
+    const login = useAuthStore.getState().login(userA.email, 'synthetic-password')
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+    localStorage.setItem(LOGOUT_GENERATION_KEY, 'other-tab')
+    window.dispatchEvent(new StorageEvent('storage', { key: LOGOUT_GENERATION_KEY, newValue: 'other-tab' }))
+    await login
+    expect(useAuthStore.getState()).toMatchObject({ isLoading: false, isAuthenticated: false, signInCancelled: true })
     expect(mfaVerifyMock).not.toHaveBeenCalled()
   })
 

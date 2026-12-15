@@ -304,6 +304,7 @@ def test_setup_reuses_existing_cert_and_key(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(config, "SSL_ENABLED", False)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(main_module, "_cert_and_key_match", lambda c, k: True)
+    monkeypatch.setattr(main_module, "_check_localhost_certificate", lambda path: None)
 
     def fail_gen(c, k):
         raise AssertionError("should not regenerate when both files are readable")
@@ -315,6 +316,57 @@ def test_setup_reuses_existing_cert_and_key(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "Reused" in out
+
+
+@pytest.mark.parametrize(("days", "name", "problem"), [
+    (-1, "localhost", "has expired"),
+    (20, "localhost", "within 30 days"),
+    (90, "other.test", "does not cover localhost"),
+    (90, "localhost", None),
+])
+def test_localhost_certificate_reuse(monkeypatch, days, name, problem):
+    from unittest.mock import Mock
+
+    cert = Mock()
+    cert.not_valid_after_utc = dt.datetime.now(dt.UTC) + dt.timedelta(days=days)
+    names = cert.extensions.get_extension_for_class.return_value.value
+    names.get_values_for_type.return_value = [name]
+    monkeypatch.setattr(main_module, "_read_certificate", lambda path: cert)
+    if problem:
+        with pytest.raises(RuntimeError, match=problem) as caught:
+            main_module._check_localhost_certificate("cert.pem")
+        assert "--replace-existing" in str(caught.value)
+    else:
+        main_module._check_localhost_certificate("cert.pem")
+
+
+def test_certificate_warning_at_threshold(monkeypatch, caplog):
+    from unittest.mock import Mock
+
+    cert = Mock()
+    monkeypatch.setattr(main_module, "_read_certificate", lambda path: cert)
+    timer = Mock()
+    monkeypatch.setattr(main_module.threading, "Timer", timer)
+    cert.not_valid_after_utc = dt.datetime.now(dt.UTC) + dt.timedelta(days=40)
+    main_module._certificate_warning_timer()
+    assert timer.call_args.args[0] == pytest.approx(10 * 86400, abs=2)
+    timer.return_value.start.assert_called_once_with()
+    cert.not_valid_after_utc -= dt.timedelta(days=11)
+    assert main_module._certificate_warning_timer() is None
+    assert "within 30 days" in caplog.text
+
+
+def test_explicit_localhost_renewal(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(config, "SSL_CERT_FILE", str(tmp_path / "cert.pem"))
+    monkeypatch.setattr(config, "SSL_KEY_FILE", str(tmp_path / "key.pem"))
+    (tmp_path / "cert.pem").write_text("old")
+    generate = Mock()
+    monkeypatch.setattr(main_module, "_generate_localhost_certificate", generate)
+    assert main_module.setup_macos_apple_accounts(["localhost"], replace_existing=True) == 0
+    generate.assert_called_once()
 
 
 def test_setup_regenerates_when_one_file_missing(tmp_path, monkeypatch):
@@ -543,6 +595,7 @@ def test_list_accounts_shows_signed_out_accounts_with_local_copy(
     )
     User.create(username="alice@example.com")
     User.create(username="bob@example.com")
+    User.create(username="o'brien@example.com")
 
     code = _run_main(["--list-accounts"], monkeypatch)
 
@@ -550,10 +603,10 @@ def test_list_accounts_shows_signed_out_accounts_with_local_copy(
     assert code == 0
     assert "alice@example.com (https://server-a.test)" in out
     assert "Signed out, local copy kept:" in out
-    assert (
-        "- bob@example.com (remove with: silentsuite-bridge --remove-account bob@example.com)"
-        in out
-    )
+    assert "- bob@example.com" in out
+    assert "- o'brien@example.com" in out
+    assert "silentsuite-bridge --remove-account ACCOUNT" in out
+    assert "--remove-account o'brien" not in out
     assert "alice@example.com (remove with" not in out
 
 

@@ -138,6 +138,12 @@ group "private install"
 install_app all_users
 check_perms "private install"
 probe boundary --mode private
+WITH_USER_SSO=1 witness create
+state_markers
+witness verify
+probe token --state "$STATE"
+WITH_USER_SSO=1 witness verify
+probe token --state "$STATE"
 purge_app
 
 #=== Public install, witness, token, WebSocket ===============================

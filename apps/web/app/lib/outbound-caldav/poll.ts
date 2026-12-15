@@ -4,6 +4,7 @@ import { enforceApproval, hasLiveWork, nextWork, processWork, refreshSnapshot, r
 
 const POLL_INTERVAL_MS = 1_500
 const RENEW_AFTER_MS = 45_000
+const SCHEDULER_RENEW_BEFORE_MS = 30 * 86_400_000
 const REFRESH_RETRY_MS = 15_000
 const MAX_SNAPSHOT_READS = 2
 // A passive session wakes after calendar writes and settles within this time even if a share cannot be renewed.
@@ -89,8 +90,10 @@ export function startPolling(
       }
       const published = Date.parse(state.grant.lastPublishedAt ?? '')
       const currentCopy = state.grant.phase === 'fresh' || state.grant.phase === 'conflict'
-      // Scheduler shares have no lease: a publication stays valid until a covered calendar changes.
+      // The source token can stay current while the booking window runs out.
+      const coverageEnd = Date.parse(state.grant.coverageEnd ?? '')
       const due = forceRefresh.has(g.id) || !currentCopy
+        || (scheduler && coverageEnd <= now + SCHEDULER_RENEW_BEFORE_MS)
         || (!scheduler && (!Number.isFinite(published) || published > now || now - published >= RENEW_AFTER_MS))
       if (!due || refreshing.has(g.id) || refreshing.size >= MAX_SNAPSHOT_READS
         || now - (latestAttempt.get(g.id) ?? -Infinity) < REFRESH_RETRY_MS) return

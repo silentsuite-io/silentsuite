@@ -116,6 +116,12 @@ function ToastItem({ toast }: { toast: ToastMessage }) {
   )
 }
 
+// Keep page-specific messages and actions scoped to their page, even in the shared stack.
+export function PageToast({ children }: { children: ReactNode }) {
+  const stack = document.querySelector('[data-toast-stack]')
+  return stack ? createPortal(children, stack) : children
+}
+
 /**
  * The one stack for the app's toasts, so they never cover each other: the offline toast
  * (`children`) centered on top, the store's toasts below it, bottom right (below sm, the full

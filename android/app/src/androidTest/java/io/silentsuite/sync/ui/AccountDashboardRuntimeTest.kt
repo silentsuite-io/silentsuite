@@ -657,20 +657,24 @@ class AccountDashboardRuntimeTest {
     }
 
     @Test fun futureLifecycleRebasesAndNearestDeadlineExpiresWithoutAnotherPlatformEvent() {
+        // A slow launch can outlast the interruption window before we observe the rebase.
+        val clock = AtomicLong(System.currentTimeMillis())
+        val windowMillis = 1_000L
+        AccountActivity.AccountInfoViewModel.lifecycleNowOverride = clock::get
         AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride =
-            io.silentsuite.sync.ui.account.SyncLifecycleWindows(interruptionAfterMillis = 1_000)
+            io.silentsuite.sync.ui.account.SyncLifecycleWindows(interruptionAfterMillis = windowMillis)
         try {
             withDashboardAccount(beforeLaunch = { context, account ->
                 val store = SyncStatusStore(context)
-                val now = System.currentTimeMillis()
-                assertTrue(store.recordRequested(account, setOf(SyncStatusStore.Service.CALENDAR), "future-request", now + 10_000))
+                assertTrue(store.recordRequested(account, setOf(SyncStatusStore.Service.CALENDAR), "future-request", clock.get() + 10_000))
             }) { context, account, scenario ->
                 // Production maintenance rebases before its ordinary loader, owns the nearest
                 // deadline, and expires durable evidence without refresh or a platform event.
                 scenario.onActivity { assertTrue(it.hasDeliveredAccountInfo) }
                 val rebased = SyncStatusStore(context).status(account, SyncStatusStore.Service.CALENDAR)
-                assertTrue(rebased.requestedAt != null && rebased.requestedAt!! <= System.currentTimeMillis())
+                assertEquals(clock.get(), rebased.requestedAt)
                 assertFalse(rebased.lastFailureCategory == SyncStatusStore.FailureCategory.INTERRUPTED)
+                clock.addAndGet(windowMillis)
                 waitUntil("ViewModel no-event interruption") {
                     SyncStatusStore(context).status(account, SyncStatusStore.Service.CALENDAR)
                         .lastFailureCategory == SyncStatusStore.FailureCategory.INTERRUPTED
@@ -688,6 +692,7 @@ class AccountDashboardRuntimeTest {
                 }
             }
         } finally {
+            AccountActivity.AccountInfoViewModel.lifecycleNowOverride = null
             AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride = null
         }
     }

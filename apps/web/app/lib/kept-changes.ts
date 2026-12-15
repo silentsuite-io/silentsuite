@@ -634,6 +634,7 @@ function itemRevisionReader(read: ((record: QueueEntry) => Promise<string | null
   let limit: Promise<undefined> | null = null
   let expired = false
   return {
+    get expired() { return expired },
     async revision(record: QueueEntry): Promise<string | null | undefined> {
       // Past the limit no further request starts: the rest stay kept for the next start.
       if (!read || expired) return undefined
@@ -843,23 +844,41 @@ async function restoreKeptChangesLocked(input: Parameters<typeof restoreKeptChan
       check()
       continue
     }
-    if (change.etag !== undefined) {
-      const revision = await revisions.revision(change.record)
-      check()
-      // Not read (no connection, or past the time for these reads): it stays kept for the next start.
-      if (revision === undefined) {
-        input.onDeferredRevision?.()
-        heldItems.add(itemKey(change.record))
-        continue
-      }
-      // Changed or gone on the server since it was kept: sent, it would replace or recreate that.
-      if (revision !== change.etag) {
-        changedIds.push(stored.id)
-        heldItems.add(itemKey(change.record))
-        continue
-      }
-    }
     returning.push({ stored, change, itemQueued: ofItem.length > 0 })
+  }
+  // Rotate only the remote checks. Queue insertion and sealing keep their original order.
+  // The cursor is a position, never an account or item identifier.
+  const checks = returning.filter(({ change }) => change.etag !== undefined)
+  const cursorKey = 'ss-kept-revision-start'
+  let start = 0
+  if (checks.length > 1 && input.itemRevision) {
+    try {
+      const cursor = Number(localStorage.getItem(cursorKey))
+      if (Number.isSafeInteger(cursor) && cursor >= 0) start = cursor % checks.length
+    } catch { /* Storage may be disabled. */ }
+  }
+  for (let offset = 0; offset < checks.length; offset++) {
+    const { stored, change } = checks[(start + offset) % checks.length]!
+    const revision = await revisions.revision(change.record)
+    check()
+    // Not read (no connection, or past the time for these reads): it stays kept for the next start.
+    if (revision === undefined) {
+      input.onDeferredRevision?.()
+      heldItems.add(itemKey(change.record))
+      continue
+    }
+    // Changed or gone on the server since it was kept: sent, it would replace or recreate that.
+    if (revision !== change.etag) {
+      changedIds.push(stored.id)
+      heldItems.add(itemKey(change.record))
+      continue
+    }
+  }
+  if (checks.length > 1 && input.itemRevision) {
+    try {
+      if (revisions.expired) localStorage.setItem(cursorKey, String((start + 1) % checks.length))
+      else localStorage.removeItem(cursorKey)
+    } catch { /* A missing hint must not prevent recovery. */ }
   }
   // Every payload is sealed for the queue before any change returns: one that cannot be sealed yet (no
   // envelope key) stays kept for the next start, with its item's other changes and every later payload.
@@ -978,6 +997,11 @@ export async function deleteKeptChanges(current?: () => boolean, accountFingerpr
 /** Starts the id, in the sign-in page's list, of note text stored after a session end; kept change ids are hex. */
 const TEXT_STORED_AFTER_END = 'text-after-end:'
 
+// Editing a draft replaces it under the same queue ID. Delete only the revision shown.
+function storedTextId(record: QueueEntry): string {
+  return `${TEXT_STORED_AFTER_END}${record.rev}:${record.id}`
+}
+
 /** Note text stored after a session end, while within 30 days of when it was queued. */
 async function readTextStoredAfterEnd(now: number): Promise<QueueEntry[]> {
   return (await getNoteTextQueuedAfterSessionEnd()).filter((record) => record.createdAt + KEPT_CHANGES_MS > now)
@@ -993,12 +1017,12 @@ async function readTextStoredAfterEnd(now: number): Promise<QueueEntry[]> {
 export async function deleteKeptChangesNow(ids: readonly string[], lockWaitMs = REPLAY_LOCK_WAIT_MS): Promise<number> {
   const clock = stepClock(STORAGE_STEP_MS)
   const keptIds = ids.filter((id) => !id.startsWith(TEXT_STORED_AFTER_END))
-  const textIds = new Set(ids.filter((id) => id.startsWith(TEXT_STORED_AFTER_END)).map((id) => id.slice(TEXT_STORED_AFTER_END.length)))
+  const textIds = new Set(ids.filter((id) => id.startsWith(TEXT_STORED_AFTER_END)))
   const deleteAll = async () => {
     const count = (await clock.step(readAll())).filter((change) => keptIds.includes(change.id)).length
     await clock.step(deleteWhere((change) => change !== null && keptIds.includes(change.id)))
     if (textIds.size === 0) return count
-    const text = await clock.step(deleteNoteTextQueuedAfterSessionEnd((record) => textIds.has(record.id)))
+    const text = await clock.step(deleteNoteTextQueuedAfterSessionEnd((record) => textIds.has(storedTextId(record))))
     if (text > 0) void refreshKeptChanges()
     return count + text
   }
@@ -1093,7 +1117,7 @@ export async function refreshKeptChanges(): Promise<void> {
         count: text.length,
         keptUntil: Math.min(...text.map((record) => record.createdAt)) + KEPT_CHANGES_MS,
       }
-      textIds = text.map((record) => `${TEXT_STORED_AFTER_END}${record.id}`)
+      textIds = text.map(storedTextId)
     } catch (err) {
       logger.warn('[kept-changes] Note text stored after a session end could not be read', getSafeErrorDetails(err))
       const shown = useKeptChangesStore.getState().summary

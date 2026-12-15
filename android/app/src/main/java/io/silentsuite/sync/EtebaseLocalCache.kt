@@ -13,6 +13,11 @@ import java.security.MessageDigest
 import java.util.*
 import java.util.concurrent.atomic.AtomicLong
 
+internal fun clearPendingUploads(directory: File) {
+    if (!directory.deleteRecursively())
+        throw java.io.IOException("Could not remove pending uploads")
+}
+
 class EtebaseLocalCache private constructor(context: Context, username: String) {
     // Issue #119: log the resolved filesDir before the JNI FileSystemCache.create call.
     // Native errors here don't propagate as EtebaseException, so keep a non-secret breadcrumb.
@@ -93,8 +98,9 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
     private fun clearUserCache() {
         synchronized(writeFence) {
+            // Keep the native directory intact for a retry if pending removal fails.
+            clearPendingUploads(pendingCreatesDir)
             fsCache.clearUserCache()
-            pendingCreatesDir.deleteRecursively()
         }
     }
 

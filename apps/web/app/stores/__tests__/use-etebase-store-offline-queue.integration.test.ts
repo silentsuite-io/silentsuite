@@ -1420,7 +1420,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     const slot = new Date('2026-06-03T09:00:00Z')
     let server: ReferenceServer
     let writes: { collection: string; route: string }[]
-    let loseResponse: 'source' | 'target' | null
+    let loseResponse: 'source' | 'target' | 'unsent' | null
     let blockSourceRead = false
     let online = true
 
@@ -1467,6 +1467,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
         if (blockSourceRead && method === 'get' && collection === source.uid && parts[4] === 'item') throw offlineError()
         if (method !== 'post' || (route !== 'transaction' && route !== 'batch')) return server.handle(url, options)
         writes.push({ collection, route })
+        if (loseResponse === 'unsent') throw offlineError()
         const response = await server.handle(url, options)
         if (loseResponse === 'source' && collection === source.uid && route === 'transaction') throw offlineError()
         if (loseResponse === 'target' && collection === target.uid && route === 'batch') throw offlineError()
@@ -1542,6 +1543,24 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       await run()
       expect(writes.filter((write) => write.collection === source.uid && write.route === 'transaction')).toHaveLength(loseTarget ? 1 : 2)
       expect(moveItem).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([false, true])('releases a missing copy after refreshing the draft (other edit %s)', async (otherEdit) => {
+      const { core, opened, source, manager, sourceItem, list } = await setupSeries()
+      const edit = (title: string, base = opened) =>
+        useCalendarStore.getState().updateRecurringEvent(opened.id, { title }, 'this', slot, base)
+      loseResponse = 'unsent'
+      await expect(edit('First')).resolves.toBe('unconfirmed')
+      loseResponse = null
+      if (otherEdit) {
+        const newer = sourceItem._clone()
+        await newer.setContent(core.serializeCalendarEvent({ ...opened, title: 'Updated elsewhere' }))
+        await manager.batch([newer])
+      }
+      await expect(edit('Second')).resolves.toBe('failed')
+      const refreshed = useCalendarStore.getState().events[0]!
+      await expect(edit('Second', refreshed)).resolves.toBe('saved')
+      expect(await list(source)).toHaveLength(2)
     })
 
     it('reconciles the exact source transaction on retry after losing its response and the first read', async () => {

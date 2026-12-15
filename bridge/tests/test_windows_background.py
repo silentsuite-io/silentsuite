@@ -193,7 +193,9 @@ def test_background_does_not_start_a_second_copy(bg, capsys):
 
     assert rc == 0
     assert popen.calls == []
-    assert "already running" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "port is in use" in out
+    assert "http" not in out
 
 
 def test_background_reports_a_copy_that_exits_right_away(bg, capsys):
@@ -230,14 +232,13 @@ def test_background_probes_loopback_for_a_wildcard_bind(bg, monkeypatch):
     assert wb._probe_address() == ("::1", 37358)
 
 
-def test_background_withholds_the_dashboard_address_from_non_interactive_output(bg, monkeypatch, capsys):
-    monkeypatch.setattr(wb, "address_detail_enabled", lambda: False)
+def test_background_withholds_unverified_dashboard_address(bg, capsys):
 
     wb.start_background(BINARY, popen=FakePopen(), listener_answers=answers_after(1), sleep=lambda _s: None)
 
     out = capsys.readouterr().out
     assert "37358" not in out
-    assert wb.ADDRESS_WITHHELD_NOTE in out
+    assert "Dashboard:" not in out
 
 
 def test_main_refuses_background_outside_windows(monkeypatch, tmp_path, capsys):
@@ -390,3 +391,14 @@ def test_background_bridge_survives_closing_the_terminal_job(tmp_path):
             parent.kill()
         if pid is not None:
             subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], check=False, capture_output=True)
+
+
+def test_redirected_status_handles_paths_outside_the_code_page(bg, monkeypatch):
+    import io
+
+    output = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", output)
+    monkeypatch.setenv("SILENTSUITE_LOG_FILE", str(bg / "ł.log"))
+    assert wb.start_background(BINARY, popen=FakePopen(), listener_answers=answers_after(1)) == 0
+    output.flush()
+    assert rb"\u0142.log" in output.buffer.getvalue()

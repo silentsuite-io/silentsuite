@@ -283,6 +283,17 @@ describe('EventDialog edit calendar selection', () => {
     expect(screen.getByLabelText('End date')).toHaveValue('02.06.2026')
   })
 
+  it.each([true, false])('keeps the day span when moving a start date either way (allDay=%s)', (allDay) => {
+    mocks.preferences.dateFormat = 'YYYY/MM/DD'
+    const event = makeEvent({ allDay, startDate: new Date('2026-06-05T00:00:00Z'), endDate: new Date('2026-06-07T00:00:00Z') })
+    renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+    const start = screen.getByLabelText('Start date')
+    fireEvent.change(start, { target: { value: '2026/06/01' } })
+    expect(screen.getByLabelText('End date')).toHaveValue(allDay ? '2026/06/02' : '2026/06/03')
+    fireEvent.change(start, { target: { value: '2026/06/09' } })
+    expect(screen.getByLabelText('End date')).toHaveValue(allDay ? '2026/06/10' : '2026/06/11')
+  })
+
   it('normalizes typed preference-formatted dates on blur and saves ISO-backed dates', async () => {
     mocks.preferences.dateFormat = 'YYYY/MM/DD'
 
@@ -486,6 +497,16 @@ describe('EventDialog edit calendar selection', () => {
         }),
       )
     })
+  })
+
+  it('lets the user cancel a single event deletion without closing the editor', () => {
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))
+    expect(screen.getByRole('dialog', { name: 'Delete event?' })).toBeVisible()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Delete event?' })).toBeNull()
+    expect(mocks.deleteEvent).not.toHaveBeenCalled()
+    expect(mocks.onClose).not.toHaveBeenCalled()
   })
 
   it('deletes only the selected recurring occurrence when This event is chosen', async () => {
@@ -1097,6 +1118,7 @@ describe('EventDialog saved after a sync refreshed the event', () => {
     expect(screen.queryByRole('dialog', { name: 'Edit recurring event' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete event?' })).getByRole('button', { name: 'Delete event' }))
     expect(mocks.deleteEvent).toHaveBeenCalledWith(opened.id)
     expect(mocks.deleteRecurringEvent).not.toHaveBeenCalled()
     expect(mocks.updateRecurringEvent).not.toHaveBeenCalled()
@@ -1508,7 +1530,7 @@ describe('saving a scoped recurring edit', () => {
 
   it.each([
     ['retry-online', 'Connect and let your calendar sync before saving this change.'],
-    ['failed', 'Event not saved. Please try again.'],
+    ['failed', 'Event not saved. Copy your changes, then close and reopen the event before editing again.'],
   ])('keeps the opened revision and the draft on %s', async (outcome, message) => {
     mocks.updateRecurringEvent.mockResolvedValue(outcome)
     const view = renderWithIntl(<EventDialog mode="edit" event={opened} onClose={mocks.onClose} />)

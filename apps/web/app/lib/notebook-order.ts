@@ -6,7 +6,7 @@ const notebookNames = new Intl.Collator(undefined, { sensitivity: 'base', numeri
 
 /** By name, with numbers in number order. Equal names go by id, never by the server's listing order. */
 export function compareNotebookNames(a: NamedNotebook, b: NamedNotebook): number {
-  return notebookNames.compare(a.name, b.name) || (a.id < b.id ? -1 : 1)
+  return notebookNames.compare(a.name, b.name) || (a.id === b.id ? 0 : a.id < b.id ? -1 : 1)
 }
 
 /** The order Notes lists notebooks in: the starred default first, then by name. Returns a copy. */

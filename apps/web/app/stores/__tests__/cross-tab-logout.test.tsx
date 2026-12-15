@@ -426,12 +426,14 @@ describe('explicit logout in another tab', () => {
     await openSignedInTab()
     const epochBefore = getAccountEpoch()
     await seedNewerAccount()
+    useNoteStore.setState({ notes: [{ content: 'Private draft' } as ReturnType<typeof useNoteStore.getState>['notes'][number]], closingNoteIds: ['draft'] })
 
     localStorage.setItem(GENERATION, NEW_GENERATION)
     storageEvent(GENERATION, OLD_GENERATION, NEW_GENERATION)
 
     await waitFor(() => expect(useAuthStore.getState().user).toBeNull(), { timeout: 1500 })
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
+    await waitFor(() => expect(useNoteStore.getState()).toMatchObject({ notes: [], closingNoteIds: [] }))
     expect(useEtebaseStore.getState().account).toBeNull()
     expect(useEtebaseStore.getState().accountFingerprint).toBeNull()
     expect(getAccountEpoch()).toBeGreaterThan(epochBefore)

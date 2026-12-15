@@ -85,6 +85,7 @@ internal class PendingNotesStore private constructor(
     @Volatile private var nativeOwnership: (() -> Boolean)? = null
     private var closed = false
     private var recovered = false
+    private var recoverySyncPending = false
     private var recoveryProblems: List<Read.Unreadable> = emptyList()
 
     /** Whether this instance has shown its store's discard permit gone; see [withdrawPermit]. */
@@ -2344,7 +2345,7 @@ internal class PendingNotesStore private constructor(
     fun handoffRecoveryClear(): Boolean = synchronized(lock) {
         checkNotDropped()
         if (!heldForRemoval() || !followable() || clearStopped() || unlinkUnsynced ||
-            editors.isNotEmpty() || unsyncedLevels.isNotEmpty() || recoveryProblems.isNotEmpty() ||
+            editors.isNotEmpty() || unsyncedLevels.isNotEmpty() || recoverySyncPending || recoveryProblems.isNotEmpty() ||
             unfinishedOriginals.isNotEmpty()) return false
         val files = listDirectory(dir) ?: if (shownGone(dir)) emptyArray() else return false
         files.none { isKnownWrite(it.name) } && permits.lookup(dir.name) == PendingNotesDiscardPermits.Lookup.Absent
@@ -3117,7 +3118,7 @@ internal class PendingNotesStore private constructor(
             // Done only once it returned with nothing left over: a recovery that ends with an error
             // that is not an I/O failure (out of memory on a large entry) runs again as well.
             recoveryProblems = recoverLocked()
-            recovered = recoveryProblems.isEmpty()
+            recovered = !recoverySyncPending && recoveryProblems.isEmpty()
         }
         depth++
         try {
@@ -3445,8 +3446,12 @@ internal class PendingNotesStore private constructor(
      * A file whose presence cannot be told keeps its problem: dropped, a recovery that has not finished
      * would show in no report, and a run could record success while its file still waits.
      */
-    private fun currentRecoveryProblems(presentUids: Set<String>): List<Read.Unreadable> = recoveryProblems.filter {
-        presenceOf(File(dir, it.file)) != Presence.ABSENT && it.file.removeSuffix(NOTE) !in presentUids
+    private fun currentRecoveryProblems(presentUids: Set<String>): List<Read.Unreadable> {
+        // A directory failure affects the scan, not an extra unreadable note.
+        if (recoverySyncPending) throw IOException("could not sync recovered files")
+        return recoveryProblems.filter {
+            presenceOf(File(dir, it.file)) != Presence.ABSENT && it.file.removeSuffix(NOTE) !in presentUids
+        }
     }
 
     /**
@@ -3543,6 +3548,18 @@ internal class PendingNotesStore private constructor(
         // next recovery decides again.
         val listed = listing()
         val names = listed.mapTo(HashSet()) { it.name }
+        // The temporary name disappears on rename. Retry durability for the directory itself,
+        // even when the next listing has no interrupted writes left.
+        fun syncRenames() {
+            recoverySyncPending = true
+            try {
+                syncDirectory(dir)
+                recoverySyncPending = false
+            } catch (_: IOException) {
+                // A later rename in this pass can still sync the whole directory.
+            }
+        }
+        if (recoverySyncPending) syncRenames()
         for (tmp in listed.filter { isKnownWrite(it.name) }) {
             try {
                 val target = File(dir, tmp.name.removeSuffix(NEW))
@@ -3551,7 +3568,7 @@ internal class PendingNotesStore private constructor(
                 } else {
                     FileOutputStream(tmp, true).use { it.fd.sync() }
                     rename(tmp, target)
-                    syncDirectory(dir)
+                    syncRenames()
                 }
             } catch (e: IOException) {
                 problems += Read.Unreadable(tmp.name, e.message ?: "unreadable")

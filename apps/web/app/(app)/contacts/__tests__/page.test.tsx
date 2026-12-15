@@ -232,6 +232,8 @@ describe('ContactsPage mobile reachability', () => {
   it('shows no total after a failed load, even though the empty list is final', () => {
     useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
     renderWithIntl(<ContactsPage />)
+    expect(screen.getByText("Couldn't load your contacts")).toBeInTheDocument()
+    expect(screen.queryByText('No contacts yet')).not.toBeInTheDocument()
     expect(document.querySelector('.skeleton-shimmer')).toBeNull()
     expect(screen.queryByTestId('contact-total')).not.toBeInTheDocument()
   })
@@ -254,6 +256,22 @@ describe('ContactsPage mobile reachability', () => {
     expect(storeMock.contactState.updateContact).toHaveBeenCalledWith('custom', expect.objectContaining({ phones: [{ type: 'Desk: west', value: '333' }, { type: 'home,voice', value: '222' }] }))
     fireEvent.change(screen.getByDisplayValue('Desk: west'), { target: { value: 'work' } })
     expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('custom', expect.objectContaining({ phones: [{ type: 'work', value: '111' }, { type: 'home,voice', value: '222' }] }))
+  })
+
+  it('shows an organization once in the header and translates its contact kind', () => {
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [{
+      id: 'org', uid: 'org', displayName: 'Example Org', organization: 'Example Org',
+      name: { prefix: '', given: '', family: '', suffix: '' }, phones: [], emails: [], addresses: [],
+      title: '', notes: '', birthday: null, photoUrl: null, unknownProperties: ['KIND:org'],
+      listId: 'book', created_at: new Date(), updated_at: new Date(),
+    }]
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText('Example Org'))
+    const heading = screen.getByRole('heading', { name: 'Example Org' })
+    expect(heading.parentElement!.textContent).toBe('Example Org')
+    expect(screen.getByText('Organization')).toBeInTheDocument()
+    expect(screen.queryByText('org')).toBeNull()
   })
 
   it('shows retained custom properties as read-only Other fields rows (#865)', () => {

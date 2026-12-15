@@ -103,8 +103,8 @@ function singleOccurrence(event: CalendarEvent): AlarmOccurrence {
   return { start: event.startDate, end: event.endDate, instance: event.startDate, title: event.title }
 }
 
-function expandAlarmOccurrences(event: CalendarEvent, range: { start: Date; end: Date }): AlarmOccurrence[] {
-  return expandEventsForRange([event], range).map((occurrence) => ({
+function expandAlarmOccurrences(event: CalendarEvent, range: { start: Date; end: Date }, overrideRange = range): AlarmOccurrence[] {
+  return expandEventsForRange([event], range, overrideRange).map((occurrence) => ({
     start: occurrence.startDate, end: occurrence.endDate, title: occurrence.title, instance: occurrence.instanceDate,
   }))
 }
@@ -209,7 +209,13 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
           const end = new Date(now + NOTIFICATION_MAX_FUTURE_MS - timing.offset - length + margin)
           if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) continue
           try {
-            occurrences = expandAlarmOccurrences(event, { start, end })
+            // Overrides have their own duration. Match their actual end against the alarm
+            // window without expanding the whole series across its potentially long duration.
+            const overrideRange = timing.relatedEnd ? {
+              start: new Date(now - timing.offset),
+              end: new Date(now + NOTIFICATION_MAX_FUTURE_MS - timing.offset),
+            } : undefined
+            occurrences = expandAlarmOccurrences(event, { start, end }, overrideRange)
           } catch {
             // Keep the base occurrence when the series cannot be expanded.
           }
