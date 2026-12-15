@@ -44,6 +44,11 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
     internal var linkedOrigin: String? = null
         private set
 
+    internal var hostedBase: String? = null
+        private set
+    internal var hostedProposal: String? = null
+        private set
+
     var weAreOrganizer = true
 
     override val content: String
@@ -70,6 +75,10 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
 
     protected constructor(calendar: AndroidCalendar<*>, baseInfo: ContentValues) : super(calendar, baseInfo) {
         linkedOrigin = baseInfo.getAsString(COLUMN_LINKED_ORIGIN)
+        if ((calendar as? LocalCalendar)?.hosted == true) {
+            hostedBase = baseInfo.getAsString(Events.SYNC_DATA4)
+            hostedProposal = baseInfo.getAsString(Events.SYNC_DATA5)
+        }
         fileName = baseInfo.getAsString(Events._SYNC_ID)
         eTag = baseInfo.getAsString(COLUMN_ETAG)
     }

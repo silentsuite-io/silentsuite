@@ -1,0 +1,174 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+package io.silentsuite.sync.externalcaldav
+
+import android.content.ContentValues
+import android.provider.CalendarContract.Events
+import at.bitfire.ical4android.Event
+import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.resource.LocalEvent
+import io.silentsuite.sync.syncadapter.SyncRunGuard
+import org.json.JSONObject
+import java.io.StringReader
+import java.security.MessageDigest
+import java.util.UUID
+
+/** SYNC_DATA4 is the device's own rendering, never the provider's raw record.
+ * SYNC_DATA5 keeps one operation ID across crashes, timeouts and later device edits. */
+internal class HostedEdits(
+    private val calendar: LocalCalendar,
+    private val source: HostedSource,
+    private val api: HostedDavApi,
+    private val guard: SyncRunGuard,
+    private val cache: EtebaseLocalCache,
+) {
+    private fun update(id: Long, values: ContentValues) {
+        check(calendar.provider.update(calendar.eventsSyncURI(), values,
+            "${Events._ID}=? AND ${Events.CALENDAR_ID}=?", arrayOf(id.toString(), calendar.id.toString())) == 1)
+    }
+
+    fun rememberProjection(resource: String) {
+        val row = calendar.findByFilename(resource) ?: return
+        val id = requireNotNull(row.id)
+        val projection = row.content
+        if (projection.toByteArray().size <= 64 * 1024 && !calendar.hasPendingUpload(id))
+            update(id, ContentValues().apply { put(Events.SYNC_DATA4, projection) })
+    }
+
+    private fun deleted(id: Long) =
+        calendar.queryEvents("${Events._ID}=? AND ${Events.DELETED}!=0", arrayOf(id.toString())).isNotEmpty()
+
+    private fun fingerprint(row: LocalEvent): String {
+        val id = requireNotNull(row.id)
+        val deleted = calendar.queryEvents(
+            "(${Events._ID}=? OR ${Events.ORIGINAL_ID}=?) AND ${Events.DELETED}!=0",
+            arrayOf(id.toString(), id.toString())).mapNotNull { it.id }.sorted()
+        val snapshot = deleted.joinToString(",") + "\n" + ReplicaChanges.stableSnapshot(row.content).joinToString("\n")
+        return MessageDigest.getInstance("SHA-256").digest(snapshot.toByteArray()).joinToString("") { "%02x".format(it) }
+    }
+
+    fun reconcile(row: LocalEvent, snapshot: Map<String, HostedResource>, reserved: MutableSet<String>): String? {
+        val id = requireNotNull(row.id)
+        if (row.fileName == null && !deleted(id) && row.event?.uid.isNullOrBlank()) {
+            val uid = UUID.randomUUID().toString()
+            guard.write(cache) {
+                check(calendar.provider.update(calendar.eventsSyncURI(), ContentValues().apply { put(Events.UID_2445, uid) },
+                    "${Events._ID}=? AND ${Events.CALENDAR_ID}=? AND (${Events.UID_2445} IS NULL OR ${Events.UID_2445}='')",
+                    arrayOf(id.toString(), calendar.id.toString())) == 1)
+            }
+            row.event?.uid = uid
+        }
+        val pending = row.hostedProposal?.let { JSONObject(it) }
+        val opId = pending?.hostedId("opId") ?: UUID.randomUUID().toString()
+        val digest = pending?.getString("digest") ?: fingerprint(row)
+        if (pending != null) {
+            val receipt = try {
+                api.post("${source.path}/operation-status", JSONObject().put("opId", opId))
+            } catch (failure: HostedDavFailure) {
+                if (failure.code != 404) throw failure
+                null
+            }
+            if (receipt != null) {
+                require(receipt.hostedId("opId") == opId)
+                return when (receipt.getString("phase")) {
+                    "applied" -> acknowledge(row, receipt.getJSONObject("result"), digest, snapshot, reserved)
+                    "queued", "dispatched" -> "pending"
+                    else -> "conflict"
+                }
+            }
+            if (pending.getLong("epoch") != source.epoch || fingerprint(row) != digest) return "conflict"
+        }
+        if (source.stale) return "stale"
+        val remote = row.fileName?.let { snapshot[it] }
+        if (row.fileName != null && (remote == null || remote.version != row.eTag)) return "conflict"
+        val action = when {
+            deleted(id) -> "delete"
+            row.fileName == null -> "create"
+            else -> "update"
+        }
+        if (action !in source.rights || (remote != null && action !in remote.rights)) return "read only"
+        if (calendar.queryEvents("${Events.ORIGINAL_ID}=? AND ${Events.DELETED}!=0", arrayOf(id.toString())).isNotEmpty())
+            return "unsupported"
+        val proposal = try {
+            proposal(row, opId, action, remote)
+        } catch (_: IllegalArgumentException) {
+            return "unsupported"
+        }
+        if (pending == null) guard.write(cache) {
+            val intent = JSONObject().put("opId", opId).put("epoch", source.epoch).put("digest", digest)
+            update(id, ContentValues().apply {
+                put(Events.SYNC_DATA5, intent.toString())
+                put(LocalEvent.COLUMN_LINKED_ORIGIN, "linked-v1:" + calendar.name)
+            })
+        }
+        if (fingerprint(calendar.findById(id)) != digest) return "conflict"
+        val receipt = try {
+            api.post("${source.path}/operations", proposal)
+        } catch (failure: HostedDavFailure) {
+            if (failure.code in setOf(400, 403, 404, 409, 413)) return "conflict"
+            throw failure
+        }
+        require(receipt.hostedId("opId") == opId)
+        return when (receipt.getString("phase")) {
+            "applied" -> acknowledge(row, receipt.getJSONObject("result"), digest, snapshot, reserved)
+            "queued", "dispatched" -> "pending"
+            else -> "conflict"
+        }
+    }
+
+    private fun proposal(row: LocalEvent, opId: String, action: String, remote: HostedResource?): JSONObject {
+        val body = JSONObject().put("epoch", source.epoch).put("opId", opId).put("action", action)
+        if (action == "create") {
+            val event = requireNotNull(row.event)
+            require(event.rRules.isEmpty() && event.rDates.isEmpty() && event.exceptions.isEmpty())
+            listOfNotNull<net.fortuna.ical4j.model.property.DateProperty>(event.dtStart, event.dtEnd).forEach {
+                if (it.date is net.fortuna.ical4j.model.DateTime && it.timeZone != null) it.isUtc = true
+            }
+        }
+        val device = row.content
+        require(!ReplicaChanges.scheduling(device))
+        if (action == "create") {
+            val part = requireNotNull(ReplicaChanges.parts(device).singleOrNull())
+            // Never flatten a series, time-zone definition or alarm into a plain event.
+            require(part.other.all { it.startsWith("SEQUENCE:") || it == "STATUS:CONFIRMED" })
+            require(part.values.keys.containsAll(listOf("SUMMARY", "DTSTART", "DTEND")))
+            require(listOf("DTSTART", "DTEND").all {
+                ((part.values[it] as? Map<*, *>)?.get("form") as? String) in setOf("date", "utc", "floating")
+            })
+            return body.put("fields", JSONObject(part.values))
+        }
+        require(remote != null && !ReplicaChanges.scheduling(remote.ics))
+        body.put("resourceId", row.fileName).put("baseVersion", remote.version)
+        if (action == "delete") return body.put("scope", "series")
+        val edit = requireNotNull(ReplicaChanges.edit(remote.ics, requireNotNull(row.hostedBase), device))
+        return body.put("componentKey", JSONObject(edit.component.key))
+            .put("changes", org.json.JSONArray(edit.changes))
+    }
+
+    private fun acknowledge(row: LocalEvent, result: JSONObject, digest: String, snapshot: Map<String, HostedResource>,
+                            reserved: MutableSet<String>): String? {
+        val target = result.hostedId("resourceId")
+        require(row.fileName == null || row.fileName == target)
+        reserved.add(target)
+        val removed = result.optBoolean("removed", false)
+        val item = snapshot[target]
+        if (removed && item != null || !removed && item?.version != result.hostedId("version")) return "conflict"
+        val replacement = item?.let {
+            LocalEvent(calendar, Event.eventsFromReader(StringReader(it.ics)).single(), target, it.version)
+        }
+        val id = requireNotNull(row.id)
+        var status: String? = "conflict"
+        guard.write(cache) {
+            if (fingerprint(calendar.findById(id)) != digest) return@write
+            calendar.claimLinkedChanges(id)
+            if (fingerprint(calendar.findById(id)) != digest) {
+                update(id, ContentValues().apply { put(Events.DIRTY, 1) })
+                return@write
+            }
+            calendar.replaceLinkedIfClean(row, replacement, allowDeleted = removed)
+            if (item != null && "update" in item.rights) rememberProjection(target)
+            status = null
+        }
+        return status
+    }
+}
