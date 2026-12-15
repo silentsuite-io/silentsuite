@@ -1289,10 +1289,13 @@ describe('Android invitations', () => {
   it('cancels the selected sent invitation even without a web collection card', async () => {
     const sent = { uid: 'out-1', username: 'ben', collection: 'android-only', accessLevel: 0 }
     const { invitationManager } = setupCollections({}, { outgoing: [sent] })
-    const cancel = await screen.findByRole('button', { name: 'Cancel invite for ben to android-only' })
+    const cancel = await screen.findByRole('button', { name: 'Cancel invite for ben to Shared collection' })
+    expect(screen.getByText('Shared collection · Read-only')).toBeInTheDocument()
+    expect(screen.queryByText(/android-only/)).toBeNull()
     invitationManager.listOutgoing.mockResolvedValueOnce(page([]))
     fireEvent.click(cancel)
     await waitFor(() => expect(cancel).not.toBeInTheDocument())
+    expect(await screen.findByText('Cancelled the invite for ben to Shared collection.')).toBeInTheDocument()
     expect(invitationManager.disinvite).toHaveBeenCalledWith(sent)
     expect(commands).toEqual([])
   })
