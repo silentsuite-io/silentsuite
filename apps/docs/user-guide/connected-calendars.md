@@ -1,6 +1,6 @@
 # Connected calendars (Experimental)
 
-You can bring events from a CalDAV provider into [Calendar](./calendar.md) and, if you choose, send edits back. The SilentSuite server checks for changes even when all your devices are offline. This feature is off by default and requires a server that supports it.
+This experimental feature is planned and unavailable on the hosted service. On a server with support enabled, you can bring events from a CalDAV provider into [Calendar](./calendar.md) and, if you choose, send edits back. The SilentSuite server checks for changes even when all your devices are offline. This feature is off by default and requires a server that supports it.
 
 ::: warning The server can read connected calendars
 To find your calendars, you send the provider address, username and app password to your SilentSuite server. The server uses them to sign in to your provider. If you connect a calendar, the server keeps the login and a copy of the selected calendar, including event details, organizer and attendee addresses and any changes you submit. Even **Read only** gives the server access to these details.
@@ -20,7 +20,7 @@ Already syncing the same calendar through [SilentSuite Bridge](./apps/dav-bridge
 
 1. In the web app, open **Settings → Experimental** and turn on **Connected calendars** for this device.
 2. Select **Manage CalDAV connections → Connect CalDAV**. Enter the address, username and app password. Review the consent checkbox and select **Find calendars**.
-3. Choose **Read only** or **Allow changes at provider** for each calendar you want. Leave the others on **Don’t connect**. If names repeat, rename the calendars at your provider first.
+3. Choose **Read only** or **Allow changes at provider** for each calendar you want. Leave the others on **Don’t connect**. Calendars with the same name are numbered. If you cannot tell them apart, rename them at your provider and start again.
 4. Select **Connect selected calendars**. Open Calendar and wait for the first sync. Under **Manage CalDAV connections**, **Refresh** checks the status and last sync time.
 
 You can connect up to eight calendars. The list from **Find calendars** expires after five minutes. If it expires, cancel and start again. The server removes unused discovery data during cleanup.

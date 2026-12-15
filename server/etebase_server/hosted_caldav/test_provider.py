@@ -387,3 +387,14 @@ def test_transient_absence_probe_keeps_checkpoint(wire, monkeypatch):
     monkeypatch.setattr(p.Transport, "request", original)
     wire.body = wire.props = None
     assert p.snapshot(wire.profile, [], stage)["resources"] == []
+
+
+def test_etag_only_report_uses_complete_listing_instead_of_guessing_access(wire):
+    wire.cal += SYNC
+    wire.profile["token"] = "old"
+    wire.reports = [multi(row(MEMBER, '<getetag>"one"</getetag>'), "<sync-token>new</sync-token>")]
+    restricted = PROPS.replace("<privilege><write/></privilege>", "")
+    wire.listing = multi(row(URL, CAL), row(MEMBER, restricted))
+    result = p.snapshot(wire.profile, [BASE])
+    assert result["done"] and result["token"] is None
+    assert result["resources"] == [dict(BASE, rights=["read"])]

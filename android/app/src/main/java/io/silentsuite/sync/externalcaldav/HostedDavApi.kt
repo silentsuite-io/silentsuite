@@ -29,7 +29,8 @@ internal class HostedDavHttp(
     override fun post(path: String, body: JSONObject): JSONObject {
         val bytes = body.toString().toByteArray()
         val operation = path.endsWith("/operations")
-        require(bytes.size <= if (operation) 128 * 1024 else 16 * 1024)
+        val maximum = if (operation) 128 * 1024 else 16 * 1024
+        if (bytes.size > maximum) throw HostedDavFailure(413)
         val request = Request.Builder()
             .url(base.newBuilder().addPathSegments("api/v1/hosted-caldav/$path").build())
             .header("Authorization", "Token $token")

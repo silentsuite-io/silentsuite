@@ -245,6 +245,10 @@ def _listing(client, url, stage, sync):
             listed[href] = False
         else:
             props = dav._props(row)
+            # Some REPORT implementations return only validators. Fall back
+            # to a complete ACL listing without advancing the incomplete token.
+            if not full and not {D + "resourcetype", D + "current-user-privilege-set"} <= props.keys():
+                return _listing(client, url, stage, False)
             listed[href] = _member_info(props)
     stage["pages"] += 1
     _require(not full or seen_self)

@@ -38,6 +38,9 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     var uncertain = false
     var receiptPhase = "applied"
     var statusChecks = 0
+    var submissions = 0
+    var refuse: Int? = null
+    var staleOnRefusal = false
     var revision = 1L
     var epoch = 1L
     var attempted: String? = null
@@ -72,13 +75,18 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                     .put("nextCursor", if (failNextPage) "more" else JSONObject.NULL)
             }
             path == "sources/$first/operations" -> {
+                submissions++
+                refuse?.let {
+                    if (staleOnRefusal) uncertain = true
+                    throw HostedDavFailure(it)
+                }
                 if (receiptPhase != "applied") {
                     assertNull(submitted)
                     attempted = body.getString("opId")
                 }
                 if (attempted == null) {
                     attempted = body.getString("opId")
-                    throw HostedDavFailure(404)
+                    throw HostedDavFailure(503)
                 }
                 assertEquals(attempted, body.getString("opId"))
                 assertNull(submitted)
@@ -126,7 +134,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 put(Events.TITLE, "Rescheduled")
                 put(Events.DIRTY, 1)
             }, "${Events._ID}=?", arrayOf(requireNotNull(row.id).toString())))
-            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, projection.run())
             assertNotNull(attempted)
             assertNull(submitted)
             assertEquals(original, master(first).id)
@@ -179,16 +187,79 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 assertEquals(providerSummary, master(first).event?.summary)
                 assertFalse(calendar(first).displayName.orEmpty().contains("conflict"))
             }
-            val updatedRow = requireNotNull(master(first).id)
-            assertEquals(1, client.update(calendar(first).eventsSyncURI(), ContentValues().apply {
-                put(Events.TITLE, "Local change")
-                put(Events.DIRTY, 1)
-            }, "${Events._ID}=?", arrayOf(updatedRow.toString())))
+            fun changeDevice(title: String, unsupported: Boolean = false) {
+                val id = requireNotNull(master(first).id)
+                assertEquals(1, client.update(calendar(first).eventsSyncURI(), ContentValues().apply {
+                    put(Events.TITLE, title)
+                    if (unsupported) put(Events.UID_2445, UUID.randomUUID().toString())
+                    put(Events.DIRTY, 1)
+                }, "${Events._ID}=?", arrayOf(id.toString())))
+            }
+            fun advanceProvider() {
+                updated = UUID.randomUUID().toString()
+                revision++
+                providerSummary = "Provider update $revision"
+            }
+            fun assertRetired(expectedSubmissions: Int, status: String = "conflict") {
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertEquals(providerSummary, master(first).event?.summary)
+                assertEquals(updated, master(first).eTag)
+                assertTrue(calendar(first).displayName.orEmpty().contains(status))
+                assertNull(master(first).hostedProposal)
+                assertFalse(calendar(first).hasPendingUpload(requireNotNull(master(first).id)))
+                val checks = statusChecks
+                advanceProvider()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertEquals(providerSummary, master(first).event?.summary)
+                assertFalse(calendar(first).displayName.orEmpty().contains(status))
+                assertEquals(expectedSubmissions, submissions)
+                assertEquals(checks, statusChecks)
+            }
+            // Offline race, unsupported identity change and old authorization.
+            changeDevice("Offline")
+            advanceProvider()
+            assertRetired(submissions)
+            changeDevice("Changed identity", unsupported = true)
+            assertRetired(submissions, "unsupported")
+            changeDevice("Before reconnect")
             epoch++
+            assertRetired(submissions)
+
+            // Refusals without receipts must never be resubmitted.
+            submitted = null
+            for (code in listOf(400, 403, 404, 409, 413)) {
+                changeDevice("Refused $code")
+                refuse = code
+                assertRetired(submissions + 1)
+            }
+            changeDevice("Uncertain during submission")
+            refuse = 403
+            staleOnRefusal = true
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
-            assertEquals("Local change", master(first).event?.summary)
-            assertTrue(calendar(first).displayName.orEmpty().contains("conflict"))
-            assertTrue(calendar(first).hasPendingUpload(updatedRow))
+            val refused = requireNotNull(master(first).hostedProposal)
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertEquals(refused, master(first).hostedProposal)
+            assertEquals("Uncertain during submission", master(first).event?.summary)
+            uncertain = false
+            staleOnRefusal = false
+            assertRetired(submissions)
+
+            // A transient request loss preserves the proposal. Missing receipts
+            // after a new epoch or a changed local edit cannot authorize a replay.
+            for (reconnect in listOf(true, false)) {
+                changeDevice("Lost response")
+                refuse = 503
+                assertEquals(SyncManager.ProviderOutcome.FAILURE, projection.run())
+                val pending = requireNotNull(master(first).hostedProposal)
+                stale = true
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertEquals(pending, master(first).hostedProposal)
+                stale = false
+                if (reconnect) epoch++ else changeDevice("New edit")
+                val checks = statusChecks
+                assertRetired(submissions)
+                assertEquals(checks + 1, statusChecks)
+            }
         } finally {
             assertTrue(HostedCalendarSync.setEnabled(manager, account, generation, false))
             HostedCalendarSync.onPreferenceChanged(context, account, generation)

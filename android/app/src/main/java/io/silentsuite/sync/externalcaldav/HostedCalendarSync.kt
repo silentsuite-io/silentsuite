@@ -200,15 +200,16 @@ internal class HostedProjection(
                 previousStamp = it.getString(1)
             }
         }
-        val dirty = existing?.let { calendar ->
+        fun dirtyRows(calendar: LocalCalendar): List<LocalEvent> {
             val ids = mutableSetOf<Long>()
             requireNotNull(provider.query(calendar.eventsSyncURI(), arrayOf(Events._ID, Events.ORIGINAL_ID),
                 "${Events.CALENDAR_ID}=? AND (${Events.DIRTY}!=0 OR ${Events.DELETED}!=0 OR ${Events.SYNC_DATA5} IS NOT NULL)",
                 arrayOf(calendar.id.toString()), null)).use {
                 while (it.moveToNext()) ids.add(it.getLong(if (it.isNull(1)) 0 else 1))
             }
-            if (ids.isEmpty()) emptyList() else calendar.linkedMasters().filter { it.id in ids }
-        }.orEmpty()
+            return if (ids.isEmpty()) emptyList() else calendar.linkedMasters().filter { it.id in ids }
+        }
+        val dirty = existing?.let { dirtyRows(it) }.orEmpty()
         val previousGrant = dirty.isNotEmpty() && previousStamp?.substringBefore(':') != source.epoch.toString()
         // Downgrade before paging so a failed refresh cannot keep a stale calendar writable.
         if (existing != null && (!writable || previousGrant)) guard.write(cache) {
@@ -246,12 +247,13 @@ internal class HostedProjection(
             HostedCalendarSync.calendars(account, provider).single { it.name == name }
         }
         val edits = HostedEdits(calendar, source, api, guard, cache)
-        var status = if (previousGrant) "conflict" else if (source.stale) "stale" else ""
+        var status = if (source.stale) "stale" else ""
         val reserved = mutableSetOf<String>()
-        if (!previousGrant && !source.stale) {
+        if (!source.stale) {
             for (row in dirty) {
-                val outcome = edits.reconcile(row, snapshot, reserved)
+                val outcome = edits.reconcile(row, snapshot, reserved, previousGrant)
                 if (outcome != null) status = outcome
+                if (outcome == "stale") break
             }
         }
         if (changed) {
@@ -271,11 +273,14 @@ internal class HostedProjection(
                 }
             }
         }
+        // Never stamp an unresolved edit with a newer authorization.
+        val held = previousGrant && dirtyRows(calendar).isNotEmpty()
+        val allowEdits = writable && !held && status != "stale"
         guard.write(cache) {
             calendar.update(ContentValues().apply {
                 put(Calendars.CALENDAR_DISPLAY_NAME, source.label + " (CalDAV" + if (status.isEmpty()) ")" else ", $status)")
-                put(Calendars.CALENDAR_ACCESS_LEVEL, if (writable && !previousGrant) Calendars.CAL_ACCESS_CONTRIBUTOR else Calendars.CAL_ACCESS_READ)
-                if (!previousGrant) put(Calendars.CAL_SYNC1, stamp)
+                put(Calendars.CALENDAR_ACCESS_LEVEL, if (allowEdits) Calendars.CAL_ACCESS_CONTRIBUTOR else Calendars.CAL_ACCESS_READ)
+                if (!held) put(Calendars.CAL_SYNC1, stamp)
             })
         }
     }
