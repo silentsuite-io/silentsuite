@@ -1,11 +1,14 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useRef, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
-import { LogOut, Menu, Settings, Lock } from 'lucide-react'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
+import { showErrorToast } from '@/app/stores/use-toast-store'
+import { LogOut, Menu, Settings, Lock, RefreshCw } from 'lucide-react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
@@ -91,6 +94,19 @@ export function Header() {
     }
   }
 
+  const openSyncOverview = async () => {
+    setMenuOpen(false)
+    const client = connectAndroidSettings()
+    if (!client) return showErrorToast(android('controlUnavailable'))
+    try {
+      await client.request({ operation: 'openSyncOverview', args: {} })
+    } catch {
+      showErrorToast(android('controlUnavailable'))
+    } finally {
+      client.close()
+    }
+  }
+
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
     const items = menuItemsRef.current.filter(Boolean) as HTMLElement[]
     const idx = items.indexOf(document.activeElement as HTMLElement)
@@ -112,21 +128,23 @@ export function Header() {
     }
   }
 
+  // The sidebars can leave a tablet header narrower than a phone. Size the extra
+  // labels against the header so the menu always fits in the remaining space.
   return (
-    <header className="relative z-40 flex h-12 shrink-0 items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm px-4">
+    <header className="relative z-40 [container-type:inline-size] flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm px-4">
       {/* Mobile: show app branding since sidebar is hidden */}
-      <div className="flex items-center gap-2">
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg md:hidden">
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
           <span className="h-7 w-7 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
         </div>
-        <h1 className="text-sm font-semibold text-[rgb(var(--foreground))]">
+        <h1 className="truncate text-sm font-semibold text-[rgb(var(--foreground))]">
           {title}
         </h1>
       </div>
 
       <div className="flex items-center gap-1">
         <SyncIndicator />
-        <div className="hidden sm:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
+        <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
           <Lock className="h-3 w-3 text-success-500" />
           <span className="text-[10px] font-medium text-success-500">{chrome('e2eEncrypted')}</span>
         </div>
@@ -141,7 +159,7 @@ export function Header() {
             aria-haspopup="true"
             aria-expanded={menuOpen}
           >
-            <span className="hidden max-w-[140px] truncate text-xs text-[rgb(var(--muted))] sm:inline">
+            <span className="hidden max-w-[140px] truncate text-xs text-[rgb(var(--muted))] [@container(min-width:38rem)]:inline">
               {user?.email}
             </span>
             <Menu className="h-4 w-4 text-[rgb(var(--muted))]" />
@@ -159,9 +177,19 @@ export function Header() {
                   {user?.email}
                 </p>
               </div>
-              {!isAndroidBundle && <DesktopBrowserLink
+              {isAndroidBundle ? <button
+                type="button"
                 ref={(el) => { menuItemsRef.current[0] = el }}
-                href="/settings/account"
+                onClick={openSyncOverview}
+                role="menuitem"
+                tabIndex={-1}
+                className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm [overflow-wrap:anywhere] hover:bg-[rgb(var(--surface))] focus:bg-[rgb(var(--surface))] focus:outline-none"
+              >
+                <RefreshCw className="h-4 w-4 shrink-0" />
+                {android('openSyncOverview')}
+              </button> : <DesktopBrowserLink
+                ref={(el) => { menuItemsRef.current[0] = el }}
+                href={isIOSStore ? "/settings" : "/settings/account"}
                 onClick={() => setMenuOpen(false)}
                 role="menuitem"
                 tabIndex={-1}

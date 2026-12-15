@@ -983,6 +983,16 @@ async function updateStoredPins(accountFingerprint: string, admit: PinAdmit): Pr
   })
 }
 
+/** An offline snapshot cannot establish trust or fall back to page-only pins. */
+export async function requireStoredPins(accountFingerprint: string, expected: ReadonlyMap<string, string>) {
+  await updateStoredPins(accountFingerprint, pins => {
+    for (const [uid, fingerprint] of expected) {
+      if (pins.get(uid) !== fingerprint) throw new Error('Missing or changed collection pin')
+    }
+    return new Map()
+  })
+}
+
 /** This page's copy of every pin it has seen, per account. Pins are only ever added. */
 let pagePins = new Map<string, Map<string, string>>()
 let pagePinsOnly = false

@@ -62,7 +62,7 @@ export {
   deleteItemIfUnchanged,
   deleteCollectionIfUnchanged,
 } from './etebase/collections.js';
-export { CollectionKeyPinError, admitCollections, setCollectionKeyPinStore } from './etebase/collection-key-pins.js';
+export { CollectionKeyPinError, collectionKeyFingerprints, admitCollections, setCollectionKeyPinStore } from './etebase/collection-key-pins.js';
 export type { CollectionKeyPins, CollectionKeyPinStore } from './etebase/collection-key-pins.js';
 export type { CollectionMeta, CollectionMetaUpdate, ConditionalDeleteResult, ConditionalUpdateResult, ItemListResponse, ScopedCalendarItems } from './etebase/collections.js';
 
@@ -90,7 +90,7 @@ export type {
 } from './etebase/sharing.js';
 
 // Sync engine
-export { SyncEngine, SyncPageDeferred, type SyncPageConsumer } from './etebase/sync.js';
+export { SyncEngine, SyncPageDeferred, type AcceptedSyncPage, type SyncPageConsumer } from './etebase/sync.js';
 export type { StokenAdvanceEvent } from './etebase/sync.js';
 
 // Calendar event model

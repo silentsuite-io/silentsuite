@@ -43,7 +43,7 @@ export function BottomNav() {
     <nav
       ref={navRef}
       aria-label={t('mobileNavigation')}
-      className="fixed inset-x-0 bottom-0 z-50 flex border-t border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm bottom-nav-safe md:hidden"
+      className="fixed inset-x-0 bottom-0 z-50 flex bg-[rgb(var(--background))]/95 backdrop-blur-sm bottom-nav-safe md:hidden"
     >
       {visibleItems.map(({ href, labelKey, icon: Icon }) => {
         const isActive = isAndroidBundle ? isAndroidNavItemActive(pathname, href) : pathname.startsWith(href)

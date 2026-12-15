@@ -72,6 +72,7 @@ export function SyncIndicator() {
   const online = useSyncStore(s => s.isOnline)
   const repeatedFailure = useSyncFailures(s => s.epoch === getAccountEpoch() && s.count >= 2)
   const domainBanner = useEtebaseStore(s => !s.restoreBlocked && ACTIVITY_DOMAINS.some(domain => s.domainLoadState[domain] === 'failed'))
+  const hasLocalCopy = useEtebaseStore(s => s.offlineReplayBlocked !== undefined)
   const isSyncing = syncStatus === 'syncing'
   const isOffline = syncStatus === 'offline'
   const isError = syncStatus === 'error'
@@ -85,15 +86,18 @@ export function SyncIndicator() {
   // Update tooltip text on an interval while visible so relative times stay fresh
   useEffect(() => {
     if (showTooltip) {
-      setTooltipText(getTooltipText(t, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount))
-      intervalRef.current = setInterval(() => {
-        setTooltipText(getTooltipText(t, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount))
-      }, 1000)
+      const update = () => {
+        const lastSuccess = hasLocalCopy && lastSyncedAt && (isOffline || isError)
+          ? ' · ' + t('syncedAgo', { time: formatTimeAgo(lastSyncedAt, t) }) : ''
+        setTooltipText(getTooltipText(t, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount) + lastSuccess)
+      }
+      update()
+      intervalRef.current = setInterval(update, 1000)
     }
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current)
     }
-  }, [t, showTooltip, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount])
+  }, [t, showTooltip, hasLocalCopy, isOffline, isError, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount])
 
   return (
     <div
@@ -123,27 +127,27 @@ export function SyncIndicator() {
           aria-label={t('preferencesUnverified')}
           className="text-xs text-amber-400"
         >
-          <span aria-hidden="true" className="md:hidden">!</span>
-          <span className="sr-only md:not-sr-only">{t('preferencesNeedSync')}</span>
+          <span aria-hidden="true" className="[@container(min-width:46rem)]:hidden">!</span>
+          <span className="sr-only [@container(min-width:46rem)]:not-sr-only">{t('preferencesNeedSync')}</span>
         </span>
       )}
       {isError && (
         <button
           onClick={handleSync}
-          className="hidden text-xs text-rose-400 hover:text-rose-300 md:inline"
+          className="hidden text-xs text-rose-400 hover:text-rose-300 [@container(min-width:46rem)]:inline"
         >
           {t('syncError')}
         </button>
       )}
       {/* Pending count label */}
       {!isError && pendingQueueCount > 0 && (
-        <span className="hidden text-xs text-amber-400 md:inline">
+        <span className="hidden text-xs text-amber-400 [@container(min-width:46rem)]:inline">
           {t('pendingCount', { count: pendingQueueCount })}
         </span>
       )}
 
       {!isError && heldQueueCount > 0 && (
-        <span className="hidden text-xs text-amber-400 md:inline">
+        <span className="hidden text-xs text-amber-400 [@container(min-width:46rem)]:inline">
           {t('needAttentionCount', { count: heldQueueCount })}
         </span>
       )}

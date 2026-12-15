@@ -67,6 +67,7 @@ export interface ConfirmedRemoteMutation {
   itemUid?: string
   /** Sealed custody (#744): the record revision the confirmed write was proved for. */
   acknowledgeRev?: number
+  beforeAcknowledgement?: () => Promise<void>
   /** Sealed custody (#744): runs only once this exact record was acknowledged. */
   onAcknowledged?: () => void
 }
@@ -1370,6 +1371,10 @@ export async function replay(
         throw new ReplayNotConfirmedError('Replay mutation did not receive affirmative remote confirmation')
       }
       remoteMutationConfirmed = true
+      if (result.beforeAcknowledgement) {
+        await result.beforeAcknowledgement()
+        assertGuard(guard)
+      }
       if (currentEntry.sealed) {
         // Acknowledge only the record version the write was proved for. A
         // successor that replaced it meanwhile stays queued with its bytes.

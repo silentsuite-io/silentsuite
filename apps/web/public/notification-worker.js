@@ -1,228 +1,234 @@
-/**
- * notification-worker.js
- *
- * Imported by the main service worker (via importScripts) to handle
- * alarm scheduling and notification actions when the tab is backgrounded.
- *
- * Communication with the main app happens via postMessage.
- */
+/** Imported by the main service worker. Never persist event text or event IDs. */
+(() => {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+  const snoozes = new Map()
+  let writes = Promise.resolve()
+  let cleared = 0
 
-// ── IndexedDB helpers ──
-
-function openDB() {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open('silentsuite-alarms', 1)
-    req.onupgradeneeded = () => {
-      const db = req.result
-      if (!db.objectStoreNames.contains('alarms')) {
-        db.createObjectStore('alarms', { keyPath: 'id' })
+  function alarms(mode, operation) {
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open('silentsuite-alarms', 2)
+      open.onupgradeneeded = () => {
+        // Discard v1 titles before any read. The page supplies a fresh schedule.
+        if (open.result.objectStoreNames.contains('alarms')) open.result.deleteObjectStore('alarms')
+        open.result.createObjectStore('alarms', { keyPath: 'id' })
       }
-    }
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
-}
-
-async function getAllAlarms() {
-  const db = await openDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('alarms', 'readonly')
-    const store = tx.objectStore('alarms')
-    const req = store.getAll()
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error)
-  })
-}
-
-async function deleteAlarm(id) {
-  const db = await openDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('alarms', 'readwrite')
-    const store = tx.objectStore('alarms')
-    const req = store.delete(id)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(req.error)
-  })
-}
-
-async function storeAlarms(alarms) {
-  const db = await openDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction('alarms', 'readwrite')
-    const store = tx.objectStore('alarms')
-    store.clear()
-    for (const alarm of alarms) {
-      store.put(alarm)
-    }
-    tx.oncomplete = () => resolve()
-    tx.onerror = () => reject(tx.error)
-    tx.onabort = () => reject(tx.error)
-  })
-}
-
-// ── Alarm scheduling ──
-
-let alarmWrites = Promise.resolve()
-
-function scheduleAlarms(alarms) {
-  const write = alarmWrites.then(() => storeAlarms(alarms))
-  alarmWrites = write.catch(() => {})
-  return write
-}
-
-// Bumped by clearAllAlarms so a check that is already running stops showing
-// reminders it read before the clear.
-let clearGeneration = 0
-// Pending snooze re-shows: timer id -> resolve of its waitUntil promise.
-const snoozeTimers = new Map()
-
-async function clearAllAlarms() {
-  clearGeneration++
-  for (const [timer, resolve] of snoozeTimers) {
-    clearTimeout(timer)
-    resolve()
-  }
-  snoozeTimers.clear()
-  // Close reminders still on screen too, so the next person can't snooze one
-  // back into view after logout.
-  const cleared = scheduleAlarms([])
-  const closed = (async () => {
-    const shown = await self.registration.getNotifications()
-    for (const notification of shown) notification.close()
-  })().catch(() => {
-    // getNotifications may be unavailable; stored and snoozed reminders are gone anyway
-  })
-  await Promise.all([cleared, closed])
-}
-
-// ── Check and fire alarms (called from periodic sync or setInterval) ──
-
-async function checkAndFireAlarms() {
-  const now = Date.now()
-  const FIRE_WINDOW_MS = 2 * 60 * 1000 // 2-minute window
-  const generation = clearGeneration
-
-  let alarms
-  try {
-    alarms = await getAllAlarms()
-  } catch {
-    return
-  }
-
-  for (const alarm of alarms) {
-    // Reminders were cleared (logout) while this check was running.
-    if (generation !== clearGeneration) return
-    // Fire if trigger time is in the past but within the fire window
-    if (alarm.triggerAt <= now && alarm.triggerAt > now - FIRE_WINDOW_MS) {
-      try {
-        await self.registration.showNotification(alarm.title, {
-          body: alarm.time ? `${alarm.title} · ${alarm.time}` : alarm.title,
-          icon: '/icon-192.svg',
-          tag: alarm.id,
-          actions: [
-            { action: 'snooze', title: 'Snooze 5 min' },
-            { action: 'dismiss', title: 'Dismiss' },
-          ],
-          data: {
-            alarmId: alarm.id,
-            eventTitle: alarm.title,
-            eventTime: alarm.time,
-          },
-        })
-      } catch {
-        // showNotification may fail if permission revoked
+      open.onerror = () => reject(open.error)
+      open.onsuccess = () => {
+        const db = open.result
+        db.onversionchange = () => db.close()
+        const tx = db.transaction('alarms', mode)
+        const request = operation(tx.objectStore('alarms'))
+        tx.oncomplete = () => resolve(request?.result)
+        tx.onabort = () => reject(tx.error)
+        db.close()
       }
-      await deleteAlarm(alarm.id)
-    } else if (alarm.triggerAt <= now - FIRE_WINDOW_MS) {
-      // Expired alarm, clean up
-      await deleteAlarm(alarm.id)
-    }
+    })
   }
-}
 
-// ── Message handler: receive alarm data from the main app ──
-
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SCHEDULE_ALARMS') {
-    const { alarms } = event.data
-    // alarms: Array<{ id, title, time, triggerAt, triggerLabel }>
-    const scheduled = scheduleAlarms(alarms)
-    event.waitUntil?.(scheduled)
-  } else if (event.data && event.data.type === 'CLEAR_ALARMS') {
-    // Sent on logout: drop every stored and snoozed reminder.
-    const cleared = clearAllAlarms()
-    event.waitUntil?.(cleared)
+  // Never create, upgrade or hold open the page's credential database.
+  function readAuthority() {
+    return new Promise((resolve) => {
+      const open = indexedDB.open('silentsuite-secure')
+      open.onupgradeneeded = () => open.transaction.abort()
+      open.onerror = () => resolve(null)
+      open.onsuccess = () => {
+        const db = open.result
+        db.onversionchange = () => db.close()
+        if (!db.objectStoreNames.contains('keyval')) { db.close(); resolve(null); return }
+        const tx = db.transaction('keyval', 'readwrite')
+        const store = tx.objectStore('keyval')
+        const session = store.get('etebase_session')
+        const identity = store.get('etebase_session_identity')
+        const owner = store.get('etebase_session_owner')
+        const key = store.get('reminder-key-v1')
+        key.onsuccess = () => {
+          // A worker can wake after the remembered session expired with no page open.
+          if (key.result?.expires <= Date.now()) store.delete('reminder-key-v1')
+        }
+        tx.onabort = () => resolve(null)
+        tx.oncomplete = async () => {
+          if (key.result?.expires <= Date.now()) await closeShown(key.result.generation).catch(() => {})
+          const record = session.result
+          const who = identity.result
+          const entry = key.result
+          resolve(record?.v === 1 && record.iv?.byteLength === 12 && record.ct?.byteLength >= 16
+            && entry?.v === 1 && entry.key?.extractable === false && entry.key.algorithm?.name === 'AES-GCM'
+            && entry.owner === (owner.result ?? null)
+            && Number.isSafeInteger(who?.id) && who.id > 0 && Number.isSafeInteger(who.loginVersion)
+            && who.loginVersion >= 0 && typeof who.username === 'string' && who.username
+            && entry.identity && who.id === entry.identity.id && who.username === entry.identity.username
+            && who.loginVersion === entry.identity.loginVersion && entry.expires > Date.now() ? entry : null)
+        }
+        db.close()
+      }
+    })
   }
-})
 
-// ── Periodic sync handler ──
-
-self.addEventListener('periodicsync', (event) => {
-  if (event.tag === 'check-alarms') {
-    event.waitUntil(checkAndFireAlarms())
+  function authorized(alarm, entry) {
+    return entry && entry.generation === alarm.generation && alarm.expires <= entry.expires && Date.now() < alarm.expires
   }
-})
 
-// ── Notification click handler (snooze / dismiss / default open) ──
+  function sanitize(raw) {
+    if (typeof raw?.id !== 'string' || !uuid.test(raw.id) || !Number.isSafeInteger(raw.triggerAt)) return null
+    const { id, triggerAt, generation, expires, iv, ct } = raw
+    if (generation === undefined) return { id, triggerAt }
+    if (typeof generation !== 'string' || !uuid.test(generation) || !Number.isSafeInteger(expires)
+      || Object.prototype.toString.call(iv) !== '[object Uint8Array]' || iv.length !== 12
+      || Object.prototype.toString.call(ct) !== '[object ArrayBuffer]' || ct.byteLength < 16) return null
+    return { id, triggerAt, generation, expires, iv, ct }
+  }
 
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close()
-
-  if (event.action === 'snooze') {
-    // Re-schedule notification for 5 minutes from now
-    const snoozeDelay = 5 * 60 * 1000
-    const data = event.notification.data || {}
-
-    event.waitUntil(
-      new Promise((resolve) => {
-        const timer = setTimeout(async () => {
-          snoozeTimers.delete(timer)
-          try {
-            await self.registration.showNotification(event.notification.title, {
-              body: event.notification.body,
-              icon: event.notification.icon || '/icon-192.svg',
-              tag: (event.notification.tag || 'snoozed') + '_snoozed',
-              actions: [
-                { action: 'snooze', title: 'Snooze 5 min' },
-                { action: 'dismiss', title: 'Dismiss' },
-              ],
-              data: data,
-            })
-          } catch {
-            // May fail
+  function schedule(rows, clear = false) {
+    const next = writes.then(async () => {
+      const batch = rows.map(sanitize)
+      if (batch.some(row => !row)) return
+      if (batch.some(row => row.generation)) {
+        const entry = await readAuthority()
+        if (batch.some(row => !authorized(row, entry))) return
+      }
+      await alarms('readwrite', store => {
+        const old = store.getAll()
+        old.onsuccess = () => {
+          store.clear()
+          // Keep the sealed row briefly so a click can resolve its opaque handle.
+          if (!clear) for (const row of old.result) {
+            if (row.fired && row.triggerAt > Date.now() - 86400000) store.put(row)
           }
-          resolve()
-        }, snoozeDelay)
-        snoozeTimers.set(timer, resolve)
+          for (const row of batch) store.put(row)
+        }
       })
-    )
-  } else if (event.action === 'dismiss') {
-    // Already closed above, nothing else to do
-  } else {
-    // Default click: focus or open the calendar
-    event.waitUntil(
-      self.clients
-        .matchAll({ type: 'window', includeUncontrolled: true })
-        .then((windowClients) => {
-          for (const client of windowClients) {
-            if (client.url.includes('/calendar') && 'focus' in client) {
-              return client.focus()
-            }
-          }
-          // Focus any existing window
-          if (windowClients.length > 0 && 'focus' in windowClients[0]) {
-            return windowClients[0].focus()
-          }
-          // Open a new window
-          return self.clients.openWindow('/calendar')
-        })
-    )
+    })
+    writes = next.catch(() => {})
+    return next
   }
-})
 
-// ── Fallback: setInterval-based checking for browsers without periodic sync ──
+  async function closeShown(generation) {
+    const shown = await self.registration.getNotifications()
+    for (const notification of shown) {
+      if (!generation || notification.data?.generation === generation) notification.close()
+    }
+  }
 
-// Check every 30 seconds as a fallback
-setInterval(() => {
-  checkAndFireAlarms()
-}, 30 * 1000)
+  async function clearAll() {
+    cleared++
+    for (const [timer, resolve] of snoozes) { clearTimeout(timer); resolve() }
+    snoozes.clear()
+    await Promise.all([schedule([], true), closeShown().catch(() => {})])
+  }
+
+  async function display(row, generation) {
+    let title = 'Calendar reminder'
+    if (row.generation) {
+      const entry = await readAuthority()
+      if (!authorized(row, entry)) return
+      const { server, profile, owner, identity, key } = entry
+      const additionalData = new TextEncoder().encode(JSON.stringify(['reminder', 1, server, profile, owner,
+        identity.id, identity.username, identity.loginVersion, row.generation, row.expires, row.id, row.triggerAt]))
+      try {
+        const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: row.iv, additionalData }, key, row.ct)
+        title = new TextDecoder().decode(plain) || title
+      } catch {
+        // An unauthenticated title is never displayed.
+      }
+    }
+    const current = await alarms('readonly', store => store.get(row.id))
+    if (!current || current.triggerAt !== row.triggerAt || current.generation !== row.generation
+      || current.expires !== row.expires || String(current.iv) !== String(row.iv)) return
+    if (row.generation && !authorized(row, await readAuthority())) return
+    if (generation !== cleared) return
+    await self.registration.showNotification(title, {
+      icon: '/icon-192.svg', tag: row.id,
+      actions: [{ action: 'snooze', title: 'Snooze 5 min' }, { action: 'dismiss', title: 'Dismiss' }],
+      data: { alarmId: row.id, generation: row.generation },
+    })
+    if (generation !== cleared || (row.generation && !authorized(row, await readAuthority()))) {
+      for (const notification of await self.registration.getNotifications({ tag: row.id })) notification.close()
+    }
+  }
+
+  async function check() {
+    const generation = cleared
+    const now = Date.now()
+    const due = []
+    const rows = await alarms('readonly', store => store.getAll())
+    const sealed = rows.filter(row => row.generation)
+    const entry = sealed.length ? await readAuthority() : null
+    const observed = new Set(sealed.map(row => row.generation))
+    await alarms('readwrite', store => {
+      const request = store.openCursor()
+      request.onsuccess = () => {
+        const cursor = request.result
+        if (!cursor) return
+        const row = cursor.value
+        // A schedule can be replaced while the secure database is read.
+        if (row.generation && !observed.has(row.generation)) { cursor.continue(); return }
+        if ((row.generation && !authorized(row, entry)) || row.triggerAt <= now - (row.fired ? 86400000 : 120000)) {
+          cursor.delete()
+        } else if (!row.fired && row.triggerAt <= now) {
+          cursor.update({ ...row, fired: true })
+          due.push(row)
+        }
+        cursor.continue()
+      }
+    })
+    for (const row of due) {
+      if (generation !== cleared) return
+      // Do not replace a richer notification already shown by the open page.
+      const shown = await self.registration.getNotifications({ tag: row.id }).catch(() => [])
+      if (!shown.some(notification => notification.tag === row.id)) await display(row, generation).catch(() => {})
+    }
+  }
+
+  self.addEventListener('activate', event => {
+    event.waitUntil(Promise.all([
+      alarms('readonly', store => store.count()).catch(() => {}),
+      self.registration.getNotifications().then(shown => {
+        for (const notification of shown) {
+          if (!uuid.test(notification.data?.alarmId)) notification.close()
+        }
+      }).catch(() => {}),
+    ]))
+  })
+
+  self.addEventListener('message', event => {
+    if (event.data?.type === 'SCHEDULE_ALARMS_V2' && Array.isArray(event.data.alarms)) {
+      const scheduled = schedule(event.data.alarms)
+      event.waitUntil?.(scheduled)
+    } else if (event.data?.type === 'CLEAR_ALARMS') {
+      const done = clearAll()
+      event.waitUntil?.(done)
+    }
+  })
+
+  self.addEventListener('periodicsync', event => {
+    if (event.tag === 'check-alarms') event.waitUntil(check())
+  })
+
+  self.addEventListener('notificationclick', event => {
+    event.notification.close()
+    const id = event.notification.data?.alarmId
+    if (event.action === 'snooze') {
+      if (!uuid.test(id)) return
+      const generation = cleared
+      event.waitUntil(new Promise(resolve => {
+        const timer = setTimeout(async () => {
+          snoozes.delete(timer)
+          try {
+            const row = await alarms('readonly', store => store.get(id))
+            if (row) await display(row, generation)
+          } catch { /* Permission or storage unavailable. */ }
+          resolve()
+        }, 300000)
+        snoozes.set(timer, resolve)
+      }))
+    } else if (event.action !== 'dismiss') {
+      event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+        const client = clients.find(c => c.url.includes('/calendar')) ?? clients[0]
+        return client ? client.focus() : self.clients.openWindow('/calendar')
+      }))
+    }
+  })
+
+  setInterval(() => { check().catch(() => {}) }, 30000)
+})()

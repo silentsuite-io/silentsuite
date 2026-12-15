@@ -20,10 +20,12 @@
  *
  * IndexedDB and sessionStorage are both readable by any script in this origin.
  */
+import { OFFLINE_GENERATION, invalidateOfflineGeneration, offlineGeneration, wipeOfflineGeneration } from './offline-generation'
+import { clearReminderGeneration } from '@/app/lib/notification-alarms'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { captureSessionBoundary, readLogoutGeneration } from '@/app/lib/account-epoch'
 import { withAccountStorageGuard } from '@/app/lib/account-storage-guard'
-import { getDeviceOwner, getSessionScope, isSessionIdentity, readTabSession, readTabSessionWithIdentity, removeTabSession, setSessionScope, tabSessionChangeCount, writeTabSession, type SessionIdentity } from '@/app/lib/session-scope'
+import { NAME_STORE_KEYS, getDeviceOwner, getSessionScope, isSessionIdentity, readTabSession, readTabSessionWithIdentity, removeTabSession, setSessionScope, tabSessionChangeCount, writeTabSession, type SessionIdentity } from '@/app/lib/session-scope'
 
 const DB_NAME = 'silentsuite-secure'
 const DB_VERSION = 1
@@ -203,8 +205,203 @@ async function storedPlaintext(record: unknown, key: unknown): Promise<string | 
   }
 }
 
+// Consent must outlive a lost key, but never transfer to a different account.
+const REPLICA_OPT_IN = 'replica-opt-in-v1'
+export const REPLICA_KEY = 'replica-key-v1'
+export const REMINDER_KEY = 'reminder-key-v1'
+
+export interface PurposeKey {
+  v: 1
+  key: CryptoKey
+  generation: string
+  owner: string | null
+  identity: SessionIdentity
+  server: string
+  profile: string
+  expires: number
+}
+
+type ReplicaOptIn = Omit<PurposeKey, 'key' | 'expires'>
+
+function samePrincipal(entry: ReplicaOptIn, owner: string | null, identity: SessionIdentity | null) {
+  return entry.v === 1 && entry.owner === owner && !!identity && entry.identity?.id === identity.id
+    && entry.identity.loginVersion === identity.loginVersion && entry.identity.username === identity.username
+}
+
+// Queue the read before a session clear. Only a committed change may remove
+// notifications, and only those belonging to the departing generation.
+function revokeReminders(store: IDBObjectStore, keep?: (entry: ReplicaOptIn) => boolean) {
+  const reminder = store.get(REMINDER_KEY)
+  reminder.onsuccess = () => {
+    const entry = reminder.result as PurposeKey | undefined
+    if (!entry || keep?.(entry)) return
+    store.delete(REMINDER_KEY)
+    retireGeneration(store, entry.generation)
+  }
+}
+
+function revokeDeviceKeys(store: IDBObjectStore, keep?: (entry: ReplicaOptIn) => boolean) {
+  revokeReminders(store, keep)
+  const consent = store.get(REPLICA_OPT_IN)
+  const replica = store.get(REPLICA_KEY)
+  replica.onsuccess = () => {
+    const entry = (consent.result ?? replica.result) as ReplicaOptIn | undefined
+    if (!entry || keep?.(entry)) return
+    retireReplica(store, entry.generation)
+  }
+}
+
+function retireReplica(store: IDBObjectStore, generation: string) {
+  // A storage failure must never prevent session removal or renewal.
+  try { invalidateOfflineGeneration(generation) } catch { /* key removal still proceeds */ }
+  deleteReplica(store)
+  store.transaction.addEventListener('complete', () => { void wipeOfflineGeneration(generation) })
+}
+
+function deleteReplica(store: IDBObjectStore, rebuild = false) {
+  if (!rebuild) store.delete(REPLICA_OPT_IN)
+  store.delete(REPLICA_KEY)
+  for (const name of NAME_STORE_KEYS) store.delete('replica:' + name)
+}
+
+export async function removeReplica(generation: string, current: () => boolean, rebuild = false) {
+  let removed = false
+  await withCommittedStore(store => withAccountStorageGuard(store, current, () => {
+    const consent = store.get(REPLICA_OPT_IN)
+    const read = store.get(REPLICA_KEY)
+    read.onsuccess = () => {
+      if (!current() || (read.result && read.result.generation !== generation)) return
+      if (consent.result && consent.result.generation !== generation) return
+      invalidateOfflineGeneration(generation, rebuild)
+      deleteReplica(store, rebuild)
+      removed = true
+    }
+  }))
+  return removed && wipeOfflineGeneration(generation)
+}
+
+export function readReplicaName(name: string) {
+  return withStore('readonly', store => store.get('replica:' + name))
+}
+
+export async function saveReplicaName(name: string, sealed: unknown, current: () => boolean) {
+  await withCommittedStore(store => withAccountStorageGuard(store, current, () => {
+    if (sealed === null) store.delete('replica:' + name)
+    else store.put(sealed, 'replica:' + name)
+  }))
+}
+
+function retireGeneration(store: IDBObjectStore, generation: string) {
+  store.transaction.addEventListener('complete', () => {
+    void clearReminderGeneration(generation).catch(() => {
+      // The worker also prunes orphaned schedules on its next check.
+    })
+  })
+}
+
+export async function revokeHostedReminders(current: () => boolean, expired = false) {
+  if (typeof indexedDB === 'undefined') return
+  await serialized(() => withCommittedStore(store => withAccountStorageGuard(store, current, () => {
+    // A lapsed validation blocks local reads until revalidation. Only the
+    // worker must lose its key here, as it cannot check the current marker.
+    if (expired) revokeReminders(store, entry => entry.owner === null)
+    else revokeDeviceKeys(store, entry => entry.owner === null)
+  })))
+}
+
+/** Bind a purpose key to the exact durable session the page verified, including on first use. */
+export async function devicePurposeKey(
+  purpose: typeof REMINDER_KEY | typeof REPLICA_KEY, server: string, profile: string, expires: number, current: () => boolean,
+  verify: (session: string, identity: SessionIdentity | null) => Promise<SessionIdentity | null>,
+  create?: { generation: string; rebuildFrom?: string; prepare: (entry: PurposeKey) => Promise<Map<string, unknown>> },
+): Promise<PurposeKey | null> {
+  const owner = getDeviceOwner()
+  const valid = () => current() && getSessionScope() === 'device' && getDeviceOwner() === owner && Date.now() < expires
+  if (!valid()) return null
+  const snapshot = await readStoredSessionSnapshot()
+  const record = snapshot.record
+  if (!valid() || !isWrappedSession(record) || (snapshot.owner ?? null) !== owner) return null
+  const session = await storedPlaintext(record, snapshot.key)
+  if (!session || !valid()) return null
+  const identity = await verify(session, isSessionIdentity(snapshot.identity) ? snapshot.identity : null)
+  if (!valid() || !isSessionIdentity(identity)) return null
+  const key = purpose === REPLICA_KEY && !create ? null
+    : await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  const fresh: PurposeKey | null = key && {
+    v: 1, generation: create?.generation ?? crypto.randomUUID(), owner, server, profile, identity, expires, key,
+  }
+  const names = create && fresh ? await create.prepare(fresh) : null
+  let stale: string | null = null
+  let entry: PurposeKey | null = null
+  await withCommittedStore(store => withAccountStorageGuard(store, valid, () => {
+    const saved = store.get(SESSION_KEY)
+    const consent = purpose === REPLICA_KEY ? store.get(REPLICA_OPT_IN) : null
+    const previous = store.get(purpose)
+    previous.onsuccess = () => {
+      if (!valid() || !isSameWrite(saved.result, record)) return
+      const old = previous.result as PurposeKey | undefined
+      const reusable = old && samePrincipal(old, owner, identity) && old.server === server && old.profile === profile
+        && (purpose === REPLICA_KEY || old.expires > Date.now())
+        && old.key?.extractable === false && old.key.algorithm?.name === 'AES-GCM'
+      if (purpose === REPLICA_KEY) {
+        const generation = offlineGeneration()
+        const optIn = consent?.result as ReplicaOptIn | undefined
+        if (create?.rebuildFrom) {
+          if (generation !== 'rebuild:' + create.rebuildFrom || old || !optIn || optIn.generation !== create.rebuildFrom
+            || !samePrincipal(optIn, owner, identity) || optIn.server !== server || optIn.profile !== profile) return
+        } else if (create) {
+          if (generation) return
+          if (old) {
+            retireReplica(store, old.generation)
+            return
+          }
+        } else if (!generation || !reusable || old?.generation !== generation) {
+          // A concurrent session renewal fails isSameWrite above. Only a
+          // verified session with an unusable key can discard this copy.
+          stale = generation
+          return
+        }
+      }
+      if (old && reusable) {
+        entry = { ...old, expires }
+      } else {
+        if (!fresh) return
+        if (old && purpose === REMINDER_KEY) retireGeneration(store, old.generation)
+        entry = fresh
+        if (names) for (const [name, value] of names) store.put(value, 'replica:' + name)
+      }
+      if (!snapshot.identity) store.put(identity, SESSION_IDENTITY_KEY)
+      try {
+        if (!old || entry.generation !== old.generation || old.expires !== expires) store.put(entry, purpose)
+        // Reserve only after all writes were queued and while the secure
+        // transaction still serializes competing opt-ins and sign-outs.
+        if (create) {
+          store.put({ v: 1, generation: create.generation, owner, server, profile, identity }, REPLICA_OPT_IN)
+          localStorage.setItem(OFFLINE_GENERATION, create.generation)
+        }
+      } catch {
+        store.transaction.abort()
+      }
+    }
+  })).catch(error => {
+    if (create && offlineGeneration() === create.generation) {
+      if (create.rebuildFrom) localStorage.setItem(OFFLINE_GENERATION, 'rebuild:' + create.rebuildFrom)
+      else localStorage.removeItem(OFFLINE_GENERATION)
+    }
+    throw error
+  })
+  if (stale && valid()) {
+    // Deletion changes the generation fence itself. Do it in a separate
+    // transaction conditional on the same key, after the admission guard.
+    const generation = stale
+    await removeReplica(generation, () => offlineGeneration() === generation || offlineGeneration() === 'rebuild:' + generation, true)
+  }
+  return valid() ? entry : null
+}
+
 /** Delete the durable session, its owner and its key (inside a readwrite transaction). */
 function deleteStoredSession(store: IDBObjectStore): void {
+  revokeDeviceKeys(store)
   store.delete(SESSION_KEY)
   store.delete(SESSION_OWNER_KEY)
   store.delete(SESSION_WRAP_KEY)
@@ -374,6 +571,7 @@ function writeWrappedSession(value: string, owner: string | null, identity: Sess
       const { record, key } = await wrapSession(value)
       let written = false
       await withCommittedStore(store => withAccountStorageGuard(store, current, () => {
+        revokeDeviceKeys(store, entry => samePrincipal(entry, owner, identity))
         store.put(record, SESSION_KEY)
         store.put(key, SESSION_WRAP_KEY)
         if (owner) store.put(owner, SESSION_OWNER_KEY)
@@ -534,7 +732,10 @@ export async function secureClear(current?: () => boolean): Promise<void> {
   removeTabSession()
   setSessionScope(null)
   try {
-    await serialized(() => withCommittedStore(store => withAccountStorageGuard(store, current, () => store.clear())))
+    await serialized(() => withCommittedStore(store => withAccountStorageGuard(store, current, () => {
+      revokeDeviceKeys(store)
+      store.clear()
+    })))
   } catch (error) {
     if (current) throw error
   }
@@ -560,6 +761,7 @@ export async function secureClearIfSession(accept: (session: string | null) => P
       const req = store.get(SESSION_KEY)
       req.onsuccess = () => {
         if (record === undefined ? req.result !== undefined : !isSameWrite(req.result, record as WrappedSession | string)) return
+        revokeDeviceKeys(store)
         store.clear()
         cleared = true
       }

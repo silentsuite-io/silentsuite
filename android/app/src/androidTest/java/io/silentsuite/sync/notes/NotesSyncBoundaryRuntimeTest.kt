@@ -2472,7 +2472,7 @@ class NotesSyncBoundaryRuntimeTest {
         val account = newAccount("gen-delete")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-delete")
         val notebook = uploadNotebook("Work")
-        val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        val note = uploadNote(notebook, STORE_CHECK_TITLE, "First draft", mtime = 1_000L)
         val keep = uploadNote(notebook, "Keep", "Stays", mtime = 1_500L)
         syncNow(account, "gen-delete")
         val store = pending(account, "gen-delete")
@@ -2507,7 +2507,7 @@ class NotesSyncBoundaryRuntimeTest {
             answerDelete(scenario)
             waitUntil("the note list") { noteList(scenario) != null }
             waitUntil("the note to leave the list") { noteList(scenario)?.renderedNotes?.map { it.uid } == listOf(keep.uid) }
-            val onDisk = assertNothingPlainOnDisk(store, listOf("Plan", "First draft")).values.single()
+            val onDisk = assertNothingPlainOnDisk(store, listOf(STORE_CHECK_TITLE, "First draft")).values.single()
             assertEquals(PendingEntry.State.DELETE, onDisk.state)
             val tombstone = decryptThroughStoredCopy(store, onDisk)
             assertTrue("the item the editor showed, marked deleted", tombstone.isDeleted)
@@ -2688,10 +2688,13 @@ class NotesSyncBoundaryRuntimeTest {
     @Test fun aNoteMovedInTheEditorOpensInItsNewNotebookAndARunCreatesItThereBeforeDeletingTheOriginal() {
         val account = newAccount("gen-move")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-move")
-        val work = uploadNotebook("Work")
-        val home = uploadNotebook("Home")
+        // The scan includes the plain UID headers. Spaces keep the notebook names out of the UID alphabet.
+        val workName = "Work notebook"
+        val homeName = "Home notebook"
+        val work = uploadNotebook(workName)
+        val home = uploadNotebook(homeName)
         // Metadata another client wrote, with a field this app does not know.
-        val written = TestMsgPack.encode(linkedMapOf("name" to "Plan", "mtime" to 1_000L, "x-other-client" to "kept"))
+        val written = TestMsgPack.encode(linkedMapOf("name" to STORE_CHECK_TITLE, "mtime" to 1_000L, "x-other-client" to "kept"))
         val note = uploadRawNote(work, written, "First draft")
         syncNow(account, "gen-move")
         val store = pending(account, "gen-move")
@@ -2699,9 +2702,9 @@ class NotesSyncBoundaryRuntimeTest {
         pinNetwork(NotesNetworkPolicy.Connection.OTHER)
         ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-move")).use { scenario ->
             awaitSettled(identity)
-            openEditor(scenario, "Work", note.uid)
+            openEditor(scenario, workName, note.uid)
             chooseMove(scenario)
-            assertEquals("only the other notebook", listOf("Home"), moveChoices(scenario))
+            assertEquals("only the other notebook", listOf(homeName), moveChoices(scenario))
             // Restored in a new app process, its answer moves nothing, and the screen asks again in this process.
             scenario.onActivity { activity ->
                 noteScreen(activity).childFragmentManager.executePendingTransactions()
@@ -2738,7 +2741,7 @@ class NotesSyncBoundaryRuntimeTest {
             assertEquals(PendingEntry.State.UPSERT to home, copy.state to copy.notebookUid)
             assertTrue("the copy is sent first", copy.version < delete.version)
             // Neither the text nor the title, nor the name of either notebook, whose copies the move writes to the store.
-            assertNothingPlainOnDisk(store, listOf("First draft", "Plan", "Work", "Home"))
+            assertNothingPlainOnDisk(store, listOf("First draft", STORE_CHECK_TITLE, workName, homeName))
             val made = decryptThroughStoredCopy(store, copy)
             assertEquals("First draft", made.contentString)
             assertArrayEquals("every field another client wrote, byte for byte", written, made.metaRaw)
@@ -2759,7 +2762,7 @@ class NotesSyncBoundaryRuntimeTest {
         assertEquals("First draft", onServer.contentString)
         assertArrayEquals(written, onServer.metaRaw)
         assertTrue("the original is deleted", itemManager(work).fetch(note.uid).isDeleted)
-        assertEquals(setOf("Plan"), cachedNotes(account, home))
+        assertEquals(setOf(STORE_CHECK_TITLE), cachedNotes(account, home))
         assertTrue(cachedNotes(account, work).isEmpty())
         assertTrue("nothing is left waiting", pendingHeaders(account, "gen-move").isEmpty())
         assertSucceeded(status(account, "gen-move"))
@@ -6294,7 +6297,7 @@ class NotesSyncBoundaryRuntimeTest {
 
                 // A tap on "docs" asks; Cancel starts nothing.
                 tapText(scenario, links, "docs")
-                waitUntil("the question") { linkQuestion(scenario) != null }
+                waitUntil("the question to take focus") { linkQuestion(scenario, requireFocus = true) != null }
                 assertEquals("https://example.com/docs?q=1", linkQuestion(scenario))
                 // A view's text direction is resolved when it is first measured: read it once the address is laid out.
                 waitUntil("the address laid out") {
@@ -6354,7 +6357,7 @@ class NotesSyncBoundaryRuntimeTest {
                 // address does, not letters that pass for bank.example.
                 val bank = renderedTexts(scenario).single { it.text.toString() == "bank" }
                 tapText(scenario, bank, "bank")
-                waitUntil("the bank question") { linkQuestion(scenario) == "https://b%D0%B0nk.example/" }
+                waitUntil("the bank question to take focus") { linkQuestion(scenario, requireFocus = true) == "https://b%D0%B0nk.example/" }
                 scenario.onActivity { activity ->
                     val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
                     val site = dialog.findViewById<TextView>(R.id.note_link_host)!!.text.toString()
@@ -6366,7 +6369,7 @@ class NotesSyncBoundaryRuntimeTest {
                 waitUntil("focus back on the bank link") { focusedBack.size == 2 && focusedBack.last() === bank }
                 // A row that shows other text by the time of Cancel, as after a reload rebound the list, gets no focus.
                 tapText(scenario, bank, "bank")
-                waitUntil("the bank question again") { linkQuestion(scenario) == "https://b%D0%B0nk.example/" }
+                waitUntil("the bank question to take focus again") { linkQuestion(scenario, requireFocus = true) == "https://b%D0%B0nk.example/" }
                 scenario.onActivity { activity ->
                     bank.text = "bank"
                     (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
@@ -6407,7 +6410,7 @@ class NotesSyncBoundaryRuntimeTest {
                     val (row, id) = checkNotNull(actions[label]) { "no action $label in ${actions.keys}" }
                     val before = focusedBack.size
                     scenario.onActivity { _ -> assertTrue(row.performAccessibilityAction(id, null)) }
-                    waitUntil("the question for $label") { linkQuestion(scenario) == address }
+                    waitUntil("the question for $label to take focus") { linkQuestion(scenario, requireFocus = true) == address }
                     scenario.onActivity { activity ->
                         val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
                         // The last one is put away as Back or a tap outside does; it gives focus back too.
@@ -6424,7 +6427,7 @@ class NotesSyncBoundaryRuntimeTest {
                 }
                 val beforeCell = focusedBack.size
                 tapText(scenario, payCell, "Pay")
-                waitUntil("the question from the cell") { linkQuestion(scenario) == "https://bank.example/pay" }
+                waitUntil("the question from the cell to take focus") { linkQuestion(scenario, requireFocus = true) == "https://bank.example/pay" }
                 scenario.onActivity { activity ->
                     (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
                 }
@@ -6553,6 +6556,7 @@ class NotesSyncBoundaryRuntimeTest {
      * pull request, and asserted only to be under a minute, so a slow emulator cannot fail the case.
      */
     @Test fun aOneMegabyteNoteIsFormattedOffTheMainThreadWhileTheScreenAnswers() {
+        Log.i(EDITOR_LOG, "1 MB note process heap limit in bytes: ${Runtime.getRuntime().maxMemory()}")
         val account = newAccount("gen-editor-large")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-large")
         pending(account, "gen-editor-large")
@@ -7726,8 +7730,13 @@ class NotesSyncBoundaryRuntimeTest {
     }
 
     /** The address the open link question shows, or null while none shows. */
-    private fun linkQuestion(scenario: ActivityScenario<NotesActivity>): String? = onEditor(scenario) { screen ->
-        screen.linkDialog?.dialog?.takeIf { it.isShowing }?.findViewById<TextView>(R.id.note_link_address)?.text?.toString()
+    private fun linkQuestion(scenario: ActivityScenario<NotesActivity>, requireFocus: Boolean = false): String? = onEditor(scenario) { screen ->
+        val dialog = screen.linkDialog?.dialog?.takeIf { it.isShowing } ?: return@onEditor null
+        val address = dialog.findViewById<TextView>(R.id.note_link_address) ?: return@onEditor null
+        // A showing dialog can still be taking focus. Before Cancel, wait for both windows to
+        // observe the transfer so the editor waits for focus to return when the dialog closes.
+        if (requireFocus && (!address.hasWindowFocus() || screen.view?.hasWindowFocus() != false)) return@onEditor null
+        address.text?.toString()
     }
 
     /** Catches every start of an activity for [action] on a [scheme] address, so no other app opens, and keeps the intents. */

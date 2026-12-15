@@ -1,3 +1,4 @@
+import type { OfflineResume } from './offline-resume'
 import type { SyncPageConsumer } from '@silentsuite/core'
 import type * as Core from '@silentsuite/core'
 import { getAll as getQueuedMutations } from './offline-queue'
@@ -99,7 +100,7 @@ function domainProjection(core: typeof Core, domain: Domain, collectionUid: stri
   })
 }
 
-export function createWebPageConsumer(core: typeof Core, account: unknown, epoch: number, active = () => true): SyncPageConsumer {
+export function createWebPageConsumer(core: typeof Core, account: unknown, epoch: number, active = () => true, offline?: OfflineResume): SyncPageConsumer {
   type Witness = { item: Item; revision: string | null }
   // An unchanged poll can reuse this index. Local writes publish a fresh SDK map.
   const indexes = new WeakMap<Map<string, any>, Map<string, Map<string, Witness>>>()
@@ -118,6 +119,11 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     }
     return index.get(collectionUid) ?? new Map<string, Witness>()
   }
+  let discovering: Promise<void> | undefined
+  function rediscover() {
+    discovering ??= useEtebaseStore.getState().reconcileCollections()
+      .catch(() => undefined).finally(() => { discovering = undefined })
+  }
   // Where the poll's read of each notes notebook began, for `collectionLive`.
   const notebookReadStarts = new Map<string, number>()
   function publishDomainStatus(domain: Domain, status: 'loaded' | 'failed') {
@@ -130,6 +136,16 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
   return {
     active,
     owns: type => domains.has(type),
+    accepted: offline ? (type, pages, group) => {
+      const domain = domains.get(type)
+      const state = useEtebaseStore.getState()
+      if (!domain || state.account !== account || !offline.allowed(type)) return
+      const expected = group ? state.collections[domain].map(c => c.uid) : undefined
+      offline.accepted(type, pages, expected)
+      if (pages.some(({ collection }) => state.collections[domain].find(c => c.uid === collection.uid)?.accessLevel !== collection.accessLevel)) {
+        rediscover()
+      }
+    } : undefined,
     observeStage(type, stage, succeeded, startedAt, error) {
       const domain = domains.get(type)
       if (domain && useEtebaseStore.getState().account === account) {
@@ -140,7 +156,14 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     },
     needsDomainSnapshot: type => {
       const domain = domains.get(type)
-      return !!domain && useEtebaseStore.getState().domainLoadState[domain] !== 'loaded'
+      if (!domain) return false
+      const state = useEtebaseStore.getState()
+      if (state.domainLoadState[domain] !== 'loaded') return true
+      // A local create can reach the engine before the next discovery.
+      // Its first page needs a new manifest containing the whole group.
+      if (!offline?.allowed(type)) return false
+      const members = offline.members.get(type)
+      return !offline.covered.has(type) || !members || state.collections[domain].some(c => !members.has(c.uid))
     },
     domainSnapshotApplied: type => {
       const domain = domains.get(type)
@@ -154,9 +177,15 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (!domain || !active() || !isCurrentAccountEpoch(epoch) || (domain === 'notes' && !androidDomainVisible(domain))) return
       const state = useEtebaseStore.getState()
       if (state.account !== account || !state.collections[domain].some(c => c.uid === collectionUid)) return
+      if (offline?.covered.has(type)) return
       if (state.domainLoadState[domain] !== 'failed') publishDomainStatus(domain, 'failed')
     },
     collectionDeleted(type, collectionUid) {
+      if (offline?.current() && active() && domains.has(type) && useEtebaseStore.getState().account === account) {
+        // A 404 may be transient. Only a complete listing authorizes removal.
+        rediscover()
+        return
+      }
       // Notes only: the server accepts note writes into a deleted notebook, which then left the
       // list with it at the next Sync now or reload, so the notebook is removed from view now.
       // A notebook the poll could not find (no longer shared) is reconciled the same way: the
@@ -179,12 +208,14 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (domain === 'notes') notebookReadStarts.set(collectionUid, notebookReadStart())
       const notesAccess = captureAndroidNotesAccess(domain)
       if (!notesAccess()) throw new core.SyncPageDeferred('Notes ownership changed')
+      const coverageEpoch = offline?.coverageEpoch(type)
       const before = capture(collectionUid)
       const shownBefore = visibleRows(domain)
       return async (items, snapshot, current) => {
         const guard = () => {
           assertCurrentAccountEpoch(epoch)
           const state = useEtebaseStore.getState()
+          if (coverageEpoch !== offline?.coverageEpoch(type)) throw new core.SyncPageDeferred('Offline coverage retired')
           if (!notesAccess() || !active() || !current() || state.account !== account || !state.collections[domain].some(c => c.uid === collectionUid)) {
             throw new core.SyncPageDeferred('Collection changed during sync')
           }
@@ -229,10 +260,12 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
         const queue = useSyncStore.getState()
         const owner = captureOfflineQueueAccountGuard(useEtebaseStore.getState())
         const protectedRows = new Set<string>()
-        if (owner && (domain === 'tasks' || domain === 'calendar') &&
-          (queue.pendingQueueCount || queue.failedQueueCount || queue.heldQueueCount)) {
+        if (owner && (offline || ((domain === 'tasks' || domain === 'calendar') &&
+          (queue.pendingQueueCount || queue.failedQueueCount || queue.heldQueueCount)))) {
           for (const entry of await getQueuedMutations(owner)) {
             if (entry.collectionType !== domain || entry.accountFingerprint !== owner.accountFingerprint) continue
+            if (entry.type === 'replica-intent' || entry.held) continue
+            if (entry.confirmedTargetUid) protectedRows.add(entry.confirmedTargetUid)
             if (entry.itemUid) protectedRows.add(entry.itemUid)
             if (entry.tempId) protectedRows.add(entry.tempId)
           }

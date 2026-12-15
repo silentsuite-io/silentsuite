@@ -2105,8 +2105,10 @@ describe('kept changes to items that changed on the server since (#1267)', () =>
 
     expect(await restoreKeptChanges({ ...input(), itemRevision: async () => { throw new Error('synthetic network failure') } }))
       .toEqual({ restored: 0, unreadable: 0, unreadableIds: [], changedIds: [] })
-    // Without a way to read it, the same.
-    expect(await restoreKeptChanges(input())).toEqual({ restored: 0, unreadable: 0, unreadableIds: [], changedIds: [] })
+    // A local open can defer the check without returning anything for replay.
+    const deferred = vi.fn()
+    expect(await restoreKeptChanges({ ...input(), onDeferredRevision: deferred })).toEqual({ restored: 0, unreadable: 0, unreadableIds: [], changedIds: [] })
+    expect(deferred).toHaveBeenCalledOnce()
     expect([(await readKeptChangesSummary(fingerprint))?.count, (await getAll()).length]).toEqual([1, 0])
     expect(await restoreKeptChanges({ ...input(), itemRevision: async () => 'rev-1' })).toEqual({ restored: 1, unreadable: 0, unreadableIds: [], changedIds: [] })
   })

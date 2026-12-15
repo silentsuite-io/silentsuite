@@ -48,6 +48,9 @@ import {
   type ReplayCheckpoint,
   ReplayNotConfirmedError,
 } from '@/app/lib/offline-queue'
+import type { OfflineResume } from '@/app/lib/offline-resume'
+import type { AcceptedCollection } from '@/app/lib/offline-copy'
+import { offlineGeneration } from '@/app/lib/offline-generation'
 import { secureGet } from '@/app/lib/secure-storage'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
@@ -168,6 +171,7 @@ export interface InitialDomainLoadEvent {
   itemCount: number
   pageCount: number
   collectionCount: number
+  local?: { syncedAt: number; current: () => boolean }
 }
 
 export interface InitializeOptions {
@@ -274,7 +278,14 @@ export class EtebaseTeardownError extends Error {
  * starts that engine once; any other epoch ignores it.
  */
 let pendingSyncEngineStart: { accountEpoch: number; onSuccessfulPoll?: () => void } | null = null
-let syncSession: { epoch: number; onEngineReady: NonNullable<InitializeOptions['onEngineReady']>; isActive?: () => boolean; seeds: Map<string, string> } | undefined
+let syncSession: {
+  epoch: number
+  onEngineReady: NonNullable<InitializeOptions['onEngineReady']>
+  isActive?: () => boolean
+  seeds: Map<string, string | null>
+  offline?: OfflineResume
+  checkKept?: () => Promise<void>
+} | undefined
 
 /**
  * Construct, track, and start the SyncEngine for discovered collections.
@@ -291,7 +302,7 @@ async function startSyncEngine(
   onSuccessfulPoll?: () => void,
 ): Promise<any | null> {
   const session = syncSession?.epoch === accountEpoch ? syncSession : undefined
-  const consumer = session ? (await import('../lib/sync-page-consumer')).createWebPageConsumer(core, account, accountEpoch, () => syncSession === session && (session.isActive?.() ?? true)) : undefined
+  const consumer = session ? (await import('../lib/sync-page-consumer')).createWebPageConsumer(core, account, accountEpoch, () => syncSession === session && (session.isActive?.() ?? true), session.offline) : undefined
   assertCurrentAccountEpoch(accountEpoch)
   const engine = new core.SyncEngine({
     serverUrl: isDesktopBundle ? account.serverUrl : serverUrl,
@@ -384,8 +395,9 @@ async function loadInitialDomainItems(
   },
   accountEpoch: number,
   notesAccess: () => boolean,
-): Promise<{ itemCount: number; pageCount: number; seeds: Map<string, string> }> {
-  const seeds = new Map<string, string>()
+  capture?: AcceptedCollection[],
+): Promise<{ itemCount: number; pageCount: number; seeds: Map<string, string | null> }> {
+  const seeds = new Map<string, string | null>()
   let itemCount = 0
   let pageCount = 0
 
@@ -393,14 +405,17 @@ async function loadInitialDomainItems(
     let stoken: string | null = null
     let done = false
     const nextStoken = nextItemPageStoken()
+    const raw = capture ? [] as any[] : undefined
 
     while (!done) {
       if (!notesAccess() || !androidDomainVisible(key)) return { itemCount, pageCount, seeds }
-      const response = await core.listItems(account, collection, stoken)
+      // Double the server default on cold opens. Photo-heavy pages can be large at the 500-item cap.
+      const response = await core.listItems(account, collection, stoken, 100)
       assertCurrentAccountEpoch(accountEpoch)
       if (!notesAccess()) return { itemCount, pageCount, seeds }
       pageCount += 1
       for (const item of response.items) {
+        raw?.push(item)
         assertCurrentAccountEpoch(accountEpoch)
         if (item.isDeleted) continue
         if (key === 'notes') {
@@ -422,7 +437,8 @@ async function loadInitialDomainItems(
         itemCount += 1
       }
       done = response.done
-      if (done && response.stoken) seeds.set(collection.uid, response.stoken)
+      if (done && (response.stoken || capture)) seeds.set(collection.uid, response.stoken ?? null)
+      if (done && raw) capture!.push({ collection, items: raw, previous: null, next: response.stoken ?? null, done })
       if (!done) stoken = nextStoken(response)
     }
   }
@@ -2124,6 +2140,61 @@ function parseSealedFavoritePayload(plaintext: string): SealedFavoritePayload | 
   return value as SealedFavoritePayload
 }
 
+// Display only. The SDK maps, server revisions and resume cursors always belong
+// to the remote base. A queued body cannot prove a later conditional write.
+async function withQueuedEdits(
+  type: CollectionTypeKey, items: CachedContentItem[], guard: OfflineQueueAccountGuard,
+): Promise<CachedContentItem[]> {
+  const state = useEtebaseStore.getState()
+  const check = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  const entries = await getQueuedMutations(guard)
+  check()
+  const rows = new Map(items.map(item => [item.uid, item]))
+  const owners = new Set(state.collections[type].map(c => c.uid))
+  let cached: Awaited<ReturnType<typeof cacheGetItemsByType>> | undefined
+  for (const entry of entries) {
+    if (entry.accountFingerprint !== guard.accountFingerprint || entry.collectionType !== type || entry.type === 'replica-intent') continue
+    const uid = entry.itemUid ?? entry.tempId
+    if (!uid || !entry.collectionUid || !owners.has(entry.collectionUid)) continue
+    const old = rows.get(uid)
+    if (old && old.collectionUid !== entry.collectionUid) continue
+    if (entry.type === 'delete') {
+      rows.delete(uid)
+      continue
+    }
+    const collectionUid = entry.type === 'move' ? entry.targetCollectionUid : entry.collectionUid
+    if (!collectionUid || !owners.has(collectionUid)) continue
+    let content = entry.content
+    let meta: ItemMeta | undefined
+    if (entry.type === 'sealed-update') {
+      // Held text and prepared copies have their own recovery UI. Never
+      // substitute the display cache for a missing or unreadable seal.
+      if (entry.held || !entry.sealed || !entry.itemUid) continue
+      const opened = await cacheOpenQueuePayload(entry.sealed, guard.accountFingerprint + '|' + type + '|' + uid, guard.accountEpoch)
+      check()
+      if (opened.kind !== 'opened') continue
+      const payload = type === 'notes' ? parseSealedNotePayload(opened.plaintext)
+        : type === 'contacts' ? parseSealedFavoritePayload(opened.plaintext) : null
+      if (!payload) continue
+      content = payload.body.content
+      if (payload.kind === 'note') meta = payload.body.meta
+    } else if (content === undefined && entry.type === 'update' && (type === 'calendar' || type === 'tasks')) {
+      cached ??= await cacheGetItemsByType(type)
+      check()
+      content = cached.find(row => row.itemUid === uid && row.collectionUid === collectionUid)?.content
+    }
+    if (content === undefined) continue
+    // A move may have copied the target before the source delete failed.
+    // Keep the optimistic id until replay replaces it exactly once.
+    if (entry.confirmedTargetUid && rows.get(entry.confirmedTargetUid)?.collectionUid === collectionUid) {
+      rows.delete(entry.confirmedTargetUid)
+    }
+    rows.set(uid, { uid, collectionUid, content, meta, revision: null })
+  }
+  check()
+  return [...rows.values()]
+}
+
 /**
  * A contact record is proved only by its complete vCard text (#744): the parsed
  * model drops fields it does not keep, so text that differs anywhere is a
@@ -2615,6 +2686,8 @@ function getCollectionAccessLevel(collection: any): number | undefined {
 async function hydrateListStores(
   collections: Record<CollectionTypeKey, any[]>,
   accountEpoch = getAccountEpoch(),
+  only?: VisibleCollectionTypeKey,
+  current?: () => boolean,
 ): Promise<void> {
   const [calendarListStore, taskListStore, contactListStore, notebookStore] = await Promise.all([
     import('@/app/stores/use-calendar-list-store'),
@@ -2627,7 +2700,8 @@ async function hydrateListStores(
   // Mark active Birthdays calendars (from their encrypted content marker) before they
   // are listed, so a managed calendar is never shown as editable. Never throws.
   const fingerprint = useEtebaseStore.getState().accountFingerprint
-  if (fingerprint) {
+  if (current && !current()) return
+  if (fingerprint && (!only || only === 'calendar')) {
     await projectBirthdayMarkers({
       epoch: accountEpoch,
       fingerprint,
@@ -2635,6 +2709,7 @@ async function hydrateListStores(
     }, collections.calendar)
     assertCurrentAccountEpoch(accountEpoch)
   }
+  if (current && !current()) return
   // Saved with the list, so the next page load hides a Birthdays calendar until its marker is read.
   const markers = useBirthdayMarkerStore.getState().snapshot
   const markersRead = isBirthdayProjectionReady(markers, accountEpoch, fingerprint)
@@ -2649,7 +2724,7 @@ async function hydrateListStores(
           : unreadableIds.includes(uid) ? 'unknown' as const : 'none' as const
   )
 
-  calendarListStore.useCalendarListStore.getState().replaceCalendarsFromRemote(
+  if (!only || only === 'calendar') calendarListStore.useCalendarListStore.getState().replaceCalendarsFromRemote(
     collections.calendar.map((collection, index) => ({
       id: collection.uid,
       name: getCollectionName(collection, index === 0 ? 'Personal' : `Calendar ${index + 1}`),
@@ -2659,7 +2734,7 @@ async function hydrateListStores(
       birthdayMarker: birthdayMarkerOf(collection.uid),
     })),
   )
-  taskListStore.useTaskListStore.getState().replaceListsFromRemote(
+  if (!only || only === 'tasks') taskListStore.useTaskListStore.getState().replaceListsFromRemote(
     collections.tasks.map((collection, index) => ({
       id: collection.uid,
       name: getCollectionName(collection, index === 0 ? 'My Tasks' : `Task List ${index + 1}`),
@@ -2668,7 +2743,7 @@ async function hydrateListStores(
       accessLevel: getCollectionAccessLevel(collection),
     })),
   )
-  contactListStore.useContactListStore.getState().replaceListsFromRemote(
+  if (!only || only === 'contacts') contactListStore.useContactListStore.getState().replaceListsFromRemote(
     collections.contacts.map((collection, index) => ({
       id: collection.uid,
       name: getCollectionName(collection, index === 0 ? 'My Contacts' : `Contacts ${index + 1}`),
@@ -2677,7 +2752,7 @@ async function hydrateListStores(
       accessLevel: getCollectionAccessLevel(collection),
     })),
   )
-  notebookStore.useNotebookStore.getState().replaceListsFromRemote(
+  if (!only || only === 'notes') notebookStore.useNotebookStore.getState().replaceListsFromRemote(
     collections.notes.map((collection, index) => ({
       id: collection.uid,
       name: getCollectionName(collection, index === 0 ? 'Personal Notes' : `Notebook ${index + 1}`),
@@ -2687,7 +2762,7 @@ async function hydrateListStores(
     })),
   )
   // A complete collection refresh (including the last address book going away) may change birthdays.
-  requestBirthdayReconcile(accountEpoch)
+  if (!only) requestBirthdayReconcile(accountEpoch)
 }
 
 /**
@@ -2901,8 +2976,20 @@ function itemSaveNoun(type: CollectionTypeKey): string {
   return 'preferences'
 }
 
+// Preserve the revision that was displayed when the user requested a delete.
+// It may no longer be present in memory by the time the queue runs.
+function deleteProof(item: any) {
+  const revision = item?.encryptedItem?.lastEtag
+  return useEtebaseStore.getState().offlineReplayBlocked !== undefined && knownRevision(revision) && revision === item.etag
+    ? { expectedEtag: revision } : {}
+}
+
 function isDomainLoadedForBulkMutation(domainLoadState: DomainLoadState, type: CollectionTypeKey): boolean {
-  return domainLoadState[type] === 'loaded'
+  if (domainLoadState[type] !== 'loaded') return false
+  // Local completeness is enough for display, never for a destructive bulk operation.
+  const { offlineReplayBlocked, syncEngine } = useEtebaseStore.getState()
+  return offlineReplayBlocked === undefined ||
+    (!offlineReplayBlocked && navigator.onLine && syncEngine?.getStatus() === 'synced')
 }
 
 // ── File contact import uploads (opt-in) ──
@@ -3097,10 +3184,11 @@ interface EtebaseState {
   // (missing/invalid/corrupt local session) and re-unlocking would help.
   // Not set for offline errors or post-restore listing/sync failures.
   restoreBlocked: boolean
-  // Per-domain post-restore load outcome. 'loaded' means the app has a
-  // complete server view of the domain; 'failed'/'unknown' means bulk
-  // destructive operations must not trust the in-memory view.
+  // A loaded domain can still be an offline snapshot. Bulk operations
+  // additionally require successful discovery and a current engine.
   domainLoadState: DomainLoadState
+  /** A local snapshot confers no authority to replay before discovery. */
+  offlineReplayBlocked?: boolean
   // SyncEngine reference
   syncEngine: any | null
 }
@@ -3141,6 +3229,8 @@ interface EtebaseActions {
       contactAttempt?: ContactCreateAttempt
     },
   ) => Promise<string | null>
+
+  retireOfflineBase: (type: CollectionTypeKey, guard: OfflineQueueAccountGuard) => Promise<void>
 
   /** Execute a queued mutation remotely without ordinary offline fallback/requeue behavior. */
   replayQueuedMutation: (entry: QueueEntry, guard: OfflineQueueAccountGuard, checkpoint?: ReplayCheckpoint) => Promise<ConfirmedRemoteMutation>
@@ -3360,7 +3450,7 @@ interface EtebaseActions {
   /**
    * Fetch all items from the local cache for a collection type.
    */
-  fetchAllItems: (type: CollectionTypeKey, accountEpoch?: number) => Promise<CachedContentItem[]>
+  fetchAllItems: (type: CollectionTypeKey, accountEpoch?: number, display?: boolean) => Promise<CachedContentItem[]>
 
   /**
    * Re-fetch all items from the Etebase server for a collection type.
@@ -3434,12 +3524,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   isInitialized: false,
   restoreBlocked: false,
   domainLoadState: unknownDomainLoadState(),
+  offlineReplayBlocked: undefined,
   syncEngine: null,
 
   initialize: async (options?: InitializeOptions) => {
     const accountEpoch = getAccountEpoch()
     const sessionStartedAt = Date.now()
     syncSession = options?.onEngineReady ? { epoch: accountEpoch, onEngineReady: options.onEngineReady, isActive: options.isActive, seeds: new Map() } : undefined
+    const session = syncSession
     const originalBinding = boundLogoutGeneration()
     const logoutGenerationAtStart = readLogoutGeneration()
     const boundary = captureSessionBoundary(true, logoutGenerationAtStart)
@@ -3505,7 +3597,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       establishLogoutGeneration(logoutGenerationAtStart)
       // Publishing the account lets the notes page reopen held text; kept changes return below.
       startKeptChangesReturn(accountEpoch)
-      set({ account, accountFingerprint })
+      let optedIn = false
+      try { optedIn = !!session && !!offlineGeneration() } catch { /* No local authority. */ }
+      set({ account, accountFingerprint, offlineReplayBlocked: optedIn ? true : undefined })
       assertCurrent()
       logger.debug('[etebase-store] Session restored')
       // Learn a login name changed elsewhere (hosted only; never blocks the restore).
@@ -3568,9 +3662,26 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const item = await core.fetchItemFresh(account, collection, record.itemUid as string)
           return item && !item.isDeleted ? item.etag : null
         }
-        const { unreadableIds, changedIds } = await kept.restoreKeptChanges({ account: account as unknown as KeepingAccount, accountFingerprint, accountEpoch, itemRevision })
-        assertCurrent()
-        await kept.reportUnreadableKeptChanges(unreadableIds.length + changedIds.length > 0 ? accountFingerprint : null, unreadableIds, changedIds)
+        const restore = async (online: boolean) => {
+          assertCurrent()
+          let deferredRevision = false
+          const { unreadableIds, changedIds } = await kept.restoreKeptChanges({
+            account: account as unknown as KeepingAccount, accountFingerprint, accountEpoch,
+            itemRevision: online ? itemRevision : undefined,
+            ...(optedIn && { onDeferredRevision: () => { deferredRevision = true } }),
+          })
+          assertCurrent()
+          await kept.reportUnreadableKeptChanges(unreadableIds.length + changedIds.length > 0 ? accountFingerprint : null, unreadableIds, changedIds)
+          return deferredRevision
+        }
+        // Return locally provable records before first paint. Leave the rest
+        // sealed until discovery succeeds, even if it takes a reconnect.
+        if (await restore(!optedIn) && optedIn && session) {
+          session.checkKept = async () => {
+            owners.clear()
+            if (!await restore(true)) session.checkKept = undefined
+          }
+        }
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
           throw new AccountBoundaryChangedError()
@@ -3582,6 +3693,81 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
       recordWebSyncStep(accountEpoch, 'session', 'recovered', sessionStartedAt)
 
+      const firstDomain = options?.firstDomain
+      const loadOrder = firstDomain
+        ? [...COLLECTION_DEFINITIONS.filter(([key]) => key === firstDomain),
+           ...COLLECTION_DEFINITIONS.filter(([key]) => key !== firstDomain)]
+        : COLLECTION_DEFINITIONS
+
+      // Local coverage is usable before discovery, but is never evidence
+      // that the remote account still grants access or has no newer changes.
+      let offline: OfflineResume | undefined
+      if (session && optedIn && cacheIsThisAccounts) {
+        const active = () => syncSession === session && (session.isActive?.() ?? true)
+        const assertSession = () => {
+          assertCurrent()
+          if (!active()) throw new AccountBoundaryChangedError()
+        }
+        try {
+          const { resumeOfflineCopy } = await import('../lib/offline-resume')
+          offline = await resumeOfflineCopy(account, active)
+        } catch { /* Continue with the ordinary online listing. */ }
+        assertSession()
+        if (!offline?.current()) offline = undefined
+        if (offline) {
+          session.offline = offline
+          for (const [key, domain] of loadOrder) {
+            if (!offline.allowed(domain) || !androidDomainVisible(key)) continue
+            const snapshot = await offline.read(domain)
+            assertSession()
+            if (!snapshot || !offline.allowed(domain)) continue
+            const maps = {
+              itemCache: new Map<string, any>(),
+              itemTypeMap: new Map<string, CollectionTypeKey>(),
+              itemCollectionMap: new Map<string, string>(),
+            }
+            const localCollections = snapshot.collections.map(({ collection, items }) => {
+              // Restore for display only. Online discovery supplies current permissions.
+              collection.encryptedCollection.accessLevel = 0
+              for (const item of items) {
+                if (key === 'notes' && !core.isMarkdownNoteItem(item.getMeta())) continue
+                maps.itemCache.set(item.uid, item)
+                maps.itemTypeMap.set(item.uid, key)
+                maps.itemCollectionMap.set(item.uid, collection.uid)
+              }
+              return collection
+            })
+            const current = () => offline!.allowed(domain) && androidDomainVisible(key)
+            if (!current()) continue
+            set(state => ({
+              ...buildInitialDomainPublish(state, key, maps, { ...state.domainLoadState, [key]: 'loaded' }, 'loaded'),
+              collections: { ...state.collections, [key]: localCollections },
+            }))
+            await hydrateListStores(get().collections, accountEpoch, key, current)
+            assertSession()
+            if (!current()) continue
+            const applied = await options?.onDomainLoaded?.({
+              type: key, status: 'loaded', itemCount: maps.itemCache.size, pageCount: 0,
+              collectionCount: localCollections.length, local: { syncedAt: snapshot.syncedAt, current },
+            })
+            assertSession()
+            if (!current()) continue
+            if (!applied) {
+              set(state => ({ domainLoadState: { ...state.domainLoadState, [key]: 'failed' } }))
+              continue
+            }
+            offline.covered.add(domain)
+            for (const { collection, cursor } of snapshot.collections) session.seeds.set(collection.uid, cursor)
+          }
+        }
+      }
+
+      if (!offline && optedIn) {
+        await session?.checkKept?.()
+        assertCurrent()
+        set({ offlineReplayBlocked: undefined })
+      }
+
       // 2. Discover existing collections. Only core domains get automatic defaults;
       // the first Notes notebook is created by the explicit Experimental opt-in.
       const discoveryStartedAt = Date.now()
@@ -3589,11 +3775,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       let collections: Record<CollectionTypeKey, any[]>
       // The account is published above, so a create can run while this listing is out. A boundary
       // change before its end below leaves it to `dropOtherAccountCreates`.
-      const listing = beginCollectionListing(accountEpoch)
+      const listing = offline ? null : beginCollectionListing(accountEpoch)
       try {
-        collections = await ensureCollectionsForAccount(account, core, accountEpoch)
+        if (offline) {
+          await get().reconcileCollections()
+          assertCurrent()
+          collections = get().collections
+        } else collections = await ensureCollectionsForAccount(account, core, accountEpoch)
       } catch (err) {
-        endCollectionListing(listing)
+        if (listing) endCollectionListing(listing)
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) {
           throw new AccountBoundaryChangedError()
         }
@@ -3609,16 +3799,16 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         void endSessionOnSyncRefusal(err)
         pendingSyncEngineStart = { accountEpoch, onSuccessfulPoll: options?.onSuccessfulPoll }
         const failedState: Partial<DomainLoadState> = {}
-        for (const [key] of COLLECTION_DEFINITIONS) {
-          if (androidDomainVisible(key)) failedState[key] = 'failed'
+        for (const [key, domain] of COLLECTION_DEFINITIONS) {
+          if (androidDomainVisible(key) && !offline?.covered.has(domain)) failedState[key] = 'failed'
         }
         set((state) => ({
           domainLoadState: { ...state.domainLoadState, ...failedState },
           isInitialized: true,
           restoreBlocked: false,
         }))
-        for (const [key] of COLLECTION_DEFINITIONS) {
-          if (!androidDomainVisible(key)) continue
+        for (const [key, domain] of COLLECTION_DEFINITIONS) {
+          if (!androidDomainVisible(key) || offline?.covered.has(domain)) continue
           await options?.onDomainLoaded?.({
             type: key,
             status: 'failed',
@@ -3639,14 +3829,16 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
         assertCurrentAccountEpoch(accountEpoch)
         // A collection created after this listing began that it omits stays (and the engine tracks it).
-        keepCreatedSinceListing(collections, get().collections, listing, LISTED_COLLECTION_TYPES)
-        set({ collections })
-        settleCreatedCollections(LISTED_COLLECTION_TYPES, listing)
+        if (listing) {
+          keepCreatedSinceListing(collections, get().collections, listing, LISTED_COLLECTION_TYPES)
+          set({ collections })
+          settleCreatedCollections(LISTED_COLLECTION_TYPES, listing)
+        }
       } finally {
-        endCollectionListing(listing)
+        if (listing) endCollectionListing(listing)
       }
       diagnostics.startPhase('hydrateLists')
-      await hydrateListStores(collections, accountEpoch)
+      if (!offline) await hydrateListStores(collections, accountEpoch)
       assertCurrentAccountEpoch(accountEpoch)
       diagnostics.completePhase('hydrateLists')
 
@@ -3658,15 +3850,12 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // overwriting user mutations made during that exposed window.
       let totalLoadedItemCount = 0
 
-      const domainLoadState = unknownDomainLoadState()
+      const domainLoadState = offline ? { ...get().domainLoadState } : unknownDomainLoadState()
 
-      const firstDomain = options?.firstDomain
-      const loadOrder = firstDomain
-        ? [...COLLECTION_DEFINITIONS.filter(([key]) => key === firstDomain),
-           ...COLLECTION_DEFINITIONS.filter(([key]) => key !== firstDomain)]
-        : COLLECTION_DEFINITIONS
-      for (const [key] of loadOrder) {
-        if (!androidDomainVisible(key)) continue
+      for (const [key, domain] of loadOrder) {
+        if (!androidDomainVisible(key) || offline?.covered.has(domain)) continue
+        const coverageEpoch = offline?.coverageEpoch(domain)
+        const capture: AcceptedCollection[] | undefined = offline?.allowed(domain) ? [] : undefined
         const notesAccess = captureAndroidNotesAccess(key)
         const phase = `listItems:${key}` as const
         diagnostics.startPhase(phase)
@@ -3674,7 +3863,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const downloadStartedAt = Date.now()
         let itemCount = 0
         let pageCount = 0
-        let seeds: Map<string, string> | undefined
+        let seeds: Map<string, string | null> | undefined
         let status: InitialDomainLoadStatus
         const loadedMaps = {
           itemCache: new Map<string, any>(),
@@ -3687,7 +3876,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             itemCache: loadedMaps.itemCache,
             itemTypeMap: loadedMaps.itemTypeMap,
             itemCollectionMap: loadedMaps.itemCollectionMap,
-          }, accountEpoch, notesAccess)
+          }, accountEpoch, notesAccess, capture)
           if (!notesAccess() || !androidDomainVisible(key)) {
             diagnostics.completePhase(phase, { collectionType: key, collectionCount: typedCollections.length,
               itemCount: counts.itemCount, pageCount: counts.pageCount })
@@ -3722,6 +3911,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         // Publish incrementally using the current live maps. Do not overwrite
         // previously painted domains with the snapshot from earlier awaits.
         assertCurrentAccountEpoch(accountEpoch)
+        if (coverageEpoch !== offline?.coverageEpoch(domain)) continue
+        const persist = status === 'loaded' && capture
+          ? offline?.prepare(domain, capture, typedCollections.map(c => c.uid)) : undefined
         set((state) => buildInitialDomainPublish(state, key, loadedMaps, domainLoadState, status))
 
         const applyStartedAt = Date.now()
@@ -3745,7 +3937,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         }
         assertCurrentAccountEpoch(accountEpoch)
         if (syncSession?.epoch === accountEpoch) {
+          // A replay during projection also supersedes the prepared bytes and cursors.
+          if (coverageEpoch !== offline?.coverageEpoch(domain)) continue
           if (applied && seeds) {
+            if (capture && offline) {
+              offline.covered.add(domain)
+              offline.members.set(domain, new Set(typedCollections.map(c => c.uid)))
+            }
+            persist?.()
             for (const [uid, token] of seeds) syncSession.seeds.set(uid, token)
           } else if (status === 'loaded' && !applied) {
             domainLoadState[key] = 'failed'
@@ -3842,7 +4041,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       logger.warn(`[etebase-store] Cannot delete ${type} collection ${collectionUid}: missing account or collection`)
       return false
     }
-    if (!isDomainLoadedForBulkMutation(domainLoadState, type)) {
+    if (!isDomainLoadedForBulkMutation(domainLoadState, type) || (get().offlineReplayBlocked !== undefined && !canWriteCollection(collection))) {
       showErrorToast(incompleteLoadMessage())
       logger.warn(`[etebase-store] Refusing to delete ${type} collection before domain load completes`)
       return false
@@ -3981,6 +4180,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   reconcileCollections: async (scope) => {
     const accountEpoch = getAccountEpoch()
     const { account, syncEngine, accountFingerprint } = get()
+    const offline = syncSession?.epoch === accountEpoch ? syncSession.offline : undefined
+    if (offline && !scope) set({ offlineReplayBlocked: true })
     if (!account) {
       logger.warn('[etebase-store] Cannot reconcile collections: no account')
       return
@@ -4009,12 +4210,17 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       })
       recordWebSyncStep(accountEpoch, 'discovery', 'recovered', discoveryStartedAt)
       assertCurrentAccountEpoch(accountEpoch)
+      if (!scope && offline && syncSession?.offline === offline) {
+        await syncSession.checkKept?.()
+        assertCurrentAccountEpoch(accountEpoch)
+      }
       // A notes notebook found deleted or unreadable that this listing shows again is live.
       notebooksListedLive(activeCollections.notes.map((collection) => collection.uid), listingStart, accountEpoch)
       // A collection created after this listing began that it omits stays, with its items and queued work.
       const keptUids = keepCreatedSinceListing(activeCollections, get().collections, listing, listedTypes)
       const removedCollections = new Set<string>()
       const cleanupPromises: Promise<unknown>[] = []
+      const incomplete: Partial<DomainLoadState> = {}
       let removedCollectionCount = 0
 
       for (const [type, colType] of COLLECTION_DEFINITIONS) {
@@ -4038,13 +4244,33 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
         }
 
+        let clearAlarms: Promise<void> | undefined
+        const removedFromDisk = offline?.members.get(colType)
+        const revoked = removedUids.size > 0 || (removedFromDisk && [...removedFromDisk].some(uid => !activeUids.has(uid)))
+        if (offline && (revoked || [...activeUids].some(uid => !previousUids.has(uid)))) {
+          // A delta cannot establish new membership. Drop old coverage before
+          // replay and request one all-or-nothing snapshot of the new group.
+          for (const uid of previousUids) syncSession?.seeds.delete(uid)
+          if (activeUids.size) incomplete[type] = 'unknown'
+          if (revoked) {
+            cleanupPromises.push(offline.invalidate(colType))
+            if (type === 'calendar') {
+              // The calendar store change reschedules surviving reminders.
+              // Finish the old clear before triggering that change.
+              clearAlarms = import('../lib/notification-alarms').then(m => m.clearReminderRecords(offline.current))
+              cleanupPromises.push(clearAlarms)
+            }
+          } else offline.covered.delete(colType)
+        }
+
         for (const collectionUid of removedUids) {
           assertCurrentAccountEpoch(accountEpoch)
           removedCollectionCount++
           untrackCollectionWithSyncEngine(syncEngine, collectionUid)
           removedCollections.add(collectionUid)
           cleanupPromises.push(removeQueuedMutationsForCollection(type, collectionUid, true, accountEpoch, accountFingerprint))
-          cleanupPromises.push(removeItemsFromDomainStore(type, collectionUid, undefined, accountEpoch))
+          const remove = () => removeItemsFromDomainStore(type, collectionUid, undefined, accountEpoch)
+          cleanupPromises.push(clearAlarms ? clearAlarms.finally(remove) : remove())
         }
 
         for (const collection of activeCollections[type]) {
@@ -4077,13 +4303,27 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         return {
           collections: scope ? { ...state.collections, notes: activeCollections.notes } : activeCollections,
           itemCache, itemTypeMap, itemCollectionMap,
-          domainLoadState: { ...state.domainLoadState, ...emptyDomainState },
+          domainLoadState: { ...state.domainLoadState, ...incomplete, ...emptyDomainState },
         }
       })
       settleCreatedCollections(listedTypes, listing)
       await Promise.all(cleanupPromises)
       assertCurrentAccountEpoch(accountEpoch)
       await hydrateListStores(get().collections, accountEpoch)
+
+      if (offline && offline.current()) {
+        for (const [type, domain] of COLLECTION_DEFINITIONS) {
+          if ((syncEngine || pendingSyncEngineStart) && (!scope || scope === type) && !activeCollections[type].length && !offline.covered.has(domain)) {
+            offline.accepted(domain, [], [])
+          }
+        }
+      }
+      // Successful discovery authorizes replay even if this session has
+      // permanently lost permission to use the local copy.
+      if (offline && !scope && syncSession?.offline === offline && syncSession.isActive?.() !== false && get().account === account) {
+        assertCurrentAccountEpoch(accountEpoch)
+        set({ offlineReplayBlocked: false })
+      }
 
       // Initial discovery failed before the SyncEngine started: start it once
       // now that discovery succeeded for the same account.
@@ -4437,7 +4677,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       logger.warn(`[etebase-store] Cannot clear ${type} collection ${collectionUid}: missing account or collection`)
       return 0
     }
-    if (!isDomainLoadedForBulkMutation(domainLoadState, type)) {
+    if (!isDomainLoadedForBulkMutation(domainLoadState, type) || (get().offlineReplayBlocked !== undefined && !canWriteCollection(collection))) {
       showErrorToast(incompleteLoadMessage())
       logger.warn(`[etebase-store] Refusing to clear ${type} collection before domain load completes`)
       return 0
@@ -4523,7 +4763,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             if (alreadyDeleted.has(uid)) continue
             try {
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-              await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid: uid }, offlineQueueGuard)
+              await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid: uid, ...deleteProof(itemCache.get(uid)) }, offlineQueueGuard)
               assertOfflineQueueAccountGuard(offlineQueueGuard, get())
               queuedUids.push(uid)
             } catch (queueErr) {
@@ -4568,6 +4808,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
+  retireOfflineBase: async (type, guard) => {
+    assertOfflineQueueAccountGuard(guard, get())
+    const session = syncSession
+    if (session?.epoch !== guard.accountEpoch || !session.offline) throw new AccountBoundaryChangedError()
+    await session.offline.replayed(keyToCollectionType(type), () => syncSession === session &&
+      isCurrentAccountEpoch(guard.accountEpoch) && get().accountFingerprint === guard.accountFingerprint)
+  },
+
   replayQueuedMutation: async (entry, accountGuard, checkpoint = async () => {}) => {
     const guard = isAndroidBundle && entry.collectionType === 'notes'
       ? { ...accountGuard, notesAccess: captureAndroidNotesAccess('notes', accountGuard.accountFingerprint) }
@@ -4576,6 +4824,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     assertOfflineQueueAccountGuard(guard, get())
     const { account, collections, itemCache, itemCollectionMap } = get()
     if (!account) throw new ReplayNotConfirmedError('Replay requires an active Etebase account')
+    if (get().offlineReplayBlocked) throw new ReplayNotConfirmedError('Waiting for collection discovery')
 
     if (entry.type === 'replica-intent') {
       const { replayConnectedIntent } = await import('./connected-calendars')
@@ -4586,6 +4835,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       throw new ReplayNotConfirmedError('Connected calendars require an encrypted provider operation.')
     }
 
+    const resumed = get().offlineReplayBlocked === false
+    if (resumed) {
+      for (const uid of [entry.collectionUid, entry.targetCollectionUid]) {
+        if (uid && !canWriteCollection(resolveCollection(collections, entry.collectionType, uid))) {
+          throw new ReplayNotConfirmedError('Collection access changed')
+        }
+      }
+    }
     const requireCollection = (uid: string | undefined, role: string) => {
       if (!uid) throw new ReplayNotConfirmedError(`Replay requires a ${role} collection UID`)
       const resolved = resolveCollection(collections, entry.collectionType, uid)
@@ -4673,24 +4930,44 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!entry.itemUid) throw new ReplayNotConfirmedError('Replay requires an item UID')
       if (!entry.collectionUid) throw new ReplayNotConfirmedError('Replay item collection ownership is unavailable')
       const cached = itemCache.get(entry.itemUid)
-      if (cached) {
+      if (cached && !resumed) {
         if (itemCollectionMap.get(entry.itemUid) !== entry.collectionUid) {
           throw new ReplayNotConfirmedError('Replay item collection ownership is unavailable')
         }
         return cached
       }
-      // Nothing in memory, for example after a reload while offline whose queue
-      // outlived the item maps: fetch the item from its owning collection.
+      // A local SDK object is for display. Re-read the owner even when the
+      // item was present at startup, before a poll validated its revision.
       const collection = requireCollection(entry.collectionUid, 'owner')
       const remote = await findRemoteItemByUid(collection, entry.itemUid)
       if (!remote) return null
-      publishConfirmedReplayItem(remote, entry.itemUid, collection.uid)
+      if (!resumed) publishConfirmedReplayItem(remote, entry.itemUid, collection.uid)
       return remote
     }
     const requireItem = async () => {
       const item = await findItem()
       if (!item) throw new ReplayNotConfirmedError('Replay item is unavailable')
       return item
+    }
+
+    const update = async (collection: any, item: any, content: string, meta?: ItemMeta) => {
+      if (!resumed) return core.updateItem(account, collection, item, content, meta, ...beforeDispatch)
+      const revision = entry.expectedEtag ?? core.savedRevisionOf(item)
+      if (!revision) throw new ReplayNotConfirmedError('Missing replay revision')
+      const result = await core.updateItemIfUnchanged(account, collection, item, content, meta, {
+        etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
+      })
+      if (result.kind === 'conflict') throw new ReplayNotConfirmedError('Replay item changed')
+      publishConfirmedReplayItem(result.item, item.uid, collection.uid)
+    }
+    const drop = async (collection: any, item: any) => {
+      if (!resumed) return core.deleteItem(account, collection, item)
+      const revision = entry.expectedEtag ?? core.savedRevisionOf(item)
+      if (!revision) throw new ReplayNotConfirmedError('Missing replay revision')
+      const result = await core.deleteItemIfUnchanged(account, collection, item, {
+        etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
+      })
+      if (result.kind === 'conflict') throw new ReplayNotConfirmedError('Replay item changed')
     }
 
     switch (entry.type) {
@@ -4728,7 +5005,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const collection = requireCollection(entry.collectionUid, 'owner')
         const item = await requireItem()
         assertOfflineQueueAccountGuard(guard, get())
-        await core.updateItem(account, collection, item, content, itemMeta, ...beforeDispatch)
+        await update(collection, item, content, itemMeta)
         assertOfflineQueueAccountGuard(guard, get())
         return { remoteMutationConfirmed: true }
       }
@@ -4775,7 +5052,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const bodyDigest = await digestOf(payload.body.content, noteMeta ? { name: noteMeta.name } : undefined)
         assertOfflineQueueAccountGuard(guard, get())
         // The child is proved against the original base only, never against a fresher revision.
+        let alreadySaved = false
         const proves = async (child: any): Promise<boolean> => {
+          alreadySaved = false
           if (child.isDeleted) return false
           if (payload.base.revision !== null && core.savedRevisionOf(child) === payload.base.revision) return true
           const raw = await child.getContent()
@@ -4784,6 +5063,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           const digest = await digestOf(text, kind === 'note' ? child.getMeta() : undefined)
           assertOfflineQueueAccountGuard(guard, get())
           if (digest === null) return false
+          alreadySaved = resumed && digest === bodyDigest
           return digest === payload.base.digest || payload.prior.includes(digest) || digest === bodyDigest
         }
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -4823,11 +5103,14 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (!live?.sealed || live.id !== entry.id || live.rev !== rev || live.held) {
             throw new ReplayNotConfirmedError('Sealed custody changed during replay')
           }
-          const written = await core.updateItemIfUnchanged(account, collection, child, payload.body.content, noteMeta, {
-            etagOverride: provedRevision,
-            deps: [collection.item],
-            beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
-          })
+          // A previous attempt may have committed before the tab closed or
+          // the offline base could be retired. Acknowledge that exact body.
+          const written = alreadySaved ? { kind: 'saved' as const, etag: provedRevision }
+            : await core.updateItemIfUnchanged(account, collection, child, payload.body.content, noteMeta, {
+              etagOverride: provedRevision,
+              deps: [collection.item],
+              beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
+            })
           assertOfflineQueueAccountGuard(guard, get())
           // No row or item is published locally; the next refresh brings the server copy and its paired revision.
           // A contact write obliges no note editor; once this exact record is acknowledged, its queued overlay retires.
@@ -4935,7 +5218,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         // Already gone on the server (deleted elsewhere, or an earlier delete
         // whose response was lost): the wanted end state holds.
         if (!item) return { remoteMutationConfirmed: true }
-        await core.deleteItem(account, collection, item)
+        await drop(collection, item)
         assertOfflineQueueAccountGuard(guard, get())
         return { remoteMutationConfirmed: true }
       }
@@ -4947,7 +5230,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         if (sourceCollection.uid === targetCollection.uid) {
           const item = await requireItem()
           assertOfflineQueueAccountGuard(guard, get())
-          await core.updateItem(account, sourceCollection, item, entry.content, undefined, ...beforeDispatch)
+          await update(sourceCollection, item, entry.content)
           assertOfflineQueueAccountGuard(guard, get())
           return { remoteMutationConfirmed: true, itemUid: entry.itemUid }
         }
@@ -4969,7 +5252,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const sourceItem = await findRemoteItemByUid(sourceCollection, entry.itemUid)
         if (sourceItem) {
           assertOfflineQueueAccountGuard(guard, get())
-          await core.deleteItem(account, sourceCollection, sourceItem)
+          await drop(sourceCollection, sourceItem)
           assertOfflineQueueAccountGuard(guard, get())
         }
         publishConfirmedReplayItem(targetItem, targetItemUid, targetCollection.uid, entry.itemUid)
@@ -5332,7 +5615,8 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // The SDK changes its argument before dispatch. Keep the saved cache
       // behind a bundled task edit intact if that edit is refused.
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-      const source = isAndroidBundle && (type === 'tasks' || type === 'notes') ? item._clone() : item
+      const source = get().offlineReplayBlocked !== undefined || (isAndroidBundle && (type === 'tasks' || type === 'notes'))
+        ? item._clone() : item
       const updated = await core.updateItem(account, collection, source, content, options?.meta,
         ...(isAndroidBundle && type === 'notes' ? [() => assertOfflineQueueAccountGuard(offlineQueueGuard, get())] as const : []))
       assertCurrentAccountEpoch(accountEpoch)
@@ -5638,7 +5922,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
             if (!admitted) return await takeBackCopy()
           } else {
-            await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid }, offlineQueueGuard)
+            await enqueue({ type: 'delete', collectionType: type, collectionUid: sourceCollection.uid, itemUid, ...deleteProof(item) }, offlineQueueGuard)
             assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           }
           logger.warn(`[etebase-store] Offline after moving ${type}/${itemUid} - queued source delete`)
@@ -5798,7 +6082,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (isOfflineError(err)) {
         try {
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-          await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid }, offlineQueueGuard)
+          await enqueue({ type: 'delete', collectionType: type, collectionUid: collection.uid, itemUid, ...deleteProof(item) }, offlineQueueGuard)
           assertOfflineQueueAccountGuard(offlineQueueGuard, get())
           logger.warn(`[etebase-store] Offline — queued delete for ${type}/${itemUid}`)
           return 'queued'
@@ -5815,7 +6099,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  fetchAllItems: async (type: CollectionTypeKey, accountEpoch = getAccountEpoch()) => {
+  fetchAllItems: async (type: CollectionTypeKey, accountEpoch = getAccountEpoch(), display = false) => {
     assertCurrentAccountEpoch(accountEpoch)
     const notesAccess = captureAndroidNotesAccess(type)
     if (!notesAccess() || !androidDomainVisible(type)) return []
@@ -5841,6 +6125,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
 
     assertCurrentAccountEpoch(accountEpoch)
+    if (display && notesAccess() && get().offlineReplayBlocked !== undefined) {
+      const guard = captureOfflineQueueAccountGuard(get(), type)
+      if (!guard || guard.accountEpoch !== accountEpoch) throw new AccountBoundaryChangedError()
+      return withQueuedEdits(type, results, guard)
+    }
     return notesAccess() ? results : []
   },
 
@@ -6016,6 +6305,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         isInitialized: false,
         restoreBlocked: false,
         domainLoadState: unknownDomainLoadState(),
+        offlineReplayBlocked: undefined,
         syncEngine: null,
       })
       logger.debug('[etebase-store] Destroyed')

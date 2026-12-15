@@ -1195,3 +1195,68 @@ it('defers a whole failed-domain snapshot from zero and preserves a real sibling
   expect(outcome.mock.calls).toEqual([[false], [true]]);
   engine.stop();
 });
+
+it('captures only a complete applied delta and includes empty advances and rejected-token replacements', async () => {
+  const { account, mockItemManager } = createMockAccount();
+  const published: string[][] = [];
+  const accepted = vi.fn();
+  const engine = new SyncEngine(defaultOptions(), undefined, {
+    owns: () => true,
+    accepted,
+    begin: () => async items => ({
+      check() {},
+      publish() { published.push(items.map(i => i.uid)); },
+    }),
+  });
+  const a = createMockItem('a');
+  const b = createMockItem('b', true);
+  mockItemManager.list.mockResolvedValueOnce(createMockListResponse([a], 'partial', false))
+    .mockRejectedValueOnce(new Error('interrupted'))
+    .mockResolvedValueOnce(createMockListResponse([a], 'partial', false))
+    .mockResolvedValueOnce(createMockListResponse([b], 'end'))
+    .mockResolvedValueOnce(createMockListResponse([], 'empty'))
+    .mockRejectedValueOnce(new Error('stoken rejected'))
+    .mockResolvedValueOnce(createMockListResponse([a], 'recovered'));
+  engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'col-1');
+  engine.setStoken('col-1', 'seed');
+  try {
+    // @ts-expect-error partial SDK fixture
+    await engine.start(account);
+    expect(accepted).not.toHaveBeenCalled();
+    expect(published).toEqual([]);
+    expect(engine.getStoken('col-1')).toBe('seed');
+    await engine.syncNow();
+    expect(published).toEqual([['a', 'b']]);
+    expect(accepted.mock.calls[0]![1][0]).toMatchObject({ previous: 'seed', next: 'end', items: [a, b], snapshot: false });
+    await engine.syncNow();
+    expect(accepted.mock.calls[1]![1][0]).toMatchObject({ previous: 'end', next: 'empty', items: [] });
+    await engine.syncNow();
+    expect(accepted.mock.calls[2]![1][0]).toMatchObject({ previous: 'empty', next: 'recovered', items: [a], snapshot: true });
+  } finally { engine.stop(); }
+});
+
+it('captures a domain only after every staged publication succeeds', async () => {
+  const { account, mockCollectionManager } = createMockAccount();
+  mockCollectionManager.fetch.mockImplementation(async (uid: string) => ({ uid }));
+  const accepted = vi.fn();
+  let refused = true;
+  const engine = new SyncEngine(defaultOptions(), undefined, {
+    needsDomainSnapshot: () => true,
+    accepted,
+    begin: (_type, uid) => async () => ({
+      check() { if (refused && uid === 'b') throw new SyncPageDeferred(); },
+      publish() {},
+    }),
+  });
+  for (const uid of ['a', 'b']) engine.trackCollection(COLLECTION_TYPE_CALENDAR, uid);
+  try {
+    // @ts-expect-error partial SDK fixture
+    await engine.start(account);
+    expect(accepted).not.toHaveBeenCalled();
+    refused = false;
+    await engine.syncNow();
+    expect(accepted).toHaveBeenCalledTimes(1);
+    expect(accepted.mock.calls[0]![1]).toHaveLength(2);
+    expect(accepted.mock.calls[0]![2]).toBe(true);
+  } finally { engine.stop(); }
+});

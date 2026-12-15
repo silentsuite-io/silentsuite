@@ -212,6 +212,7 @@ object NotesSyncCoordinator {
             }
             Thread.interrupted() // clear a cancellation flag before the worker thread is reused
             notify(identity)
+            io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(appContext)
         }
     }
 

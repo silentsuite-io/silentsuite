@@ -1,5 +1,6 @@
 'use client'
 
+import { offlineGeneration } from '@/app/lib/offline-generation'
 import { recordActivity, recordSyncOutcome } from '@/app/lib/sync-activity'
 import { ACTIVITY_DOMAINS, DOMAIN_FAILURES } from '@/app/lib/activity-log'
 import { create } from 'zustand'
@@ -16,11 +17,12 @@ import { allowsAndroidQueueReplay, isAndroidBundle } from '@/app/lib/android-bun
 import { androidDomainVisible, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { endSessionOnSyncRefusal } from '@/app/lib/sync-session-refusal'
 
-async function captureQueueGuard(): Promise<OfflineQueueAccountGuard> {
+async function captureQueueGuard(replaying = false): Promise<OfflineQueueAccountGuard> {
   const accountEpoch = getAccountEpoch()
   const { useEtebaseStore } = await import('@/app/stores/use-etebase-store')
   assertCurrentAccountEpoch(accountEpoch)
-  const { account, accountFingerprint } = useEtebaseStore.getState()
+  const { account, accountFingerprint, offlineReplayBlocked } = useEtebaseStore.getState()
+  if (replaying && offlineReplayBlocked) throw new AccountBoundaryChangedError()
   if (!account || !accountFingerprint) throw new AccountBoundaryChangedError()
   return { accountEpoch, accountFingerprint }
 }
@@ -133,6 +135,19 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
   initializeSync: () => {
     const handleOnline = async () => {
       set({ isOnline: true })
+      // A local copy can open without discovery. Reconcile ownership first
+      // on reconnect, including when an older engine is already running.
+      try {
+        if (offlineGeneration()) {
+          const epoch = getAccountEpoch()
+          const { useEtebaseStore } = await import('./use-etebase-store')
+          if (!isCurrentAccountEpoch(epoch)) return
+          if (useEtebaseStore.getState().offlineReplayBlocked !== undefined) {
+            get().simulateSyncCycle('background-recovery')
+            return
+          }
+        }
+      } catch { /* Ordinary reconnect still works without local storage. */ }
       // Replay offline queue before regular sync. A queue that cannot be read or written
       // (a full disk) keeps its changes for a later replay and does not stop the sync.
       try {
@@ -209,7 +224,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
     try {
     const desktopAuth = isDesktopBundle ? (await import('@/app/stores/use-auth-store')).useAuthStore : null
     if (desktopAuth && !desktopAuth.getState().canWrite()) return 0
-    const guard = await captureQueueGuard()
+    const guard = await captureQueueGuard(true)
     if (isAndroidBundle && !allowsAndroidQueueReplay(guard.accountEpoch, guard.accountFingerprint)) return 0
     const count = await getPendingCount(guard)
     assertCurrentAccountEpoch(guard.accountEpoch)
@@ -229,7 +244,11 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
         // A change returned from being kept is sent only once its kept copy is gone (#1267).
         if (entry.keptId) await dropKeptCopy(entry.keptId)
         try {
-          return await etebase.replayQueuedMutation(entry, guard, checkpoint)
+          const result = await etebase.replayQueuedMutation(entry, guard, checkpoint)
+          if (result && etebase.offlineReplayBlocked === false && entry.type !== 'replica-intent') {
+            result.beforeAcknowledgement = () => etebase.retireOfflineBase(entry.collectionType, guard)
+          }
+          return result
         } catch (err) {
           // A refused session token (401) ends the session, keeping the queue (#1267), while it is
           // still the session this request was sent for.
@@ -323,7 +342,10 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       // If reconciliation recovered the engine, finish its replay before
       // reading domain snapshots. Without a provider, this call owns the replay.
       const engine = reconciledEtebase.syncEngine
-      if (engine && (!syncEngineBeforeReconcile || engineRecoveryReplays.has(engine))) {
+      if (engine && syncEngineBeforeReconcile && source === 'background-recovery' && reconciledEtebase.offlineReplayBlocked === false) {
+        await get().replayOfflineQueue().catch(() => 0)
+        assertCurrentAccountEpoch(accountEpoch)
+      } else if (engine && (!syncEngineBeforeReconcile || engineRecoveryReplays.has(engine))) {
         await replayAfterEngineRecovery(engine, accountEpoch)
         assertCurrentAccountEpoch(accountEpoch)
         if (useEtebaseStore.getState().accountFingerprint !== accountFingerprint) throw new AccountBoundaryChangedError()
@@ -334,7 +356,11 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       let pollStatus: SyncStatus | 'rejected' | undefined
       if (engine) {
         try {
-          if (engine.appliesSnapshots) pollSucceeded = await engine.refreshSnapshots()
+          if (engine.appliesSnapshots && source === 'background-recovery' && reconciledEtebase.offlineReplayBlocked === false) {
+            // A newly started engine already polled using the restored cursors.
+            if (syncEngineBeforeReconcile) await engine.syncNow((success: boolean) => { pollSucceeded = success })
+            else pollSucceeded = engine.getStatus() === 'synced'
+          } else if (engine.appliesSnapshots) pollSucceeded = await engine.refreshSnapshots()
           else await engine.syncNow((success: boolean) => { pollSucceeded = success })
           pollStatus = engine.getStatus()
         } catch (err) {

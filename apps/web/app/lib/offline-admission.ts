@@ -1,0 +1,176 @@
+import { useAuthStore, reminderDeadline } from '../stores/use-auth-store'
+import { useEtebaseStore } from '../stores/use-etebase-store'
+import { AccountBoundaryChangedError, boundLogoutGeneration, captureSessionBoundary, isCurrentAccountEpoch } from './account-epoch'
+import { isAndroidBundle } from './android-bundle'
+import { readMeta } from './data-cache'
+import { isDesktopBundle } from './desktop-bundle'
+import { isIOSStore } from './ios-store'
+import { offlineGeneration, wipeOfflineGeneration } from './offline-generation'
+import { devicePurposeKey, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
+import { isUserSelfHosted } from './self-hosted'
+import { normalizeServerUrl } from './server-url'
+import { getDeviceOwner, getSessionScope, NAME_STORE_KEYS, publishPrivateNames, sessionScopeVersion } from './session-scope'
+import { fetchWhoami, serverBase } from './sync-session-identity'
+
+type Sealed = { iv: Uint8Array<ArrayBuffer>; ct: ArrayBuffer }
+
+function records(entry: PurposeKey, current: () => boolean) {
+  const { identity, generation, owner, profile, server, key } = entry
+  // On the web the random generation identifies this local installation of
+  // the profile. Native shells need their own creation identity before use.
+  function algorithm(id: string, iv: Uint8Array<ArrayBuffer>) {
+    if (!current()) throw new AccountBoundaryChangedError()
+    const additionalData = new TextEncoder().encode(JSON.stringify([
+      'replica', 1, server, owner, identity.id, identity.username, identity.loginVersion, profile, generation, id,
+    ]))
+    return { name: 'AES-GCM', iv, additionalData }
+  }
+  return {
+    generation, current, profile,
+    async seal(id: string, bytes: Uint8Array<ArrayBuffer>): Promise<Sealed> {
+      const iv = crypto.getRandomValues(new Uint8Array(12))
+      const ct = await crypto.subtle.encrypt(algorithm(id, iv), key, bytes)
+      if (!current()) throw new AccountBoundaryChangedError()
+      return { iv, ct }
+    },
+    async open(id: string, { iv, ct }: Sealed) {
+      const bytes = await crypto.subtle.decrypt(algorithm(id, iv), key, ct)
+      if (!current()) throw new AccountBoundaryChangedError()
+      return new Uint8Array(bytes)
+    },
+  }
+}
+
+export type OfflineAccess = ReturnType<typeof records>
+
+function nameId(name: string) {
+  return 'preference/' + name
+}
+
+async function loadNames(access: OfflineAccess) {
+  const values = new Map<string, string>()
+  for (const name of NAME_STORE_KEYS) {
+    const sealed = await readReplicaName(name)
+    if (sealed) values.set(name, new TextDecoder().decode(await access.open(nameId(name), sealed)))
+  }
+  return values
+}
+
+// Called only after normal authentication. This grants no sync or edit rights.
+// Only explicit opt-in and recovery of that same account may create a key.
+export async function admitOfflineCopy(enable = false) {
+  if (isDesktopBundle || isAndroidBundle || isIOSStore || getSessionScope() !== 'device') return null
+  const binding = boundLogoutGeneration()
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  if (!binding || !account?.authToken || !account.serverUrl || !accountFingerprint) return null
+  const server = account.serverUrl
+  const owner = getDeviceOwner()
+  const scope = sessionScopeVersion()
+  const boundary = captureSessionBoundary(true, binding.value)
+  let principal: number | undefined
+  const eligible = () => {
+    const { user, isAuthenticated } = useAuthStore.getState()
+    const live = useEtebaseStore.getState()
+    return boundary() && binding === boundLogoutGeneration() && isCurrentAccountEpoch(binding.epoch)
+      && scope === sessionScopeVersion() && live.account === account && live.accountFingerprint === accountFingerprint
+      && serverBase(normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? '')) === serverBase(server)
+      && isUserSelfHosted(server) === (owner === null) && isAuthenticated && user?.id === (owner ?? 'self-hosted')
+      && (owner === null || (user.rememberDevice === true && (reminderDeadline(owner) ?? 0) > Date.now()
+        && (!principal || user.etebasePrincipal == null || user.etebasePrincipal === String(principal))))
+  }
+
+  try {
+    if (!eligible()) return null
+    const marker = offlineGeneration()
+    if (marker?.startsWith('deleting:')) {
+      await removeReplica(marker.slice('deleting:'.length), eligible)
+      return null
+    }
+    if (enable ? marker !== null : !marker) return null
+    if ((await readMeta())?.accountFingerprint !== accountFingerprint || !eligible()) return null
+    const rebuildFrom = marker?.startsWith('rebuild:') ? marker.slice('rebuild:'.length) : undefined
+    if (rebuildFrom && !await wipeOfflineGeneration(rebuildFrom)) return null
+    const creating = enable || !!rebuildFrom
+    const generation = creating ? crypto.randomUUID() : marker!
+    let admitted = false
+    let retired = false
+    const current = () => {
+      if (retired) return false
+      try {
+        if (eligible() && offlineGeneration() === generation) return true
+      } catch { /* Missing evidence ends this admission. */ }
+      if (admitted) retired = true
+      return false
+    }
+    // A preference can change in another tab while WebCrypto runs. Don't
+    // replace a newer value with the one that was encrypted earlier.
+    const originals = new Map<string, string | null>()
+    const preparing = () => current() || (creating && eligible() && offlineGeneration() === marker
+      && [...originals].every(([name, value]) => localStorage.getItem(name) === value))
+    const expires = owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
+    if (!expires) return null
+    const entry = await devicePurposeKey(REPLICA_KEY, server, accountFingerprint, expires, preparing, async (session, identity) => {
+      const { getAccountFingerprint, restoreSession } = await import('@silentsuite/core')
+      const saved = await restoreSession(server, session)
+      if (!preparing() || !saved.authToken || saved.serverUrl !== server || saved.authToken !== account.authToken
+        || getAccountFingerprint(saved) !== accountFingerprint) return null
+      if (!identity && enable && owner === null) {
+        identity = await fetchWhoami(server, saved.authToken, { redirect: 'error', signal: AbortSignal.timeout(5000) })
+      }
+      if (!identity || identity.username !== saved.user?.username) return null
+      principal = identity.id
+      return identity
+    }, creating ? {
+      generation, rebuildFrom,
+      async prepare(fresh) {
+        const names = new Map<string, Sealed>()
+        if (rebuildFrom) return names
+        for (const name of NAME_STORE_KEYS) {
+          const value = localStorage.getItem(name)
+          originals.set(name, value)
+          if (value !== null) names.set(name, await records(fresh, preparing).seal(nameId(name), new TextEncoder().encode(value)))
+        }
+        return names
+      },
+    } : undefined)
+    if (!entry || !current()) return null
+    admitted = true
+    const access = records(entry, current)
+    for (const name of NAME_STORE_KEYS) {
+      if (!current()) return null
+      localStorage.removeItem(name)
+      sessionStorage.removeItem(name)
+    }
+    const values = await loadNames(access)
+    if (!current()) return null
+    let pending = Promise.resolve()
+    publishPrivateNames({
+      current, values,
+      save(name, value) {
+        if (value === null) values.delete(name)
+        else values.set(name, value)
+        pending = pending.then(async () => {
+          const sealed = value === null ? null : await access.seal(nameId(name), new TextEncoder().encode(value))
+          await saveReplicaName(name, sealed, current)
+        }).catch(() => { /* Keep live preferences on storage failure. */ })
+      },
+    })
+    return {
+      ...access,
+      async disable() {
+        if (!current()) return false
+        const removed = await removeReplica(generation, eligible)
+        if (!removed || !eligible() || offlineGeneration()) return false
+        for (const [name, value] of values) {
+          if (!eligible() || offlineGeneration()) return false
+          localStorage.setItem(name, value)
+          if (offlineGeneration()) localStorage.removeItem(name)
+        }
+        return true
+      },
+    }
+  } catch {
+    // Replica failures cannot change the normal sign-in or renewal result.
+    return null
+  }
+}

@@ -18,6 +18,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.net.http.SslCertificate
 import android.net.http.SslError
@@ -205,7 +206,7 @@ class WebAppActivityRuntimeTest {
             }
             assertTrue(home.intent.flags and Intent.FLAG_ACTIVITY_NEW_DOCUMENT != 0)
             assertEquals(0, home.intent.flags and Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
-            onView(withText(R.string.web_home_dashboard)).perform(click())
+            onMain { home.onBackPressedDispatcher.onBackPressed() }
             val dashboard = awaitNativeDashboard(account)
             onMain {
                 val menu = dashboard.findViewById<NavigationView>(R.id.nav_view).menu
@@ -280,6 +281,11 @@ class WebAppActivityRuntimeTest {
                     val permissionButton = awaitHomeButton(scenario, R.string.dashboard_status_permission_needed)
                     assertTrue(permissionRequests.isEmpty())
                     scenario.onActivity { activity ->
+                        assertEquals(activity.getColor(R.color.semantic_system_bar),
+                            (permissionButton.background as ColorDrawable).color)
+                        assertEquals(activity.getColor(R.color.semantic_on_system_bar), permissionButton.currentTextColor)
+                        assertTrue(permissionButton.minHeight >= activity.resources.getDimensionPixelSize(R.dimen.touch_target_min))
+                        assertTrue(permissionButton.compoundDrawablesRelative[2] != null)
                         assertTrue(permissionButton.performClick())
                         assertEquals(listOf(activity to ContextualPermissionPlan.CALENDAR), permissionRequests.toList())
                     }
@@ -447,11 +453,18 @@ class WebAppActivityRuntimeTest {
             launchWebHome(account).use { scenario ->
                 awaitPage(scenario, START_TITLE)
                 assertStored(scenario, null)
+                // A failed navigation still has a working page behind it. Only the next Back
+                // should open the native overview from the initial sign-in page.
+                scenario.onActivity { checkNotNull(it.webViewForTesting).loadUrl("$ORIGIN/never-bundled/") }
+                awaitPage(scenario, NOT_FOUND_TITLE)
+                UiDevice.getInstance(instrumentation).pressBack()
+                awaitPage(scenario, START_TITLE)
                 scenario.onActivity { checkNotNull(it.webViewForTesting).setNetworkAvailable(false) }
                 await("the signed-out page to observe that it is offline") {
                     true.takeIf { evaluateOrNull(scenario, "navigator.onLine") == false }
                 }
-                openStatusOverview(scenario, account, R.string.web_home_dashboard)
+                UiDevice.getInstance(instrumentation).pressBack()
+                finishExactOverview(account)
                 assertTrue("native overview must work before the document issues a Settings command", replies.isEmpty())
                 assertEquals(true, WebHome.choice(context, row))
                 assertTrue(WebCalendar.get().enabledProfile(row) != null)
@@ -976,6 +989,7 @@ class WebAppActivityRuntimeTest {
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readPresentation").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "readDeviceSettings").getString("error"))
+            assertEquals("unavailable", settingsCommand(scenario, "openSyncOverview").getString("error"))
             // Next's login router changes the URL without replacing the verified login document.
             evaluate(scenario, "history.replaceState(null, '', '/calendar/'); true")
             await("the same-document Calendar route can read presentation") {
@@ -983,6 +997,8 @@ class WebAppActivityRuntimeTest {
             }
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readDeviceSettings").getString("error"))
+            postSettings(scenario, "openSyncOverview", "{}")
+            finishExactOverview(account)
             val finished = AtomicReference<(() -> Unit)?>()
             val holding = AtomicBoolean(true)
             scenario.onActivity { activity ->

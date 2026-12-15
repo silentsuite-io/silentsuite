@@ -127,6 +127,8 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
     uploaded.set(uid, initial)
     const item = {
       uid,
+      etag: 'server-revision',
+      encryptedItem: { lastEtag: 'server-revision' },
       isDeleted: false,
       getContent: async () => {
         if (transport.unreadableItems.has(uid)) throw new Error('synthetic private event')
@@ -138,6 +140,8 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
       delete: () => { item.isDeleted = true },
       _clone: () => ({
         uid,
+        getContent: item.getContent,
+        setContent: item.setContent,
         encryptedItem: { lastEtag: 'server-revision' },
         isDeleted: false,
         delete() { this.isDeleted = true },
@@ -145,7 +149,7 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
     }
     return item
   }
-  const collection = (uid: string) => ({ uid, isDeleted: false, getMeta: () => ({ name: uid }) })
+  const collection = (uid: string) => ({ uid, accessLevel: 1, isDeleted: false, getMeta: () => ({ name: uid }) })
   const collectionsByType: Record<string, any[]> = {
     [CALENDAR]: calendarUids.map(collection),
     [TASKS]: [collection('tasks-1')],
@@ -164,9 +168,10 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
   const batch = vi.fn((items: any[]) => request(async () => {
     for (const item of items) uploaded.set(item.uid, await item.getContent())
   }))
-  const transaction = vi.fn((items: { uid: string; isDeleted: boolean }[]) => request(() => {
+  const transaction = vi.fn((items: { uid: string; isDeleted: boolean; getContent(): Promise<string> }[]) => request(async () => {
     for (const item of items) {
       if (item.isDeleted) uploaded.delete(item.uid)
+      else uploaded.set(item.uid, await item.getContent())
     }
   }))
   const revisions = new Map<string, number>()
@@ -240,6 +245,34 @@ describe('SyncProvider network initialization with a queued offline change (#748
     sentryMock.captureException.mockReset()
     engineControl.instances.length = 0
     engineControl.real = false
+  })
+
+  it.each(['startup', 'reconcile'])('replays queued edits after offline access retires during %s', async phase => {
+    const server = fakeServer()
+    const resumeModule = await import('@/app/lib/offline-resume')
+    const { OFFLINE_GENERATION } = await import('@/app/lib/offline-generation')
+    let current = phase !== 'startup'
+    const resume = vi.spyOn(resumeModule, 'resumeOfflineCopy').mockImplementation(async account =>
+      new resumeModule.OfflineResume(account, {
+        current: () => current, profile: TEST_FINGERPRINT, generation: 'test', seal: vi.fn(), open: vi.fn(),
+      }))
+    const read = vi.spyOn(resumeModule.OfflineResume.prototype, 'read').mockResolvedValue(null)
+    localStorage.setItem(OFFLINE_GENERATION, 'test')
+    try {
+      await useEtebaseStore.getState().initialize({ onEngineReady: () => {} })
+      expect(resume).toHaveBeenCalledOnce()
+      await queuedEdit()
+      current = false
+      await useEtebaseStore.getState().reconcileCollections()
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(server.uploadedContent('task-1')).toBe(EDITED_CONTENT)
+      expect(await getAll(queueGuard())).toEqual([])
+    } finally {
+      useEtebaseStore.getState().destroy()
+      localStorage.removeItem(OFFLINE_GENERATION)
+      read.mockRestore()
+      resume.mockRestore()
+    }
   })
 
   it('control: a healthy initialization replays the queued change during startup', async () => {
