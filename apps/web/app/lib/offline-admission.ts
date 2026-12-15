@@ -26,7 +26,7 @@ function records(entry: PurposeKey, current: () => boolean) {
     return { name: 'AES-GCM', iv, additionalData }
   }
   return {
-    generation, current,
+    generation, current, profile,
     async seal(id: string, bytes: Uint8Array<ArrayBuffer>): Promise<Sealed> {
       const iv = crypto.getRandomValues(new Uint8Array(12))
       const ct = await crypto.subtle.encrypt(algorithm(id, iv), key, bytes)

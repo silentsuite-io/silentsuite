@@ -61,16 +61,11 @@ function isSdkCollection(collection: Etebase.Collection): boolean {
   return collection instanceof Etebase.Collection || (typeof collection === 'object' && collection !== null && 'encryptedCollection' in collection);
 }
 
-/**
- * Refuse the batch if any collection's key differs from its pin, or matches the
- * key of another UID in the batch or in the pins; otherwise pin the new ones.
- * The whole batch is checked before anything is stored, so a collection listed
- * before another collection with the same key is refused too.
- */
-export async function admitCollections(
+/** Calculate and cross-check a batch without trusting it to establish new pins. */
+export function collectionKeyFingerprints(
   account: Etebase.Account,
   collections: readonly Etebase.Collection[],
-): Promise<void> {
+): CollectionKeyPins {
   const batch = new Map<string, string>();
   const batchOwners = new Map<string, string>();
   let accountCrypto: ReturnType<Etebase.Account['_getCryptoManager']> | undefined;
@@ -92,6 +87,20 @@ export async function admitCollections(
     batch.set(uid, fingerprint);
     batchOwners.set(fingerprint, uid);
   }
+  return batch;
+}
+
+/**
+ * Refuse the batch if any collection's key differs from its pin, or matches the
+ * key of another UID in the batch or in the pins; otherwise pin the new ones.
+ * The whole batch is checked before anything is stored, so a collection listed
+ * before another collection with the same key is refused too.
+ */
+export async function admitCollections(
+  account: Etebase.Account,
+  collections: readonly Etebase.Collection[],
+): Promise<void> {
+  const batch = collectionKeyFingerprints(account, collections);
   if (batch.size === 0) return;
   if (!pinStore) throw new Error('No collection key pin store is registered');
 
