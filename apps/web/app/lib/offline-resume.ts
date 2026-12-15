@@ -1,4 +1,5 @@
 import type { AcceptedSyncPage, restoreSession } from '@silentsuite/core'
+import { offlineGeneration } from './offline-generation'
 import { admitOfflineCopy, type OfflineAccess } from './offline-admission'
 import { discardOfflineSnapshot, prepareOfflineSnapshot, readOfflineSnapshot, type AcceptedCollection } from './offline-copy'
 import { useExperimentalStore } from '../stores/use-experimental-store'
@@ -69,6 +70,27 @@ export class OfflineResume {
       this.covered.add(domain)
     }
     this.prepare(domain, expected ? pages.map(p => ({ ...p, previous: null })) : pages, expected)?.()
+  }
+
+  // The server accepted a queued change. Before dropping its overlay, retire
+  // any older base, including a fill racing us in another tab. An expired
+  // admission may still erase its own generation, never read or refill it.
+  async replayed(domain: string, current: () => boolean) {
+    const { generation } = this.access
+    if (offlineGeneration() !== generation) return
+    this.covered.delete(domain)
+    this.members.delete(domain)
+    const chain = this.chains.get(domain)
+    const fence = crypto.randomUUID()
+    const erase = async () => {
+      const access = { ...this.access, current: () => current() && offlineGeneration() === generation }
+      await discardOfflineSnapshot(access, domain, fence)
+      if (chain) chain.revision = fence
+    }
+    if (!chain) return erase()
+    const purged = chain.pending.then(erase)
+    chain.pending = purged.catch(() => { chain.stopped = true })
+    await purged
   }
 
   async invalidate(domain: string) {

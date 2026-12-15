@@ -127,6 +127,8 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
     uploaded.set(uid, initial)
     const item = {
       uid,
+      etag: 'server-revision',
+      encryptedItem: { lastEtag: 'server-revision' },
       isDeleted: false,
       getContent: async () => {
         if (transport.unreadableItems.has(uid)) throw new Error('synthetic private event')
@@ -138,6 +140,8 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
       delete: () => { item.isDeleted = true },
       _clone: () => ({
         uid,
+        getContent: item.getContent,
+        setContent: item.setContent,
         encryptedItem: { lastEtag: 'server-revision' },
         isDeleted: false,
         delete() { this.isDeleted = true },
@@ -164,9 +168,10 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
   const batch = vi.fn((items: any[]) => request(async () => {
     for (const item of items) uploaded.set(item.uid, await item.getContent())
   }))
-  const transaction = vi.fn((items: { uid: string; isDeleted: boolean }[]) => request(() => {
+  const transaction = vi.fn((items: { uid: string; isDeleted: boolean; getContent(): Promise<string> }[]) => request(async () => {
     for (const item of items) {
       if (item.isDeleted) uploaded.delete(item.uid)
+      else uploaded.set(item.uid, await item.getContent())
     }
   }))
   const revisions = new Map<string, number>()

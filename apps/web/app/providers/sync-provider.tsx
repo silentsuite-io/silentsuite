@@ -282,7 +282,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       const startedAt = nowMs()
       const applyStartedAt = Date.now()
       try {
-        const items = await useEtebaseStore.getState().fetchAllItems(type, accountEpoch)
+        const state = useEtebaseStore.getState()
+        const items = state.offlineReplayBlocked === undefined
+          ? await state.fetchAllItems(type, accountEpoch)
+          : await state.fetchAllItems(type, accountEpoch, true)
         assertCurrentAccountEpoch(accountEpoch)
         let domainItemCount = 0
         let applied = false

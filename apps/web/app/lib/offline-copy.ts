@@ -11,7 +11,7 @@ type Manager = ReturnType<Account['getCollectionManager']>
 type Collection = ReturnType<Manager['cacheLoad']>
 type Item = ReturnType<ReturnType<Manager['getItemManager']>['cacheLoad']>
 type Sealed = Awaited<ReturnType<OfflineAccess['seal']>>
-type Head = { revision: string; sealed: Sealed }
+type Head = { revision: string; sealed: Sealed | null }
 
 const id = z.string().min(1)
 const ref = z.object({ uid: id, etag: id, row: z.string().uuid() })
@@ -101,6 +101,7 @@ async function headFor(access: OfflineAccess, slot: string) {
 }
 
 async function decode(access: OfflineAccess, domain: string, head: Head) {
+  check(head.sealed)
   const bytes = await access.open('manifest/' + head.revision, head.sealed)
   const parsed = manifest.parse(JSON.parse(new TextDecoder().decode(bytes)))
   check(parsed.domain === domain)
@@ -143,6 +144,7 @@ export async function readOfflineSnapshot(
   const head = await headFor(access, slot)
   if (!head) return { revision: null, snapshot: null }
   const revision = head.revision
+  if (!head.sealed) return { revision, snapshot: null }
   try {
     const saved = await decode(access, domain, head)
     const reads = new Map<string, IDBRequest<Sealed>>()
@@ -298,10 +300,12 @@ async function persist(
 
 // Revocation supersedes even a newer revision written by another tab.
 // The transaction still checks the account and generation before deleting.
-export async function discardOfflineSnapshot(access: OfflineAccess, domain: string) {
+export async function discardOfflineSnapshot(access: OfflineAccess, domain: string, fence?: string) {
   const slot = await slotFor(access, domain)
   await transaction(access, 'readwrite', store => {
     store.delete(IDBKeyRange.bound([slot], [slot, []]))
-    store.delete(slot)
+    // After replay, fence a competing initial fill that started with no head.
+    if (fence) store.put({ revision: fence, sealed: null }, slot)
+    else store.delete(slot)
   })
 }

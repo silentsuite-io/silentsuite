@@ -244,7 +244,11 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
         // A change returned from being kept is sent only once its kept copy is gone (#1267).
         if (entry.keptId) await dropKeptCopy(entry.keptId)
         try {
-          return await etebase.replayQueuedMutation(entry, guard, checkpoint)
+          const result = await etebase.replayQueuedMutation(entry, guard, checkpoint)
+          if (result && etebase.offlineReplayBlocked === false && entry.type !== 'replica-intent') {
+            result.beforeAcknowledgement = () => etebase.retireOfflineBase(entry.collectionType, guard)
+          }
+          return result
         } catch (err) {
           // A refused session token (401) ends the session, keeping the queue (#1267), while it is
           // still the session this request was sent for.

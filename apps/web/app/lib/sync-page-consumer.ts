@@ -161,8 +161,9 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (state.domainLoadState[domain] !== 'loaded') return true
       // A local create can reach the engine before the next discovery.
       // Its first page needs a new manifest containing the whole group.
-      const members = offline?.members.get(type)
-      return !!members && !!offline?.allowed(type) && state.collections[domain].some(c => !members.has(c.uid))
+      if (!offline?.allowed(type)) return false
+      const members = offline.members.get(type)
+      return !offline.covered.has(type) || !members || state.collections[domain].some(c => !members.has(c.uid))
     },
     domainSnapshotApplied: type => {
       const domain = domains.get(type)
@@ -207,13 +208,14 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (domain === 'notes') notebookReadStarts.set(collectionUid, notebookReadStart())
       const notesAccess = captureAndroidNotesAccess(domain)
       if (!notesAccess()) throw new core.SyncPageDeferred('Notes ownership changed')
+      const membership = offline?.members.get(type)
       const before = capture(collectionUid)
       const shownBefore = visibleRows(domain)
       return async (items, snapshot, current) => {
         const guard = () => {
           assertCurrentAccountEpoch(epoch)
           const state = useEtebaseStore.getState()
-          if (!notesAccess() || !active() || !current() || state.account !== account || !state.collections[domain].some(c => c.uid === collectionUid)) {
+          if (membership !== offline?.members.get(type) || !notesAccess() || !active() || !current() || state.account !== account || !state.collections[domain].some(c => c.uid === collectionUid)) {
             throw new core.SyncPageDeferred('Collection changed during sync')
           }
         }
@@ -257,10 +259,12 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
         const queue = useSyncStore.getState()
         const owner = captureOfflineQueueAccountGuard(useEtebaseStore.getState())
         const protectedRows = new Set<string>()
-        if (owner && (domain === 'tasks' || domain === 'calendar') &&
-          (queue.pendingQueueCount || queue.failedQueueCount || queue.heldQueueCount)) {
+        if (owner && (offline || ((domain === 'tasks' || domain === 'calendar') &&
+          (queue.pendingQueueCount || queue.failedQueueCount || queue.heldQueueCount)))) {
           for (const entry of await getQueuedMutations(owner)) {
             if (entry.collectionType !== domain || entry.accountFingerprint !== owner.accountFingerprint) continue
+            if (entry.type === 'replica-intent' || entry.held) continue
+            if (entry.confirmedTargetUid) protectedRows.add(entry.confirmedTargetUid)
             if (entry.itemUid) protectedRows.add(entry.itemUid)
             if (entry.tempId) protectedRows.add(entry.tempId)
           }

@@ -745,6 +745,7 @@ export async function restoreKeptChanges(input: {
    */
   itemRevision?: (record: QueueEntry) => Promise<string | null>
   itemCheckMs?: number
+  onDeferredRevision?: () => void
 }): Promise<RestoreResult> {
   const clock = stepClock(input.storageStepMs ?? STORAGE_STEP_MS)
   const any = await Promise.race([clock.step(readAll()), clock.timedOut])
@@ -847,6 +848,7 @@ async function restoreKeptChangesLocked(input: Parameters<typeof restoreKeptChan
       check()
       // Not read (no connection, or past the time for these reads): it stays kept for the next start.
       if (revision === undefined) {
+        input.onDeferredRevision?.()
         heldItems.add(itemKey(change.record))
         continue
       }

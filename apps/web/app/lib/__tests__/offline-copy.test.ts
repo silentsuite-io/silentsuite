@@ -334,7 +334,7 @@ it('rejects unfinished empty lists, blank cursors and a null reset of an existin
   expect((await f.read()).snapshot!.collections[0]!.cursor).toBe(f.page.next)
 })
 
-it('resumes through initialization, real polling and membership reconciliation with SDK objects', async () => {
+it.each(['sync', 'queued edit', 'conflicting edit', 'already saved'])('resumes through initialization and real polling with SDK objects (%s)', async scenario => {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('', { url: 'https://app.example.invalid/' })
   for (const name of ['window', 'document', 'localStorage', 'sessionStorage', 'Event', 'location'] as const) {
@@ -343,7 +343,10 @@ it('resumes through initialization, real polling and membership reconciliation w
   const { useEtebaseStore } = await import('../../stores/use-etebase-store')
   const { useAuthStore } = await import('../../stores/use-auth-store')
   const { useExperimentalStore } = await import('../../stores/use-experimental-store')
-  const { establishLogoutGeneration } = await import('../account-epoch')
+  const { establishLogoutGeneration, getAccountEpoch } = await import('../account-epoch')
+  const { sealQueuePayload } = await import('../data-cache')
+  const queue = await import('../offline-queue')
+  const { useSyncStore } = await import('../../stores/use-sync-store')
   const { secureSet, secureClear } = await import('../secure-storage')
   const { admitOfflineCopy } = await import('../offline-admission')
   const core = await import('@silentsuite/core')
@@ -413,10 +416,29 @@ it('resumes through initialization, real polling and membership reconciliation w
     await start()
     expect(events[0]).toBe('local-notes')
     expect(calls).toEqual(['first'])
+    const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: profile }
+    const originalRevision = note.etag
+    if (scenario !== 'sync') {
+      const sealed = await sealQueuePayload(JSON.stringify({
+        v: 1, kind: 'note', body: { content: 'unsent text', meta: { name: 'unsent.md', mtime: 123 } },
+        base: { revision: originalRevision, digest: '0'.repeat(64) }, prior: [],
+      }), profile + '|notes|' + note.uid, guard.accountEpoch)
+      expect(sealed).toBeTruthy()
+      await queue.enqueue({ type: 'sealed-update', collectionType: 'notes', itemUid: note.uid,
+        collectionUid: collection.uid, rev: 1, sealed: sealed! }, guard)
+      expect(JSON.stringify(await queue.getAll(guard))).not.toContain('unsent')
+    }
     useEtebaseStore.getState().destroy()
     events.length = calls.length = 0
+    const kept = await import('../kept-changes')
+    const restore = vi.spyOn(kept, 'restoreKeptChanges').mockImplementationOnce(async input => {
+      input.onDeferredRevision?.()
+      return { restored: 0, unreadable: 0, unreadableIds: [], changedIds: [] }
+    })
     offline = true
     await start()
+    expect(restore).toHaveBeenCalledOnce()
+    expect(restore.mock.calls[0]![0].itemRevision).toBeUndefined()
     expect(events[0]).toBe('local-notes')
     expect(calls).toEqual([])
     const local = useEtebaseStore.getState()
@@ -426,13 +448,64 @@ it('resumes through initialization, real polling and membership reconciliation w
     expect(local.itemTypeMap.get(note.uid)).toBe('notes')
     expect(local.itemCollectionMap.get(note.uid)).toBe(collection.uid)
     expect(local.domainLoadState.notes).toBe('loaded')
+    if (scenario !== 'sync') {
+      const epoch = getAccountEpoch()
+      expect(await local.fetchAllItems('notes', epoch, true)).toMatchObject([
+        { content: 'unsent text', meta: { name: 'unsent.md' }, revision: null },
+      ])
+      expect(await local.fetchAllItems('notes', epoch)).toMatchObject([{ content: 'private text', revision: originalRevision }])
+      expect(await local.deleteItemsInCollection('notes', collection.uid)).toBe(0)
+      expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+      if (scenario === 'already saved') {
+        await note.setMeta({ name: 'unsent.md', mtime: 123 })
+        await note.setContent('unsent text')
+        note.encryptedItem.__markSaved()
+        change = true
+      } else if (scenario === 'conflicting edit') {
+        await note.setContent('edited elsewhere')
+        note.encryptedItem.__markSaved()
+        change = true
+      }
+    }
     offline = false
     await local.reconcileCollections()
+    expect(restore.mock.calls[1]![0].itemRevision).toBeTypeOf('function')
     expect(calls).toEqual(['first'])
     const live = useEtebaseStore.getState()
     expect(live.offlineReplayBlocked).toBe(false)
     expect(live.collections.notes[0].accessLevel).toBe(1)
     const engine = live.syncEngine!
+    if (scenario !== 'sync') {
+      const write = vi.spyOn(core, 'updateItemIfUnchanged').mockResolvedValue({ kind: 'saved', item: note, etag: 'saved' })
+      const replay = () => useSyncStore.getState().replayOfflineQueue()
+      if (scenario === 'already saved') {
+        expect(await replay()).toBe(1)
+        expect(write).not.toHaveBeenCalled()
+        expect(await queue.getAll()).toEqual([])
+      } else if (scenario === 'conflicting edit') {
+        expect(await replay()).toBe(0)
+        expect(write).not.toHaveBeenCalled()
+        expect(await queue.getAll()).toMatchObject([{ held: 'base-changed' }])
+        expect(await live.fetchAllItems('notes', getAccountEpoch(), true)).toMatchObject([{ content: 'edited elsewhere' }])
+      } else {
+        write.mockRejectedValueOnce(new TypeError('connection lost'))
+        expect(await replay()).toBe(0)
+        expect((await disk())?.collections[0]?.cursor).toBe('first')
+        expect(await live.fetchAllItems('notes', getAccountEpoch(), true)).toMatchObject([{ content: 'unsent text' }])
+        expect(await replay()).toBe(1)
+        expect(await disk()).toBeNull()
+        expect(await queue.getAll()).toEqual([])
+        expect(await replay()).toBe(0)
+        expect(write).toHaveBeenCalledTimes(2)
+        change = true
+        await note.setContent('unsent text')
+        note.encryptedItem.__markSaved()
+        await engine.syncNow()
+        await vi.waitFor(async () => expect((await disk())?.collections[0]?.cursor).toBe('changed'))
+        expect(calls.at(-1)).toBeUndefined()
+      }
+      return
+    }
     change = true
     await note.setContent('updated')
     note.encryptedItem.__markSaved()
@@ -461,6 +534,7 @@ it('resumes through initialization, real polling and membership reconciliation w
     await vi.waitFor(async () => expect((await disk())?.collections.map(c => c.collection.uid)).toEqual([added.uid]))
   } finally {
     useEtebaseStore.getState().destroy()
+    await queue.clearAll()
     await secureClear()
     vi.unstubAllGlobals()
     dom.window.close()
@@ -506,4 +580,31 @@ it.each(['stale', 'missing'])('purges revoked data even with a %s local chain', 
   await f.delta(rev, []) // Another tab advanced the head and closed.
   await resume.invalidate(domain)
   expect(await f.read()).toEqual({ revision: null, snapshot: null })
+})
+
+it('rejects a stale first fill after replay, and cancels an erase when the session ends mid-write', async () => {
+  const { OfflineResume } = await import('../offline-resume')
+  const { prepareOfflineSnapshot } = await import('../offline-copy')
+  vi.stubGlobal('localStorage', { getItem: () => f.access.generation })
+  try {
+    const resume = new OfflineResume(f.account, f.access)
+    const stale = prepareOfflineSnapshot(f.access, f.account, domain, f.full)
+    await resume.replayed(domain, () => true)
+    await expect(stale(null)).rejects.toThrow()
+    const { revision, snapshot } = await f.read()
+    expect(snapshot).toBeNull()
+    const next = await f.commit(revision)
+    let active = true
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args: Parameters<typeof put>) {
+      const result = put.apply(this, args)
+      if (this.name === 'records') active = false
+      return result
+    })
+    await expect(resume.replayed(domain, () => active)).rejects.toThrow()
+    expect(active).toBe(false)
+    expect((await f.read()).revision).toBe(next)
+  } finally {
+    vi.unstubAllGlobals()
+  }
 })
