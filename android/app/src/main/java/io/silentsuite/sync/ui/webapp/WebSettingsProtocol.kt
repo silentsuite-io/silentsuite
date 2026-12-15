@@ -32,6 +32,7 @@ internal object WebSettingsProtocol {
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
+        resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings,
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
@@ -43,6 +44,11 @@ internal object WebSettingsProtocol {
         openUnsyncedNotes, reportProblem, setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
+
+        val syncRepair: Boolean get() = when (this) {
+            resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings -> true
+            else -> false
+        }
 
         val settingsOnly: Boolean get() = this != readPresentation && this != openSyncOverview
 
