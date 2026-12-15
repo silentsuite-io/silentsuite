@@ -838,6 +838,7 @@ class NotesRuntimeTest {
         val texts = mapOf(
             NotesNetworkPolicy.NoticeLine.WAITING_FOR_WIFI_TRY_NOW to R.string.notes_network_waiting_wifi_try_now,
             NotesNetworkPolicy.NoticeLine.WAITING_FOR_WIFI to R.string.notes_network_waiting_wifi,
+            NotesNetworkPolicy.NoticeLine.NETWORK_NAME_TRY_NOW to R.string.notes_network_name_saved_try_now,
             NotesNetworkPolicy.NoticeLine.NETWORK_NAME to R.string.notes_network_name_saved,
         )
         // The changes waiting on the notebook row; the row shows their count, the line does not.

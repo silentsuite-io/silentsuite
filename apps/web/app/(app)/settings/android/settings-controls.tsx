@@ -351,7 +351,21 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 {action(t('reviewUnsyncedNotes'), { operation: 'openUnsyncedNotes', args: {} }, account?.hasUnsyncedNotes === false)}
               </div>
             </SettingsGroup>
-            <SettingsGroup title={t('helpAdvanced')}>
+            <SettingsGroup title={t('helpAbout')}>
+              {device && <p className="text-sm">SilentSuite {device.appVersion}</p>}
+              <div className="flex flex-wrap gap-x-4 text-sm text-[rgb(var(--primary-text))] underline">
+                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/apps/android">{t('guide')}</a>
+                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/faq">{t('faq')}</a>
+                <a className="touch-target" href="https://github.com/silentsuite-io/silentsuite">{t('source')}</a>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {action(report('title'), { operation: 'reportProblem', args: {} })}
+                {action(report('kindFeature'), { operation: 'requestFeature', args: {} })}
+                {action(t('debugInfo'), { operation: 'openDebugInfo', args: {} })}
+                {action(t('licenses'), { operation: 'openLicenses', args: {} })}
+              </div>
+            </SettingsGroup>
+            <SettingsGroup title={t('advanced')}>
               <Toggle label={t('useProxy')} checked={device?.proxyEnabled} onChange={enabled => void run({ operation: 'setNativeProxy', args: { enabled } })} />
               {device?.proxyConfigured && <p className="text-sm text-[rgb(var(--muted))]">{t('proxySaved')}</p>}
               <label className="block text-sm">{t('proxyHost')}<Input value={proxyHost} maxLength={253} onChange={event => setProxyHost(event.target.value)} /></label>
@@ -362,9 +376,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               <Toggle label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
               <Toggle label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
               <div className="flex flex-wrap gap-2">
-                {action(report('title'), { operation: 'reportProblem', args: {} })}
                 {action(t('schedulingDiagnostics'), { operation: 'openSchedulingDiagnostics', args: {} })}
-                {action(t('debugInfo'), { operation: 'openDebugInfo', args: {} })}
               </div>
             </SettingsGroup>
           </>

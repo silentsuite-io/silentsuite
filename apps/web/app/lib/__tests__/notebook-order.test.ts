@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { sortNotebooksForDisplay } from '../notebook-order'
+import { compareNotebookNames, sortNotebooksForDisplay } from '../notebook-order'
 import { newNoteNotebook } from '@/app/stores/use-notebook-store'
 
 const named = (...names: string[]) => names.map((name) => ({ id: name, name }))
@@ -26,6 +26,7 @@ describe('sortNotebooksForDisplay', () => {
 
   it('orders equal names by id, whatever order they arrive in', () => {
     const lists = [{ id: 'b', name: 'work' }, { id: 'a', name: 'Work' }]
+    expect(compareNotebookNames(lists[0]!, { ...lists[0]! })).toBe(0)
     expect(sortNotebooksForDisplay(lists, 'all').map((list) => list.id)).toEqual(['a', 'b'])
     expect(sortNotebooksForDisplay([...lists].reverse(), 'all').map((list) => list.id)).toEqual(['a', 'b'])
   })

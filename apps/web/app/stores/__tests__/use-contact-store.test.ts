@@ -165,6 +165,12 @@ describe('useContactStore', () => {
     expect(updatedContent).not.toContain('UID:remote-contact-item')
   })
 
+  it('keeps relative photo links when creating an imported contact', async () => {
+    const { createItem } = onlineAccount()
+    await useContactStore.getState().createContact({ displayName: 'Alex', photoUrl: 'icons/me', photoIsUri: true })
+    expect(createItem.mock.calls[0]![1]).toContain('PHOTO;VALUE=URI:icons/me')
+  })
+
   it('keeps additional names and hidden address components through create and edit', async () => {
     const { deserializeContact } = await import('@silentsuite/core')
     const source = ['BEGIN:VCARD', 'VERSION:3.0', 'UID:hidden', 'FN:John Public', 'N:Public;John;Quinlan,James;;', 'ADR;TYPE=home:PO Box 123;Apartment 4;;;;;', 'END:VCARD'].join('\r\n')

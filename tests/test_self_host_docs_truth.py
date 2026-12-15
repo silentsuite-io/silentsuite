@@ -204,3 +204,10 @@ def test_readme_self_host_uses_the_installer_not_a_bare_compose_up():
     assert "self-host/install.sh | bash" in section
     assert "cp .env.example" not in section
     assert "docker compose up" not in section.split("```")[1]
+
+
+@pytest.mark.parametrize("tree", TREES)
+def test_server_image_examples_use_the_verified_manifest(tree: str):
+    for page in ("configuration.md", "updating.md"):
+        assert "SILENTSUITE_SERVER_IMAGE=<imageRepository>@<indexDigest>" in read(tree, page)
+    assert "ghcr.io/silent-suite/silentsuite-server" not in read(tree, "uninstalling.md")

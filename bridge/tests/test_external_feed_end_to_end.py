@@ -12,7 +12,7 @@ from tests.dav_fixtures import dav_world  # noqa: F401
 from tests.external_caldav_provider_fixture import DAV
 from tests.test_carddav_remote_delete_convergence import SYNC_REPORT
 from tests.test_external_caldav_end_to_end import _cycle, _install_sdk_storage, _precondition
-from tests.test_external_feed import FEED_URL, event, feed
+from tests.test_external_feed import FEED_URL, event, feed, padded
 from tests.test_external_host_store import keyring  # noqa: F401
 from tests.test_macos_dav_discovery import USERNAME
 
@@ -64,9 +64,21 @@ def test_feed_is_mirrored_read_only_and_follows_the_source(dav_world, keyring, m
     assert refused.status in (403, 409), refused.body
     assert world.request("DELETE", href, headers=_precondition(got)).status in (403, 409)
 
+    source["raw"] = feed(padded(event("b"), 1 << 20))
+    _cycle()
+    with store.open(scope) as journal:
+        assert json.loads(journal.get("host", "attempt"))["result"] == "incomplete"
+        # Allow the next poll without waiting for the retry delay.
+        journal.delete("host", "attempt")
+    retained = _served(world, scope)
+    assert sorted(retained) == ["a", "b", "c"]
+    assert retained["b"][1].body == got.body
+
     # Indico regenerates DTSTAMP on every export, renames one event and drops two others.
     source["raw"] = feed(event("b", "Seminar", stamp="20261224T000000Z"))
     _cycle()
+    with store.open(scope) as journal:
+        assert json.loads(journal.get("host", "attempt"))["result"] == "ok"
     assert _served(world, scope)["b"][1].body == got.body
     source["raw"] = feed(event("b", "Colloquium"), event("d"))
     _cycle()

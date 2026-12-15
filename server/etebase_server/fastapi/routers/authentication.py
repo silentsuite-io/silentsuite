@@ -347,7 +347,7 @@ def login(data: Login, request: Request, refreshable: bool = False):
         # reverse relation before checking again and issuing a token.
         user.userinfo = UserInfo.objects.select_for_update().get(owner=user)
         validate_login_request(data.response_data, data, user, "login", host)
-        if refreshable and not User.objects.filter(pk=user.pk, is_active=True).exists():
+        if not User.objects.filter(pk=user.pk, is_active=True).exists():
             raise AuthenticationFailed(detail="User inactive or deleted.")
         if mfa_service.is_mfa_enabled(user):
             # Fail before handing out a continuation if the server cannot
@@ -738,7 +738,7 @@ def _signup_save_atomic(data: SignupIn, request: Request, signup_pass: t.Optiona
         except OperationalError:
             raise
         except Exception:
-            logger.exception("Unexpected signup error while creating user")
+            logger.error("Unexpected signup error while creating user")
             raise HttpError("generic", "An error occurred during signup. Please try again.")
 
         models.UserInfo.objects.create(**data.dict(exclude={"user"}), owner=instance)

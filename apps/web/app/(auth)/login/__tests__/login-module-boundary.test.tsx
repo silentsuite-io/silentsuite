@@ -1,4 +1,5 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
+import { cleanup, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import LoginPage from '../page'
 
@@ -18,7 +19,7 @@ vi.mock('@/app/stores/use-etebase-store', () => {
 afterEach(cleanup)
 
 it('renders the login form without importing the workspace store just to normalize a URL', () => {
-  render(<LoginPage />)
+  renderWithIntl(<LoginPage />)
   expect(screen.getByLabelText(/Email address/i)).toBeInTheDocument()
   expect(observation.etebaseImports).toBe(0)
 })

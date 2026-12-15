@@ -5,6 +5,7 @@ export function webKitStorageCapApplies(win: Window | undefined): boolean {
   // GestureEvent is a WebKit-only interface, so this reads the engine, not the user agent
   // (iOS browsers other than Safari carry their own tokens there and still run WebKit).
   if (!win || !('GestureEvent' in win)) return false
+  if (win.matchMedia?.('(display-mode: standalone)').matches) return false
   // Apple's property for a web app launched from the Home Screen, which has its own storage rules.
   return (win.navigator as Navigator & { standalone?: boolean }).standalone !== true
 }

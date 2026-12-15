@@ -66,7 +66,7 @@ class NotebookLeaveOrDeleteContractTest {
         assertTrue(doDelete.contains("val col = colMgr.cacheLoad(colMgr.cacheSave(onScreen))\n") &&
             doDelete.contains("col.delete()\n") &&
             doDelete.contains("if (!uploadCollection(identity, applicationContext, col)) return@withContext false") &&
-            doDelete.contains("onScreen.delete()\n"))
+            body(edit, "private fun uploadCollection(").contains("onScreen?.delete()"))
         assertFalse(doDelete.contains("Notebook"))
 
         val members = source("CollectionMembersFragment.kt")
@@ -96,12 +96,12 @@ class NotebookLeaveOrDeleteContractTest {
             "val col = NotebookDeleteCheck.own(remote, notebookUid, admit,\n" +
                 "                                        colMgr.cacheLoad(colMgr.cacheSave(cachedCollection.col)))",
             "col.delete()", "uploadCollection(identity, applicationContext, col, stoken)",
-            "if (call != ServerCall.ACCOUNT_CHANGED) cachedCollection.col.delete()\n",
+            "if (call == ServerCall.FOUND_DELETED) cachedCollection.col.delete()\n",
             "                                call\n",
             "discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })", "requestSync(")
         val at = steps.map { delete.indexOf(it) }
         assertTrue("$at", at.first() >= 0 && at.zipWithNext().all { (a, b) -> a < b })
-        assertEquals("the copy's delete, then the screen's own after the upload",
+        assertEquals("the copy's delete and the fallback for a notebook found deleted",
             listOf("col.delete()", "cachedCollection.col.delete()"),
             Regex("[\\w.]*\\.delete\\(\\)").findAll(delete).map { it.value }.toList())
         val upload = body(edit, "private fun uploadCollection(")

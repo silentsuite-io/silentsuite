@@ -98,9 +98,8 @@ def stage_transaction():
         db = connections["default"]
         if db.vendor == "postgresql":
             with db.cursor() as cursor:
-                cursor.execute("SELECT pg_try_advisory_xact_lock(%s, %s)", [0x45544542, 0x43444156])
-                if not cursor.fetchone()[0]:
-                    raise ShareError(503, "busy")
+                # clean_database bounds this wait with lock_timeout.
+                cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [0x45544542, 0x43444156])
         yield
 
 

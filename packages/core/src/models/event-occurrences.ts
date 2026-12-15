@@ -111,6 +111,7 @@ function expandEvents(
   displayRange: DateRange,
   gridSemantics: boolean,
   fromDisplay?: (date: Date) => Date,
+  overrideRange = displayRange,
 ): DisplayEventExpansion {
   const result: DisplayEvent[] = []
   let droppedCount = 0
@@ -129,7 +130,7 @@ function expandEvents(
       if (!override) continue
       replaced.add(override.instance.getTime())
       if (!override.changed) continue
-      const display = expandEvents([override.changed], displayRange, gridSemantics, fromDisplay)
+      const display = expandEvents([override.changed], overrideRange, gridSemantics, fromDisplay)
       droppedCount += display.droppedCount
       replacements.push(...display.events.map(occurrence => ({
         ...occurrence, id: `${event.id}__${override.instance.getTime()}`, masterId: event.id,
@@ -215,8 +216,8 @@ function expandEvents(
 }
 
 /** Preserve the established Agenda/list expansion contract. */
-export function expandEventsForRange(events: CalendarEvent[], range: DateRange): DisplayEvent[] {
-  return expandEvents(events, range, false).events
+export function expandEventsForRange(events: CalendarEvent[], range: DateRange, overrideRange?: DateRange): DisplayEvent[] {
+  return expandEvents(events, range, false, undefined, overrideRange).events
 }
 
 /** Half-open grid range with duration lookback. The renderer supplies its floating-time conversion. */

@@ -4,6 +4,7 @@ import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentResolver
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import at.bitfire.ical4android.TaskProvider
@@ -27,10 +28,35 @@ class TaskProviderHandlingRuntimeTest {
   // Diagnostic only, never a witness of a mechanism: each explicit-zero write's value read once at once ("unavailable" when that read
   // fails). A 0 can also be the getter's answer when access is denied, and an entry can change before or after this sample.
   val syncableAfterSet=mutableMapOf<String,String>(); fun observe(read:() -> Any?):String=runCatching { read().toString() }.getOrElse { "unavailable" }
-  fun provision(account:Account,state:PostLoginSetupState) { check(manager.addAccountExplicitly(account,null,null)); AccountSettings.setUserData(manager,account,URI("https://example.invalid"),account.name); check(AccountSettings.writeVerified(manager,account,AccountSettings.KEY_CREATION_ID,"id-${account.name}")); check(AccountSettings.writeSetupState(manager,account,state)); ContentResolver.removePeriodicSync(account,authority,Bundle()); ContentResolver.setSyncAutomatically(account,authority,false); ContentResolver.setIsSyncable(account,authority,0); syncableAfterSet[account.name]=observe { ContentResolver.getIsSyncable(account,authority) } }
-  provision(target,PostLoginSetupState.CREATING); provision(creating,PostLoginSetupState.CREATING); provision(recovery,PostLoginSetupState.RECOVERY_REQUIRED); check(manager.addAccountExplicitly(malformed,null,null)); ContentResolver.setIsSyncable(malformed,authority,0); syncableAfterSet[malformed.name]=observe { ContentResolver.getIsSyncable(malformed,authority) }
-  val writes=mutableListOf<Triple<Account,String,Long>>(); TaskProviderHandling.wantedProviderResolver={ provider }; TaskProviderHandling.providerAuthorityResolver={ authority }; TaskProviderHandling.calendarIntervalResolver={ Constants.DEFAULT_SYNC_INTERVAL.toLong() }; TaskProviderHandling.syncIntervalWriteObserver={ account,resolved,seconds -> writes += Triple(account,resolved,seconds) }; var primary:Throwable?=null
-  try { listOf(target,creating,recovery,malformed).forEach { val syncable=ContentResolver.getIsSyncable(it,authority); assertEquals("precondition: ${it.name} syncable before updateTaskSync [afterSet=${syncableAfterSet[it.name] ?: "unavailable"} listed=${observe { it in manager.getAccountsByType(App.accountType) }} generation=${observe { manager.getUserData(it,AccountSettings.KEY_CREATION_ID)!=null }}]",0,syncable) }; val equivalent=manager.getAccountsByType(App.accountType).first { it.name==target.name }; TaskProviderHandling.updateTaskSync(context,provider,equivalent)
+  fun provision(account: Account, state: PostLoginSetupState?) {
+   check(manager.addAccountExplicitly(account, null, null))
+   if (state != null) {
+    AccountSettings.setUserData(manager, account, URI("https://example.invalid"), account.name)
+    check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "id-${account.name}"))
+    check(AccountSettings.writeSetupState(manager, account, state))
+   }
+   // SyncManager can discard settings written before it learns of a new account.
+   // Its always-syncable address-books adapter provides an independent readiness signal.
+   val deadline = SystemClock.uptimeMillis() + 10_000
+   while (ContentResolver.getIsSyncable(account, App.addressBooksAuthority) <= 0) {
+    check(SystemClock.uptimeMillis() < deadline) { "SyncManager did not register ${account.name}" }
+    SystemClock.sleep(25)
+   }
+   if (state != null) {
+    ContentResolver.removePeriodicSync(account, authority, Bundle())
+    ContentResolver.setSyncAutomatically(account, authority, false)
+   }
+   ContentResolver.setIsSyncable(account, authority, 0)
+   syncableAfterSet[account.name] = observe { ContentResolver.getIsSyncable(account, authority) }
+  }
+  val writes=mutableListOf<Triple<Account,String,Long>>(); var primary:Throwable?=null
+  try {
+   provision(target, PostLoginSetupState.CREATING)
+   provision(creating, PostLoginSetupState.CREATING)
+   provision(recovery, PostLoginSetupState.RECOVERY_REQUIRED)
+   provision(malformed, null)
+   TaskProviderHandling.wantedProviderResolver={ provider }; TaskProviderHandling.providerAuthorityResolver={ authority }; TaskProviderHandling.calendarIntervalResolver={ Constants.DEFAULT_SYNC_INTERVAL.toLong() }; TaskProviderHandling.syncIntervalWriteObserver={ account,resolved,seconds -> writes += Triple(account,resolved,seconds) };
+   listOf(target,creating,recovery,malformed).forEach { val syncable=ContentResolver.getIsSyncable(it,authority); assertEquals("precondition: ${it.name} syncable before updateTaskSync [afterSet=${syncableAfterSet[it.name] ?: "unavailable"} listed=${observe { it in manager.getAccountsByType(App.accountType) }} generation=${observe { manager.getUserData(it,AccountSettings.KEY_CREATION_ID)!=null }}]",0,syncable) }; val equivalent=manager.getAccountsByType(App.accountType).first { it.name==target.name }; TaskProviderHandling.updateTaskSync(context,provider,equivalent)
    // One assertion per line, each naming the account role and phase, so a failure's stack line and message identify the exact read.
    val targetedSyncable=ContentResolver.getIsSyncable(target,authority)
    assertTrue("target (explicit CREATING) syncable after targeted update: got $targetedSyncable",targetedSyncable>0)

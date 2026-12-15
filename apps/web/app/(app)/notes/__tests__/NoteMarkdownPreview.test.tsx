@@ -400,9 +400,9 @@ describe('NoteMarkdownPreview', () => {
     expect(ok.container.querySelector('[data-note-preview="plain-text"]')).toBeNull()
     ok.unmount()
 
-    const over = renderWithIntl(<NoteMarkdownPreview content={`${'> '.repeat(101)}deep`} />)
+    const over = renderWithIntl(<NoteMarkdownPreview content={`${'> '.repeat(101)}deep\u0000`} />)
     expect(over.container.querySelector('blockquote')).toBeNull()
-    expect(over.container.querySelector('[data-note-preview="plain-text"]')).toHaveTextContent(`${'> '.repeat(101)}deep`)
+    expect(over.container.querySelector('[data-note-preview="plain-text"]')).toHaveTextContent(`${'> '.repeat(101)}deep\uFFFD`)
   })
 
   it('counts nesting by indentation over many lines too', () => {

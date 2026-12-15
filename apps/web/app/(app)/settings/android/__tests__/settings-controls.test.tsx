@@ -22,7 +22,7 @@ const build = vi.hoisted(() => ({ android: true }))
 vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return build.android } }))
 
 const device: AndroidDeviceSettings = {
-  preferTasksOrg: false, notificationsAllowed: true, showChangeNotification: false, theme: 'system',
+  appVersion: '0.5.26-beta', preferTasksOrg: false, notificationsAllowed: true, showChangeNotification: false, theme: 'system',
   proxyEnabled: false, proxyConfigured: false, distrustSystemCertificates: false,
   canResetCertificates: false, logToFile: false, verboseLogging: false,
 }
@@ -94,6 +94,28 @@ describe('Android Settings', () => {
     expect(screen.getByText('Android controls are unavailable.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Remove Android account' })).toBeDisabled()
     expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeDisabled()
+  })
+
+  it.each([
+    ['Report a problem', 'reportProblem'],
+    ['Feature request', 'requestFeature'],
+    ['View and copy debug info', 'openDebugInfo'],
+    ['Credits and licenses', 'openLicenses'],
+  ])('opens %s without passing any report data', async (label, operation) => {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? account : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings()
+    expect(await screen.findByText('SilentSuite 0.5.26-beta')).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Android guide' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/apps/android')
+    expect(screen.getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', 'https://docs.silentsuite.io/user-guide/faq')
+    expect(screen.getByRole('link', { name: 'Source code' })).toHaveAttribute('href', 'https://github.com/silentsuite-io/silentsuite')
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: label })) })
+    expect(bridge.commands[2].operation).toBe(operation)
+    expect(bridge.commands[2].args).toEqual({})
   })
 
   it('opens the Notes settings row without enabling the editor', () => {

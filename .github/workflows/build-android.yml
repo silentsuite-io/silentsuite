@@ -16,6 +16,7 @@ on:
       - 'tests/test_android_*.py'
       # The Android unit tests read the Notes Markdown vectors in place.
       - 'contracts/notes-markdown/**'
+      - 'tests/fixtures/external-caldav/**'
       # Android builds package a static copy of the web app (apps/web/android-bundle),
       # so the web app and everything its install reads are build inputs too.
       - 'apps/web/**'
@@ -38,6 +39,7 @@ on:
       - 'tests/test_android_*.py'
       # The Android unit tests read the Notes Markdown vectors in place.
       - 'contracts/notes-markdown/**'
+      - 'tests/fixtures/external-caldav/**'
       # Android builds package a static copy of the web app (apps/web/android-bundle),
       # so the web app and everything its install reads are build inputs too.
       - 'apps/web/**'
@@ -186,7 +188,7 @@ jobs:
             status=0
             git diff --quiet --no-renames "$base" HEAD -- android .github/workflows/build-android.yml \
               apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
-              LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown || status=$?
+              LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown tests/fixtures/external-caldav || status=$?
             case "$status" in
               0) android=false ;;
               1) ;;

@@ -394,6 +394,18 @@ describe('useTaskStore', () => {
     }
   })
 
+  it('stops importing tasks when the session ends between lists', async () => {
+    const createItemsBatch = vi.fn(async () => {
+      bumpAccountEpoch()
+      return ['saved']
+    })
+    useEtebaseStore.setState({ account: {}, accountFingerprint: TEST_FINGERPRINT, createItemsBatch } as any)
+    await expect(useTaskStore.getState().importTasks([
+      { title: 'One', listId: 'first' }, { title: 'Two', listId: 'second' },
+    ])).rejects.toMatchObject({ name: 'AccountBoundaryChangedError' })
+    expect(createItemsBatch).toHaveBeenCalledTimes(1)
+  })
+
   it('preserves completed state during task import', async () => {
     // Every record acknowledged, as an import that succeeds.
     const createItemsBatch = vi.fn(async (_type: string, items: { tempId: string }[]) => items.map((_, index) => `remote-task-${index}`))

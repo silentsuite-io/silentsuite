@@ -315,6 +315,7 @@
     <string name="mfa_cancel">Abbrechen</string>
     <string name="mfa_err_invalid">Dieser Code hat nicht funktioniert. Versuch es noch einmal.</string>
     <string name="mfa_err_expired">Die Anmeldung hat zu lange gedauert. Melde dich erneut an.</string>
+    <string name="mfa_err_locked_unknown">Zu viele Versuche. Versuch es später erneut.</string>
     <string name="mfa_err_locked">Zu viele Versuche. Versuch es in %1$s erneut.</string>
     <string name="mfa_err_unavailable">Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.</string>
     <string name="mfa_change_password_on_web">Ändere dein Passwort im Web.</string>
@@ -841,7 +842,7 @@
     <string name="notes_sign_out_unsynced_title">Nicht synchronisierte Notizänderungen</string>
     <string name="notes_sign_out_unsynced_unreadable">Auf diesem Gerät liegen möglicherweise Notizänderungen, die nicht synchronisiert wurden, und sie konnten nicht gezählt werden. „Jetzt synchronisieren“ versucht zuerst, sie zu senden. Das läuft in diesem Netzwerk eventuell nicht und kann fehlschlagen. Wenn du dich ohne Synchronisierung abmeldest, werden sie von diesem Gerät entfernt und können nicht wiederhergestellt werden.</string>
     <string name="notes_sign_out_without_syncing">Ohne Synchronisierung abmelden</string>
-    <string name="notes_discard_title">Nicht synchronisierte Änderungen verwerfen?</string>
+    <string name="notes_discard_title">Nicht synchronisierte Änderungen verwerfen und auf diesem Gerät abmelden?</string>
     <string name="notes_discard_unreadable">Die nicht synchronisierten Notizänderungen auf diesem Gerät konnten nicht gezählt werden. Sie werden alle von diesem Gerät gelöscht, wenn du dich abmeldest. Das kann nicht rückgängig gemacht werden.</string>
     <string name="notes_discard_and_sign_out">Verwerfen und abmelden</string>
     <string name="notes_sync_now_notes_off">Notizen sind für dieses Konto ausgeschaltet. Schalte sie in den Einstellungen ein, um diese Änderungen zu synchronisieren.</string>
@@ -936,7 +937,8 @@
     <string name="notes_notebook_not_deleted_changed">Es wurde auf dem Server geändert, während dieses Gerät es geprüft hat.</string>
     <string name="notes_network_waiting_wifi_try_now">Notizen warten auf WLAN. Zum sofortigen Synchronisieren nach unten ziehen.</string>
     <string name="notes_network_waiting_wifi">Warten auf WLAN, um Notizen zu synchronisieren.</string>
-    <string name="notes_network_name_saved">Notizen synchronisieren sich nicht von selbst, solange in den Einstellungen unter Synchronisierung ein WLAN-Name gespeichert ist.</string>
+    <string name="notes_network_name_saved_try_now">Ein gespeicherter WLAN-Name pausiert die automatische Synchronisierung. Zieh nach unten, um jetzt zu synchronisieren.</string>
+    <string name="notes_network_name_saved">Ein gespeicherter WLAN-Name pausiert die automatische Synchronisierung. Zieh im WLAN nach unten, um zu synchronisieren.</string>
     <string name="report_problem_title">Problem melden</string>
     <string name="report_problem_pref_summary">Ein Problem oder einen Funktionswunsch an das SilentSuite-Team senden</string>
     <string name="report_problem_kind_problem">Problem</string>
@@ -1090,4 +1092,7 @@
     <string name="widget_complete">Aufgabe als erledigt markieren?</string>
     <string name="widget_book">Notizbuch auswählen</string>
     <string name="widget_list_label">Aufgabenliste auswählen</string>
+    <string name="subscription_check_warning">Das Abo konnte nicht geprüft werden. Die Synchronisierung läuft weiter.</string>
+    <string name="collection_save_error">Die Sammlung konnte nicht gespeichert werden.</string>
+    <string name="collection_metadata_save_error">Die Metadaten der Sammlung konnten nicht sicher gespeichert werden.</string>
 </resources>

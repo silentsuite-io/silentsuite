@@ -139,6 +139,8 @@ export class SyncEngine {
    */
   async start(account: Etebase.Account, onInitialResult?: (success: boolean) => void): Promise<void> {
     this.account = account;
+    // A deferred first read has no settled poll to restore. Keep manual sync available.
+    this.settledStatus = 'synced';
     this.isDestroyed = false;
     this.reconnectAttempt = 0;
     await this.runSyncCycle(onInitialResult);
@@ -404,10 +406,15 @@ export class SyncEngine {
         const staged: StagedPage[] = [];
         const results = await Promise.allSettled(group.map(t => this.readCollection(t, observe(type), staged)));
         const result = combinedResult(results);
-        if (result !== true) return result;
+        // A missing collection returns false. Other failures reject or defer and
+        // still block the whole group, including any overlapping local edit.
+        if (results.some(r => r.status === 'rejected' || r.value === 'deferred')) return result;
         try {
           for (const page of staged) page.check();
           for (const page of staged) page.publish();
+          // Show live siblings without committing an incomplete offline snapshot
+          // or advancing cursors before membership has been reconciled.
+          if (result !== true) return result;
           this.consumer?.domainSnapshotApplied?.(type);
           if (staged.length === group.length) this.accepted(type, staged.map(page => page.accepted), true);
           for (const page of staged) page.acknowledge();

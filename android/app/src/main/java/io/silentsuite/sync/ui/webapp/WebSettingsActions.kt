@@ -36,6 +36,7 @@ import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
+import io.silentsuite.sync.ui.AboutActivity
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
@@ -445,6 +446,8 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.recoverDeletedContacts ->
                     done(open(AppSettingsActivity.newRecoverContactsIntent(activity, account, row.creationId)))
                 WebSettingsProtocol.Operation.openUnsyncedNotes -> done(open(AppSettingsActivity.newUnsyncedNotesIntent(activity)))
+                WebSettingsProtocol.Operation.openLicenses -> done(open(Intent(activity, AboutActivity::class.java)))
+                WebSettingsProtocol.Operation.requestFeature -> done(open(ReportProblemActivity.newFeatureIntent(activity)))
                 WebSettingsProtocol.Operation.reportProblem -> done(open(ReportProblemActivity.newIntent(activity)))
                 WebSettingsProtocol.Operation.setNativeProxy -> {
                     val previous = WebSettingsProtocol.Endpoint(prefs.proxyHost, prefs.proxyPort)
@@ -493,7 +496,7 @@ internal class WebSettingsActions(
                         storeBoolean(prefs, AppPreferences.KEY_LOG_VERBOSE, request.enabled)
                     }
                 WebSettingsProtocol.Operation.openSchedulingDiagnostics -> done(open(DebugInfoActivity.newSchedulingIntent(activity)))
-                WebSettingsProtocol.Operation.openDebugInfo -> done(open(DebugInfoActivity.newIntent(activity)))
+                WebSettingsProtocol.Operation.openDebugInfo -> done(open(DebugInfoActivity.newWebSettingsIntent(activity)))
                 WebSettingsProtocol.Operation.reviewRemoveAccount ->
                     done(open(AccountActivity.webSettingsIntent(activity, row, AccountActivity.WebSettingsDestination.REMOVAL)))
             }
@@ -545,6 +548,7 @@ internal class WebSettingsActions(
     }
 
     private fun deviceSnapshot(prefs: AppPreferences) = JSONObject()
+        .put("appVersion", BuildConfig.VERSION_NAME)
         .put("preferTasksOrg", prefs.preferTasksOrg)
         .put("notificationsAllowed", NotificationManagerCompat.from(activity).areNotificationsEnabled())
         .put("showChangeNotification", prefs.showChangeNotification)

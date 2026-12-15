@@ -18,7 +18,7 @@ vi.mock('@/app/lib/google-import/importer', () => {
 import GoogleImportButton from '../GoogleImportButton'
 
 describe('Import from Google button', () => {
-  const popup = { close: vi.fn(), closed: false }
+  const popup = { sessionStorage: { clear: vi.fn() }, close: vi.fn(), closed: false }
   beforeEach(() => {
     config.GOOGLE_IMPORT_CLIENT_ID = 'client-1.apps.googleusercontent.com'
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
@@ -50,6 +50,7 @@ describe('Import from Google button', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
     expect(window.open).toHaveBeenCalledWith('about:blank', 'silentsuite-google-import', 'popup,width=520,height=680')
+    expect(popup.sessionStorage.clear).toHaveBeenCalled()
     await waitFor(() => expect(onLoaded).toHaveBeenCalledWith(result))
     expect(importer.evaluated).toHaveBeenCalledTimes(1)
     expect(importer.loadGoogleCalendars).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'client-1.apps.googleusercontent.com', popup }))

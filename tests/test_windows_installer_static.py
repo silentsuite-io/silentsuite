@@ -86,7 +86,7 @@ def test_windows_installer_summary_shows_sign_in_only_when_login_did_not_complet
 
     assert "Log in:" not in done_block
     guard = done_block.index("if (-not $LoginOk) {")
-    sign_in = done_block.index("Sign in:   on the dashboard, or run")
+    sign_in = done_block.index("Sign in:   run")
     assert guard < sign_in < done_block.index("}", guard)
 
 

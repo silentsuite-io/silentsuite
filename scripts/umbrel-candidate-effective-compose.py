@@ -119,7 +119,8 @@ def validate(document, data_root):
     require(services["postgres"]["image"] == POSTGRES_IMAGE, "postgres digest changed")
     require(services["postgres"]["shm_size"] == "128mb", "postgres shared memory changed")
     require(services["router"]["depends_on"] == {
-        "web": {"condition": "service_started"}, "server": {"condition": "service_healthy"},
+        "web": {"condition": "service_started", "restart": True},
+        "server": {"condition": "service_healthy", "restart": True},
     }, "router dependencies changed")
     require(services["server"]["depends_on"] == {
         "init": {"condition": "service_completed_successfully"}, "postgres": {"condition": "service_healthy"},

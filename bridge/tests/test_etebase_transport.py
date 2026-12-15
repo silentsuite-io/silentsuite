@@ -230,7 +230,8 @@ for _ in range(2):
 import sys
 from etebase import Account, Client
 from silentsuite_bridge.etebase_transport import restore
-from silentsuite_bridge.local_cache import Etebase
+from silentsuite_bridge import etebase_transport
+from silentsuite_bridge.radicale.etesync_cache import etesync_for_user
 from silentsuite_bridge.radicale.creds import Credentials
 
 url, username, _ = sys.argv[1:]
@@ -244,9 +245,19 @@ for other in (url.replace("localhost", "127.0.0.1"), url.replace("/sync/", "/oth
         assert "different server" in str(exc)
     else:
         raise AssertionError("Repointed session was accepted")
-service = Etebase(username, session, url)
-service.sync()
-assert service.user.stoken == "fixture-stoken"
+with etesync_for_user(username) as (service, _):
+    service.sync()
+    assert service.user.stoken == "fixture-stoken"
+_, relay, _, endpoint = etebase_transport._transport
+relay.terminate()
+relay.join(5)
+assert not relay.is_alive()
+assert endpoint.getsockname()[1] != 0
+try:
+    with etesync_for_user(username):
+        raise AssertionError("Reused a session after its relay exited")
+except ConnectionError as exc:
+    assert "Restart Bridge" in str(exc)
 """)
             assert events[4:] == ["collection/list_multi/", "collection/list_multi/"]
             assert not errors

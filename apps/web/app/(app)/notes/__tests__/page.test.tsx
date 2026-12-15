@@ -222,7 +222,7 @@ describe('NotesPage loading skeleton (#747)', () => {
     settle()
     renderWithIntl(<NotesPage />)
     expect(hasSkeleton()).toBe(false)
-    expect(screen.getByText('No notes yet')).toBeInTheDocument()
+    expect(screen.getByText(storeMock.etebaseState.domainLoadState.notes === 'failed' ? "Couldn't load your notes" : 'No notes yet')).toBeInTheDocument()
     expect(screen.getAllByRole('button', { name: 'New note' })[0]).toBeEnabled()
   })
 
@@ -273,6 +273,8 @@ describe('NotesPage', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    for (const key of ['setActiveList', 'toggleVisibility', 'getNextColor']) Reflect.deleteProperty(storeMock.notebookState, key)
+    for (const key of ['createCollection', 'deleteCollection', 'updateCollectionMeta']) Reflect.deleteProperty(storeMock.etebaseState, key)
   })
 
   it('shows a loading skeleton and disables creation until notebooks are loaded', () => {
@@ -409,6 +411,8 @@ describe('NotesPage', () => {
       const bodyClasses = (element: HTMLElement) => element.className.split(/\s+/)
       const preview = await screen.findByTestId('note-preview')
       expect(bodyClasses(preview)).toEqual(expect.arrayContaining(['text-[0.9375rem]', 'max-md:text-[1rem]', '[@media(pointer:coarse)]:text-[1rem]']))
+
+      expect(preview).toHaveClass('[&_h3]:text-[calc(1em+0.0625rem)]')
 
       // The closing view takes the editor's place while a closing save runs.
       storeMock.noteState.closingNoteIds = ['note-1']
@@ -931,7 +935,7 @@ describe('NotesPage', () => {
     expect(saveState()).toHaveTextContent('Not saved')
   })
 
-  it('cuts a long notebook name on its filter chip and keeps the whole name on the button', () => {
+  it('wraps long notebook names on touch screens within the same chip width', () => {
     const LONG = 'Reading list and book notes for the long winter evenings by the fire'
     loaded([note('a', { title: 'Alpha' })], [NOTEBOOK, { id: 'l', name: LONG, color: '#222', visible: true, accessLevel: 2 }])
     renderWithIntl(<NotesPage />)
@@ -940,7 +944,7 @@ describe('NotesPage', () => {
     const chip = within(chips).getByRole('button', { name: LONG })
     expect(chip).toHaveAttribute('title', LONG)
     // jsdom has no layout, so the cut itself is pinned by the label's classes.
-    expect(within(chip).getByText(LONG)).toHaveClass('max-w-[12rem]', 'truncate')
+    expect(within(chip).getByText(LONG)).toHaveClass('max-w-[12rem]', 'truncate', '[@media(any-pointer:coarse)]:whitespace-normal', '[@media(any-pointer:coarse)]:[overflow-wrap:anywhere]')
     expect(within(chips).getByRole('button', { name: 'All' })).not.toHaveAttribute('title')
   })
 
@@ -1570,7 +1574,11 @@ describe('NotesPage notebook order: the default first, then by name', () => {
     })
     // The first option is the prompt to choose one.
     expect(optionNames('Notebook for the copy').slice(1)).toEqual(['Work', 'test2'])
+  })
+
+  afterEach(() => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
+    storeMock.notebookState.activeListId = 'all'
   })
 })

@@ -23,7 +23,11 @@ class LoginLifecycleContractTest {
     fun validSignupReturnUsesTypedExactOwnerRouter() {
         val source = File(sourceRoot, "SignupReturnActivity.kt").readText()
 
-        assertTrue(source.contains("LoginFlowOwnerRegistry.routeSignupToken"))
+        val callback = source.substringAfter("val token = intent.data?.takeIf {", "")
+            .substringBefore("LoginFlowOwnerRegistry.routeSignupToken(token)")
+        assertTrue(callback.contains("it.isHierarchical && it.scheme == \"silentsuite\" && it.host == \"signup-complete\""))
+        assertTrue(callback.contains("}?.getQueryParameter(\"continuation\")"))
+        assertTrue(source.contains("LoginFlowOwnerRegistry.routeSignupToken(token)"))
         assertTrue(source.contains("SignupRouteResult"))
         assertFalse(source.contains("Toast.makeText"))
         assertFalse(source.contains("SignupContinuationRegistry.isValid"))

@@ -12,7 +12,7 @@ import threading
 import time
 from contextlib import contextmanager
 
-from .. import config
+from .. import config, etebase_transport
 from ..local_cache import Etebase, cache_server_identity
 from .creds import Credentials, credentials_locked
 
@@ -51,6 +51,7 @@ class EteSyncCache:
                     and etesync.stored_session == stored_session
                     and etesync.server_identity == cache_server_identity(remote_url)
                 ):
+                    etebase_transport.check_cached_transport(remote_url, stored_session)
                     etesync._report_generation = (
                         self.creds.report_generation(user) if etesync.remote_url == remote_url else None
                     )

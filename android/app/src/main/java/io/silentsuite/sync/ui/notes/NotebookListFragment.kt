@@ -366,6 +366,7 @@ class NotebookListFragment : Fragment(), NotesSyncCoordinator.Listener {
     private fun noticeText(line: NotesNetworkPolicy.NoticeLine): Int = when (line) {
         NotesNetworkPolicy.NoticeLine.WAITING_FOR_WIFI_TRY_NOW -> R.string.notes_network_waiting_wifi_try_now
         NotesNetworkPolicy.NoticeLine.WAITING_FOR_WIFI -> R.string.notes_network_waiting_wifi
+        NotesNetworkPolicy.NoticeLine.NETWORK_NAME_TRY_NOW -> R.string.notes_network_name_saved_try_now
         NotesNetworkPolicy.NoticeLine.NETWORK_NAME -> R.string.notes_network_name_saved
     }
 
