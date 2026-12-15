@@ -9,6 +9,8 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import ExternalSharingPage from './page'
 
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }))
+
 const fixture = vi.hoisted(() => ({
   source: vi.fn(), canWrite: vi.fn(() => true), getContents: vi.fn(), reconcile: vi.fn(),
   account: { serverUrl: 'https://native.fixture.invalid/', authToken: 'synthetic-owner-auth', getCollectionManager: vi.fn() },
@@ -163,7 +165,7 @@ it('uses only verified owned calendars, requires consent, then discards credenti
   expect(schedulingWarning).toHaveTextContent(
     'Your busy times will no longer be end-to-end encrypted. SilentSuite keeps the combined busy times from 1 calendar and the bookings people make in readable form on its servers. Busy times can reveal your schedule.',
   )
-  const schedulingHint = screen.getByText('Use Busy to check availability and Bookings as the destination.')
+  const schedulingHint = screen.getByText('Busy shows availability without event details. The app can add and manage appointments in Bookings.')
   expect(schedulingWarning.nextElementSibling).toBe(schedulingHint)
   fireEvent.change(access, { target: { value: 'full' } })
   expect(screen.getByRole('checkbox', { name: 'Personal calendar' })).toBeChecked()
@@ -615,9 +617,9 @@ it('names the new settings copy and the sharing page link', async () => {
   mixedFetch()
   localStorage.setItem(preference, 'on')
   render(<><ExternalSharingPublisher /><ExternalSharingLink /><ExternalSharingPage /></>)
-  expect(await screen.findByRole('link', { name: 'Share with an external app or agent' })).toHaveAttribute('href', '/settings/external-sharing')
+  expect(await screen.findByRole('link', { name: 'Manage external shares' })).toHaveAttribute('href', '/settings/external-sharing')
   expect(screen.getByRole('heading', { name: 'External sharing', level: 2 })).toBeInTheDocument()
-  expect(screen.getByText('Keep an enabled, signed-in SilentSuite web tab online, or turn on External sharing in the Bridge, to publish updates and apply changes from apps and AI agents.')).toBeInTheDocument()
+  expect(screen.getByText('To sync changes, keep a signed-in web tab online with External sharing enabled, or turn it on in the Bridge.')).toBeInTheDocument()
 })
 
 it('says when approvals could not be read and reads them again on List shares', async () => {
@@ -961,6 +963,61 @@ function useAgentFetch() {
   return { request, send, paths, routes, state, waiting }
 }
 
+it.each(['dav', 'agent'])('opens only the %s view from a link after opt-in, without selecting or approving anything', async (mode) => {
+  const { paths } = useAgentFetch()
+  window.history.replaceState(null, '', '?mode=' + mode + '&code=' + sampleCode + '&source=cal-a&consent=true')
+  try {
+    renderSettings()
+    expect(screen.queryByRole('group', { name: 'Share with' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Manage shares' })).toHaveAttribute('href', '#existing-shares')
+    fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+    const dav = await screen.findByRole('button', { name: 'CalDAV app', pressed: mode === 'dav' })
+    const agent = screen.getByRole('button', { name: 'AI agent', pressed: mode === 'agent' })
+    if (mode === 'dav') {
+      expect(screen.queryByLabelText('Agent code')).toBeNull()
+      expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
+      expect(screen.getByRole('checkbox', { name: /I confirm/ })).not.toBeChecked()
+    } else {
+      expect(screen.getByLabelText('Agent code')).toHaveValue('')
+      expect(screen.getByText(/remote AI provider.*local model/)).toBeVisible()
+      expect(screen.queryByLabelText('Recipient label')).toBeNull()
+    }
+    fireEvent.click(mode === 'dav' ? agent : dav)
+    expect(dav).toHaveAttribute('aria-pressed', String(mode !== 'dav'))
+    expect(paths).not.toContain('/pairings/lookup')
+    expect(paths).not.toContain('/pairings/prepare')
+  } finally {
+    window.history.replaceState(null, '', window.location.pathname)
+  }
+})
+
+it.each([404, 503])('keeps new shares closed on a %s capability response even with a direct link', async (status) => {
+  const { routes } = useAgentFetch()
+  routes['/capability'] = () => new Response(null, { status })
+  localStorage.setItem(preference, 'on')
+  window.history.replaceState(null, '', '?mode=dav')
+  try {
+    renderSettings()
+    await screen.findByText(status === 404 ? /disabled on this server/ : /Could not check the current status/)
+    expect(screen.queryByLabelText('Recipient label')).toBeNull()
+    expect(screen.queryByLabelText('Agent code')).toBeNull()
+    expect(screen.getByRole('button', { name: 'List shares' })).toBeEnabled()
+  } finally {
+    window.history.replaceState(null, '', window.location.pathname)
+  }
+})
+
+it('discards the pairing review when switching to CalDAV', async () => {
+  const { paths } = useAgentFetch()
+  await reviewAgent()
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
+  fireEvent.click(screen.getByRole('button', { name: 'CalDAV app' }))
+  expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'AI agent' }))
+  expect(screen.getByLabelText('Agent code')).toHaveValue('')
+  expect(paths).not.toContain('/pairings/prepare')
+})
+
 async function reviewAgent() {
   renderSettings()
   fireEvent.click(screen.getByRole('switch', { name: toggleName }))
@@ -1133,7 +1190,7 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
   const { routes } = useAgentFetch()
   localStorage.setItem(preference, 'on')
   renderSettings()
-  fireEvent.click(await screen.findByText('Create a share manually'))
+  fireEvent.click(await screen.findByRole('button', { name: 'CalDAV app' }))
   fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'My desk' } })
   fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
@@ -1143,10 +1200,10 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
   })
   fireEvent.click(screen.getByRole('button', { name: 'Create share' }))
   await screen.findByLabelText('Password')
-  fireEvent.change(screen.getByLabelText('Agent code'), { target: { value: sampleCode } })
-  expect(screen.getByRole('button', { name: 'Review request' })).toBeDisabled()
+  const agent = screen.getByRole('button', { name: 'AI agent' })
+  expect(agent).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Done' }))
-  expect(screen.getByRole('button', { name: 'Review request' })).toBeEnabled()
+  expect(agent).toBeEnabled()
   expect(screen.queryByLabelText('Password')).toBeNull()
 })
 
