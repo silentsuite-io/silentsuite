@@ -23,7 +23,7 @@ import java.util.UUID
 
 /**
  * The order of the user's confirmed leave or delete of a Notes notebook, and the Android glue for it. The server call
- * comes first, and the notebook's unsynced Notes changes are discarded only once it went through and the account's
+ * follows a durable hold on confirmed edits, and the notebook's unsynced Notes changes are discarded only once it went through and the account's
  * generation is still there, under the store's lock ([PendingNotesStore.discardNotebook]): a deletion or a change of
  * access that did not come from this confirmation keeps the text for the push step to hold (the maintainer's answer of
  * 2026-10-04 on #709). So a server call that fails, the device being offline, or the process ending in between
@@ -133,6 +133,12 @@ internal object NotebookLeaveOrDelete {
     fun count(context: Context, identity: CollectionLifecycleIdentity): UnsyncedNotes = runCatching {
         store(context, identity).unsyncedInNotebook(requireNotNull(identity.collectionUid))
     }.getOrDefault(NotebookLeaveOrDeletePolicy.countFailed)
+
+    @WorkerThread
+    fun holdForDiscard(context: Context, identity: CollectionLifecycleIdentity, shown: UnsyncedNotes): UnsyncedNotes =
+        if (shown.listed && shown.anything)
+            store(context, identity).holdForDiscard(requireNotNull(identity.collectionUid), shown)
+        else count(context, identity)
 
     /** The discard of what [shown] covers in the notebook, under the store's lock. */
     @WorkerThread
