@@ -114,9 +114,13 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     private var remoteCTag: String? = null
 
-    /**
-     * Dirty and deleted resources. We need to save them so we safely ignore ones that were added after we started.
-     */
+    // Block uploads of skipped rows until their remote revisions have been applied.
+    private var blocked = emptySet<String>()
+    private val unresolved = mutableSetOf<String>()
+    protected val retryingItems get() = blocked.isNotEmpty()
+    private var retryOnly = false
+        private set
+
     private var localDeleted: List<T> = emptyList()
     private var uploads = UploadRun()
     private lateinit var uploaded: CalendarUploadReport<Pair<Item, UploadedChange>>
@@ -188,7 +192,16 @@ constructor(protected val context: Context, protected val account: Account, prot
             val sharedToken = synchronized(etebaseLocalCache) {
                 etebaseLocalCache.collectionLoadStoken(cachedCollection.col.uid)
             }
-            replaying = replayFromStart(sharedToken)
+            blocked = when (serviceType) {
+                CollectionInfo.Type.CALENDAR, CollectionInfo.Type.ADDRESS_BOOK ->
+                    synchronized(etebaseLocalCache) { etebaseLocalCache.failedItems(cachedCollection.col.uid) }
+                else -> emptySet()
+            }
+            unresolved.clear()
+            unresolved.addAll(blocked)
+            val rebuild = replayFromStart(sharedToken)
+            retryOnly = retryingItems && !rebuild
+            replaying = rebuild || retryingItems
             var stoken = if (replaying) null else sharedToken
             // Push local changes
             var chunkPushItems: List<PushItem>
@@ -238,7 +251,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
                 SystemSyncPolicy.checkRun()
                 stoken = itemList.stoken
-                if (stoken != null) {
+                if (stoken != null && unresolved.isEmpty() && !retryingItems) {
                     synchronized(etebaseLocalCache) {
                         etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, stoken)
                     }
@@ -252,11 +265,27 @@ constructor(protected val context: Context, protected val account: Account, prot
                 throw InterruptedException()
             syncPhase = R.string.sync_phase_post_processing
             Logger.log.info("Sync phase: " + context.getString(syncPhase))
+            if (unresolved.isNotEmpty()) {
+                synchronized(etebaseLocalCache) {
+                    for (uid in blocked - unresolved) etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, false)
+                }
+                syncResult.stats.numParseExceptions += unresolved.size.toLong()
+                val message = context.getString(R.string.sync_items_pending, unresolved.size)
+                notificationManager.setThrowable(IllegalArgumentException(message), authority)
+                notificationManager.setAccount(account, accountCreationId)
+                notificationManager.notify(syncErrorTitle, message, null, notificationManager.detailsIntent)
+                return ProviderOutcome.FAILURE
+            }
             postProcess()
             SystemSyncPolicy.checkRun()
             if (Thread.interrupted())
                 throw InterruptedException()
             completeAppliedListing(itemList?.isDone, stoken, ::onListingCompleted)
+            // Keep the replay obligation through membership reconciliation and destination certification.
+            if (retryingItems && itemList?.isDone == true) synchronized(etebaseLocalCache) {
+                if (stoken != null) etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, stoken)
+                for (uid in blocked) etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, false)
+            }
 
             if (numDiscarded > 0) {
                 notifyDiscardedChange()
@@ -421,15 +450,31 @@ constructor(protected val context: Context, protected val account: Account, prot
             if (uploads.keepPending(item.uid, item.etag))
                 continue
 
+            if (item.uid in blocked && hasLocalChange(item)) continue
             if (keepsLocalChange(item)) {
                 // Neither applied nor cached: the cached copy stays the base of the local change's upload.
                 Logger.log.info("Keeping a local change over a server deletion for the next upload")
                 continue
             }
-            processItem(item)
+            try {
+                processItem(item)
+            } catch (e: Exception) {
+                if (serviceType != CollectionInfo.Type.CALENDAR && serviceType != CollectionInfo.Type.ADDRESS_BOOK) throw e
+                if (e !is InvalidRemoteItem && e !is at.bitfire.ical4android.ProviderRowTooLargeException &&
+                    e !is at.bitfire.vcard4android.ProviderRowTooLargeException) throw e
+                SystemSyncPolicy.checkRun()
+                synchronized(etebaseLocalCache) { etebaseLocalCache.markFailed(cachedCollection.col.uid, item.uid, true) }
+                unresolved.add(item.uid)
+                continue
+            }
             persistItem(item)
+            unresolved.remove(item.uid)
         }
     }
+
+    protected open fun hasLocalChange(item: Item): Boolean = false
+
+    protected fun canReuse(item: Item): Boolean = retryOnly && !item.isDeleted && item.uid !in blocked
 
     private fun pushItems(chunk: List<PushItem>) {
         if (chunk.isEmpty())
@@ -539,8 +584,8 @@ constructor(protected val context: Context, protected val account: Account, prot
     @Throws(CalendarStorageException::class, ContactsStorageException::class, FileNotFoundException::class)
     protected open fun prepareLocal() {
         localDeleted = processLocallyDeleted()
-        localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size)
-            .filterNot { local -> local.fileName?.let { it in uploads.deferred } == true }
+        localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size + blocked.size)
+            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked } == true }
         // This is done after fetching the local dirty so all the ones we are using will be prepared
         prepareDirty()
     }
@@ -552,7 +597,7 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     @Throws(CalendarStorageException::class, ContactsStorageException::class)
     private fun processLocallyDeleted(): List<T> {
-        val localList = localCollection!!.findDeleted()
+        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked } == true }
         val ret = ArrayList<T>(localList.size)
 
         val readOnly = discardsLocalChanges()
@@ -681,4 +726,21 @@ constructor(protected val context: Context, protected val account: Account, prot
 internal fun completeAppliedListing(done: Boolean?, token: String?, onComplete: (String?) -> Unit) {
     if (done == true)
         onComplete(token)
+}
+
+internal class InvalidRemoteItem : Exception()
+
+/** Only call with a reader over decrypted in-memory text. Provider and SDK failures stay fatal. */
+internal fun <T> decodeRemoteItem(read: () -> List<T>): T {
+    val parsed = try {
+        read()
+    } catch (e: Exception) {
+        when (e) {
+            is java.util.concurrent.CancellationException, is java.io.InterruptedIOException, is SecurityException -> throw e
+            is InvalidCalendarException, is net.fortuna.ical4j.data.ParserException,
+            is IOException, is RuntimeException -> throw InvalidRemoteItem()
+            else -> throw e
+        }
+    }
+    return parsed.firstOrNull() ?: throw InvalidRemoteItem()
 }

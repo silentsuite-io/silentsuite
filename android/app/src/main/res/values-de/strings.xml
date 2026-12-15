@@ -1096,4 +1096,5 @@
     <string name="subscription_check_warning">Das Abo konnte nicht geprüft werden. Die Synchronisierung läuft weiter.</string>
     <string name="collection_save_error">Die Sammlung konnte nicht gespeichert werden.</string>
     <string name="collection_metadata_save_error">Die Metadaten der Sammlung konnten nicht sicher gespeichert werden.</string>
+    <string name="sync_items_pending">Ausstehende Einträge: %1$d. Die Synchronisierung versucht es erneut.</string>
 </resources>

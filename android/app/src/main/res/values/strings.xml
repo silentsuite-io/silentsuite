@@ -1195,4 +1195,5 @@
     <string name="subscription_check_warning">Unable to verify subscription — sync continues</string>
     <string name="collection_save_error">The collection could not be saved.</string>
     <string name="collection_metadata_save_error">Collection metadata could not be saved safely.</string>
+    <string name="sync_items_pending">Items waiting to sync: %1$d. Sync will retry them.</string>
 </resources>
