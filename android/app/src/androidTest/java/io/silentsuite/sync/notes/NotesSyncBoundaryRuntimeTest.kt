@@ -6294,7 +6294,7 @@ class NotesSyncBoundaryRuntimeTest {
 
                 // A tap on "docs" asks; Cancel starts nothing.
                 tapText(scenario, links, "docs")
-                waitUntil("the question") { linkQuestion(scenario) != null }
+                waitUntil("the question to take focus") { linkQuestion(scenario, requireFocus = true) != null }
                 assertEquals("https://example.com/docs?q=1", linkQuestion(scenario))
                 // A view's text direction is resolved when it is first measured: read it once the address is laid out.
                 waitUntil("the address laid out") {
@@ -6354,7 +6354,7 @@ class NotesSyncBoundaryRuntimeTest {
                 // address does, not letters that pass for bank.example.
                 val bank = renderedTexts(scenario).single { it.text.toString() == "bank" }
                 tapText(scenario, bank, "bank")
-                waitUntil("the bank question") { linkQuestion(scenario) == "https://b%D0%B0nk.example/" }
+                waitUntil("the bank question to take focus") { linkQuestion(scenario, requireFocus = true) == "https://b%D0%B0nk.example/" }
                 scenario.onActivity { activity ->
                     val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
                     val site = dialog.findViewById<TextView>(R.id.note_link_host)!!.text.toString()
@@ -6366,7 +6366,7 @@ class NotesSyncBoundaryRuntimeTest {
                 waitUntil("focus back on the bank link") { focusedBack.size == 2 && focusedBack.last() === bank }
                 // A row that shows other text by the time of Cancel, as after a reload rebound the list, gets no focus.
                 tapText(scenario, bank, "bank")
-                waitUntil("the bank question again") { linkQuestion(scenario) == "https://b%D0%B0nk.example/" }
+                waitUntil("the bank question to take focus again") { linkQuestion(scenario, requireFocus = true) == "https://b%D0%B0nk.example/" }
                 scenario.onActivity { activity ->
                     bank.text = "bank"
                     (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
@@ -6407,7 +6407,7 @@ class NotesSyncBoundaryRuntimeTest {
                     val (row, id) = checkNotNull(actions[label]) { "no action $label in ${actions.keys}" }
                     val before = focusedBack.size
                     scenario.onActivity { _ -> assertTrue(row.performAccessibilityAction(id, null)) }
-                    waitUntil("the question for $label") { linkQuestion(scenario) == address }
+                    waitUntil("the question for $label to take focus") { linkQuestion(scenario, requireFocus = true) == address }
                     scenario.onActivity { activity ->
                         val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
                         // The last one is put away as Back or a tap outside does; it gives focus back too.
@@ -6424,7 +6424,7 @@ class NotesSyncBoundaryRuntimeTest {
                 }
                 val beforeCell = focusedBack.size
                 tapText(scenario, payCell, "Pay")
-                waitUntil("the question from the cell") { linkQuestion(scenario) == "https://bank.example/pay" }
+                waitUntil("the question from the cell to take focus") { linkQuestion(scenario, requireFocus = true) == "https://bank.example/pay" }
                 scenario.onActivity { activity ->
                     (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
                 }
@@ -7727,8 +7727,13 @@ class NotesSyncBoundaryRuntimeTest {
     }
 
     /** The address the open link question shows, or null while none shows. */
-    private fun linkQuestion(scenario: ActivityScenario<NotesActivity>): String? = onEditor(scenario) { screen ->
-        screen.linkDialog?.dialog?.takeIf { it.isShowing }?.findViewById<TextView>(R.id.note_link_address)?.text?.toString()
+    private fun linkQuestion(scenario: ActivityScenario<NotesActivity>, requireFocus: Boolean = false): String? = onEditor(scenario) { screen ->
+        val dialog = screen.linkDialog?.dialog?.takeIf { it.isShowing } ?: return@onEditor null
+        val address = dialog.findViewById<TextView>(R.id.note_link_address) ?: return@onEditor null
+        // A showing dialog can still be taking focus. Before Cancel, wait for both windows to
+        // observe the transfer so the editor waits for focus to return when the dialog closes.
+        if (requireFocus && (!address.hasWindowFocus() || screen.view?.hasWindowFocus() != false)) return@onEditor null
+        address.text?.toString()
     }
 
     /** Catches every start of an activity for [action] on a [scheme] address, so no other app opens, and keeps the intents. */
