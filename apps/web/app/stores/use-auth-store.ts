@@ -12,7 +12,7 @@ import { logger } from '@/app/lib/logger'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
 import { secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, readTabSession } from '@/app/lib/session-scope'
+import { sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, readTabSession } from '@/app/lib/session-scope'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
 import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
 import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChanges, refreshKeptChanges, reportNotKept, type KeepingAccount } from '@/app/lib/kept-changes'
@@ -3139,7 +3139,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // A Log out (here or in another tab) after this point opens no 2FA code step for this unlock.
     const mfaAttempt = captureMfaAttempt()
     const boundary = captureSessionBoundary()
-    const current = () => get().user === unlockingUser && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
+    const scope = sessionScopeVersion()
+    // Billing can refresh the same account while the password is being checked.
+    const current = () => {
+      const user = get().user
+      const sameOwner = user === unlockingUser || (hostedOwner && user?.id === unlockingUser.id
+        && user.email === currentEmail && (user.etebasePrincipal ?? null) === principal
+        && user.rememberDevice === unlockingUser.rememberDevice)
+      return sameOwner && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
+    }
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
       const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl, mfaAttempt)
@@ -3160,7 +3168,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       // The account changed while signing in (logout, another account): this
       // session belongs to nobody here any more.
-      if (!current()) {
+      if (!current() || sessionScopeVersion() !== scope) {
         set({ isLoading: false })
         return
       }

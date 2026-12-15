@@ -186,6 +186,39 @@ async function adoptOwnerlessDeletion(withNullFingerprint = false) {
 }
 
 describe('Android calendar session and offline deletions', () => {
+  it.each([{ email: 'changed@example.test' }, { etebasePrincipal: 'changed' }, { rememberDevice: false }])(
+    'rejects a stale unlock after a change to %o', async change => {
+      await useAuthStore.getState().restoreSession()
+      expect(useAuthStore.getState().user?.id).toBe('calendar-user')
+      sdk.logIn.mockImplementationOnce(async () => {
+        useAuthStore.setState({ user: { ...useAuthStore.getState().user!, ...change } })
+        return { fingerprint: fingerprintA }
+      })
+      await useAuthStore.getState().unlockEtebaseSession(email, 'fixture-password')
+      expect(await secureGet('etebase_session')).toBeNull()
+    },
+  )
+
+  it('unlocks tab-only tasks across a same-owner refresh during sign-in', async () => {
+    sessionStorage.setItem('silentsuite-hosted-validation-session', JSON.stringify({ userId: 'calendar-user', rememberDevice: false, validatedAt: Date.now() }))
+    refresh.mockImplementation(async () => Response.json(billingUser({ rememberDevice: false })))
+    await useAuthStore.getState().restoreSession()
+    expect(useAuthStore.getState().user?.id).toBe('calendar-user')
+    await useEtebaseStore.getState().initialize()
+    expect(useEtebaseStore.getState().restoreBlocked).toBe(true)
+    sdk.logIn.mockImplementationOnce(async () => {
+      expect(await useAuthStore.getState().refreshSession()).toBe(true)
+      return { fingerprint: fingerprintA }
+    })
+    await useAuthStore.getState().unlockEtebaseSession(email, 'fixture-password')
+    expect(useAuthStore.getState().error).toBeNull()
+    expect(await secureGet('etebase_session')).toBe(fingerprintA)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    await initializeVault()
+    expect(useEtebaseStore.getState().restoreBlocked).toBe(false)
+    expect(sdk.listCollections).toHaveBeenCalledWith(expect.anything(), 'etebase.vtodo')
+  })
+
   it.each([401, 403, 400])('preserves an offline deletion when restore returns %s and replays it after signing back in', async (status) => {
     await login()
     await initializeVault()
