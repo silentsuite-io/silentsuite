@@ -197,10 +197,17 @@ def needs_kinds(grant):
     return grant.source_kind != "events" or bool(grant.extra_sources) or grant.access_level != "read_write"
 
 
-def require_kinds(grant, kinds, *, revoke=False):
+def supports_grant(grant, kinds, availability):
+    # Older kinds-aware clients reject the entire list on an unknown scheduler access level.
+    if grant.mode == "scheduler" and grant.access_level == "read_only":
+        return kinds and availability
+    return kinds or not needs_kinds(grant)
+
+
+def require_kinds(grant, kinds, *, availability=False, revoke=False):
     if not (revoke and kinds) and Pairing.objects.filter(grant=grant).exists():
         raise missing()
-    if not kinds and needs_kinds(grant):
+    if not supports_grant(grant, kinds, availability or revoke):
         raise missing()
 
 
@@ -255,6 +262,7 @@ def grant_json(grant, tokens, now, *, kinds=False):
         phase = "stale"
     else:
         phase = "conflict" if grant.conflicted else "fresh"
+    accepts_bookings = grant.mode == "scheduler" and grant.access_level == "read_write"
     result = {
         "id": str(grant.pk),
         "sourceUid": tokens[0][0],
@@ -264,7 +272,7 @@ def grant_json(grant, tokens, now, *, kinds=False):
         "generation": grant.generation,
         "sourceToken": token,
         "sources": [{"uid": source_uid, "token": source_token} for source_uid, source_token in tokens],
-        "pendingCopies": pending_copies(grant) if grant.mode == "scheduler" else 0,
+        "pendingCopies": pending_copies(grant) if accepts_bookings else 0,
         "phase": phase,
         "lastPublishedAt": utc_string(grant.published_at) if grant.published_at else None,
         "coverageStart": utc_string(grant.coverage_start) if grant.coverage_start else None,
@@ -397,6 +405,7 @@ def held_bookings(owner_id, source_uids, now, exclude=None):
         Resource.objects.filter(
             grant__owner_id=owner_id,
             grant__mode="scheduler",
+            grant__access_level="read_write",
             grant__source__uid__in=source_uids,
             cancelled=False,
             booking_start__isnull=False,
@@ -418,7 +427,7 @@ def served_busy(grant, source_uids, now):
 
 def purge_bookings(grant, now):
     """Lazily drop readable booking copies that are no longer needed. Caller holds the grant lock."""
-    if grant.mode != "scheduler":
+    if grant.mode != "scheduler" or grant.access_level == "read_only":
         return
     rows = Resource.objects.filter(grant=grant)
     ended = Q(version=F("copied_version"), booking_end__lt=now - timedelta(days=1)) | Q(
