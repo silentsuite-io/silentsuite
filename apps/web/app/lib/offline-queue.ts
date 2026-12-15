@@ -72,7 +72,7 @@ export interface ConfirmedRemoteMutation {
   onAcknowledged?: () => void
 }
 
-export type ReplayCheckpoint = (progress: Pick<QueueEntry, 'replayPhase' | 'confirmedTargetUid'>) => Promise<void>
+export type ReplayCheckpoint = (progress: Pick<QueueEntry, 'replayPhase' | 'confirmedTargetUid'> & { status?: 'failed' }) => Promise<void>
 
 /** The remote mutation was not attempted or could not be affirmatively confirmed. */
 export class ReplayNotConfirmedError extends Error {

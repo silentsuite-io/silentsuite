@@ -5025,7 +5025,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const result = await core.updateItemIfUnchanged(account, collection, item, content, meta, {
         etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
       })
-      if (result.kind === 'conflict') throw new ReplayNotConfirmedError('Replay item changed')
+      if (result.kind === 'conflict') {
+        // Retrying the same event revision cannot resolve a competing edit.
+        // Leave the encrypted edit available for Retry or Discard in the sync banner.
+        if (entry.type === 'update' && entry.collectionType === 'calendar') {
+          assertOfflineQueueAccountGuard(guard, get())
+          await checkpoint({ status: 'failed' })
+        }
+        throw new ReplayNotConfirmedError('Replay item changed')
+      }
       publishConfirmedReplayItem(result.item, item.uid, collection.uid)
     }
     const drop = async (collection: any, item: any) => {

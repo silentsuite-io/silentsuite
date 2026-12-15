@@ -3,7 +3,7 @@
 // runs in node like the web744 suites; navigator.onLine keeps the browser's online default.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _setEncryptedQueuePersistenceAvailableForTests, enqueue, getAll, getPendingCount, replay } from '@/app/lib/offline-queue'
+import { _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
 import {
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
@@ -1493,10 +1493,12 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
     })
 
-    it.each(['normal', 'copy', 'conflict'])('encrypts an existing event edit offline and syncs it on reconnect (%s)', async mode => {
+    it.each(['normal', 'copy', 'conflict', 'copy-conflict'])('encrypts an existing event edit offline and syncs it on reconnect (%s)', async mode => {
       const { core, opened, source, list, sourceItem, manager } = await setupSeries()
       const retireOfflineBase = vi.fn()
-      if (mode === 'copy') useEtebaseStore.setState({ offlineReplayBlocked: false, retireOfflineBase })
+      const conflict = mode.endsWith('conflict')
+      const copy = mode.startsWith('copy')
+      if (copy) useEtebaseStore.setState({ offlineReplayBlocked: false, retireOfflineBase })
       coreMock.listItems.mockImplementation(core.listItems)
       const title = 'Private offline edit'
       const request = EtebaseRequest.default
@@ -1514,18 +1516,28 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
 
       EtebaseRequest.default = request
       online = true
-      if (mode === 'conflict') {
+      if (conflict) {
         const newer = sourceItem._clone()
         await newer.setContent(core.serializeCalendarEvent({ ...opened, title: 'Remote edit' }))
         await manager.batch([newer])
       }
       await useSyncStore.getState().replayOfflineQueue()
-      expect(await getAll(queueGuard())).toHaveLength(mode === 'conflict' ? 1 : 0)
-      if (mode === 'copy') expect(retireOfflineBase).toHaveBeenCalledOnce()
+      expect(await getPendingCount(queueGuard())).toBe(0)
+      if (conflict) {
+        // Keep the edit available until the user chooses Discard in the sync banner.
+        expect(await getFailedCount(queueGuard())).toBe(1)
+        await retryFailed(queueGuard())
+        expect(await getPendingCount(queueGuard())).toBe(1)
+        await useSyncStore.getState().replayOfflineQueue()
+        expect(await getFailedCount(queueGuard())).toBe(1)
+        await clearFailed(queueGuard())
+      }
+      expect(await getAll(queueGuard())).toHaveLength(0)
+      expect(retireOfflineBase).toHaveBeenCalledTimes(copy && !conflict ? 1 : 0)
       const events = await list(source)
       expect(events).toHaveLength(1)
       expect(events[0].uid).toBe(opened.id)
-      expect(new TextDecoder().decode(await events[0].getContent())).toContain('SUMMARY:' + (mode === 'conflict' ? 'Remote edit' : title))
+      expect(new TextDecoder().decode(await events[0].getContent())).toContain('SUMMARY:' + (conflict ? 'Remote edit' : title))
     })
 
     it.each(['offline', 'queued-delete'] as const)('leaves both the series and the queue alone when %s', async (reason) => {
