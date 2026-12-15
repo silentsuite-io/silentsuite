@@ -158,7 +158,9 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
             <button type="button" className={button} disabled={busy} onClick={() => void load(paused ? 'resume' : 'pause', source)}>{paused ? 'Resume' : 'Pause'}</button>}
           {status.enabled && enabled && source.state !== 'disconnecting' && source.label && <button type="button" className={button} disabled={busy}
             onClick={() => setSetup(source)}>Reauthorize</button>}
-          <button type="button" className={button} disabled={busy} onClick={() => setConfirm(source)}>{source.state === 'disconnecting' ? 'Purge now' : 'Disconnect'}</button>
+          {source.state === 'disconnecting' ? <p role="status">Disconnecting. Refresh to check progress.</p> : (
+            <button type="button" className={button} disabled={busy} onClick={() => setConfirm(source)}>Disconnect</button>
+          )}
         </div>)}
       </div>
     })}

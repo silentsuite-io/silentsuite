@@ -148,7 +148,7 @@ it('preserves purge when both the server and browser opt-in are disabled', async
   expect(JSON.parse(String(send.mock.calls[1]![1]!.body))).toEqual({ epoch: 2 })
 })
 
-it('uses the refreshed epoch for resume and allows only purge during a drain', async () => {
+it('uses the refreshed epoch for resume and shows progress during a drain', async () => {
   const status = (state: string, epoch: number) => Response.json({ enabled: true, sources: [{ ...source, state, epoch }] })
   send.mockResolvedValueOnce(status('active', 2)).mockResolvedValueOnce(Response.json({ state: 'paused', epoch: 3 }))
     .mockResolvedValueOnce(status('paused', 3)).mockResolvedValueOnce(Response.json({ state: 'initializing', epoch: 4 }))
@@ -158,7 +158,8 @@ it('uses the refreshed epoch for resume and allows only purge during a drain', a
   fireEvent.click(button('Manage CalDAV connections'))
   fireEvent.click(await screen.findByRole('button', { name: 'Pause' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
-  await screen.findByRole('button', { name: 'Purge now' })
+  await screen.findByText('Disconnecting. Refresh to check progress.')
+  expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
   expect(screen.queryByText('Reauthorize')).toBeNull()
   expect(send.mock.calls[3]![0]).toBe(root + 'sources/' + sourceId + '/resume')
   expect(JSON.parse(String(send.mock.calls[3]![1]!.body))).toEqual({ epoch: 3 })
