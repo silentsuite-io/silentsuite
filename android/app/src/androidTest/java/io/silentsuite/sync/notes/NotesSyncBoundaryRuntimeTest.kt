@@ -2472,7 +2472,7 @@ class NotesSyncBoundaryRuntimeTest {
         val account = newAccount("gen-delete")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-delete")
         val notebook = uploadNotebook("Work")
-        val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        val note = uploadNote(notebook, STORE_CHECK_TITLE, "First draft", mtime = 1_000L)
         val keep = uploadNote(notebook, "Keep", "Stays", mtime = 1_500L)
         syncNow(account, "gen-delete")
         val store = pending(account, "gen-delete")
@@ -2507,7 +2507,7 @@ class NotesSyncBoundaryRuntimeTest {
             answerDelete(scenario)
             waitUntil("the note list") { noteList(scenario) != null }
             waitUntil("the note to leave the list") { noteList(scenario)?.renderedNotes?.map { it.uid } == listOf(keep.uid) }
-            val onDisk = assertNothingPlainOnDisk(store, listOf("Plan", "First draft")).values.single()
+            val onDisk = assertNothingPlainOnDisk(store, listOf(STORE_CHECK_TITLE, "First draft")).values.single()
             assertEquals(PendingEntry.State.DELETE, onDisk.state)
             val tombstone = decryptThroughStoredCopy(store, onDisk)
             assertTrue("the item the editor showed, marked deleted", tombstone.isDeleted)
@@ -2688,10 +2688,13 @@ class NotesSyncBoundaryRuntimeTest {
     @Test fun aNoteMovedInTheEditorOpensInItsNewNotebookAndARunCreatesItThereBeforeDeletingTheOriginal() {
         val account = newAccount("gen-move")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-move")
-        val work = uploadNotebook("Work")
-        val home = uploadNotebook("Home")
+        // The scan includes the plain UID headers. Spaces keep the notebook names out of the UID alphabet.
+        val workName = "Work notebook"
+        val homeName = "Home notebook"
+        val work = uploadNotebook(workName)
+        val home = uploadNotebook(homeName)
         // Metadata another client wrote, with a field this app does not know.
-        val written = TestMsgPack.encode(linkedMapOf("name" to "Plan", "mtime" to 1_000L, "x-other-client" to "kept"))
+        val written = TestMsgPack.encode(linkedMapOf("name" to STORE_CHECK_TITLE, "mtime" to 1_000L, "x-other-client" to "kept"))
         val note = uploadRawNote(work, written, "First draft")
         syncNow(account, "gen-move")
         val store = pending(account, "gen-move")
@@ -2699,9 +2702,9 @@ class NotesSyncBoundaryRuntimeTest {
         pinNetwork(NotesNetworkPolicy.Connection.OTHER)
         ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-move")).use { scenario ->
             awaitSettled(identity)
-            openEditor(scenario, "Work", note.uid)
+            openEditor(scenario, workName, note.uid)
             chooseMove(scenario)
-            assertEquals("only the other notebook", listOf("Home"), moveChoices(scenario))
+            assertEquals("only the other notebook", listOf(homeName), moveChoices(scenario))
             // Restored in a new app process, its answer moves nothing, and the screen asks again in this process.
             scenario.onActivity { activity ->
                 noteScreen(activity).childFragmentManager.executePendingTransactions()
@@ -2738,7 +2741,7 @@ class NotesSyncBoundaryRuntimeTest {
             assertEquals(PendingEntry.State.UPSERT to home, copy.state to copy.notebookUid)
             assertTrue("the copy is sent first", copy.version < delete.version)
             // Neither the text nor the title, nor the name of either notebook, whose copies the move writes to the store.
-            assertNothingPlainOnDisk(store, listOf("First draft", "Plan", "Work", "Home"))
+            assertNothingPlainOnDisk(store, listOf("First draft", STORE_CHECK_TITLE, workName, homeName))
             val made = decryptThroughStoredCopy(store, copy)
             assertEquals("First draft", made.contentString)
             assertArrayEquals("every field another client wrote, byte for byte", written, made.metaRaw)
@@ -2759,7 +2762,7 @@ class NotesSyncBoundaryRuntimeTest {
         assertEquals("First draft", onServer.contentString)
         assertArrayEquals(written, onServer.metaRaw)
         assertTrue("the original is deleted", itemManager(work).fetch(note.uid).isDeleted)
-        assertEquals(setOf("Plan"), cachedNotes(account, home))
+        assertEquals(setOf(STORE_CHECK_TITLE), cachedNotes(account, home))
         assertTrue(cachedNotes(account, work).isEmpty())
         assertTrue("nothing is left waiting", pendingHeaders(account, "gen-move").isEmpty())
         assertSucceeded(status(account, "gen-move"))
