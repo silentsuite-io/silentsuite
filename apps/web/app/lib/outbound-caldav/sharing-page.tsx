@@ -1,7 +1,8 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import type { ApprovalState } from './approval'
 import {
@@ -87,9 +88,12 @@ export function ExternalSharingPage() {
   const canShare = useCanShare(enabled)
   return (
     <section className="mx-auto max-w-2xl space-y-4">
-      <h2 className="text-base font-semibold">External sharing</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold">External sharing</h2>
+        {session && <a className={OUTLINE} href="#existing-shares">Manage shares</a>}
+      </div>
       <p className="text-sm text-[rgb(var(--muted))]">
-        Keep an enabled, signed-in SilentSuite web tab online, or turn on External sharing in the Bridge, to publish updates and apply changes from apps and AI agents.
+        To sync changes, keep a signed-in web tab online with External sharing enabled, or turn it on in the Bridge.
       </p>
       {!session && <p role="status" className="text-sm">Sign in and finish syncing with an HTTPS SilentSuite server to manage shares.</p>}
       {session && !enabled && <p className="text-sm">
@@ -113,11 +117,13 @@ function SessionShares({ session, enabled, canShare, status }: {
   const onCreated = (id: string) => setCreated((current) => ({ ...current, [id]: Date.now() }))
   const pairing = !!status?.agentPairing && !!status.kinds
   return <div className="space-y-4">
-    {enabled && canShare && status?.availability === 'ready' && <ShareForms key={String(pairing)}
-      session={session} kinds={status.kinds} agentPairing={pairing} onCreated={onCreated} onPairing={(result) => {
-        if (result) onCreated(result.grantId)
-        setRefresh({ approved: result ?? undefined })
-      }} />}
+    {enabled && canShare && status?.availability === 'ready' && <Suspense>
+      <ShareForms key={String(pairing)}
+        session={session} kinds={status.kinds} agentPairing={pairing} onCreated={onCreated} onPairing={(result) => {
+          if (result) onCreated(result.grantId)
+          setRefresh({ approved: result ?? undefined })
+        }} />
+    </Suspense>}
     <ManageShares session={session} enabled={enabled} automatic={status?.grants} refused={status?.refused}
       live={status?.availability === 'ready'} created={created} pairing={pairing} refresh={refresh} />
   </div>
@@ -135,7 +141,9 @@ function ShareForms({ session, kinds, agentPairing, onCreated, onPairing }: {
   const [review, setReview] = useState<PairingReview | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
-  const [manual, setManual] = useState(!agentPairing)
+  // Verification links have no mode and must still open the code field.
+  const mode = useSearchParams().get('mode')
+  const [manual, setManual] = useState(!agentPairing || mode === 'dav')
   const [creating, setCreating] = useState(false)
   const active = useRef<Scope | null>(null)
   const permitted = useMemo(() => review ? kinds?.filter((kind) => review.kinds.includes(kind)) : kinds, [kinds, review])
@@ -179,7 +187,6 @@ function ShareForms({ session, kinds, agentPairing, onCreated, onPairing }: {
         if (!userCode) return
         const result = await scope.control.lookupPairing(userCode)
         scope.assertCurrent()
-        setManual(false)
         setReview({ ...result, userCode })
       }
     } catch {
@@ -192,9 +199,23 @@ function ShareForms({ session, kinds, agentPairing, onCreated, onPairing }: {
   }
 
   return <>
-    {agentPairing && <div className={CARD}>
+    {agentPairing && <div role="group" aria-label="Share with" className="grid grid-cols-2 gap-2">
+      {(['dav', 'agent'] as const).map((choice) => {
+        const selected = manual === (choice === 'dav')
+        return <button key={choice} type="button" aria-pressed={selected} disabled={busy || creating}
+          className={selected ? PRIMARY : OUTLINE} onClick={() => {
+            if (selected) return
+            reset()
+            setMessage('')
+            setManual(choice === 'dav')
+          }}>{choice === 'dav' ? 'CalDAV app' : 'AI agent'}</button>
+      })}
+    </div>}
+    {!agentPairing && mode === 'agent' && <p role="status" className="text-sm">This server doesn’t support agent pairing.</p>}
+    {!manual && <div className={CARD}>
       <h3 className="font-medium">Approve an agent</h3>
-      <p className="text-sm">Only enter a code from an agent you just asked to connect. Anyone can choose this name. If someone sent you a code unexpectedly, don’t enter it. If you already entered it, deny the request.</p>
+      <p className="text-sm">Only enter a code you just requested. Anyone can choose the agent name. Deny unexpected requests.</p>
+      <p className="text-sm">A remote AI provider may receive your data. Even with a local model, shared items lose end-to-end encryption.</p>
       {review ? <>
         <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-x-3 gap-y-2 break-words text-sm [&>dt]:text-[rgb(var(--muted))]">
           <dt>Agent code</dt><dd className="font-mono">{review.userCode}</dd>
@@ -218,9 +239,7 @@ function ShareForms({ session, kinds, agentPairing, onCreated, onPairing }: {
       </div>}
       {message && <p role="status" className="text-sm">{message}</p>}
     </div>}
-    {!manual && !review ? (
-      <button type="button" className={OUTLINE} disabled={busy} onClick={() => setManual(true)}>Create a share manually</button>
-    ) : <CreateShare key={review ? review.requestId + String(notesEnabled) : 'manual'}
+    {(manual || review) && <CreateShare key={review ? review.requestId + String(notesEnabled) : 'manual'}
       session={session} kinds={permitted} notesEnabled={notesEnabled} onCreated={onCreated}
       review={review} disabled={busy} onBusy={setCreating} onPairing={(result) => {
         reset()
@@ -252,6 +271,10 @@ function CreateShare({ session, kinds, notesEnabled, onCreated, review, disabled
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => { onBusy(busy || !!credentials) }, [busy, credentials, onBusy])
+  const protocols = [
+    kinds?.includes('contacts') && 'CardDAV for address books',
+    notesEnabled && kinds?.includes('notes') && 'WebDAV for notebooks',
+  ].filter(Boolean).join(' · ')
   const legacy = !kinds
   const accessChoices: Access[] = review ? (review.accessLevel === 'read_write' ? ['read_only', 'full'] : ['read_only'])
     : legacy ? LEGACY_ACCESS : ACCESS
@@ -384,6 +407,7 @@ function CreateShare({ session, kinds, notesEnabled, onCreated, review, disabled
   return (
     <div className={CARD}>
       <h3 className="font-medium">{review ? 'Choose what to share' : 'Create a share'}</h3>
+      {!review && protocols && <p className="text-sm">{protocols}</p>}
       {credentials ? <Credentials value={credentials} close={() => setCredentials(null)} /> : (
         <form onSubmit={handleCreate} className="space-y-4">
           <fieldset disabled={disabled || busy || !collections?.length} className="space-y-4">
@@ -448,8 +472,8 @@ function CreateShare({ session, kinds, notesEnabled, onCreated, review, disabled
               <input className={FIELD} value={zone} maxLength={100} required onChange={(e) => { setZone(e.target.value); setConsent(false) }} />
             </label>}
             <Warnings scheduler={scheduler} calendars={busyUids.length} kinds={chosenKinds} readOnly={access === 'read_only'} />
-            {review && <p className={WARNING}>Your agent may send shared data to its AI provider. Malicious instructions in shared content could trick an agent with Full access into changing or deleting your data.</p>}
-            {scheduler && <p className="text-sm">Use Busy to check availability and Bookings as the destination.</p>}
+            {review && <p className={WARNING}>Malicious instructions in shared content could trick an agent with Full access into changing or deleting your data.</p>}
+            {scheduler && <p className="text-sm">Busy shows availability without event details. The app can add and manage appointments in Bookings.</p>}
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />
               <span>{scheduler ? 'I confirm these calendars, recipient, access and timezone.' : 'I confirm these collections, recipient and access.'}</span>
@@ -673,7 +697,7 @@ function ManageShares({ session, enabled, automatic, refused, live, created, pai
     } catch { return null }
   }
   return (
-    <div className={CARD}>
+    <div id="existing-shares" tabIndex={-1} className={CARD}>
       <h3 className="font-medium">Existing shares</h3>
       <button type="button" className={OUTLINE} disabled={working} onClick={() => { setApprovalRound((round) => round + 1); void run(async (scope) => {
         const listed = await scope.control.list()
