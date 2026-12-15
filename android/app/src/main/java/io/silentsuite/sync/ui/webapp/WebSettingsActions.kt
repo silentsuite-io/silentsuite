@@ -36,6 +36,7 @@ import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
+import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.AboutActivity
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
@@ -163,6 +164,10 @@ internal class WebSettingsActions(
                             if (snapshot == null) done(false) else complete(snapshot, null)
                         }
                     }
+                }
+                WebSettingsProtocol.Operation.refreshAfterInvitation -> {
+                    requestSync(activity, account, forceCollectionRefresh = true, userInitiated = false)
+                    done()
                 }
                 WebSettingsProtocol.Operation.openSyncOverview ->
                     done(open(AccountActivity.newIntent(activity, account, row.creationId)))

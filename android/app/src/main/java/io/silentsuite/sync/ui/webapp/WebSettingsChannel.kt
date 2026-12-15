@@ -183,6 +183,10 @@ internal class WebSettingsChannel(
             send(reply, id, error = Error.INVALID)
             return
         }
+        if (request.operation == Operation.refreshAfterInvitation && path(view.url) != "/settings/sharing/") {
+            send(reply, id, error = Error.UNAVAILABLE)
+            return
+        }
         val handoffPath = if (request.operation == Operation.beginNotesHandoff) path(view.url) else null
         val handoffRevision = routeRevision
         val allowed = {

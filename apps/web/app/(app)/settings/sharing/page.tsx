@@ -4,6 +4,7 @@ import { isIOSStore } from '@/app/lib/ios-store'
 import { appPageHref, isAndroidBundle } from '@/app/lib/android-bundle'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ChevronDown, ChevronRight, Plus, RefreshCcw } from 'lucide-react'
 import type { CollectionAccessLevel } from '@silentsuite/core'
@@ -25,7 +26,6 @@ import {
   GROUP_LABELS,
   MANAGED_BIRTHDAYS_MESSAGE,
   accessChangeMessage,
-  accessLevelLabel,
   accessSummary,
   collectionName,
   distinctLabels,
@@ -74,11 +74,6 @@ type AddForm = { username: string; accessLevel: CollectionAccessLevel }
 const EMPTY_SHARE_FORM: ShareForm = { username: '', accessLevel: 'readOnly', selected: [] }
 const EMPTY_ADD_FORM: AddForm = { username: '', accessLevel: 'readOnly' }
 
-// The sender name comes from the server; never fall back to the recipient's own username.
-function invitationTitle(invitation: IncomingInvitationView): string {
-  return invitation.senderName ?? 'Unknown sender'
-}
-
 function sameUidSet(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false
   const set = new Set(a)
@@ -108,6 +103,11 @@ function ShareButton({ external, onShare }: { external?: ExternalShareOptions; o
 }
 
 export default function SharingSettingsPage() {
+  const t = useTranslations('SettingsInvitations')
+  // Never fall back to the recipient's own username for a missing sender.
+  const invitationTitle = (invitation: IncomingInvitationView) => invitation.senderName ?? t('unknownSender')
+  const recipientTitle = (invitation: any) => invitation?.username || invitation?.toUsername || t('unknownRecipient')
+  const accessLabel = (level: number) => t(level === 1 ? 'admin' : level === 0 ? 'readOnly' : level === 2 ? 'readWrite' : 'unknownAccess')
   const account = useEtebaseStore((state) => state.account)
   const accountFingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const collections = useEtebaseStore((state) => state.collections)
@@ -463,18 +463,20 @@ export default function SharingSettingsPage() {
     const ok = await rejectInvitation(invitation)
     if (generation !== requestGeneration.current) return
     if (ok) {
-      setMessage(`Declined the invitation from ${invitationTitle(invitation)}.`)
+      setMessage(t('declined', { sender: invitationTitle(invitation) }))
       await refreshInvitations()
     }
   }
 
-  async function handleCancelOutgoing(card: CollectionCard, invitation: any) {
+  async function handleCancelOutgoing(collection: string, invitation: any) {
+    const current = useEtebaseStore.getState()
+    if (current.account !== account || current.accountFingerprint !== accountFingerprint) return
     const generation = requestGeneration.current
     setMessage(null)
     const ok = await cancelOutgoingInvitation(invitation)
     if (generation !== requestGeneration.current) return
     if (ok) {
-      setMessage(`Cancelled the invite for ${outgoingInvitationTitle(invitation)} to ${card.name}.`)
+      setMessage(t('cancelled', { recipient: recipientTitle(invitation), collection }))
       await refreshInvitations()
     }
   }
@@ -496,10 +498,10 @@ export default function SharingSettingsPage() {
       if (generation !== requestGeneration.current) return
       setPendingAccept(null)
       if (!ok) {
-        setMessage('The invitation was not accepted. Refresh and compare the fingerprint again before retrying.')
+        setMessage(t('failed'))
         return
       }
-      setMessage('Invitation accepted. Shared collections are refreshing now.')
+      setMessage(t('accepted'))
       await refreshInvitations()
     } finally {
       if (generation === requestGeneration.current) {
@@ -665,20 +667,20 @@ export default function SharingSettingsPage() {
       {incomingInvitations.length > 0 && (
         <section className="space-y-2">
           <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">
-            {incomingInvitations.length === 1 ? 'Invitation for you' : `Invitations for you (${incomingInvitations.length})`}
+            {incomingInvitations.length === 1 ? t('incoming') : t('incomingMany', { count: incomingInvitations.length })}
           </h3>
           <ul className="divide-y divide-[rgb(var(--border))] rounded-lg border border-[rgb(var(--border))]">
             {incomingInvitations.map((invitation, index) => (
               <li key={invitation.uid || `invalid-${index}`} className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">
                   <p className="truncate text-sm text-[rgb(var(--foreground))]">
-                    {invitationTitle(invitation)} · {accessLevelLabel(invitation.accessLevel)}
+                    {invitationTitle(invitation)} · {accessLabel(invitation.accessLevel)}
                   </p>
-                  {!invitation.senderFingerprint && <p className="text-xs text-red-400">Sender key unavailable</p>}
+                  {!invitation.senderFingerprint && <p className="text-xs text-red-400">{t('missingKey')}</p>}
                 </div>
                 <div className="flex gap-2">
                   <button type="button" onClick={() => handleReject(invitation)} className={secondaryButton}>
-                    Decline
+                    {t('decline')}
                   </button>
                   <button
                     type="button"
@@ -686,11 +688,37 @@ export default function SharingSettingsPage() {
                     disabled={!invitation.senderFingerprint}
                     className={primaryButton}
                   >
-                    Review
+                    {t('review')}
                   </button>
                 </div>
               </li>
             ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Android-only collections may have no web collection card to open. */}
+      {isAndroidBundle && outgoingInvitations && outgoingInvitations.length > 0 && (
+        <section className="space-y-2">
+          <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('sent')}</h3>
+          <ul className="divide-y divide-[rgb(var(--border))] rounded-lg border border-[rgb(var(--border))]">
+            {outgoingInvitations.map((invitation) => {
+              if (typeof invitation?.collection !== 'string' || typeof invitation.uid !== 'string') return null
+              const recipient = recipientTitle(invitation)
+              const collection = collectionCards.find(card => card.uid === invitation.collection)?.name ?? invitation.collection
+              return (
+                <li key={invitation.uid} className="flex items-center justify-between gap-2 px-3 py-2">
+                  <div className="min-w-0 break-words text-sm">
+                    <p>{recipient}</p>
+                    <p className="text-xs text-[rgb(var(--muted))]">{collection} · {accessLabel(invitation.accessLevel)}</p>
+                  </div>
+                  <button type="button" className={secondaryButton} aria-label={t('cancelFor', { recipient, collection })}
+                    onClick={() => void handleCancelOutgoing(collection, invitation)}>
+                    {t('cancel')}
+                  </button>
+                </li>
+              )
+            })}
           </ul>
         </section>
       )}
@@ -700,7 +728,7 @@ export default function SharingSettingsPage() {
           <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">Shared</h3>
           <button type="button" onClick={() => void refreshAll()} disabled={loadingInvites} className={secondaryButton}>
             <RefreshCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            Refresh
+            {t('refresh')}
           </button>
         </div>
         {renderGroups(sharedRows)}
@@ -762,7 +790,7 @@ export default function SharingSettingsPage() {
           onInvite={() => void startShare('collection', [openCard], addForm.username, addForm.accessLevel)}
           onChangeAccess={(member, accessLevel) => void handleChangeMemberAccess(openCard, member, accessLevel)}
           onRemove={(member) => void handleRemoveMember(openCard, member)}
-          onCancelInvite={(invitation) => void handleCancelOutgoing(openCard, invitation)}
+          onCancelInvite={(invitation) => void handleCancelOutgoing(openCard.name, invitation)}
           onLeave={() => void handleLeave(openCard)}
         />
       )}
@@ -798,21 +826,15 @@ export default function SharingSettingsPage() {
 
       {pendingAccept?.senderFingerprint && (
         <FingerprintConfirmDialog
-          title="Verify sender fingerprint"
+          title={t('verify')}
           fingerprint={pendingAccept.senderFingerprint}
-          confirmLabel="Fingerprint matches, accept"
+          confirmLabel={t('confirm')}
           submitting={submitting}
           onConfirm={handleConfirmAccept}
           onCancel={() => setPendingAccept(null)}
         >
-          <p>
-            From {invitationTitle(pendingAccept)} · {accessLevelLabel(pendingAccept.accessLevel)} access.
-          </p>
-          <p>
-            The sender name is supplied by the server and is not verified. Ask the sender to open Settings → Security →
-            Account fingerprint and read it to you over a channel other than SilentSuite, such as in person or on a call.
-            Accept only if every character matches.
-          </p>
+          <p className="break-words">{invitationTitle(pendingAccept)} · {accessLabel(pendingAccept.accessLevel)}</p>
+          <p>{t('verifyHint')}</p>
         </FingerprintConfirmDialog>
       )}
     </div>

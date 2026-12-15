@@ -9,7 +9,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore, type ContactsMapMode } from '@/app/stores/use-experimental-store'
 import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 
-// Experimental contacts map (#50) on the real Contacts page, with the real contact filter.
+// Contacts map (#50) on the real Contacts page, with the real contact filter.
 
 const storeMock = vi.hoisted(() => ({
   contactState: {
@@ -93,7 +93,7 @@ const contacts = [
   person('ada', 'Ada', [address('Deutschland', 'München', 'A'), address('MARKER-COUNTRY-UNKNOWN', 'MARKER-CITY-UNKNOWN', 'A2')], { favorite: true }),
   person('bob', 'Bob', [address('Italia', 'Milano', 'B')]),
   person('cleo', 'Cleo', [address('France', 'Paris', 'C')], { listId: 'hidden', favorite: true }),
-  person('dan', 'Dan', [address('ES', 'Madrid', 'D')], { favorite: true }),
+  person('dan', 'Dan', [address('', 'Madrid', 'D')], { favorite: true }),
   person('eve', 'Eve', [address('MARKER-COUNTRY-ONLY', '', 'E')]),
 ]
 
