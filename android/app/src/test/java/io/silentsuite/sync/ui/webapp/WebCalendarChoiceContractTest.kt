@@ -18,7 +18,9 @@ class WebCalendarChoiceContractTest {
                 request.allowedOn("/calendar/", settings = false))
             assertEquals(global, request.allowedOn("/contacts/", settings = false))
             assertEquals(global, request.allowedOn("/notes/", settings = false))
-            assertEquals(op.name !in commands, request.allowedOn("/settings/", settings = true))
+            assertEquals(op.name !in commands && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+                request.allowedOn("/settings/", settings = true))
+            assertEquals(op.name !in commands, request.allowedOn("/settings/sharing/", settings = true))
         }
     }
 

@@ -1,4 +1,4 @@
-// The interactive part of the experimental contacts map (#50), loaded only when the map opens.
+// The interactive part of the contacts map (#50), loaded only when the map opens.
 // MapLibre draws the bundled country outlines and nothing else: the style has no tile, glyph or sprite URL, so the
 // map makes no requests. Contact markers are DOM elements; their photos are only ones embedded in the card.
 import 'maplibre-gl/dist/maplibre-gl.css'

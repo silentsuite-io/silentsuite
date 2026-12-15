@@ -41,7 +41,7 @@
     "signup": "Registrati"
   },
   "Experiments": {
-    "map": "Mostra i contatti sulla mappa con foto o iniziali nel paese del loro indirizzo. Il browser confronta solo paese e città con i dati cartografici inclusi nell’app. Non viene inviato nulla. Questa scelta vale solo per questo account in questo browser.",
+    "map": "Mostra i contatti per paese. Basta la città se nella mappa offline si trova in un solo paese. La ricerca avviene nel browser. Questa impostazione vale solo per questo account in questo browser.",
     "cities": "Mostra i contatti nella loro città se il nome corrisponde esattamente ai dati della mappa. Disattivando la mappa disattivi anche questa opzione.",
     "planning": "Sugli schermi più grandi puoi aprire una barra delle attività accanto al calendario. Trascina un’attività in una fascia oraria della vista settimanale per creare un evento. Queste scelte valgono solo per questo account in questo browser.",
     "mapTitle": "Mappa dei contatti",
@@ -552,6 +552,30 @@
     "settingsLoadFailed": "Le impostazioni Android non sono disponibili. Riprova o apri il riepilogo della sincronizzazione Android.",
     "retry": "Riprova",
     "offline": "Se apri l’app web offline, gli elementi saranno visibili quando torni online. Per creare o modificare elementi serve una connessione. Le eliminazioni salvate offline vengono inviate quando torni online con l’app web aperta."
+  },
+  "SettingsInvitations": {
+    "incoming": "Invito per te",
+    "incomingMany": "Inviti per te ({count})",
+    "sent": "Inviti inviati",
+    "unknownSender": "Mittente sconosciuto",
+    "unknownRecipient": "Destinatario sconosciuto",
+    "admin": "Amministratore",
+    "readOnly": "Sola lettura",
+    "readWrite": "Lettura e scrittura",
+    "unknownAccess": "Accesso sconosciuto",
+    "missingKey": "Chiave del mittente non disponibile",
+    "decline": "Rifiuta",
+    "review": "Verifica",
+    "refresh": "Aggiorna",
+    "cancel": "Annulla",
+    "cancelFor": "Annulla l’invito per {recipient} a {collection}",
+    "cancelled": "Invito per {recipient} a {collection} annullato.",
+    "declined": "Invito di {sender} rifiutato.",
+    "verify": "Verifica l’impronta del mittente",
+    "confirm": "L’impronta corrisponde, accetta",
+    "verifyHint": "Il nome del mittente proviene dal server e non è verificato. Chiedi al mittente di leggerti l’impronta dell’account in Impostazioni → Sicurezza, di persona o al telefono. Accetta solo se ogni carattere corrisponde.",
+    "failed": "Invito non accettato. Aggiorna l’elenco e verifica di nuovo l’impronta.",
+    "accepted": "Invito accettato. Aggiornamento delle raccolte condivise in corso."
   },
   "SettingsNavigation": {
     "experimentalDescription": "Prova le funzionalità facoltative ancora in sviluppo.",
@@ -1231,6 +1255,7 @@
     "city": "Città",
     "state": "Provincia/Stato",
     "postalCode": "CAP",
+    "addCountry": "Aggiungi {country}",
     "country": "Paese",
     "addAddress": "+ Aggiungi indirizzo",
     "work": "Lavoro",
@@ -1287,7 +1312,9 @@
   "TwoFactor": {
     "title": "Autenticazione a due fattori",
     "expTitle": "Autenticazione a due fattori (2FA)",
-    "expHint": "Mostra le impostazioni 2FA in Sicurezza.",
+    "expHint": "Mostra le impostazioni per le app di autenticazione.",
+    "androidHint": "Configura la 2FA nell’app web in Impostazioni → Sperimentali.",
+    "unavailableHint": "Al momento questo server non consente di configurare la 2FA.",
     "offHint": "Quando accedi da un nuovo dispositivo ti viene chiesto un codice da un'app di autenticazione.",
     "turnOn": "Attiva",
     "turnOff": "Disattiva",

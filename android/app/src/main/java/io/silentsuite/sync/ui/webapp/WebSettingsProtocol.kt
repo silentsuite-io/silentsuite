@@ -34,7 +34,7 @@ internal object WebSettingsProtocol {
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         readSystemSync(Shape.PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
-        openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
+        refreshAfterInvitation, openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
         setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
@@ -85,6 +85,7 @@ internal object WebSettingsProtocol {
             Operation.readPresentation, Operation.openSyncOverview -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp -> path == "/${args["type"]}/"
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
+            Operation.refreshAfterInvitation -> settings && path == "/settings/sharing/"
             else -> settings
         }
 

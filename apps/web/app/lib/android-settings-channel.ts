@@ -31,6 +31,7 @@ export interface AndroidSettingsArgs {
   readDeviceSettings: NoArgs
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs
+  refreshAfterInvitation: NoArgs
   openSyncOverview: NoArgs
   openAccountPicker: NoArgs
   addAccount: NoArgs

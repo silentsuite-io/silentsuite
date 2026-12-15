@@ -11,7 +11,9 @@ SilentSuite keeps a readable copy of each shared collection on its servers so th
 ## Turn It On
 
 1. In the web app, open **Settings → Experimental** and turn on **External sharing**. The setting applies to this account in this browser.
-2. Open the External sharing page from that setting to create and manage shares.
+2. Open **Settings → Sharing → Share**. Choose **SilentSuite user** for an end-to-end encrypted invitation, **Calendar app** for a CalDAV login, or **AI agent** to review a pairing code. The agent option appears on servers that support pairing.
+
+To review existing logins, choose **Manage external shares** beside **Share**. Giving an app a login lets it access your SilentSuite collections. Connecting a calendar from another provider is a separate step, described in the [Bridge guide](https://github.com/silentsuite-io/silentsuite/blob/main/bridge/README.md#connect-a-work-calendar-through-caldav).
 
 Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
 
@@ -23,7 +25,7 @@ Under **Settings → Experimental → External sharing**, open **Manage existing
 
 ## Create a Share
 
-Choose the **Access** first. The rest of the form depends on it:
+Select **CalDAV app** if you see the choice between an app and an agent. Then choose **Access**.
 
 - **Full access**: the recipient can read, add, change and delete items.
 - **Read only**: the recipient can see everything in these collections but can't add, change or delete anything. The server refuses any write.
@@ -119,7 +121,7 @@ Shared content can also contain instructions aimed at the agent. Text written by
 
 ### Pair an Agent
 
-Pairing is experimental and unreleased. It needs a server with pairing enabled and a web app that shows **Approve an agent**. If either is missing, you can still [create a share manually](#create-a-share) and put the separate DAV login in the agent's secret store. Keep passwords out of chats, command arguments, URLs and logs.
+Pairing is experimental. A remote AI provider may receive the data your agent reads. Running the model locally still leaves a readable copy on the SilentSuite server. It needs a server with pairing enabled and a web app that shows **Approve an agent**. If either is missing, you can still [create a share manually](#create-a-share) and put the separate DAV login in the agent's secret store. Keep passwords out of chats, command arguments, URLs and logs.
 
 1. Start a request on the agent's machine. Use a separate operating system account that can't read your own Bridge files. With a [Bridge build that supports pairing](./apps/dav-bridge.md#request-access-as-an-agent), run the following command and leave it running.
 
@@ -128,7 +130,7 @@ Pairing is experimental and unreleased. It needs a server with pairing enabled a
    ```
 
 2. Have the agent pass you only the settings address, the separate code and the deadline over a trusted channel. You have ten minutes, including the time it takes the agent to collect the login.
-3. Sign in to your usual SilentSuite web app and check the account and address. [Turn on External sharing](#turn-it-on), open **Settings → External sharing → Approve an agent** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
+3. Sign in to your usual SilentSuite web app and check the account and address. [Turn on External sharing](#turn-it-on), open **Settings → Sharing → Share → AI agent** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
 4. Review the request, choose your own share label and select up to eight collections. Start with **Read only**. You can choose **Full access** only if the agent requested it with `--access read_write`. Even then you can grant less. The agent can't choose collections, request Scheduling access or manage your account.
 5. Check the selection and warnings, tick the confirmation box and choose **Approve agent**. Choose **Cancel pairing** to stop a waiting share before pickup. An unclaimed request expires automatically.
 
