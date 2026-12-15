@@ -137,7 +137,12 @@
     <string name="dashboard_detail_settling">Android schließt die letzten Arbeiten ab.</string>
     <string name="dashboard_detail_interrupted">Android hat die letzte Anfrage nicht abgeschlossen.</string>
     <string name="dashboard_detail_network">SilentSuite versucht es erneut, sobald eine Verbindung besteht.</string>
-    <string name="dashboard_detail_authentication">Dieses Konto konnte sich nicht authentifizieren. Öffne die Kontoeinstellungen oder melde dich ab und wieder an.</string>
+    <string name="dashboard_detail_authentication">Öffne die Kontoeinstellungen und wähle „Erneut anmelden“.</string>
+    <string name="sign_in_again">Erneut anmelden</string>
+    <string name="sign_in_again_summary">Deine lokalen Änderungen bleiben erhalten, wenn du dieses Konto wieder verbindest.</string>
+    <string name="sign_in_again_progress">Konto wird überprüft…</string>
+    <string name="sign_in_again_success">Du bist wieder angemeldet.</string>
+    <string name="sign_in_again_failed">Das Konto konnte nicht verbunden werden. Prüfe, ob du dasselbe Konto verwendet hast.</string>
     <string name="dashboard_detail_configuration">Die Android-Synchronisierung ist für diesen Dienst unvollständig eingerichtet.</string>
     <string name="dashboard_detail_provider">Der Anbieter für %1$s konnte nicht synchronisieren.</string>
     <string name="dashboard_detail_permission">Erlaube auf diesem Gerät den Zugriff auf %1$s.</string>

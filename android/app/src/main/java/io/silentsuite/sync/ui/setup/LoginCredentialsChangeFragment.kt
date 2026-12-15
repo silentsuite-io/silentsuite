@@ -11,21 +11,19 @@ package io.silentsuite.sync.ui.setup
 import android.accounts.Account
 import android.app.Dialog
 import android.os.Bundle
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import android.widget.Toast
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.lifecycleScope
-import io.silentsuite.sync.AccountSettings
-import io.silentsuite.sync.InvalidAccountException
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
-import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.DebugInfoActivity
-import io.silentsuite.sync.ui.setup.BaseConfigurationFinder.Configuration
-import kotlinx.coroutines.Dispatchers
+import io.silentsuite.sync.utils.ProgressDialogHelper
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.UUID
 
 class LoginCredentialsChangeFragment : DialogFragment() {
     private lateinit var account: Account
@@ -39,8 +37,8 @@ class LoginCredentialsChangeFragment : DialogFragment() {
         isCancelable = false
         return ProgressDialogHelper.createIndeterminate(
             requireContext(),
-            R.string.setting_up_encryption,
-            getString(R.string.setting_up_encryption_content)
+            R.string.sign_in_again,
+            getString(R.string.sign_in_again_progress)
         )
     }
 
@@ -82,12 +80,18 @@ class LoginCredentialsChangeFragment : DialogFragment() {
         super.onDestroy()
     }
 
+    private class Result(val error: Throwable?, val verified: CredentialReplacement.Verified?)
+
     private fun findConfiguration(credentials: LoginCredentials) {
         val mfaPrompt = MfaCodePrompt.forFragment(this)
+        val context = requireContext().applicationContext
         lifecycleScope.launch {
             val data = try {
                 withContext(Dispatchers.IO) {
-                    BaseConfigurationFinder(requireContext(), credentials, mfaPrompt).findInitialConfiguration()
+                    val target = requireNotNull(credentials.replacement)
+                    check(target.account == account && target.current())
+                    val config = BaseConfigurationFinder(context, credentials, mfaPrompt).findInitialConfiguration()
+                    if (config.isFailed) Result(config.error, null) else Result(null, target.Verified(config))
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -100,7 +104,7 @@ class LoginCredentialsChangeFragment : DialogFragment() {
         }
     }
 
-    private fun onLoadFinished(data: Configuration?) {
+    private fun onLoadFinished(data: Result?) {
         val currentLease = lease
         val currentBinding = bindingToken
         val currentOperation = operation
@@ -113,38 +117,24 @@ class LoginCredentialsChangeFragment : DialogFragment() {
                 SetupSecretHolder.CommitKind.UI_PUBLICATION,
                 SetupSecretHolder.CommitKind.DISMISSAL,
             ).all { SetupSecretHolder.commitIfCurrent(currentOperation, it) }) return
-        if (data != null) {
-            if (data.isFailed) {
-                // no service found: show error message
-                NothingDetectedFragment.forLoginError(data.error, messageResource(data.error))?.let {
-                    parentFragmentManager.beginTransaction().add(it, null).commitAllowingStateLoss()
-                }
-            } else {
-                val settings: AccountSettings
-
-                try {
-                    settings = AccountSettings(requireActivity(), account)
-                } catch (e: InvalidAccountException) {
-                    Logger.log.info("Account is invalid or doesn't exist (anymore): ${e.javaClass.name}")
-                    lease?.let(SetupSecretHolder::revoke)
-                    requireActivity().finish()
-                    return
-                }
-
-                try {
-                    settings.etebaseSession = data.etebaseSession
-                } catch (e: Exception) {
-                    Logger.log.warning("Updated credentials could not be saved: ${e.javaClass.name}")
-                    parentFragmentManager.beginTransaction()
-                        .add(NothingDetectedFragment.newInstance(R.string.login_error_generic), null)
-                        .commitAllowingStateLoss()
-                }
+        if (data?.error != null) {
+            NothingDetectedFragment.forLoginError(data.error, messageResource(data.error))?.let {
+                parentFragmentManager.beginTransaction().add(it, null).commitAllowingStateLoss()
             }
         } else {
-            Logger.log.severe("Configuration detection failed")
-            parentFragmentManager.beginTransaction()
-                .add(NothingDetectedFragment.newInstance(R.string.login_error_generic), null)
-                .commitAllowingStateLoss()
+            val saved = try {
+                data?.verified?.save(active = { SetupSecretHolder.compareOperation(currentOperation) }) == true
+            } catch (e: Exception) {
+                Logger.log.warning("Updated credentials could not be saved: ${e.javaClass.name}")
+                false
+            }
+            if (saved) {
+                Toast.makeText(requireContext(), R.string.sign_in_again_success, Toast.LENGTH_LONG).show()
+            } else {
+                parentFragmentManager.beginTransaction()
+                    .add(NothingDetectedFragment.newInstance(R.string.sign_in_again_failed), null)
+                    .commitAllowingStateLoss()
+            }
         }
 
         SetupSecretHolder.revoke(currentLease)
