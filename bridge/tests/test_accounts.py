@@ -130,19 +130,25 @@ def test_reauth_hashes_replacement_before_invalidating_old_session(tmp_path, mon
     assert Credentials().get_etebase("alice@example.com") == "new-session"
 
 
+@pytest.mark.parametrize("logout_error", [None, OSError("offline")])
 def test_reauth_rejects_server_change_without_touching_existing_account(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, logout_error,
 ):
     _configure_creds(tmp_path, monkeypatch)
     accounts.store_authenticated_account(
         "alice@example.com", "old-session", "https://old.test",
     )
 
+    restore = MagicMock()
+    restore.return_value.logout.side_effect = logout_error
+    monkeypatch.setattr(accounts.etebase_transport, "restore", restore)
     with pytest.raises(ValueError, match="different server"):
         accounts.store_authenticated_account(
             "alice@example.com", "new-session", "https://new.test",
         )
 
+    restore.assert_called_once_with(accounts.Account, accounts.Client, "https://new.test", "new-session")
+    restore.return_value.logout.assert_called_once_with()
     creds = Credentials()
     assert creds.get_etebase("alice@example.com") == "old-session"
     assert creds.get_server_url("alice@example.com") == "https://old.test"

@@ -65,6 +65,9 @@ def _start_mfa_upstream(tls=None, gate=None):
         def do_POST(self):  # noqa: N802
             body = msgpack.unpackb(self.rfile.read(int(self.headers["Content-Length"])), raw=False)
             requests.append((self.path, body))
+            if getattr(self.server, "throttled", False):
+                self.send_error(429)
+                return
             if self.path == "/base/api/v1/authentication/login/":
                 if gate is not None:
                     gate.wait(10)
@@ -842,3 +845,13 @@ def test_leaving_the_setup_page_cancels_its_code_step(browser_login):
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("endpoint", ["login_challenge", "login"])
+def test_code_retry_reports_gateway_rate_limit(mfa_upstream, endpoint):
+    upstream, _ = mfa_upstream
+    upstream.throttled = True
+    continuation = etebase_transport._MfaContinuation("totp", "123456")
+    status, _ = _relayed_post(upstream, continuation, f"api/v1/authentication/{endpoint}/")
+    assert status == 429
+    assert continuation.error.user_message == "Too many attempts. Try again in 1 minute."

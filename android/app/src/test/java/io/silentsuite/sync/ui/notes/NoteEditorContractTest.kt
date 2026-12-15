@@ -192,10 +192,18 @@ class NoteEditorContractTest {
         assertTrue(onIo.indexOf(undecodableOnIo) in 0 until onIo.indexOf("baseWithoutEntry(store, target, landed)"))
         assertTrue(onIo.indexOf("baseWithoutEntry(store, target, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
         assertTrue(onIo.contains("PendingNotesStore.NoteDelete.LandedUnreadable -> DeleteAnswer.LANDED_UNREADABLE"))
-        // A failed write that left the delete in place is never reported as nothing deleted.
-        assertTrue(onIo.contains("e is IOException && deleteIsThere(store, shown.noteUid) -> DeleteAnswer.UNSURE"))
-        // A removal that left the note's own entry in place (a replaced original went first) deleted nothing.
-        assertTrue(onIo.contains("entryStillThere(store, shown.noteUid) -> DeleteAnswer.FAILED"))
+        // A failure whose delete stands, or may still, is never reported as nothing deleted: the store says which step
+        // threw, and no read after the failure (which can fail as well) decides what the user is told.
+        val mayStand = onIo.substringAfter("} catch (e: PendingNotesStore.DeleteMayStand) {").substringBefore("} catch (")
+        assertTrue(mayStand.contains("e.inPlace -> DeleteAnswer.UNSURE"))
+        assertTrue(mayStand.contains("else -> DeleteAnswer.UNFINISHED"))
+        assertTrue("caught before any other failure", onIo.indexOf("catch (e: PendingNotesStore.DeleteMayStand)") in
+            onIo.indexOf("store.deleteNote(") until onIo.indexOf("catch (e: Exception)"))
+        val afterDelete = code(onIo.substringAfter("store.deleteNote("))
+        for (call in listOf("store.read(", "deleteIsThere", "entryStillThere", "RemovalNotSynced")) {
+            assertFalse("no $call decides a failed delete", afterDelete.contains(call))
+        }
+        assertTrue(afterDelete.contains("if (!current()) DeleteAnswer.STALE else DeleteAnswer.FAILED"))
         // The deleted item carries no text of the note: never a bare delete().
         assertTrue(function("deleteOnIo").contains("EtebasePushRemote.markDeleted(item, System.currentTimeMillis())"))
         assertFalse(Regex("\\.delete\\(\\)").containsMatchIn(modelCode))
@@ -204,8 +212,18 @@ class NoteEditorContractTest {
         val delete = model.substringAfter("    fun delete(shown: DeleteShown, discardConfirmed: Boolean) {").substringBefore("\n    }\n")
         assertTrue("text typed after the confirmation was prepared stops the delete",
             delete.indexOf("core.dirty") in 0 until delete.indexOf("deleteOnIo(shown, discardConfirmed)"))
-        assertTrue("a delete on disk asks for a run, also one that may not last a power loss",
-            delete.contains("if (answer == DeleteAnswer.RECORDED || answer == DeleteAnswer.UNSURE) requestSync(0)"))
+        assertTrue("a delete on disk asks for a run, also one that may not last a power loss or may still be committed",
+            delete.contains("if (answer == DeleteAnswer.RECORDED || answer == DeleteAnswer.UNSURE || answer == DeleteAnswer.UNFINISHED) requestSync(0)"))
+        assertTrue("the editor closes over a delete that may stand, so nothing more is saved over it",
+            delete.contains("answer == DeleteAnswer.UNSURE ||\n                    answer == DeleteAnswer.UNFINISHED"))
+        val answered = screen.substringAfter("    private fun deleteAnswered(").substringBefore("\n    }\n")
+        assertTrue(answered.contains("NoteEditorViewModel.DeleteAnswer.UNFINISHED -> R.string.notes_delete_unfinished"))
+        val strings = read("src/main/res/values/strings.xml")
+        val unfinished = strings.substringAfter("<string name=\"notes_delete_unfinished\">").substringBefore("</string>")
+        assertTrue("it says the delete may not have been saved: $unfinished", unfinished.contains("may not have been saved"))
+        for (claim in listOf("nothing was deleted", "Deleted from this device")) {
+            assertFalse("it never claims $claim: $unfinished", unfinished.contains(claim))
+        }
         val dialog = read("src/main/java/io/silentsuite/sync/ui/notes/NoteDeleteConfirmation.kt")
         assertTrue(dialog.contains("putString(ARG_PROCESS, ProcessIncarnation.current())"))
         assertTrue(dialog.contains("putString(ARG_CREATION_ID, identity.creationId)"))
@@ -277,6 +295,19 @@ class NoteEditorContractTest {
         val confirmed = screen.substringAfter("    internal fun moveConfirmed(").substringBefore("\n    }\n")
         assertTrue(confirmed.indexOf("ProcessIncarnation.isCurrent(shownIn)") in 0 until confirmed.indexOf("model.move("))
         assertTrue(confirmed.contains("identity != ExactAccountIdentity(account.type, account.name, creationId)"))
+    }
+
+    @Test fun `the notebook list says a sent delete stopped by a read-only notebook may already be deleted`() {
+        val list = read("src/main/java/io/silentsuite/sync/ui/notes/NotebookListFragment.kt")
+        assertTrue(list.contains("NotePushPolicy.DeleteNotDone.READ_ONLY_DELETE_SENT -> R.plurals.notes_deletes_not_done_read_only_sent"))
+        val plurals = read("src/main/res/values/plurals.xml")
+        val sent = plurals.substringAfter("<plurals name=\"notes_deletes_not_done_read_only_sent\">").substringBefore("</plurals>")
+        assertEquals("one and other", 2, sent.split("<item quantity=").size - 1)
+        for (item in sent.split("</item>").filter { it.contains("<item") }) {
+            assertTrue("it says the note may already be deleted: $item", item.contains("may already be deleted"))
+            assertTrue("it says where to check: $item", item.contains("Check their notebooks.") || item.contains("Check its notebook."))
+            assertFalse("it never says the note was not deleted: $item", item.contains("not deleted"))
+        }
     }
 
     @Test fun `Back and Up ask the editor first, a leave saves first, and an answer is checked before anything is done`() {

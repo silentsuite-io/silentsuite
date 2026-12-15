@@ -1798,7 +1798,10 @@ class Storage(BaseStorage):
             if (existing is not None
                     and col_mgr.cache_load(existing.eb_col).collection_type == config.EXTERNAL_CALENDAR_TYPE):
                 raise external_dav.DavResult(403)
-            if existing is not None and items is None:
+            if existing is not None and items is not None:
+                # Whole-collection PUT cannot replace a collection atomically.
+                raise external_dav.DavResult(403)
+            if existing is not None:
                 raise ValueError("DAV collection path already exists")
             col = col_mgr.create(col_type, meta, b"")
             if models.CollectionEntity.select().where(
@@ -1810,7 +1813,7 @@ class Storage(BaseStorage):
             cache_col = models.CollectionEntity(
                 local_user=self.etesync.user,
                 uid=col.uid,
-                dav_href=attributes[1] if existing is None and col.uid != attributes[1] else None,
+                dav_href=attributes[1] if col.uid != attributes[1] else None,
             )
             cache_col.eb_col = col_mgr.cache_save(col)
             cache_col.stoken = col.stoken or ""
@@ -1885,7 +1888,7 @@ class Storage(BaseStorage):
                         owner, collection, _ = req.path.split("/")
                         if owner == user:
                             try:
-                                target = etesync.get(resolve_dav_collection_uid(user, collection))
+                                target = etesync.get(resolve_dav_collection_uid(account, collection))
                             except DoesNotExist:
                                 pass
                             else:

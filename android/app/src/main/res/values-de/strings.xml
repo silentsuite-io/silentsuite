@@ -813,6 +813,7 @@
     <string name="notes_delete_removal_pending">Eine Kontoentfernung wird geprüft, daher wurde nichts gelöscht.</string>
     <string name="notes_delete_failed">Das Löschen konnte auf diesem Gerät nicht gespeichert werden, daher wurde nichts gelöscht.</string>
     <string name="notes_delete_unsure">Von diesem Gerät gelöscht, aber das Löschen bleibt möglicherweise nicht erhalten, wenn das Gerät den Strom verliert. Wenn die Notiz wieder erscheint, lösche sie erneut.</string>
+    <string name="notes_delete_unfinished">Das Löschen wurde auf diesem Gerät möglicherweise nicht gespeichert. Wenn die Notiz wieder erscheint, lösche sie erneut.</string>
     <string name="notes_editor_deleted">Diese Notiz wurde gelöscht, daher wurde dieser Text nicht gespeichert. Kopiere ihn, um ihn zu behalten.</string>
     <string name="notes_editor_moved">Diese Notiz wurde in ein anderes Notizbuch verschoben, daher wurde dieser Text nicht gespeichert. Kopiere ihn, um ihn zu behalten.</string>
     <string name="notes_editor_discarded">Der nicht synchronisierte Text dieser Notiz wurde verworfen, daher wurde dieser Text nicht gespeichert. Kopiere ihn, um ihn zu behalten.</string>

@@ -1,11 +1,13 @@
 package io.silentsuite.sync.notes.edit
 
+import io.silentsuite.sync.notes.edit.PendingNotesStore.DeleteMayStand
 import io.silentsuite.sync.notes.edit.PendingNotesStore.DeleteRefusal
 import io.silentsuite.sync.notes.edit.PendingNotesStore.HoldOutcome
 import io.silentsuite.sync.notes.edit.PendingNotesStore.NoteDelete
 import io.silentsuite.sync.notes.edit.PendingNotesStore.Read
 import io.silentsuite.sync.notes.edit.PendingNotesStore.SaveOutcome
 import io.silentsuite.sync.notes.edit.PendingNotesStore.SendOutcome
+import io.silentsuite.sync.notes.edit.PendingNotesStore.SendStart
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -311,7 +313,10 @@ class PendingNotesStoreDeleteTest {
         var removing = false
         PendingNotesStore.beforeRemoveForTesting = { if (it.name == "n1.note") removing = true }
         failDirectorySync = { removing }
-        assertThrows(PendingNotesStore.RemovalNotSynced::class.java) { store.delete("n1", shown) }
+        // The store says the delete's own unlink went through, so the editor never reads after the failure to decide it.
+        val thrown = assertThrows(DeleteMayStand::class.java) { store.delete("n1", shown) }
+        assertTrue("in place until a power loss", thrown.inPlace)
+        assertTrue(thrown.cause is PendingNotesStore.RemovalNotSynced)
         failDirectorySync = { false }
         PendingNotesStore.beforeRemoveForTesting = null
         assertEquals("removed, though the removal may not last a power loss", Read.Missing, store.read("n1"))
@@ -330,7 +335,9 @@ class PendingNotesStoreDeleteTest {
         failDirectorySync = { (removing && !unlinked).also { if (it) unlinked = true } }
         PendingNotesStore.beforeReadForTesting = { if (unlinked && it.name == "n1.note") throw IOException("read failed") }
         PendingNotesStore.presenceForTesting = { if (unlinked && it.name == "n1.note") PendingNotesStore.Presence.UNKNOWN else null }
-        assertThrows(PendingNotesStore.RemovalNotSynced::class.java) { store.delete("n1", shown) }
+        val thrown = assertThrows(DeleteMayStand::class.java) { store.delete("n1", shown) }
+        assertTrue("the unlink went through, though nothing can read the note now", thrown.inPlace)
+        assertTrue(thrown.cause is PendingNotesStore.RemovalNotSynced)
         assertTrue(unlinked)
         failDirectorySync = { false }
         PendingNotesStore.beforeRemoveForTesting = null
@@ -351,7 +358,9 @@ class PendingNotesStoreDeleteTest {
         var failed = false
         PendingNotesStore.beforeRenameForTesting = { if (it.name == "n1.note") renamed = true }
         failDirectorySync = { (renamed && !failed).also { if (it) failed = true } }
-        assertThrows(IOException::class.java) { store.delete("n1", shown) }
+        val thrown = assertThrows(DeleteMayStand::class.java) { store.delete("n1", shown) }
+        assertTrue(thrown.inPlace)
+        assertTrue(thrown.cause is PendingNotesStore.WriteNotSynced)
         failDirectorySync = { false }
         PendingNotesStore.beforeRenameForTesting = null
         assertEquals("the delete is written, though it may not last a power loss", PendingEntry.State.DELETE, entry("n1").state)
@@ -367,7 +376,8 @@ class PendingNotesStoreDeleteTest {
         val other = store.editorOpened("n1", entry("n1").version)
         val shown = entry("n1")
         PendingNotesStore.beforeRemoveForTesting = { if (it.name == "n1.note") throw IOException("could not remove n1.note") }
-        assertThrows(IOException::class.java) { store.delete("n1", shown) }
+        val thrown = assertThrows(IOException::class.java) { store.delete("n1", shown) }
+        assertFalse("the caller is told nothing was deleted", thrown is DeleteMayStand)
         PendingNotesStore.beforeRemoveForTesting = null
         assertEquals("nothing was removed", shown, entry("n1"))
         assertTrue(lateSave(other, "n1").first() is SaveOutcome.Saved)
@@ -376,7 +386,8 @@ class PendingNotesStoreDeleteTest {
     @Test fun `a delete of a note with no entry that fails before writing it leaves an open editor saving`() {
         val editor = store.editorOpened("n1")
         PendingNotesStore.beforeRenameForTesting = { if (it.name == "b1.notebook") throw IOException("rename failed") }
-        assertThrows(IOException::class.java) { store.delete("n1", shown = null, notebookCopy = blob("notebook")) }
+        val thrown = assertThrows(IOException::class.java) { store.delete("n1", shown = null, notebookCopy = blob("notebook")) }
+        assertFalse("the caller is told nothing was deleted", thrown is DeleteMayStand)
         PendingNotesStore.beforeRenameForTesting = null
         assertEquals("no delete was written", Read.Missing, store.read("n1"))
         assertTrue(store.saveLocal(editor, "n1", "b1", "r2", blob("typed after"), isCreate = false) is SaveOutcome.Saved)
@@ -484,6 +495,178 @@ class PendingNotesStoreDeleteTest {
         assertEquals(Read.Missing, store.read("orig"))
     }
 
+    // ---- a delete that throws: which step did ----
+
+    /** Fails the directory sync after the rename of [name], and nothing before it. */
+    private fun failSyncAfterRenameOf(name: String) {
+        var renamed = false
+        PendingNotesStore.beforeRenameForTesting = { if (it.name == name) renamed = true }
+        failDirectorySync = { renamed }
+    }
+
+    private fun syncWorks() {
+        failDirectorySync = { false }
+        PendingNotesStore.beforeRenameForTesting = null
+        PendingNotesStore.beforeRemoveForTesting = null
+    }
+
+    @Test fun `a pending delete renamed into place before the directory sync failed says it is in place, though reads fail after it`() {
+        saved(store.saveLocal("n1", "b1", "r1", blob("mine"), isCreate = false))
+        failSyncAfterRenameOf("n1.note")
+        val thrown = assertThrows(DeleteMayStand::class.java) { store.delete("n1", entry("n1")) }
+        assertTrue("in place until a power loss", thrown.inPlace)
+        // What a caller reading the store now would see while reads fail: it cannot tell the delete from nothing.
+        syncWorks()
+        PendingNotesStore.beforeReadForTesting = { if (it.name == "n1.note") throw IOException("the read fails") }
+        assertTrue(store.read("n1") is Read.Unreadable)
+        PendingNotesStore.beforeReadForTesting = null
+        assertEquals(PendingEntry.State.DELETE, entry("n1").state)
+    }
+
+    @Test fun `a first pending delete renamed into place before the directory sync failed says it is in place`() {
+        failSyncAfterRenameOf("n1.note")
+        val thrown = assertThrows(DeleteMayStand::class.java) { store.delete("n1", shown = null) }
+        assertTrue(thrown.inPlace)
+        syncWorks()
+        assertEquals(PendingEntry.State.DELETE, entry("n1").state)
+    }
+
+    @Test fun `a first pending delete stopped before its rename says it may stand, and recovery commits it`() {
+        PendingNotesStore.beforeRenameForTesting = { if (it.name == "n1.note") throw IOException("the rename fails") }
+        val thrown = assertThrows(DeleteMayStand::class.java) { store.delete("n1", shown = null) }
+        assertFalse("not in place yet", thrown.inPlace)
+        syncWorks()
+        assertEquals("the next operation's recovery commits the complete write", PendingEntry.State.DELETE, entry("n1").state)
+    }
+
+    @Test fun `a failure before the delete's own step, or of its write beside a committed entry, leaves the note and says nothing stands`() {
+        // The counter's rename went through and its sync failed: no delete was written.
+        failSyncAfterRenameOf("sequence")
+        val counter = assertThrows(IOException::class.java) { store.delete("n1", shown = null) }
+        assertFalse(counter is DeleteMayStand)
+        syncWorks()
+        assertEquals(Read.Missing, store.read("n1"))
+        // The notebook copy, written before the delete: the same.
+        failSyncAfterRenameOf("b1.notebook")
+        val notebook = assertThrows(IOException::class.java) { store.delete("n2", shown = null, notebookCopy = blob("notebook")) }
+        assertFalse(notebook is DeleteMayStand)
+        syncWorks()
+        assertEquals(Read.Missing, store.read("n2"))
+        // A pending delete over an entry, whose write stopped before its rename: recovery removes that write unread.
+        saved(store.saveLocal("n4", "b1", "r1", blob("mine"), isCreate = false))
+        val shown = entry("n4")
+        PendingNotesStore.beforeRenameForTesting = { if (it.name == "n4.note") throw IOException("the rename fails") }
+        val beside = assertThrows(IOException::class.java) { store.delete("n4", shown) }
+        assertFalse(beside is DeleteMayStand)
+        syncWorks()
+        assertEquals("the entry stays as it was", shown, entry("n4"))
+    }
+
+    @Test fun `a replaced original whose removal may not last a power loss leaves the copy, and the delete says nothing stands`() {
+        saved(store.saveLocal("orig", "b1", "r1", blob("mine"), isCreate = false))
+        // The replacement and the next recovery cannot remove the original; the delete's own removal of it unlinks it,
+        // and the directory sync after that fails.
+        var phase = 0
+        var attempts = 0
+        var removing = false
+        PendingNotesStore.beforeRemoveForTesting = {
+            if (it.name == "orig.note") {
+                attempts++
+                if (phase == 0 || attempts == 1) throw IOException("could not remove orig.note")
+                removing = true
+            }
+        }
+        failDirectorySync = { removing }
+        val copy = PendingEntry("copy1", "b1", PendingEntry.State.UPSERT, 0, "c1", true, blob = blob("mine"))
+        assertThrows(IOException::class.java) { store.replaceWithNewNote("orig", entry("orig").version, "srv", copy) }
+        val shown = entry("copy1")
+        // From here the next recovery's attempt fails, and the delete's own attempt unlinks the original.
+        phase = 1
+        attempts = 0
+        val thrown = assertThrows(IOException::class.java) { store.delete("copy1", shown) }
+        syncWorks()
+        assertTrue("the original's removal threw: $thrown", thrown is PendingNotesStore.RemovalNotSynced)
+        assertFalse("not the delete's own step", thrown is DeleteMayStand)
+        assertEquals("the delete's own attempt was the second", 2, attempts)
+        // The copy and its text stay; recovery clears its link now that the original is gone.
+        val after = entry("copy1")
+        assertEquals(PendingEntry.State.UPSERT, after.state)
+        assertEquals(shown.version, after.version)
+        assertArrayEquals(shown.blob, after.blob)
+    }
+
+    @Test fun `a first write whose file is shown not there says nothing stands`() {
+        // The write fails before its file is made: the leftover check shows it absent.
+        PendingNotesStore.beforeRenameForTesting = { if (it.name == "n1.note") {
+            File(dir, "n1.note.new").delete()
+            throw IOException("the rename fails")
+        } }
+        val thrown = assertThrows(IOException::class.java) { store.delete("n1", shown = null) }
+        assertFalse(thrown is DeleteMayStand)
+        syncWorks()
+        assertEquals(Read.Missing, store.read("n1"))
+        // A leftover check that fails, once the write has started, counts as there.
+        PendingNotesStore.beforeRenameForTesting = { if (it.name == "n2.note") {
+            File(dir, "n2.note.new").delete()
+            PendingNotesStore.presenceForTesting = { f -> if (f.name == "n2.note.new") PendingNotesStore.Presence.UNKNOWN else null }
+            throw IOException("the rename fails")
+        } }
+        val unknown = assertThrows(DeleteMayStand::class.java) { store.delete("n2", shown = null) }
+        assertFalse(unknown.inPlace)
+    }
+
+    // ---- the sent list after a refused first send ----
+
+    @Test fun `a send says whether its revision was sent before`() {
+        assertEquals(NoteDelete.Recorded, store.delete("n1", shown = null))
+        assertTrue("the first", (store.startSend("n1") as SendStart.Ready).firstSend)
+        assertFalse("again", (store.startSend("n1") as SendStart.Ready).firstSend)
+        val e = entry("n1")
+        assertTrue(store.rebase("n1", e.version, onto = "r1", revision = "del-2", blob = blob("deleted onto r1")))
+        assertTrue("a new revision", (store.startSend("n1") as SendStart.Ready).firstSend)
+    }
+
+    @Test fun `a refused first send takes its revision out of the sent list, which lasts a restart, and a hold then says it was never sent`() {
+        assertEquals(NoteDelete.Recorded, store.delete("n1", shown = null))
+        val sent = (store.startSend("n1") as SendStart.Ready).entry
+        assertEquals(listOf("del-n1"), sent.sent)
+        assertTrue(store.dropRefusedSend("n1", sent.version, "del-n1"))
+        val s = restarted()
+        assertEquals(emptyList<String>(), s.entry("n1").sent)
+        assertEquals("the version does not move", sent.version, s.entry("n1").version)
+        assertEquals(HoldOutcome.DELETE_DROPPED, s.hold("n1", HeldReason.READ_ONLY, now = 5))
+    }
+
+    @Test fun `a refused send changes nothing once the entry is not the snapshot that was sent`() {
+        assertFalse("no entry", store.dropRefusedSend("none", 1, "r1"))
+        assertEquals(Read.Missing, store.read("none"))
+        assertEquals(NoteDelete.Recorded, store.delete("n1", shown = null))
+        val sent = (store.startSend("n1") as SendStart.Ready).entry
+        assertFalse("another version", store.dropRefusedSend("n1", sent.version + 1, "del-n1"))
+        assertFalse("another revision", store.dropRefusedSend("n1", sent.version, "del-other"))
+        assertEquals(sent, entry("n1"))
+        // Nor one that is not the newest in the list: after a rebase, the list ends with the revision it was built on.
+        val e = entry("n1")
+        assertTrue(store.rebase("n1", e.version, onto = "s1", revision = "del-2", blob = blob("deleted onto s1")))
+        assertFalse(store.dropRefusedSend("n1", entry("n1").version, "del-2"))
+        assertEquals(listOf("del-n1", "s1"), entry("n1").sent)
+    }
+
+    @Test fun `an edit or a new note keeps a refused revision, so its later delete still goes to the server`() {
+        // A refusal can answer a send whose first attempt landed (the HTTP client sends it again): only a pending delete,
+        // whose drop says no more than a notice, takes its revision out.
+        saved(store.saveLocal("n1", "b1", "r1", blob("typed offline"), isCreate = true))
+        val created = (store.startSend("n1") as SendStart.Ready).entry
+        assertFalse(store.dropRefusedSend("n1", created.version, "r1"))
+        assertEquals(listOf("r1"), entry("n1").sent)
+        saved(store.saveLocal("n2", "b1", "r2", blob("an edit"), isCreate = false))
+        val edited = (store.startSend("n2") as SendStart.Ready).entry
+        assertFalse(store.dropRefusedSend("n2", edited.version, "r2"))
+        assertEquals(listOf("r2"), entry("n2").sent)
+        assertEquals("the new note may be on the server", NoteDelete.Recorded, store.delete("n1", entry("n1")))
+        assertEquals(PendingEntry.State.DELETE, entry("n1").state)
+    }
+
     // ---- refusals ----
 
     @Test fun `held text and an entry that cannot be read are not deleted here`() {
@@ -570,6 +753,38 @@ class PendingNotesStoreDeleteTest {
         assertEquals(NoteDelete.Recorded, store.delete("n2", shown = null))
         assertEquals(HoldOutcome.DELETE_DROPPED, store.hold("n2", HeldReason.READ_ONLY, now = 5))
         assertEquals(Read.Missing, store.read("n2"))
+    }
+
+    @Test fun `a hold that drops a pending delete sent before says so, also when its removal may not last a power loss`() {
+        assertEquals(NoteDelete.Recorded, store.delete("n1", shown = null))
+        assertTrue(store.startSend("n1") is SendStart.Ready)
+        assertEquals(HoldOutcome.SENT_DELETE_DROPPED, store.hold("n1", HeldReason.READ_ONLY, now = 5))
+        assertEquals(Read.Missing, store.read("n1"))
+        assertEquals(NoteDelete.Recorded, store.delete("n2", shown = null))
+        assertTrue(store.startSend("n2") is SendStart.Ready)
+        var removing = false
+        PendingNotesStore.beforeRemoveForTesting = { if (it.name == "n2.note") removing = true }
+        failDirectorySync = { removing }
+        val unsynced = assertThrows(PendingNotesStore.RemovalNotSynced::class.java) { store.hold("n2", HeldReason.READ_ONLY, now = 5) }
+        syncWorks()
+        assertTrue("the exception says the delete was sent", unsynced.deleteSent)
+        assertEquals(Read.Missing, store.read("n2"))
+    }
+
+    @Test fun `a hold that drops a pending delete never sent says so, though an earlier edit of the note was sent`() {
+        saved(store.saveLocal("n1", "b1", "r1", blob("mine"), isCreate = false))
+        store.beginSend("n1")
+        assertEquals(NoteDelete.Recorded, store.delete("n1", entry("n1")))
+        val e = entry("n1")
+        assertFalse("the edit's revision is in the sent list, the delete's is not: ${e.sent}", e.revision in e.sent)
+        assertEquals(HoldOutcome.DELETE_DROPPED, store.hold("n1", HeldReason.READ_ONLY, now = 5))
+        assertEquals(NoteDelete.Recorded, store.delete("n2", shown = null))
+        var removing = false
+        PendingNotesStore.beforeRemoveForTesting = { if (it.name == "n2.note") removing = true }
+        failDirectorySync = { removing }
+        val unsynced = assertThrows(PendingNotesStore.RemovalNotSynced::class.java) { store.hold("n2", HeldReason.READ_ONLY, now = 5) }
+        syncWorks()
+        assertFalse(unsynced.deleteSent)
     }
 
     @Test fun `dropDelete removes only the pending delete at the version sent`() {

@@ -938,6 +938,7 @@
     <string name="notes_delete_removal_pending">An account removal is being checked, so nothing was deleted.</string>
     <string name="notes_delete_failed">The delete could not be saved on this device, so nothing was deleted.</string>
     <string name="notes_delete_unsure">Deleted from this device, but the delete may not last if the device loses power. If the note shows again, delete it again.</string>
+    <string name="notes_delete_unfinished">The delete may not have been saved on this device. If the note shows again, delete it again.</string>
     <string name="notes_editor_deleted">This note was deleted, so this text was not saved. Copy it to keep it.</string>
     <string name="notes_editor_moved">This note was moved to another notebook, so this text was not saved. Copy it to keep it.</string>
     <string name="notes_editor_discarded">This note\'s unsynced text was discarded, so this text was not saved. Copy it to keep it.</string>

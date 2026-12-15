@@ -759,9 +759,12 @@ class PendingNotesStoreMoveTest {
         failDirectorySync = { (removing && !unlinked).also { if (it) unlinked = true } }
         PendingNotesStore.beforeReadForTesting = { if (unlinked && it.name == "copy1.note") throw IOException("read failed") }
         PendingNotesStore.presenceForTesting = { if (unlinked && it.name == "copy1.note") PendingNotesStore.Presence.UNKNOWN else null }
-        assertThrows(PendingNotesStore.RemovalNotSynced::class.java) {
+        // The store says the delete's own unlink went through, so the editor never reads after the failure to decide it.
+        val thrown = assertThrows(PendingNotesStore.DeleteMayStand::class.java) {
             store.deleteNote("copy1", "b2", copy1.version, digest(copy1), discardConfirmed = true, "del-copy1", blob("deleted copy1"))
         }
+        assertTrue(thrown.inPlace)
+        assertTrue(thrown.cause is PendingNotesStore.RemovalNotSynced)
         assertTrue(unlinked)
         failDirectorySync = { false }
         PendingNotesStore.beforeRemoveForTesting = null
@@ -799,10 +802,12 @@ class PendingNotesStoreMoveTest {
             if (copy == "copy1") store.sendAndLand(copy) else store.beginSend(copy)
             val shown = (store.read(copy) as? Read.Present)?.entry
             val reached = failSyncThenReadsAfterRenameOf("$copy.note")
-            assertThrows(IOException::class.java) {
+            val thrown = assertThrows(IOException::class.java) {
                 store.deleteNote(copy, "b2", shown?.version, shown?.let { digest(it) }, discardConfirmed = shown != null, "del-$copy",
                     blob("deleted $copy"))
             }
+            assertTrue("the caller is told the delete stands, as the waiting delete is: $copy",
+                thrown is PendingNotesStore.DeleteMayStand && thrown.inPlace)
             assertTrue(reached())
             stopFailing()
             assertEquals(PendingEntry.State.DELETE, entry(copy).state)
@@ -829,9 +834,10 @@ class PendingNotesStoreMoveTest {
         var failed = false
         PendingNotesStore.beforeRenameForTesting = { if (it.name == "copy1.note") renamed = true }
         failDirectorySync = { (renamed && !failed).also { if (it) failed = true } }
-        assertThrows(IOException::class.java) {
+        val thrown = assertThrows(IOException::class.java) {
             store.deleteNote("copy1", "b2", null, null, discardConfirmed = true, "del-copy1", blob("deleted copy1"))
         }
+        assertTrue("the caller is told the delete stands", thrown is PendingNotesStore.DeleteMayStand && thrown.inPlace)
         failDirectorySync = { false }
         PendingNotesStore.beforeRenameForTesting = null
         val s = restarted()
@@ -845,9 +851,10 @@ class PendingNotesStoreMoveTest {
         store.beginSend("copy1")
         val copy1 = entry("copy1")
         PendingNotesStore.beforeRenameForTesting = { if (it.name == "copy1.note") throw IOException("rename failed") }
-        assertThrows(IOException::class.java) {
+        val thrown = assertThrows(IOException::class.java) {
             store.deleteNote("copy1", "b2", copy1.version, digest(copy1), discardConfirmed = true, "del-copy1", blob("deleted copy1"))
         }
+        assertFalse("the caller is told nothing was deleted", thrown is PendingNotesStore.DeleteMayStand)
         PendingNotesStore.beforeRenameForTesting = null
         val s = restarted()
         assertEquals("recovery drops a write over a committed entry", copy1, s.entry("copy1"))
@@ -858,13 +865,42 @@ class PendingNotesStoreMoveTest {
         assertEquals(NoteMove.Moved("copy1"), store.move("n1", shown = null))
         store.sendAndLand("copy1")
         PendingNotesStore.beforeRenameForTesting = { if (it.name == "copy1.note") throw IOException("rename failed") }
-        assertThrows(IOException::class.java) {
+        val thrown = assertThrows(IOException::class.java) {
             store.deleteNote("copy1", "b2", null, null, discardConfirmed = true, "del-copy1", blob("deleted copy1"))
         }
+        assertTrue("the caller is told the delete may stand", thrown is PendingNotesStore.DeleteMayStand && !thrown.inPlace)
         PendingNotesStore.beforeRenameForTesting = null
         val s = restarted()
         assertEquals("recovery commits the first write of a file", PendingEntry.State.DELETE, s.entry("copy1").state)
         assertNull(s.entry("n1").move)
+    }
+
+    @Test fun `a refused send of a move's delete keeps its revision`() {
+        assertEquals(NoteMove.Moved("copy1"), store.move("n1", shown = null))
+        val sent = (store.startSend("n1", entry("n1").move) as SendStart.Ready).entry
+        assertTrue((store.read("n1") as Read.Present).entry.move != null)
+        assertFalse("its notice must never say the original stays over a delete that may have landed",
+            store.dropRefusedSend("n1", sent.version, sent.revision))
+        assertTrue(sent.revision in entry("n1").sent)
+    }
+
+    @Test fun `a first delete of a landed copy that may stand makes the waiting original's delete ordinary, though no read after it can show that`() {
+        assertEquals(NoteMove.Moved("copy1"), store.move("n1", shown = null))
+        store.sendAndLand("copy1")
+        // The rename fails, and from then on the presence of the copy's committed file cannot be told, so a read of the
+        // copy reads as a file that cannot be read, not as a first write left for recovery.
+        var failed = false
+        PendingNotesStore.beforeRenameForTesting = { if (it.name == "copy1.note") { failed = true; throw IOException("rename failed") } }
+        PendingNotesStore.presenceForTesting = { if (failed && it.name == "copy1.note") PendingNotesStore.Presence.UNKNOWN else null }
+        val thrown = assertThrows(PendingNotesStore.DeleteMayStand::class.java) {
+            store.deleteNote("copy1", "b2", null, null, discardConfirmed = true, "del-copy1", blob("deleted copy1"))
+        }
+        assertFalse(thrown.inPlace)
+        PendingNotesStore.beforeRenameForTesting = null
+        PendingNotesStore.presenceForTesting = null
+        val s = restarted()
+        assertEquals("recovery commits the first write", PendingEntry.State.DELETE, s.entry("copy1").state)
+        assertNull("the user deleted the note: no copy to wait for", s.entry("n1").move)
     }
 
     @Test fun `a note file named for one uid that holds another note's move delete is never written back over that note`() {

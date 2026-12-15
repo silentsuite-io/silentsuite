@@ -155,8 +155,13 @@ internal class NoteEditorViewModel(
         RECORDED,
         /** The note never reached the server and is gone from this device. */
         DROPPED,
-        /** Removed from this device, but the removal may not last a power loss ([PendingNotesStore.RemovalNotSynced]). */
+        /** Removed from this device, but the removal may not last a power loss ([PendingNotesStore.DeleteMayStand.inPlace]). */
         UNSURE,
+        /**
+         * The delete's first write stopped before it was committed, and recovery commits it only when it is complete
+         * ([PendingNotesStore.DeleteMayStand]): it may stand or not.
+         */
+        UNFINISHED,
         /** A new note with nothing saved: nothing to delete, and the screen closes. */
         NOTHING_SAVED,
         /** The note was moved to another notebook on this device (another editor's move): nothing was deleted here. */
@@ -724,7 +729,8 @@ internal class NoteEditorViewModel(
                 // Typed after the confirmation was prepared, and so not covered by it: nothing is deleted.
                 val answer = if (withContext(Dispatchers.Main) { core.dirty }) DeleteAnswer.CHANGED
                     else withContext(Dispatchers.IO) { deleteOnIo(shown, discardConfirmed) }
-                val gone = answer == DeleteAnswer.RECORDED || answer == DeleteAnswer.DROPPED || answer == DeleteAnswer.UNSURE
+                val gone = answer == DeleteAnswer.RECORDED || answer == DeleteAnswer.DROPPED || answer == DeleteAnswer.UNSURE ||
+                    answer == DeleteAnswer.UNFINISHED
                 withContext(Dispatchers.Main) {
                     if (gone) {
                         opened = Opened.Deleted
@@ -736,8 +742,9 @@ internal class NoteEditorViewModel(
                     deleteStep = DeleteStep.Answered(answer)
                     if (!cleared) updates.value = Unit
                 }
-                // A delete that may not last a power loss is on disk until then, so a run is asked for it too.
-                if (answer == DeleteAnswer.RECORDED || answer == DeleteAnswer.UNSURE) requestSync(0)
+                // A delete that may not last a power loss is on disk until then, and the store's recovery commits a first
+                // write that stopped before its rename, when complete, before a run reads it: a run is asked for both too.
+                if (answer == DeleteAnswer.RECORDED || answer == DeleteAnswer.UNSURE || answer == DeleteAnswer.UNFINISHED) requestSync(0)
             }
         }
     }
@@ -807,13 +814,13 @@ internal class NoteEditorViewModel(
                     PendingNotesStore.DeleteRefusal.MOVES_UNKNOWN -> DeleteAnswer.FAILED
                 }
             }
-        } catch (_: PendingNotesStore.RemovalNotSynced) {
+        } catch (e: PendingNotesStore.DeleteMayStand) {
+            // The store says, under its lock, that the delete's own step went through or may still: never "nothing was
+            // deleted" over a delete the next run may send, and no read after the failure, which can fail too, decides it.
             when {
                 !current() -> DeleteAnswer.STALE
-                // A replaced original removed before this copy's delete was written: the note and its text are still
-                // there, and a later run sends them. Never "deleted" over that.
-                entryStillThere(store, shown.noteUid) -> DeleteAnswer.FAILED
-                else -> DeleteAnswer.UNSURE
+                e.inPlace -> DeleteAnswer.UNSURE
+                else -> DeleteAnswer.UNFINISHED
             }
         } catch (_: InvalidAccountException) {
             DeleteAnswer.STALE
@@ -821,30 +828,10 @@ internal class NoteEditorViewModel(
             if (e is kotlinx.coroutines.CancellationException) throw e
             // The class only: a binding's message can quote a decrypted value.
             Logger.log.warning("A note could not be deleted on this device: ${e.javaClass.name}")
-            when {
-                !current() -> DeleteAnswer.STALE
-                // A write whose rename went through before its directory sync failed: the delete is there, but may not
-                // last a power loss. Never "nothing was deleted" over a delete the next run will send.
-                e is IOException && deleteIsThere(store, shown.noteUid) -> DeleteAnswer.UNSURE
-                else -> DeleteAnswer.FAILED
-            }
+            // Any other failure left the note's own entry as it was (a replaced original removed before it included), so
+            // nothing of the note was deleted.
+            if (!current()) DeleteAnswer.STALE else DeleteAnswer.FAILED
         }
-    }
-
-    /** Whether the note's entry is there and not a pending delete; a read that fails says no. */
-    private fun entryStillThere(store: PendingNotesStore, uid: String): Boolean = try {
-        (store.read(uid) as? PendingNotesStore.Read.Present)?.entry?.let { it.state != PendingEntry.State.DELETE } == true
-    } catch (e: Exception) {
-        if (e is kotlinx.coroutines.CancellationException) throw e
-        false
-    }
-
-    /** Whether the note's entry is a pending delete now; a read that fails says no. */
-    private fun deleteIsThere(store: PendingNotesStore, uid: String): Boolean = try {
-        (store.read(uid) as? PendingNotesStore.Read.Present)?.entry?.state == PendingEntry.State.DELETE
-    } catch (e: Exception) {
-        if (e is kotlinx.coroutines.CancellationException) throw e
-        false
     }
 
     /**

@@ -747,6 +747,7 @@ class NoteViewFragment : Fragment(), NotesSyncCoordinator.Listener {
             NoteEditorViewModel.DeleteAnswer.MOVED_AWAY -> R.string.notes_delete_moved_away
             NoteEditorViewModel.DeleteAnswer.DROPPED -> R.string.notes_delete_dropped
             NoteEditorViewModel.DeleteAnswer.UNSURE -> R.string.notes_delete_unsure
+            NoteEditorViewModel.DeleteAnswer.UNFINISHED -> R.string.notes_delete_unfinished
             NoteEditorViewModel.DeleteAnswer.CHANGED -> R.string.notes_delete_changed
             NoteEditorViewModel.DeleteAnswer.NOT_SAVED -> R.string.notes_delete_not_saved
             NoteEditorViewModel.DeleteAnswer.HELD -> R.string.notes_delete_held

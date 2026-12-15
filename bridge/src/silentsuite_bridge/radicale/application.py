@@ -575,6 +575,7 @@ class Application(RadicaleApplication):
     def __call__(self, environ, start_response):
         # The built-in server parses Content-Length before dispatch to the dashboard.
         length = environ.get("CONTENT_LENGTH") or "0"
+        length = length.strip(" \t")
         try:
             if not length.isascii() or not length.isdecimal():
                 raise ValueError
