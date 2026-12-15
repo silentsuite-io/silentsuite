@@ -287,6 +287,24 @@ let syncSession: {
   checkKept?: () => Promise<void>
 } | undefined
 
+// Report only committed coverage. A successful poll alone cannot tell
+// whether storage had room for the encrypted snapshot.
+function attachOfflineCopy(session: NonNullable<typeof syncSession>, offline: OfflineResume) {
+  session.offline = offline
+  offline.onSaved = (domain, time) => {
+    if (syncSession !== session || session.offline !== offline || !offline.current()) return
+    const copy = useEtebaseStore.getState().offlineCopy
+    if (copy?.generation !== offline.generation) return
+    useEtebaseStore.setState({ offlineCopy: { ...copy, saved: { ...copy.saved, [domain]: time } } })
+  }
+  useEtebaseStore.setState({ offlineCopy: { generation: offline.generation, saved: {} } })
+  if (typeof navigator !== 'undefined' && navigator.serviceWorker?.ready) {
+    void navigator.serviceWorker.ready.then(registration => {
+      if (offline.current()) registration.active?.postMessage({ type: 'PREPARE_OFFLINE_SHELL' })
+    }).catch(() => {})
+  }
+}
+
 /**
  * Construct, track, and start the SyncEngine for discovered collections.
  * Returns null (after stopping the engine) when the account boundary changed
@@ -302,7 +320,7 @@ async function startSyncEngine(
   onSuccessfulPoll?: () => void,
 ): Promise<any | null> {
   const session = syncSession?.epoch === accountEpoch ? syncSession : undefined
-  const consumer = session ? (await import('../lib/sync-page-consumer')).createWebPageConsumer(core, account, accountEpoch, () => syncSession === session && (session.isActive?.() ?? true), session.offline) : undefined
+  const consumer = session ? (await import('../lib/sync-page-consumer')).createWebPageConsumer(core, account, accountEpoch, () => syncSession === session && (session.isActive?.() ?? true), session) : undefined
   assertCurrentAccountEpoch(accountEpoch)
   const engine = new core.SyncEngine({
     serverUrl: isDesktopBundle ? account.serverUrl : serverUrl,
@@ -3189,6 +3207,7 @@ interface EtebaseState {
   domainLoadState: DomainLoadState
   /** A local snapshot confers no authority to replay before discovery. */
   offlineReplayBlocked?: boolean
+  offlineCopy: { generation: string; saved: Record<string, number | null> } | null
   // SyncEngine reference
   syncEngine: any | null
 }
@@ -3230,6 +3249,7 @@ interface EtebaseActions {
     },
   ) => Promise<string | null>
 
+  setOfflineCopy: (enabled: boolean) => Promise<boolean>
   retireOfflineBase: (type: CollectionTypeKey, guard: OfflineQueueAccountGuard) => Promise<void>
 
   /** Execute a queued mutation remotely without ordinary offline fallback/requeue behavior. */
@@ -3525,6 +3545,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   restoreBlocked: false,
   domainLoadState: unknownDomainLoadState(),
   offlineReplayBlocked: undefined,
+  offlineCopy: null,
   syncEngine: null,
 
   initialize: async (options?: InitializeOptions) => {
@@ -3599,7 +3620,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       startKeptChangesReturn(accountEpoch)
       let optedIn = false
       try { optedIn = !!session && !!offlineGeneration() } catch { /* No local authority. */ }
-      set({ account, accountFingerprint, offlineReplayBlocked: optedIn ? true : undefined })
+      set({ account, accountFingerprint, offlineCopy: null, offlineReplayBlocked: optedIn ? true : undefined })
       assertCurrent()
       logger.debug('[etebase-store] Session restored')
       // Learn a login name changed elsewhere (hosted only; never blocks the restore).
@@ -3715,7 +3736,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         assertSession()
         if (!offline?.current()) offline = undefined
         if (offline) {
-          session.offline = offline
+          attachOfflineCopy(session, offline)
           for (const [key, domain] of loadOrder) {
             if (!offline.allowed(domain) || !androidDomainVisible(key)) continue
             const snapshot = await offline.read(domain)
@@ -4808,9 +4829,53 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
+  setOfflineCopy: async enabled => {
+    const session = syncSession
+    const { account, isInitialized } = get()
+    if (!session || !account || !isInitialized) return false
+    const active = () => syncSession === session && session.isActive?.() !== false &&
+      isCurrentAccountEpoch(session.epoch) && get().account === account
+    if (!active()) return false
+    if (!enabled) {
+      const copy = session.offline
+      if (!copy?.current() || !await copy.disable?.() || !active() || offlineGeneration()) return false
+      // An offline start must still discover permissions before replay, even
+      // when the user has just removed the copy.
+      if (!get().offlineReplayBlocked) {
+        session.offline = undefined
+        set({ offlineReplayBlocked: undefined })
+      }
+      set({ offlineCopy: null })
+      return true
+    }
+
+    const { resumeOfflineCopy } = await import('../lib/offline-resume')
+    if (!active()) return false
+    const copy = await resumeOfflineCopy(account, active, true)
+    if (!copy?.current()) return false
+    // Establish the starting disk revisions before handing polls to the copy.
+    for (const [, domain] of COLLECTION_DEFINITIONS) await copy.read(domain)
+    if (!copy.current()) return false
+    attachOfflineCopy(session, copy)
+    set({ offlineReplayBlocked: true })
+    try {
+      const engine = get().syncEngine
+      await get().reconcileCollections()
+      // A newly recovered engine already ran its initial full poll.
+      if (engine && engine === get().syncEngine && copy.current()) await engine.refreshSnapshots()
+      await copy.settled()
+    } catch (error) {
+      // The opt-in is durable. Reconnect will retry missing domains.
+      if (active()) logger.warn('[etebase-store] Offline copy incomplete', getSafeErrorDetails(error))
+    }
+    return copy.current()
+  },
+
   retireOfflineBase: async (type, guard) => {
     assertOfflineQueueAccountGuard(guard, get())
     const session = syncSession
+    // A disable can finish while the server is acknowledging a queued write.
+    if (session?.epoch === guard.accountEpoch && !session.offline && !offlineGeneration()) return
     if (session?.epoch !== guard.accountEpoch || !session.offline) throw new AccountBoundaryChangedError()
     await session.offline.replayed(keyToCollectionType(type), () => syncSession === session &&
       isCurrentAccountEpoch(guard.accountEpoch) && get().accountFingerprint === guard.accountFingerprint)
@@ -6306,6 +6371,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         restoreBlocked: false,
         domainLoadState: unknownDomainLoadState(),
         offlineReplayBlocked: undefined,
+        offlineCopy: null,
         syncEngine: null,
       })
       logger.debug('[etebase-store] Destroyed')
