@@ -896,6 +896,7 @@ describe('session end without Log out (#1267)', () => {
     await ensureFingerprint(other, getAccountEpoch())
     await putKeptEntries([{ id: 'other-1', type: 'delete', collectionType: 'tasks', itemUid: 'x', createdAt: 1, retryCount: 0, status: 'pending', accountFingerprint: other }],
       { accountEpoch: getAccountEpoch(), accountFingerprint: other })
+    await vi.waitFor(() => expect(queueWaits).toHaveLength(1))
     openGate()
     // The session end lets go of the queue once it is done.
     const unlock = await holdReplayLock('exclusive', 5000)
