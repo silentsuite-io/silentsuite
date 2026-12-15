@@ -912,6 +912,7 @@
     "logOut": "Abmelden"
   },
   "SharedAccess": {
+    "checkingAccount": "Dein Konto wird überprüft…",
     "accountUnconfirmed": "Dein Konto konnte noch nicht bestätigt werden. Prüfe deine Verbindung und versuche es erneut.",
     "retrying": "Neuer Versuch…",
     "retry": "Erneut versuchen",

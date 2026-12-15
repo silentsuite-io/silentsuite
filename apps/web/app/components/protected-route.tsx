@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useEffect, useState } from 'react'
+import { createContext, useEffect, useLayoutEffect, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -28,7 +28,8 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const [proof, setProof] = useState<OfflineProof>(null)
   const [checking, setChecking] = useState(false)
   const offline = androidSession === 'unknown' && proof?.current() ? proof : null
-  useEffect(() => {
+  // Start the local check before the first paint to avoid flashing the retry prompt.
+  useLayoutEffect(() => {
     if (androidSession !== 'unknown' || subscriptionStatus !== 'billing_unavailable' || !user?.rememberDevice || retrying) return
     const account = androidBoundAccount()
     if (!account) return
@@ -81,7 +82,9 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }, [isAuthenticated, isLoading, router, pathname])
 
   if (!isAuthenticated || androidSession === 'mismatch') return null
-  if (androidSession === 'unknown' && checking && !offline) return null
+  if (androidSession === 'unknown' && checking && !offline) {
+    return <p role="status" className="p-6 text-center text-sm text-[rgb(var(--foreground))]">{t('checkingAccount')}</p>
+  }
   if ((androidSession === 'unknown' && !offline) || (isAndroidBundle && retrying)) {
     const retry = async () => {
       if (retrying || isLoading) return

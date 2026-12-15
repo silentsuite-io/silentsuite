@@ -912,6 +912,7 @@
     "logOut": "Esci"
   },
   "SharedAccess": {
+    "checkingAccount": "Verifica del tuo account in corso…",
     "accountUnconfirmed": "Non è stato ancora possibile confermare il tuo account. Controlla la connessione e riprova.",
     "retrying": "Nuovo tentativo…",
     "retry": "Riprova",

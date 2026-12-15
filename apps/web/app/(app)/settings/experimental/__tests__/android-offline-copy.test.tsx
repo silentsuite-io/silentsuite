@@ -145,6 +145,15 @@ function openProtectedHome() {
   return renderWithIntl(<ProtectedRoute><AndroidHomePolicy><h1>Calendar</h1></AndroidHomePolicy></ProtectedRoute>)
 }
 
+it('shows progress while the native account check is pending', async () => {
+  await reopenOffline()
+  vi.stubGlobal(ANDROID_SETTINGS_BRIDGE, Object.assign(new EventTarget(), { postMessage: vi.fn() }))
+  openProtectedHome()
+  expect(screen.getByRole('status')).toHaveTextContent('Checking your account…')
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByRole('heading')).toBeNull()
+})
+
 it('opens the saved copy after a cold offline restore without a Billing email or a network check', async () => {
   const { sealed, network } = await reopenOffline()
   openProtectedHome()
