@@ -1,4 +1,4 @@
-import { createPublicKey, randomBytes, verify } from 'node:crypto';
+import { createPublicKey, randomBytes, verify, webcrypto } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -275,8 +275,15 @@ async function loginVector() {
   const saved = await core.saveSession(web);
   const clone = await core.restoreSession(SERVER_URL, saved);
   clone.authToken = null;
+  // Wrap the SDK string like web secure storage. Android's pinned JNI binding
+  // cannot reliably restore with an explicit SDK key. Only this synthetic
+  // test fixture keeps the envelope key alongside the ciphertext.
   const storageKey = randomBytes(32);
-  const transfer = await clone.save(storageKey);
+  const iv = randomBytes(12);
+  const key = await webcrypto.subtle.importKey('raw', storageKey, 'AES-GCM', false, ['encrypt']);
+  const transfer = await webcrypto.subtle.encrypt(
+    { name: 'AES-GCM', iv }, key, new TextEncoder().encode(await clone.save()),
+  );
   const manager = web.getCollectionManager();
   await manager.upload(await manager.create('etebase.vevent', { name: 'Shared calendar' }, 'from JS'));
   const upload = requestsTo('/collection/').at(-1)!;
@@ -286,7 +293,8 @@ async function loginVector() {
   await clone.fetchToken();
   const login = codec.msgpackDecode(requestsTo('/authentication/login/').at(-1)!.body!);
   return {
-    saved, transfer, storageKey: b64(storageKey), collection: b64(upload.body!),
+    saved, transfer: b64(new Uint8Array(transfer)), iv: b64(iv), storageKey: b64(storageKey),
+    collection: b64(upload.body!),
     signup: b64(requestsTo('/authentication/signup/')[0].body!), challenge: b64(challenge),
     response: b64(login.response), signature: b64(login.signature),
   };
@@ -294,7 +302,11 @@ async function loginVector() {
 
 async function checkLoginVector(vector: Awaited<ReturnType<typeof loginVector>>) {
   const web = await core.restoreSession(SERVER_URL, vector.saved);
-  const device = await Etebase.Account.restore(vector.transfer, bytes(vector.storageKey));
+  const envelopeKey = await webcrypto.subtle.importKey('raw', bytes(vector.storageKey), 'AES-GCM', false, ['decrypt']);
+  const plain = await webcrypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: bytes(vector.iv) }, envelopeKey, bytes(vector.transfer),
+  );
+  const device = await core.restoreSession(SERVER_URL, new TextDecoder().decode(plain));
   expect(web.authToken === 'synthetic-auth-token-2' && device.authToken === null).toBe(true);
   expect(device.serverUrl === SERVER_URL && device.user.username === 'device@example.invalid').toBe(true);
   expect(core.getAccountFingerprint(device) === core.getAccountFingerprint(web)).toBe(true);

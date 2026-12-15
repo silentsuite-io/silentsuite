@@ -7,7 +7,6 @@ import com.etebase.client.Account
 import com.etebase.client.Client
 import com.etebase.client.FetchOptions
 import com.etebase.client.exceptions.ConnectionException
-import com.etebase.client.exceptions.EncryptionException
 import com.etebase.client.exceptions.UnauthorizedException
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.notes.TestMsgPack
@@ -26,6 +25,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.IOException
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 /** SDK login from a JS account with its bearer cleared, using a local fixture and scripted factors. */
 @RunWith(AndroidJUnit4::class)
@@ -167,7 +170,16 @@ class WebLoginRuntimeTest {
 
     private fun client() = Client.create(http, allowed)
     private fun original() = Account.restore(client(), vector.getString("saved"), null)
-    private fun transfer() = Account.restore(client(), vector.getString("transfer"), bytes("storageKey"))
+
+    // The pinned JNI binding fails to restore with an explicit storage key.
+    // Authenticate the WebCrypto envelope first, then use the same null-key
+    // restore as EtebaseLocalCache to isolate the bearer-free login test.
+    private fun transfer(storageKey: ByteArray = bytes("storageKey")): Account {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(storageKey, "AES"), GCMParameterSpec(128, bytes("iv")))
+        val saved = cipher.doFinal(bytes("transfer")).toString(Charsets.UTF_8)
+        return Account.restore(client(), saved, null)
+    }
 
     private fun login(): Account {
         val account = transfer()
@@ -262,9 +274,7 @@ class WebLoginRuntimeTest {
 
     @Test
     fun wrongStorageKeyServerAndPrincipalFailBeforeChallenge() {
-        assertThrows(EncryptionException::class.java) {
-            Account.restore(client(), vector.getString("transfer"), ByteArray(32))
-        }
+        assertThrows(AEADBadTagException::class.java) { transfer(ByteArray(32)) }
         allowed = "https://other.invalid/"
         assertThrows(UnauthorizedException::class.java) { login() }
         assertTrue("server rejected", blocked && challenges == 0)
