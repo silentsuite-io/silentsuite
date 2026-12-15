@@ -308,7 +308,7 @@ def test_dashboard_uses_every_exact_approved_pr1_copy_string():
         "dashboard_status_task_app_needed": "Task app needed",
         "dashboard_detail_task_provider": "Tasks don't sync on this device without a compatible task app, such as Tasks.org or OpenTasks.",
         "dashboard_status_authentication": "Sign in again",
-        "dashboard_detail_authentication": "This account couldn't authenticate. Open account settings or sign out and sign in again.",
+        "dashboard_detail_authentication": "Open account settings and choose Sign in again.",
         "dashboard_status_configuration": "Review sync settings",
         "dashboard_detail_configuration": "Android sync configuration is incomplete for this service.",
         "dashboard_status_interrupted": "Sync was interrupted",
@@ -961,7 +961,7 @@ def test_review4_mutation_rebase_pending_copy_and_due_maintenance_contracts():
     assert "runDueLifecycleMaintenance(deadline)" in activity
     assert "lastImmediateLifecycleDeadline" in activity
     for text in (
-        "This account couldn\\'t authenticate. Open account settings or sign out and sign in again.",
+        "Open account settings and choose Sign in again.",
         "Android sync configuration is incomplete for this service.",
         "Allow %1$s access on this device.",
         "Review this account\\'s collections and Android integrations.",
