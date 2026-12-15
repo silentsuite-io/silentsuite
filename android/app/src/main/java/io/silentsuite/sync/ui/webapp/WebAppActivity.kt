@@ -90,7 +90,7 @@ class WebAppActivity : BaseActivity() {
     private val isInternalEntry get() = intent.component?.className == WebAppActivity::class.java.name
     private val isHome get() = isInternalEntry && intent.getBooleanExtra(EXTRA_HOME, false)
     private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(), notificationRegistryForTesting ?: activityResultRegistry,
+        ActivityResultContracts.RequestPermission(), resultRegistryForTesting ?: activityResultRegistry,
     ) {
         permissionFlow?.onNotificationResult()?.let(::dispatchPermission)
     }
@@ -102,7 +102,9 @@ class WebAppActivity : BaseActivity() {
     }
 
     private val exportState by lazy { ViewModelProvider(this)[ExportState::class.java] }
-    private val exportPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    private val exportPicker = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(), resultRegistryForTesting ?: activityResultRegistry,
+    ) { result ->
         val state = exportState
         val pending = state.pending ?: return@registerForActivityResult
         state.pending = null
@@ -536,7 +538,7 @@ class WebAppActivity : BaseActivity() {
             newIntent(context, account, creationId).putExtra(EXTRA_HOME, true)
 
         @Volatile
-        internal var notificationRegistryForTesting: ActivityResultRegistry? = null
+        internal var resultRegistryForTesting: ActivityResultRegistry? = null
             set(value) {
                 check(BuildConfig.DEBUG)
                 field = value
