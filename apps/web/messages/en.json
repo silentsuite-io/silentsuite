@@ -41,7 +41,7 @@
     "signup": "Sign up"
   },
   "Experiments": {
-    "map": "Adds a map to Contacts that shows your contacts, with their photo or initials, in the country of their address. Only the country and city of an address are used, and they are matched in your browser against map data that comes with the app, so nothing is sent anywhere. This choice is saved for this account in this browser, not synced to other devices.",
+    "map": "Show contacts by country. A city alone works when it matches just one country in the offline map. Matching happens in your browser. This setting applies to this account on this browser only.",
     "cities": "Shows contacts at their city instead, when it matches a place in the map data exactly. Turning the map off turns this off too.",
     "planning": "Adds a tasks sidebar to the calendar on larger screens. Open it next to the calendar and drag a task into a time slot in the week view to add it as an event. These choices are saved for this account in this browser, not synced to other devices.",
     "mapTitle": "Contacts map",
@@ -1181,6 +1181,7 @@
     "city": "City",
     "state": "State",
     "postalCode": "Postal code",
+    "addCountry": "Add {country}",
     "country": "Country",
     "addAddress": "+ Add address",
     "work": "Work",

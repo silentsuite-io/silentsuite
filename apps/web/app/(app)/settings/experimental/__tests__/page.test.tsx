@@ -1,3 +1,4 @@
+import { ContactsMapSetting } from '../../account/contacts-map-setting'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as mfa from '@/app/lib/mfa'
@@ -226,9 +227,14 @@ describe('Experimental planning view', () => {
   })
 })
 
-describe('Experimental contacts map', () => {
+it('leaves the contacts map out of Experimental', () => {
+  renderSettings()
+  expect(screen.queryByRole('switch', { name: 'Contacts map' })).not.toBeInTheDocument()
+})
+
+describe('Account contacts map', () => {
   it('is off by default, shows Show cities only while on, and turning it off clears cities', async () => {
-    renderSettings()
+    renderWithIntl(<ContactsMapSetting />)
     const map = screen.getByRole('switch', { name: 'Contacts map' })
     expect(map).not.toBeChecked()
     expect(screen.queryByRole('switch', { name: 'Show cities' })).not.toBeInTheDocument()
@@ -247,7 +253,7 @@ describe('Experimental contacts map', () => {
   })
 
   it('reports a failed save and keeps the previous choice', async () => {
-    renderSettings()
+    renderWithIntl(<ContactsMapSetting />)
     const map = screen.getByRole('switch', { name: 'Contacts map' })
     await waitFor(() => expect(map).toBeEnabled())
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
@@ -258,7 +264,7 @@ describe('Experimental contacts map', () => {
 
   it('shows only the current account choice', async () => {
     useExperimentalStore.setState({ hydrated: true, contactsMapModes: { 'account-b': 'cities' } })
-    renderSettings()
+    renderWithIntl(<ContactsMapSetting />)
     expect(screen.getByRole('switch', { name: 'Contacts map' })).not.toBeChecked()
     act(() => { useEtebaseStore.setState({ accountFingerprint: 'account-b' }) })
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Show cities' })).toBeChecked())

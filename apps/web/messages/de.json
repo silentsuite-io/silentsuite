@@ -41,7 +41,7 @@
     "signup": "Registrieren"
   },
   "Experiments": {
-    "map": "Zeigt deine Kontakte mit Foto oder Initialen im Land ihrer Adresse auf einer Karte an. Der Browser gleicht nur Land und Stadt mit den Kartendaten der App ab. Dabei werden keine Daten gesendet. Diese Einstellung gilt nur für dieses Konto in diesem Browser.",
+    "map": "Zeige Kontakte nach Land an. Die Stadt allein reicht, wenn sie auf der Offline-Karte nur in einem Land vorkommt. Der Abgleich erfolgt im Browser. Diese Einstellung gilt nur für dieses Konto in diesem Browser.",
     "cities": "Zeigt Kontakte in ihrer Stadt an, wenn der Name genau mit den Kartendaten übereinstimmt. Wenn du die Karte ausschaltest, wird auch diese Option deaktiviert.",
     "planning": "Auf größeren Bildschirmen kannst du neben dem Kalender eine Aufgabenleiste öffnen. Ziehe eine Aufgabe in ein Zeitfenster der Wochenansicht, um einen Termin zu erstellen. Diese Einstellungen gelten nur für dieses Konto in diesem Browser.",
     "mapTitle": "Kontaktkarte",
@@ -1181,6 +1181,7 @@
     "city": "Ort",
     "state": "Bundesland/Region",
     "postalCode": "Postleitzahl",
+    "addCountry": "{country} hinzufügen",
     "country": "Land",
     "addAddress": "+ Adresse hinzufügen",
     "work": "Arbeit",

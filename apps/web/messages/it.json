@@ -41,7 +41,7 @@
     "signup": "Registrati"
   },
   "Experiments": {
-    "map": "Mostra i contatti sulla mappa con foto o iniziali nel paese del loro indirizzo. Il browser confronta solo paese e città con i dati cartografici inclusi nell’app. Non viene inviato nulla. Questa scelta vale solo per questo account in questo browser.",
+    "map": "Mostra i contatti per paese. Basta la città se nella mappa offline si trova in un solo paese. La ricerca avviene nel browser. Questa impostazione vale solo per questo account in questo browser.",
     "cities": "Mostra i contatti nella loro città se il nome corrisponde esattamente ai dati della mappa. Disattivando la mappa disattivi anche questa opzione.",
     "planning": "Sugli schermi più grandi puoi aprire una barra delle attività accanto al calendario. Trascina un’attività in una fascia oraria della vista settimanale per creare un evento. Queste scelte valgono solo per questo account in questo browser.",
     "mapTitle": "Mappa dei contatti",
@@ -1181,6 +1181,7 @@
     "city": "Città",
     "state": "Provincia/Stato",
     "postalCode": "CAP",
+    "addCountry": "Aggiungi {country}",
     "country": "Paese",
     "addAddress": "+ Aggiungi indirizzo",
     "work": "Lavoro",
