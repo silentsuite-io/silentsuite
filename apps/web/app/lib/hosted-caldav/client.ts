@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { androidCalendarsEnabled, subscribeAndroidCalendars } from './android'
 import { isIOSStore } from '@/app/lib/ios-store'
-import { openOwnerScope, useOutboundSession } from '@/app/lib/outbound-caldav/session'
+import { openCalendarScope, useCalendarSession } from '../calendar-session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
 const PREFIX = 'silentsuite-connected-caldav-v1:'
@@ -14,7 +14,7 @@ const preferenceListeners = new Set<() => void>()
 
 // Reuse the signed-in native session and its account fences. Outbound sharing has a separate opt-in.
 export function useHostedSession() {
-  const session = useOutboundSession()
+  const session = useCalendarSession()
   return isIOSStore ? null : session
 }
 export type HostedSession = NonNullable<ReturnType<typeof useHostedSession>>
@@ -107,15 +107,12 @@ async function readResponse(response: Response) {
 const sourceAction = /^\/sources\/([0-9a-f-]+)\/(pause|resume|disconnect|reauthorize|changes|operations|operation-status)$/
 
 export function openHostedScope(session: HostedSession, permission: 'read' | 'write' | 'manage') {
-  const owner = openOwnerScope(session, permission === 'write' ? 'passive' : 'manual')
-  const check = () => { if (permission !== 'manage' && !optedIn(session)) owner.close() }
-  const unsubscribe = subscribePreference(check)
-  const close = () => { unsubscribe(); owner.close() }
-  const assertCurrent = () => {
-    check()
-    owner.assertCurrent()
-  }
-  check()
+  const owner = openCalendarScope(session, {
+    write: permission === 'write',
+    enabled: () => permission === 'manage' || optedIn(session),
+    subscribe: subscribePreference,
+  })
+  const { assertCurrent, close } = owner
   async function post<T>(path: string, body: unknown, schema: z.ZodType<T>, expectedStatus = 200): Promise<T> {
     assertCurrent()
     const match = sourceAction.exec(path)

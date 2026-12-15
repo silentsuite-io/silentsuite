@@ -6,7 +6,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import CalendarWorkspace from '@/app/(app)/calendar/calendar-workspace'
 import { ensureEncryptedEnvelope } from '@/app/lib/data-cache'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
-import { setHostedEnabled, type HostedSession, type HostedSource } from '@/app/lib/hosted-caldav/client'
+import { HostedError, listSources, openHostedScope, setHostedEnabled, type HostedSession, type HostedSource } from '@/app/lib/hosted-caldav/client'
 import { HostedEvents } from '@/app/providers/hosted-events'
 import { hostedEvents, resetHostedEvents, useHostedEvents } from '../hosted-events'
 import { useAuthStore } from '../use-auth-store'
@@ -184,4 +184,160 @@ it('creates a single event without a client UID and clears the encrypted proposa
   resetHostedEvents(true)
   expect(view().events).toEqual([])
   expect(Object.keys(localStorage).some(k => k.startsWith('ss-hosted-edit-v1:'))).toBe(false)
+})
+
+async function queueOfflineEdit() {
+  await open()
+  const event = view().events[0]!
+  useSyncStore.setState({ isOnline: false })
+  await useCalendarStore.getState().updateEvent(event.id, { title: 'Offline workshop' }, event)
+  expect(view().calendars[0]?.proposals[0]?.phase).toBe('local')
+}
+
+const draftKeys = () => Object.keys(localStorage).filter(key => key.startsWith('ss-hosted-edit-v1:'))
+
+it('retains the complete snapshot and encrypted draft across two cursor conflicts', async () => {
+  await queueOfflineEdit()
+  const keys = draftKeys()
+  expect(keys).toHaveLength(1)
+  source.revision++
+  const conflict = vi.fn(() => respond({}, 409))
+  changes = conflict
+  useSyncStore.setState({ isOnline: true })
+  await waitFor(() => expect(conflict).toHaveBeenCalledTimes(2))
+  expect(view().events[0]?.title).toBe('Workshop')
+  expect(view().events[0]?.linked.update).toBe(false)
+  expect(view().calendars[0]?.stale).toBe(true)
+  expect(draftKeys()).toEqual(keys)
+  expect(writes()).toEqual([])
+  changes = () => respond({ ...page, targetRevision: 2, upserts: [{ ...row, version: crypto.randomUUID() }] })
+  await hostedEvents()!.refresh()
+  expect(view().calendars[0]?.proposals[0]?.phase).toBe('conflict')
+  expect(writes()).toEqual([])
+})
+
+it('shows uncertain data as stale, holds edits until recovery and clears on read loss', async () => {
+  await queueOfflineEdit()
+  source.state = 'uncertain'
+  source.rights = ['read']
+  useSyncStore.setState({ isOnline: true })
+  await waitFor(() => expect(view().calendars[0]?.stale).toBe(true))
+  expect(view().events[0]?.title).toBe('Workshop')
+  expect(view().events[0]?.linked.delete).toBe(false)
+  expect(view().calendars[0]?.accessLevel).toBe(0)
+  expect(draftKeys()).toHaveLength(1)
+  hostedEvents()!.clear()
+  await hostedEvents()!.refresh()
+  expect(view().events[0]?.title).toBe('Workshop')
+  expect(view().calendars[0]?.proposals[0]?.phase).toBe('local')
+  expect(writes()).toEqual([])
+  source.rights = []
+  await hostedEvents()!.refresh()
+  expect(view().events).toEqual([])
+  expect(draftKeys()).toHaveLength(0)
+})
+
+it('keeps fenced drafts through pause and resume, checks receipts and dismisses under the original epoch', async () => {
+  await queueOfflineEdit()
+  const keys = draftKeys()
+  hostedEvents()!.clear()
+  source.state = 'paused'
+  source.epoch++
+  source.rights = []
+  useSyncStore.setState({ isOnline: true })
+  await waitFor(() => expect(view().calendars[0]?.source.state).toBe('paused'))
+  expect(view().events).toEqual([])
+  expect(draftKeys()).toEqual(keys)
+  source.epoch++
+  source.state = 'initializing'
+  await hostedEvents()!.refresh()
+  expect(draftKeys()).toEqual(keys)
+  expect(view().events).toEqual([])
+  source.state = 'active'
+  source.rights = ['read', 'update']
+  await hostedEvents()!.refresh()
+  expect(send.mock.calls.some(([url]) => String(url).endsWith('/operation-status'))).toBe(true)
+  expect(view().calendars[0]?.proposals[0]).toMatchObject({ phase: 'denied', body: { epoch: 1 } })
+  expect(writes()).toEqual([])
+  hostedEvents()!.clear()
+  await hostedEvents()!.refresh()
+  const calendar = view().calendars[0]!
+  expect(calendar.proposals[0]?.phase).toBe('denied')
+  hostedEvents()!.dismiss(calendar.id, calendar.proposals[0]!)
+  expect(draftKeys()).toHaveLength(0)
+})
+
+it('honours an applied receipt from the original epoch after a lost response', async () => {
+  await open()
+  const original = send.getMockImplementation()!
+  send.mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/operations')) throw new TypeError()
+    if (String(url).endsWith('/operation-status') && writes().length) {
+      return respond({ opId: writes()[0].opId, phase: 'applied', result: { resourceId, removed: true } })
+    }
+    return original(url, init)
+  })
+  const event = view().events[0]!
+  await useCalendarStore.getState().deleteEvent(event.id, event)
+  await waitFor(() => expect(view().unavailable).toBe(true))
+  expect(writes()).toHaveLength(1)
+  expect(draftKeys()).toHaveLength(1)
+  hostedEvents()!.clear()
+  source.epoch++
+  source.revision++
+  changes = () => respond({ ...page, targetRevision: source.revision, upserts: [] })
+  await hostedEvents()!.refresh()
+  expect(view().events).toEqual([])
+  expect(view().calendars[0]?.proposals).toEqual([])
+  expect(draftKeys()).toHaveLength(0)
+  expect(writes()).toHaveLength(1)
+})
+
+it('accepts an uncertain read-only source and preserves a 1 MiB fallback on the second page', async () => {
+  const { snapshot } = await import('@/app/lib/hosted-events/events')
+  setHostedEnabled(session, true)
+  source.state = 'uncertain'
+  source.stale = true
+  source.rights = ['read']
+  const secondId = crypto.randomUUID()
+  const original = ics.replace('UID:work', 'UID:second').replace('Workshop', 'Café')
+  const dense = original.replace('original', 'original' + '\\'.repeat(1048576 - Buffer.byteLength(original)))
+  const icsBase64 = Buffer.from(dense).toString('base64')
+  expect(icsBase64).toHaveLength(1398104)
+  changes = vi.fn()
+    .mockReturnValueOnce(respond({ ...page, stale: true, upserts: [{ ...row, rights: ['read'] }], nextCursor: 'second' }))
+    .mockReturnValueOnce(respond({ ...page, stale: true, upserts: [{ resourceId: secondId, version, rights: ['read'], icsBase64 }] }))
+  const scope = openHostedScope(session, 'read')
+  try {
+    const listed = (await listSources(scope)).sources[0]!
+    expect(listed).toMatchObject({ state: 'uncertain', stale: true, rights: ['read'], lastSuccess: source.lastSuccess })
+    const data = await snapshot(scope, listed)
+    expect(data.stale).toBe(true)
+    expect(data.members.size).toBe(2)
+    const second = data.members.get(secondId)!
+    expect(second.event).toMatchObject({ uid: 'second', title: 'Café', revision: version })
+    expect(second.record.meta.capabilities.update).toBe(false)
+    expect(Buffer.from(second.record.body).equals(Buffer.from(dense))).toBe(true)
+  } finally { scope.close() }
+})
+
+it('rejects ambiguous, noncanonical, malformed UTF-8 and oversized calendar content', async () => {
+  const { snapshot } = await import('@/app/lib/hosted-events/events')
+  setHostedEnabled(session, true)
+  const scope = openHostedScope(session, 'read')
+  const padded = Buffer.from(ics + ' '.repeat((4 - ics.length % 3) % 3)).toString('base64')
+  const invalid = Buffer.concat([Buffer.from(ics.replace('Workshop', '')), Buffer.from([255])])
+  try {
+    for (const payload of [
+      {}, { ics, icsBase64: padded }, { icsBase64: padded.slice(0, -2) },
+      { icsBase64: padded + '\n' }, { icsBase64: padded.slice(0, -3) + 'B==' },
+      { icsBase64: invalid.toString('base64') }, { ics: ics + '\ud800' },
+      { ics: ics + 'é'.repeat(524288) },
+      { icsBase64: Buffer.from(ics.padEnd(1048577, ' ')).toString('base64') },
+      { icsBase64: padded.padEnd(1398105, ' ') },
+    ]) {
+      changes = () => respond({ ...page, upserts: [{ resourceId, version, rights: ['read'], ...payload }] })
+      await expect(snapshot(scope, source)).rejects.toBeInstanceOf(HostedError)
+    }
+  } finally { scope.close() }
 })

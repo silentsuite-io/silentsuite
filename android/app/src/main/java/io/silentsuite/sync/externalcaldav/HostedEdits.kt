@@ -60,7 +60,8 @@ internal class HostedEdits(
         }
         val pending = row.hostedProposal?.let { JSONObject(it) }
         val opId = pending?.hostedId("opId") ?: UUID.randomUUID().toString()
-        val digest = pending?.getString("digest") ?: fingerprint(row)
+        val observed = fingerprint(row)
+        val digest = pending?.getString("digest") ?: observed
         if (pending != null) {
             val receipt = try {
                 api.post("${source.path}/operation-status", JSONObject().put("opId", opId))
@@ -68,17 +69,9 @@ internal class HostedEdits(
                 if (failure.code != 404) throw failure
                 null
             }
-            if (receipt != null) {
-                require(receipt.hostedId("opId") == opId)
-                return when (receipt.getString("phase")) {
-                    "applied" -> acknowledge(row, receipt.getJSONObject("result"), digest, snapshot, reserved)
-                    "queued", "dispatched" -> "pending"
-                    else -> "conflict"
-                }
-            }
-            if (pending.getLong("epoch") != source.epoch || fingerprint(row) != digest) return "conflict"
+            if (receipt != null) return finish(row, receipt, opId, digest, observed, snapshot, reserved)
+            if (pending.getLong("epoch") != source.epoch || observed != digest) return "conflict"
         }
-        if (source.stale) return "stale"
         val remote = row.fileName?.let { snapshot[it] }
         if (row.fileName != null && (remote == null || remote.version != row.eTag)) return "conflict"
         val action = when {
@@ -108,12 +101,46 @@ internal class HostedEdits(
             if (failure.code in setOf(400, 403, 404, 409, 413)) return "conflict"
             throw failure
         }
+        return finish(row, receipt, opId, digest, observed, snapshot, reserved)
+    }
+
+    private fun finish(row: LocalEvent, receipt: JSONObject, opId: String, digest: String, observed: String,
+                       snapshot: Map<String, HostedResource>, reserved: MutableSet<String>): String? {
         require(receipt.hostedId("opId") == opId)
-        return when (receipt.getString("phase")) {
-            "applied" -> acknowledge(row, receipt.getJSONObject("result"), digest, snapshot, reserved)
-            "queued", "dispatched" -> "pending"
-            else -> "conflict"
+        val result = when (receipt.getString("phase")) {
+            "queued", "dispatched" -> return "pending"
+            "applied" -> receipt.getJSONObject("result")
+            "conflict", "denied", "unsupported", "unknown" -> null
+            else -> error("Invalid operation phase")
         }
+        val target = result?.hostedId("resourceId") ?: row.fileName
+        require(row.fileName == null || row.fileName == target)
+        if (target != null) reserved.add(target)
+        val item = target?.let { snapshot[it] }
+        if (result != null) {
+            val removed = result.optBoolean("removed", false)
+            val matches = if (removed) item == null else item?.version == result.hostedId("version")
+            if (digest != observed || !matches) return "conflict"
+        }
+        // A terminal receipt retires the device proposal. Restore the complete
+        // snapshot even after a rejected deletion, without retrying an unknown write.
+        val replacement = item?.let {
+            LocalEvent(calendar, Event.eventsFromReader(StringReader(it.ics)).single(), target, it.version)
+        }
+        val id = requireNotNull(row.id)
+        var status: String? = "conflict"
+        guard.write(cache) {
+            if (fingerprint(calendar.findById(id)) != observed) return@write
+            calendar.claimLinkedChanges(id)
+            if (fingerprint(calendar.findById(id)) != observed) {
+                update(id, ContentValues().apply { put(Events.DIRTY, 1) })
+                return@write
+            }
+            calendar.replaceLinkedIfClean(row, replacement, allowDeleted = true)
+            if (target != null && item != null && "update" in item.rights) rememberProjection(target)
+            if (result != null) status = null
+        }
+        return status
     }
 
     private fun proposal(row: LocalEvent, opId: String, action: String, remote: HostedResource?): JSONObject {
@@ -143,32 +170,5 @@ internal class HostedEdits(
         val edit = requireNotNull(ReplicaChanges.edit(remote.ics, requireNotNull(row.hostedBase), device))
         return body.put("componentKey", JSONObject(edit.component.key))
             .put("changes", org.json.JSONArray(edit.changes))
-    }
-
-    private fun acknowledge(row: LocalEvent, result: JSONObject, digest: String, snapshot: Map<String, HostedResource>,
-                            reserved: MutableSet<String>): String? {
-        val target = result.hostedId("resourceId")
-        require(row.fileName == null || row.fileName == target)
-        reserved.add(target)
-        val removed = result.optBoolean("removed", false)
-        val item = snapshot[target]
-        if (removed && item != null || !removed && item?.version != result.hostedId("version")) return "conflict"
-        val replacement = item?.let {
-            LocalEvent(calendar, Event.eventsFromReader(StringReader(it.ics)).single(), target, it.version)
-        }
-        val id = requireNotNull(row.id)
-        var status: String? = "conflict"
-        guard.write(cache) {
-            if (fingerprint(calendar.findById(id)) != digest) return@write
-            calendar.claimLinkedChanges(id)
-            if (fingerprint(calendar.findById(id)) != digest) {
-                update(id, ContentValues().apply { put(Events.DIRTY, 1) })
-                return@write
-            }
-            calendar.replaceLinkedIfClean(row, replacement, allowDeleted = removed)
-            if (item != null && "update" in item.rights) rememberProjection(target)
-            status = null
-        }
-        return status
     }
 }

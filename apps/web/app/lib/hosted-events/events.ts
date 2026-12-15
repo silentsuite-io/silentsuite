@@ -3,10 +3,17 @@ import type { CalendarEvent, ReplicaEvent } from '@silentsuite/core'
 import { projectReplicaEvent, replicaPatch } from '../../../../../packages/core/src/etebase/external-caldav-client'
 import { HostedError, identifier, rights, type HostedScope, type HostedSource } from '../hosted-caldav/client'
 
+const maxBytes = 1024 * 1024
+const upsert = z.object({
+  resourceId: identifier, version: identifier, rights,
+  ics: z.string().max(maxBytes).optional(),
+  icsBase64: z.string().max(4 * Math.ceil(maxBytes / 3)).optional(),
+}).refine(row => (row.ics === undefined) !== (row.icsBase64 === undefined))
+
 const page = z.object({
   targetRevision: z.int().nonnegative(), reset: z.boolean(), stale: z.boolean(),
   nextCursor: z.string().min(1).max(1024).nullable(), removals: z.array(identifier).max(100),
-  upserts: z.array(z.object({ resourceId: identifier, version: identifier, rights, ics: z.string().max(1048576) })).max(100),
+  upserts: z.array(upsert).max(100),
 })
 
 export const calendarId = (s: HostedSource) => 'caldav:hosted:' + s.sourceId + ':' + s.epoch
@@ -14,12 +21,33 @@ export const expired = (s: HostedSource) => s.validUntil !== null && Date.parse(
 export const stale = (s: HostedSource) => s.stale || !s.lastSuccess || Date.parse(s.lastSuccess) + 600000 <= Date.now()
 export const readable = (s: HostedSource) => s.state === 'active' && s.rights.includes('read') && !expired(s)
 
-function project(source: HostedSource, row: z.infer<typeof page>['upserts'][number]) {
-  const { resourceId, version, rights, ics } = row
+function originalBytes(row: z.infer<typeof upsert>) {
+  if (row.ics !== undefined) {
+    // TextEncoder would silently replace an unpaired surrogate from a JSON escape.
+    if (/[\uD800-\uDFFF]/u.test(row.ics)) throw new HostedError(0)
+    const bytes = new TextEncoder().encode(row.ics)
+    if (bytes.length > maxBytes) throw new HostedError(0)
+    return bytes
+  }
+  try {
+    const binary = atob(row.icsBase64!)
+    // atob accepts missing padding, whitespace and nonzero pad bits.
+    if (binary.length > maxBytes || btoa(binary) !== row.icsBase64) throw new HostedError(0)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i)
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return bytes
+  } catch {
+    throw new HostedError(0)
+  }
+}
+
+function project(source: HostedSource, row: z.infer<typeof upsert>) {
+  const { resourceId, version, rights } = row
   if (!rights.includes('read')) throw new HostedError(403)
   // Only the pure ICS reader and field differ are shared with Bridge. Never encode a replica or regenerate ICS.
   const record: ReplicaEvent = {
-    kind: 'event', uid: resourceId, body: new TextEncoder().encode(ics),
+    kind: 'event', uid: resourceId, body: originalBytes(row),
     meta: { v: 1, externalKind: 'event', visibility: 'live', providerVersion: version,
       connectionId: source.sourceId, epoch: source.epoch,
       capabilities: { read: true, create: false, update: rights.includes('update'), delete: rights.includes('delete') } },

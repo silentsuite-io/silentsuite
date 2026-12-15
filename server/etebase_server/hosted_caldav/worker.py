@@ -1,6 +1,7 @@
 """One leased hosted CalDAV step. Network calls always run outside transactions."""
 
 import secrets
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
@@ -209,12 +210,12 @@ def _next(source, profile, delay):
 def _retry(source, profile, error):
     failures = min(profile.get("failures", 0) + 1, 8)
     profile["failures"] = failures
-    profile.pop("stage", None)
+    if error.code != "transient":
+        profile.pop("stage", None)
     if error.code == "uncertain":
         # Provider membership is in doubt. Never infer removals from a partial response.
         source.state = "uncertain"
         source.state_changed_at = timezone.now()
-        source.last_success = None
         profile.pop("token", None)
     delay = max(error.retry_after or 0, min(3600, 30 * 2 ** (failures - 1)))
     # An owner operation can wake the job early. It cannot bypass provider backoff.
@@ -230,7 +231,24 @@ def _poll(ticket, profile, previous):
         stage = progress["data"]
     if not stage and profile.get("tokenEpoch") != ticket.epoch:
         profile.pop("token", None)
-    result = provider.snapshot(profile, previous, stage, guard=lambda: guard(ticket))
+    # Amortize the sealed checkpoint across a bounded batch. Keep enough
+    # time for a slow final request before the supervisor fences this job.
+    until = time.monotonic() + 15
+    for _ in range(32):
+        # A failed read can mutate the provider cursor. Copy its containers,
+        # sharing only immutable member records with the last completed step.
+        cursor = {k: v.copy() if isinstance(v, (list, dict)) else v for k, v in stage.items()} if stage else None
+        try:
+            result = provider.snapshot(profile, previous, cursor, guard=lambda: guard(ticket))
+        except provider.ProviderError as error:
+            if error.code != "transient" or not stage:
+                raise
+            with locked(ticket) as source:
+                profile["stage"] = {"epoch": ticket.epoch, "revision": ticket.revision, "data": stage}
+                return _retry(source, profile, error)
+        if result["done"] or not result.get("pending") or time.monotonic() >= until:
+            break
+        stage, previous = result, []
     with locked(ticket) as source:
         if result["done"]:
             _publish(source, profile, result, timezone.now())
@@ -300,7 +318,8 @@ def _dispatch(ticket, profile, operation, data, base):
 
 def _reconcile(ticket, profile, operation, data):
     intent = data["intent"]
-    result = provider.reconcile(profile, intent, guard=lambda: guard(ticket))
+    expired = operation.dispatch_at and timezone.now() >= operation.dispatch_at + LEASE + timedelta(seconds=30)
+    result = provider.reconcile(profile, intent, guard=lambda: guard(ticket), expired=bool(expired))
     _check((result is None) == (intent["action"] == "delete"))
     if result is not None:
         _check(result["href"] == intent["href"] and "read" in result["rights"])
@@ -313,7 +332,9 @@ def _reconcile(ticket, profile, operation, data):
             if not Operation.objects.filter(source=source, phase__in=("dispatched", "unknown")).exists():
                 source.delete()
             return now
-        _check(op.epoch == source.epoch)
+        # A pause or same-binding reauthorization fences sends, not read-back.
+        # The current lease and provider identity were rechecked under lock.
+        _check(op.epoch == source.epoch or op.phase == "unknown")
         if op.resource_id:
             row = Resource.objects.get(pk=op.resource_id, source=source)
             row.source = source
@@ -348,12 +369,11 @@ def _step(ticket):
                 source.delete()
                 return None
         else:
-            operations = operations.filter(epoch=source.epoch)
-            op = operations.filter(phase="dispatched").first()
+            op = operations.filter(epoch=source.epoch, phase="dispatched").first()
             if not op and not profile.get("pollFirst"):
                 op = operations.filter(phase="unknown").order_by("settled_at", "id").first()
             if not op and source.state == "active" and not control._stale(source, timezone.now()):
-                op = operations.filter(phase="queued").first()
+                op = operations.filter(epoch=source.epoch, phase="queued").first()
         if op:
             op.source = source
             data = keys.unseal(op)
@@ -414,7 +434,10 @@ def _failure(ticket, error, *, recovering=None):
             _save(source, {k: profile[k] for k in ("candidate", "selectionIndex", "consent")})
             _lease(ticket).delete()
             return None
-        op = operations.filter(pk=recovering).first() if recovering else operations.filter(phase="dispatched").first()
+        if recovering:
+            op = Operation.objects.filter(source=source, pk=recovering, phase__in=("dispatched", "unknown")).first()
+        else:
+            op = operations.filter(phase="dispatched").first()
         if op:
             op.source = source
             _settle(op, error.code if error.code in FINAL_ERRORS else "unknown", keys.unseal(op))

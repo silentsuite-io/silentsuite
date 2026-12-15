@@ -6,19 +6,23 @@ import android.accounts.AccountManager
 import android.content.ContentValues
 import android.content.Context
 import android.provider.CalendarContract
+import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.externalcaldav.HostedDavApi
-import io.silentsuite.sync.externalcaldav.HostedProjection
 import io.silentsuite.sync.externalcaldav.HostedDavFailure
+import io.silentsuite.sync.externalcaldav.HostedProjection
+import io.silentsuite.sync.externalcaldav.HostedSource
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
+import java.util.Base64
 import java.util.UUID
 
 /** Installed over the predecessor by run-registry-process-boundary.sh. No external traffic. */
 internal fun checkHostedCalendarUpgrade(context: Context, account: Account, generation: String) {
+    checkHostedSnapshotEncoding()
     val manager = AccountManager.get(context)
     assertFalse(HostedCalendarSync.enabled(manager, account, generation))
     assertFalse(HostedCalendarSync.setEnabled(manager, account, "other-generation", true))
@@ -31,36 +35,47 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     val version = UUID.randomUUID().toString()
     var sources = listOf(first, second)
     var stale = false
+    var uncertain = false
+    var receiptPhase = "applied"
+    var statusChecks = 0
     var revision = 1L
     var epoch = 1L
     var attempted: String? = null
     var failNextPage = false
     var submitted: JSONObject? = null
     var applied = false
-    val updated = UUID.randomUUID().toString()
+    var updated = UUID.randomUUID().toString()
+    var providerSummary = "Rescheduled"
     val api = HostedDavApi { path, body ->
-        val rights = JSONArray(if (stale) listOf("read") else listOf("read", "update"))
+        val rights = JSONArray(if (stale || uncertain) listOf("read") else listOf("read", "update"))
         when {
             path == "sources" -> JSONObject().put("enabled", true).put("sources", JSONArray().apply {
                 for (id in sources) put(JSONObject().put("sourceId", id).put("label", "Test")
-                    .put("epoch", epoch).put("revision", revision).put("state", "active")
-                    .put("stale", stale).put("rights", rights))
+                    .put("epoch", epoch).put("revision", revision).put("state", if (uncertain) "uncertain" else "active")
+                    .put("stale", stale || uncertain).put("rights", rights))
             })
             path.endsWith("/changes") -> {
                 check(!body.has("cursor")) // A second page fails before any partial snapshot is applied.
-                val summary = if (applied && path.contains(first)) "Rescheduled" else "Lunch"
+                val summary = if (applied && path.contains(first)) providerSummary else "Lunch"
                 val ics = listOf(
                     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", "UID:$event",
                     "DTSTAMP:20270101T110000Z", "DTSTART:20270101T120000Z", "DTEND:20270101T130000Z",
                     "SUMMARY:$summary", "END:VEVENT", "END:VCALENDAR", "",
                 ).joinToString("\r\n")
-                JSONObject().put("targetRevision", revision).put("stale", stale).put("reset", true)
+                JSONObject().put("targetRevision", revision).put("stale", stale || uncertain).put("reset", true)
                     .put("removals", JSONArray()).put("upserts", JSONArray().put(JSONObject()
                         .put("resourceId", event).put("version", if (summary == "Lunch") version else updated)
-                        .put("ics", ics).put("rights", rights)))
+                        .put("rights", rights).apply {
+                            if (path.contains(second)) put("icsBase64", Base64.getEncoder().encodeToString(ics.toByteArray()))
+                            else put("ics", ics)
+                        }))
                     .put("nextCursor", if (failNextPage) "more" else JSONObject.NULL)
             }
             path == "sources/$first/operations" -> {
+                if (receiptPhase != "applied") {
+                    assertNull(submitted)
+                    attempted = body.getString("opId")
+                }
                 if (attempted == null) {
                     attempted = body.getString("opId")
                     throw HostedDavFailure(404)
@@ -71,10 +86,12 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 JSONObject().put("opId", body.getString("opId")).put("phase", "queued")
             }
             path == "sources/$first/operation-status" -> {
+                statusChecks++
                 if (submitted == null) throw HostedDavFailure(404)
                 assertEquals(requireNotNull(submitted).getString("opId"), body.getString("opId"))
-                JSONObject().put("opId", body.getString("opId")).put("phase", "applied")
-                    .put("result", JSONObject().put("resourceId", event).put("version", updated))
+                JSONObject().put("opId", body.getString("opId")).put("phase", receiptPhase)
+                    .put("result", if (receiptPhase == "applied")
+                        JSONObject().put("resourceId", event).put("version", updated) else JSONObject.NULL)
             }
             else -> error("Unexpected hosted calendar path")
         }
@@ -92,6 +109,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertEquals(2, calendars().size)
             val original = master(first).id
             assertNotEquals(original, master(second).id)
+            assertEquals("Lunch", master(second).event?.summary)
             assertEquals("Lunch", master(first).event?.summary)
             stale = true
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
@@ -124,6 +142,43 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertEquals(1, calendars().size)
             assertEquals(updated, master(first).eTag)
             assertFalse(calendar(first).hasPendingUpload(requireNotNull(master(first).id)))
+            for (phase in listOf("conflict", "denied", "unsupported", "unknown")) {
+                submitted = null
+                receiptPhase = phase
+                val deviceId = requireNotNull(master(first).id)
+                assertEquals(1, client.update(calendar(first).eventsSyncURI(), ContentValues().apply {
+                    put(Events.TITLE, "Device change")
+                    put(Events.DIRTY, 1)
+                }, "${Events._ID}=?", arrayOf(deviceId.toString())))
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                val pending = requireNotNull(master(first).hostedProposal)
+                val before = statusChecks
+                uncertain = true
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertEquals(deviceId, master(first).id)
+                assertEquals("Device change", master(first).event?.summary)
+                assertEquals(pending, master(first).hostedProposal)
+                assertEquals(before, statusChecks)
+                assertTrue(calendar(first).displayName.orEmpty().contains("stale"))
+                requireNotNull(client.query(calendar(first).calendarSyncURI(),
+                    arrayOf(Calendars.CALENDAR_ACCESS_LEVEL), null, null, null)).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(Calendars.CAL_ACCESS_READ, cursor.getInt(0))
+                }
+                uncertain = false
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertTrue(calendar(first).displayName.orEmpty().contains("conflict"))
+                assertEquals(providerSummary, master(first).event?.summary)
+                assertNull(master(first).hostedProposal)
+                assertFalse(calendar(first).hasPendingUpload(requireNotNull(master(first).id)))
+                providerSummary = "Provider update after $phase"
+                updated = UUID.randomUUID().toString()
+                revision++
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertEquals(before + 1, statusChecks)
+                assertEquals(providerSummary, master(first).event?.summary)
+                assertFalse(calendar(first).displayName.orEmpty().contains("conflict"))
+            }
             val updatedRow = requireNotNull(master(first).id)
             assertEquals(1, client.update(calendar(first).eventsSyncURI(), ContentValues().apply {
                 put(Events.TITLE, "Local change")
@@ -139,5 +194,43 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             HostedCalendarSync.onPreferenceChanged(context, account, generation)
             assertTrue(calendars().isEmpty())
         }
+    }
+}
+
+private fun checkHostedSnapshotEncoding() {
+    val read = JSONArray(listOf("read"))
+    val source = HostedSource(JSONObject().put("sourceId", UUID.randomUUID().toString())
+        .put("epoch", 1).put("revision", 2).put("state", "uncertain").put("stale", true)
+        .put("rights", read).put("label", "Test"))
+    assertTrue(source.stale)
+    assertEquals(setOf("read"), source.rights)
+    val id = UUID.randomUUID().toString()
+    fun readSecondPage(payload: JSONObject) = source.snapshot(HostedDavApi { _, request ->
+        val second = request.has("cursor")
+        val item = if (second) payload.put("resourceId", id)
+            else JSONObject().put("resourceId", UUID.randomUUID().toString()).put("ics", "First")
+        item.put("version", UUID.randomUUID().toString()).put("rights", read)
+        JSONObject().put("targetRevision", 2).put("reset", true).put("stale", true)
+            .put("removals", JSONArray()).put("upserts", JSONArray().put(item))
+            .put("nextCursor", if (second) JSONObject.NULL else "next")
+    }).getValue(id)
+
+    val limit = 1024 * 1024
+    val original = "é".repeat(limit / 2)
+    val encoded = Base64.getEncoder().encodeToString(original.toByteArray())
+    val decoded = readSecondPage(JSONObject().put("icsBase64", encoded))
+    assertEquals(setOf("read"), decoded.rights)
+    assertTrue(decoded.ics == original)
+    fun reject(payload: JSONObject) {
+        assertTrue(runCatching { readSecondPage(payload) }.isFailure)
+    }
+    reject(JSONObject())
+    reject(JSONObject().put("ics", "A").put("icsBase64", "QQ=="))
+    reject(JSONObject().put("ics", JSONObject.NULL))
+    reject(JSONObject().put("ics", original + "x"))
+    reject(JSONObject().put("icsBase64", Base64.getEncoder().encodeToString(ByteArray(limit + 1))))
+    reject(JSONObject().put("icsBase64", encoded + "AAAA"))
+    for (invalid in listOf("QQ", "QR==", "/w==", "QQ==\n", "____")) {
+        reject(JSONObject().put("icsBase64", invalid))
     }
 }

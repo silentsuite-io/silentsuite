@@ -1,5 +1,6 @@
 """Owner transactions for hosted calendars. Only a worker may contact a provider."""
 
+import base64
 import hashlib
 import json
 from datetime import timedelta
@@ -104,11 +105,15 @@ def _expired(source, now):
 
 
 def _stale(source, now):
-    return source.last_success is None or source.last_success + timedelta(minutes=10) <= now
+    return (
+        source.state == "uncertain"
+        or source.last_success is None
+        or source.last_success + timedelta(minutes=10) <= now
+    )
 
 
 def _rights(source, profile, now):
-    if source.state != "active" or _expired(source, now) or source.last_success is None:
+    if source.state not in ("active", "uncertain") or _expired(source, now) or source.last_success is None:
         return []
     rights = _candidate(profile["candidate"])["rights"]
     if "read" not in rights:
@@ -176,7 +181,8 @@ def _changes(source, profile, request, now):
         "nextCursor": None,
     }
     # Reserve room for the signed continuation and JSON envelope. Count escaped UTF-8 bytes.
-    remaining = 2 * 1024 * 1024 - 2048
+    budget = 2 * 1024 * 1024 - 2048
+    remaining = budget
     for index, row in enumerate(rows.order_by("revision", "id")[offset : offset + 101].iterator(chunk_size=4)):
         if index == 100:
             page["nextCursor"] = signing.dumps([scope, offset + index], salt=CURSOR_SALT)
@@ -195,7 +201,14 @@ def _changes(source, profile, request, now):
                 "rights": [right for right in rights if right != "create" and right in data["rights"]],
             }
             bucket = "upserts"
-        remaining -= len(JSONResponse(item).body) + 1
+        size = len(JSONResponse(item).body) + 1
+        if size > budget and bucket == "upserts":
+            # Escaped CRLF and backslashes can double a 1 MiB calendar in JSON.
+            raw = item.pop("ics").encode("utf-8")
+            _require(len(raw) <= 1024 * 1024, 413)
+            item["icsBase64"] = base64.b64encode(raw).decode("ascii")
+            size = len(JSONResponse(item).body) + 1
+        remaining -= size
         if remaining < 0:
             _require(index, 413)
             page["nextCursor"] = signing.dumps([scope, offset + index], salt=CURSOR_SALT)

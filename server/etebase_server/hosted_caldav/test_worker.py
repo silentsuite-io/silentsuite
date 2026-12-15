@@ -122,7 +122,7 @@ def test_fences_and_incomplete_poll(auth, monkeypatch):
     step()
     source.refresh_from_db()
     assert source.state == "uncertain" and Resource.objects.count() == 1
-    test_control.denied(403, "changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)
+    assert dispatch("changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)["stale"]
 
 
 def test_revocation_during_exchange_and_session_logout(auth):
@@ -176,7 +176,7 @@ def test_crash_after_dispatch_only_reconciles(auth, monkeypatch):
         attempts.append(intent["href"])
         raise RuntimeError
 
-    def reconcile(profile, intent, *, guard):
+    def reconcile(profile, intent, *, guard, expired):
         guard()
         return {**intent["base"], "ics": intent["ics"], "etag": '"2"'}
 
@@ -321,3 +321,42 @@ def test_unknown_create_read_back_after_a_complete_poll(auth, monkeypatch):
     assert dispatch("operations", *auth, body, source.pk)["result"] == {
         "resourceId": str(row.pk), "version": str(row.version),
     }
+
+
+def test_unknown_after_epoch_change_only_checks_the_provider(auth, monkeypatch):
+    source, _, _ = queue(auth, monkeypatch)
+    monkeypatch.setattr(provider, "dispatch", fail("unknown"))
+    step()
+    Operation.objects.update(dispatch_at=timezone.now() - timedelta(minutes=3))
+    Source.objects.filter(pk=source.pk).update(epoch=2)
+
+    def verify(profile, intent, *, guard, expired):
+        guard()
+        assert expired
+        raise provider.ProviderError("conflict")
+
+    monkeypatch.setattr(provider, "reconcile", verify)
+    monkeypatch.setattr(provider, "dispatch", lambda *a, **kw: pytest.fail("unexpected resend"))
+    step()
+    assert Operation.objects.get().phase == "conflict"
+
+
+def test_batch_preserves_last_good_checkpoint_on_retry(auth, monkeypatch):
+    source = test_control.active(auth)
+    calls = []
+
+    def advance(profile, previous, stage, *, guard):
+        guard()
+        calls.append(stage)
+        if not stage:
+            return {"done": False, "pending": ["last", "first"], "resources": []}
+        if stage["pending"].pop() == "first":
+            return stage
+        raise provider.ProviderError("transient", 90)
+
+    monkeypatch.setattr(provider, "snapshot", advance)
+    step()
+    source.refresh_from_db()
+    assert len(calls) == 3
+    assert keys.unseal(source)["stage"]["data"]["pending"] == ["last"]
+    assert source.next_poll > timezone.now() + timedelta(seconds=80)

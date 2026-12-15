@@ -9,6 +9,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -40,7 +41,7 @@ internal class HostedDavHttp(
             if (response.code != (if (operation) 202 else 200)) throw HostedDavFailure(response.code)
             val source = requireNotNull(response.body).source()
             if (source.request(2L * 1024 * 1024 + 1)) throw IOException()
-            JSONObject(source.buffer.readUtf8())
+            JSONObject(source.buffer.readByteArray().decodeToString(throwOnInvalidSequence = true))
         }
     }
 }
@@ -54,13 +55,31 @@ internal fun JSONObject.rights(): Set<String> {
     return (0 until rights.length()).mapTo(mutableSetOf()) { rights.getString(it) }
 }
 
+private const val MAX_ICS_BYTES = 1024 * 1024
+private const val MAX_ENCODED_LENGTH = (MAX_ICS_BYTES + 2) / 3 * 4
+
+private fun JSONObject.calendarBytes(): ByteArray {
+    require(has("ics") != has("icsBase64"))
+    if (has("ics")) {
+        val text = get("ics")
+        require(text is String)
+        return text.encodeToByteArray(throwOnInvalidSequence = true)
+    }
+    val encoded = get("icsBase64")
+    require(encoded is String && encoded.length <= MAX_ENCODED_LENGTH)
+    val bytes = Base64.getDecoder().decode(encoded)
+    // The JDK decoder accepts missing padding and ignores unused trailing bits.
+    require(Base64.getEncoder().encodeToString(bytes) == encoded)
+    return bytes
+}
+
 internal data class HostedResource(val version: String, val ics: String, val rights: Set<String>)
 
 internal class HostedSource(data: JSONObject) {
     val id = data.hostedId("sourceId")
     val epoch = data.getLong("epoch")
     val revision = data.getLong("revision")
-    val stale = data.getBoolean("stale")
+    val stale = data.getString("state") == "uncertain" || data.getBoolean("stale")
     val rights = data.rights()
     val label = data.getString("label")
     val path = "sources/$id"
@@ -82,9 +101,10 @@ internal class HostedSource(data: JSONObject) {
                 val item = items.getJSONObject(i)
                 val id = item.hostedId("resourceId")
                 val rights = item.rights()
-                val ics = item.getString("ics")
-                size += ics.toByteArray().size
-                require("read" in rights && id !in result && size <= 32 * 1024 * 1024)
+                val bytes = item.calendarBytes()
+                size += bytes.size
+                require("read" in rights && id !in result && bytes.size in 1..MAX_ICS_BYTES && size <= 32 * 1024 * 1024)
+                val ics = bytes.decodeToString(throwOnInvalidSequence = true)
                 result[id] = HostedResource(item.hostedId("version"), ics, rights)
             }
             if (page.isNull("nextCursor")) break

@@ -17,7 +17,8 @@ WEB = "https://app.calendar.test"
 
 
 @pytest.fixture
-def client(settings, monkeypatch):
+def client(settings, monkeypatch, tmp_path):
+    settings.STATIC_ROOT = str(tmp_path)
     settings.ALLOWED_HOSTS = ["calendar.test"]
     settings.ETEBASE_HOSTED_CALDAV_SAFE_INGRESS = True
     settings.ETEBASE_HOSTED_CALDAV_ORIGIN = API

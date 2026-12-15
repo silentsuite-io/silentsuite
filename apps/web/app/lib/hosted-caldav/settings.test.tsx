@@ -46,6 +46,9 @@ async function openSetup() {
   expect(send).not.toHaveBeenCalled()
   fireEvent.click(button('Manage CalDAV connections'))
   fireEvent.click(await screen.findByRole('button', { name: 'Connect CalDAV' }))
+  const notice = screen.getByText(/Sync continues after sign-out/)
+  expect(notice).toHaveTextContent(/Disconnecting leaves events at your provider/)
+  expect(notice.compareDocumentPosition(screen.getByLabelText('CalDAV address')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   input('CalDAV address', 'https://provider.fixture.invalid/calendar/')
   input('Username', 'test-user')
   input('App password', 'fixture-secret')
@@ -85,6 +88,25 @@ it('separates credential consent from per-calendar consent and retries only the 
   expect(send.mock.calls[4]![1]!.body).toBe(first)
   expect(JSON.parse(String(first))).toEqual({ requestId: expect.any(String), discoveryId, selections: [{ candidateId, consent: 'write' }] })
   expect(Object.values(localStorage)).toEqual(['on'])
+})
+
+it('distinguishes calendars with the same name and submits only the selected ID', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    .mockResolvedValueOnce(Response.json({ discoveryId }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ state: 'ready', candidates: [
+      { candidateId, label: 'Calendar', rights: ['read', 'update'] },
+      { candidateId: sourceId, label: 'Calendar', rights: ['read'] },
+    ] }))
+    .mockResolvedValueOnce(Response.json({ sourceIds: [sourceId] }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sources: [source] }))
+  await openSetup()
+  const second = await screen.findByRole('combobox', { name: '2. Calendar' })
+  expect(screen.getByRole('combobox', { name: '1. Calendar' })).toHaveValue('')
+  expect(second).toHaveValue('')
+  fireEvent.change(second, { target: { value: 'read' } })
+  fireEvent.click(button('Connect selected calendars'))
+  await screen.findByRole('button', { name: 'Pause' })
+  expect(JSON.parse(String(send.mock.calls[3]![1]!.body)).selections).toEqual([{ candidateId: sourceId, consent: 'read' }])
 })
 
 it('requires a new discovery and one explicit selection before reauthorizing', async () => {

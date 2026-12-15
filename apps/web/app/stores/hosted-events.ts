@@ -15,6 +15,23 @@ const empty = { calendars: [] as Calendar[], events: [] as EventView[], unavaila
 export const useHostedEvents = create(() => empty)
 let current: ReturnType<typeof controller> | undefined
 
+// The workspace presents an uncertain but readable snapshot as stale, never as writable.
+function workspaceSource(source: HostedSource): HostedSource {
+  if (source.state !== 'uncertain' || !source.rights.includes('read')) return source
+  return { ...source, state: 'active', stale: true, rights: ['read'] }
+}
+
+// Scan across epochs for this source only. Each draft is still authenticated with
+// its full original key, and receipt updates and dismissal use that same epoch.
+function draftPrefix(source: HostedSource) {
+  const id = calendarId(source)
+  return id.slice(0, id.lastIndexOf(':'))
+}
+
+function draftId(source: HostedSource, proposal: Proposal) {
+  return calendarId({ ...source, epoch: proposal.body.epoch })
+}
+
 function canEdit(entry: Entry, action: 'create' | 'update' | 'delete', resourceId?: string) {
   const { source, data, proposals } = entry
   if (!data || entry.failed || !readable(source) || stale(source) || data.stale || source.atCapacity ||
@@ -35,6 +52,12 @@ function controller(session: HostedSession) {
   let unavailable = false
   const active = () => current === instance && isCurrentAccountEpoch(session.epoch) && androidDomainVisible('calendar')
 
+  function purgeInaccessible() {
+    const keep = [...entries.values()].map(entry => entry.source)
+      .filter(s => readable(s) || s.state === 'paused' || s.state === 'initializing')
+    purge(session, keep.map(draftPrefix))
+  }
+
   function publish() {
     if (!active()) return
     clearTimeout(timer)
@@ -45,7 +68,7 @@ function controller(session: HostedSession) {
       const { source, data, proposals } = entry
       if (expired(source)) {
         entries.delete(id)
-        try { purge(session, [...entries.keys()]) } catch { unavailable = true }
+        try { purgeInaccessible() } catch { unavailable = true }
         continue
       }
       if (source.validUntil) deadline = Math.min(deadline, Date.parse(source.validUntil))
@@ -69,21 +92,24 @@ function controller(session: HostedSession) {
     if (expired(source) || entries.get(id) !== entry) return
     entry.data = data
     entry.failed = false
-    entry.proposals = await restore(session, id, scope)
+    const drafts = await restore(session, draftPrefix(source), scope)
     scope.assertCurrent()
+    if (expired(source) || entries.get(id) !== entry) return
+    entry.proposals = drafts.filter(p => p.body.epoch <= source.epoch)
     publish()
     for (const proposal of [...entry.proposals]) {
       if (held(proposal) || expired(source)) continue
+      // Reconcile checks the receipt first and denies an unsent old-epoch edit before opening a write scope.
       const phase = await reconcile(scope, () => write ??= openHostedScope(session, 'write'), source, data, proposal)
       scope.assertCurrent()
       if (entries.get(id) !== entry || expired(source)) return
       if (phase === 'applied') {
-        forget(session, id, proposal)
+        forget(session, draftId(source, proposal), proposal)
         entry.proposals = entry.proposals.filter(p => p !== proposal)
         again = true
       } else if (phase !== proposal.phase) {
         proposal.phase = phase
-        await persist(session, id, proposal, scope.assertCurrent)
+        await persist(session, draftId(source, proposal), proposal, scope.assertCurrent)
         scope.assertCurrent()
       }
     }
@@ -97,7 +123,7 @@ function controller(session: HostedSession) {
     try {
       const result = await listSources(scope)
       scope.assertCurrent()
-      const sources = result.enabled ? result.sources.filter(s => !expired(s)) : []
+      const sources = result.enabled ? result.sources.filter(s => !expired(s)).map(workspaceSource) : []
       const next = new Map<string, Entry>()
       for (const source of sources) {
         const id = calendarId(source)
@@ -108,16 +134,17 @@ function controller(session: HostedSession) {
       for (const [id, entry] of next) entries.set(id, entry)
       unavailable = !result.enabled
       publish()
-      purge(session, sources.filter(readable).map(calendarId))
+      purgeInaccessible()
       for (const [id, entry] of next) {
         if (!readable(entry.source)) continue
         try { await load(scope, id, entry) } catch (error) {
           scope.assertCurrent()
           unavailable = true
           entry.failed = true
-          if (error instanceof HostedError && [401, 403, 404, 409].includes(error.status)) {
+          // A moving revision can exhaust the page restart (409) without revoking access.
+          if (error instanceof HostedError && [401, 403, 404].includes(error.status)) {
             entries.delete(id)
-            purge(session, [...entries.keys()])
+            purgeInaccessible()
           }
         }
         publish()
@@ -180,7 +207,7 @@ function controller(session: HostedSession) {
     dismiss(id: string, proposal: Proposal) {
       const entry = entries.get(id)
       if (!entry || !held(proposal) || proposal.phase === 'unknown') return
-      forget(session, id, proposal)
+      forget(session, draftId(entry.source, proposal), proposal)
       entry.proposals = entry.proposals.filter(p => p !== proposal)
       publish()
     },

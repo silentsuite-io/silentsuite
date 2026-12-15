@@ -94,7 +94,7 @@ def _deadline():
         signal.signal(signal.SIGALRM, previous)
 
 
-def _receive(response, limit):
+def _receive(response, limit, *, method=None):
     headers = response.headers
     lengths = headers.get_all("Content-Length", [])
     transfers = headers.get_all("Transfer-Encoding", [])
@@ -104,7 +104,9 @@ def _receive(response, limit):
             or (transfers and (lengths or len(transfers) != 1 or transfers[0].lower() != "chunked"))
             or (lengths and (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,10}", lengths[0])
                              or int(lengths[0]) > limit))
-            or (not lengths and not transfers and response.status != 204)):
+            or (not lengths and not transfers and response.status != 204
+                and not (method in ("PUT", "DELETE") and response.status in (200, 201)
+                         and response.will_close))):
         raise ProviderError("transient")
     data = response.read(limit + 1)
     if len(data) > limit or (lengths and len(data) != int(lengths[0])):
@@ -157,7 +159,7 @@ class Transport:
                                     raise ProviderError("transient", _retry_after(response.getheader("Retry-After")))
                                 if 300 <= response.status < 400:
                                     raise ProviderError("transient")
-                                return _receive(response, ICS_LIMIT if method == "GET" else XML_LIMIT)
+                                return _receive(response, ICS_LIMIT if method == "GET" else XML_LIMIT, method=method)
                         finally:
                             conn.close()
         except (OSError, ValueError, subprocess.SubprocessError, http.client.HTTPException):

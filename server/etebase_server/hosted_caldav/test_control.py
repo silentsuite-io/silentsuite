@@ -1,3 +1,4 @@
+import base64
 from datetime import timedelta
 from uuid import uuid4
 
@@ -154,6 +155,43 @@ def test_changes_reset_stale_and_expiry(auth):
     source.valid_until = timezone.now()
     source.save()
     denied(403, "changes", *auth, query, source.pk)
+
+
+def test_uncertain_keeps_only_last_verified_snapshot_readable(auth):
+    source = active(auth)
+    row = member(source)
+    source.state = "uncertain"
+    source.save()
+    status = dispatch("sources", *auth, {})["sources"][0]
+    assert status["state"] == "uncertain" and status["lastSuccess"] == source.last_success.isoformat()
+    assert status["stale"] and status["rights"] == ["read"]
+    query = {"sinceRevision": 0, "epoch": 1}
+    page = dispatch("changes", *auth, query, source.pk)
+    assert page["stale"] and page["upserts"][0]["ics"] == "synthetic"
+    assert page["upserts"][0]["rights"] == ["read"]
+    denied(403, "operations", *auth, edit(row), source.pk)
+    assert not Operation.objects.exists()
+    Source.objects.update(last_success=None)
+    assert dispatch("sources", *auth, {})["sources"][0]["rights"] == []
+    denied(403, "changes", *auth, query, source.pk)
+
+
+def test_json_expansion_cannot_block_pagination(auth):
+    source = active(auth)
+    first = member(source, ics="a" * 800_000)
+    prefix = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:é"
+    suffix = "\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    ics = prefix + "\\" * (2**20 - len((prefix + suffix).encode())) + suffix
+    second = member(source, revision=2, ics=ics)
+    query = {"sinceRevision": 0, "epoch": 1}
+    page = dispatch("changes", *auth, query, source.pk)
+    assert page["upserts"][0]["resourceId"] == str(first.pk) and "ics" in page["upserts"][0]
+    assert page["nextCursor"] and len(JSONResponse(page).body) <= 2**21
+    last = dispatch("changes", *auth, {**query, "cursor": page["nextCursor"]}, source.pk)
+    assert last["nextCursor"] is None and len(JSONResponse(last).body) <= 2**21
+    (item,) = last["upserts"]
+    assert item["resourceId"] == str(second.pk) and "ics" not in item
+    assert base64.b64decode(item["icsBase64"], validate=True) == ics.encode()
 
 
 def test_cursor_scope_and_byte_limit(auth):

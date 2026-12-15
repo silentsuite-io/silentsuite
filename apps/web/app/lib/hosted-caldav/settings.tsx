@@ -4,8 +4,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { z } from 'zod'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { useHydratedNativeAccount } from '@/app/lib/outbound-caldav/session'
-import { verifiedNativeOrigin } from '@/app/lib/outbound-caldav/control'
+import { useHydratedNativeAccount } from '../calendar-session'
+import { verifiedNativeOrigin } from '../native-origin'
 import {
   HostedError, identifier, listSources, notifyHostedChanges, openHostedScope, rights,
   setHostedEnabled, useHostedEnabled, useHostedSession, type HostedScope, type HostedSession, type HostedSource,
@@ -234,10 +234,6 @@ function Connect({ session, target, remaining, done, cancel }: {
         if (result.state === 'failed') break
         if (result.state === 'ready') {
           const candidates = result.candidates.filter((item) => item.rights.includes('read'))
-          if (new Set(candidates.map((item) => item.label)).size !== candidates.length) {
-            setError('Several calendars have the same name. Rename them at the provider before connecting.')
-            return
-          }
           if (!candidates.length) { setError('No readable calendars found.'); return }
           setReview({ discoveryId, candidates, selections: [], requestId: crypto.randomUUID() })
           return
@@ -255,11 +251,13 @@ function Connect({ session, target, remaining, done, cancel }: {
     }
   }
 
+  const repeatedNames = review && new Set(review.candidates.map((item) => item.label)).size !== review.candidates.length
   return <form className="space-y-3 text-sm" autoComplete="off" onSubmit={submit}>
     {target && <p className="font-medium">Reauthorize <bdi>{target.label}</bdi></p>}
     <fieldset disabled={busy} className="min-w-0 space-y-3">
       {!review ? <>
         <p>SilentSuite needs your CalDAV login to find calendars. Its server can read your login and the calendars you connect. These calendars have no end-to-end encryption.</p>
+        <p>Sync continues after sign-out until you pause or disconnect. Disconnecting leaves events at your provider.</p>
         <label className="block">CalDAV address
           <input ref={endpoint} className={field} type="url" required maxLength={1024} autoComplete="off"
             placeholder="https://calendar.example.com/" onChange={() => setConsent(false)} />
@@ -278,9 +276,10 @@ function Connect({ session, target, remaining, done, cancel }: {
         </label>
       </> : <>
         <p>{target ? 'Choose the same calendar to restart sync.' : 'Choose which calendars to sync.'} SilentSuite stores the login and selected calendars until you disconnect. Sync continues after sign-out.</p>
-        {review.candidates.map(({ candidateId, label, rights }) => {
+        {repeatedNames && <p>Some calendars have the same name. Numbers show their order in this list. If you’re unsure, rename them at your provider and try again.</p>}
+        {review.candidates.map(({ candidateId, label, rights }, index) => {
           const chosen = review.selections.find((item) => item.candidateId === candidateId)
-          return <label key={candidateId} className="block break-words"><bdi>{label}</bdi>
+          return <label key={candidateId} className="block break-words">{repeatedNames && (index + 1) + '. '}<bdi>{label}</bdi>
             <select className={field} value={chosen?.consent ?? ''}
               disabled={!target && !chosen && review.selections.length >= remaining}
               onChange={(e) => {

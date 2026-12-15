@@ -123,3 +123,27 @@ def test_partial_or_oversize(peer):
     for limit in (1, 16):
         with pytest.raises(t.ProviderError):
             t._receive(response, limit)
+
+
+@pytest.mark.parametrize("method,status", [("PUT", 201), ("PUT", 200), ("DELETE", 200)])
+def test_close_delimited_mutation_acknowledgement(peer, method, status):
+    response = peer[-1]
+    del response.headers["Content-Length"]
+    response.status = status
+    response.will_close = True
+    assert t.Transport(INPUT, Mock()).request(method, "/cal/e.ics")[0] == status
+    with pytest.raises(t.ProviderError):
+        t._receive(response, 1, method=method)
+    response.will_close = False
+    with pytest.raises(t.ProviderError):
+        t._receive(response, 16, method=method)
+
+
+@pytest.mark.parametrize("method,status", [("GET", 200), ("PROPFIND", 207), ("REPORT", 207), ("PUT", 412)])
+def test_other_responses_still_need_explicit_framing(peer, method, status):
+    response = peer[-1]
+    del response.headers["Content-Length"]
+    response.status = status
+    response.will_close = True
+    with pytest.raises(t.ProviderError):
+        t.Transport(INPUT, Mock()).request(method, "/cal/e.ics")

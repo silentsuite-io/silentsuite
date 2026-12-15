@@ -164,7 +164,7 @@ internal class HostedProjection(
         val active = mutableMapOf<String, HostedSource>()
         for (index in 0 until sources.length()) {
             val data = sources.getJSONObject(index)
-            if (!enabled || data.getString("state") != "active" || "read" !in data.rights()) continue
+            if (!enabled || data.getString("state") !in setOf("active", "uncertain") || "read" !in data.rights()) continue
             if (!data.isNull("validUntil") && !Instant.parse(data.getString("validUntil")).isAfter(Instant.now())) continue
             val source = HostedSource(data)
             require(active.put("hosted:$binding:${source.id}", source) == null)
@@ -248,7 +248,7 @@ internal class HostedProjection(
         val edits = HostedEdits(calendar, source, api, guard, cache)
         var status = if (previousGrant) "conflict" else if (source.stale) "stale" else ""
         val reserved = mutableSetOf<String>()
-        if (!previousGrant) {
+        if (!previousGrant && !source.stale) {
             for (row in dirty) {
                 val outcome = edits.reconcile(row, snapshot, reserved)
                 if (outcome != null) status = outcome

@@ -63,14 +63,16 @@ def wire(monkeypatch):
         status = 204
         writes = []
         reports = []
+        requests = []
 
         def request(self, method, url, *, headers=None, body=None):
+            self.requests.append((method, url, headers, body))
             if method == "REPORT":
                 return self.reports.pop(0)
             if method == "PROPFIND":
                 if url == URL:
                     return self.listing if headers["Depth"] == "1" else multi(row(URL, self.cal))
-                assert url == MEMBER
+                assert url.startswith(URL)
                 return multi(row(url, self.props)) if self.props else reply(404)
             if method == "GET":
                 return reply(200, self.body, **self.headers) if self.body else reply(404)
@@ -80,6 +82,7 @@ def wire(monkeypatch):
     wire = Wire()
     monkeypatch.setattr(p.Transport, "request", wire.request)
     wire.profile = {"input": CREDENTIALS, "candidate": p.discover(CREDENTIALS)[0], "consent": "write"}
+    wire.requests.clear()
     return wire
 
 
@@ -128,8 +131,8 @@ def test_paged_sync_and_invalid_token_fallback(wire):
     final = p.snapshot(wire.profile, [], second)
     assert final["done"] and final["resources"] == [BASE] and final["token"] == "new"
     wire.reports = [reply(403, '<error xmlns="DAV:"><valid-sync-token/></error>')]
-    stage = p.snapshot(wire.profile, [BASE])
-    assert p.snapshot(wire.profile, [BASE], stage)["token"] is None
+    result = p.snapshot(wire.profile, [BASE])
+    assert result["done"] and result["token"] is None and result["resources"] == [BASE]
 
 
 def test_disappearance_requires_confirmation(wire):
@@ -220,15 +223,16 @@ def test_delete_and_precondition_failure(wire):
     assert len(wire.writes) == 1
 
 
-def test_incremental_continuation_rechecks_acl_without_previous_rows(wire):
+def test_incremental_refresh_rechecks_acl_in_one_listing(wire):
     wire.cal += SYNC
     wire.profile["token"] = "old"
     wire.reports = [multi("<sync-token>new</sync-token>")]
-    stage = p.snapshot(wire.profile, [BASE])
-    assert not stage["done"]
-    wire.props = PROPS.replace("<privilege><write/></privilege>", "")
-    result = p.snapshot(wire.profile, [], stage)
+    restricted = PROPS.replace("<privilege><write/></privilege>", "")
+    wire.listing = multi(row(URL, CAL), row(MEMBER, restricted))
+    result = p.snapshot(wire.profile, [BASE])
+    assert result["done"] and result["token"] == "new"
     assert result["resources"] == [dict(BASE, rights=["read"])]
+    assert [req[:2] for req in wire.requests] == [("PROPFIND", URL), ("REPORT", URL), ("PROPFIND", URL)]
 
 
 def test_incremental_weak_validator_always_refetched(wire):
@@ -261,3 +265,125 @@ def test_read_consent_never_mutates(wire):
         with pytest.raises(p.ProviderError, match="denied"):
             p.prepare(wire.profile, proposal, None if proposal == CREATE else BASE)
     assert not wire.writes
+
+
+@pytest.mark.parametrize("proposal", [UPDATE, DELETE, CREATE])
+def test_expiry_only_releases_confirmed_unapplied_intent(wire, proposal):
+    intent = p.prepare(wire.profile, proposal, None if proposal == CREATE else BASE)
+    if proposal == CREATE:
+        wire.props = wire.body = None
+    with pytest.raises(p.ProviderError, match="unknown"):
+        p.reconcile(wire.profile, intent)
+    with pytest.raises(p.ProviderError, match="conflict"):
+        p.reconcile(wire.profile, intent, expired=True)
+    assert not wire.writes
+
+
+def test_expiry_does_not_confirm_weak_or_inconsistent_evidence(wire):
+    intent = p.prepare(wire.profile, DELETE, BASE)
+    wire.headers = {"ETag": 'W/"one"'}
+    with pytest.raises(p.ProviderError, match="unknown"):
+        p.reconcile(wire.profile, intent, expired=True)
+    wire.props = None
+    with pytest.raises(p.ProviderError, match="uncertain"):
+        p.reconcile(wire.profile, intent, expired=True)
+    assert not wire.writes
+
+
+@pytest.mark.parametrize("proposal", [UPDATE, CREATE])
+def test_normalized_postcondition_returns_provider_representation(wire, proposal):
+    intent = p.prepare(wire.profile, proposal, BASE if proposal == UPDATE else None)
+    normalized = intent["ics"].replace("PRODID:", "PRODID:Server-").replace("SUMMARY:", "SUM\r\n MARY:")
+    wire.body = normalized.replace("END:VEVENT", "LAST-MODIFIED:20261216T000000Z\r\nEND:VEVENT")
+    wire.props = PROPS.replace('"one"', '"two"')
+    wire.headers = {"ETag": '"two"'}
+    result = p.reconcile(wire.profile, intent, expired=True)
+    assert result["ics"] == wire.body and result["etag"] == '"two"'
+    assert not wire.writes
+
+
+@pytest.mark.parametrize("change", [
+    ("UID:item", "UID:other"), ("Dinner", "Breakfast"),
+    ("CATEGORIES:Keep", "CATEGORIES:Other"), ("END:VEVENT", "X-EXTRA:Added\r\nEND:VEVENT"),
+    ("END:VEVENT", "ATTENDEE:mailto:u@example.org\r\nEND:VEVENT"),
+])
+def test_postcondition_rejects_identity_field_or_protected_changes(wire, change):
+    intent = p.prepare(wire.profile, UPDATE, BASE)
+    wire.body = intent["ics"].replace(*change)
+    with pytest.raises(p.ProviderError, match="conflict"):
+        p.reconcile(wire.profile, intent)
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_listing_supplies_member_metadata_without_individual_propfind(wire, sync):
+    if sync:
+        wire.cal += SYNC
+        wire.reports = [multi(row(MEMBER, PROPS), "<sync-token>new</sync-token>")]
+    stage = p.snapshot(wire.profile, [])
+    assert not stage["done"]
+    assert all(name in wire.requests[1][3] for name in (
+        b"current-user-privilege-set", b"getetag", b"resourcetype", b"schedule-tag",
+    ))
+    result = p.snapshot(wire.profile, [], stage)
+    assert result["resources"] == [BASE]
+    assert [req[0] for req in wire.requests if req[1] == MEMBER] == ["GET"]
+
+
+def test_unchanged_large_listing_reuses_only_strong_matches(wire):
+    previous = [dict(BASE, href=URL + f"{index}.ics") for index in range(100)]
+    wire.listing = multi(row(URL, CAL), *(row(item["href"], PROPS) for item in previous))
+    result = p.snapshot(wire.profile, previous)
+    assert result["done"] and sorted(result["resources"], key=lambda item: item["href"]) == sorted(
+        previous, key=lambda item: item["href"]
+    )
+    assert len(wire.requests) == 2
+
+
+@pytest.mark.parametrize("etag", ["", '<getetag>W/"one"</getetag>'])
+def test_listing_without_strong_etag_refetches_read_only(wire, etag):
+    wire.listing = multi(row(URL, CAL), row(MEMBER, PROPS.replace('<getetag>"one"</getetag>', etag)))
+    stage = p.snapshot(wire.profile, [BASE])
+    assert not stage["done"]
+    wire.body = ICS.replace("Lunch", "Dinner")
+    result = p.snapshot(wire.profile, [], stage)
+    assert result["resources"] == [dict(BASE, ics=wire.body, etag=None, rights=["read"])]
+
+
+def test_member_read_loss_prevents_cache_reuse(wire):
+    wire.listing = multi(row(URL, CAL), row(MEMBER, PROPS.replace("<read/>", "<write-content/>")))
+    with pytest.raises(p.ProviderError, match="uncertain"):
+        p.snapshot(wire.profile, [BASE])
+
+
+def test_listing_validator_race_discards_checkpoint(wire):
+    stage = p.snapshot(wire.profile, [])
+    wire.headers = {"ETag": '"two"'}
+    with pytest.raises(p.ProviderError, match="uncertain"):
+        p.snapshot(wire.profile, [], stage)
+
+
+def test_acl_listing_cannot_skip_a_reported_addition(wire):
+    wire.cal += SYNC
+    wire.profile["token"] = "old"
+    wire.reports = [multi(row(URL + "new.ics", PROPS), "<sync-token>new</sync-token>")]
+    with pytest.raises(p.ProviderError, match="uncertain"):
+        p.snapshot(wire.profile, [BASE])
+
+
+def test_transient_absence_probe_keeps_checkpoint(wire, monkeypatch):
+    wire.listing = multi(row(URL, CAL))
+    stage = p.snapshot(wire.profile, [BASE])
+    original = wire.request
+
+    def throttled(method, url, **kwargs):
+        if url == MEMBER:
+            raise p.ProviderError("transient", 90)
+        return original(method, url, **kwargs)
+
+    monkeypatch.setattr(p.Transport, "request", staticmethod(throttled))
+    with pytest.raises(p.ProviderError, match="transient") as caught:
+        p.snapshot(wire.profile, [], stage)
+    assert caught.value.retry_after == 90 and stage["pending"] == [MEMBER]
+    monkeypatch.setattr(p.Transport, "request", original)
+    wire.body = wire.props = None
+    assert p.snapshot(wire.profile, [], stage)["resources"] == []

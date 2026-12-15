@@ -7,8 +7,7 @@ from xml.etree import ElementTree as ET
 
 from vobject.base import backslashEscape
 
-from .parsing import external_dav_parse as dav
-from .parsing import external_ical as ical
+from .parsing import external_dav_parse as dav, external_ical as ical
 from .transport import ICS_LIMIT, Transport, absolute
 
 D = "{DAV:}"
@@ -200,6 +199,16 @@ def _bind(profile, guard):
     return client, candidate, sync
 
 
+def _member_info(props):
+    kind = props.get(D + "resourcetype")
+    _require(kind is not None and not len(kind))
+    rights = _rights(props)
+    _require(rights["read"], "uncertain")
+    prop = props.get(D + "getetag")
+    etag = dav._strong(prop.text) if prop is not None and not len(prop) else None
+    return {"etag": etag, "scheduled": C + "schedule-tag" in props, "rights": rights}
+
+
 def _listing(client, url, stage, sync):
     root = None
     if sync:
@@ -207,12 +216,12 @@ def _listing(client, url, stage, sync):
         token = stage["token"]
         ET.SubElement(report, D + "sync-token").text = dav._token(token) if token is not None else None
         ET.SubElement(report, D + "sync-level").text = "1"
-        root = _multi(client, url, (D + "getetag",), report=report)
+        root = _multi(client, url, _MEMBER, report=report)
     full = root is None
     if full:
         _require(stage["pages"] < 32)
         stage.update(token=None, full=True, listed={})
-        root = _multi(client, url, (D + "resourcetype", D + "getetag"), 1)
+        root = _multi(client, url, _MEMBER, 1)
     else:
         token = dav._token(dav._text(root, D + "sync-token"))
         _require(not stage["pages"] or token not in stage["seen"])
@@ -236,10 +245,7 @@ def _listing(client, url, stage, sync):
             listed[href] = False
         else:
             props = dav._props(row)
-            if full:
-                kind = props.get(D + "resourcetype")
-                _require(kind is not None and not len(kind))
-            listed[href] = True
+            listed[href] = _member_info(props)
     stage["pages"] += 1
     _require(not full or seen_self)
     if not full and seen_self:
@@ -265,36 +271,33 @@ def _ordinary(body):
     return True
 
 
-def _read(client, candidate, href, cached=None):
+def _member_rights(candidate, info):
+    if info["scheduled"] or not info["etag"]:
+        return []
+    return [name for name in ("update", "delete") if info["rights"][name] and name in candidate["rights"]]
+
+
+def _read(client, candidate, href, info=None):
     _child(client, candidate["collection"], href)
-    props = _one(client, href, _MEMBER)
-    if props is not None:
-        kind = props.get(D + "resourcetype")
-        _require(kind is not None and not len(kind))
-        rights = _rights(props)
-        _require(rights["read"], "uncertain")
-        prop = props.get(D + "getetag")
-        acl_etag = dav._strong(prop.text) if prop is not None and not len(prop) else None
-        allowed = [name for name in ("update", "delete") if rights[name] and name in candidate["rights"]]
-        # A sync delta can omit unchanged bodies. Still check each member's
-        # permissions. Never use cached bytes to authorize a write or read-back.
-        if (cached and acl_etag and acl_etag == cached["etag"] and C + "schedule-tag" not in props
-                and cached["rights"] == ["read", *allowed]):
-            return cached
+    if info is None:
+        props = _one(client, href, _MEMBER)
+        if props is not None:
+            info = _member_info(props)
     status, headers, body = client.request("GET", href, headers={"Accept": "text/calendar"})
-    if props is None and status == 404:
+    if info is None and status == 404:
         return None
-    _require(status not in (403, 404) and props is not None, "uncertain")
+    _require(status not in (403, 404) and info is not None, "uncertain")
     _require(status == 200)
     _require(headers.get_content_type() == "text/calendar" and "Content-Range" not in headers)
     dav._calendar_envelope(body)
     text = body.decode("utf-8")
     etag = dav._strong(headers.get("ETag"))
-    if etag and acl_etag:
-        _require(etag == acl_etag)
+    if etag and info["etag"]:
+        _require(etag == info["etag"], "uncertain")
     else:
         etag = None
-    if not etag or "Schedule-Tag" in headers or C + "schedule-tag" in props or not _ordinary(body):
+    allowed = _member_rights(candidate, info)
+    if not etag or "Schedule-Tag" in headers or not _ordinary(body):
         allowed = []
     return {"href": href, "etag": etag, "ics": text, "rights": ["read", *allowed]}
 
@@ -306,45 +309,64 @@ def snapshot(profile, previous, stage=None, *, guard=lambda: None):
         token = profile.get("token")
         stage = {"done": False, "candidate": candidate, "pages": 0, "token": token,
                  "full": token is None, "listed": {}, "seen": [token], "resources": [], "size": 0}
-    _require(not stage["done"] and stage["candidate"]["rights"] == candidate["rights"])
+    _require(not stage["done"] and stage["candidate"]["rights"] == candidate["rights"], "uncertain")
     if "pending" not in stage:
+        # A failed page must leave the worker's previous checkpoint retryable.
+        stage = dict(stage, seen=stage["seen"].copy(), listed=stage["listed"].copy())
         if not _listing(client, candidate["collection"], stage, sync):
             return stage
-        old = {item["href"] for item in previous}
+        old = {item["href"]: item for item in previous}
         _require(len(old) == len(previous) <= _MAX_MEMBERS)
+        if not stage["full"] and old.keys() - stage["listed"].keys():
+            # A sync token covers content, not necessarily ACL changes. Refresh
+            # omitted members together without advancing past the report token.
+            token, delta = stage["token"], stage["listed"]
+            _listing(client, candidate["collection"], stage, False)
+            # Never advance past a new member omitted by a partial listing,
+            # or let an older listing undo a reported deletion.
+            _require(all(bool(info) == (href in stage["listed"]) for href, info in delta.items()), "uncertain")
+            stage["token"] = token
         listed = stage["listed"]
         live = {href for href, present in listed.items() if present}
-        if not stage["full"]:
-            live.update(old.difference(listed))
         _require(len(live) <= _MAX_MEMBERS, "unsupported")
-        stage["pending"] = sorted(old | live)
-        stage["missing"] = sorted(old - live)
-        # Continuations need only the sealed stage. Move each unchanged body
-        # into the result after checking its current ACL and strong validator.
-        stage["cached"] = {
-            entry["href"]: entry for entry in previous
-            if not stage["full"] and entry["href"] not in listed and dav._strong(entry["etag"])
-        }
+        pending = old.keys() | live
+        resources = []
+        for href in sorted(live & old.keys()):
+            info, cached = listed[href], old[href]
+            if not info["etag"] or info["etag"] != cached["etag"]:
+                continue
+            rights = ["read", *_member_rights(candidate, info)]
+            # Never grant new permissions from cached bytes. A former read-only
+            # event may carry a Schedule-Tag only visible in the GET headers.
+            if set(rights) <= set(cached["rights"]):
+                resources.append(dict(cached, rights=rights))
+                pending.remove(href)
+        size = sum(len(item["ics"].encode()) for item in resources)
+        _require(size <= 32 << 20, "unsupported")
+        stage.update(pending=sorted(pending), resources=resources, size=size,
+                     listed={href: listed.get(href) or None for href in pending})
     elif stage["pending"]:
         href = stage["pending"][-1]
-        cached = stage["cached"].pop(href, None)
-        missing = href in stage["missing"]
+        info = stage["listed"][href]
+        missing = info is None
         try:
-            item = _read(client, candidate, href, cached)
+            item = _read(client, candidate, href, info)
             if item is None:
                 # Check the parent's identity and read permission after both 404s.
                 _, current, _ = _bind(profile, guard)
                 _require(current["rights"] == candidate["rights"], "uncertain")
         except ProviderError as error:
-            if missing and error.code not in ("revoked", "unauthorized"):
+            if missing and error.code not in ("revoked", "unauthorized", "transient"):
                 raise ProviderError("uncertain", error.retry_after) from None
             raise
         _require((item is None) == missing, "uncertain")
         if item is not None:
-            stage["size"] += len(item["ics"].encode())
-            _require(stage["size"] <= 32 << 20, "unsupported")
+            size = stage["size"] + len(item["ics"].encode())
+            _require(size <= 32 << 20, "unsupported")
+            stage["size"] = size
             stage["resources"].append(item)
         stage["pending"].pop()
+        del stage["listed"][href]
     if not stage["pending"]:
         return {"done": True, "candidate": candidate, "resources": stage["resources"], "token": stage["token"]}
     return stage
@@ -443,15 +465,32 @@ def dispatch(profile, intent, *, guard=lambda: None):
     _require(status in (200, 201, 204), "unknown")
 
 
+def _postcondition(expected, actual):
+    if expected == actual:
+        return True
+    # derive_dav_update checks the complete set of (UID, RECURRENCE-ID)
+    # keys. Check both ways because editors may omit opaque properties.
+    before, after = expected.encode(), actual.encode()
+    try:
+        return (ical.derive_dav_update(before, after) is None
+                and ical.derive_dav_update(after, before) is None)
+    except ical.CalendarEditError:
+        return False
+
+
 @_boundary
-def reconcile(profile, intent, *, guard=lambda: None):
+def reconcile(profile, intent, *, guard=lambda: None, expired=False):
     client, candidate, _ = _bind(profile, guard)
     item = _read(client, candidate, intent["href"])
-    if intent["action"] == "delete":
-        _require(item is None, "unknown" if item == intent["base"] else "conflict")
+    if item is None:
         _bind(profile, guard)
+        _require(intent["action"] == "delete", "conflict" if expired else "unknown")
         return None
-    _require(item is not None, "unknown")
-    if item["ics"] != intent["ics"]:
-        raise ProviderError("unknown" if item == intent["base"] else "conflict")
-    return item
+    if intent["action"] != "delete" and _postcondition(intent["ics"], item["ics"]):
+        return item
+    base = intent["base"]
+    if base and item["ics"] == base["ics"]:
+        _require(dav._strong(item["etag"]), "unknown")
+        if item["etag"] == base["etag"] and not expired:
+            raise ProviderError("unknown")
+    raise ProviderError("conflict")
