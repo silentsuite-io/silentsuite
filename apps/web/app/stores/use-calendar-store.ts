@@ -273,7 +273,7 @@ async function syncEventToEtebase(
           if (!movedItemUid) throw new Error(`Failed to move event ${event.id} to calendar ${event.calendarId}`)
           return movedItemUid
         }
-        await etebase.updateItem('calendar', event.id, content, { onSaved })
+        await etebase.updateItem('calendar', event.id, content, { onSaved, persistEncryptedOfflineContent: true })
         void useLabelSuggestionsStore.getState().recordUsage('calendar', event.categories ?? [])
         return event.id
       } else {

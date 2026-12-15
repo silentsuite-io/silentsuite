@@ -2576,7 +2576,10 @@ async function queueOfflineUpdate(
         return false
       }
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
-      await enqueue({ type: 'update', collectionType: type, collectionUid, itemUid }, offlineQueueGuard)
+      await enqueue({
+        type: 'update', collectionType: type, collectionUid, itemUid,
+        ...(type === 'calendar' && options.admissionRevision ? { expectedEtag: options.admissionRevision } : {}),
+      }, offlineQueueGuard)
     } else {
       await enqueue({ type: 'update', collectionType: type, collectionUid, content, itemUid }, offlineQueueGuard)
     }
@@ -5016,7 +5019,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
 
     const update = async (collection: any, item: any, content: string, meta?: ItemMeta) => {
-      if (!resumed) return core.updateItem(account, collection, item, content, meta, ...beforeDispatch)
+      if (!resumed && !entry.expectedEtag) return core.updateItem(account, collection, item, content, meta, ...beforeDispatch)
       const revision = entry.expectedEtag ?? core.savedRevisionOf(item)
       if (!revision) throw new ReplayNotConfirmedError('Missing replay revision')
       const result = await core.updateItemIfUnchanged(account, collection, item, content, meta, {
@@ -5058,7 +5061,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           assertOfflineQueueAccountGuard(guard, get())
           const cachedItems = await cacheGetItemsByType(entry.collectionType)
           assertOfflineQueueAccountGuard(guard, get())
-          content = cachedItems.find((cached) => cached.itemUid === entry.itemUid)?.content
+          content = cachedItems.find((cached) => cached.itemUid === entry.itemUid && cached.collectionUid === entry.collectionUid)?.content
           if (entry.collectionType === 'notes' && typeof content === 'string') {
             // Notes cache an envelope carrying the title/mtime alongside the body.
             const note = core.deserializeNote(content, entry.itemUid)
@@ -5708,7 +5711,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
       if (isOfflineError(err)) {
-        return queueOfflineUpdate(type, itemUid, collection.uid, content, options?.meta ?? itemMetaOf(item), options, offlineQueueGuard, accountEpoch, get)
+        // The SDK mutates the working copy before sending. Replay at its saved
+        // revision so a later server edit cannot be overwritten on reconnect.
+        const queued = type === 'calendar' ? { ...options, admissionRevision: item.encryptedItem?.lastEtag } : options
+        return queueOfflineUpdate(type, itemUid, collection.uid, content, options?.meta ?? itemMetaOf(item), queued, offlineQueueGuard, accountEpoch, get)
       } else {
         console.error(`[etebase-store] Failed to update ${type} item`, getSafeErrorDetails(err))
         if (!options?.suppressErrorToast) {

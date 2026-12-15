@@ -1493,6 +1493,41 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
     })
 
+    it.each(['normal', 'copy', 'conflict'])('encrypts an existing event edit offline and syncs it on reconnect (%s)', async mode => {
+      const { core, opened, source, list, sourceItem, manager } = await setupSeries()
+      const retireOfflineBase = vi.fn()
+      if (mode === 'copy') useEtebaseStore.setState({ offlineReplayBlocked: false, retireOfflineBase })
+      coreMock.listItems.mockImplementation(core.listItems)
+      const title = 'Private offline edit'
+      const request = EtebaseRequest.default
+      coreMock.updateItem.mockImplementation(core.updateItem)
+      online = false
+      EtebaseRequest.default = async () => { throw offlineError() }
+      await useCalendarStore.getState().updateEvent(opened.id, { title })
+
+      expect(await getAll(queueGuard())).toMatchObject([
+        { type: 'update', collectionType: 'calendar', itemUid: opened.id, collectionUid: source.uid, expectedEtag: opened.revision },
+      ])
+      expect(JSON.stringify(await getAll(queueGuard()))).not.toContain(title)
+      expect(JSON.stringify(await readRawCacheItems())).not.toContain(title)
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+
+      EtebaseRequest.default = request
+      online = true
+      if (mode === 'conflict') {
+        const newer = sourceItem._clone()
+        await newer.setContent(core.serializeCalendarEvent({ ...opened, title: 'Remote edit' }))
+        await manager.batch([newer])
+      }
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getAll(queueGuard())).toHaveLength(mode === 'conflict' ? 1 : 0)
+      if (mode === 'copy') expect(retireOfflineBase).toHaveBeenCalledOnce()
+      const events = await list(source)
+      expect(events).toHaveLength(1)
+      expect(events[0].uid).toBe(opened.id)
+      expect(new TextDecoder().decode(await events[0].getContent())).toContain('SUMMARY:' + (mode === 'conflict' ? 'Remote edit' : title))
+    })
+
     it.each(['offline', 'queued-delete'] as const)('leaves both the series and the queue alone when %s', async (reason) => {
       const { opened, source, list } = await setupSeries()
       if (reason === 'offline') online = false
