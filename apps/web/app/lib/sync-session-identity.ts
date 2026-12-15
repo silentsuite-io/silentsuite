@@ -19,7 +19,9 @@ export async function checkWhoami(serverUrl: string, token: string, options?: Re
       ...options,
       headers: { Authorization: 'Token ' + token },
     })
-  } catch {
+  } catch (error) {
+    // A cancelled operation must never bootstrap offline access.
+    if (error instanceof DOMException && error.name === 'AbortError') return 'invalid'
     return 'unavailable'
   }
   if (res.status === 401 || res.status === 403) return 'refused'

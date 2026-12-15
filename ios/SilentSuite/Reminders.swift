@@ -38,7 +38,7 @@ final class Reminders: NSObject, WKScriptMessageHandlerWithReply, UNUserNotifica
         let clear = message.body as? String == "clear"
         let now = Date().timeIntervalSince1970 * 1000
         guard let times = clear ? [Double]() : (message.body as? [Double]),
-              times.count <= identifiers.count,
+              times.count <= identifiers.count, Set(times).count == times.count,
               times.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= now + 14 * 86400000 }) else {
             replyHandler(nil, "Invalid reminder times")
             return

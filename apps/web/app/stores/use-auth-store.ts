@@ -2335,7 +2335,7 @@ async function admitDesktopAttempt(
       subscriptionStatus: 'billing_unavailable', hostedAccess: null, desktopReadOnly: !!attempt.offline,
     }),
     desktopCheckAt: attempt.offline ? Date.now() + OFFLINE_RECHECK_MS
-      : selfHosted ? null : status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS,
+      : selfHosted && !isIOSStore ? null : status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS,
   })
   return true
 }
@@ -2459,6 +2459,24 @@ function restoreDesktopSession(set: AuthSet) {
   })
 }
 
+// An involuntary refusal retires the regenerable copy and reminders. Unlike
+// explicit logout, it leaves the encrypted queue for the same account.
+async function retireDesktopSession(active: DesktopAttempt, op: DesktopOperation, set: AuthSet, issue: DesktopAuthIssue) {
+  clearDesktopAdmission()
+  desktopActive = null
+  desktopPending = isIOSStore ? null : { ...active, previous: null }
+  setSessionScope(null)
+  set({
+    user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null,
+    ...clearedAccountNotice, desktopReadOnly: true, desktopCheckAt: null,
+    desktopAuthIssue: issue,
+  })
+  await clearIOSOfflineAccess(op.current)
+  if (!op.current()) return false
+  await resetInMemoryAccountState('invalid-hosted-auth', op.current, op.owner).catch(() => undefined)
+  return false
+}
+
 function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) {
   const active = desktopActive
   if (!active && manual) return restoreDesktopSession(set)
@@ -2469,7 +2487,9 @@ function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) 
     if (!manual && Date.now() < desktopCheckAt && !(active.offline && navigator.onLine)) return false
     const { server, accountId } = active.marker
     let refused = !!active.offline && (iosOfflineDeadline(desktopOwnerId(server, accountId), server) ?? 0) <= Date.now()
-    if (active.offline && !refused) {
+    // Self-hosted iPhones have no billing proof. Refresh the remembered
+    // validation only after whoami confirms the same login.
+    if ((active.offline || (isIOSStore && isCustomServer(server))) && !refused) {
       const { token, identity } = active.principal
       const current = await checkDesktopIdentity(server, token, op.signal)
       if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
@@ -2490,19 +2510,7 @@ function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) 
       return true
     }
     if (status.kind === 'unfinished' || status.kind === 'refused') {
-      clearDesktopAdmission()
-      desktopActive = null
-      desktopPending = isIOSStore ? null : { ...active, previous: null }
-      setSessionScope(null)
-      set({
-        user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null,
-        ...clearedAccountNotice, desktopReadOnly: true, desktopCheckAt: null,
-        desktopAuthIssue: status.kind === 'unfinished' ? 'unfinished' : 'billingUnavailable',
-      })
-      await clearIOSOfflineAccess(op.current)
-      if (!op.current()) return false
-      await resetInMemoryAccountState('invalid-hosted-auth', op.current, op.owner).catch(() => undefined)
-      return false
+      return retireDesktopSession(active, op, set, status.kind === 'unfinished' ? 'unfinished' : 'billingUnavailable')
     }
     set({ desktopCheckAt: status.kind === 'rateLimited' ? status.retryAt
       : Date.now() + (active.offline ? OFFLINE_RECHECK_MS : DESKTOP_CHECK_INTERVAL_MS) })
@@ -4004,9 +4012,18 @@ let refusedSessionKeptSignedInEpoch: number | null = null
  * out under way, the desktop app).
  */
 export function endSessionAfterSyncRefusal(accountEpoch = getAccountEpoch()): boolean {
-  if (isDesktopBundle || typeof window === 'undefined') return false
+  if (typeof window === 'undefined') return false
   const epoch = getAccountEpoch()
   if (epoch !== accountEpoch || hasLostLogoutGeneration() || readPendingSignOut() !== null) return false
+  if (isDesktopBundle) {
+    const active = desktopActive
+    if (!isIOSStore || !active || getAdmittedDesktopSession() !== active.principal) return false
+    // A pending access refresh must not republish a marker after a sync 401.
+    cancelDesktopOperations()
+    clearDesktopAdmission()
+    void runDesktopOperation(op => retireDesktopSession(active, op, useAuthStore.setState, 'unlockRequired'))
+    return true
+  }
   // Its note text or changes could not be kept, so this refused session stays, as before #1267:
   // each refused write shows its own error, and the text stays in its editor.
   if (refusedSessionStaysEpoch === epoch) return false

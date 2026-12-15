@@ -85,6 +85,7 @@ it('keeps the earliest 64 reminders and clears them when switched off', async ()
     startDate: new Date(start + (70 - index) * 60000),
     endDate: new Date(start + (71 - index) * 60000),
   }))
+  data.events.push({ ...data.events[69], id: 'same-time' })
   render(view())
   fireEvent.click(screen.getByRole('switch'))
   const expected = Array.from({ length: 64 }, (_, i) => start + (i - 15) * 60000)

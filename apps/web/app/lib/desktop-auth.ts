@@ -93,7 +93,7 @@ export async function verifyDesktopPrincipal(
 
   const fingerprint = core.getAccountFingerprint(account)
   const result = await checkDesktopIdentity(server, account.authToken, signal)
-  if (result === 'invalid') return null
+  if (signal.aborted || result === 'invalid') return null
   if (result === 'refused') return result
   const identity = result === 'unavailable' ? await fallback?.(fingerprint, account.user?.username) : result
   return identity && fingerprint ? { server, savedSession, token: account.authToken, identity, fingerprint } : null
@@ -139,7 +139,9 @@ async function issueStatusProof({ server, token }: DesktopPrincipal, signal: Abo
       headers: { Authorization: `Token ${token}` },
       signal: requestSignal(signal),
     })
-  } catch {
+  } catch (error) {
+    if (signal.aborted) return { kind: 'superseded' }
+    if (error instanceof DOMException && error.name === 'AbortError') return { kind: 'serverUnreachable' }
     return { kind: isIOSStore ? 'transportFailure' : 'serverUnreachable' }
   }
   if (isIOSStore && (response.status === 401 || response.status === 403)) return { kind: 'refused' }

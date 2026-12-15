@@ -5,13 +5,15 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import ExperimentalSettingsPage from '@/app/(app)/settings/experimental/page'
 import * as core from '@silentsuite/core'
 import { AuthProvider } from '../../providers/auth-provider'
-import { useAuthStore } from '../../stores/use-auth-store'
+import { endSessionAfterSyncRefusal, useAuthStore } from '../../stores/use-auth-store'
 import { useEtebaseStore } from '../../stores/use-etebase-store'
-import { establishLogoutGeneration } from '../account-epoch'
+import { establishLogoutGeneration, getAccountEpoch } from '../account-epoch'
 import { ETEBASE_SERVER_URL } from '../config'
 import { ensureFingerprint } from '../data-cache'
 import { markDesktopAdmission, readDesktopAdmission } from '../desktop-auth'
 import { admitOfflineCopy, canOfferOfflineCopy } from '../offline-admission'
+import { enqueue, getAll } from '../offline-queue'
+import { endSessionOnSyncRefusal } from '../sync-session-refusal'
 import { offlineGeneration } from '../offline-generation'
 import { REPLICA_KEY, secureGet, secureClear, secureSet } from '../secure-storage'
 import { setSessionScope } from '../session-scope'
@@ -70,7 +72,7 @@ it('shows the offline copy switch off by default on the iPhone Experimental sett
   view.unmount()
 })
 
-it('opens an opted-in copy read-only and verifies identity and access before enabling edits on reconnect', async () => {
+it('covers fetch TypeError (offline, blocked redirect or CORS) and verifies access before enabling edits on reconnect', async () => {
   expect(await canOfferOfflineCopy()).toBe(true)
   const copy = (await admitOfflineCopy(true))!
   const sealed = await copy.seal('record', new Uint8Array([33]))
@@ -92,10 +94,72 @@ it('opens an opted-in copy read-only and verifies identity and access before ena
   view.unmount()
 })
 
-it.each(['different installation', 'missing installation', 'expired', 'refused', 'invalid response', 'no opt-in', 'wrong fingerprint'])('rejects offline launch with %s', async mode => {
+it('retires a sync 401 even during a pending refresh, preserving queued work and refusing a later offline launch', async () => {
+  expect(await admitOfflineCopy(true)).toBeTruthy()
+  await coldStart()
+  expect(auth().isAuthenticated).toBe(true)
+  const epoch = getAccountEpoch()
+  const queued = await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: 'tasks', itemUid: 'task' },
+    { accountEpoch: epoch, accountFingerprint: 'fingerprint' })
+  expect(endSessionAfterSyncRefusal(epoch - 1)).toBe(false)
+  expect(offlineGeneration()).toBeTruthy()
+  expect(postMessage).not.toHaveBeenCalledWith('clear')
+
+  let finish!: (value: Response) => void
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const refresh = auth().checkDesktopAccount()
+  await vi.waitFor(() => expect(finish).toBeDefined())
+  expect(await endSessionOnSyncRefusal({ name: 'UnauthorizedError' })).toBe(true)
+  finish(Response.json(identity))
+  await refresh
+  await vi.waitFor(() => expect(getAccountEpoch()).toBeGreaterThan(epoch))
+  expect(auth().isAuthenticated).toBe(false)
+  expect(readDesktopAdmission()).toBeNull()
+  await expectWipe()
+  expect(await getAll({ accountEpoch: getAccountEpoch(), accountFingerprint: 'fingerprint' })).toContainEqual(expect.objectContaining({ id: queued }))
+  await coldStart()
+  expect(auth().isAuthenticated).toBe(false)
+})
+
+it('renews a self-hosted iPhone validation only after whoami confirms the same account', async () => {
+  const custom = 'https://sync.example.test'
+  markDesktopAdmission({ ...marker, server: custom })
+  await secureSet('etebase_session', 'saved', { persist: true, owner: JSON.stringify([custom, '21']), identity })
+  vi.mocked(core.restoreSession).mockResolvedValue({ serverUrl: custom, authToken: 'synthetic', user: { username: identity.username } } as never)
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(identity))
+  await coldStart()
+  const first = readDesktopAdmission()!.validatedAt
+  expect(auth().desktopCheckAt).toBeGreaterThan(first)
+  const now = vi.spyOn(Date, 'now').mockReturnValue(first + 7 * 3600000)
+  await auth().fetchSubscription()
+  expect(readDesktopAdmission()?.validatedAt).toBe(first)
+  now.mockReturnValue(first + 8 * 3600000)
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(identity))
+  await auth().fetchSubscription()
+  expect(readDesktopAdmission()?.validatedAt).toBe(Date.now())
+  expect(fetch).toHaveBeenCalledTimes(3)
+})
+
+it('does not open a cached session after logout cancels a pending whoami', async () => {
+  expect(await admitOfflineCopy(true)).toBeTruthy()
+  let abort!: () => void
+  vi.mocked(fetch).mockImplementationOnce(() => new Promise((_, reject) => {
+    abort = () => reject(new DOMException('Cancelled', 'AbortError'))
+  }))
+  const restoring = coldStart()
+  await vi.waitFor(() => expect(abort).toBeDefined())
+  const logout = auth().logout()
+  abort()
+  await Promise.all([restoring, logout])
+  expect(auth().isAuthenticated).toBe(false)
+  expect(readDesktopAdmission()).toBeNull()
+})
+
+it.each(['different installation', 'missing installation', 'expired', 'future validation', 'refused', 'invalid response', 'no opt-in', 'wrong fingerprint'])('rejects offline launch with %s', async mode => {
   if (mode !== 'no opt-in') expect(await admitOfflineCopy(true)).toBeTruthy()
   if (mode === 'different installation') vi.stubGlobal('silentSuiteInstallationId', crypto.randomUUID())
   if (mode === 'missing installation') vi.stubGlobal('silentSuiteInstallationId', undefined)
+  if (mode === 'future validation') markDesktopAdmission({ ...marker, validatedAt: Date.now() + 86400000 })
   if (mode === 'expired') markDesktopAdmission({ ...marker, validatedAt: Date.now() - 8 * 86400000 })
   if (mode === 'refused') vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
   if (mode === 'invalid response') vi.mocked(fetch).mockResolvedValueOnce(Response.json({}))
@@ -140,15 +204,16 @@ it.each(['desktop', 'android'])('does not admit a browser copy in the %s bundle'
   expect(offlineGeneration()).toBeNull()
 })
 
-it.each(['whoami 403', 'proof 401', 'proof 403', 'billing 403', 'login version'])('revokes the copy and clears native reminders after %s', async mode => {
+it.each(['whoami 403', 'proof 401', 'proof 403', 'billing 403', 'billing 404', 'invalid billing', 'login version'])('revokes the copy and clears native reminders after %s', async mode => {
   expect(await admitOfflineCopy(true)).toBeTruthy()
   const request = vi.mocked(fetch)
   if (mode === 'whoami 403') request.mockResolvedValueOnce(new Response(null, { status: 403 }))
   else if (mode === 'login version') request.mockResolvedValueOnce(Response.json({ ...identity, loginVersion: 5 }))
   else {
     request.mockResolvedValueOnce(Response.json(identity))
-    if (mode === 'billing 403') request.mockResolvedValueOnce(Response.json({ statusProof: 'proof' }))
-    request.mockResolvedValueOnce(new Response(null, { status: mode === 'proof 401' ? 401 : 403 }))
+    if (mode.includes('billing')) request.mockResolvedValueOnce(Response.json({ statusProof: 'proof' }))
+    if (mode === 'invalid billing') request.mockResolvedValueOnce(Response.json({}))
+    else request.mockResolvedValueOnce(new Response(null, { status: Number(mode.split(' ')[1]) }))
   }
   await coldStart()
   expect(auth().isAuthenticated).toBe(false)
