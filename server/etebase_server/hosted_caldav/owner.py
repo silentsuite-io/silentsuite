@@ -1,6 +1,5 @@
 """Authenticated control plane. Provider requests run only in the isolated worker."""
 from urllib.parse import urlsplit
-from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -116,7 +115,7 @@ def register(action):
         try:
             source = request.path_params.get("source_id")
             raw = await read_body(request, 128 * 1024 if action == "operations" else 16 * 1024)
-            return await run_in_threadpool(handle, action, session, raw, UUID(source) if source else None)
+            return await run_in_threadpool(handle, action, session, raw, source)
         except HTTPException as exc:
             return error(exc.status_code)
         except ShareError as exc:

@@ -8,7 +8,7 @@ from etebase_server.fastapi.main import create_application
 
 from . import config, control
 from .models import Discovery, Job, RequestBudget
-from .test_control import LOGIN, setup_owner
+from .test_control import LOGIN, active, setup_owner
 
 pytestmark = pytest.mark.django_db(transaction=True)
 BASE = "/api/v1/hosted-caldav"
@@ -23,10 +23,12 @@ def client(settings, monkeypatch):
     settings.ETEBASE_HOSTED_CALDAV_ORIGIN = API
     settings.ETEBASE_HOSTED_CALDAV_WEB_ORIGIN = WEB
     monkeypatch.setenv("CORS_ALLOWED_ORIGINS", WEB + ",https://other.example")
-    _, token = setup_owner(settings, monkeypatch)
-    return TestClient(create_application(), base_url=API, headers={
+    owner, token = setup_owner(settings, monkeypatch)
+    connection = TestClient(create_application(), base_url=API, headers={
         "Origin": WEB, "Authorization": "Token " + token.key,
     }, follow_redirects=False)
+    connection.owner_auth = (owner, token)
+    return connection
 
 
 def test_discovery_owner_boundary(client, settings, monkeypatch):
@@ -90,3 +92,14 @@ def test_unexpected_error_does_not_expose_profile(client, monkeypatch):
     assert response.status_code == 503
     assert LOGIN["appPassword"] not in response.text
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_source_routes_and_disabled_purge(client, monkeypatch):
+    source = active(client.owner_auth)
+    path = f"{BASE}/sources/{source.pk}"
+    page = client.post(path + "/changes", json={"epoch": 1, "sinceRevision": 0})
+    assert page.status_code == 200
+    monkeypatch.setattr(config, "enabled", lambda: False)
+    response = client.post(path + "/disconnect", json={"epoch": 1})
+    assert response.json()["state"] == "disconnected"
+    assert not type(source).objects.filter(pk=source.pk).exists()
