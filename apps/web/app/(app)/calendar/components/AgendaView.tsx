@@ -112,9 +112,13 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
       const localEnd = new Date(start.year, start.month - 1, start.day + mode)
       const allDay = expandGridEventsForRange(events.filter(event => event.allDay),
         { start: localStart, end: localEnd }).events
+      // Sort all-day dates at midnight in the same zone as the timed rows' labels.
+      const sortTime = (event: DisplayEvent) => event.allDay
+        ? dateToPlainDate(event.startDate).toZonedDateTime(userTz).epochMilliseconds
+        : event.startDate.getTime()
       return [...timed, ...allDay].map(event => event.floating
         ? { ...event, startDate: floatingToDisplay(event.startDate, userTz), endDate: floatingToDisplay(event.endDate, userTz) }
-        : event).sort(compareEvents)
+        : event).sort((a, b) => sortTime(a) - sortTime(b) || Number(b.allDay) - Number(a.allDay))
     }
     const range = getAgendaRange(currentDate, mode)
     // A floating event keeps its wall clock as browser-local fields, and the range's browser-local

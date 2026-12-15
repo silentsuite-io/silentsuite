@@ -128,21 +128,23 @@ export function Header() {
     }
   }
 
+  // The sidebars can leave a tablet header narrower than a phone. Size the extra
+  // labels against the header so the menu always fits in the remaining space.
   return (
-    <header className="relative z-40 flex h-12 shrink-0 items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm px-4">
+    <header className="relative z-40 [container-type:inline-size] flex h-12 shrink-0 items-center justify-between gap-2 border-b border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm px-4">
       {/* Mobile: show app branding since sidebar is hidden */}
-      <div className="flex items-center gap-2">
-        <div className="flex h-7 w-7 items-center justify-center rounded-lg md:hidden">
+      <div className="flex min-w-0 items-center gap-2">
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg md:hidden">
           <span className="h-7 w-7 bg-contain bg-center bg-no-repeat" style={{ backgroundImage: "url('/logo-shield.svg')" }} aria-hidden="true" />
         </div>
-        <h1 className="text-sm font-semibold text-[rgb(var(--foreground))]">
+        <h1 className="truncate text-sm font-semibold text-[rgb(var(--foreground))]">
           {title}
         </h1>
       </div>
 
       <div className="flex items-center gap-1">
         <SyncIndicator />
-        <div className="hidden sm:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
+        <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
           <Lock className="h-3 w-3 text-success-500" />
           <span className="text-[10px] font-medium text-success-500">{chrome('e2eEncrypted')}</span>
         </div>
@@ -157,7 +159,7 @@ export function Header() {
             aria-haspopup="true"
             aria-expanded={menuOpen}
           >
-            <span className="hidden max-w-[140px] truncate text-xs text-[rgb(var(--muted))] sm:inline">
+            <span className="hidden max-w-[140px] truncate text-xs text-[rgb(var(--muted))] [@container(min-width:38rem)]:inline">
               {user?.email}
             </span>
             <Menu className="h-4 w-4 text-[rgb(var(--muted))]" />

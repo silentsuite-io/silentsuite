@@ -214,3 +214,18 @@ it('shows the entire custom span, excludes its end, and respects display-zone mi
   expect(screen.queryByText('Next span')).toBeNull()
   expect(screen.getByText('Sun, Jun 14')).toBeVisible()
 })
+
+it('orders a named agenda by displayed date, then puts all-day events first within that day', () => {
+  prefs.defaultTimezone = 'America/New_York'
+  const events = [
+    makeEvent('day', 'All day', new Date(2026, 5, 15), new Date(2026, 5, 16), { allDay: true }),
+    makeEvent('midnight', 'Midnight', new Date('2026-06-15T04:00Z'), new Date('2026-06-15T05:00Z')),
+    makeEvent('late', 'Late', new Date('2026-06-15T03:30Z'), new Date('2026-06-15T03:45Z')),
+  ]
+  renderWithIntl(<AgendaView mode={2} currentDate={new Date(2026, 5, 14)} events={events} />)
+  const rows = screen.getAllByRole('button')
+  expect(rows[0]).toHaveTextContent('Late')
+  expect(rows[0]).toHaveTextContent('Sun, Jun 14')
+  expect(rows[1]).toHaveTextContent('All day')
+  expect(rows[2]).toHaveTextContent('Midnight')
+})

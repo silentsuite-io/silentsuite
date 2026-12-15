@@ -6553,6 +6553,7 @@ class NotesSyncBoundaryRuntimeTest {
      * pull request, and asserted only to be under a minute, so a slow emulator cannot fail the case.
      */
     @Test fun aOneMegabyteNoteIsFormattedOffTheMainThreadWhileTheScreenAnswers() {
+        Log.i(EDITOR_LOG, "1 MB note process heap limit in bytes: ${Runtime.getRuntime().maxMemory()}")
         val account = newAccount("gen-editor-large")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-large")
         pending(account, "gen-editor-large")

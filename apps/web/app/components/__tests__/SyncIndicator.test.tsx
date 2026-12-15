@@ -103,7 +103,7 @@ describe('SyncIndicator', () => {
     expect(dot).toHaveAttribute('aria-label', 'Sync status: changes need your attention')
     expect(dot.className).not.toContain('bg-emerald-500')
     expect(dot.className).toContain('bg-amber-400')
-    expect(screen.getByText('2 need attention')).toBeInTheDocument()
+    expect(screen.getByText('2 need attention')).toHaveClass('hidden', '[@container(min-width:46rem)]:inline')
     expect(document.body.textContent).not.toMatch(/not on the server/i)
   })
 
