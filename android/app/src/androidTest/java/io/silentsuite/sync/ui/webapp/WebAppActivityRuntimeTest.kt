@@ -1313,6 +1313,8 @@ class WebAppActivityRuntimeTest {
             assertFalse(WebTransfers.complete(synced.copy(lastTerminalResult = SyncStatusStore.TerminalResult.FAILURE)))
             val duplicate = settingsMessage(id, "setNotesEnabled", """{"enabled":true,"enabled":false}""")
             assertNull(WebSettingsProtocol.decode(duplicate))
+            assertEquals("unavailable", settingsCommand(scenario, "refreshAfterInvitation").getString("error"))
+            assertNull(WebSettingsProtocol.decode(settingsMessage(id, "refreshAfterInvitation", """{"account":"other"}"""))?.second)
             assertNull(WebSettingsProtocol.decode(settingsMessage(id, "readDeviceSettings", "{}") + " ".repeat(4096)))
             assertNull(WebSettingsProtocol.decode(settingsMessage(id, "setNotesEnabled", """{"enabled":TRUE}""")))
             assertEquals("invalid", settingsCommand(scenario, "setNotesEnabled", """{"enabled":"true"}""").getString("error"))

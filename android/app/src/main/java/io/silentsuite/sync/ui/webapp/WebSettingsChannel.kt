@@ -183,6 +183,10 @@ internal class WebSettingsChannel(
             send(reply, id, error = Error.INVALID)
             return
         }
+        if (request.operation == Operation.refreshAfterInvitation && path(view.url) != "/settings/sharing/") {
+            send(reply, id, error = Error.UNAVAILABLE)
+            return
+        }
         if (request.operation.transfer && path(view.url) != "/settings/android/") {
             send(reply, id, error = Error.UNAVAILABLE)
             return
