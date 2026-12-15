@@ -249,18 +249,33 @@ class SignupIn(BaseModel):
     encryptedContent: bytes
 
 
-@django_db_cleanup_decorator
-def get_login_user(request: Request, challenge: LoginChallengeIn) -> UserType:
-    username = challenge.username
+# Outside the signed database key range, but representable as a MessagePack uint64.
+SYNTHETIC_ID = 1 << 63
 
+
+@django_db_cleanup_decorator
+def get_login_user(request: Request, challenge: LoginChallengeIn, action: str) -> UserType:
+    name = normalize_login_name(challenge.username)
+    user_queryset = get_user_queryset(User.objects.all(), CallbackContext(request.path_params))
     try:
-        user_queryset = get_user_queryset(User.objects.all(), CallbackContext(request.path_params))
-        user = get_user_by_username_or_email(user_queryset, username)
-        if not hasattr(user, "userinfo"):
-            raise AuthenticationFailed(code="user_not_init", detail="User not properly init")
-        return user
+        user = get_user_by_username_or_email(user_queryset, challenge.username)
     except User.DoesNotExist:
-        raise AuthenticationFailed(code="user_not_found", detail="User not found")
+        user = None
+    if user is None or not hasattr(user, "userinfo"):
+        # An unsaved user follows the same challenge and proof validation path.
+        salt = hmac.digest(settings.SECRET_KEY.encode(), b"login-salt:" + name.encode(), "sha256")
+        user = User(id=SYNTHETIC_ID)
+        user.userinfo = UserInfo(salt=salt, loginPubkey=bytes(32))
+        account = "name:" + name
+    else:
+        account = f"user:{user.pk}"
+
+    wait = mfa_service.login_rate_limit(request, action, account)
+    if wait:
+        error = HttpError("rate_limited", "Too many sign-in attempts. Try again later.", status.HTTP_429_TOO_MANY_REQUESTS)
+        error.headers = {"Cache-Control": "no-store", "Retry-After": str(wait)}
+        raise error
+    return user
 
 
 def get_encryption_key(salt: bytes):
@@ -321,25 +336,30 @@ async def is_etebase():
     pass
 
 
+def challenge_payload(user_id: int) -> bytes:
+    # packb normally chooses the shortest integer width. Use uint64 so encrypted
+    # challenges have the same size and existing decoders still get an integer.
+    return (b"\x82" + msgpack_encode("timestamp") + msgpack_encode(int(datetime.now().timestamp()))
+            + msgpack_encode("userId") + b"\xcf" + user_id.to_bytes(8, "big"))
+
+
 @authentication_router.post("/login_challenge/", response_model=LoginChallengeOut)
-def login_challenge(user: UserType = Depends(get_login_user)):
+def login_challenge(request: Request, data: LoginChallengeIn):
+    user = get_login_user(request, data, "challenge")
     salt = bytes(user.userinfo.salt)
-    enc_key = get_encryption_key(salt)
-    box = nacl.secret.SecretBox(enc_key)
-    challenge_data = {
-        "timestamp": int(datetime.now().timestamp()),
-        "userId": user.id,
-    }
-    challenge = bytes(box.encrypt(msgpack_encode(challenge_data), encoder=nacl.encoding.RawEncoder))
+    box = nacl.secret.SecretBox(get_encryption_key(salt))
+    challenge = bytes(box.encrypt(challenge_payload(user.id), encoder=nacl.encoding.RawEncoder))
     return MsgpackResponse(LoginChallengeOut(salt=salt, challenge=challenge, version=user.userinfo.version))
 
 
 @authentication_router.post("/login/", response_model=RefreshableLoginOut | LoginOut)
 def login(data: Login, request: Request, refreshable: bool = False):
-    user = get_login_user(request, LoginChallengeIn(username=data.response_data.username))
+    user = get_login_user(request, LoginChallengeIn(username=data.response_data.username), "login")
     host = request.headers.get("Host")
     # Reject bad proofs without queuing unauthenticated traffic on the row lock.
     validate_login_request(data.response_data, data, user, "login", host)
+    if user.id == SYNTHETIC_ID:
+        raise HttpError("login_bad_signature", "Wrong password for user.", status.HTTP_401_UNAUTHORIZED)
     mfa_token = None
     ret = None
     with transaction.atomic():

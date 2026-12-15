@@ -50,8 +50,9 @@ def absent_account():
         probe.msgpack({"username": probe.USERNAME}), probe.MSGPACK,
     )
     probe.check(
-        "account created after the backup is absent after restore (401 user_not_found)",
-        status == 401 and b"user_not_found" in body,
+        "account created after the backup is absent after restore",
+        status == 200 and probe.msgpack("salt") + b"\xc4\x20" in body
+        and probe.msgpack("salt") + probe.msgpack(probe.SIGNUP_SALT) not in body,
     )
 
 
