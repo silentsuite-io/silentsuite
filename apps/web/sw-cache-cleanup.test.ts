@@ -540,3 +540,18 @@ describe('a page opened inside the app is kept in "app-shell"', () => {
     for (const pathname of signIn) expect([pathname, await kept(pathname)]).toEqual([pathname, false])
   })
 })
+
+it('prepares missing query-free offline shells anonymously and ignores caller URLs', async () => {
+  const { caches, contents } = fakeCaches({ 'app-shell': [ORIGIN + '/calendar'] })
+  const fetch = vi.fn(async (url: string, _init: RequestInit) =>
+    url.endsWith('/tasks') ? page({ redirected: true }) : url.endsWith('/notes') ? page({ contentType: 'application/json' }) : page())
+  const worker = load(caches, { fetch })
+  await worker.message({ type: 'PREPARE_OFFLINE_SHELL', urls: ['/api/v1/collection/', '/contacts?private'] })
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/tasks', '/contacts', '/notes', '/settings/experimental'].map(path => ORIGIN + path))
+  for (const [, init] of fetch.mock.calls) expect(init).toMatchObject({ credentials: 'omit', cache: 'no-store', redirect: 'error' })
+  expect(contents()['app-shell']).toEqual({
+    [ORIGIN + '/calendar']: { build: 'old' },
+    [ORIGIN + '/contacts']: { build: 'new' },
+    [ORIGIN + '/settings/experimental']: { build: 'new' },
+  })
+})

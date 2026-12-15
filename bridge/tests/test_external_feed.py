@@ -118,9 +118,10 @@ def zoned(uid):
     return event(uid).replace("DTSTART:20261110T090000Z", "DTSTART;TZID=Europe/Zurich:20261110T100000")
 
 
-def test_an_oversized_event_is_skipped_and_the_rest_kept():
+def test_an_oversized_event_rejects_the_snapshot():
     big = padded(event("big"), external_feed._EVENT_BYTES)
-    assert uids(split_feed(feed(big, event("small")))) == ["small"]
+    with pytest.raises(ProviderError, match="incomplete"):
+        split_feed(feed(big, event("small")))
 
 
 def test_a_shared_timezone_cannot_blow_up_the_feed(monkeypatch):

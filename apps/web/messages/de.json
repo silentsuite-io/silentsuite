@@ -278,6 +278,21 @@
     }
   },
   "SettingsExperimental": {
+    "OfflineCopy": {
+      "title": "Offline-Kopie auf diesem Gerät speichern",
+      "description": "Speichere eine verschlüsselte Kopie in diesem Browser. Alle, die dieses Browserprofil verwenden, können deine Daten ohne erneute Anmeldung öffnen. Offline-Daten können veraltet sein. Wenn du dich abmeldest, wird die Kopie gelöscht.",
+      "saving": "Deine Offline-Kopie wird gespeichert…",
+      "removing": "Die Offline-Kopie wird gelöscht…",
+      "ready": "Deine Offline-Kopie ist bereit.",
+      "offline": "Du bist offline. Du siehst die zuletzt gespeicherten Daten.",
+      "offlineIncomplete": "Du bist offline. Die Offline-Kopie ist unvollständig. Stelle die Verbindung wieder her, um die Synchronisierung abzuschließen.",
+      "incomplete": "Die Offline-Kopie ist unvollständig. Prüfe deine Verbindung und den verfügbaren Speicherplatz und öffne SilentSuite erneut.",
+      "changed": "Die Offline-Kopie wurde in einem anderen Tab geändert. Öffne SilentSuite erneut, um diese Einstellung zu aktualisieren.",
+      "unavailable": "Die Offline-Kopie konnte nicht geöffnet werden. Öffne SilentSuite erneut oder melde dich ab, um die Kopie zu löschen.",
+      "lastSynced": "Zuletzt synchronisiert am {time}.",
+      "saveError": "Die Offline-Kopie konnte nicht gespeichert werden. Prüfe deine Verbindung und den Browserspeicher und versuche es erneut.",
+      "removeError": "Das Löschen konnte nicht bestätigt werden. Schließe die anderen SilentSuite-Tabs und öffne diesen Tab erneut."
+    },
     "BirthdaysContacts": {
       "contactsSyncPaused": "Synchronisiere Kontakte mit Android, um den Geburtstagskalender zu ändern.",
       "contactsSyncEnabling": "Android aktiviert noch die Kontaktsynchronisierung.",

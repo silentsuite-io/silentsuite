@@ -8,10 +8,13 @@ import os
 import secrets
 import threading
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import activity, config
+from etebase import Account, Client
+
+from . import activity, config, etebase_transport
 from .local_cache import (
     CacheServerIdentityError,
     cache_server_identity,
@@ -180,6 +183,14 @@ def _check_sign_in_server(creds, username, requested):
     return existed
 
 
+def _logout_refused_session(server_url, stored_session):
+    try:
+        etebase_transport.restore(Account, Client, server_url, stored_session).logout()
+    except Exception:
+        # Keep the original refusal and never log SDK details or session data.
+        logger.warning("Could not sign out the refused Bridge session")
+
+
 def store_authenticated_account(
     username: str,
     stored_session: str,
@@ -195,7 +206,9 @@ def store_authenticated_account(
 
     candidate = secrets.token_urlsafe(24)
     salt_hex, password_hash = _password_hash(candidate)
-    with _account_lock:
+    with ExitStack() as refused, _account_lock:
+        # Release both locks before contacting the server on a refusal.
+        refused.callback(_logout_refused_session, server_url, stored_session)
         creds = credentials or Credentials()
         with CREDENTIALS_LOCK:
             _reload_credentials(creds)
@@ -213,6 +226,9 @@ def store_authenticated_account(
                 creds.set_dav_password(normalized, salt_hex, password_hash)
                 dav_password = candidate
             creds.clear_cache_cleanup(normalized)
+            # A save error can follow a successful replace. Never revoke a
+            # session that may have reached disk.
+            refused.pop_all()
             creds.save()
             activity.forget(previous_owner)
             activity.observe("account_signed_in", creds.report_generation(normalized))

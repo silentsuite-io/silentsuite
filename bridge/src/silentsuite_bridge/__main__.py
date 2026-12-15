@@ -8,6 +8,7 @@ Usage:
     silentsuite-bridge
 """
 
+import datetime as dt
 import errno
 import ipaddress
 import logging
@@ -781,6 +782,62 @@ def _cert_and_key_match(cert_path: str, key_path: str) -> bool:
     return bool(cert.stdout.strip()) and cert.stdout == key.stdout
 
 
+_CERT_WARNING = dt.timedelta(days=30)
+
+
+def _read_certificate(path):
+    from cryptography import x509
+
+    try:
+        with open(path, "rb") as cert:
+            return x509.load_pem_x509_certificate(cert.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _certificate_warning_timer():
+    cert = _read_certificate(config.SSL_CERT_FILE)
+    if cert is None:
+        logger.warning("Could not check the Bridge TLS certificate expiry date.")
+        return None
+    remaining = cert.not_valid_after_utc - dt.datetime.now(dt.UTC)
+    message = "The Bridge TLS certificate expires within 30 days or has expired. Renew it and restart Bridge."
+    if remaining <= _CERT_WARNING:
+        logger.warning(message)
+        return None
+    delay = (remaining - _CERT_WARNING).total_seconds()
+    timer = threading.Timer(min(delay, threading.TIMEOUT_MAX), logger.warning, args=(message,))
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def _check_localhost_certificate(path):
+    from cryptography import x509
+
+    cert = _read_certificate(path)
+    if cert is None:
+        raise RuntimeError("Could not check the existing certificate. Check the certificate file before reuse.")
+    now = dt.datetime.now(dt.UTC)
+    if cert.not_valid_after_utc <= now:
+        problem = "The certificate has expired."
+    elif cert.not_valid_after_utc <= now + _CERT_WARNING:
+        problem = "The certificate expires within 30 days."
+    else:
+        try:
+            names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            if "localhost" in (name.lower() for name in names.get_values_for_type(x509.DNSName)):
+                return
+        except x509.ExtensionNotFound:
+            pass
+        problem = "The certificate does not cover localhost."
+    raise RuntimeError(
+        f"{problem} To replace it, run silentsuite-bridge --setup-macos-apple-accounts "
+        "--dns-san localhost --replace-existing. Include any other names and IP addresses you need. "
+        "Trust the new certificate in your DAV clients and restart Bridge."
+    )
+
+
 def _ensure_macos_localhost_certificate(cert_path: str, key_path: str) -> str:
     """Reuse existing cert/key if both are readable, else regenerate both.
 
@@ -788,6 +845,7 @@ def _ensure_macos_localhost_certificate(cert_path: str, key_path: str) -> str:
     a stale cert with a fresh key (or vice versa).
     """
     if _cert_and_key_readable(cert_path, key_path):
+        _check_localhost_certificate(cert_path)
         return "reused"
     _generate_localhost_certificate(cert_path, key_path)
     return "generated"
@@ -842,8 +900,9 @@ def setup_macos_apple_accounts(dns_names=(), ip_addresses=(), replace_existing=F
         return 1
 
     custom_sans_requested = bool(dns_names or ip_addresses)
-    if custom_sans_requested:
+    if custom_sans_requested or replace_existing:
         print("Requested certificate SANs:")
+        print("  DNS: localhost")
         for name in dns_names:
             print(f"  DNS: {name}")
         for address in ip_addresses:
@@ -1032,6 +1091,7 @@ def run_server():
     if "--no-tray" not in sys.argv:
         tray = start_tray()
 
+    warning = _certificate_warning_timer() if config.SSL_ENABLED else None
     try:
         _serve_radicale_with_bridge_application(configuration)
     except KeyboardInterrupt:
@@ -1050,6 +1110,8 @@ def run_server():
                 tray.update_state("error", "Bridge crashed")
         sys.exit(1)
     finally:
+        if warning is not None:
+            warning.cancel()
         stop_external.set()
 
 
@@ -1462,7 +1524,9 @@ def main():
         if signed_out:
             print("Signed out, local copy kept:")
             for user in signed_out:
-                print(f"- {user} (remove with: silentsuite-bridge --remove-account {user})")
+                print(f"- {user}")
+            print("To remove a local copy, run silentsuite-bridge --remove-account ACCOUNT.")
+            print("Replace ACCOUNT with the email address, quoted for your shell.")
         sys.exit(0)
 
     if "--reset-dav-password" in sys.argv:

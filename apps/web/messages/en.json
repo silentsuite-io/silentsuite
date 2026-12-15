@@ -278,6 +278,21 @@
     }
   },
   "SettingsExperimental": {
+    "OfflineCopy": {
+      "title": "Keep an offline copy on this device",
+      "description": "Save an encrypted copy in this browser. Anyone using this browser profile can open your data without signing in again. Offline data may be out of date. Signing out removes the copy.",
+      "saving": "Saving your offline copy…",
+      "removing": "Removing offline copy…",
+      "ready": "Offline copy ready.",
+      "offline": "Offline. Showing the last saved data.",
+      "offlineIncomplete": "You’re offline. The offline copy is incomplete. Reconnect to finish syncing.",
+      "incomplete": "Offline copy incomplete. Check your connection and storage, then reopen SilentSuite.",
+      "changed": "The offline copy changed in another tab. Reopen SilentSuite to update this setting.",
+      "unavailable": "Could not open the offline copy. Reopen SilentSuite to try again or sign out to remove the copy.",
+      "lastSynced": "Last synced {time}.",
+      "saveError": "Could not save an offline copy. Check your connection and browser storage, then try again.",
+      "removeError": "Could not confirm removal. Close other SilentSuite tabs and reopen this one."
+    },
     "BirthdaysContacts": {
       "contactsSyncPaused": "To change Birthdays, sync Contacts to Android.",
       "contactsSyncEnabling": "Android is still turning on Contacts sync.",

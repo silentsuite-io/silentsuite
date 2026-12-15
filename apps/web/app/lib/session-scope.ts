@@ -50,8 +50,9 @@ const scopedStores = new Set<() => unknown>()
  * registers its rehydrate function, which runs whenever the scope moves to or
  * from 'device', so a remembered or self-hosted reload reads its saved names.
  */
-export function registerScopedStore(rehydrate: () => unknown): void {
+export function registerScopedStore(rehydrate: () => unknown) {
   scopedStores.add(rehydrate)
+  return () => { scopedStores.delete(rehydrate) }
 }
 
 export function setSessionScope(scope: SessionScope, owner: string | null = null): void {

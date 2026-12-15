@@ -18,7 +18,6 @@ import sys
 import time
 
 from . import config
-from .operator_output import ADDRESS_WITHHELD_NOTE, address_detail_enabled
 
 BACKGROUND_FLAG = "--background"
 # Internal: marks the windowless copy so it runs the server instead of
@@ -87,12 +86,12 @@ def _spawn(args, env, popen):
         return popen(args, creationflags=base, **kwargs)
 
 
-def _dashboard_text(address: str, port: int) -> str:
-    if not address_detail_enabled():
-        return ADDRESS_WITHHELD_NOTE
-    host = f"[{address}]" if ":" in address else address
-    scheme = "https" if config.SSL_ENABLED else "http"
-    return f"Dashboard: {scheme}://{host}:{port}/"
+def _status(message, *, file=None):
+    stream = sys.stdout if file is None else file
+    try:
+        print(message, file=stream)
+    except UnicodeEncodeError:
+        print(message.encode(stream.encoding, "backslashreplace").decode(stream.encoding), file=stream)
 
 
 def start_background(
@@ -111,8 +110,7 @@ def start_background(
     """
     address, port = _probe_address()
     if listener_answers(address, port):
-        print("A bridge is already running; no second copy was started.")
-        print(_dashboard_text(address, port))
+        _status("The configured port is in use. No second copy was started.")
         return 0
 
     env = dict(os.environ)
@@ -126,29 +124,28 @@ def start_background(
     try:
         process = _spawn(child_argv(binary_args), env, popen)
     except OSError:
-        print("Error: could not start the bridge in the background.", file=sys.stderr)
+        _status("Error: could not start the bridge in the background.", file=sys.stderr)
         return 1
 
     deadline = clock() + timeout
     while True:
         code = process.poll()
         if code is not None:
-            print(
+            _status(
                 f"Error: the background bridge stopped right after starting (exit code {code}).",
                 file=sys.stderr,
             )
-            print(f"Check the log: {log_locations}", file=sys.stderr)
+            _status(f"Check the log: {log_locations}", file=sys.stderr)
             return 1
         if listener_answers(address, port):
-            print("The bridge is running in the background. Closing this window does not stop it.")
+            _status("The bridge is running in the background. Closing this window does not stop it.")
             break
         if clock() >= deadline:
-            print("The bridge started in the background but is not answering yet.")
+            _status("The bridge started in the background but is not answering yet.")
             break
         sleep(_POLL_SECONDS)
 
-    print(f"Process ID: {process.pid}")
-    print(_dashboard_text(address, port))
-    print(f"Log: {log_locations}")
-    print(f"To stop it, run: Stop-Process -Id {process.pid}")
+    _status(f"Process ID: {process.pid}")
+    _status(f"Log: {log_locations}")
+    _status(f"To stop it, run: Stop-Process -Id {process.pid}")
     return 0
