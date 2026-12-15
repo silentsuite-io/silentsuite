@@ -40,7 +40,8 @@ internal object WebSettingsProtocol {
         openIntegrationPermissions(Shape.TYPE), setSyncInterval(Shape.INTERVAL), setSyncWifiOnly(Shape.ENABLED),
         clearLegacyWifiNetwork, setPreferTasksOrg(Shape.ENABLED), openNotificationSettings,
         setChangeNotifications(Shape.ENABLED), setTheme(Shape.THEME), resetHints, recoverDeletedContacts,
-        openUnsyncedNotes, reportProblem, setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
+        openUnsyncedNotes, reportProblem, requestFeature, openLicenses,
+        setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
 
