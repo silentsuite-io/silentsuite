@@ -208,6 +208,7 @@ async function storedPlaintext(record: unknown, key: unknown): Promise<string | 
 // Consent must outlive a lost key, but never transfer to a different account.
 const REPLICA_OPT_IN = 'replica-opt-in-v1'
 export const REPLICA_KEY = 'replica-key-v1'
+export const ANDROID_REPLICA_ACCOUNT = 'android-account-v1'
 export const REMINDER_KEY = 'reminder-key-v1'
 
 export interface PurposeKey {
@@ -261,6 +262,7 @@ function retireReplica(store: IDBObjectStore, generation: string) {
 function deleteReplica(store: IDBObjectStore, rebuild = false) {
   if (!rebuild) store.delete(REPLICA_OPT_IN)
   store.delete(REPLICA_KEY)
+  store.delete('replica:' + ANDROID_REPLICA_ACCOUNT)
   for (const name of NAME_STORE_KEYS) store.delete('replica:' + name)
 }
 
@@ -315,6 +317,7 @@ export async function devicePurposeKey(
   verify: (session: string, identity: SessionIdentity | null) => Promise<SessionIdentity | null>,
   create?: { generation: string; rebuildFrom?: string; prepare: (entry: PurposeKey) => Promise<Map<string, unknown>> },
   androidBinding?: string,
+  verifyOnly = false,
 ): Promise<PurposeKey | null> {
   const owner = getDeviceOwner()
   const valid = () => current() && getSessionScope() === 'device' && getDeviceOwner() === owner && Date.now() < expires
@@ -361,6 +364,13 @@ export async function devicePurposeKey(
       if (purpose === REPLICA_KEY) {
         const generation = offlineGeneration()
         const optIn = consent?.result as ReplicaOptIn | undefined
+        // Cold-start account verification must never repair, refresh or
+        // discard anything before the protected route admits the account.
+        if (verifyOnly) {
+          if (reusable && old.generation === generation && optIn?.generation === generation &&
+              optIn.profile === profile && optIn.server === server && samePrincipal(optIn, owner, identity)) entry = old
+          return
+        }
         // A recovered WebView profile has no consent for a replacement row.
         if (androidBinding && optIn && optIn.profile !== profile &&
             (generation === optIn.generation || generation === 'rebuild:' + optIn.generation)) {

@@ -1,13 +1,13 @@
 import { useAuthStore, reminderDeadline } from '../stores/use-auth-store'
 import { useEtebaseStore } from '../stores/use-etebase-store'
-import { AccountBoundaryChangedError, boundLogoutGeneration, captureSessionBoundary, isCurrentAccountEpoch } from './account-epoch'
-import { isAndroidBundle } from './android-bundle'
+import { AccountBoundaryChangedError, boundLogoutGeneration, captureSessionBoundary, getAccountEpoch, isCurrentAccountEpoch } from './account-epoch'
+import { androidBoundAccount, checkAndroidSession, isAndroidBundle } from './android-bundle'
 import { androidOfflineBinding } from './android-presentation'
 import { readMeta, sealedPayloadDigest } from './data-cache'
 import { isDesktopBundle } from './desktop-bundle'
 import { isIOSStore } from './ios-store'
 import { offlineGeneration, wipeOfflineGeneration } from './offline-generation'
-import { devicePurposeKey, secureGetSessionWithIdentity, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
+import { ANDROID_REPLICA_ACCOUNT, devicePurposeKey, secureGetSessionWithIdentity, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
 import { isUserSelfHosted } from './self-hosted'
 import { normalizeServerUrl } from './server-url'
 import { getDeviceOwner, getSessionScope, NAME_STORE_KEYS, publishPrivateNames, sessionScopeVersion } from './session-scope'
@@ -87,6 +87,55 @@ function deviceContext() {
   return { eligible, matches, owner, server, accountFingerprint, androidBinding }
 }
 
+// The protected route runs before the SDK store and native home policy mount.
+// Prove the last confirmed Billing email locally without changing Billing state,
+// trusting the URL fragment alone, or assuming that the SDK login is the email.
+export async function verifyAndroidOfflineAccount(binding: string, email: string) {
+  const { user } = useAuthStore.getState()
+  const generation = offlineGeneration()
+  const owner = getDeviceOwner()
+  if (!isAndroidBundle || !owner || !generation || !user?.rememberDevice || user.id !== owner || user.email) return null
+  const expires = reminderDeadline(owner)
+  if (!expires) return null
+  const epoch = getAccountEpoch()
+  const scope = sessionScopeVersion()
+  const boundary = captureSessionBoundary()
+  const server = serverBase(normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? ''))
+  if (isUserSelfHosted(server)) return null
+  // The generation gates entry. Once admitted, the same session must still
+  // be able to delete that generation when the user turns the copy off.
+  const sessionCurrent = () => {
+    try {
+      const auth = useAuthStore.getState()
+      return boundary() && isCurrentAccountEpoch(epoch) && scope === sessionScopeVersion() && getSessionScope() === 'device'
+        && auth.isAuthenticated && auth.user === user && auth.subscriptionStatus === 'billing_unavailable'
+        && androidBoundAccount() === email && getDeviceOwner() === owner
+        && serverBase(normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? '')) === server
+        && reminderDeadline(owner) === expires && Date.now() < expires
+    } catch { return false }
+  }
+  const current = () => {
+    try { return sessionCurrent() && offlineGeneration() === generation } catch { return false }
+  }
+  if (!current()) return null
+  const fingerprint = (await readMeta())?.accountFingerprint
+  if (!fingerprint) return null
+  const profile = await sealedPayloadDigest(['android-replica-v1', fingerprint, binding])
+  const entry = await devicePurposeKey(REPLICA_KEY, server, profile, expires, current, async (session, identity) => {
+    if (!identity || !current() || (user.etebasePrincipal != null && user.etebasePrincipal !== String(identity.id))) return null
+    const core = await import('@silentsuite/core')
+    const saved = await core.restoreSession(server, session)
+    return saved.authToken && saved.serverUrl === server && saved.user?.username === identity.username
+      && core.getAccountFingerprint(saved) === fingerprint ? identity : null
+  }, undefined, binding, true)
+  if (!entry || !current()) return null
+  const sealed = await readReplicaName(ANDROID_REPLICA_ACCOUNT)
+  if (!sealed) return null
+  const bytes = await records(entry, current, fingerprint).open(ANDROID_REPLICA_ACCOUNT, sealed)
+  if (checkAndroidSession(new TextDecoder().decode(bytes), email) !== 'allowed' || !current()) return null
+  return { email, fingerprint, binding, current, sessionCurrent }
+}
+
 // Checking the switch must never create a key, migrate names or contact the server.
 export async function canOfferOfflineCopy() {
   const device = deviceContext()
@@ -152,6 +201,12 @@ export async function admitOfflineCopy(enable = false) {
       generation, rebuildFrom,
       async prepare(fresh) {
         const names = new Map<string, Sealed>()
+        if (device.androidBinding) {
+          const email = useAuthStore.getState().user?.email
+          if (!email || checkAndroidSession(email, androidBoundAccount()) !== 'allowed') throw new AccountBoundaryChangedError()
+          names.set(ANDROID_REPLICA_ACCOUNT, await records(fresh, preparing, accountFingerprint)
+            .seal(ANDROID_REPLICA_ACCOUNT, new TextEncoder().encode(email)))
+        }
         if (rebuildFrom) return names
         for (const name of NAME_STORE_KEYS) {
           const value = localStorage.getItem(name)

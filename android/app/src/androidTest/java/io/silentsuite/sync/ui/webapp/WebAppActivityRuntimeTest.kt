@@ -26,6 +26,7 @@ import android.net.http.SslError
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.CalendarContract
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
@@ -775,7 +776,15 @@ class WebAppActivityRuntimeTest {
         assertEquals(0, info.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
         assertNull(info.backupAgentName)
         val android = "http://schemas.android.com/apk/res/android"
-        context.assets.openXmlResourceParser("AndroidManifest.xml").use { xml ->
+        // The instrumentation APK also contributes AndroidManifest.xml. Select
+        // the APK containing the target's rules instead of searching both assets.
+        val rules = TypedValue()
+        context.resources.getValue(R.xml.data_extraction_rules, rules, true)
+        assertTrue(rules.assetCookie > 0)
+        context.assets.openXmlResourceParser(rules.assetCookie, "AndroidManifest.xml").use { xml ->
+            while (xml.next() != XmlPullParser.START_TAG) check(xml.eventType != XmlPullParser.END_DOCUMENT)
+            assertEquals("manifest", xml.name)
+            assertEquals(context.packageName, xml.getAttributeValue(null, "package"))
             while (xml.next() != XmlPullParser.END_DOCUMENT) {
                 if (xml.eventType == XmlPullParser.START_TAG && xml.name == "application") break
             }

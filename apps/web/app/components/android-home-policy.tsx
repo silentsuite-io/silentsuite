@@ -1,8 +1,9 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
+import { AndroidOfflineAccount } from './protected-route'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, firstAndroidPage, publishAndroidNotesOwner, publishAndroidOfflineBinding, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesOwned, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession } from '@/app/lib/android-bundle'
@@ -16,6 +17,7 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 
 export function AndroidHomePolicy({ children }: { children: ReactNode }) {
   const t = useTranslations('AndroidSettings')
+  const offline = useContext(AndroidOfflineAccount)
   const [ready, setReady] = useState(false)
   const [retry, setRetry] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -37,7 +39,8 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       const { isAuthenticated, user } = useAuthStore.getState()
       const state = useEtebaseStore.getState()
       if (profileChanged || !isCurrentAccountEpoch(accountEpoch) || !isAuthenticated || !boundAccount ||
-          androidBoundAccount() !== boundAccount || checkAndroidSession(user?.email, boundAccount) !== 'allowed' ||
+          androidBoundAccount() !== boundAccount || checkAndroidSession(user?.email || offline?.email, boundAccount) !== 'allowed' ||
+          (offline && (!offline.sessionCurrent() || (state.accountFingerprint && state.accountFingerprint !== offline.fingerprint))) ||
           (admittedFingerprint !== null && state.accountFingerprint !== admittedFingerprint)) {
         profileChanged = true
         return null
@@ -51,6 +54,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       // The debug asset-only entry intentionally has no native channel.
       publishAndroidOfflineBinding(undefined, readFingerprint)
       revokeNotes()
+      if (offline) { setReady(false); setFailed(true); return }
       publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
       setReady(true)
       return
@@ -72,6 +76,13 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       try {
         const presentation = await client.request({ operation: 'readPresentation', args: {} })
         if (!currentRead()) return
+        if (offline && (!offline.current() || presentation.offlineBinding !== offline.binding)) {
+          publishAndroidOfflineBinding(undefined, readFingerprint)
+          revokeNotes()
+          setReady(false)
+          setFailed(true)
+          return
+        }
         if (presentation.notesEditor === 'web') {
           setAndroidNotesUnverified(false)
           publishAndroidNotesOwner('web', readFingerprint, notesVersion)
@@ -108,7 +119,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       window.removeEventListener('pagehide', pauseNotes)
       window.removeEventListener('pageshow', refresh)
     }
-  }, [retry, accountEpoch])
+  }, [retry, accountEpoch, offline])
 
   useEffect(() => {
     if (!ready) return

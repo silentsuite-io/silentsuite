@@ -3,6 +3,7 @@ import { act, cleanup, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as core from '@silentsuite/core'
 import { AndroidHomePolicy } from '@/app/components/android-home-policy'
+import { ProtectedRoute } from '@/app/components/protected-route'
 import { establishLogoutGeneration } from '@/app/lib/account-epoch'
 import { ANDROID_SETTINGS_BRIDGE } from '@/app/lib/android-settings-channel'
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
@@ -10,7 +11,7 @@ import * as cache from '@/app/lib/data-cache'
 import { admitOfflineCopy, canOfferOfflineCopy } from '@/app/lib/offline-admission'
 import { offlineGeneration } from '@/app/lib/offline-generation'
 import { OfflineResume } from '@/app/lib/offline-resume'
-import { REPLICA_KEY, secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
+import { ANDROID_REPLICA_ACCOUNT, REPLICA_KEY, secureClear, secureGet, secureRemove, secureSet } from '@/app/lib/secure-storage'
 import { setSessionScope } from '@/app/lib/session-scope'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -18,8 +19,9 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { OfflineCopySetting } from '../offline-copy-setting'
 
 vi.hoisted(() => vi.stubEnv('NEXT_PUBLIC_ANDROID_BUNDLE', 'true'))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }), usePathname: () => '/calendar/' }))
 
-const identity = { id: 21, username: 'test@synthetic.invalid', loginVersion: 4 }
+const identity = { id: 21, username: 'sdk-principal', loginVersion: 4 }
 const account = { user: { username: identity.username }, serverUrl: ETEBASE_SERVER_URL, authToken: 'synthetic' }
 const owner = 'test-owner'
 let binding: string | undefined
@@ -32,10 +34,10 @@ beforeEach(async () => {
   await cache.ensureFingerprint('fingerprint')
   await secureSet('etebase_session', 'saved', { persist: true, owner, identity })
   localStorage.setItem('silentsuite-hosted-validation-remembered', JSON.stringify({ userId: owner, validatedAt: Date.now(), rememberDevice: true }))
-  localStorage.setItem('silentsuite-android-account', identity.username)
+  localStorage.setItem('silentsuite-android-account', 'test@synthetic.invalid')
   vi.spyOn(core, 'restoreSession').mockResolvedValue(account as never)
   vi.spyOn(core, 'getAccountFingerprint').mockReturnValue('fingerprint')
-  useAuthStore.setState({ user: { id: owner, email: identity.username, rememberDevice: true } as never, isAuthenticated: true })
+  useAuthStore.setState({ user: { id: owner, email: 'test@synthetic.invalid', rememberDevice: true } as never, isAuthenticated: true })
   useEtebaseStore.setState({ account, accountFingerprint: 'fingerprint', isInitialized: true, offlineCopy: null })
   binding = 'a'.repeat(64)
   const port = Object.assign(new EventTarget(), {
@@ -120,4 +122,56 @@ it('cannot decrypt a copied profile even if the stored profile check is bypassed
   expect(copied.generation).toBe(first.generation)
   expect(copied.current()).toBe(true)
   await expect(copied.open('record', sealed)).rejects.toMatchObject({ name: 'OperationError' })
+})
+
+async function reopenOffline() {
+  await act(async () => { start() })
+  const access = (await admitOfflineCopy(true))!
+  const sealed = await access.seal('record', new TextEncoder().encode('saved calendar'))
+  cleanup()
+  useEtebaseStore.getState().destroy()
+  useAuthStore.setState(useAuthStore.getInitialState())
+  setSessionScope(null)
+  sessionStorage.clear()
+  const network = vi.fn().mockRejectedValue(new TypeError('offline'))
+  vi.stubGlobal('fetch', network)
+  await useAuthStore.getState().restoreSession()
+  expect(useAuthStore.getState().user).toMatchObject({ email: '', id: owner, rememberDevice: true })
+  network.mockClear()
+  return { sealed, network }
+}
+
+function openProtectedHome() {
+  return renderWithIntl(<ProtectedRoute><AndroidHomePolicy><h1>Calendar</h1></AndroidHomePolicy></ProtectedRoute>)
+}
+
+it('opens the saved copy after a cold offline restore without a Billing email or a network check', async () => {
+  const { sealed, network } = await reopenOffline()
+  openProtectedHome()
+  expect(await screen.findByRole('heading', { name: 'Calendar' })).toBeVisible()
+  expect(useAuthStore.getState().user?.email).toBe('')
+  act(() => {
+    establishLogoutGeneration(null)
+    useEtebaseStore.setState({ account, accountFingerprint: 'fingerprint', isInitialized: true })
+  })
+  const restored = (await admitOfflineCopy())!
+  expect(new TextDecoder().decode(await restored.open('record', sealed))).toBe('saved calendar')
+  expect(await restored.disable()).toBe(true)
+  expect(await secureGet('replica:' + ANDROID_REPLICA_ACCOUNT)).toBeNull()
+  expect(network).not.toHaveBeenCalled()
+})
+
+it.each(['row', 'email', 'expiry', 'key', 'proof'] as const)('keeps the home closed when offline proof fails for %s', async reason => {
+  await reopenOffline()
+  const generation = offlineGeneration()
+  if (reason === 'row') binding = 'b'.repeat(64)
+  if (reason === 'email') localStorage.setItem('silentsuite-android-account', 'other@synthetic.invalid')
+  if (reason === 'expiry') localStorage.removeItem('silentsuite-hosted-validation-remembered')
+  if (reason === 'key') await secureRemove(REPLICA_KEY)
+  if (reason === 'proof') await secureRemove('replica:' + ANDROID_REPLICA_ACCOUNT)
+  openProtectedHome()
+  expect(await screen.findByText(/Your account could not be confirmed yet/)).toBeVisible()
+  expect(screen.queryByRole('heading')).toBeNull()
+  expect(offlineGeneration()).toBe(generation)
+  expect(useAuthStore.getState().isAuthenticated).toBe(true)
 })
