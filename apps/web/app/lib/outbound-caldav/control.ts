@@ -33,7 +33,7 @@ function validGrant(g: z.infer<typeof grantFields>) {
     return (g.mode === 'scheduler' || sources.length === 1) && sources.every((s) => s.kind === undefined && s.davPath === undefined)
   }
   if (g.mode === 'scheduler') {
-    return g.accessLevel === 'read_write' && sources.every((s) => s.kind === 'events' && s.davPath === undefined)
+    return (g.accessLevel === 'read_write' || !g.pendingCopies) && sources.every((s) => s.kind === 'events' && s.davPath === undefined)
   }
   return sources.every((s, index) => {
     if (!s.kind) return false
@@ -87,6 +87,7 @@ const grantState = z.object({ grant, full: z.array(binding).max(2000), busy: z.a
       if (!source || scheduler) return invalid()
       full.push({ ...row, ...source })
     }
+    if (scheduler && g.accessLevel === 'read_only' && state.work.length) return invalid()
     const work: Intent[] = []
     for (const { ics, content, ...row } of state.work) {
       const source = scope(row)
@@ -140,7 +141,8 @@ export type Intent = Omit<z.infer<typeof intent>, 'ics' | 'content' | 'sourceUid
 export type BusyInterval = z.infer<typeof interval>
 export type GrantSource = Grant['sources'][number]
 export type CreateGrant = Pick<Grant, 'label' | 'zone'> & (
-  | { mode: 'full' | 'scheduler'; sourceUid: string; busySourceUids?: string[] }
+  | { mode: 'full'; sourceUid: string; accessLevel?: never }
+  | { mode: 'scheduler'; sourceUid: string; busySourceUids?: string[]; accessLevel?: Grant['accessLevel'] }
   | { mode: 'full'; sources: Pick<GrantSource, 'uid' | 'kind'>[]; accessLevel?: Grant['accessLevel'] }
 )
 export type GrantCredentials = z.infer<typeof createResult>
@@ -213,7 +215,7 @@ export function publishBody(g: Grant, snapshot: Snapshot) {
 export function createOwnerControl(scope: ControlScope, send: typeof fetch = (...args) => fetch(...args)) {
   const origin = verifiedNativeOrigin(scope.account.serverUrl)
 
-  async function request<T>(path: string, method: 'GET' | 'POST' | 'DELETE', schema?: z.ZodType<T>, body?: unknown, expectedStatus?: number): Promise<T> {
+  async function request<T>(path: string, method: 'GET' | 'POST' | 'DELETE', schema?: z.ZodType<T>, body?: unknown, expectedStatus?: number, legacyScheduler = false): Promise<T> {
     scope.assertCurrent()
     scope.signal.throwIfAborted()
     const token = scope.account.authToken
@@ -225,7 +227,10 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
     scope.signal.addEventListener('abort', abort, { once: true })
     const timer = setTimeout(abort, 8_000)
     try {
-      const response = await send(`${origin}${API}${path}?kinds=1`, {
+      // Pairing and source discovery keep their original, strict query shape.
+      const query = !legacyScheduler && (path === '/capability' || path === '/grants' || path.startsWith('/grants/'))
+        ? 'kinds=1&availability=1' : 'kinds=1'
+      const response = await send(`${origin}${API}${path}?${query}`, {
         method, signal: request.signal,
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         headers: { Authorization: `Token ${token}`, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -266,7 +271,7 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
 
   return {
     async capability() {
-      return request('/capability', 'GET', z.object({ enabled: z.literal(true), agentPairing: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
+      return request('/capability', 'GET', z.object({ enabled: z.literal(true), agentPairing: z.boolean().optional(), availabilityOnly: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
     },
     async lookupPairing(userCode: string) {
       const code = pairingCode(userCode)
@@ -313,22 +318,25 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
     },
     async create(input: CreateGrant): Promise<GrantCredentials> {
       const advanced = 'sources' in input
-      const extra = advanced ? [] : input.busySourceUids ?? []
+      const extra = input.mode === 'scheduler' ? input.busySourceUids ?? [] : []
       const expected = advanced ? input.sources : [
         { uid: input.sourceUid, kind: 'events' }, ...[...extra].sort().map((uid) => ({ uid, kind: 'events' })),
       ]
-      if (!expected.length || expected.length > MAX_SCHEDULER_SOURCES || new Set(expected.map((s) => s.uid)).size !== expected.length
-        || (extra.length && input.mode !== 'scheduler')) throw new ControlError(0)
+      if (!expected.length || expected.length > MAX_SCHEDULER_SOURCES
+        || new Set(expected.map((s) => s.uid)).size !== expected.length) throw new ControlError(0)
       const body = advanced ? input : {
         sourceUid: input.sourceUid, mode: input.mode, zone: input.zone, label: input.label,
+        ...(input.accessLevel ? { accessLevel: input.accessLevel } : {}),
         ...(extra.length ? { busySourceUids: [...extra].sort() } : {}),
       }
-      const data = await request('/grants', 'POST', createResult, body)
+      const legacyScheduler = input.mode === 'scheduler' && !input.accessLevel
+      const data = await request('/grants', 'POST', createResult, body, undefined, legacyScheduler)
       const url = new URL(data.davUrl)
       const covered = data.grant.sources
       if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
         || data.grant.mode !== input.mode || data.grant.zone !== input.zone
-        || (advanced && (!usesSourceBindings(data.grant) || data.grant.accessLevel !== (input.accessLevel ?? 'read_write')))
+        || data.grant.accessLevel !== (input.accessLevel ?? 'read_write') || (advanced && !usesSourceBindings(data.grant))
+        || (input.mode === 'scheduler' && input.accessLevel === 'read_only' && data.grant.label !== input.label)
         || covered.length !== expected.length || !expected.every((s, index) => s.uid === covered[index]!.uid && s.kind === covered[index]!.kind)) {
         throw new ControlError(0)
       }

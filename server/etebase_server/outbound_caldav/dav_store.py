@@ -81,13 +81,17 @@ def snapshot(grantId):
         purge_bookings(grant, now)
         tokens, token = grant_tokens(grant)
         is_fresh = fresh(grant, token, now)
-        resources = list(
-            Resource.objects.filter(grant=grant, cancelled=False).order_by("href").values("href", "uid", "ics", "etag")
-        )
+        resources = []
+        if grant.access_level == "read_write":
+            resources = list(
+                Resource.objects.filter(grant=grant, cancelled=False).order_by("href")
+                .values("href", "uid", "ics", "etag")
+            )
         # Published busy time plus booked slots from any of the owner's shares.
         busy = served_busy(grant, [source_uid for source_uid, _ in tokens], now) if is_fresh else []
         return {
             "mode": grant.mode,
+            "accessLevel": grant.access_level,
             "fresh": is_fresh,
             "zone": grant.zone,
             "coverageStart": utc_string(grant.coverage_start) if grant.coverage_start else None,
