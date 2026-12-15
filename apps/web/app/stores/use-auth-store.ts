@@ -9,6 +9,7 @@ import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { classifyEndedHistory, parseAccountNotice, type AccountNotice, type EndedHistory } from '@/app/lib/account-notice'
 import { logger } from '@/app/lib/logger'
+import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
 import { secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
@@ -3307,7 +3308,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     try {
-      const res = await fetch(`${BILLING_API_URL}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      const { response: res, revoked } = await refreshHostedSession(current)
       if (!current()) return false
       // Only treat the session as invalid on explicit auth failures. A 5xx
       // response or network blip would otherwise log out e.g. an unverified
@@ -3319,7 +3320,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut(epoch)) return false
-        await endSessionKeepingChanges('refresh auth failure', signedOut, epoch, pageText)
+        await endSessionKeepingChanges('refresh auth failure', signedOut, epoch, pageText, !revoked)
         return false
       }
       if (!res.ok) {
@@ -3434,12 +3435,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Each request below, and the body read that follows it, has its own deadline.
     let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
-      let res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        signal: deadline.signal,
-      })
+      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal)
 
       // Three total requests; only this exact transient problem retries.
       for (let attempt = 1; ; attempt += 1) {
@@ -3475,12 +3471,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
           // Do not capture or replay a Cookie header. The browser attaches
           // whichever cookies it currently owns when each request starts.
-          res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            signal: deadline.signal,
-          })
+          ;({ response: res, revoked } = await refreshHostedSession(current, deadline.signal))
         } catch {
           if (!current()) return
           set({ isLoading: false, error: AUTH_REFRESH_RETRY_MESSAGE })
@@ -3542,7 +3533,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut()) return
-        await endSessionKeepingChanges('restore auth failure', signedOut, owner.epoch)
+        await endSessionKeepingChanges('restore auth failure', signedOut, owner.epoch, [], !revoked)
       } else if (res.status === 429) {
         syncAdminCookie(false)
         if (isAndroidBundle && androidBoundAccount() !== null) {
@@ -3704,7 +3695,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       // Sequential: the refresh is validated before the subscription is read, and state is
       // applied only if BOTH succeed.
-      const refreshRes = await fetch(`${BILLING_API_URL}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' }, signal: deadline.signal })
+      const { response: refreshRes, revoked } = await refreshHostedSession(current, deadline.signal)
       if (!current()) return false
       if (refreshRes.status === 401 || refreshRes.status === 403 || (refreshRes.status >= 400 && refreshRes.status < 500 && refreshRes.status !== 429)) {
         const pageText = await readPageTextAtSessionEnd()
@@ -3712,7 +3703,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut()) return false
-        await endSessionKeepingChanges('retry auth failure', signedOut, owner.epoch, pageText)
+        await endSessionKeepingChanges('retry auth failure', signedOut, owner.epoch, pageText, !revoked)
         return false
       }
       if (!refreshRes.ok) return false
