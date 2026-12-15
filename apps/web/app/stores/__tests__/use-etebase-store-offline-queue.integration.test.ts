@@ -1534,6 +1534,11 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       }
       expect(await getAll(queueGuard())).toHaveLength(0)
       expect(retireOfflineBase).toHaveBeenCalledTimes(copy && !conflict ? 1 : 0)
+      // No poll yet. Discard must still remove the offline text from the view.
+      const saved = useEtebaseStore.getState().itemCache.get(opened.id)
+      expect(useCalendarStore.getState().events).toMatchObject([{
+        id: opened.id, title: conflict ? opened.title : title, revision: saved.etag,
+      }])
       const events = await list(source)
       expect(events).toHaveLength(1)
       expect(events[0].uid).toBe(opened.id)

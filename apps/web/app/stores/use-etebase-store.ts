@@ -5689,9 +5689,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
       // The SDK changes its argument before dispatch. Keep the saved cache
-      // behind a bundled task edit intact if that edit is refused.
+      // intact for a refused bundled task edit or a discarded calendar update.
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-      const source = get().offlineReplayBlocked !== undefined || (isAndroidBundle && (type === 'tasks' || type === 'notes'))
+      const source = get().offlineReplayBlocked !== undefined || (type === 'calendar' && options?.persistEncryptedOfflineContent)
+        || (isAndroidBundle && (type === 'tasks' || type === 'notes'))
         ? item._clone() : item
       const updated = await core.updateItem(account, collection, source, content, options?.meta,
         ...(isAndroidBundle && type === 'notes' ? [() => assertOfflineQueueAccountGuard(offlineQueueGuard, get())] as const : []))
