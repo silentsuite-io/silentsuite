@@ -41,6 +41,19 @@
     "signup": "Registrieren"
   },
   "Experiments": {
+    "iosFiles": "Dateiimport und Kontakte teilen",
+    "iosFilesDescription": "Importiere Termine (.ics) oder Kontakte (.vcf) aus der Dateien-App. In Kontakte kannst du Namen, Telefonnummern und E-Mail-Adressen als vCard teilen.",
+    "iosFilesFailed": "Einstellung konnte nicht gespeichert werden.",
+    "iosCalendarFile": "Termine importieren",
+    "iosContactFile": "Kontakte importieren",
+    "iosShareContact": "Kontakt teilen",
+    "iosShareFailed": "Das Teilen-Menü konnte nicht geöffnet werden.",
+    "iosRemindersTitle": "Erinnerungen auf diesem iPhone",
+    "iosRemindersDescription": "Erinnerungen für Termine und Aufgaben ohne Titel anzeigen. Öffne SilentSuite, um die nächsten 64 Erinnerungen für die kommenden 14 Tage zu aktualisieren.",
+    "iosRemindersPermission": "Erlaube Mitteilungen für SilentSuite in den iPhone-Einstellungen und versuche es erneut.",
+    "iosRemindersError": "Erinnerungen konnten nicht geändert werden. Versuche es erneut.",
+    "appLockTitle": "App-Sperre",
+    "appLockDescription": "Entsperre SilentSuite auf diesem iPhone bei jeder Rückkehr mit Face ID, Touch ID oder deinem Code.",
     "map": "Zeigt deine Kontakte mit Foto oder Initialen im Land ihrer Adresse auf einer Karte an. Der Browser gleicht nur Land und Stadt mit den Kartendaten der App ab. Dabei werden keine Daten gesendet. Diese Einstellung gilt nur für dieses Konto in diesem Browser.",
     "cities": "Zeigt Kontakte in ihrer Stadt an, wenn der Name genau mit den Kartendaten übereinstimmt. Wenn du die Karte ausschaltest, wird auch diese Option deaktiviert.",
     "planning": "Auf größeren Bildschirmen kannst du neben dem Kalender eine Aufgabenleiste öffnen. Ziehe eine Aufgabe in ein Zeitfenster der Wochenansicht, um einen Termin zu erstellen. Diese Einstellungen gelten nur für dieses Konto in diesem Browser.",
@@ -318,6 +331,7 @@
   },
   "SettingsExperimental": {
     "OfflineCopy": {
+      "iphoneDescription": "Speichere eine verschlüsselte Kopie auf diesem iPhone. Nach der Prüfung kannst du sie bis zu sieben Tage offline lesen. Wer die App öffnen kann, kann die Kopie lesen. Beim Abmelden wird sie gelöscht.",
       "title": "Offline-Kopie auf diesem Gerät speichern",
       "description": "Speichere eine verschlüsselte Kopie in diesem Browser. Alle, die dieses Browserprofil verwenden, können deine Daten ohne erneute Anmeldung öffnen. Offline-Daten können veraltet sein. Wenn du dich abmeldest, wird die Kopie gelöscht.",
       "saving": "Deine Offline-Kopie wird gespeichert…",

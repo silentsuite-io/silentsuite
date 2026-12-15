@@ -6,7 +6,7 @@ import WebKit
 @main
 struct SilentSuiteApp: App {
     var body: some Scene {
-        WindowGroup { Workspace() }
+        WindowGroup { AppLockContainer { Workspace() } }
     }
 }
 
@@ -16,6 +16,12 @@ private struct Workspace: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let pages = context.coordinator
         let config = WKWebViewConfiguration()
+        config.userContentController.addScriptMessageHandler(Reminders(), contentWorld: .page, name: "reminders")
+        config.userContentController.addScriptMessageHandler(ContactShare(), contentWorld: .page, name: "shareContact")
+        if let id = try? Self.installationID() {
+            let script = "Object.defineProperty(window, 'silentSuiteInstallationId', {value:'\(id.uuidString)'})"
+            config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         config.websiteDataStore = .default()
         config.setURLSchemeHandler(pages, forURLScheme: LocalPages.scheme)
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -25,15 +31,38 @@ private struct Workspace: UIViewRepresentable {
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = pages
         view.allowsLinkPreview = false
+        #if IOS_FIXTURE
+        if ProcessInfo.processInfo.arguments.contains("-simulateTermination") {
+            pages.observeResume(view)
+        }
+        #endif
         view.load(URLRequest(url: LocalPages.login))
         return view
+    }
+
+    // A restored backup must not inherit offline admission from another installation.
+    private static func installationID() throws -> UUID? {
+        let manager = FileManager.default
+        let root = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var folder = root.appendingPathComponent("Installation", isDirectory: true)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        var flags = URLResourceValues()
+        flags.isExcludedFromBackup = true
+        try folder.setResourceValues(flags)
+        let file = folder.appendingPathComponent("id")
+        if manager.fileExists(atPath: file.path) {
+            return UUID(uuidString: try String(contentsOf: file, encoding: .utf8))
+        }
+        let id = UUID()
+        try Data(id.uuidString.utf8).write(to: file, options: [.atomic, .completeFileProtection])
+        return id
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
 @MainActor
-private final class LocalPages: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
+final class LocalPages: NSObject, WKURLSchemeHandler, WKNavigationDelegate {
     // Sync and Billing already allow this origin. A new scheme requires coordinated server changes.
     static let scheme = "silentsuite-desktop"
     static let login = URL(string: "\(scheme)://app/login/")!
@@ -64,6 +93,14 @@ private final class LocalPages: NSObject, WKURLSchemeHandler, WKNavigationDelega
         return manifest.files
     }()
 
+    static func trusts(_ message: WKScriptMessage) -> Bool {
+        let origin = message.frameInfo.securityOrigin
+        guard message.frameInfo.isMainFrame, origin.protocol == scheme, origin.host == "app", origin.port == 0,
+              let web = message.webView, let pages = web.navigationDelegate as? LocalPages,
+              let url = web.url else { return false }
+        return pages.entry(url)?.contentSecurityPolicy != nil
+    }
+
     private func entry(_ url: URL) -> Entry? {
         guard url.scheme == Self.scheme, url.host == "app", url.port == nil,
               url.user == nil, url.password == nil else { return nil }
@@ -82,6 +119,13 @@ private final class LocalPages: NSObject, WKURLSchemeHandler, WKNavigationDelega
             decisionHandler(.cancel)
             return
         }
+        if action.navigationType == .linkActivated, url.absoluteString == "\(Self.scheme)://app/native/app-lock",
+           let source = webView.url, entry(source)?.contentSecurityPolicy != nil,
+           source.path == "/settings/experimental" || source.path == "/settings/experimental/" {
+            decisionHandler(.cancel)
+            AppLock.shared.showSettings()
+            return
+        }
         if action.navigationType == .linkActivated, url.absoluteString == Self.security,
            let source = webView.url, entry(source) != nil,
            source.path == "/settings/security" || source.path == "/settings/security/" {
@@ -97,8 +141,36 @@ private final class LocalPages: NSObject, WKURLSchemeHandler, WKNavigationDelega
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.load(URLRequest(url: Self.login))
+        // Preserve the page, never its query or fragment. The app shell still checks admission.
+        var target = Self.login
+        if let current = webView.url, entry(current)?.contentSecurityPolicy != nil {
+            target = URL(string: "\(Self.scheme)://app" + current.path(percentEncoded: true)) ?? Self.login
+        }
+        webView.load(URLRequest(url: target))
     }
+
+    #if IOS_FIXTURE
+    private weak var fixtureView: WKWebView?
+    private var recovering = false
+    func observeResume(_ web: WKWebView) {
+        fixtureView = web
+        NotificationCenter.default.addObserver(self, selector: #selector(simulateTermination),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+    }
+
+    @objc private func simulateTermination() {
+        guard let web = fixtureView, web.url?.path == "/contacts" else { return }
+        recovering = true
+        webViewWebContentProcessDidTerminate(web)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if recovering {
+            recovering = false
+            webView.evaluateJavaScript("document.body.append('Recovered page')")
+        }
+    }
+    #endif
 
     // Complete each small local read synchronously on the same actor as stop.
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {

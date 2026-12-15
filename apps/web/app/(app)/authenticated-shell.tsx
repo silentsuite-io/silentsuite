@@ -15,6 +15,8 @@ import { ToastContainer } from '@/app/components/Toast'
 import { FeedbackPrompt } from '@/app/components/feedback-prompt'
 import { EmailVerificationBanner } from '@/app/components/EmailVerificationBanner'
 import { SyncProvider } from '@/app/providers/sync-provider'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { IOSReminders } from '@/app/providers/ios-reminders'
 import { NotificationProvider } from '@/app/providers/notification-provider'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
@@ -34,6 +36,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
   return (
       <SyncProvider key={userId}>
         <NotificationProvider>
+          {isIOSStore && <IOSReminders />}
           {!isAndroidBundle && <ExternalSharingPublisher />}
           <div className="flex h-screen bg-[rgb(var(--background))]">
             {/* Skip navigation link for keyboard/screen reader users */}

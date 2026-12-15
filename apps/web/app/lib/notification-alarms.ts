@@ -1,3 +1,4 @@
+import { clearIOSReminders } from './ios-reminders'
 import { withAccountStorageGuard } from '@/app/lib/account-storage-guard'
 
 // Reminders handed to the service worker (public/notification-worker.js) are
@@ -18,8 +19,8 @@ const ALARM_STORE = 'alarms'
  * deleteDatabase blocked.
  */
 export async function clearScheduledAlarms(current?: () => boolean): Promise<void> {
-  // Finish both operations even if one fails; report a failure only after both settle.
-  const results = await Promise.allSettled([clearReminderRecords(current), clearResponseCaches(current)])
+  // Finish all cleanup before reporting a failure.
+  const results = await Promise.allSettled([clearReminderRecords(current), clearResponseCaches(current), clearIOSReminders(current)])
   for (const result of results) if (result.status === 'rejected') throw result.reason
 }
 

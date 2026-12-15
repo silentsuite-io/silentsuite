@@ -101,6 +101,33 @@ final class SignIn: XCTestCase {
         XCTAssertFalse(web.buttons["New event"].exists)
     }
 
+    func testRecovery() throws {
+        try login("hosted")
+        calendar()
+        follow("Settings")
+        follow("Experimental")
+        let toggle = web.switches["Keep an offline copy on this device"]
+        ready(toggle)
+        toggle.tap()
+        ready(web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Offline copy ready.'")).firstMatch)
+        app.terminate()
+        app.launchArguments = ["-offline"]
+        app.launch()
+        ready(web.links["Settings"])
+        let create = web.buttons.matching(identifier: "New event").firstMatch
+        XCTAssertFalse(create.exists && create.isEnabled)
+        app.terminate()
+        app.launchArguments = ["-simulateTermination"]
+        app.launch()
+        calendar()
+        follow("Contacts")
+        ready(web.staticTexts.matching(identifier: "Contacts").firstMatch)
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        ready(web.staticTexts["Recovered page"])
+        ready(web.staticTexts.matching(identifier: "Contacts").firstMatch)
+    }
+
     func testViews() throws {
         try login("hosted")
         calendar()
@@ -112,6 +139,11 @@ final class SignIn: XCTestCase {
         XCTAssertFalse(web.links.matching(NSPredicate(format: "label BEGINSWITH 'Subscription'")).firstMatch.exists)
         XCTAssertFalse(web.links["Notes"].exists)
         follow("Experimental")
+        follow("App lock")
+        ready(app.buttons["Turn on app lock"])
+        shot("AppLock")
+        app.buttons["Done"].tap()
+        web.swipeDown()
         let notes = web.switches.matching(identifier: "Enable Notes").firstMatch
         ready(notes)
         XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
@@ -130,6 +162,11 @@ final class SignIn: XCTestCase {
         follow("Security")
         follow("Delete my account")
         ready(web.staticTexts["Security handoff verified"])
+        app.terminate()
+        app.launchArguments = ["-appLockEnabled", "YES"]
+        app.launch()
+        ready(app.buttons["Unlock"])
+        XCTAssertFalse(web.exists)
     }
 
     private func expectLogin() {
@@ -143,6 +180,13 @@ final class SignIn: XCTestCase {
         app.launch()
         expectLogin()
         shot("Login")
+        let email = web.textFields.firstMatch
+        email.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        XCTAssertTrue(email.isHittable)
+        XCTAssertLessThanOrEqual(email.frame.maxY, keyboard.frame.minY)
+        shot("Keyboard")
     }
 
     func testTemporary() throws {

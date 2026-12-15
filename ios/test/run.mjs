@@ -55,7 +55,7 @@ function scenario(name, verify, test = name) {
   const before = log('billing').length
   const start = log('sync-a').length
   const screens = {
-    Hosted: ['Calendar'], Views: ['Contacts', 'Tasks', 'Settings', 'Experimental', 'Notes'], Production: ['Login'],
+    Hosted: ['Calendar'], Views: ['Contacts', 'Tasks', 'Settings', 'Experimental', 'AppLock', 'Notes'], Production: ['Login', 'Keyboard'],
   }[name] ?? []
   console.log('Testing', name)
   try {
@@ -141,6 +141,7 @@ try {
   }
 
   fixtures.setBilling('active')
+  scenario('Recovery', summary)
   scenario('Views', summary)
 
   // Rebuild without fixture code or data. Only open the empty sign-in form.

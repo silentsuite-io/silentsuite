@@ -8,11 +8,19 @@ import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 
 const calls = vi.hoisted(() => ({
+  ios: false,
   create: vi.fn(), canWrite: vi.fn(() => true), reconcile: vi.fn(), refreshNotebooks: vi.fn(),
+}))
+vi.mock('@/app/lib/ios-store', async (original) => ({
+  ...await original<typeof import('@/app/lib/ios-store')>(),
+  get isIOSStore() { return calls.ios },
 }))
 vi.mock('@/app/lib/birthday-calendar/trigger', () => ({ requestBirthdayReconcile: calls.reconcile }))
 vi.mock('next/navigation', () => ({ usePathname: () => '/settings/experimental', useRouter: () => ({ refresh: vi.fn() }) }))
-vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: { getState: () => ({ canWrite: calls.canWrite }) } }))
+vi.mock('@/app/stores/use-auth-store', async () => {
+  const { create } = await import('zustand')
+  return { useAuthStore: create(() => ({ canWrite: calls.canWrite })) }
+})
 vi.mock('@/app/stores/use-etebase-store', async () => {
   const { create } = await import('zustand')
   return { useEtebaseStore: create(() => ({
@@ -27,6 +35,7 @@ function renderSettings() {
 }
 
 beforeEach(() => {
+  calls.ios = false
   vi.restoreAllMocks()
   localStorage.clear()
   useExperimentalStore.setState({ hydrated: false, notesAccounts: [], planningAccounts: [], planningDispositions: {}, planningDurations: {}, contactsMapModes: {} })
@@ -44,6 +53,18 @@ it('keeps the language preference off the Experimental page', () => {
   renderSettings()
   expect(screen.getByRole('heading', { name: 'Experimental' })).toBeVisible()
   expect(screen.queryByText('Language')).toBeNull()
+})
+
+it.each([false, true])('offers native app lock only on iOS (iOS = %s)', (ios) => {
+  calls.ios = ios
+  renderSettings()
+  const link = screen.queryByRole('link', { name: 'App lock' })
+  if (ios) {
+    expect(link).toHaveAttribute('href', 'silentsuite-desktop://app/native/app-lock')
+    expect(link).toHaveAccessibleDescription(/Face ID, Touch ID or your passcode/)
+  } else {
+    expect(link).toBeNull()
+  }
 })
 
 describe('Experimental Notes opt-in', () => {

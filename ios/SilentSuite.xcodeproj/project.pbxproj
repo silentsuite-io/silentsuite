@@ -19,7 +19,7 @@
 		A00000000000000000000002 = {
 			isa = PBXGroup;
 			children = (
-				B00000000000000000000001, B00000000000000000000002, B00000000000000000000003,
+				B00000000000000000000001, B0000000000000000000000A, B00000000000000000000009, B0000000000000000000000C, B00000000000000000000002, B0000000000000000000000B, B00000000000000000000003,
 				B00000000000000000000004, B00000000000000000000005, B00000000000000000000008,
 				A00000000000000000000003,
 			);
@@ -52,7 +52,11 @@
 		A00000000000000000000007 = {isa = PBXContainerItemProxy; containerPortal = A00000000000000000000001; proxyType = 1; remoteGlobalIDString = A00000000000000000000004; remoteInfo = SilentSuite; };
 
 		B00000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentSuite/SilentSuite.swift; sourceTree = "<group>"; };
+		B0000000000000000000000A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentSuite/Reminders.swift; sourceTree = "<group>"; };
+		B00000000000000000000009 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentSuite/AppLock.swift; sourceTree = "<group>"; };
+		B0000000000000000000000C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentSuite/ContactShare.swift; sourceTree = "<group>"; };
 		B00000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = folder; path = WebBundle; sourceTree = "<group>"; };
+		B0000000000000000000000B = {isa = PBXFileReference; lastKnownFileType = text.xml; path = SilentSuite/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		B00000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SilentSuiteUITests/SignIn.swift; sourceTree = "<group>"; };
 		B00000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = text; path = SilentSuiteUITests/Fixture.txt; sourceTree = "<group>"; };
 		B00000000000000000000005 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = test/Probes.swift; sourceTree = "<group>"; };
@@ -60,13 +64,17 @@
 		B00000000000000000000007 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = SilentSuiteUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000008 = {isa = PBXFileReference; lastKnownFileType = image.png; path = "../apps/web/public/icon-512.png"; sourceTree = "<group>"; };
 		E00000000000000000000001 = {isa = PBXBuildFile; fileRef = B00000000000000000000001; };
+		E0000000000000000000000A = {isa = PBXBuildFile; fileRef = B0000000000000000000000A; };
+		E00000000000000000000009 = {isa = PBXBuildFile; fileRef = B00000000000000000000009; };
+		E0000000000000000000000C = {isa = PBXBuildFile; fileRef = B0000000000000000000000C; };
 		E00000000000000000000002 = {isa = PBXBuildFile; fileRef = B00000000000000000000002; };
+		E0000000000000000000000B = {isa = PBXBuildFile; fileRef = B0000000000000000000000B; };
 		E00000000000000000000003 = {isa = PBXBuildFile; fileRef = B00000000000000000000003; };
 		E00000000000000000000004 = {isa = PBXBuildFile; fileRef = B00000000000000000000004; };
 		E00000000000000000000005 = {isa = PBXBuildFile; fileRef = B00000000000000000000005; };
 		E00000000000000000000008 = {isa = PBXBuildFile; fileRef = B00000000000000000000008; };
-		C00000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000001, E00000000000000000000005); runOnlyForDeploymentPostprocessing = 0; };
-		C00000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000002, E00000000000000000000008); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000001, E0000000000000000000000A, E00000000000000000000009, E0000000000000000000000C, E00000000000000000000005); runOnlyForDeploymentPostprocessing = 0; };
+		C00000000000000000000002 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000002, E0000000000000000000000B, E00000000000000000000008); runOnlyForDeploymentPostprocessing = 0; };
 		C00000000000000000000003 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000003); runOnlyForDeploymentPostprocessing = 0; };
 		C00000000000000000000004 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (E00000000000000000000004); runOnlyForDeploymentPostprocessing = 0; };
 
@@ -95,6 +103,7 @@
 			isa = XCBuildConfiguration;
 			name = Release;
 			buildSettings = {
+				INFOPLIST_KEY_NSFaceIDUsageDescription = "Use Face ID to unlock SilentSuite on this iPhone.";
 				INFOPLIST_KEY_CFBundleIconFile = "icon-512.png";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

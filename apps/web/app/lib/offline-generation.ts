@@ -37,3 +37,10 @@ export async function wipeOfflineGeneration(generation: string): Promise<boolean
     return false
   }
 }
+
+// WKWebView data may be restored from a backup. The native installation
+// identifier is excluded from backup and forms part of every record's AAD.
+export function iosOfflinePrefix() {
+  const id = (window as Window & { silentSuiteInstallationId?: string }).silentSuiteInstallationId
+  return id && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id + '.' : null
+}

@@ -41,6 +41,19 @@
     "signup": "Sign up"
   },
   "Experiments": {
+    "iosFiles": "File imports and contact sharing",
+    "iosFilesDescription": "Import calendar events (.ics) or contacts (.vcf) from Files. In Contacts, share a name, phone numbers and email addresses as a vCard.",
+    "iosFilesFailed": "Couldn’t save this setting.",
+    "iosCalendarFile": "Import events",
+    "iosContactFile": "Import contacts",
+    "iosShareContact": "Share contact",
+    "iosShareFailed": "Couldn’t open the share sheet.",
+    "iosRemindersTitle": "Reminders on this iPhone",
+    "iosRemindersDescription": "Show alerts for calendar and task reminders without titles. Open SilentSuite to refresh the next 64 reminders for the coming 14 days.",
+    "iosRemindersPermission": "Allow notifications in iPhone Settings for SilentSuite, then try again.",
+    "iosRemindersError": "Could not change reminders. Try again.",
+    "appLockTitle": "App lock",
+    "appLockDescription": "Require Face ID, Touch ID or your passcode when you return to SilentSuite on this iPhone.",
     "map": "Adds a map to Contacts that shows your contacts, with their photo or initials, in the country of their address. Only the country and city of an address are used, and they are matched in your browser against map data that comes with the app, so nothing is sent anywhere. This choice is saved for this account in this browser, not synced to other devices.",
     "cities": "Shows contacts at their city instead, when it matches a place in the map data exactly. Turning the map off turns this off too.",
     "planning": "Adds a tasks sidebar to the calendar on larger screens. Open it next to the calendar and drag a task into a time slot in the week view to add it as an event. These choices are saved for this account in this browser, not synced to other devices.",
@@ -318,6 +331,7 @@
   },
   "SettingsExperimental": {
     "OfflineCopy": {
+      "iphoneDescription": "Save an encrypted copy on this iPhone. You can read it offline for up to seven days after verification. Anyone who can open the app can read it. Signing out removes the copy.",
       "title": "Keep an offline copy on this device",
       "description": "Save an encrypted copy in this browser. Anyone using this browser profile can open your data without signing in again. Offline data may be out of date. Signing out removes the copy.",
       "saving": "Saving your offline copy…",

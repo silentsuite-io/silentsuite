@@ -41,6 +41,19 @@
     "signup": "Registrati"
   },
   "Experiments": {
+    "iosFiles": "Importazione di file e condivisione di contatti",
+    "iosFilesDescription": "Importa eventi (.ics) o contatti (.vcf) da File. In Contatti puoi condividere nome, numeri di telefono e indirizzi email come vCard.",
+    "iosFilesFailed": "Impossibile salvare questa impostazione.",
+    "iosCalendarFile": "Importa eventi",
+    "iosContactFile": "Importa contatti",
+    "iosShareContact": "Condividi contatto",
+    "iosShareFailed": "Impossibile aprire il menu di condivisione.",
+    "iosRemindersTitle": "Promemoria su questo iPhone",
+    "iosRemindersDescription": "Mostra gli avvisi per eventi e attività senza titoli. Apri SilentSuite per aggiornare i prossimi 64 promemoria dei prossimi 14 giorni.",
+    "iosRemindersPermission": "Consenti le notifiche per SilentSuite nelle impostazioni di iPhone, poi riprova.",
+    "iosRemindersError": "Impossibile modificare i promemoria. Riprova.",
+    "appLockTitle": "Blocco app",
+    "appLockDescription": "Usa Face ID, Touch ID o il codice ogni volta che torni a SilentSuite su questo iPhone.",
     "map": "Mostra i contatti sulla mappa con foto o iniziali nel paese del loro indirizzo. Il browser confronta solo paese e città con i dati cartografici inclusi nell’app. Non viene inviato nulla. Questa scelta vale solo per questo account in questo browser.",
     "cities": "Mostra i contatti nella loro città se il nome corrisponde esattamente ai dati della mappa. Disattivando la mappa disattivi anche questa opzione.",
     "planning": "Sugli schermi più grandi puoi aprire una barra delle attività accanto al calendario. Trascina un’attività in una fascia oraria della vista settimanale per creare un evento. Queste scelte valgono solo per questo account in questo browser.",
@@ -318,6 +331,7 @@
   },
   "SettingsExperimental": {
     "OfflineCopy": {
+      "iphoneDescription": "Salva una copia cifrata su questo iPhone. Puoi leggerla offline fino a sette giorni dopo la verifica. Chiunque possa aprire l’app può leggerla. Quando esci, la copia viene eliminata.",
       "title": "Conserva una copia offline su questo dispositivo",
       "description": "Salva una copia crittografata in questo browser. Chiunque usi questo profilo del browser può aprire i tuoi dati senza accedere di nuovo. I dati offline potrebbero non essere aggiornati. Quando esci dal tuo account, la copia viene eliminata.",
       "saving": "Salvataggio della copia offline in corso…",

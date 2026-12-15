@@ -1,11 +1,11 @@
-import { useAuthStore, reminderDeadline } from '../stores/use-auth-store'
+import { useAuthStore, reminderDeadline, iosOfflineDeadline } from '../stores/use-auth-store'
 import { useEtebaseStore } from '../stores/use-etebase-store'
 import { AccountBoundaryChangedError, boundLogoutGeneration, captureSessionBoundary, isCurrentAccountEpoch } from './account-epoch'
 import { isAndroidBundle } from './android-bundle'
 import { readMeta } from './data-cache'
 import { isDesktopBundle } from './desktop-bundle'
 import { isIOSStore } from './ios-store'
-import { offlineGeneration, wipeOfflineGeneration } from './offline-generation'
+import { iosOfflinePrefix, offlineGeneration, wipeOfflineGeneration } from './offline-generation'
 import { devicePurposeKey, secureGetSessionWithIdentity, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
 import { isUserSelfHosted } from './self-hosted'
 import { normalizeServerUrl } from './server-url'
@@ -16,8 +16,6 @@ type Sealed = { iv: Uint8Array<ArrayBuffer>; ct: ArrayBuffer }
 
 function records(entry: PurposeKey, current: () => boolean) {
   const { identity, generation, owner, profile, server, key } = entry
-  // On the web the random generation identifies this local installation of
-  // the profile. Native shells need their own creation identity before use.
   function algorithm(id: string, iv: Uint8Array<ArrayBuffer>) {
     if (!current()) throw new AccountBoundaryChangedError()
     const additionalData = new TextEncoder().encode(JSON.stringify([
@@ -57,12 +55,16 @@ async function loadNames(access: OfflineAccess) {
 }
 
 function deviceContext() {
-  if (isDesktopBundle || isAndroidBundle || isIOSStore || getSessionScope() !== 'device') return null
+  if ((isDesktopBundle && !isIOSStore) || isAndroidBundle || getSessionScope() !== 'device') return null
+  const prefix = isIOSStore ? iosOfflinePrefix() : ''
+  if (prefix === null) return null
   const binding = boundLogoutGeneration()
   const { account, accountFingerprint } = useEtebaseStore.getState()
   if (!binding || !account?.authToken || !account.serverUrl || !accountFingerprint) return null
   const server = account.serverUrl
   const owner = getDeviceOwner()
+  const deadline = () => isIOSStore ? iosOfflineDeadline(owner, serverBase(server))
+    : owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
   const scope = sessionScopeVersion()
   const boundary = captureSessionBoundary(true, binding.value)
   const eligible = (principal?: number) => {
@@ -71,8 +73,10 @@ function deviceContext() {
     return boundary() && binding === boundLogoutGeneration() && isCurrentAccountEpoch(binding.epoch)
       && scope === sessionScopeVersion() && live.account === account && live.accountFingerprint === accountFingerprint
       && serverBase(normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? '')) === serverBase(server)
-      && isUserSelfHosted(server) === (owner === null) && isAuthenticated && user?.id === (owner ?? 'self-hosted')
-      && (owner === null || (user.rememberDevice === true && (reminderDeadline(owner) ?? 0) > Date.now()
+      && (!isIOSStore || (iosOfflinePrefix() === prefix && owner !== null))
+      && (isIOSStore || isUserSelfHosted(server) === (owner === null))
+      && isAuthenticated && user?.id === (isUserSelfHosted(server) ? 'self-hosted' : owner)
+      && (owner === null || (user.rememberDevice === true && (deadline() ?? 0) > Date.now()
         && (!principal || user.etebasePrincipal == null || user.etebasePrincipal === String(principal))))
   }
 
@@ -82,7 +86,7 @@ function deviceContext() {
     return saved.authToken && saved.serverUrl === server && saved.authToken === account.authToken
       && getAccountFingerprint(saved) === accountFingerprint ? saved : null
   }
-  return { eligible, matches, owner, server, accountFingerprint }
+  return { eligible, matches, owner, server, accountFingerprint, prefix, deadline }
 }
 
 // Checking the switch must never create a key, migrate names or contact the server.
@@ -114,9 +118,10 @@ export async function admitOfflineCopy(enable = false) {
     if (enable ? marker !== null : !marker) return null
     if ((await readMeta())?.accountFingerprint !== accountFingerprint || !eligible()) return null
     const rebuildFrom = marker?.startsWith('rebuild:') ? marker.slice('rebuild:'.length) : undefined
+    if (marker && !(rebuildFrom ?? marker).startsWith(device.prefix)) return null
     if (rebuildFrom && !await wipeOfflineGeneration(rebuildFrom)) return null
     const creating = enable || !!rebuildFrom
-    const generation = creating ? crypto.randomUUID() : marker!
+    const generation = creating ? device.prefix + crypto.randomUUID() : marker!
     let admitted = false
     let retired = false
     const current = () => {
@@ -132,7 +137,7 @@ export async function admitOfflineCopy(enable = false) {
     const originals = new Map<string, string | null>()
     const preparing = () => current() || (creating && eligible() && offlineGeneration() === marker
       && [...originals].every(([name, value]) => localStorage.getItem(name) === value))
-    const expires = owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
+    const expires = device.deadline()
     if (!expires) return null
     const entry = await devicePurposeKey(REPLICA_KEY, server, accountFingerprint, expires, preparing, async (session, identity) => {
       const saved = await device.matches(session)

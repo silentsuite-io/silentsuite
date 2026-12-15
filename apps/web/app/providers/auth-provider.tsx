@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef } from 'react'
+import { isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { useAuthStore, watchSignedOutElsewhere } from '@/app/stores/use-auth-store'
 
@@ -37,7 +38,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     restoreSession()
-      .then(() => fetchSubscription())
+      // iOS restore already checked access. Don't delay offline launch with a second network timeout.
+      .then(() => isIOSStore ? undefined : fetchSubscription())
       .finally(() => setIsInitialized(true))
   }, [restoreSession, fetchSubscription])
 
