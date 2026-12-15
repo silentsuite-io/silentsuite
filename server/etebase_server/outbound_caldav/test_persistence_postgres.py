@@ -279,3 +279,28 @@ def test_native_write_racing_busy_add_is_refused(enabled):
     both = only_claimed.model_dump()
     both["changed"].append({"sourceUid": source.uid, "nativeUid": written.uid})
     assert control.busy_add(owner.pk, grant["id"], BusyAdd(**both))["grant"]["phase"] == "fresh"
+
+
+def test_admission_waits_for_a_short_transaction_with_capacity(enabled):
+    from .service import stage_transaction
+
+    owner, source = owner_and_source("synthetic-admission")
+    grant = published(owner, source)
+    ready = Queue()
+
+    def submit():
+        db = connections["default"]
+
+        def observe(execute, sql, params, many, context):
+            if "advisory_xact_lock" in sql:
+                ready.put(db.connection.info.backend_pid)
+            return execute(sql, params, many, context)
+
+        with db.execute_wrapper(observe):
+            return fixtures.do_stage(grant, fixtures.ics(), create=True)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with stage_transaction():
+            second = pool.submit(submit)
+            assert _wait_for_second_writer(connection.connection.info.backend_pid, ready.get(timeout=5), second)
+        assert second.result(timeout=5)["status"] == 102

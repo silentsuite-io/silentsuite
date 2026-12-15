@@ -1254,7 +1254,13 @@ class SiblingRoutesRuntimeTest {
                     }
                 }
                 awaitUnreadable()
-                // Recreate from Main before opening Raw, which also loads the adjacent Revisions tab.
+                // Raw loads Revisions. Returning to Main detaches it before recreation.
+                assertRawText()
+                s.onActivity { a ->
+                    itemScreen(a)!!.requireView().findViewById<androidx.viewpager.widget.ViewPager>(R.id.viewpager)
+                        .setCurrentItem(0, false)
+                }
+                awaitUnreadable()
                 s.recreate()
                 awaitUnreadable()
                 assertRawText()

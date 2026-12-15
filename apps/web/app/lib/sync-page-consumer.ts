@@ -100,7 +100,7 @@ function domainProjection(core: typeof Core, domain: Domain, collectionUid: stri
   })
 }
 
-export function createWebPageConsumer(core: typeof Core, account: unknown, epoch: number, active = () => true, offline?: OfflineResume): SyncPageConsumer {
+export function createWebPageConsumer(core: typeof Core, account: unknown, epoch: number, active = () => true, session?: { offline?: OfflineResume }): SyncPageConsumer {
   type Witness = { item: Item; revision: string | null }
   // An unchanged poll can reuse this index. Local writes publish a fresh SDK map.
   const indexes = new WeakMap<Map<string, any>, Map<string, Map<string, Witness>>>()
@@ -133,19 +133,22 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
     useSyncStore.getState().setPartialLoad(failed > 0, failed)
   }
 
+  const accept: NonNullable<SyncPageConsumer['accepted']> = (type, pages, group) => {
+    const offline = session?.offline
+    const domain = domains.get(type)
+    const state = useEtebaseStore.getState()
+    if (!domain || state.account !== account || !offline?.allowed(type)) return
+    const expected = group ? state.collections[domain].map(c => c.uid) : undefined
+    offline.accepted(type, pages, expected)
+    if (pages.some(({ collection }) => state.collections[domain].find(c => c.uid === collection.uid)?.accessLevel !== collection.accessLevel)) {
+      rediscover()
+    }
+  }
   return {
     active,
     owns: type => domains.has(type),
-    accepted: offline ? (type, pages, group) => {
-      const domain = domains.get(type)
-      const state = useEtebaseStore.getState()
-      if (!domain || state.account !== account || !offline.allowed(type)) return
-      const expected = group ? state.collections[domain].map(c => c.uid) : undefined
-      offline.accepted(type, pages, expected)
-      if (pages.some(({ collection }) => state.collections[domain].find(c => c.uid === collection.uid)?.accessLevel !== collection.accessLevel)) {
-        rediscover()
-      }
-    } : undefined,
+    // Opting in must not reload the page or discard open editors.
+    get accepted() { return session?.offline ? accept : undefined },
     observeStage(type, stage, succeeded, startedAt, error) {
       const domain = domains.get(type)
       if (domain && useEtebaseStore.getState().account === account) {
@@ -161,6 +164,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (state.domainLoadState[domain] !== 'loaded') return true
       // A local create can reach the engine before the next discovery.
       // Its first page needs a new manifest containing the whole group.
+      const offline = session?.offline
       if (!offline?.allowed(type)) return false
       const members = offline.members.get(type)
       return !offline.covered.has(type) || !members || state.collections[domain].some(c => !members.has(c.uid))
@@ -177,11 +181,11 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (!domain || !active() || !isCurrentAccountEpoch(epoch) || (domain === 'notes' && !androidDomainVisible(domain))) return
       const state = useEtebaseStore.getState()
       if (state.account !== account || !state.collections[domain].some(c => c.uid === collectionUid)) return
-      if (offline?.covered.has(type)) return
+      if (session?.offline?.covered.has(type)) return
       if (state.domainLoadState[domain] !== 'failed') publishDomainStatus(domain, 'failed')
     },
     collectionDeleted(type, collectionUid) {
-      if (offline?.current() && active() && domains.has(type) && useEtebaseStore.getState().account === account) {
+      if (session?.offline?.current() && active() && domains.has(type) && useEtebaseStore.getState().account === account) {
         // A 404 may be transient. Only a complete listing authorizes removal.
         rediscover()
         return
@@ -208,6 +212,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
       if (domain === 'notes') notebookReadStarts.set(collectionUid, notebookReadStart())
       const notesAccess = captureAndroidNotesAccess(domain)
       if (!notesAccess()) throw new core.SyncPageDeferred('Notes ownership changed')
+      const offline = session?.offline
       const coverageEpoch = offline?.coverageEpoch(type)
       const before = capture(collectionUid)
       const shownBefore = visibleRows(domain)
@@ -215,7 +220,7 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
         const guard = () => {
           assertCurrentAccountEpoch(epoch)
           const state = useEtebaseStore.getState()
-          if (coverageEpoch !== offline?.coverageEpoch(type)) throw new core.SyncPageDeferred('Offline coverage retired')
+          if (session?.offline !== offline || coverageEpoch !== offline?.coverageEpoch(type)) throw new core.SyncPageDeferred('Offline coverage retired')
           if (!notesAccess() || !active() || !current() || state.account !== account || !state.collections[domain].some(c => c.uid === collectionUid)) {
             throw new core.SyncPageDeferred('Collection changed during sync')
           }

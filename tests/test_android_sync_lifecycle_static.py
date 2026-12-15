@@ -954,8 +954,10 @@ def test_review4_mutation_rebase_pending_copy_and_due_maintenance_contracts():
     assert "hasLifecycleFault(identity.storageKey, service)" in store
     assert "MutationResult.REJECTED" in adapter
     assert "signalPersistenceRetry" in adapter
-    assert "if (input.pending)" in reducer
-    assert "activeRequestId != null" not in reducer.split("if (input.pending)", 1)[1].split("if (status?.activeRequestId", 1)[0]
+    before_request, request_guard, _ = reducer.partition("if (input.permissionReady && status?.activeRequestId != null)")
+    assert request_guard
+    assert "if (input.permissionReady && input.pending)" in before_request
+    assert "activeRequestId != null" not in before_request
     assert "runDueLifecycleMaintenance(deadline)" in activity
     assert "lastImmediateLifecycleDeadline" in activity
     for text in (

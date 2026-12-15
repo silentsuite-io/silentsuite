@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { OfflineCopySetting } from './offline-copy-setting'
 import { useRef, useState } from 'react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
@@ -48,6 +49,7 @@ export function BrowserExperiments() {
 
   return (
     <>
+      <OfflineCopySetting />
       <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
         <div className="flex items-center justify-between gap-4">
           <label htmlFor="enable-notes" className="font-medium text-[rgb(var(--foreground))]">Enable Notes</label>

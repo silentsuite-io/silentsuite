@@ -138,7 +138,7 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
                       >
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-medium text-[rgb(var(--foreground))]">{link.label}</span>
-                          <span className={`mt-0.5 block text-xs ${linkTrialDays ? 'text-amber-700 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`}>
+                          <span className={`mt-0.5 block text-xs ${linkTrialDays ? 'text-amber-800 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`}>
                             {linkTrialDays ? `Free trial · ${linkTrialDays}` : link.hint}
                           </span>
                         </span>
@@ -150,12 +150,12 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
                         aria-current={isActive ? 'page' : undefined}
                         className={`flex min-h-11 items-center rounded-md border-l-2 px-3 text-sm transition-colors ${focusRing} ${
                           isActive
-                            ? 'border-[rgb(var(--primary))] bg-[rgb(var(--primary))]/10 font-medium text-[rgb(var(--foreground))]'
+                            ? 'border-[rgb(var(--primary-text))] bg-[rgb(var(--primary))]/10 font-medium text-[rgb(var(--foreground))]'
                             : 'border-transparent text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))]'
                         }`}
                       >
                         {link.label}
-                        {linkTrialDays && <>{' '}<span className="ml-1 text-xs text-amber-700 dark:text-amber-400">· {linkTrialDays}</span></>}
+                        {linkTrialDays && <>{' '}<span className="ml-1 text-xs text-amber-800 dark:text-amber-400">· {linkTrialDays}</span></>}
                       </DesktopBrowserLink>
                     )}
                   </li>

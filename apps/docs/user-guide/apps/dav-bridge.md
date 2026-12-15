@@ -156,7 +156,7 @@ silentsuite-bridge --reset-dav-password your@email.com
 If you start Bridge from a downloaded file instead of an installed `silentsuite-bridge`
 command, add `--reset-dav-password your@email.com` to that same file's name.
 
-Signing in again after migration keeps the current DAV password.
+Re-authenticating an existing account keeps its generated DAV password. After **Log out** or **Remove**, adding the account again generates a new DAV password. Update each connected app.
 
 You can always find these URLs on the dashboard at `http://localhost:37358/`.
 

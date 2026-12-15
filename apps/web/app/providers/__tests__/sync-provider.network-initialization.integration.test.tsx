@@ -4,6 +4,7 @@ import { useContactStore } from '@/app/stores/use-contact-store'
 import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ReportProblemPage from '@/app/(app)/settings/report/page'
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }))
 import { PartialLoadBanner } from '@/app/components/partial-load-banner'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
 import { activityOwner, establishReportSelection, takeReportSelection } from '@/app/lib/sync-activity'

@@ -251,9 +251,6 @@ If another device changed the note first, the notebook became read-only for you,
 - Text that cannot sync from its notebook, for example after you lose access to a shared notebook or when a conflicted copy conflicts again, is kept under **Unsynced text** in the notebook list. There, depending on why the text is kept, you can copy it, send it again with **Try again**, or discard it. Text that cannot be read can only be discarded together with all of the account's unsynced Notes text, in **Settings**, **Unsynced Notes**.
 - If you discard text, under **Unsynced text** or by deleting or leaving its notebook, while an editor still showing that text has changes not yet saved, that editor does not save them: it says the text was discarded, and what it shows stays on screen so you can copy it. An editor showing other text, such as one opened on the synced version of the note, keeps saving, and so does one open on text that could not be read.
 - If a discard of all unsynced Notes text in **Settings**, **Unsynced Notes** did not finish, no note can be edited until you finish it there.
-- Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
-- Android sign-out stops sync and removes the selected account from this device. The corresponding session on the server remains valid until it expires or is revoked separately.
-- Android's own account settings cannot remove the account while it has Notes changes that have not synced or cannot be read. If notifications are allowed for the app, it shows an **Account not removed** notification. **Settings**, **Unsynced Notes** lists the account until it can be removed.
 
 ### How notes sync
 
@@ -274,6 +271,14 @@ With the default settings, an edit you save on mobile data waits for Wi-Fi unles
 - Coming back onto Wi-Fi does not sync notes on its own, and there is no separate background schedule for notes yet. If the other services do not sync on this device, notes refresh when you open the Notes screen, save a note, pull to refresh, tap **Refresh**, or tap **Sync now** on the account screen, as the settings above allow.
 - If **Sync over WiFi only** (under **Settings**, **Sync**) is on for the account, notes sync by themselves only on Wi-Fi, whatever **Automatic Notes sync** says. If a network name is also saved there under **Saved WiFi network**, notes do not sync by themselves until you remove it, because Android does not give the app network names. Neither affects syncs you start.
 - When notes are not syncing by themselves on the connection Android reports, the notebook list says so in one line, including whether pulling down will sync now, and the Notes row on the account screen says **Waiting for Wi-Fi**.
+
+## Sign Out
+
+Android sign-out stops sync and removes the selected account from this device. The corresponding session on the server remains valid until it expires or is revoked separately.
+
+Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
+
+Android's own account settings cannot remove the account while it has Notes changes that have not synced or cannot be read. If notifications are allowed for the app, it shows an **Account not removed** notification. **Settings**, **Unsynced Notes** lists the account until it can be removed.
 
 ## Source Code
 

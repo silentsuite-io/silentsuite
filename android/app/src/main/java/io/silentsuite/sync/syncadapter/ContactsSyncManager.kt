@@ -58,7 +58,6 @@ import java.util.logging.Level
  */
 class ContactsSyncManager
 constructor(context: Context, account: Account, settings: AccountSettings, extras: Bundle, authority: String, private val provider: ContentProviderClient, result: SyncResult, localAddressBook: LocalAddressBook, private val remote: HttpUrl) : SyncManager<LocalAddress>(context, account, settings, extras, authority, result, localAddressBook.url, CollectionInfo.Type.ADDRESS_BOOK, localAddressBook.mainAccount.name) {
-    private val resourceDownloader: ResourceDownloader
 
     protected override val syncErrorTitle: String
         get() = context.getString(R.string.sync_error_contacts, account.name)
@@ -68,7 +67,6 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 
     init {
         localCollection = localAddressBook
-        resourceDownloader = ResourceDownloader(context)
     }
 
     /**
@@ -244,7 +242,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         if (cached == null || cached.item.isDeleted)
             throw ContactsStorageException("Authoritative cached read-only contact is unavailable")
 
-        val remote = Contact.fromReader(StringReader(cached.content), resourceDownloader)
+        val remote = Contact.fromReader(StringReader(cached.content), null)
         if (remote.isEmpty())
             throw ContactsStorageException("Authoritative cached read-only contact is invalid")
 
@@ -498,7 +496,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
             Logger.log.info("Keeping a local change made during this listing for the next upload")
             // A locally edited group still takes the server's member list as its merge baseline.
             if (local is LocalGroup)
-                Contact.fromReader(StringReader(String(item.content)), resourceDownloader).firstOrNull()
+                Contact.fromReader(StringReader(String(item.content)), null).firstOrNull()
                     ?.takeIf { it.group }
                     ?.let { local.stagePendingMembers(it) }
             return
@@ -507,7 +505,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         if (!item.isDeleted) {
             val inputReader = StringReader(String(item.content))
 
-            val contacts = Contact.fromReader(inputReader, resourceDownloader)
+            val contacts = Contact.fromReader(inputReader, null)
             if (contacts.size == 0) {
                 Logger.log.warning("Received VCard without data, ignoring")
                 return
@@ -581,7 +579,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return local
     }
 
-    // downloader helper class
+    // Used by local import only. Sync must never contact hosts named in a vCard.
 
     class ResourceDownloader(internal var context: Context) : Contact.Downloader {
 

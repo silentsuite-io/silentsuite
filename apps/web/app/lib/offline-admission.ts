@@ -6,7 +6,7 @@ import { readMeta } from './data-cache'
 import { isDesktopBundle } from './desktop-bundle'
 import { isIOSStore } from './ios-store'
 import { offlineGeneration, wipeOfflineGeneration } from './offline-generation'
-import { devicePurposeKey, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
+import { devicePurposeKey, secureGetSessionWithIdentity, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
 import { isUserSelfHosted } from './self-hosted'
 import { normalizeServerUrl } from './server-url'
 import { getDeviceOwner, getSessionScope, NAME_STORE_KEYS, publishPrivateNames, sessionScopeVersion } from './session-scope'
@@ -56,9 +56,7 @@ async function loadNames(access: OfflineAccess) {
   return values
 }
 
-// Called only after normal authentication. This grants no sync or edit rights.
-// Only explicit opt-in and recovery of that same account may create a key.
-export async function admitOfflineCopy(enable = false) {
+function deviceContext() {
   if (isDesktopBundle || isAndroidBundle || isIOSStore || getSessionScope() !== 'device') return null
   const binding = boundLogoutGeneration()
   const { account, accountFingerprint } = useEtebaseStore.getState()
@@ -67,8 +65,7 @@ export async function admitOfflineCopy(enable = false) {
   const owner = getDeviceOwner()
   const scope = sessionScopeVersion()
   const boundary = captureSessionBoundary(true, binding.value)
-  let principal: number | undefined
-  const eligible = () => {
+  const eligible = (principal?: number) => {
     const { user, isAuthenticated } = useAuthStore.getState()
     const live = useEtebaseStore.getState()
     return boundary() && binding === boundLogoutGeneration() && isCurrentAccountEpoch(binding.epoch)
@@ -79,6 +76,34 @@ export async function admitOfflineCopy(enable = false) {
         && (!principal || user.etebasePrincipal == null || user.etebasePrincipal === String(principal))))
   }
 
+  const matches = async (session: string) => {
+    const { getAccountFingerprint, restoreSession } = await import('@silentsuite/core')
+    const saved = await restoreSession(server, session)
+    return saved.authToken && saved.serverUrl === server && saved.authToken === account.authToken
+      && getAccountFingerprint(saved) === accountFingerprint ? saved : null
+  }
+  return { eligible, matches, owner, server, accountFingerprint }
+}
+
+// Checking the switch must never create a key, migrate names or contact the server.
+export async function canOfferOfflineCopy() {
+  const device = deviceContext()
+  if (!device?.eligible()) return false
+  const stored = await secureGetSessionWithIdentity()
+  if (!stored || !device.eligible(stored.identity?.id)) return false
+  const saved = await device.matches(stored.session)
+  return !!saved && device.eligible(stored.identity?.id)
+    && (stored.identity ? stored.identity.username === saved.user?.username : device.owner === null)
+}
+
+// Called only after normal authentication. This grants no sync or edit rights.
+// Only explicit opt-in and recovery of that same account may create a key.
+export async function admitOfflineCopy(enable = false) {
+  const device = deviceContext()
+  if (!device) return null
+  const { owner, server, accountFingerprint } = device
+  let principal: number | undefined
+  const eligible = () => device.eligible(principal)
   try {
     if (!eligible()) return null
     const marker = offlineGeneration()
@@ -110,10 +135,8 @@ export async function admitOfflineCopy(enable = false) {
     const expires = owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
     if (!expires) return null
     const entry = await devicePurposeKey(REPLICA_KEY, server, accountFingerprint, expires, preparing, async (session, identity) => {
-      const { getAccountFingerprint, restoreSession } = await import('@silentsuite/core')
-      const saved = await restoreSession(server, session)
-      if (!preparing() || !saved.authToken || saved.serverUrl !== server || saved.authToken !== account.authToken
-        || getAccountFingerprint(saved) !== accountFingerprint) return null
+      const saved = await device.matches(session)
+      if (!saved?.authToken || !preparing()) return null
       if (!identity && enable && owner === null) {
         identity = await fetchWhoami(server, saved.authToken, { redirect: 'error', signal: AbortSignal.timeout(5000) })
       }

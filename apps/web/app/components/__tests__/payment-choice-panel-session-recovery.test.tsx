@@ -1,5 +1,7 @@
 import React from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { NextIntlClientProvider } from 'next-intl'
+import messages from '@/messages/en.json'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PaymentChoicePanel from '../payment-choice-panel'
 import LoginPage from '../../(auth)/login/page'
@@ -77,6 +79,12 @@ function installTransport(input: { flow?: typeof retainedFlow | null; reject?: s
 }
 const at = (path: string) => calls.filter(call => call.path === path)
 const renderPanel = () => render(<PaymentChoicePanel onSuccess={vi.fn()} />)
+const renderLogin = () =>
+  render(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <LoginPage />
+    </NextIntlClientProvider>,
+  )
 
 beforeEach(() => {
   calls = []
@@ -114,7 +122,7 @@ describe('rendered Billing session recovery', () => {
   it('keeps existing login usable before authentication and returns a newly signed-in account to subscription settings', async () => {
     useAuthStore.setState({ user: null, isAuthenticated: false })
     navigation.query = 'returnTo=%2Fsettings%2Fsubscription'
-    render(<LoginPage />)
+    renderLogin()
     expect(await screen.findByLabelText('Email address')).toBeInTheDocument()
     expect(navigation.replace).not.toHaveBeenCalled()
     await act(async () => { useAuthStore.setState({ user: ACCOUNT, isAuthenticated: true }) })
@@ -189,7 +197,7 @@ describe('rendered Billing session recovery', () => {
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     panel.unmount()
     navigation.query = destination.searchParams.toString()
-    render(<LoginPage />)
+    renderLogin()
     expect(await screen.findByLabelText('Email address')).toBeInTheDocument()
     expect(navigation.replace).not.toHaveBeenCalled()
   })

@@ -450,6 +450,21 @@ export function editVCardProperty(line: string, change: { value?: string; parame
   return `${[name, ...params].join(';')}:${value}`;
 }
 
+// In the editor, commas separate nicknames. Escape literal commas and backslashes
+// so changing one name cannot turn its neighbor into part of the same name.
+export function readNicknameList(line: string): string {
+  const prop = parseProperty(line);
+  return splitCommaValues(prop.value).map(part =>
+    propertyText(prop, part, false).replace(/[\\,]/g, '\\$&')
+  ).join(',');
+}
+
+export function writeNicknameList(value: string): string {
+  return splitCommaValues(value).map(part =>
+    escapeText(part.replace(/\\([\\,])/g, '$1'))
+  ).join(',');
+}
+
 export function readVCardPropertyValue(line: string, textValue: boolean): string {
   const prop = parseProperty(line);
   return textValue || prop.params.ENCODING ? propertyText(prop, prop.value, false) : prop.value;

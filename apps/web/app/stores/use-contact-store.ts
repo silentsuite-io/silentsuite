@@ -31,6 +31,7 @@ interface NewContact {
   birthdayIsText?: boolean
   photoUrl?: string | null
   photoSourceLine?: string
+  photoIsUri?: boolean
   categories?: string[]
   favorite?: boolean
   unknownProperties?: string[]
@@ -109,6 +110,7 @@ function buildContact(input: NewContact, uid: string, now: Date): Contact {
     birthday: input.birthday ?? null,
     ...(input.birthdayIsText === true && input.birthday ? { birthdayIsText: true } : {}),
     photoUrl: input.photoUrl ?? null,
+    ...(input.photoIsUri ? { photoIsUri: true } : {}),
     ...(input.photoSourceLine ? { photoSourceLine: input.photoSourceLine } : {}),
     categories: input.categories ?? [],
     favorite: input.favorite ?? false,
@@ -743,6 +745,7 @@ export const useContactStore = create<ContactState & ContactActions>()(
             collectionUid: target.listId,
             conditional: true,
             expectedRevision: target.revision,
+            ...(settledRefusal ? { offlineAllowed: false } : {}),
           })
           if (!isCurrentAccountEpoch(accountEpoch) || outcome === false) return false
         } catch (err) {

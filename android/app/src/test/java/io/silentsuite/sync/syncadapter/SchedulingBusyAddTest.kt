@@ -1,5 +1,6 @@
 package io.silentsuite.sync.syncadapter
 
+import io.silentsuite.sync.model.CollectionInfo
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -14,6 +15,24 @@ import java.time.Instant
 import java.time.ZoneId
 
 class SchedulingBusyAddTest {
+    @Test fun nonCalendarBatchesNeverBuildReportEntries() {
+        for (type in listOf(CollectionInfo.Type.ADDRESS_BOOK, CollectionInfo.Type.TASKS)) {
+            val report = CalendarUploadReport<Int>(type)
+            repeat(3) {
+                repeat(100) { report.record { error("unexpected report entry") } }
+            }
+            assertTrue(report.complete().isEmpty())
+        }
+    }
+
+    @Test fun oversizedCalendarRunNeverReportsAPartialBatch() {
+        val report = CalendarUploadReport<Int>(CollectionInfo.Type.CALENDAR)
+        repeat(SchedulingBusyAdd.MAX_CHANGED) { index -> report.record { index } }
+        assertEquals((0 until SchedulingBusyAdd.MAX_CHANGED).toList(), report.complete())
+        repeat(2) { report.record { error("report is already full") } }
+        assertTrue(report.complete().isEmpty())
+    }
+
     private val calendar = "calendarAAAAAAAAAAAAAAAAAAAAAAAA"
     private val other = "calendarBBBBBBBBBBBBBBBBBBBBBBBB"
     private val item = "itemAAAAAAAAAAAAAAAAAAAAAAAAAAAA"

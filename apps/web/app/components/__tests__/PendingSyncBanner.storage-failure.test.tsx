@@ -30,7 +30,9 @@ const etebaseState = vi.hoisted(() => ({
 }))
 
 vi.mock('@/app/stores/use-sync-store', () => ({
-  useSyncStore: (selector: (state: typeof syncState) => unknown) => selector(syncState),
+  useSyncStore: Object.assign((selector: (state: typeof syncState) => unknown) => selector(syncState), {
+    setState: (counts: Partial<typeof syncState>) => Object.assign(syncState, counts),
+  }),
 }))
 
 vi.mock('@/app/stores/use-etebase-store', () => ({
@@ -144,6 +146,17 @@ async function keptIds(): Promise<string[]> {
 }
 
 describe('PendingSyncBanner when the queue cannot be read', () => {
+  it('restores failed-change controls on the first successful Retry', async () => {
+    await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'cal-1', tempId: 'temp-1' }, guard())
+    for (let attempt = 0; attempt < 3; attempt++) await replay(async () => { throw new Error('refused') }, guard())
+    vi.mocked(getAll).mockRejectedValueOnce(new DOMException('closed', 'AbortError'))
+    renderWithIntl(<PendingSyncBanner />)
+    await screen.findByText(text.heldUnlisted)
+    fireEvent.click(screen.getByRole('button', { name: text.retry }))
+    await waitFor(() => expect(syncState.failedQueueCount).toBe(1))
+    expect(screen.getByRole('button', { name: text.retry })).toBeInTheDocument()
+  })
+
   it('says held changes cannot be listed, and its Retry reads again and clears the row once the read works', async () => {
     failure = failCommits('UnknownError', { storeName: 'mutations', includeReadOnlyWork: true, count: 1 })
     const { container } = renderWithIntl(<PendingSyncBanner />)

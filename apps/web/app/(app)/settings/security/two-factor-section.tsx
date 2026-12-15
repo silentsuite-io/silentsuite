@@ -200,7 +200,7 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
 
   const finishCodes = () => {
     reset({ kind: 'idle' })
-    reload()
+    reload({ unconfirmed: true })
   }
 
   const copyText = (text: string) => { void navigator.clipboard?.writeText(text).catch(() => undefined) }

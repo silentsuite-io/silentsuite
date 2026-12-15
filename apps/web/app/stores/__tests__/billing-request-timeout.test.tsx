@@ -1,5 +1,5 @@
 // Session refresh and subscription reads that Billing accepts but never answers:
-// each request, body read included, ends after 5 seconds and is handled as a
+// each request, body read included, ends at its deadline and is handled as a
 // dropped connection, except that restore skips its sign-out cleanup after a
 // timeout.
 // Server answers within the limit keep their branches. Real auth store and
@@ -23,6 +23,7 @@ import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { setSessionScope } from '@/app/lib/session-scope'
 
 const LIMIT_MS = 5_000
+const REFRESH_MS = 15_000
 const KEY = 'etebase_session'
 const SESSION = 'SYNTHETIC-SESSION-REMEMBERED'
 const REMEMBERED_MARKER = 'silentsuite-hosted-validation-remembered'
@@ -160,7 +161,7 @@ beforeEach(async () => {
   setSessionScope(null)
   useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false, error: null, pendingSignup: null, subscriptionStatus: null })
   // IndexedDB (fake-indexeddb) schedules with setImmediate, which stays real.
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
 })
 
 afterEach(() => {
@@ -172,13 +173,13 @@ describe('hosted restore when the refresh never answers', () => {
   it.each([
     ['the response never arrives', hang],
     ['the headers arrive and the body never does', bodyHang],
-  ] as const)('enters billing-unavailable mode on a remembered device 5 seconds in: %s', async (_label, reply) => {
+  ] as const)('enters billing-unavailable mode on a remembered device 15 seconds in: %s', async (_label, reply) => {
     await seedRememberedDevice()
     replies.refresh.push(reply)
     const restore = await startRestore()
     expect(calls[0]).toMatchObject({ kind: 'refresh', method: 'POST' })
 
-    await vi.advanceTimersByTimeAsync(LIMIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS - 1)
     expect(restore.settled).toBe(false)
     expect(snapshot()).toMatchObject({ isLoading: true, isAuthenticated: false, subscriptionStatus: null })
     expect(calls[0].signal?.aborted).toBe(false)
@@ -191,12 +192,12 @@ describe('hosted restore when the refresh never answers', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('shows sign-in 5 seconds in when no session is stored', async () => {
+  it('shows sign-in 15 seconds in when no session is stored', async () => {
     replies.refresh.push(hang)
     const restore = await startRestore()
     expect(await secureGet(KEY, { storedOnly: true })).toBeNull()
 
-    await vi.advanceTimersByTimeAsync(LIMIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS - 1)
     expect(restore.settled).toBe(false)
     expect(snapshot()).toMatchObject({ isLoading: true })
     await vi.advanceTimersByTimeAsync(1)
@@ -205,13 +206,13 @@ describe('hosted restore when the refresh never answers', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('takes the 503 branch 5 seconds in when a 503 body never arrives', async () => {
+  it('takes the 503 branch 15 seconds in when a 503 body never arrives', async () => {
     await seedRememberedDevice()
     // A real clone() of a stalled body: the abort must reach the clone the problem is read from.
     replies.refresh.push(stalledBody(503, { 'Retry-After': '1' }))
     const restore = await startRestore()
 
-    await vi.advanceTimersByTimeAsync(LIMIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS - 1)
     expect(restore.settled).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     await until(() => restore.settled)
@@ -223,14 +224,14 @@ describe('hosted restore when the refresh never answers', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('ends a refresh-unconfirmed retry 5 seconds in when its 503 body never arrives', async () => {
+  it('ends a refresh-unconfirmed retry 15 seconds in when its 503 body never arrives', async () => {
     await seedRememberedDevice()
     replies.refresh.push(refreshUnconfirmed, stalledBody(503, { 'Retry-After': '1' }))
     const restore = await startRestore()
 
     await vi.advanceTimersByTimeAsync(1_000)
     expect(calls).toHaveLength(2)
-    await vi.advanceTimersByTimeAsync(LIMIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS - 1)
     expect(restore.settled).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     await until(() => restore.settled)
@@ -251,7 +252,7 @@ describe('hosted restore when the refresh never answers', () => {
       await vi.advanceTimersByTimeAsync(1_000)
       expect(calls).toHaveLength(request)
     }
-    await vi.advanceTimersByTimeAsync(LIMIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS - 1)
     expect(restore.settled).toBe(false)
     expect(snapshot()).toMatchObject({ isLoading: true, error: null })
 
@@ -264,6 +265,27 @@ describe('hosted restore when the refresh never answers', () => {
     expect(calls).toHaveLength(hungRequest)
   })
 
+  it.each([false, true])('confirms the full user on a slow refresh (initial timeout: %s)', async timeout => {
+    await seedRememberedDevice()
+    if (timeout) replies.refresh.push(hang)
+    replies.refresh.push(answer(200, { ...account, isAdmin: true, rememberDevice: true }, 6_000))
+    replies.subscription.push(answer(200, { status: 'active' }), answer(200, { status: 'active' }))
+    render(<AuthProvider><div>workspace</div></AuthProvider>)
+    await until(() => calls.length === 1)
+    if (timeout) {
+      await vi.advanceTimersByTimeAsync(REFRESH_MS)
+      await until(() => screen.queryByText('workspace') !== null)
+      expect(snapshot().subscriptionStatus).toBe('active')
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(billingCalls('refresh')).toHaveLength(2)
+    }
+    await vi.advanceTimersByTimeAsync(6_000)
+    await until(() => useAuthStore.getState().user?.isAdmin === true)
+    expect(useAuthStore.getState().user?.email).toBe(account.email)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(billingCalls('refresh')).toHaveLength(timeout ? 2 : 1)
+  })
+
   it('ends the startup spinner when the refresh and the subscription read both hang', async () => {
     await seedRememberedDevice()
     replies.refresh.push(hang)
@@ -272,7 +294,7 @@ describe('hosted restore when the refresh never answers', () => {
     expect(screen.getByText(SPINNER)).toBeInTheDocument()
     await until(() => calls.length === 1)
 
-    await vi.advanceTimersByTimeAsync(LIMIT_MS)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS)
     await until(() => billingCalls('subscription').length === 1)
     expect(snapshot()).toMatchObject({ isLoading: false, isAuthenticated: true, subscriptionStatus: 'billing_unavailable', userId: account.id })
     // The provider also waits for the subscription read.
@@ -288,12 +310,12 @@ describe('hosted restore when the refresh never answers', () => {
     expect(snapshot()).toMatchObject({ isAuthenticated: true, subscriptionStatus: 'billing_unavailable', userId: account.id })
   })
 
-  it('counts a 401 that would arrive after 5 seconds as no answer on a remembered device', async () => {
+  it('counts a 401 that would arrive after 15 seconds as no answer on a remembered device', async () => {
     await seedRememberedDevice()
-    replies.refresh.push(answer(401, {}, LIMIT_MS + 1_000))
+    replies.refresh.push(answer(401, {}, REFRESH_MS + 1_000))
     const restore = await startRestore()
 
-    await vi.advanceTimersByTimeAsync(LIMIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS - 1)
     expect(restore.settled).toBe(false)
     expect(snapshot()).toMatchObject({ isLoading: true, isAuthenticated: false })
     await vi.advanceTimersByTimeAsync(1)
@@ -317,13 +339,13 @@ describe('hosted restore without a valid remembered marker', () => {
 
   it.each([
     ['the refresh never answers', hang],
-    ['the refresh would answer 200 after 6 seconds', answer(200, { ...account, rememberDevice: true, onboardedAt: null }, LIMIT_MS + 1_000)],
-  ] as const)('signs out 5 seconds in and keeps the stored session when %s', async (_label, reply) => {
+    ['the refresh would answer 200 after 16 seconds', answer(200, { ...account, rememberDevice: true, onboardedAt: null }, REFRESH_MS + 1_000)],
+  ] as const)('signs out 15 seconds in and keeps the stored session when %s', async (_label, reply) => {
     await seedExpiredMarker()
     replies.refresh.push(reply)
     const restore = await startRestore()
 
-    await vi.advanceTimersByTimeAsync(LIMIT_MS - 1)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS - 1)
     expect(restore.settled).toBe(false)
     expect(await secureGet(KEY, { storedOnly: true })).toBe(SESSION)
     expect(localStorage.getItem(INVALIDATED)).toBeNull()
@@ -358,7 +380,7 @@ describe('hosted restore without a valid remembered marker', () => {
 })
 
 describe('hosted restore when the server answers', () => {
-  const ANSWER_AT = LIMIT_MS - 1_000
+  const ANSWER_AT = REFRESH_MS - 1_000
   const branches = [
     { status: 200, body: { ...account, rememberDevice: true, emailVerified: true, onboardedAt: null }, expected: { isLoading: false, isAuthenticated: true, subscriptionStatus: null, userId: account.id, error: null }, stored: SESSION, deletes: 0 },
     { status: 401, body: {}, expected: signedOut, stored: null, deletes: 1 },
@@ -495,7 +517,7 @@ describe('billing-unavailable retry', () => {
     ['subscription', 'the response never arrives', hang],
     ['refresh', 'the body never arrives', bodyHang],
     ['subscription', 'the body never arrives', bodyHang],
-  ] as const)('gives up 5 seconds into a %s request when %s', async (hung, _label, reply) => {
+  ] as const)('gives up at the deadline for a %s request when %s', async (hung, _label, reply) => {
     await startDegraded()
     if (hung === 'refresh') {
       replies.refresh.push(reply)
@@ -507,7 +529,7 @@ describe('billing-unavailable retry', () => {
     await until(() => billingCalls(hung).length === 1)
     await vi.advanceTimersByTimeAsync(0)
 
-    await vi.advanceTimersByTimeAsync(LIMIT_MS - 1)
+    await vi.advanceTimersByTimeAsync((hung === 'refresh' ? REFRESH_MS : LIMIT_MS) - 1)
     expect(retry.settled).toBe(false)
     await vi.advanceTimersByTimeAsync(1)
     await until(() => retry.settled)

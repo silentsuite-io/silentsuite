@@ -1,4 +1,4 @@
-import { editVCardProperty, escapeVCardText, parseProperty, readVCardPropertyValue } from '@silentsuite/core/utils/vcard-parser'
+import { editVCardProperty, escapeVCardText, parseProperty, readNicknameList, readVCardPropertyValue, writeNicknameList } from '@silentsuite/core/utils/vcard-parser'
 
 // Keep extended properties on their original content lines. Older cached contacts
 // and imported cards can then be edited without migrating or rebuilding metadata.
@@ -38,7 +38,7 @@ function isText(field: PropertyField, params: Record<string, string>) {
   return !uriFields.has(field) && !['gender', 'coordinates'].includes(field)
 }
 
-export function extendedRows(lines: string[]) {
+export function extendedRows(lines: string[], editing = true) {
   const parsed = lines.map(parseProperty)
   const labels = new Map<string, number>()
   parsed.forEach((prop, i) => { if (prop.group && prop.name === 'X-ABLABEL') labels.set(prop.group, i) })
@@ -47,7 +47,7 @@ export function extendedRows(lines: string[]) {
     if (!field) return []
     const labelIndex = labels.get(prop.group)
     const groupLabel = labelIndex !== undefined ? readVCardPropertyValue(lines[labelIndex], true).replace(/^_\$!<(.*)>!\$_$/, '$1') : ''
-    return [{ field, index, labelIndex, value: readVCardPropertyValue(lines[index], isText(field, prop.params)),
+    return [{ field, index, labelIndex, value: editing && prop.name === 'NICKNAME' ? readNicknameList(lines[index]) : readVCardPropertyValue(lines[index], isText(field, prop.params)),
       label: groupLabel || prop.params['SERVICE-TYPE']?.replace(/\^([n^'])/gi, (_, c: string) => c === "'" ? '"' : c.toLowerCase() === 'n' ? '\n' : '^') || prop.params.TYPE || (prop.name === 'X-SPOUSE' ? 'spouse' : '') }]
   })
 }
@@ -65,6 +65,10 @@ export function changeProperty(lines: string[], field: PropertyField, index: num
     }
   }
   let value = change.value
+  if (value !== undefined && prop.name === 'NICKNAME') {
+    value = writeNicknameList(value)
+    text = false
+  }
   if (value && prop.name === 'GENDER' && !/^(?:[MFONU]?)(?:;|$)/i.test(value)) {
     // A free-form gender identity is the second GENDER component.
     value = ';' + escapeVCardText(value)

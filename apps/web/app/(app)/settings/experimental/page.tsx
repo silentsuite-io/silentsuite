@@ -44,6 +44,7 @@ function ExperimentalSettings() {
 }
 
 function ContactsMapSetting() {
+  const t = useTranslations('Experiments')
   const mode = useContactsMapMode()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const hydrated = useExperimentalStore((state) => state.hydrated)
@@ -63,7 +64,7 @@ function ContactsMapSetting() {
   return (
     <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
       <div className="flex items-center justify-between gap-4">
-        <label htmlFor="enable-contacts-map" className="font-medium text-[rgb(var(--foreground))]">Contacts map</label>
+        <label htmlFor="enable-contacts-map" className="font-medium text-[rgb(var(--foreground))]">{t('mapTitle')}</label>
         <input
           id="enable-contacts-map"
           type="checkbox"
@@ -72,19 +73,16 @@ function ContactsMapSetting() {
           disabled={disabled}
           onChange={() => save(mode === 'off' ? 'countries' : 'off')}
           aria-describedby="contacts-map-experiment-description"
-          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
         />
       </div>
       <p id="contacts-map-experiment-description" className="text-sm text-[rgb(var(--muted))]">
-        Adds a map to Contacts that shows your contacts, with their photo or initials, in the country of their address.
-        Only the country and city of an address are used, and they are matched in your browser against map data that
-        comes with the app, so nothing is sent anywhere. This choice is saved for this account in this browser, not
-        synced to other devices.
+        {t('map')}
       </p>
       {mode !== 'off' && (
         <div className="space-y-1 border-t border-[rgb(var(--border))] pt-3">
           <div className="flex items-center justify-between gap-4">
-            <label htmlFor="enable-contacts-map-cities" className="text-sm font-medium text-[rgb(var(--foreground))]">Show cities</label>
+            <label htmlFor="enable-contacts-map-cities" className="text-sm font-medium text-[rgb(var(--foreground))]">{t('showCities')}</label>
             <input
               id="enable-contacts-map-cities"
               type="checkbox"
@@ -93,12 +91,11 @@ function ContactsMapSetting() {
               disabled={disabled}
               onChange={() => save(mode === 'cities' ? 'countries' : 'cities')}
               aria-describedby="contacts-map-cities-description"
-              className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+              className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
             />
           </div>
           <p id="contacts-map-cities-description" className="text-sm text-[rgb(var(--muted))]">
-            Shows contacts at their city instead, when it matches a place in the map data exactly. Turning the map off
-            turns this off too.
+            {t('cities')}
           </p>
         </div>
       )}
@@ -114,6 +111,7 @@ const PLANNING_CHOICES: Array<{ value: PlanningDisposition; label: string }> = [
 ]
 
 function PlanningSetting() {
+  const t = useTranslations('Experiments')
   const enabled = usePlanningEnabled()
   const disposition = usePlanningDisposition()
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -134,7 +132,7 @@ function PlanningSetting() {
   return (
     <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
       <div className="flex items-center justify-between gap-4">
-        <label htmlFor="enable-planning" className="font-medium text-[rgb(var(--foreground))]">Planning view</label>
+        <label htmlFor="enable-planning" className="font-medium text-[rgb(var(--foreground))]">{t('planningTitle')}</label>
         <input
           id="enable-planning"
           type="checkbox"
@@ -143,13 +141,11 @@ function PlanningSetting() {
           disabled={disabled}
           onChange={() => save(() => useExperimentalStore.getState().setPlanningEnabled(fingerprint!, !enabled))}
           aria-describedby="planning-experiment-description"
-          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
+          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]"
         />
       </div>
       <p id="planning-experiment-description" className="text-sm text-[rgb(var(--muted))]">
-        Adds a tasks sidebar to the calendar on larger screens. Open it next to the calendar and drag a task into a time
-        slot in the week view to add it as an event. These choices are saved for this account in this browser, not
-        synced to other devices.
+        {t('planning')}
       </p>
       {enabled && <PlanningDurationSetting disabled={disabled} save={save} fingerprint={fingerprint} />}
       {enabled && (

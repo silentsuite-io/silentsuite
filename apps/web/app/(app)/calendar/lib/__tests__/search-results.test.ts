@@ -30,6 +30,14 @@ const iso = (d: Date | undefined) => d?.toISOString()
 describe('toSearchResults (WEB-17)', () => {
   const now = at('2026-11-27T12:00:00.000Z')
 
+  it('orders floating times alongside instants in the display zone', () => {
+    const floating = calendarEvent({ floating: true, timezone: undefined, startDate: new Date(2026, 10, 27, 0, 15) })
+    const later = calendarEvent({ startDate: at('2026-11-26T23:30:00Z') })
+    const results = toSearchResults([later, floating], now, 'Europe/Berlin')
+    expect(results[0]!.event).toBe(floating)
+    expect(iso(results[0]!.startDate)).toBe('2026-11-26T23:15:00.000Z')
+  })
+
   it('sorts results by the date they show', () => {
     const late = calendarEvent({ id: 'late', startDate: at('2026-12-10T09:00:00.000Z'), endDate: at('2026-12-10T10:00:00.000Z') })
     const early = calendarEvent({ id: 'early', startDate: at('2026-01-05T09:00:00.000Z'), endDate: at('2026-01-05T10:00:00.000Z') })

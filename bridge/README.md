@@ -25,7 +25,7 @@ silentsuite-bridge --remove-account user@example.com
 The dashboard covers sign-in, log out and account removal without terminal commands:
 
 - **Add / Re-authenticate Account** shows the dashboard sign-in form and starts that account's sync thread after login succeeds.
-- New accounts get a generated DAV password during sign-in. Save it when displayed and use it in each calendar or contacts app. Re-authentication keeps a previously generated DAV password. To replace it, run `--reset-dav-password <email>` in a terminal; the dashboard does not offer this because any local program can reach it.
+- New accounts get a generated DAV password during sign-in. Save it when displayed and use it in each calendar or contacts app. Re-authenticating an existing account keeps its generated DAV password. After **Log out** or **Remove**, adding the account again generates a new DAV password. Update each connected app. To replace it, run `--reset-dav-password <email>` in a terminal; the dashboard does not offer this because any local program can reach it.
 - **Log out** signs the selected account out of Bridge and keeps its local cache.
 - **Remove account** signs the account out and clears its ordinary Bridge cache.
 

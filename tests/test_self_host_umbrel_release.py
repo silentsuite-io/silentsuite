@@ -90,6 +90,8 @@ def test_valid_canonical_package_preserves_the_smoke_stack(candidate):
     assert services["init"]["user"] == "0:0"
     assert services["init"]["network_mode"] == "none"
     assert services["init"]["restart"] == "no"
+    for upstream in ("web", "server"):
+        assert services["router"]["depends_on"][upstream]["restart"] is True
     assert services["server"]["volumes"] == candidate[1]["services"]["server"]["volumes"]
     assert services["postgres"]["image"] == candidate[1]["services"]["postgres"]["image"]
 

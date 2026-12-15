@@ -298,9 +298,6 @@ class EditCollectionFragment : Fragment() {
                     col.meta = meta
                     col.delete()
                     if (!uploadCollection(identity, applicationContext, col)) return@withContext false
-                    // The server has the delete. A screen that outlives this call (after a rotation) keeps
-                    // onScreen, so it is marked deleted too and a Save there cannot bring the collection back.
-                    onScreen.delete()
                     if (!identity.validate(applicationContext)) return@withContext false
                     requestSync(applicationContext, model.value!!.account, userInitiated = false)
                     true
@@ -494,10 +491,8 @@ class EditCollectionFragment : Fragment() {
                                     if (mayBeDeleted) CollectionListRefresh.forgetRecentListing(identity.account.name, identity.creationId)
                                     throw e
                                 }
-                                // Once the server holds the notebook deleted, the screen's own collection is marked
-                                // deleted too, and never uploaded: a screen this block outlives, after a rotation or
-                                // Back, keeps it deleted on a Save.
-                                if (call != ServerCall.ACCOUNT_CHANGED) cachedCollection.col.delete()
+                                // A conflict can confirm deletion without going through uploadCollection.
+                                if (call == ServerCall.FOUND_DELETED) cachedCollection.col.delete()
                                 call
                             },
                             discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
@@ -757,9 +752,11 @@ class EditCollectionFragment : Fragment() {
                     // Work on a copy: a refused merge or failed upload must not leave the screen's cached
                     // collection mutated, or let a later Save upload a partially changed object.
                     val onScreen = cachedCollection.col
+                    if (onScreen.isDeleted) return@withContext null
                     // Fetch the latest shared revision before merging, so a stale cache cannot overwrite
                     // metadata another client added since the last sync.
-                    val col = if (isCreating) {
+                    val creating = draft.needsCreate(isCreating, onScreen.uid)
+                    val col = if (creating) {
                         colMgr.cacheLoad(colMgr.cacheSave(onScreen))
                     } else {
                         colMgr.fetch(onScreen.uid)
@@ -767,12 +764,13 @@ class EditCollectionFragment : Fragment() {
                     if (col.uid != onScreen.uid || col.collectionType != cachedCollection.collectionType) {
                         throw CollectionMetadataWriteException("The server returned a different collection. Refresh and try again.")
                     }
+                    if (col.isDeleted) return@withContext null
                     // Its metadata is encrypted under this key below, so the key must pass its pin first.
                     val cache = model.value!!.etebaseLocalCache
                     synchronized(cache) { cache.admitCollections(colMgr, listOf(col)) }
                     // The server's current content decides: a calendar that is a Birthdays calendar there is never
                     // changed here, also from a screen Android restored with an older copy.
-                    if (!isCreating && col.collectionType == Constants.ETEBASE_TYPE_CALENDAR &&
+                    if (!creating && col.collectionType == Constants.ETEBASE_TYPE_CALENDAR &&
                         !BirthdayCollections.allowsCollectionActions(col)) {
                         refused = true
                         return@withContext null
@@ -835,10 +833,13 @@ class EditCollectionFragment : Fragment() {
                 }
             } catch (e: EtebaseException) {
                 Logger.log.warning("Collection edit failed: ${e.javaClass.name}")
-                showCollectionSaveError(e.localizedMessage ?: "The collection could not be saved.")
+                showCollectionSaveError(e.localizedMessage ?: applicationContext.getString(R.string.collection_save_error))
+            } catch (e: java.io.IOException) {
+                Logger.log.warning("Collection storage failed: ${e.javaClass.name}")
+                showCollectionSaveError("Could not verify the collection key on this device. Try saving again.")
             } catch (e: CollectionMetadataWriteException) {
                 Logger.log.warning("Collection metadata save refused: ${e.message}")
-                showCollectionSaveError(e.message ?: "Collection metadata could not be saved safely.")
+                showCollectionSaveError(e.message ?: applicationContext.getString(R.string.collection_metadata_save_error))
             } finally {
                 loadingModel.setLoading(false)
             }
@@ -918,11 +919,19 @@ class EditCollectionFragment : Fragment() {
         if (identity.account != accountHolder.account) return false
         val etebaseLocalCache = accountHolder.etebaseLocalCache
         val colMgr = accountHolder.colMgr
+        val onScreen = if (col.isDeleted) cachedCollection.col else null
         return identity.withWriteAdmission(applicationContext) {
             if (stoken == null) colMgr.upload(col) else colMgr.upload(col, FetchOptions().stoken(stoken))
             if (!identity.validate(applicationContext)) return@withWriteAdmission false
+            // The retained editor must know about a confirmed delete even if caching fails.
+            onScreen?.delete()
+            if (isCreating) draft.acknowledgeCreate(col.uid)
             synchronized(etebaseLocalCache) {
-                etebaseLocalCache.collectionSet(colMgr, col)
+                try {
+                    etebaseLocalCache.collectionSet(colMgr, col)
+                } catch (e: java.io.IOException) {
+                    throw EtebaseException("The server accepted the change, but this device could not save it.")
+                }
             }
             true
         } ?: false
@@ -939,6 +948,16 @@ class EditCollectionFragment : Fragment() {
 }
 
 class CollectionDraftViewModel : ViewModel() {
+    // The IO upload can finish after rotation cancels navigation or before a failed cache reload.
+    // Keep the create destination, but fetch the now-existing collection on the next Save.
+    @Volatile private var createdUid: String? = null
+
+    internal fun needsCreate(isCreating: Boolean, uid: String) = isCreating && createdUid != uid
+
+    internal fun acknowledgeCreate(uid: String) {
+        createdUid = uid
+    }
+
     var name = ""
     var description: String? = null
     var color = 0

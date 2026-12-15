@@ -93,8 +93,10 @@ docker compose restart server
 
 ## Example .env
 
+Replace both image placeholders with the values from the verified `server-image.json`. Keep the `sha256:` prefix in `indexDigest`.
+
 ```bash
-SILENTSUITE_SERVER_IMAGE=ghcr.io/silent-suite/silentsuite-server@sha256:<indexDigest>
+SILENTSUITE_SERVER_IMAGE=<imageRepository>@<indexDigest>
 SERVER_PORT=3735
 TRUSTED_PROXY_IPS=127.0.0.1,docker-gateway
 DATABASE_PASSWORD=<generated>

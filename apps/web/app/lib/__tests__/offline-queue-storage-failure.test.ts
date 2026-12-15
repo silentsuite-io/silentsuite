@@ -6,6 +6,7 @@ import 'fake-indexeddb/auto'
 import { AccountBoundaryChangedError, bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import {
   enqueue,
+  readOutstanding,
   insertIfNoOutstanding,
   replaceStub,
   casStub,
@@ -421,6 +422,17 @@ describe('replay: a local write that fails after the server confirmed is reporte
 })
 
 describe('replay: a local write that fails before the server confirmed anything', () => {
+  it('does not count an aborted final queue read as a send attempt', async () => {
+    await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'c', tempId: 't1' }, guard())
+    await replay(async () => {
+      arm('AbortError', { includeReadOnlyWork: true, count: 1 })
+      await readOutstanding({ collectionType: 'calendar', itemUid: 't1' }, guard())
+      throw new Error('read unexpectedly succeeded')
+    }, guard())
+    expect(failure!.log[0]?.transactionErrorName).toBe('AbortError')
+    expect((await getAll(guard()))[0]!.retryCount).toBe(0)
+  })
+
   it('stops the run, reports the entry and counts no retry', async () => {
     await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'c', tempId: 't1' }, guard())
     await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'c', tempId: 't2' }, guard())

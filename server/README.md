@@ -252,8 +252,7 @@ keeps its own bucket. Set proxy timeouts to allow the ten-second write deadline
 and its response. Limit request body and header sizes at ingress.
 
 Disable access logging for these routes at every proxy. The bundled server image
-automatically starts uvicorn with `--no-access-log` when
-`ETEBASE_OUTBOUND_CALDAV_ENABLED` is set to `1`, `true` or `yes` (case-insensitive).
+starts uvicorn with `--no-access-log` by default.
 If you start uvicorn yourself, pass `--no-access-log`. Disable request, body,
 header and SQL tracing that could record private material. Bypass caching for
 `/outbound-caldav/`, `/.well-known/caldav`, `/.well-known/carddav` and

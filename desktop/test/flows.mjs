@@ -338,6 +338,7 @@ try {
     // The production queue admits content-free deletes and refuses plaintext event creation.
     await page.context().setOffline(true)
     await page.getByRole('dialog', { name: 'Edit event' }).getByRole('button', { name: 'Delete event' }).click()
+    await page.getByRole('dialog', { name: 'Delete event?' }).getByRole('button', { name: 'Delete event' }).click()
     await waitFor(async () => (await offlineMutations(page)).length > 0, 'Offline delete did not enter the queue')
     assert.deepEqual(await offlineMutations(page), [{ type: 'delete', collectionType: 'calendar', accountScoped: true, hasContent: false }])
     await signOut(page, { discardQueued: true })

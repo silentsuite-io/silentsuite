@@ -67,6 +67,21 @@ internal class UploadRun {
         accepted[uid]?.takeIf { it.etag == etag }?.isPending?.invoke() == true
 }
 
+/** Busy time can only be reported for a complete calendar upload within the server limit. */
+internal class CalendarUploadReport<T>(type: CollectionInfo.Type) {
+    private var changes = if (type == CollectionInfo.Type.CALENDAR) ArrayList<T>() else null
+
+    fun record(change: () -> T) {
+        val batch = changes ?: return
+        if (batch.size == SchedulingBusyAdd.MAX_CHANGED)
+            changes = null
+        else
+            batch.add(change())
+    }
+
+    fun complete(): List<T> = changes.orEmpty()
+}
+
 abstract class SyncManager<T: LocalResource<*>>
 constructor(protected val context: Context, protected val account: Account, protected val settings: AccountSettings, protected val extras: Bundle, protected val authority: String, protected val syncResult: SyncResult, journalUid: String, protected val serviceType: CollectionInfo.Type, accountName: String): Closeable {
 
@@ -104,8 +119,7 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     private var localDeleted: List<T> = emptyList()
     private var uploads = UploadRun()
-    /** Every item this run uploaded, with what it replaced on the server. */
-    private val uploaded = ArrayList<Pair<Item, UploadedChange>>()
+    private lateinit var uploaded: CalendarUploadReport<Pair<Item, UploadedChange>>
 
     private class PushItem(
         val item: Item,
@@ -147,7 +161,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     fun performSync(): ProviderOutcome {
         uploads = UploadRun()
-        uploaded.clear()
+        uploaded = CalendarUploadReport(serviceType)
         syncItemsTotal = 0
         syncItemsDeleted = 0
         syncItemsChanged = 0
@@ -201,8 +215,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                 Logger.log.info("Sync phase: " + context.getString(syncPhase))
                 pushItems(chunkPushItems)
             } while (chunkPushItems.size == MAX_PUSH)
-            if (uploaded.isNotEmpty())
-                afterUpload(uploaded.toList())
+            uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
 
             val paging = PagedListingGuard("item", stoken, PagedListingGuard.MAX_ITEM_PAGES)
             do {
@@ -337,7 +350,7 @@ constructor(protected val context: Context, protected val account: Account, prot
     }
 
     /**
-     * Called once after this run uploaded local changes, before it lists the server's changes.
+     * Called once for a complete, bounded calendar report, before it lists the server's changes.
      * Must not throw or change sync state. Default: nothing.
      */
     internal open fun afterUpload(uploaded: List<Pair<Item, UploadedChange>>) {
@@ -439,8 +452,10 @@ constructor(protected val context: Context, protected val account: Account, prot
         for (pushed in chunk) {
             pushed.delete?.invoke()
             pushed.upload?.let { uploads.record(pushed.item.uid, pushed.item.etag, it) }
-            uploaded.add(pushed.item to UploadedChange(pushed.item.uid,
-                if (pushed.item.isDeleted) null else pushed.upload?.content, pushed.base))
+            uploaded.record {
+                pushed.item to UploadedChange(pushed.item.uid,
+                    if (pushed.item.isDeleted) null else pushed.upload?.content, pushed.base)
+            }
         }
     }
 

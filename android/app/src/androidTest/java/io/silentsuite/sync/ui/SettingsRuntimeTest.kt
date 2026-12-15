@@ -321,6 +321,10 @@ class SettingsRuntimeTest {
                 putString(AccountSettings.KEY_CREATION_ID, "settings-new")
             }))
             val replacement = manager.getAccountsByType(account.type).single { it == account }
+            // Wait only for missing fixture data. A stale non-null generation must fail immediately.
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            while (manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID) == null &&
+                SystemClock.uptimeMillis() < deadline) SystemClock.sleep(25)
             assertEquals("settings-new", manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
 
             listOf(directIntent, notificationIntent, legacyIntent).forEach { staleIntent ->
