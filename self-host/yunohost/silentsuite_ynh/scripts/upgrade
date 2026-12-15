@@ -18,8 +18,7 @@ ynh_script_progression "Stopping $app and fetching the SilentSuite images..."
 ynh_systemctl --service="$app-web" --action="stop"
 ynh_systemctl --service="$app-server" --action="stop"
 
-_silentsuite_fetch_images
-_silentsuite_promote_images
+_silentsuite_install_images
 
 #=================================================
 # UPDATE A CONFIG FILE

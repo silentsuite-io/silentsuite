@@ -152,13 +152,15 @@ object NotesNetworkPolicy {
         WAITING_FOR_WIFI,
 
         /** A saved network name refuses every automatic run, on any network (#971). */
+        NETWORK_NAME_TRY_NOW,
         NETWORK_NAME,
     }
 
     /** The sentence for [parts] (from [notice]), or null when the list says nothing. */
     fun line(parts: List<NoticePart>): NoticeLine? = when {
         parts.isEmpty() -> null
-        NoticePart.ACCOUNT_NETWORK_NAME in parts -> NoticeLine.NETWORK_NAME
+        NoticePart.ACCOUNT_NETWORK_NAME in parts ->
+            if (NoticePart.TRY_NOW in parts) NoticeLine.NETWORK_NAME_TRY_NOW else NoticeLine.NETWORK_NAME
         NoticePart.TRY_NOW in parts -> NoticeLine.WAITING_FOR_WIFI_TRY_NOW
         else -> NoticeLine.WAITING_FOR_WIFI
     }

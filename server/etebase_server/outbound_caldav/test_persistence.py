@@ -182,6 +182,17 @@ def test_real_registration_requires_safe_https(sharing, owner, settings, tmp_pat
     assert disabled.get(f"{BASE}/capability", headers=headers).status_code == 404
 
 
+@pytest.mark.parametrize("reason, phase", [("unavailable", "fresh"), ("conflict", "conflict")])
+def test_full_rejection_phase(sharing, owner, reason, phase):
+    _, _, headers = owner
+    grant = publish(sharing, add_grant(sharing, owner)["grant"], headers, full=[])
+    created = do_stage(grant, ics(), create=True)
+    url = f"{BASE}/grants/{grant['id']}/work/{created['intentId']}/reject"
+    rejection = {"generation": grant["generation"], "reason": reason}
+    assert sharing.post(url, headers=headers, json=rejection).json() == {"rejected": True}
+    assert state(sharing, grant["id"], headers)["grant"]["phase"] == phase
+
+
 def test_full_crud_and_replay_through_owner_routes(sharing, owner, monkeypatch, tmp_path, settings):
     _, source, headers = owner
     settings.MEDIA_ROOT = tmp_path

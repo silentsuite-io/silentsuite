@@ -1099,3 +1099,22 @@ def test_vcard4_undecodable_base64_photo_keeps_the_contact(mem_db, user):
     assert card.uid.value == "photo-1", "BEHAVIOR: contact still served"
     assert len(card.contents.get("photo", [])) == 1, "BEHAVIOR: one photo in, one photo out"
     assert "ENCODING" not in card.photo.params, "BEHAVIOR: undecodable payload not served as binary"
+
+
+@patch("silentsuite_bridge.radicale.storage.start_sync_thread")
+@patch("silentsuite_bridge.radicale.storage.etesync_for_user")
+@patch("silentsuite_bridge.radicale.storage.resolve_dav_collection_uid")
+def test_connected_calendar_write_resolves_mapped_account(resolve, session, start, mem_db):
+    from radicale.config import Configuration, DEFAULT_CONFIG_SCHEMA
+    from silentsuite_bridge import config, external_dav
+
+    account = "team/alice"
+    principal = config.dav_principal(account)
+    service = MagicMock()
+    service.get.return_value.col_type = config.EXTERNAL_CALENDAR_TYPE
+    session.return_value.__enter__.return_value = (service, False)
+    storage = Storage(Configuration(DEFAULT_CONFIG_SCHEMA))
+    with external_dav.write_request("PUT", f"/{principal}/calendar/event.ics", {}):
+        with storage.acquire_lock("w", user=principal):
+            resolve.assert_called_once_with(account, "calendar")
+            service.get.assert_called_once_with(resolve.return_value)

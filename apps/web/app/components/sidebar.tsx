@@ -31,7 +31,13 @@ import { androidNavItems, browserDataNavItems, isAndroidNavItemActive } from './
 // Firefox can leave a keyboard-focused control with the top of its focus ring outside the scroll
 // area, whatever the scroll padding. A clicked button is not focus-visible, so it does not move.
 function keepFocusInView(event: FocusEvent<HTMLElement>) {
-  if (event.target.matches(':focus-visible')) event.target.scrollIntoView?.({ block: 'nearest' })
+  try {
+    if (!event.target.matches(':focus-visible')) return
+  } catch {
+    // Older webviews handle focus scrolling natively.
+    return
+  }
+  event.target.scrollIntoView?.({ block: 'nearest' })
 }
 
 export function Sidebar() {

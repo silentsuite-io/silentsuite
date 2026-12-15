@@ -92,6 +92,9 @@ describe('Sidebar preference readiness', () => {
 
     fireEvent.focusIn(link)
     expect(scrolled).not.toHaveBeenCalled()
+    focusVisible.mockImplementationOnce(() => { throw new DOMException('Unsupported selector', 'SyntaxError') })
+    fireEvent.focusIn(link)
+    expect(scrolled).not.toHaveBeenCalled()
     focusVisible.mockReturnValue(true)
     fireEvent.focusIn(link)
     expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' })

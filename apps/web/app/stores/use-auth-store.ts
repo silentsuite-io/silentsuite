@@ -587,14 +587,15 @@ function refreshRetryDelayMs(value: string | null): number {
 // fetch, or the body read, reject as a dropped connection does, and the caller
 // handles it as one, except that restore skips its sign-out cleanup after a
 // timeout; a server answer within the limit is unchanged.
-const BILLING_REQUEST_TIMEOUT_MS = 5_000
+const REFRESH_TIMEOUT_MS = 15_000
+const SUBSCRIPTION_TIMEOUT_MS = 5_000
 
-/** Aborts `signal` after BILLING_REQUEST_TIMEOUT_MS unless `end()` runs first. `end()` is idempotent. */
-function billingRequestDeadline(): { signal: AbortSignal; end: () => void } {
+/** Aborts `signal` at the deadline unless `end()` runs first. `end()` is idempotent. */
+function billingRequestDeadline(timeoutMs: number): { signal: AbortSignal; end: () => void } {
   const controller = new AbortController()
   const timer = setTimeout(() => {
     controller.abort(new DOMException('Billing did not answer in time', 'TimeoutError'))
-  }, BILLING_REQUEST_TIMEOUT_MS)
+  }, timeoutMs)
   return { signal: controller.signal, end: () => clearTimeout(timer) }
 }
 
@@ -1630,6 +1631,7 @@ type ClearOptions = {
   owner?: AccountBoundaryOwner
   departingFingerprint?: string | null
   keepLocalChanges?: boolean
+  retainOfflineData?: boolean
   /** Clears secure storage in place of `secureClear` at a session end without Log out. */
   clearStoredSession?: (current: () => boolean) => Promise<void>
 }
@@ -1646,13 +1648,14 @@ async function clearLocalAuthMaterial(
 async function clearLocalAuthMaterialNow(
   reason: 'logout' | 'invalid-hosted-auth',
   ownerCurrent?: (epoch: number) => boolean,
-  { owner = { epoch: getAccountEpoch(), etebaseDestroyed: false }, departingFingerprint = null, keepLocalChanges = true, clearStoredSession }:
+  { owner = { epoch: getAccountEpoch(), etebaseDestroyed: false }, departingFingerprint = null, keepLocalChanges = true, retainOfflineData: retain = false, clearStoredSession }:
     ClearOptions = {},
 ): Promise<boolean> {
   // The reset assigns this cleanup's own invalidation token before yielding;
   // later teardown may only replace it with the token that teardown produced.
   const current = () => !ownerCurrent || ownerCurrent(owner.epoch)
   const strict = reason === 'logout'
+  const retainOfflineData = !strict && retain
   // The account whose session ends, read before its state is reset.
   const departing = departingFingerprint ?? useEtebaseStore.getState().accountFingerprint
   let complete = true
@@ -1669,7 +1672,7 @@ async function clearLocalAuthMaterialNow(
   }
   // A session end without Log out keeps the account's changes, sealed with its
   // own key, before any of them is cleared (#1267). Joins a seal already begun.
-  if (!strict && keepLocalChanges) {
+  if (!strict && keepLocalChanges && !retainOfflineData) {
     // What it could not keep is deleted below with the rest: the sign-in page says so. The Android
     // app's bundle leaves those records queued, but the key and item copies they need go with the data
     // cache, so they are lost there too.
@@ -1702,9 +1705,9 @@ async function clearLocalAuthMaterialNow(
   }
 
   await credential
-  await clear('local data cache', () => clearLocalDataCache(current))
+  if (!retainOfflineData) await clear('local data cache', () => clearLocalDataCache(current))
   // A session end without Log out keeps the record that the session ended, which refuses later writes.
-  if (!isAndroidBundle) await clear('offline queue', () => clearOfflineQueue(current, !strict))
+  if (!retainOfflineData && !isAndroidBundle) await clear('offline queue', () => clearOfflineQueue(current, !strict))
   else if (strict) await clear('offline queue', () => clearAccountOfflineQueue(departingFingerprint, current))
   await clear('scheduled reminders', () => clearScheduledAlarms(current))
   // Log out deletes changes kept from an earlier session end, after its own count and confirmation.
@@ -1836,7 +1839,7 @@ function syncAdminCookie(isAdmin: boolean, rememberDevice = false) {
 
 async function deleteHostedServerSession(context: string, signal?: AbortSignal) {
   try {
-    await fetch(`${BILLING_API_URL}/auth/session`, { method: 'DELETE', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(signal ? { signal } : {}) })
+    await fetch(`${BILLING_API_URL}/auth/session`, { method: 'DELETE', credentials: 'include', keepalive: true, headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(signal ? { signal } : {}) })
   } catch (err) {
     logger.warn(`[auth-store] Failed to delete server session during ${context}:`, err)
   }
@@ -1845,6 +1848,18 @@ async function deleteHostedServerSession(context: string, signal?: AbortSignal) 
 interface DepartingSyncSession {
   serverUrl: string
   token: string
+}
+
+function captureSyncSession(): DepartingSyncSession | null {
+  try {
+    const account = useEtebaseStore.getState().account
+    if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
+      return { serverUrl: account.serverUrl, token: account.authToken }
+    }
+  } catch {
+    // An unavailable store cannot prevent local sign-out.
+  }
+  return null
 }
 
 async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSignal): Promise<void> {
@@ -1856,7 +1871,7 @@ async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSig
     // Account.logout in the pinned SDK drops the network promise. Use the same
     // endpoint with an immutable token snapshot, without mutating an SDK account.
     await fetch(endpoint.toString(), {
-      method: 'POST', credentials: 'omit', signal,
+      method: 'POST', credentials: 'omit', signal, keepalive: true,
       ...(isDesktopBundle ? { redirect: 'error' } : {}),
       headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', Authorization: `Token ${session.token}` },
     })
@@ -2105,7 +2120,7 @@ async function readSubscription(
     return 'not-published'
   }
 
-  const deadline = billingRequestDeadline()
+  const deadline = billingRequestDeadline(SUBSCRIPTION_TIMEOUT_MS)
   try {
     const res = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include', signal: deadline.signal })
     if (!owned()) return discarded()
@@ -2940,6 +2955,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => {
     if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl, rememberDevice); return }
     const attempt = ++loginAttempt
+    const originalUser = get().user
+    const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
     const stillAttempting = () => attempt === loginAttempt && generation()
@@ -2964,7 +2981,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Failed login attempts never reach this point.
       // Reset all decrypted account-scoped stores at the same verified account
       // boundary so a partial restore cannot retain the prior account's data.
-      const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
+      owner.epoch = getAccountEpoch()
       const current = () => stillAttempting() && boundary() && getAccountEpoch() === owner.epoch
       if (!(await resetInMemoryAccountState('login', current, owner)) || !current()) return
       if (!isAndroidBundle) {
@@ -3014,12 +3031,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({ etebaseLinkProof, rememberDevice: rememberDevice === true }),
         credentials: 'include',
-      })
+      }).catch(() => null)
       if (!current()) return
 
-      if (res.status === 429) {
-        await clearLocalAuthMaterial('invalid-hosted-auth', epoch => stillAttempting() && boundary() && getAccountEpoch() === epoch)
-        set({ isLoading: false, error: AUTH_RATE_LIMIT_MESSAGE }); return
+      if (!res || res.status === 429 || res.status >= 500) {
+        // Only a verified match may keep this device's cache and queued edits in place.
+        const meta = accountFingerprint ? await readLocalDataCacheMeta().catch(() => null) : null
+        if (!current()) return
+        const retainOfflineData = !!accountFingerprint && meta?.accountFingerprint === accountFingerprint
+        await clearLocalAuthMaterial('invalid-hosted-auth', current, { owner, retainOfflineData })
+        if (current()) set({ isLoading: false, error: res?.status === 429 ? AUTH_RATE_LIMIT_MESSAGE : AUTH_TEMPORARY_UNAVAILABLE_MESSAGE })
+        return
       }
       if (res.status === 404 || res.status === 409) {
         const problem = await Promise.resolve().then(() => res.json()).catch(() => null)
@@ -3068,6 +3090,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
+    } finally {
+      // An unbound tab has no logout listener to release a cancelled sign-in.
+      if (attempt === loginAttempt && !generation() && get().user === originalUser
+        && getAccountEpoch() === owner.epoch && !get().pendingSignup && get().isLoading) {
+        set({ isLoading: false, signInCancelled: true })
+      }
     }
   },
 
@@ -3166,15 +3194,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     if (isDesktopBundle) return desktopLogout(set)
     const logoutEpoch = getAccountEpoch()
-    let departingSession: DepartingSyncSession | null = null
-    try {
-      const account = useEtebaseStore.getState().account
-      if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
-        departingSession = { serverUrl: account.serverUrl, token: account.authToken }
-      }
-    } catch {
-      // An unavailable store cannot prevent local sign-out.
-    }
+    const departingSession = captureSyncSession()
     if (!isCurrentAccountEpoch(logoutEpoch)) return
     const fingerprint = isAndroidBundle ? useEtebaseStore.getState().accountFingerprint : null
     const operation = beginPendingSignOut()
@@ -3196,12 +3216,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const generation = captureSessionBoundary()
     const { isAuthenticated, user } = get()
     if (!isAndroidBundle || !isAuthenticated || !generation() || checkAndroidSession(user?.email, androidBoundAccount()) !== 'mismatch') return
+    const departingSession = captureSyncSession()
     const epoch = getAccountEpoch()
     const signedOut = (expectedEpoch: number) => generation() && get().user === null && getAccountEpoch() === expectedEpoch
     syncAdminCookie(false)
     set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
     if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
-    await deleteHostedServerSession('invalid-hosted-auth')
+    await endExplicitServerSessions(departingSession)
     if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
     // Another account's session in this account's view: its changes are not kept (#1267).
     await clearLocalAuthMaterial('invalid-hosted-auth', signedOut, { keepLocalChanges: false })
@@ -3396,7 +3417,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null })
     let confirmedRefreshRetrySequence = false
     // Each request below, and the body read that follows it, has its own deadline.
-    let deadline = billingRequestDeadline()
+    let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
       let res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
         method: 'POST',
@@ -3436,7 +3457,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current()) return
 
         try {
-          deadline = billingRequestDeadline()
+          deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
           // Do not capture or replay a Cookie header. The browser attaches
           // whichever cookies it currently owns when each request starts.
           res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
@@ -3664,7 +3685,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const signedOut = (epoch = owner.epoch) => generation() && get().user === null && getAccountEpoch() === epoch
 
     // Each request below, and the body read that follows it, has its own deadline.
-    let deadline = billingRequestDeadline()
+    let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
       // Sequential: the refresh is validated before the subscription is read, and state is
       // applied only if BOTH succeed.
@@ -3707,7 +3728,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current() || !latest() || get().user?.id !== refreshData.id) return
         set({ ...failExpiryClaim(get().trialExpiryRefreshClaim, refreshData.id, owner.epoch, sequence) })
       }
-      deadline = billingRequestDeadline()
+      deadline = billingRequestDeadline(SUBSCRIPTION_TIMEOUT_MS)
       const subRes = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include', signal: deadline.signal }).catch(err => {
         failOwnedExpiryClaim()
         throw err
@@ -3832,10 +3853,18 @@ function signedOutElsewhere(): void {
   // signed-out publication starts, until destroy() takes the boundary with the account.
   const epoch = getAccountEpoch()
   syncSignedOutElsewhereState()
-  void import('@/app/stores/use-etebase-store').then((etebase) => {
+  void import('@/app/stores/use-note-store').catch(() => null).then((notes) => {
     // Only the account bound under the lost generation, and only while no newer boundary began.
-    const state = etebase.useEtebaseStore.getState()
-    if (boundLogoutGeneration() !== generation || getAccountEpoch() !== epoch) return
+    const current = () => boundLogoutGeneration() === generation && getAccountEpoch() === epoch
+    if (!current()) return
+    try {
+      notes?.resetNoteLifecycle()
+      if (current()) notes?.useNoteStore.setState({ notes: [], syncStatus: 'synced' })
+    } catch {
+      logger.warn('[auth-store] Failed to clear notes after a logout elsewhere')
+    }
+    const state = useEtebaseStore.getState()
+    if (!current()) return
     // Without a published account there is nothing to tear down; the binding still ends here.
     if (!state.account) {
       releaseLogoutGeneration()
@@ -3847,7 +3876,7 @@ function signedOutElsewhere(): void {
       logger.warn('[auth-store] Failed to end an account signed out in another tab:', err)
     }
   }).catch((err) => {
-    logger.warn('[auth-store] Failed to load the Etebase store after a logout elsewhere:', err)
+    logger.warn('[auth-store] Failed to finish a logout elsewhere:', err)
   }).finally(() => {
     signedOutElsewhereInFlight = false
   })

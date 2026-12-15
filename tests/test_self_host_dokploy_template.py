@@ -202,6 +202,12 @@ class Mounts(unittest.TestCase):
                     self.assertTrue(volume.endswith(":ro"), volume)
         self.assertEqual(binds, set(mounts()))
 
+    def test_initializer_protects_mount_entries_before_changing_ownership(self):
+        script = mounts()["/silentsuite/init.sh"]
+        self.assertLess(script.index("chown 0:0 /data /config"), script.index('[ -L "$path" ]'))
+        self.assertIn("mktemp /config/", script)
+        self.assertIn('mv -T "$tmp" /config/etebase-server.ini', script)
+
     def test_initializer_makes_no_network_calls(self):
         script = mounts()["/silentsuite/init.sh"]
         for tool in ("curl", "wget", "nc ", "python", "http", "apk ", "pip"):

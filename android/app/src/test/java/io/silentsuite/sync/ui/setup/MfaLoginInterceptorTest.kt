@@ -220,7 +220,7 @@ class MfaLoginInterceptorTest {
         val (_, mfa) = login(*Array(5) { MfaCode("totp", "00000$it") })
 
         assertEquals(MfaFailure.Kind.Locked, mfa.failure()?.kind)
-        assertEquals(60L, mfa.failure()?.retryAfterSeconds)
+        assertEquals(0L, mfa.failure()?.retryAfterSeconds)
         assertEquals(5, asked.size)
         assertEquals(6, server.requestCount)
     }

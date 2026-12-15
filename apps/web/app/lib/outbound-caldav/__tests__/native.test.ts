@@ -361,20 +361,21 @@ it('copies durable scheduler work, retries transient reads without rejecting, an
   expect(JSON.parse(send.mock.calls[0]![1]!.body as string)).toEqual({ generation: 1, reason: 'conflict' })
 })
 
-it('republishes scheduling shares in a session without the opt-in only at start and after a calendar write', async () => {
+it.each(['stale', 'fresh'] as const)('renews a %s scheduling share near its coverage end on startup and after a write', async (phase) => {
   vi.useFakeTimers()
   try {
     const { collection, items, account } = native
     vi.spyOn(items, 'list').mockResolvedValue({ data: [collection.item], done: true, stoken: 'cursor' })
     const state = view(collection.uid, 'scheduler')
-    state.grant.phase = 'stale'
+    vi.setSystemTime(new Date('2027-05-15T00:00:00Z'))
+    state.grant.phase = phase
     await native.approve(state.grant)
     const full = view('other-source', 'full').grant
     const send = vi.fn<typeof fetch>().mockImplementation(async (url) => {
       const endpoint = path(url)
       if (endpoint === '/grants') return Response.json({ grants: [legacyGrant(state.grant), { ...legacyGrant(full), id: 'full-grant' }] })
       if (endpoint.endsWith('/state')) return Response.json(legacyState(state))
-      state.grant = { ...state.grant, phase: 'fresh' }
+      state.grant = { ...state.grant, phase: 'fresh', coverageEnd: '2028-05-14T00:00:00Z' }
       return Response.json({ grant: legacyGrant(state.grant) })
     })
     const signal = new AbortController().signal

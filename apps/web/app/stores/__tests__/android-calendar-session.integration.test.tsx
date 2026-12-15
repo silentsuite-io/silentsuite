@@ -77,6 +77,7 @@ const remoteItems = ['event-a', 'event-b', 'ownerless'].map(item)
 const refresh = vi.fn()
 const exchange = vi.fn()
 const deleteSession = vi.fn()
+const syncLogout = vi.fn()
 const originalFetch = globalThis.fetch
 const offline = () => new TypeError('Failed to fetch')
 const billingUser = (overrides = {}) => ({ id: 'calendar-user', email, rememberDevice: true, ...overrides })
@@ -101,6 +102,7 @@ beforeEach(async () => {
   refresh.mockReset().mockImplementation(async () => Response.json(billingUser()))
   exchange.mockReset().mockImplementation(async () => Response.json(billingUser()))
   deleteSession.mockReset().mockResolvedValue(new Response(null, { status: 204 }))
+  syncLogout.mockReset().mockResolvedValue(new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url.endsWith('/auth/refresh')) return refresh()
@@ -108,12 +110,12 @@ beforeEach(async () => {
     if (url.endsWith('/auth/session')) return deleteSession()
     if (url.endsWith('/subscription')) return Promise.resolve(Response.json({ status: 'active' }))
     if (url.endsWith('/api/v1/billing/link-proof/')) return Promise.resolve(Response.json({ etebaseLinkProof: 'fixture-proof' }))
-    if (url.endsWith('/api/v1/authentication/logout/')) return Promise.resolve(new Response(null, { status: 204 }))
+    if (url.endsWith('/api/v1/authentication/logout/')) return syncLogout(input, init)
     return originalFetch(input, init)
   })
   sdk.logIn.mockReset().mockResolvedValue({ fingerprint: fingerprintA })
   sdk.saveSession.mockReset().mockImplementation(async ({ fingerprint }) => fingerprint)
-  sdk.restoreSession.mockReset().mockImplementation(async (_url, fingerprint) => ({ fingerprint, authToken: 'fixture-token' }))
+  sdk.restoreSession.mockReset().mockImplementation(async (_url, fingerprint) => ({ fingerprint, serverUrl: 'https://sync.example.test', authToken: 'fixture-token' }))
   sdk.getAccountFingerprint.mockReset().mockImplementation(({ fingerprint }) => fingerprint)
   sdk.listCollections.mockReset().mockImplementation(async (_account, type: string) =>
     type === 'etebase.md.note' ? [] : type === 'etebase.vevent' ? [calendar] : [{ ...calendar, uid: type }])
@@ -265,6 +267,9 @@ describe('Android calendar session and offline deletions', () => {
     await waitFor(() => expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).not.toBeNull())
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    expect(syncLogout).toHaveBeenCalledWith('https://sync.example.test/api/v1/authentication/logout/', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Token fixture-token' }),
+    }))
     expect(calendarMounted).not.toHaveBeenCalled()
     expect(router.replace).toHaveBeenCalledWith('/login?returnTo=%2Fcalendar%2F')
     expect(await getAll(queueOwner(fingerprintA))).toEqual(queued)

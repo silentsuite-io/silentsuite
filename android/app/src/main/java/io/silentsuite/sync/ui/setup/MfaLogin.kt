@@ -83,11 +83,9 @@ class MfaLoginInterceptor(
             val verifyError = errorOf(verify)?.get("code")
             when {
                 verify.code == 401 && verifyError == "mfa_invalid_code" -> {
-                    // The server burns the challenge with its last wrong code but still answers
-                    // invalid, and five consecutive wrong codes always start a lockout of at least
-                    // a minute; a longer one shows with its own wait on the next attempt.
+                    // The account lockout can span challenges. This response gives no wait time.
                     if (++invalidCodes >= MAX_ATTEMPTS)
-                        return verify.also { failure.set(MfaFailure(MfaFailure.Kind.Locked, 60)) }
+                        return verify.also { failure.set(MfaFailure(MfaFailure.Kind.Locked)) }
                     verify.close()
                 }
                 verify.code == 401 && verifyError == "mfa_challenge_expired" ->
@@ -151,7 +149,9 @@ object MfaMessages {
         MfaFailure.Kind.Cancelled -> null
         MfaFailure.Kind.Expired -> context.getString(R.string.mfa_err_expired)
         MfaFailure.Kind.Unavailable -> context.getString(R.string.mfa_err_unavailable)
-        MfaFailure.Kind.Locked -> {
+        MfaFailure.Kind.Locked -> if (failure.retryAfterSeconds == 0L) {
+            context.getString(R.string.mfa_err_locked_unknown)
+        } else {
             val wait = lockWait(failure.retryAfterSeconds)
             val time = context.resources.getQuantityString(
                 if (wait.hours) R.plurals.mfa_hours else R.plurals.mfa_minutes, wait.count, wait.count)

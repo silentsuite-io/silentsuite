@@ -109,6 +109,41 @@ class CollectionLifecycleContractTest {
     }
 
     @Test
+    fun pinStorageFailureReportsAnErrorAndReleasesSaveForRetry() {
+        val save = File(etebase, "EditCollectionFragment.kt").readText().substringAfter("private fun saveCollection()")
+            .substringBefore("private suspend fun navigateWhenStarted")
+        val steps = listOf("cache.admitCollections(", "NoteMetaCodec.mergeCollection(", "uploadCollection(",
+            "catch (e: java.io.IOException)", "showCollectionSaveError(", "finally {", "loadingModel.setLoading(false)")
+        var position = -1
+        for (step in steps) {
+            position = save.indexOf(step, position + 1)
+            assertTrue(step, position >= 0)
+        }
+    }
+
+    @Test
+    fun createRetryFetchesTheAcknowledgedCollectionEvenWithoutPublishingTheCache() {
+        val draft = CollectionDraftViewModel()
+        assertTrue(draft.needsCreate(true, "new"))
+        // A failed attempt leaves the provisional collection alone.
+        assertTrue(draft.needsCreate(true, "new"))
+        draft.acknowledgeCreate("new")
+        assertFalse(draft.needsCreate(true, "new"))
+        assertTrue(draft.needsCreate(true, "other"))
+        assertFalse(draft.needsCreate(false, "other"))
+
+        val edit = File(etebase, "EditCollectionFragment.kt").readText()
+        val helper = edit.substringAfter("private fun uploadCollection(")
+        val acknowledged = helper.indexOf("if (isCreating) draft.acknowledgeCreate(col.uid)")
+        assertTrue(helper.indexOf("colMgr.upload(col)") in 0 until acknowledged)
+        assertTrue(acknowledged < helper.indexOf("etebaseLocalCache.collectionSet("))
+        val save = edit.substringAfter("private fun saveCollection()")
+        assertTrue(save.contains("val creating = draft.needsCreate(isCreating, onScreen.uid)"))
+        assertTrue(save.substringAfter("val col = if (creating) {", "").substringBefore("if (col.uid")
+            .contains("colMgr.fetch(onScreen.uid)"))
+    }
+
+    @Test
     fun aFailedCollectionDeleteLeavesTheScreensCollectionForALaterSave() {
         val edit = File(etebase, "EditCollectionFragment.kt").readText()
         val delete = edit.substringAfter("private fun doDeleteCollection()")
@@ -125,6 +160,13 @@ class CollectionLifecycleContractTest {
         assertEquals(listOf("col"), deletedBeforeUpload.toList())
         assertFalse(delete.contains("cachedCollection.col.delete()"))
         // Only once the server has the delete is the screen's collection marked deleted too.
-        assertTrue(delete.substring(upload).contains("onScreen.delete()"))
+        val helper = edit.substringAfter("private fun uploadCollection(")
+        val steps = listOf("val onScreen = if (col.isDeleted) cachedCollection.col else null",
+            "colMgr.upload(col, FetchOptions().stoken(stoken))", "onScreen?.delete()", "etebaseLocalCache.collectionSet(")
+            .map { helper.indexOf(it) }
+        assertTrue(steps.first() >= 0 && steps.zipWithNext().all { (a, b) -> a < b })
+        val save = edit.substringAfter("private fun saveCollection()").substringBefore("if (!uploadCollection(")
+        assertTrue(save.contains("if (onScreen.isDeleted) return@withContext null"))
+        assertTrue(save.contains("if (col.isDeleted) return@withContext null"))
     }
 }

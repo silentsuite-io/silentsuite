@@ -252,7 +252,7 @@ function ContactListItem({
         onClick={onToggleFavorite}
         disabled={!canFavorite}
         aria-label={favoriteLabel(contact)}
-        className="touch-target shrink-0 rounded-md text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+        className="touch-target shrink-0 rounded-md text-amber-800 dark:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
       >
         <Star className={`h-5 w-5 ${contact.favorite ? 'fill-current' : ''}`} />
       </button>
@@ -1138,6 +1138,7 @@ function ContactDetail({
 
   // ── Read-only view ──
   if (!editing || !canWrite) {
+    const subtitleOrg = contact.organization.trim() === contact.displayName.trim() ? '' : contact.organization
     const retained = contact.unknownProperties ?? []
     const displayed = new Set(extendedRows(retained).flatMap(row => [row.index, row.labelIndex]))
     const otherFields = retained.filter((_, index) => !displayed.has(index))
@@ -1159,7 +1160,7 @@ function ContactDetail({
               onClick={() => setContactFavorite(contact.id, !contact.favorite)}
               disabled={!canFavorite}
               aria-label={favoriteLabel(contact)}
-              className="touch-target rounded text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+              className="touch-target rounded text-amber-800 dark:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Star className={`h-5 w-5 ${contact.favorite ? 'fill-current' : ''}`} />
             </button>
@@ -1210,11 +1211,11 @@ function ContactDetail({
           )}
           <div className="text-center">
             <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{contact.displayName}</h3>
-            {(contact.organization || contact.title) && (
+            {(subtitleOrg || contact.title) && (
               <p className="text-sm text-[rgb(var(--muted))]">
-                {contact.title && contact.organization
-                  ? ct('titleAtOrganization', { title: contact.title, organization: contact.organization })
-                  : contact.title || contact.organization}
+                {contact.title && subtitleOrg
+                  ? ct('titleAtOrganization', { title: contact.title, organization: subtitleOrg })
+                  : contact.title || subtitleOrg}
               </p>
             )}
           </div>
@@ -1575,7 +1576,7 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
     <div className="flex h-full flex-col gap-3">
       {/* Offline banner */}
       {!isOnline && (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
           {isAndroidBundle ? android('offline') : ct('offline')}
         </div>

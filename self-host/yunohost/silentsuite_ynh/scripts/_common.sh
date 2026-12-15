@@ -31,21 +31,23 @@ _silentsuite_image_ref() {
     echo "${!repo}@${!digest}"
 }
 
-_silentsuite_cleanup_fetch() {
-    rm -rf "$fetch_root"
-    if id -u "$fetch_user" >/dev/null 2>&1; then
-        userdel "$fetch_user"
-    fi
-}
+# Scope cleanup to this download. A previous installation or a local
+# administrator may already own either name.
+_silentsuite_install_images() (
+    mkdir -m 0700 "$fetch_root" || ynh_die "Fetch directory already exists or cannot be created"
+    trap 'rmdir "$fetch_root"' EXIT
+    useradd --system --user-group --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin "$fetch_user" || ynh_die "Cannot create the temporary fetch account"
+    trap 'rm -rf "$fetch_root"; userdel "$fetch_user"' EXIT
+    _silentsuite_fetch_images
+    _silentsuite_promote_images
+)
 
 # Download both images by digest and unpack them as a system user created for this
 # fetch only, in a directory only root and that user can reach. skopeo checks every
 # digest, umoci applies the layers inside the tree. (Not DynamicUser: it forbids the
 # setgid bits umoci restores from the image; they are cleared after promotion.)
 _silentsuite_fetch_images() {
-    _silentsuite_cleanup_fetch
-    useradd --system --user-group --no-create-home --home-dir /nonexistent \
-        --shell /usr/sbin/nologin "$fetch_user"
     install -d -m 0710 -o root -g "$fetch_user" "$fetch_root"
     install -d -m 0700 -o "$fetch_user" -g "$fetch_user" "$fetch_dir"
 
@@ -68,7 +70,6 @@ FETCH
         -p ReadWritePaths="$fetch_dir" -p Environment=HOME="$fetch_dir" \
         /bin/sh "$fetch_root/fetch.sh" \
         "server=$(_silentsuite_image_ref server)" "web=$(_silentsuite_image_ref web)"; then
-        _silentsuite_cleanup_fetch
         ynh_die "Could not fetch and verify the SilentSuite images"
     fi
 
@@ -82,7 +83,14 @@ FETCH
 
 # Move the fetched trees into $install_dir, keeping the current ones as *.old.
 _silentsuite_promote_images() {
-    local tree
+    local tree path
+    # Check every prefix before swapping either tree. No fetch processes remain.
+    for path in server server/etc server/etc/etebase-server \
+        web web/app web/app/apps web/app/apps/web web/app/apps/web/.next web/app/apps/web/.next/cache; do
+        if [ -L "$fetch_dir/$path" ] || { [ -e "$fetch_dir/$path" ] && [ ! -d "$fetch_dir/$path" ]; }; then
+            ynh_die "Invalid image directory: $path"
+        fi
+    done
     for tree in server web; do
         chown -R -h root:root "$fetch_dir/$tree"
         ynh_safe_rm "$install_dir/$tree.old"
@@ -93,7 +101,6 @@ _silentsuite_promote_images() {
     done
     # Mount points for the units (see conf/*.service).
     mkdir -p "$install_dir/server/etc/etebase-server" "$install_dir/web/app/apps/web/.next/cache"
-    _silentsuite_cleanup_fetch
     ynh_print_info "silentsuite: image trees swapped"
 }
 

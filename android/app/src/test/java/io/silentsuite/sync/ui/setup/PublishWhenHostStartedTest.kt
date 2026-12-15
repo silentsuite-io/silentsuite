@@ -13,8 +13,10 @@ class PublishWhenHostStartedTest {
         override val lifecycle: LifecycleRegistry = LifecycleRegistry.createUnsafe(this)
     }
 
-    private val host = Owner().lifecycle
-    private val fragment = Owner().lifecycle
+    private val hostOwner = Owner()
+    private val fragmentOwner = Owner()
+    private val host get() = hostOwner.lifecycle
+    private val fragment get() = fragmentOwner.lifecycle
     private var published = 0
 
     private fun stopBoth() {

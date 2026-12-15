@@ -22,7 +22,9 @@ import android.provider.CalendarContract
 import android.provider.ContactsContract
 import android.view.Menu
 import android.view.MenuItem
+import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
@@ -33,6 +35,7 @@ import at.bitfire.vcard4android.ContactsStorageException
 import io.silentsuite.sync.*
 import io.silentsuite.sync.Constants.KEY_ACCOUNT
 import io.silentsuite.sync.resource.LocalAddressBook
+import io.silentsuite.sync.ui.notes.SensitiveClip
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,6 +59,15 @@ class DebugInfoActivity : BaseActivity() {
             if (data != null) {
                 report = data
                 tvReport.text = report
+                if (intent.getBooleanExtra(KEY_SHOW_COPY, false)) {
+                    findViewById<View>(R.id.copy_debug_info).apply {
+                        visibility = View.VISIBLE
+                        setOnClickListener {
+                            if (SensitiveClip.copy(this@DebugInfoActivity, getString(R.string.debug_info_title), data))
+                                Toast.makeText(this@DebugInfoActivity, R.string.startup_report_copied, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             }
         }
         if (savedInstanceState == null) {
@@ -194,6 +206,9 @@ class DebugInfoActivity : BaseActivity() {
         val KEY_LOGS = "logs"
         val KEY_PHASE = "phase"
         val KEY_SYNC_AUTHORITY = "syncAuthority"
+
+        private const val KEY_SHOW_COPY = "showCopy"
+        internal fun newWebSettingsIntent(context: Context) = newIntent(context).putExtra(KEY_SHOW_COPY, true)
 
         val KEY_SCHEDULING_ONLY = "schedulingOnly"
 

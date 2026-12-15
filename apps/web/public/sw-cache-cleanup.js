@@ -6,7 +6,7 @@
 const APP_PAGE = /^\/(?:calendar|contacts|tasks|notes|settings)(?:\/|$)/
 
 function isAppPage(url) {
-  return url.origin === self.location.origin && (url.pathname === '/' || APP_PAGE.test(url.pathname))
+  return url.origin === self.location.origin && !url.pathname.includes('/api/v1/') && (url.pathname === '/' || APP_PAGE.test(url.pathname))
 }
 
 function isHtml(response) {
@@ -108,7 +108,7 @@ async function appShellPages() {
   if (!(await caches.has('app-shell'))) return []
   return (await (await caches.open('app-shell')).keys())
     .map((request) => request.url)
-    .filter((url) => new URL(url).origin === self.location.origin)
+    .filter((url) => isAppPage(new URL(url)) && !new URL(url).search)
 }
 
 // Pages in "app-shell" come from an earlier build and would ask for scripts this worker
@@ -123,8 +123,10 @@ async function dropAppShell() {
 // Fetches a page of this site (no query string) and stores it in "app-shell" with the
 // rules of its route: a 200 HTML page of this origin that was not redirected. A worker
 // that has learned a newer one replaced it stores nothing.
-async function keepPage(url, signal) {
-  const response = await fetch(url, { credentials: 'same-origin', signal })
+async function keepPage(url, signal, anonymous = false) {
+  const response = await fetch(url, anonymous
+    ? { credentials: 'omit', cache: 'no-store', redirect: 'error', signal }
+    : { credentials: 'same-origin', signal })
   if (response.status !== 200 || response.type !== 'basic' || response.redirected || !isHtml(response)) return
   const cache = await caches.open('app-shell')
   if (self.serviceWorker && self.serviceWorker.state === 'redundant') return
@@ -139,8 +141,13 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(Promise.all([
     dropUnusedEntries().catch(() => []),
     dropAppShell().catch(() => caches.delete('app-shell').catch(() => {}).then(() => [])),
-  ]).then(([pages, shell]) => {
-    for (const url of new Set([...shell, ...pages])) keepPage(url).catch(() => {})
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => []),
+  ]).then(([pages, shell, windows]) => {
+    // The first page in a new tab may have loaded before this worker took control.
+    const open = windows.map(client => new URL(client.url))
+      .filter(url => isAppPage(url) && APP_PAGE.test(url.pathname))
+      .map(url => url.origin + url.pathname)
+    for (const url of new Set([...shell, ...pages, ...open])) keepPage(url).catch(() => {})
   }))
 })
 
@@ -152,10 +159,12 @@ const keeping = new Set()
 
 self.addEventListener('fetch', (event) => {
   const { request } = event
-  if (request.method !== 'GET' || request.headers.get('RSC') !== '1') return
+  if (request.method !== 'GET') return
   if (request.headers.has('Next-Router-Prefetch') || request.headers.has('Next-Router-Segment-Prefetch')) return
   const url = new URL(request.url)
-  if (!isAppPage(url)) return
+  if (!isAppPage(url) || !APP_PAGE.test(url.pathname)) return
+  // For a direct visit with query values, fetch a clean document separately.
+  if (request.headers.get('RSC') !== '1' && !(request.mode === 'navigate' && url.search)) return
   const page = url.origin + url.pathname
   if (keeping.has(page)) return
   keeping.add(page)
@@ -174,11 +183,20 @@ self.addEventListener('fetch', (event) => {
 // language the server writes pages in. Fetch the kept pages again, within 10 seconds; a
 // page that fails stays as it was.
 self.addEventListener('message', (event) => {
-  if (!event.data || event.data.type !== 'REFRESH_APP_SHELL') return
+  const prepare = event.data?.type === 'PREPARE_OFFLINE_SHELL'
+  if (!prepare && event.data?.type !== 'REFRESH_APP_SHELL') return
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 10000)
   event.waitUntil(appShellPages()
-    .then((urls) => Promise.all(urls.map((url) => keepPage(url, controller.signal).catch(() => {}))))
+    .then((urls) => {
+      // Deep links reuse the query-free shells. Never fetch caller-supplied
+      // URLs or credentials when preparing pages the user hasn't visited.
+      const pages = prepare
+        ? ['/calendar', '/tasks', '/contacts', '/notes', '/settings/experimental']
+          .map(path => self.location.origin + path).filter(url => !urls.includes(url))
+        : urls
+      return Promise.all(pages.map(url => keepPage(url, controller.signal, prepare).catch(() => {})))
+    })
     .then(() => {}, () => {})
     .finally(() => clearTimeout(timer)))
 })

@@ -118,9 +118,10 @@ def zoned(uid):
     return event(uid).replace("DTSTART:20261110T090000Z", "DTSTART;TZID=Europe/Zurich:20261110T100000")
 
 
-def test_an_oversized_event_is_skipped_and_the_rest_kept():
+def test_an_oversized_event_rejects_the_snapshot():
     big = padded(event("big"), external_feed._EVENT_BYTES)
-    assert uids(split_feed(feed(big, event("small")))) == ["small"]
+    with pytest.raises(ProviderError, match="incomplete"):
+        split_feed(feed(big, event("small")))
 
 
 def test_a_shared_timezone_cannot_blow_up_the_feed(monkeypatch):
@@ -393,12 +394,11 @@ def test_an_event_that_returns_is_restored_and_removals_continue(mirror):
     assert replica.records["control"].body["lastConfirmedExchange"] is not None
 
 
-def test_a_capped_batch_of_removals_resumes_and_misses_nothing(mirror):
+def test_authoritative_feed_removes_more_than_sixteen_events_in_one_cycle(mirror):
     source, journal, replica = mirror
     many = [f"x{i:02}" for i in range(17)]
     assert _cycle_to(source, journal, replica, "a", *many) == (0, ["a", *many])
-    held, live = _cycle_to(source, journal, replica, "a", "e")
-    assert held == 1 and len(live) == 3  # 16 probes per cycle; one removal waits.
+    assert _cycle_to(source, journal, replica, "a", "e") == (0, ["a", "e"])
     assert _cycle_to(source, journal, replica, "a") == (0, ["a"])
 
 

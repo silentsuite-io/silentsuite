@@ -100,6 +100,20 @@ describe('TwoFactorSection', () => {
       expect(screen.queryByText(/Recovery codes left/)).not.toBeInTheDocument()
     }
 
+    it('hides the old count after Done until the new status arrives', async () => {
+      const reread = deferred<MfaStatus | null>()
+      mocks.fetchMfaStatus.mockResolvedValueOnce(ON).mockReturnValueOnce(reread.promise)
+      mocks.regenerateRecoveryCodes.mockResolvedValueOnce({ ok: true, codes: ['AAAA-BBBB'] })
+      renderLive()
+      await confirmStepUp('New recovery codes')
+      fireEvent.click(screen.getByLabelText(/saved my recovery codes/))
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      expect(screen.getByRole('status')).toHaveTextContent('Checking two-factor status')
+      expectNeitherOnNorCount()
+      await act(async () => { reread.resolve({ ...ON, recoveryCodesRemaining: 10 }) })
+      expect(screen.getByText('Recovery codes left: 10')).toBeInTheDocument()
+    })
+
     it('Turn off committed: shows Off from the server, not On and the old count', async () => {
       localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
       const reread = deferred<MfaStatus | null>()

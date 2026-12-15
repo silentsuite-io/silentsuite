@@ -628,3 +628,18 @@ def test_collection_failing_integrity_check_answers_unavailable_not_missing(dav_
     assert dav_world.request("PROPFIND", f"/{USERNAME}/", PROPS, {"HTTP_DEPTH": "1"}).status == 503
     row = models.CollectionEntity.get_by_id(row.id)
     assert not row.deleted
+
+
+@pytest.mark.parametrize("headers", [{}, {"HTTP_IF_MATCH": "*"}])
+def test_whole_calendar_put_preserves_existing_collection(dav_world, headers):
+    path = f"/{USERNAME}/chosen/"
+    assert create(dav_world, method="MKCALENDAR").status == 201
+    assert dav_world.request("PUT", path + "one.ics", SAMPLE_VCALENDAR_VEVENT,
+                             content_type="text/calendar").status == 201
+    original = dav_world.collection("chosen").etag
+    empty = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//EN\r\nEND:VCALENDAR\r\n"
+    result = dav_world.request("PUT", path, empty, headers, content_type="text/calendar")
+    assert result.status in (403, 412)
+    assert models.CollectionEntity.select().where(~models.CollectionEntity.deleted).count() == 1
+    assert dav_world.collection("chosen").etag == original
+    assert dav_world.request("GET", path + "one.ics").status == 200

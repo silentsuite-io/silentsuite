@@ -99,7 +99,7 @@ export function PlanningPanel({ calendarId, onCalendarChange, armedTaskId, onArm
 
   // A new note offering Show takes focus so keyboard users reach it without hunting for it.
   useEffect(() => {
-    showButtonRef.current?.focus()
+    if (document.activeElement === document.body) showButtonRef.current?.focus()
   }, [note])
 
   // After Show, focus moves to the revealed task: its Place button, or the row itself where
@@ -115,12 +115,9 @@ export function PlanningPanel({ calendarId, onCalendarChange, armedTaskId, onArm
   useEffect(() => {
     if (!focusAfterPlace) return
     setFocusAfterPlace(null)
-    const { taskId, index, kind } = focusAfterPlace
-    // Leave focus alone if the person has moved on: another Place form, or somewhere outside the sidebar.
-    const active = document.activeElement
-    if (armedTaskId || (active && active !== document.body && !asideRef.current?.contains(active))) return
-    // The note's Show button already took focus (see above).
-    if (kind === 'done' && document.activeElement === showButtonRef.current) return
+    const { taskId, index } = focusAfterPlace
+    // Restore only focus lost when the form unmounted. A slow save may finish after a new choice.
+    if (armedTaskId || document.activeElement !== document.body) return
     // An error, or a task that stays listed, returns to its own Place button.
     const own = placeButton(taskId)
     if (own) { own.focus(); return }

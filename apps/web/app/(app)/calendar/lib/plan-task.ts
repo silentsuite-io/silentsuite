@@ -188,7 +188,9 @@ export function placeSlotStart(date: string, time: string, timeZone: string): Da
   const [year, month, day, hour, minute] = [d[1], d[2], d[3], t[1], t[2]].map(Number)
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59) return null
   try {
-    return instantFromWallClock(year, month, day, hour, minute, timeZone)
+    const instant = instantFromWallClock(year, month, day, hour, minute, timeZone)
+    if (formatDateForInputInZone(instant, timeZone) !== date || formatTimeForInputInZone(instant, timeZone) !== time) return null
+    return instant
   } catch {
     return null
   }

@@ -341,6 +341,9 @@ describe('#744 the contact store saves through the captured record base', () => 
     server.offline = true
     await useContactStore.getState().updateContact(item.uid, { organization: 'Offline org 744' })
     expect(saveStateOf(item.uid)).toBe('refused')
+    expect(await useContactStore.getState().deleteContact(item.uid)).toBe(false)
+    expect(stored(item.uid)?.organization).toBe('Offline org 744')
+    expect(saveStateOf(item.uid)).toBe('refused')
     server.offline = false
 
     expect(await useContactStore.getState().deleteContact(item.uid)).toBe(true)

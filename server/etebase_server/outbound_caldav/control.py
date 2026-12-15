@@ -511,8 +511,9 @@ def reject(owner_id, grant_id, intent_id, request, *, kinds=False):
         status = {"conflict": 409, "unsupported": 422, "unavailable": 503}[request.reason]
         if not finish(query.filter(generation=request.generation, expires_at__gt=now), status, now):
             raise stale()
-        grant.conflicted = True
-        grant.save(update_fields=["conflicted"])
+        if request.reason != "unavailable":
+            grant.conflicted = True
+            grant.save(update_fields=["conflicted"])
     return {"rejected": True}
 
 

@@ -16,6 +16,7 @@ import math
 import multiprocessing
 import os
 import secrets
+import socket
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -338,11 +339,10 @@ def _relay(server_url):
     global _transport
     with _LOCK:
         if _transport is not None:
-            server, process, address = _transport
+            server, process, address, _ = _transport
             if server == enrolled and process.is_alive():
                 return address
-            _stop_worker(process)
-            _transport = None
+            raise ConnectionError("The Bridge mTLS relay stopped or changed. Restart Bridge.")
 
         cert = os.environ.get("SILENTSUITE_BRIDGE_MTLS_CERT")
         key = os.environ.get("SILENTSUITE_BRIDGE_MTLS_KEY")
@@ -355,24 +355,39 @@ def _relay(server_url):
             "127.0.0.1" not in {host.strip() for host in value.split(",")} for value in no_proxy_values
         ):
             raise ValueError("Add 127.0.0.1 to NO_PROXY for Bridge mTLS")
-        process, pipe = _start_worker(_relay_worker, enrolled, cert, key)
+        # Keep the port reserved for the lifetime of the SDK accounts, including
+        # requests already in progress when the relay process stops.
+        endpoint = socket.socket()
         try:
-            address = _receive_worker(pipe, 15)
-            if address is None:
-                raise ValueError("Could not load the Bridge mTLS certificate and key or start the relay")
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            endpoint.bind(("127.0.0.1", 0))
+            process, pipe = _start_worker(_relay_worker, enrolled, cert, key, endpoint)
+            try:
+                address = _receive_worker(pipe, 15)
+                if address is None:
+                    raise ValueError("Could not load the Bridge mTLS certificate and key or start the relay")
+            except BaseException:
+                _stop_worker(process)
+                raise
         except BaseException:
-            _stop_worker(process)
+            endpoint.close()
             raise
-        _transport = enrolled, process, address
+        _transport = enrolled, process, address, endpoint
         return address
 
 
-def _relay_worker(send, enrolled, cert, key):
+def check_cached_transport(server_url, session):
+    if session.startswith(_SESSION_PREFIX) and _relay(server_url) is None:
+        raise ConnectionError("The Bridge mTLS server is no longer enrolled")
+
+
+def _relay_worker(send, enrolled, cert, key, endpoint):
     with send:
         try:
             tls = https_context()
             tls.load_cert_chain(cert, key)
-            listener, address = _bind_relay(enrolled, tls)
+            listener, address = _bind_relay(enrolled, tls, endpoint=endpoint)
         except (OSError, ValueError):
             send.send(None)
             return
@@ -513,7 +528,7 @@ def restore(account_class, client_class, server_url, session, *, offline=False):
     return account
 
 
-def _bind_relay(server, tls, mfa=None, proxy=None):
+def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None):
     hostname, port, base_path = server
     capability = secrets.token_urlsafe(32)
     login_capability = secrets.token_urlsafe(32)
@@ -612,6 +627,11 @@ def _bind_relay(server, tls, mfa=None, proxy=None):
                     return
                 upstream.request(self.command, path, body, headers)
                 response = upstream.getresponse()
+                if mfa is not None and is_login and response.status == 429:
+                    # The SDK drops the HTTP status when the gateway replies without msgpack.
+                    retry = response.getheader("Retry-After", "")
+                    seconds = int(retry) if retry.isascii() and retry.isdigit() and len(retry) <= 9 else None
+                    mfa.error = MfaError("mfa_too_many_attempts", seconds)
                 reply = None
                 if (
                     mfa is not None and is_login and self.command == "POST"
@@ -662,7 +682,14 @@ def _bind_relay(server, tls, mfa=None, proxy=None):
         # Handler names are dispatched by BaseHTTPRequestHandler.
         do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = _forward  # noqa: N815
 
-    listener = ThreadingHTTPServer(("127.0.0.1", 0), RelayHandler)
+    if endpoint is None:
+        listener = ThreadingHTTPServer(("127.0.0.1", 0), RelayHandler)
+    else:
+        listener = ThreadingHTTPServer(endpoint.getsockname(), RelayHandler, bind_and_activate=False)
+        listener.socket.close()
+        listener.socket = endpoint
+        listener.server_name, listener.server_port = listener.server_address
+        listener.server_activate()
     return listener, (
         f"http://127.0.0.1:{listener.server_port}/{capability}/",
         f"http://{login_authority}/{login_capability}/",

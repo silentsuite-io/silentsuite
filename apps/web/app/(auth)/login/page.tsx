@@ -19,12 +19,7 @@ import { normalizeServerUrl } from '@/app/lib/server-url'
 import { safeReturnTo } from '@/app/lib/login-return'
 import { androidBoundAccount, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
 
-const loginSchema = z.object({
-  email: z.string().email('Please enter a valid email address'),
-  password: z.string().min(1, 'Password is required'),
-})
-
-type LoginFormData = z.infer<typeof loginSchema>
+type LoginFormData = { email: string; password: string }
 
 function DesktopLoginNotice() {
   const t = useTranslations('DesktopLogin')
@@ -56,6 +51,11 @@ function DesktopLoginNotice() {
 }
 
 export default function LoginPage() {
+  const t = useTranslations('Login')
+  const loginSchema = z.object({
+    email: z.string().email(t('invalidEmail')),
+    password: z.string().min(1, t('requiredPassword')),
+  })
   const router = useRouter()
   const searchParams = useSearchParams()
   const { login, unlockEtebaseSession, restoreSession, fetchSubscription, isLoading, error, clearError, isAuthenticated, signupUnfinished } = useAuthStore()
@@ -116,8 +116,8 @@ export default function LoginPage() {
     if (!isLoginAllowedForAndroidAccount(data.email, androidAccount)) {
       setError('email', {
         message: androidAccount
-          ? `Sign in as ${androidAccount}, the account selected in the app.`
-          : 'Open this screen from the SilentSuite app.',
+          ? t('account', { account: androidAccount })
+          : t('open'),
       })
       return
     }
@@ -144,12 +144,12 @@ export default function LoginPage() {
     <div className="max-w-md mx-auto space-y-6">
       <div className="space-y-2 text-center">
         <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-          {isUnlock ? 'Unlock this browser' : 'Welcome back'}
+          {isUnlock ? t('unlock') : t('welcome')}
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {isUnlock
-            ? 'Your encrypted data is safe. Sign in again to unlock it on this browser.'
-            : 'Log in to your encrypted workspace'}
+            ? t('unlockHint')
+            : t('hint')}
         </p>
       </div>
 
@@ -163,7 +163,7 @@ export default function LoginPage() {
             {/* Plain link: the typed email waits in memory, never in the URL. */}
             {signupUnfinished && !isAndroidBundle && !isDesktopBundle && (
               <Link href="/signup" className="mt-2 block font-medium text-emerald-500 hover:underline">
-                Continue signup
+                {t('continue')}
               </Link>
             )}
           </div>
@@ -177,7 +177,7 @@ export default function LoginPage() {
             disabled={isRetryingRestore || isLoading}
             className="w-full"
           >
-            {isRetryingRestore ? 'Retrying...' : 'Retry'}
+            {isRetryingRestore ? t('retrying') : t('retry')}
           </Button>
         )}
 
@@ -186,7 +186,7 @@ export default function LoginPage() {
             htmlFor="email"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Email address
+            {t('email')}
           </label>
           <Input
             id="email"
@@ -208,7 +208,7 @@ export default function LoginPage() {
             htmlFor="password"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Password
+            {t('password')}
           </label>
           <Input
             id="password"
@@ -231,23 +231,23 @@ export default function LoginPage() {
               onChange={(e) => setRememberDevice(e.target.checked)}
               className="mt-0.5 h-4 w-4 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
             />
-            <span className="text-sm font-medium text-[rgb(var(--foreground))]/80">Keep me signed in on this device</span>
+            <span className="text-sm font-medium text-[rgb(var(--foreground))]/80">{t('remember')}</span>
           </label>
         )}
 
         <Button type="submit" disabled={isLoading} className="w-full">
-          {isLoading ? 'Logging in...' : 'Log in'}
+          {isLoading ? t('loggingIn') : t('login')}
         </Button>
 
         {/* Advanced Settings */}
         {!isAndroidBundle && <details className="group">
           <summary className="flex cursor-pointer items-center gap-2 text-xs text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors">
             <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />
-            Advanced Settings
+            {t('advanced')}
           </summary>
           <div className="mt-3 space-y-2">
             <label className="block text-xs text-[rgb(var(--muted))]">
-              Server URL
+              {t('server')}
             </label>
             <Input
               type="url"
@@ -257,16 +257,16 @@ export default function LoginPage() {
               className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))] text-xs"
             />
             <p className="text-[10px] text-[rgb(var(--muted))]">
-              Leave empty to use the default silentsuite.io server. Self-hosters: enter your own server URL.
+              {t('serverHint')}
             </p>
           </div>
         </details>}
       </form>
 
       {!isAndroidBundle && !isIOSStore && <p className="text-center text-sm text-[rgb(var(--muted))]">
-        Don&apos;t have an account?{' '}
+        {t('signupHint')}{' '}
         <DesktopBrowserLink href="/signup" className="text-emerald-500 hover:underline">
-          Sign up
+          {t('signup')}
         </DesktopBrowserLink>
       </p>}
     </div>

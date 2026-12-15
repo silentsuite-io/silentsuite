@@ -27,6 +27,8 @@ ynh_die() { echo "ynh_die: $*" >&2; exit 1; }
 ynh_print_info() { echo "$*"; }
 ynh_safe_rm() {
     [ -n "${1:-}" ] || ynh_die "ynh_safe_rm: empty path"
+    # Inspect the staging area before the installer cleans it up.
+    [ ! -e "$fetch_dir/pwned-up-$rand" ] || ynh_die "Relative link escaped the image"
     rm -rf -- "$1"
 }
 
@@ -39,7 +41,7 @@ rand=$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 work=$(mktemp -d /var/tmp/ynh-fetch-test.XXXXXX)
 created_user=""
 cleanup() {
-    rm -rf "$work" "$fetch_dir" /var/lib/silentsuite-fetch
+    rm -rf "$work"
     if [ -n "$created_user" ]; then userdel "$app" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
@@ -118,7 +120,6 @@ reset_install() {
     echo "old server $1" >"$install_dir/server/usr/local/bin/python"
     echo "old web $1" >"$install_dir/web/usr/local/bin/node"
     touch "$install_dir/server.env" "$install_dir/etebase-server.ini"
-    rm -rf "$fetch_dir" /var/lib/silentsuite-fetch
 }
 tree_sums() { (cd "$install_dir" && find server web -type f -exec sha256sum {} + | sort); }
 
@@ -126,7 +127,7 @@ tree_sums() { (cd "$install_dir" && find server web -type f -exec sha256sum {} +
 expect_fetch_failure() {
     local name=$1 before
     before=$(tree_sums)
-    check "$name: fetch fails" eval '! ( _silentsuite_fetch_images && _silentsuite_promote_images )'
+    check "$name: fetch fails" eval '! ( _silentsuite_install_images )'
     check "$name: install trees unchanged" test "$before" = "$(tree_sums)"
 }
 
@@ -153,10 +154,30 @@ reset_install a
 server_repo="$reg/fx-a"; web_repo="$reg/fx-a"
 server_digest_amd64=$(push_image fx-a "$work/a1.tar" "$work/a2.tar")
 web_digest_amd64=$server_digest_amd64
-if ! ( _silentsuite_fetch_images ); then echo "FAIL: a: fetch"; exit 1; fi
-echo "PASS: a: fetch succeeds"
-check "a: relative link not followed out of the tree" test ! -e "$fetch_dir/pwned-up-$rand"
-if ! ( _silentsuite_promote_images && _silentsuite_set_permissions ); then echo "FAIL: a: promote/permissions"; exit 1; fi
+# Refuse an occupied staging directory without touching its contents.
+mkdir "$fetch_root"
+touch "$fetch_root/keep"
+expect_fetch_failure "existing directory"
+check "existing directory preserved" test -f "$fetch_root/keep"
+rm "$fetch_root/keep"
+rmdir "$fetch_root"
+
+useradd --system --user-group --no-create-home "$fetch_user"
+expect_fetch_failure "existing user"
+check "existing user preserved" id -u "$fetch_user"
+userdel "$fetch_user"
+
+mkdir -p "$work/staging/server" "$work/staging/web/app/apps"
+ln -s "$work" "$work/staging/web/app/apps/web"
+before=$(tree_sums)
+# Keep $work literal until eval expands it inside the check.
+# shellcheck disable=SC2016
+check "refuse linked mount parent" eval '! ( fetch_dir="$work/staging"; _silentsuite_promote_images )'
+check "no swap on invalid mount" test "$before" = "$(tree_sums)"
+check "no external mount directory" test ! -e "$work/.next"
+
+_silentsuite_install_images
+_silentsuite_set_permissions
 S="$install_dir/server"; W="$install_dir/web"
 check "a: ordinary whiteout applied" test ! -e "$S/gone.txt"
 check "a: opaque whiteout applied" test ! -e "$S/opq/old.txt"

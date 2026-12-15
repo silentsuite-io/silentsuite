@@ -81,6 +81,9 @@ describe('a note whose metadata cannot be decoded', () => {
     const state = useEtebaseStore.getState()
     expect(state.domainLoadState.notes).toBe('loaded')
     expect(state.itemCache.has(unreadable.uid)).toBe(false)
+
+    await useEtebaseStore.getState().refreshCollection('notes')
+    expect(toastMock.showErrorToast).toHaveBeenCalledWith('Some items could not be read. The list may be incomplete.')
   })
 
   it('the poll leaves it out when another device adds it, and Notes stays loaded', async () => {

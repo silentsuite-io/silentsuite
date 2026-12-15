@@ -113,20 +113,22 @@ export function mfaErrorFromSdk(err: unknown): MfaError | null {
 
 /**
  * Why a re-authentication with the current password failed (change password,
- * change login email). Only the server's own 401 means a wrong password: a
+ * change login email). A stale login name can also cause a 401. A
  * refused (429) or unanswered request says nothing about the password. A 429
  * without CORS headers reaches the page as a network failure.
  */
 export type ReauthFailure =
+  | { kind: 'account-changed' }
   | { kind: 'wrong-password' }
   | { kind: 'rate-limited'; retryAfterSeconds?: number }
   | { kind: 'unreachable' }
   | { kind: 'failed' }
 
-/** Classify an error the SDK threw for the password check, by class name and status only. */
+/** Classify an error the SDK threw for the password check, without displaying server text. */
 export function reauthFailure(err: unknown): ReauthFailure {
   const { name, status, retryAfter } = (err ?? {}) as { name?: unknown; status?: unknown; retryAfter?: unknown }
   if (status === 429) return { kind: 'rate-limited', retryAfterSeconds: parseRetryAfter(typeof retryAfter === 'string' ? retryAfter : null) }
+  if (name === 'UnauthorizedError' && (err as { content?: { code?: unknown } }).content?.code === 'user_not_found') return { kind: 'account-changed' }
   if (name === 'UnauthorizedError') return { kind: 'wrong-password' }
   // Etebase wraps a request that got no answer (offline, CORS-blocked) in NetworkError.
   if (name === 'NetworkError' || err instanceof TypeError) return { kind: 'unreachable' }

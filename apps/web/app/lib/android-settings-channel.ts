@@ -58,6 +58,8 @@ export interface AndroidSettingsArgs {
   recoverDeletedContacts: NoArgs
   openUnsyncedNotes: NoArgs
   reportProblem: NoArgs
+  requestFeature: NoArgs
+  openLicenses: NoArgs
   setNativeProxy: { enabled: boolean; endpoint?: { host: string; port: number } }
   setDistrustSystemCertificates: { enabled: boolean }
   resetCertificates: NoArgs
@@ -107,6 +109,7 @@ export const androidSettingsReadResults = {
     revision: z.number().int().nonnegative(),
   }).strict(),
   readDeviceSettings: z.object({
+    appVersion: z.string().min(1),
     preferTasksOrg: z.boolean(),
     notificationsAllowed: z.boolean(),
     showChangeNotification: z.boolean(),
