@@ -49,7 +49,7 @@
     "iosShareContact": "Kontakt teilen",
     "iosShareFailed": "Das Teilen-Menü konnte nicht geöffnet werden.",
     "iosRemindersTitle": "Erinnerungen auf diesem iPhone",
-    "iosRemindersDescription": "Erinnerungen für Termine und Aufgaben ohne Titel anzeigen. Öffne SilentSuite, um die nächsten 64 Erinnerungen für die kommenden 14 Tage zu aktualisieren.",
+    "iosRemindersDescription": "Mitteilungen zeigen die Titel von Terminen und Aufgaben. iOS speichert sie im Klartext, auch bei ausgeblendeter Vorschau. Öffne SilentSuite, um bis zu 64 Erinnerungen für die nächsten 14 Tage zu aktualisieren.",
     "iosRemindersPermission": "Erlaube Mitteilungen für SilentSuite in den iPhone-Einstellungen und versuche es erneut.",
     "iosRemindersError": "Erinnerungen konnten nicht geändert werden. Versuche es erneut.",
     "appLockTitle": "App-Sperre",

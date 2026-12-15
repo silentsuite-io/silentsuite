@@ -42,17 +42,20 @@ afterEach(() => {
   localStorage.clear()
 })
 
-it('opts in explicitly and replaces only times when a task completes, then clears on switching accounts', async () => {
+it('opts in explicitly and sends only titles and times, updates when a task completes, then clears on switching accounts', async () => {
+  localStorage.setItem('silentsuite-ios-reminders', 'owner') // Earlier consent covered generic alerts only.
   const { rerender } = render(view())
   expect(screen.getByRole('switch')).not.toBeChecked()
   expect(postMessage.mock.calls).toEqual([['clear']])
   fireEvent.click(screen.getByRole('switch'))
   const taskTime = Date.parse('2026-03-07T09:45:00Z')
   const eventTime = Date.parse('2026-03-07T11:45:00Z')
-  await waitFor(() => expect(postMessage.mock.calls).toEqual([['clear'], ['enable'], [[taskTime, eventTime]]]))
+  await waitFor(() => expect(postMessage.mock.calls).toEqual([['clear'], ['enable'], [[
+    { time: taskTime, title: 'Private task' }, { time: eventTime, title: 'Private event' },
+  ]]]))
   data.tasks = [{ ...task, completed: true }]
   rerender(view())
-  expect(postMessage).toHaveBeenLastCalledWith([eventTime])
+  expect(postMessage).toHaveBeenLastCalledWith([{ time: eventTime, title: 'Private event' }])
   account.accountFingerprint = 'another'
   rerender(view())
   expect(postMessage).toHaveBeenLastCalledWith('clear')
@@ -85,10 +88,13 @@ it('keeps the earliest 64 reminders and clears them when switched off', async ()
     startDate: new Date(start + (70 - index) * 60000),
     endDate: new Date(start + (71 - index) * 60000),
   }))
-  data.events.push({ ...data.events[69], id: 'same-time' })
+  data.events.push({ ...data.events[69], id: 'same-time', title: 'Second event' })
   render(view())
   fireEvent.click(screen.getByRole('switch'))
-  const expected = Array.from({ length: 64 }, (_, i) => start + (i - 15) * 60000)
+  const expected = Array.from({ length: 63 }, (_, i) => ({
+    time: start + (i - 15) * 60000, title: i ? 'Private event' : 'Private task',
+  }))
+  expected.splice(2, 0, { time: start - 14 * 60000, title: 'Second event' })
   await waitFor(() => expect(postMessage).toHaveBeenLastCalledWith(expected))
   fireEvent.click(screen.getByRole('switch'))
   await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked())

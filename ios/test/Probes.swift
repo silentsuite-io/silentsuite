@@ -21,7 +21,7 @@ func installProbes(_ controller: WKUserContentController) {
         const handlers = window.webkit.messageHandlers
         if (!window.silentSuiteInstallationId) return result("Missing installation")
         if (!await handlers.reminders.postMessage("clear")) return result("Reminder bridge unavailable")
-        const invalid = await handlers.reminders.postMessage([1e15]).then(() => true, () => false)
+        const invalid = await handlers.reminders.postMessage([{ time: 1e15, title: "Test" }]).then(() => true, () => false)
         if (invalid || await handlers.shareContact.postMessage({})) return result("Invalid message accepted")
         await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]))
         const blocked = new Promise(resolve => document.addEventListener("securitypolicyviolation", e => {

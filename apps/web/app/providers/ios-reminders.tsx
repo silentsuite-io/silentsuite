@@ -36,18 +36,19 @@ function Schedule({ owner }: { owner: string }) {
     const schedule = async () => {
       if (!current()) return
       const now = Date.now()
-      const times = new Set<number>()
+      const alerts = new Map<string, { time: number; title: string }>()
       for (const item of [...events, ...tasks]) {
         try {
           for (const alarm of reminderOccurrences(item, now, now + NOTIFICATION_MAX_FUTURE_MS)) {
-            times.add(alarm.triggerAt)
+            const title = Array.from(alarm.occurrence.title.trim()).slice(0, 160).join('')
+            alerts.set(alarm.id, { time: alarm.triggerAt, title })
           }
         } catch {
           // A malformed imported alarm must not block other reminders.
         }
       }
       try {
-        const ok = await remindersBridge()?.postMessage([...times].sort((a, b) => a - b).slice(0, 64))
+        const ok = await remindersBridge()?.postMessage([...alerts.values()].sort((a, b) => a.time - b.time).slice(0, 64))
         if (!ok && current()) await clearIOSReminders()
       } catch {
         // Retry on resume or the next refresh.

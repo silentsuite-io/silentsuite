@@ -37,11 +37,19 @@ final class Reminders: NSObject, WKScriptMessageHandlerWithReply, UNUserNotifica
         }
         let clear = message.body as? String == "clear"
         let now = Date().timeIntervalSince1970 * 1000
-        guard let times = clear ? [Double]() : (message.body as? [Double]),
-              times.count <= identifiers.count, Set(times).count == times.count,
-              times.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= now + 14 * 86400000 }) else {
-            replyHandler(nil, "Invalid reminder times")
+        guard let alerts = clear ? [[String: Any]]() : (message.body as? [[String: Any]]),
+              alerts.count <= identifiers.count else {
+            replyHandler(nil, "Invalid reminders")
             return
+        }
+        var reminders: [(time: Double, title: String)] = []
+        for alert in alerts {
+            guard let time = alert["time"] as? Double, time.isFinite, time > 0, time <= now + 14 * 86400000,
+                  let title = alert["title"] as? String, title.unicodeScalars.count <= 160 else {
+                replyHandler(nil, "Invalid reminder")
+                return
+            }
+            reminders.append((time, title))
         }
 
         // An in-flight add can finish after cancellation. Drain it before clearing the old slots.
@@ -52,20 +60,20 @@ final class Reminders: NSObject, WKScriptMessageHandlerWithReply, UNUserNotifica
             center.removePendingNotificationRequests(withIdentifiers: identifiers)
             if clear { center.removeDeliveredNotifications(withIdentifiers: identifiers) }
             do {
-                if !times.isEmpty {
+                if !reminders.isEmpty {
                     let settings = await center.notificationSettings()
                     guard settings.authorizationStatus == .authorized else {
                         replyHandler(false, nil)
                         return
                     }
                 }
-                for (id, time) in zip(identifiers, times) {
+                for (id, reminder) in zip(identifiers, reminders) {
                     if Task.isCancelled { break }
-                    let delay = time / 1000 - Date().timeIntervalSince1970
+                    let delay = reminder.time / 1000 - Date().timeIntervalSince1970
                     guard delay > 0 else { continue }
                     let content = UNMutableNotificationContent()
                     content.title = "SilentSuite"
-                    content.body = "Reminder"
+                    content.body = reminder.title.isEmpty ? "Reminder" : reminder.title
                     content.sound = .default
                     let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
                     try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))

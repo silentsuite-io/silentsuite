@@ -49,7 +49,7 @@
     "iosShareContact": "Condividi contatto",
     "iosShareFailed": "Impossibile aprire il menu di condivisione.",
     "iosRemindersTitle": "Promemoria su questo iPhone",
-    "iosRemindersDescription": "Mostra gli avvisi per eventi e attività senza titoli. Apri SilentSuite per aggiornare i prossimi 64 promemoria dei prossimi 14 giorni.",
+    "iosRemindersDescription": "Gli avvisi mostrano i titoli degli eventi e delle attività. iOS li salva in chiaro anche se le anteprime sono nascoste. Apri SilentSuite per aggiornare fino a 64 promemoria per i prossimi 14 giorni.",
     "iosRemindersPermission": "Consenti le notifiche per SilentSuite nelle impostazioni di iPhone, poi riprova.",
     "iosRemindersError": "Impossibile modificare i promemoria. Riprova.",
     "appLockTitle": "Blocco app",
