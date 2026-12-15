@@ -72,6 +72,7 @@ export function SyncIndicator() {
   const online = useSyncStore(s => s.isOnline)
   const repeatedFailure = useSyncFailures(s => s.epoch === getAccountEpoch() && s.count >= 2)
   const domainBanner = useEtebaseStore(s => !s.restoreBlocked && ACTIVITY_DOMAINS.some(domain => s.domainLoadState[domain] === 'failed'))
+  const hasLocalCopy = useEtebaseStore(s => s.offlineReplayBlocked !== undefined)
   const isSyncing = syncStatus === 'syncing'
   const isOffline = syncStatus === 'offline'
   const isError = syncStatus === 'error'
@@ -85,15 +86,18 @@ export function SyncIndicator() {
   // Update tooltip text on an interval while visible so relative times stay fresh
   useEffect(() => {
     if (showTooltip) {
-      setTooltipText(getTooltipText(t, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount))
-      intervalRef.current = setInterval(() => {
-        setTooltipText(getTooltipText(t, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount))
-      }, 1000)
+      const update = () => {
+        const lastSuccess = hasLocalCopy && lastSyncedAt && (isOffline || isError)
+          ? ' · ' + t('syncedAgo', { time: formatTimeAgo(lastSyncedAt, t) }) : ''
+        setTooltipText(getTooltipText(t, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount) + lastSuccess)
+      }
+      update()
+      intervalRef.current = setInterval(update, 1000)
     }
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current)
     }
-  }, [t, showTooltip, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount])
+  }, [t, showTooltip, hasLocalCopy, isOffline, isError, syncStatus, lastSyncedAt, error, pendingQueueCount, partialLoad, heldQueueCount])
 
   return (
     <div

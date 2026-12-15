@@ -31,6 +31,8 @@ export interface AcceptedCollection {
   previous: string | null
   next: string | null
   done: boolean
+  /** A rejected cursor forced a replacement of this collection from null. */
+  snapshot?: boolean
 }
 
 export type AcceptedSnapshot = {
@@ -196,16 +198,16 @@ function capture(manager: Manager, domain: string, batch: AcceptedSnapshot) {
     const expected = new Set(batch.expectedCollectionUids)
     check(expected.size === batch.expectedCollectionUids.length && expected.size === uids.size && [...expected].every(uid => uids.has(uid)))
   } else check(uids.size > 0)
-  return batch.pages.map(({ collection, items, previous, next, done }) => {
+  return batch.pages.map(({ collection, items, previous, next, done, snapshot }) => {
     check(done && (batch.kind === 'delta' || previous === null))
     // The server returns null only when listing from the start with no
     // items yet. An empty delta from an existing cursor retains that cursor.
-    check(next === null ? previous === null && items.length === 0 : next.trim())
+    check(next === null ? (snapshot || previous === null) && items.length === 0 : next.trim())
     check(!collection.isDeleted && collection.getCollectionType() === domain)
     check(new Set(items.map(item => item.uid)).size === items.length)
     const itemManager = manager.getItemManager(collection)
     return {
-      ref: reference(collection), previous, next,
+      ref: reference(collection), previous, next, snapshot,
       bytes: Uint8Array.from(manager.cacheSave(collection, { saveContent: true })),
       items: items.map(item => {
         check(item.collectionUid === collection.uid)
@@ -220,10 +222,23 @@ function capture(manager: Manager, domain: string, batch: AcceptedSnapshot) {
 export async function commitOfflineSnapshot(
   access: OfflineAccess, account: Account, domain: string, revision: string | null, batch: AcceptedSnapshot,
 ) {
+  return prepareOfflineSnapshot(access, account, domain, batch)(revision)
+}
+
+/** Capture now, enqueue only after projection succeeds. */
+export function prepareOfflineSnapshot(
+  access: OfflineAccess, account: Account, domain: string, batch: AcceptedSnapshot,
+) {
   active(access)
-  const manager = account.getCollectionManager()
+  const pages = capture(account.getCollectionManager(), domain, batch)
   const full = batch.kind === 'full'
-  const pages = capture(manager, domain, batch)
+  return (revision: string | null) => persist(access, account, domain, revision, full, pages)
+}
+
+async function persist(
+  access: OfflineAccess, account: Account, domain: string, revision: string | null, full: boolean, pages: ReturnType<typeof capture>,
+) {
+  const manager = account.getCollectionManager()
   const slot = await slotFor(access, domain)
   const before = await headFor(access, slot)
   check((before?.revision ?? null) === revision)
@@ -243,7 +258,8 @@ export async function commitOfflineSnapshot(
     check(full || (prior && prior.cursor === page.previous))
     if (prior) removed.push(prior.row)
     rows.set(page.ref.row, await access.seal('record/' + page.ref.row, page.bytes))
-    const items = new Map(prior?.items.map(r => [r.uid, r]))
+    if (page.snapshot && prior) for (const r of prior.items) removed.push(r.row)
+    const items = new Map(page.snapshot ? [] : prior?.items.map(r => [r.uid, r]))
     const itemManager = manager.getItemManager(collection)
     for (const { ref, bytes } of page.items) {
       const item = itemManager.cacheLoad(bytes)
@@ -278,4 +294,17 @@ export async function commitOfflineSnapshot(
     }
   })
   return next
+}
+
+/** An unavailable domain has no head. It is different from a verified empty listing. */
+export async function discardOfflineSnapshot(access: OfflineAccess, domain: string, revision: string | null) {
+  const slot = await slotFor(access, domain)
+  await transaction(access, 'readwrite', store => {
+    const current = store.get(slot)
+    current.onsuccess = () => {
+      if ((current.result?.revision ?? null) !== revision || !access.current()) return store.transaction.abort()
+      store.delete(IDBKeyRange.bound([slot], [slot, []]))
+      store.delete(slot)
+    }
+  })
 }

@@ -333,3 +333,158 @@ it('rejects unfinished empty lists, blank cursors and a null reset of an existin
   })).rejects.toThrow()
   expect((await f.read()).snapshot!.collections[0]!.cursor).toBe(f.page.next)
 })
+
+it('resumes through initialization, real polling and membership reconciliation with SDK objects', async () => {
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('', { url: 'https://app.example.invalid/' })
+  for (const name of ['window', 'document', 'localStorage', 'sessionStorage', 'Event', 'location'] as const) {
+    vi.stubGlobal(name, dom.window[name])
+  }
+  const { useEtebaseStore } = await import('../../stores/use-etebase-store')
+  const { useAuthStore } = await import('../../stores/use-auth-store')
+  const { useExperimentalStore } = await import('../../stores/use-experimental-store')
+  const { establishLogoutGeneration } = await import('../account-epoch')
+  const { secureSet, secureClear } = await import('../secure-storage')
+  const { admitOfflineCopy } = await import('../offline-admission')
+  const core = await import('@silentsuite/core')
+  const { manager, account, collection, note } = f
+  const groups = new Map([
+    [domain, [collection]],
+    ...await Promise.all(['etebase.vevent', 'etebase.vcard', 'etebase.vtodo'].map(async type => [type, [await f.create(type)]] as const)),
+  ])
+  const calls: (string | undefined)[] = []
+  let offline = false
+  let change = false
+  let deleted = false
+  let rejectToken = false
+  const original = manager.getItemManager.bind(manager)
+  vi.spyOn(account, 'getCollectionManager').mockReturnValue(manager)
+  vi.spyOn(manager, 'list').mockImplementation(async (type: string) => {
+    if (offline && type === 'etebase.vcard') throw new TypeError('offline')
+    return { data: groups.get(type), done: true }
+  })
+  vi.spyOn(manager, 'fetch').mockImplementation(async (uid: string) => [...groups.values()].flat().find(c => c.uid === uid))
+  vi.spyOn(manager, 'getItemManager').mockImplementation((owner: any) => {
+    const items = original(owner)
+    items.list = async ({ stoken }: { stoken?: string }) => {
+      if (owner.uid !== collection.uid) return { data: [], done: true, stoken: null }
+      calls.push(stoken)
+      if (rejectToken && stoken) {
+        rejectToken = false
+        throw new Error('stoken rejected')
+      }
+      const cursor = deleted ? 'deleted' : change ? 'changed' : 'first'
+      if (!stoken && !change) return { data: [note], stoken: 'more', done: false }
+      return { data: stoken === cursor || stoken === 'more' ? [] : [note], done: true, stoken: cursor }
+    }
+    return items
+  })
+  const profile = f.access.profile
+  const events: string[] = []
+  const start = () => useEtebaseStore.getState().initialize({
+    firstDomain: 'notes', onEngineReady: () => {},
+    onDomainLoaded: event => {
+      events.push((event.local ? 'local-' : 'remote-') + event.type)
+      return event.status === 'loaded'
+    },
+  })
+  try {
+    localStorage.setItem('silentsuite-server-url', account.serverUrl)
+    await secureSet('etebase_session', await account.save(), {
+      persist: true, identity: { id: 1, loginVersion: 1, username: account.user.username },
+    })
+    vi.spyOn(core, 'restoreSession').mockResolvedValue(account)
+    establishLogoutGeneration(null)
+    useAuthStore.setState({ user: { id: 'self-hosted' } as any, isAuthenticated: true })
+    useExperimentalStore.setState({ hydrated: true, notesAccounts: [profile] })
+    useEtebaseStore.setState({ account, accountFingerprint: profile })
+    const access = (await admitOfflineCopy(true))!
+    expect(access).toBeTruthy()
+    useEtebaseStore.getState().destroy()
+    const disk = async () => {
+      const current = (await admitOfflineCopy())!
+      return (await readOfflineSnapshot(current, account, domain)).snapshot
+    }
+    await start()
+    expect(calls).toEqual([undefined, 'more', 'first'])
+    await vi.waitFor(async () => expect((await disk())?.collections[0]?.cursor).toBe('first'))
+    useEtebaseStore.getState().destroy()
+    events.length = calls.length = 0
+    await start()
+    expect(events[0]).toBe('local-notes')
+    expect(calls).toEqual(['first'])
+    useEtebaseStore.getState().destroy()
+    events.length = calls.length = 0
+    offline = true
+    await start()
+    expect(events[0]).toBe('local-notes')
+    expect(calls).toEqual([])
+    const local = useEtebaseStore.getState()
+    expect(local.offlineReplayBlocked).toBe(true)
+    expect(local.collections.notes[0].accessLevel).toBe(0)
+    expect(local.itemCache.get(note.uid).etag).toBe(note.etag)
+    expect(local.itemTypeMap.get(note.uid)).toBe('notes')
+    expect(local.itemCollectionMap.get(note.uid)).toBe(collection.uid)
+    expect(local.domainLoadState.notes).toBe('loaded')
+    offline = false
+    await local.reconcileCollections()
+    expect(calls).toEqual(['first'])
+    const live = useEtebaseStore.getState()
+    expect(live.offlineReplayBlocked).toBe(false)
+    expect(live.collections.notes[0].accessLevel).toBe(1)
+    const engine = live.syncEngine!
+    change = true
+    await note.setContent('updated')
+    note.encryptedItem.__markSaved()
+    await engine.syncNow()
+    await vi.waitFor(async () => expect((await disk())?.collections[0]?.cursor).toBe('changed'))
+    rejectToken = true
+    await engine.syncNow()
+    expect(calls.slice(-2)).toEqual(['changed', undefined])
+    deleted = true
+    note.delete()
+    note.encryptedItem.__markSaved()
+    await engine.syncNow()
+    await vi.waitFor(async () => expect((await disk())?.collections[0]?.items).toEqual([]))
+    await engine.refreshSnapshots()
+    expect(calls.at(-1)).toBeUndefined()
+    groups.set(domain, [])
+    await live.reconcileCollections()
+    expect(useEtebaseStore.getState().collections.notes).toEqual([])
+    await vi.waitFor(async () => expect((await disk())?.collections).toEqual([]))
+  } finally {
+    useEtebaseStore.getState().destroy()
+    await secureClear()
+    vi.unstubAllGlobals()
+    dom.window.close()
+  }
+}, 15000)
+
+it('retries a transient pin read once and stops persistence after a missing write', async () => {
+  const { OfflineResume } = await import('../offline-resume')
+  const cache = await import('../data-cache')
+  const { useExperimentalStore } = await import('../../stores/use-experimental-store')
+  useExperimentalStore.setState({ hydrated: true, notesAccounts: [f.access.profile] })
+  const rev = await f.commit(null)
+  const pin = vi.spyOn(cache, 'requireStoredPins').mockRejectedValueOnce(new Error('temporarily unavailable'))
+  const resume = new OfflineResume(f.account, f.access)
+  expect((await resume.read(domain))?.collections[0]?.cursor).toBe(f.page.next)
+  expect(pin).toHaveBeenCalledTimes(2)
+  const seal = vi.spyOn(f.access, 'seal').mockRejectedValueOnce(new DOMException('Full', 'QuotaExceededError'))
+  const page = { ...f.page, done: true as const, items: [], previous: f.page.next, next: 'skipped', snapshot: false }
+  resume.accepted(domain, [page])
+  resume.accepted(domain, [{ ...page, previous: 'skipped', next: 'later' }])
+  await vi.waitFor(() => expect(seal).toHaveBeenCalledOnce())
+  await vi.waitFor(() => expect(resume.prepare(domain, [page])).toBeUndefined())
+  expect((await f.read()).revision).toBe(rev)
+  useExperimentalStore.setState({ notesAccounts: [] })
+  expect(await resume.read(domain)).toBeUndefined()
+})
+
+it('replaces all rows of just the collection whose item cursor was rejected', async () => {
+  const rev = await f.commit(null)
+  await f.commit(rev, { kind: 'delta', applied: true, pages: [
+    { ...f.page, previous: f.page.next, next: null, snapshot: true, items: [] },
+  ] })
+  expect((await f.read()).snapshot?.collections[0]).toMatchObject({ items: [], cursor: null })
+})

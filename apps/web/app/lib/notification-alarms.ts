@@ -38,7 +38,7 @@ async function dropSyncEntries(name: string): Promise<void> {
   await Promise.all(requests.filter((request) => new URL(request.url).pathname.includes('/api/v1/')).map((request) => cache.delete(request)))
 }
 
-async function clearReminderRecords(current?: () => boolean): Promise<void> {
+export async function clearReminderRecords(current?: () => boolean): Promise<void> {
   const container = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker
   const notified = new Set<ServiceWorker>()
   const notify = (worker: ServiceWorker | null | undefined) => {

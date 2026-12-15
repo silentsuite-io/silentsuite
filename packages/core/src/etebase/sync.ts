@@ -44,7 +44,20 @@ export interface PreparedSyncPage {
   publish(): void;
 }
 
+export interface AcceptedSyncPage {
+  collection: Etebase.Collection;
+  items: Etebase.Item[];
+  previous: string | null;
+  next: string | null;
+  done: true;
+  snapshot: boolean;
+}
+
+type StagedPage = PreparedSyncPage & { acknowledge(): void; accepted: AcceptedSyncPage };
+
 export interface SyncPageConsumer {
+  /** Synchronous capture after publication, including empty advances. */
+  accepted?(type: CollectionType, pages: AcceptedSyncPage[], group: boolean): void;
   needsDomainSnapshot?(type: CollectionType): boolean;
   domainSnapshotApplied?(type: CollectionType): void;
   /** Report a failed read that still owns the tracked collection. */
@@ -239,7 +252,8 @@ export class SyncEngine {
       if (!this.isDestroyed && !this.paused) {
         if (success === 'deferred') this.setStatus(this.settledStatus, true);
         else {
-          this.setStatus('synced');
+          // Retaining complete local coverage does not make a failed poll fresh.
+          this.setStatus(!success && this.consumer?.accepted ? 'error' : 'synced');
           this.reconnectAttempt = 0;
         }
         this.schedulePoll();
@@ -354,6 +368,11 @@ export class SyncEngine {
     return this.activePoll;
   }
 
+  private accepted(type: CollectionType, pages: AcceptedSyncPage[], group = false): void {
+    // Local storage failures never turn an applied server page into a failed poll.
+    try { this.consumer?.accepted?.(type, pages, group); } catch { /* Optional local copy. */ }
+  }
+
   private async runCollections(): Promise<PollResult> {
     if (!this.account) return false;
     const collections = Array.from(this.trackedCollections.values());
@@ -369,8 +388,10 @@ export class SyncEngine {
     };
     const groups = new Map<CollectionType, TrackedCollection[]>();
     const jobs: Promise<PollResult>[] = [];
+    const replacing = new Set(this.consumer?.accepted
+      ? collections.filter(t => t.recover).map(t => t.collectionType) : []);
     for (const tracked of collections) {
-      if (this.consumer?.needsDomainSnapshot?.(tracked.collectionType)) {
+      if (replacing.has(tracked.collectionType) || this.consumer?.needsDomainSnapshot?.(tracked.collectionType)) {
         const group = groups.get(tracked.collectionType) ?? [];
         group.push(tracked);
         groups.set(tracked.collectionType, group);
@@ -380,7 +401,7 @@ export class SyncEngine {
     }
     for (const [type, group] of groups) {
       jobs.push((async () => {
-        const staged: (PreparedSyncPage & { acknowledge(): void })[] = [];
+        const staged: StagedPage[] = [];
         const results = await Promise.allSettled(group.map(t => this.readCollection(t, observe(type), staged)));
         const result = combinedResult(results);
         if (result !== true) return result;
@@ -388,6 +409,7 @@ export class SyncEngine {
           for (const page of staged) page.check();
           for (const page of staged) page.publish();
           this.consumer?.domainSnapshotApplied?.(type);
+          if (staged.length === group.length) this.accepted(type, staged.map(page => page.accepted), true);
           for (const page of staged) page.acknowledge();
           observe(type)('apply', true);
           return true;
@@ -420,7 +442,7 @@ export class SyncEngine {
     return outcome;
   }
 
-  private async readCollection(tracked: TrackedCollection, observe: ObserveCollectionStage, staged?: (PreparedSyncPage & { acknowledge(): void })[]): Promise<PollResult> {
+  private async readCollection(tracked: TrackedCollection, observe: ObserveCollectionStage, staged?: StagedPage[]): Promise<PollResult> {
     if (!this.account) return false;
 
     const account = this.account;
@@ -441,7 +463,7 @@ export class SyncEngine {
     tracked: TrackedCollection,
     current: () => boolean,
     observe: ObserveCollectionStage,
-    staged?: (PreparedSyncPage & { acknowledge(): void })[],
+    staged?: StagedPage[],
   ): Promise<PollResult> {
     const begin = () => this.consumer?.begin(tracked.collectionType, tracked.collectionUid);
     const reportRead = (gone: boolean) => {
@@ -471,6 +493,7 @@ export class SyncEngine {
     // A collection whose key fails its pin is never reported live and its items stay as they were.
     await admitCollections(account, [collection]);
     reportRead(collection.isDeleted);
+    if (collection.isDeleted && apply && this.consumer?.accepted) return false;
 
     const itemManager = collectionManager.getItemManager(collection);
 
@@ -500,6 +523,7 @@ export class SyncEngine {
             tracked.recover = true;
             apply = begin();
             seen.clear();
+            snapshotItems.length = 0;
             continue;
           }
           cursor = null;
@@ -528,13 +552,19 @@ export class SyncEngine {
       cursor = next;
       if (response.done) observe('download', true);
       if (apply) {
-        if (snapshot) for (const item of response.data) snapshotItems.push(item);
-        if (snapshot && !response.done) continue;
+        // A persisted delta is also one complete listing. Never put a
+        // partial cursor on disk or publish it ahead of a later failed page.
+        const buffered = snapshot || !!this.consumer?.accepted;
+        if (buffered) for (const item of response.data) snapshotItems.push(item);
+        if (buffered && !response.done) continue;
+        const items = buffered ? snapshotItems : response.data;
+        const accepted: AcceptedSyncPage = { collection, items, previous: tracked.stoken, next, done: true, snapshot };
         try {
-          const prepared = (snapshot || response.data.length) && await apply(snapshot ? snapshotItems : response.data, snapshot, current);
+          const prepared = (snapshot || items.length) && await apply(items, snapshot, current);
           if (prepared) {
             if (staged) {
               staged.push({
+                accepted,
                 check: () => { if (!current()) throw new SyncPageDeferred('Collection changed'); prepared.check(); },
                 publish: prepared.publish,
                 acknowledge: () => {
@@ -548,6 +578,7 @@ export class SyncEngine {
             prepared.check();
             prepared.publish();
           }
+          if (current() && (prepared || !items.length)) this.accepted(tracked.collectionType, [accepted]);
         } catch (error) {
           if (!current() || error instanceof SyncPageDeferred) return 'deferred';
           tracked.recover = true;

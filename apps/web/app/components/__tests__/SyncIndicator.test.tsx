@@ -3,6 +3,7 @@ import { act, render, fireEvent, screen } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { NextIntlClientProvider } from 'next-intl'
 import { getMessagesForLocale } from '@/i18n/messages'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { getAccountEpoch, bumpAccountEpoch } from '@/app/lib/account-epoch'
 import { recordSyncOutcome } from '@/app/lib/sync-activity'
@@ -113,6 +114,17 @@ describe('SyncIndicator', () => {
     renderWithIntl(<SyncIndicator />)
     expect(screen.getByRole('status')).toHaveAttribute('aria-label', 'Sync status: error')
     expect(screen.getByRole('status').className).toContain('bg-red-500')
+  })
+
+  it('shows the age of an admitted offline copy while disconnected', () => {
+    mockSyncState.syncStatus = 'offline'
+    mockSyncState.lastSyncedAt = new Date()
+    useEtebaseStore.setState({ offlineReplayBlocked: true })
+    try {
+      renderWithIntl(<SyncIndicator />)
+      fireEvent.mouseEnter(screen.getByRole('status').closest('div.relative.flex')!)
+      expect(screen.getByText('Offline. Changes saved locally. · Synced just now')).toBeInTheDocument()
+    } finally { act(() => useEtebaseStore.setState({ offlineReplayBlocked: undefined })) }
   })
 
   it('renders offline status with gray color', () => {

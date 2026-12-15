@@ -172,6 +172,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         // before slower tasks/contacts finish. This replaces the old
         // post-initialize all-domain load, so no domain is replaced twice.
         const etebaseStartedAt = nowMs()
+        let oldestLocal = Infinity
         const path = window.location.pathname.replace(/\/$/, '')
         const firstDomain = path === '/contacts' ? 'contacts' : path === '/tasks' ? 'tasks' : path === '/notes' ? 'notes' : undefined
         await etebaseInitialize({
@@ -185,7 +186,11 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             unsubStatus = engine.onStatusChange((status: SyncStatus, restored?: boolean) => publishEngineStatus(status, restored))
           },
           onDomainLoaded: async (event) => {
-            const applied = await loadDomainIntoStore(event.type)
+            const applied = await loadDomainIntoStore(event.type, event.local?.current)
+            if (applied && event.local?.current()) {
+              oldestLocal = Math.min(oldestLocal, event.local.syncedAt)
+              setLastSynced(new Date(oldestLocal))
+            }
             assertCurrentAccountEpoch(accountEpoch)
             updatePartialLoadFlag()
             return applied
@@ -272,7 +277,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
      * Only replaces the store when that domain is 'loaded' -- a failed/unknown
      * domain (Slice 4) keeps its existing store contents untouched.
      */
-    async function loadDomainIntoStore(type: VisibleDomain) {
+    async function loadDomainIntoStore(type: VisibleDomain, current?: () => boolean) {
       const notesAccess = captureAndroidNotesAccess(type)
       const startedAt = nowMs()
       const applyStartedAt = Date.now()
@@ -284,7 +289,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         if (useEtebaseStore.getState().domainLoadState[type] === 'loaded') {
           const core = await import('@silentsuite/core')
           assertCurrentAccountEpoch(accountEpoch)
-          if (!notesAccess() || useEtebaseStore.getState().domainLoadState[type] !== 'loaded') return
+          if ((current && !current()) || !notesAccess() || useEtebaseStore.getState().domainLoadState[type] !== 'loaded') return
           if (type === 'tasks') {
             const tasks = parseRemoteItems('tasks', items, (item) => {
               // Use the Etebase item UID only as the local id so updates/deletes
@@ -295,7 +300,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             domainItemCount = tasks.length
             useTaskStore.getState().syncFromRemote(tasks)
             useDomainSnapshotStore.getState().markApplied('tasks', accountEpoch)
-            logger.log(`[sync-provider] Loaded ${tasks.length} tasks from server`)
+            logger.log(`[sync-provider] Loaded ${tasks.length} tasks`)
           } else if (type === 'contacts') {
             const contacts = items.map((item) => {
               const contact = core.deserializeContact(item.content)
@@ -305,13 +310,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             domainItemCount = contacts.length
             useContactStore.getState().syncFromRemote(contacts)
             useDomainSnapshotStore.getState().markApplied('contacts', accountEpoch)
-            logger.log(`[sync-provider] Loaded ${contacts.length} contacts from server`)
+            logger.log(`[sync-provider] Loaded ${contacts.length} contacts`)
             requestBirthdayReconcile(accountEpoch)
           } else if (type === 'notes') {
             const notes = items.map((item) => ({ ...core.noteFromEtebaseItem(item.uid, item.content, item.meta, item.collectionUid), revision: item.revision }))
             domainItemCount = notes.length
             useNoteStore.getState().syncFromRemote(notes)
-            logger.log(`[sync-provider] Loaded ${notes.length} notes from server`)
+            logger.log(`[sync-provider] Loaded ${notes.length} notes`)
           } else {
             const events = parseRemoteItems('calendar', items, (item) => {
               const event = core.deserializeCalendarEvent(item.content)
@@ -320,20 +325,20 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             domainItemCount = events.length
             useCalendarStore.getState().syncFromRemote(events)
             useDomainSnapshotStore.getState().markApplied('calendar', accountEpoch)
-            logger.log(`[sync-provider] Loaded ${events.length} calendar events from server`)
+            logger.log(`[sync-provider] Loaded ${events.length} calendar events`)
           }
           applied = true
         }
         const countField = type === 'tasks' ? 'taskCount' : type === 'contacts' ? 'contactCount' : type === 'notes' ? 'noteCount' : 'eventCount'
         safeLogSyncTiming(TIMING_PHASE_BY_TYPE[type], startedAt, {
-          source: 'server',
+          source: current ? 'cache' : 'server',
           itemCount: items.length,
           [countField]: domainItemCount,
         })
         return applied
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError) return
-        safeLogSyncTiming(TIMING_PHASE_BY_TYPE[type], startedAt, { source: 'server', status: 'failed', errorCategory: 'deserialize' })
+        safeLogSyncTiming(TIMING_PHASE_BY_TYPE[type], startedAt, { source: current ? 'cache' : 'server', status: 'failed', errorCategory: 'deserialize' })
         // Report history only: the domain keeps its state and guided reports keep their selection, as
         // before. The error feeds just the fixed cause.
         recordWebHistoryFailure(accountEpoch, 'apply', applyStartedAt, type, err)
