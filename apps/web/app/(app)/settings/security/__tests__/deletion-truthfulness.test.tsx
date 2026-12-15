@@ -425,6 +425,8 @@ describe('Security page account action on the hosted frontend with a self-hosted
 // re-authentication must use the login name (after a login email change they can differ).
 const LIVE_ACCOUNT = { fixture: 'live-etebase-account', user: { username: 'login@example.test' } }
 const TEST_ACCOUNT = { fixture: 'verification-session' }
+vi.mock('@/app/lib/etebase-auth', () => ({ issueBillingLinkProof: vi.fn(async () => 'fresh-proof') }))
+
 const PASSWORD_PATCH_URL = 'https://api.silentsuite.io/account/password'
 const SUCCESS_TEXT = 'Password updated successfully. Other sessions have been signed out.'
 const BILLING_WARNING = 'Password changed, but other sessions may not have been signed out.'
@@ -454,7 +456,25 @@ describe('Security page password change billing boundary', () => {
     fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) })
   })
 
-  // Characterization: hosted default-server behaviour is unchanged.
+  it('keeps the device preference and proves the newly saved session', async () => {
+    const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+    authStore.setState({ user: { ...HOSTED_USER, rememberDevice: true } })
+    renderWithIntl(<SecurityPage />)
+    submitPasswordChange()
+    expect(await screen.findByText(SUCCESS_TEXT)).toBeInTheDocument()
+    expect(issueBillingLinkProof).toHaveBeenCalledWith('saved-session', 'https://server.silentsuite.io')
+    expect(JSON.parse(passwordPatchCalls()[0][1].body)).toEqual({ etebaseLinkProof: 'fresh-proof', rememberDevice: true })
+  })
+
+  it('shows the existing warning and skips acknowledgment when proof issuance fails', async () => {
+    const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+    vi.mocked(issueBillingLinkProof).mockRejectedValueOnce(new Error('offline'))
+    renderWithIntl(<SecurityPage />)
+    submitPasswordChange()
+    expect(await screen.findByText(BILLING_WARNING)).toBeInTheDocument()
+    expect(passwordPatchCalls()).toHaveLength(0)
+  })
+
   it('changes the password on the hosted server and sends the billing password PATCH for a hosted account', async () => {
     renderWithIntl(<SecurityPage />)
     submitPasswordChange()
@@ -467,7 +487,7 @@ describe('Security page password change billing boundary', () => {
     expect(passwordPatchCalls()).toEqual([[PASSWORD_PATCH_URL, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
+      body: JSON.stringify({ etebaseLinkProof: 'fresh-proof', rememberDevice: false }),
       credentials: 'include',
     }]])
     expect(screen.queryByText(BILLING_WARNING)).not.toBeInTheDocument()
