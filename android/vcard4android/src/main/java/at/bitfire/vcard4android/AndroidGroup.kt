@@ -127,6 +127,7 @@ open class AndroidGroup(
 		values.put(Groups.ACCOUNT_NAME, addressBook.account.name)
         values.put(Groups.SHOULD_SYNC, 1)
         // read-only: values.put(Groups.GROUP_VISIBLE, 1);
+        checkProviderRow(values)
         val uri = addressBook.requireProvider().insert(addressBook.syncAdapterURI(Groups.CONTENT_URI), values)
                 ?: throw ContactsStorageException("Empty result from content provider when adding group")
         id = ContentUris.parseId(uri)
@@ -146,6 +147,7 @@ open class AndroidGroup(
     }
 
     fun update(values: ContentValues): Uri {
+        checkProviderRow(values)
         val uri = groupSyncURI()
         addressBook.requireProvider().update(uri, values, null, null)
         return uri

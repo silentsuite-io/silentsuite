@@ -126,6 +126,7 @@ internal enum class HeldReason {
     READ_BACK_FAILED,
     /** The text could not be made into a note to upload (a conflict copy, or the change on the server's copy) for another reason. */
     NOT_BUILT,
+    DISCARD_REQUESTED,
 }
 
 /**

@@ -436,7 +436,7 @@ class EditCollectionFragment : Fragment() {
                     val ended = identity.withWriteAdmission(applicationContext) {
                         NotebookLeaveOrDelete.remove(shown,
                             validate = { identity.canWrite(applicationContext) },
-                            count = { NotebookLeaveOrDelete.count(applicationContext, identity) },
+                            count = { NotebookLeaveOrDelete.holdForDiscard(applicationContext, identity, shown) },
                             running = { NotebookLeaveOrDelete.running(identity) },
                             cancel = { resume = NotebookLeaveOrDelete.cancel(identity) },
                             server = {
