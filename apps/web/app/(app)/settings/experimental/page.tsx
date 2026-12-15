@@ -29,6 +29,7 @@ function ExperimentalSettings() {
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">{t('experimentalDescription')}</p>
       </div>
       {isAndroidBundle ? <AndroidSettingsControls experimental /> : <BrowserExperiments />}
+      {!isIOSStore && <MfaExperimentSetting />}
       <CalendarViewsSetting />
       <PlanningSetting />
       <ContactsMapSetting />
@@ -36,7 +37,6 @@ function ExperimentalSettings() {
         <>
           <AppearanceSetting />
           {!isIOSStore && <ExternalSharingSetting />}
-          {!isIOSStore && <MfaExperimentSetting />}
         </>
       )}
     </section>
