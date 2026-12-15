@@ -211,7 +211,7 @@ function ShareForms({ session, kinds, agentPairing, onCreated, onPairing }: {
           }}>{choice === 'dav' ? 'CalDAV app' : 'AI agent'}</button>
       })}
     </div>}
-    {!agentPairing && mode === 'agent' && <p role="status">This server doesn’t support agent pairing.</p>}
+    {!agentPairing && mode === 'agent' && <p role="status" className="text-sm">This server doesn’t support agent pairing.</p>}
     {!manual && <div className={CARD}>
       <h3 className="font-medium">Approve an agent</h3>
       <p className="text-sm">Only enter a code you just requested. Anyone can choose the agent name. Deny unexpected requests.</p>

@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useState, type ReactNode } from 'react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { verifiedNativeOrigin } from './control'
-import { setSharingPreference, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
+import { setSharingPreference, useCanShare, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
 
 const manageButton = 'max-md:min-h-[44px] inline-flex items-center rounded-lg border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--primary-text))] hover:bg-[rgb(var(--surface))]'
 
@@ -14,13 +14,14 @@ export function ExternalSharingLink({ children }: { children?: (options?: Extern
   const session = useOutboundSession()
   const enabled = useExternalSharingEnabled(session)
   const status = useOutboundStatus(session)
+  const canShare = useCanShare(enabled)
   const notesEnabled = useNotesEnabled()
   if (!enabled || status?.availability !== 'ready') return children?.() ?? null
   const protocols = ['CalDAV']
   if (status.kinds?.includes('contacts')) protocols.push('CardDAV')
   if (notesEnabled && status.kinds?.includes('notes')) protocols.push('WebDAV')
   return <>
-    {children?.({ pairing: !!status.agentPairing && !!status.kinds, protocols: protocols.join(' / ') })}
+    {children?.(canShare ? { pairing: !!status.agentPairing && !!status.kinds, protocols: protocols.join(' / ') } : undefined)}
     <Link className={manageButton} href="/settings/external-sharing">Manage external shares</Link>
   </>
 }

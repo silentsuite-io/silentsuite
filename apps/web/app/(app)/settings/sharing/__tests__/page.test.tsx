@@ -293,6 +293,21 @@ describe('SharingSettingsPage destinations', () => {
     expect(screen.getByLabelText('Share with')).toHaveValue('')
   })
 
+  it('keeps management available without offering external creation to read-only accounts', async () => {
+    const status = setupDestinations()
+    const subscriptionStatus = useAuthStore.getState().subscriptionStatus
+    try {
+      act(() => useAuthStore.setState({ subscriptionStatus: 'expired' }))
+      status()
+      await screen.findByText('Nothing shared yet.')
+      expect(screen.getByRole('link', { name: 'Manage external shares' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+      expect(screen.getByLabelText('Share with')).toHaveValue('')
+    } finally {
+      act(() => useAuthStore.setState({ subscriptionStatus }))
+    }
+  })
+
   it('keeps the native form open when capabilities arrive and closes the chooser on opt-out', async () => {
     const status = setupDestinations()
     await screen.findByText('Nothing shared yet.')
