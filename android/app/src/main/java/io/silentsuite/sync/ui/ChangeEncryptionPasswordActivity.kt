@@ -121,7 +121,9 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
                         val http = httpClient.okHttpClient.newBuilder().addInterceptor(mfa).build()
                         val client = EtebaseClientCertificates.client(applicationContext, http, settings.uri?.toString())
                         val etebase = try {
-                            com.etebase.client.Account.login(client, account.name, old_password)
+                            loginForPasswordChange(settings) { username ->
+                                com.etebase.client.Account.login(client, username, old_password)
+                            }
                         } catch (e: Exception) {
                             throw mfa.failure() ?: e
                         }
@@ -225,6 +227,9 @@ open class ChangeEncryptionPasswordActivity : BaseActivity() {
     }
 
     companion object {
+        internal fun <T> loginForPasswordChange(settings: AccountSettings, login: (String) -> T): T =
+            login(settings.username())
+
         internal val EXTRA_ACCOUNT = "account"
         internal const val EXTRA_CREATION_ID = "creationId"
         /** Test seam; null is always the real password-change implementation. */

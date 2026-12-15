@@ -161,7 +161,12 @@
     <string name="dashboard_detail_settling">Android is completing the latest work.</string>
     <string name="dashboard_detail_interrupted">Android didn\'t finish the latest request.</string>
     <string name="dashboard_detail_network">SilentSuite will retry when a connection is available.</string>
-    <string name="dashboard_detail_authentication">This account couldn\'t authenticate. Open account settings or sign out and sign in again.</string>
+    <string name="dashboard_detail_authentication">Open account settings and choose Sign in again.</string>
+    <string name="sign_in_again">Sign in again</string>
+    <string name="sign_in_again_summary">Keep your local changes while you reconnect this account.</string>
+    <string name="sign_in_again_progress">Checking your account…</string>
+    <string name="sign_in_again_success">Signed in again.</string>
+    <string name="sign_in_again_failed">Couldn’t reconnect this account. Check that you used the same account.</string>
     <string name="dashboard_detail_configuration">Android sync configuration is incomplete for this service.</string>
     <string name="dashboard_detail_provider">%1$s provider couldn\'t sync.</string>
     <string name="dashboard_detail_permission">Allow %1$s access on this device.</string>
