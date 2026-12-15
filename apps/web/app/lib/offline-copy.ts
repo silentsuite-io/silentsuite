@@ -19,7 +19,7 @@ const manifest = z.object({
   format: z.literal('etebase-0.43.1/v1'),
   domain: id,
   syncedAt: z.number().int().nonnegative(),
-  collections: z.array(ref.extend({ cursor: id, items: z.array(ref) })),
+  collections: z.array(ref.extend({ cursor: id.regex(/\S/).nullable(), items: z.array(ref) })),
 })
 type Manifest = z.infer<typeof manifest>
 type Ref = z.infer<typeof ref>
@@ -85,8 +85,8 @@ async function transaction(
   } finally { db.close() }
 }
 
-// The slot groups one domain for atomic replacement without storing its
-// type, collection IDs, item IDs, revisions or cursors as database keys.
+// Group a domain for atomic replacement. Anyone with the public generation
+// can guess its type. Replaying a whole older slot can also roll it back.
 async function slotFor(access: OfflineAccess, domain: string) {
   const bytes = new TextEncoder().encode(JSON.stringify([access.generation, domain]))
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), n => n.toString(16).padStart(2, '0')).join('')
@@ -103,7 +103,10 @@ async function decode(access: OfflineAccess, domain: string, head: Head) {
   const parsed = manifest.parse(JSON.parse(new TextDecoder().decode(bytes)))
   check(parsed.domain === domain)
   check(new Set(parsed.collections.map(c => c.uid)).size === parsed.collections.length)
-  for (const c of parsed.collections) check(new Set(c.items.map(i => i.uid)).size === c.items.length)
+  for (const c of parsed.collections) {
+    check(c.cursor !== null || c.items.length === 0)
+    check(new Set(c.items.map(i => i.uid)).size === c.items.length)
+  }
   return parsed
 }
 
@@ -127,7 +130,7 @@ async function verify(value: Collection | Item, expected: Ref) {
 
 export interface OfflineSnapshot {
   syncedAt: number
-  collections: { collection: Collection; items: Item[]; cursor: string }[]
+  collections: { collection: Collection; items: Item[]; cursor: string | null }[]
 }
 
 /** A missing or unreadable snapshot requires a full refresh at this revision. */
@@ -194,7 +197,10 @@ function capture(manager: Manager, domain: string, batch: AcceptedSnapshot) {
     check(expected.size === batch.expectedCollectionUids.length && expected.size === uids.size && [...expected].every(uid => uids.has(uid)))
   } else check(uids.size > 0)
   return batch.pages.map(({ collection, items, previous, next, done }) => {
-    check(done && next && next.trim() && (batch.kind === 'full' ? previous === null : !!previous))
+    check(done && (batch.kind === 'delta' || previous === null))
+    // The server returns null only when listing from the start with no
+    // items yet. An empty delta from an existing cursor retains that cursor.
+    check(next === null ? previous === null && items.length === 0 : next.trim())
     check(!collection.isDeleted && collection.getCollectionType() === domain)
     check(new Set(items.map(item => item.uid)).size === items.length)
     const itemManager = manager.getItemManager(collection)
@@ -232,7 +238,9 @@ export async function commitOfflineSnapshot(
     const collection = loaded[index]!
     await verify(collection, page.ref)
     const prior = collections.get(collection.uid)
-    check(full || prior?.cursor === page.previous)
+    // Membership changes require a full replacement. A known collection
+    // with a null cursor can receive its first item from the start.
+    check(full || (prior && prior.cursor === page.previous))
     if (prior) removed.push(prior.row)
     rows.set(page.ref.row, await access.seal('record/' + page.ref.row, page.bytes))
     const items = new Map(prior?.items.map(r => [r.uid, r]))

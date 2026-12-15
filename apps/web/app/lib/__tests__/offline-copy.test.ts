@@ -184,16 +184,17 @@ it('keeps names, membership, metadata and cursors sealed and collects replaced r
   expect((await f.read()).snapshot?.collections).toEqual([])
 })
 
-it.each(['swapped', 'missing', 'damaged', 'manifest', 'unknown format'])('refuses %s data without publishing partial coverage', async fault => {
+it.each(['swapped', 'missing', 'damaged', 'manifest', 'unknown format', 'null cursor with items'])('refuses %s data without publishing partial coverage', async fault => {
   const rev = await f.commit(null)
   const rows = await inspect()
   const headKey = [...rows.keys()].find(key => typeof key === 'string' && key !== 'generation')!
   const head = rows.get(headKey)
   const [a, b] = [...rows.keys()].filter(Array.isArray)
-  if (fault === 'unknown format') {
+  if (fault === 'unknown format' || fault === 'null cursor with items') {
     const bytes = await f.access.open('manifest/' + rev, head.sealed)
     const decoded = JSON.parse(new TextDecoder().decode(bytes))
-    decoded.format = 'future'
+    if (fault === 'unknown format') decoded.format = 'future'
+    else decoded.collections[0].cursor = null
     head.sealed = await f.access.seal('manifest/' + rev, encoder.encode(JSON.stringify(decoded)))
   }
   await inspect(store => {
@@ -292,17 +293,43 @@ it('rolls back a quota failure during full replacement and leaves other domains 
   expect(other.snapshot!.collections[0]!.collection.uid).toBe(preferences.uid)
 })
 
-it('publishes the whole group and retains unchanged members on a single collection delta', async () => {
+it('commits an empty sibling with a null item cursor and accepts its first delta', async () => {
   const second = await f.create(domain)
   const group = {
     ...f.full, expectedCollectionUids: [f.collection.uid, second.uid],
-    pages: [f.page, { ...f.page, collection: second, items: [], next: 'sibling' }],
+    pages: [f.page, { ...f.page, collection: second, items: [], next: null }],
   }
   const first = await f.commit(null, group)
-  const rev = await f.delta(first, [])
-  expect((await f.read()).snapshot!.collections.map(c => c.cursor)).toEqual(['item-list-2', 'sibling'])
+  const empty = (await f.read()).snapshot!.collections[1]!
+  expect(empty.collection.stoken).toBe('discovery-only')
+  expect(empty.cursor).toBeNull()
+  expect(empty.items).toEqual([])
+  const secondRev = await f.delta(first, [])
+  expect((await f.read()).snapshot!.collections.map(c => c.cursor)).toEqual(['item-list-2', null])
+
+  const item = await f.manager.getItemManager(second).create({}, 'first item')
+  item.encryptedItem.__markSaved()
+  const page = { collection: second, items: [item], previous: null, next: 'first-cursor', done: true }
+  const batch = { kind: 'delta', applied: true, pages: [page] } as const
+  await expect(f.commit(secondRev, { ...batch, pages: [{ ...page, previous: second.stoken }] })).rejects.toThrow()
+  const rev = await f.commit(secondRev, batch)
+  const restored = (await f.read()).snapshot!.collections
+  expect(restored.map(c => c.cursor)).toEqual(['item-list-2', 'first-cursor'])
+  expect(await restored[1]!.items[0]!.getContent(1)).toBe('first item')
+  await expect(f.commit(rev, batch)).rejects.toThrow()
   await expect(f.commit(rev, { ...group, pages: [f.page] })).rejects.toThrow()
   expect((await f.read()).revision).toBe(rev)
   await f.commit(rev)
   expect((await f.read()).snapshot!.collections.map(c => c.collection.uid)).toEqual([f.collection.uid])
+})
+
+it('rejects unfinished empty lists, blank cursors and a null reset of an existing cursor', async () => {
+  const rev = await f.commit(null)
+  const empty = { ...f.page, items: [], next: null }
+  await expect(f.commit(rev, { ...f.full, pages: [{ ...empty, done: false }] })).rejects.toThrow()
+  await expect(f.commit(rev, { ...f.full, pages: [{ ...empty, next: ' ' }] })).rejects.toThrow()
+  await expect(f.commit(rev, {
+    kind: 'delta', applied: true, pages: [{ ...empty, previous: f.page.next }],
+  })).rejects.toThrow()
+  expect((await f.read()).snapshot!.collections[0]!.cursor).toBe(f.page.next)
 })
