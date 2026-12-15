@@ -104,6 +104,8 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const pendingRefresh = useRef<(() => Promise<void>) | null>(null)
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
+  const transfer = useTranslations('AndroidTransfers')
+  const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
   const notes = useTranslations('AndroidNotes')
   const [busy, setBusy] = useState(false)
   const router = useRouter()
@@ -125,9 +127,10 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     clientRef.current = client
     const refresh = async (): Promise<void> => {
       if (changing.current) {
-        if (experimental) pendingRefresh.current = refresh
+        pendingRefresh.current = refresh
         return
       }
+      setTransfers(null)
       const request = ++readSequence.current
       const epoch = getAccountEpoch()
       const currentRead = () => clientRef.current === client && request === readSequence.current && isCurrentAccountEpoch(epoch)
@@ -178,6 +181,17 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       return next
     }
     try {
+      setTransfers(null)
+      if (command.operation === 'readTransfers') {
+        const page = await client.request(command)
+        if (stillCurrent()) setTransfers({ ...page, offset: command.args.offset })
+        return
+      }
+      if (command.operation === 'importCollection' || command.operation === 'exportData') {
+        // Android reports completion. A picker launch alone says nothing about the result.
+        await client.request(command)
+        return
+      }
       if (command.operation === 'setSystemSync') {
         await changeAndroidIntegration(command.args.type, async () => {
           if (!stillCurrent()) return
@@ -247,6 +261,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void run(command)}>{label}</Button>
   )
   const account = snapshot?.account
+  const missing = integrationTypes.filter(type => !transfers?.ready.includes(type))
   const device = snapshot?.device
   const port = Number(proxyPort)
   const validEndpoint = !!proxyHost.trim() && /^[0-9]+$/.test(proxyPort) && port > 0 && port <= 65535
@@ -314,6 +329,47 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 {action(t('removeAccount'), { operation: 'reviewRemoveAccount', args: {} }, account?.canRemoveAccount === false)}
               </div>
             </SettingsGroup>
+            {account?.useWebHome && (
+              <SettingsGroup title={transfer('title')} id="transfers">
+                {!transfers ? action(transfer('show'), { operation: 'readTransfers', args: { offset: 0 } }) : (
+                  <>
+                    <p className="text-sm text-[rgb(var(--muted))]">{transfer('warning')}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {transfers.ready.map(type => (
+                        <span key={type}>
+                          {action(transfer('exportType', { type: integrationLabels[type], format: type === 'contacts' ? 'VCF' : 'ICS' }),
+                            { operation: 'exportData', args: { type } })}
+                        </span>
+                      ))}
+                      {!missing.length && (
+                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal"
+                          onClick={() => void run({ operation: 'exportData', args: { type: 'zip' } })}>
+                          {transfer('zip')}
+                        </Button>
+                      )}
+                    </div>
+                    {missing.length > 0 && (
+                      <p className="text-sm text-[rgb(var(--muted))]">
+                        {transfer('missing', { types: missing.map(type => integrationLabels[type]).join(', ') })}
+                      </p>
+                    )}
+                    {transfers.collections.map(({ uid, name, type, writable }) => (
+                      <div key={uid} role="group" aria-label={name || transfer('unnamed')} className="space-y-2 border-t border-[rgb(var(--border))] pt-3">
+                        <p className="break-words text-sm">{name || transfer('unnamed')} · {integrationLabels[type]}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {writable && action(transfer('import'), { operation: 'importCollection', args: { type, uid } })}
+                          {action(transfer('export'), { operation: 'exportData', args: { type, uid } })}
+                        </div>
+                      </div>
+                    ))}
+                    <div className="flex flex-wrap gap-2">
+                      {transfers.offset > 0 && action(transfer('previous'), { operation: 'readTransfers', args: { offset: transfers.offset - 6 } })}
+                      {transfers.more && action(transfer('next'), { operation: 'readTransfers', args: { offset: transfers.offset + 6 } })}
+                    </div>
+                  </>
+                )}
+              </SettingsGroup>
+            )}
             <SettingsGroup title={t('systemSync')}>
               {integrationTypes.map(type => {
                 const current = account?.integrations[type]

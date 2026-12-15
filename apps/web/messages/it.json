@@ -411,6 +411,19 @@
     "confirmUnknown": "Tutte le modifiche presenti solo su questo dispositivo verranno eliminate quando esci. Non potranno essere recuperate.",
     "deleteAndLogOut": "Elimina ed esci"
   },
+  "AndroidTransfers": {
+    "title": "Importazione ed esportazione",
+    "show": "Mostra dati sincronizzati",
+    "warning": "I file esportati contengono i dati in chiaro dell’ultima sincronizzazione Android.",
+    "exportType": "{type} ({format})",
+    "zip": "Calendari, attività e contatti (ZIP)",
+    "missing": "ZIP non disponibile. Manca la sincronizzazione Android per {types}.",
+    "unnamed": "Raccolta senza nome",
+    "import": "Importa",
+    "export": "Esporta",
+    "previous": "Indietro",
+    "next": "Avanti"
+  },
   "AndroidSettings": {
     "controls": "Controlli Android",
     "experimentalControls": "Controlli Android sperimentali",

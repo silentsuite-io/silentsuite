@@ -411,6 +411,19 @@
     "confirmUnknown": "Alle Änderungen, die nur auf diesem Gerät sind, werden beim Abmelden gelöscht. Sie können nicht wiederhergestellt werden.",
     "deleteAndLogOut": "Löschen und abmelden"
   },
+  "AndroidTransfers": {
+    "title": "Import und Export",
+    "show": "Synchronisierte Daten anzeigen",
+    "warning": "Exportierte Dateien enthalten die Daten der letzten Android-Synchronisierung im Klartext.",
+    "exportType": "{type} ({format})",
+    "zip": "Kalender, Aufgaben und Kontakte (ZIP)",
+    "missing": "Kein ZIP verfügbar. Android-Synchronisierung fehlt für {types}.",
+    "unnamed": "Unbenannte Sammlung",
+    "import": "Importieren",
+    "export": "Exportieren",
+    "previous": "Zurück",
+    "next": "Weiter"
+  },
   "AndroidSettings": {
     "controls": "Android-Steuerung",
     "experimentalControls": "Experimentelle Android-Steuerung",

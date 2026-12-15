@@ -496,6 +496,7 @@ class WebAppActivityRuntimeTest {
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
                 snapshot(scenario, useHome = false, canRecover = false)
+                assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))
                 val cancelOn = request(true)
                 pressDialog(android.R.string.cancel)
                 assertEquals("cancelled", awaitSettingsReply(scenario, cancelOn).getString("error"))
@@ -508,6 +509,11 @@ class WebAppActivityRuntimeTest {
                 assertEquals(true, WebHome.choice(context, row))
                 snapshot(scenario, useHome = true, canRecover = true)
 
+                // The fixture has no completed native sync. A handcrafted ZIP request must not open a picker.
+                val transfers = settingsCommand(scenario, "readTransfers", """{"offset":0}""").getJSONObject("result")
+                assertEquals(0, transfers.getJSONArray("ready").length())
+                assertEquals(0, transfers.getJSONArray("collections").length())
+                assertEquals("failed", settingsCommand(scenario, "exportData", """{"type":"zip"}""").getString("error"))
                 val cancelOff = request(false)
                 pressDialog(android.R.string.cancel)
                 assertEquals("cancelled", awaitSettingsReply(scenario, cancelOff).getString("error"))
@@ -1027,6 +1033,23 @@ class WebAppActivityRuntimeTest {
             }
             awaitSettings(scenario)
             val id = UUID.randomUUID().toString()
+            fun accepts(operation: String, args: String) =
+                WebSettingsProtocol.decode(settingsMessage(id, operation, args))?.second != null
+            assertTrue(accepts("readTransfers", """{"offset":0}"""))
+            assertFalse(accepts("readTransfers", """{"offset":-1}"""))
+            assertTrue(accepts("importCollection", """{"type":"contacts","uid":"book_1"}"""))
+            assertFalse(accepts("importCollection", """{"type":"calendar"}"""))
+            assertFalse(accepts("importCollection", """{"type":"tasks","uid":"../file"}"""))
+            assertFalse(accepts("exportData", """{"type":"notes","uid":"notebook"}"""))
+            assertFalse(accepts("exportData", """{"type":"zip","uid":"book_1"}"""))
+            assertFalse(accepts("exportData", """{"type":"zip","uri":"other"}"""))
+            assertTrue(accepts("exportData", """{"type":"zip"}"""))
+            val synced = SyncStatusStore.Status(lastSuccessAt = 1L, lastTerminalResult = SyncStatusStore.TerminalResult.SUCCESS)
+            assertTrue(WebTransfers.complete(synced))
+            assertFalse(WebTransfers.complete(synced.copy(activeAttemptId = "sync")))
+            assertFalse(WebTransfers.complete(synced.copy(latestGenerationIncomplete = true)))
+            assertFalse(WebTransfers.complete(synced.copy(structuralStorageFailure = true)))
+            assertFalse(WebTransfers.complete(synced.copy(lastTerminalResult = SyncStatusStore.TerminalResult.FAILURE)))
             val duplicate = settingsMessage(id, "setNotesEnabled", """{"enabled":true,"enabled":false}""")
             assertNull(WebSettingsProtocol.decode(duplicate))
             assertNull(WebSettingsProtocol.decode(settingsMessage(id, "readDeviceSettings", "{}") + " ".repeat(4096)))

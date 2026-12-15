@@ -411,6 +411,19 @@
     "confirmUnknown": "Any changes that are only on this device will be deleted when you log out. They cannot be recovered.",
     "deleteAndLogOut": "Delete and log out"
   },
+  "AndroidTransfers": {
+    "title": "Import and export",
+    "show": "Show synced data",
+    "warning": "Exports contain readable copies of the last Android sync.",
+    "exportType": "{type} ({format})",
+    "zip": "Calendars, tasks and contacts (ZIP)",
+    "missing": "ZIP unavailable. Missing Android sync for {types}.",
+    "unnamed": "Unnamed collection",
+    "import": "Import",
+    "export": "Export",
+    "previous": "Previous",
+    "next": "Next"
+  },
   "AndroidSettings": {
     "controls": "Android controls",
     "experimentalControls": "Experimental Android controls",
