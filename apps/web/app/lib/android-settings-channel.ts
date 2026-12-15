@@ -134,7 +134,7 @@ export const androidSettingsReadResults = {
 const androidSettingsResults = {
   ...androidSettingsReadResults,
   readReminders: z.object({
-    enabled: z.boolean(), exact: z.boolean(), permitted: z.boolean(), limited: z.boolean(),
+    enabled: z.boolean(), exact: z.boolean(), permitted: z.boolean(), limited: z.boolean(), retrying: z.boolean(),
     calendar: z.string(), tasks: z.string(), destination: z.enum(['calendar', 'tasks']).optional(),
   }).strict(),
   beginReminders: z.object({ lease: z.string().uuid() }).strict(),

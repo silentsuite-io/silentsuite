@@ -417,6 +417,7 @@
     "remindersBlocked": "Verifica le vecchie copie ({type})",
     "remindersLimited": "Solo i prossimi 128 per tipo sono attivi",
     "remindersBothBlocked": "Verifica le vecchie copie di sistema",
+    "remindersRetrying": "Nuovo tentativo per i promemoria",
     "remindersLate": "Potrebbero arrivare in ritardo",
     "exactAlarmSettings": "Sveglie e promemoria",
     "controls": "Controlli Android",

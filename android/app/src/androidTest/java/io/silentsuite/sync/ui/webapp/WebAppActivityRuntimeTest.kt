@@ -980,9 +980,8 @@ class WebAppActivityRuntimeTest {
         }
     }
 
-    @Test
-    fun reminderBridgeBindsTheLeaseAndWipesTheEncryptedScheduleOnLogout() {
-        if (refusedByAWebViewWithoutSettingsChannel()) return
+    internal fun newReminderOwner(): ReminderDelivery.Owner? {
+        if (refusedByAWebViewWithoutSettingsChannel()) return null
         val account = addHostedAccount("reminder")
         val row = identity(account)
         val profile = checkNotNull(WebCalendar.get().ownProfile(row))
@@ -1000,6 +999,19 @@ class WebAppActivityRuntimeTest {
         await("calendar pause settled") {
             policy.reconcile(account, row.creationId, type).takeIf { it == SystemSyncPolicy.Result.APPLIED }
         }
+        return owner
+    }
+
+    internal fun replaceReminderAccount(row: ExactAccountIdentity) {
+        removeAccountAndWait(Account(row.name, row.type))
+        addAccount(row.name, "new-reminder-row", HOSTED_SERVER, optIn = false)
+    }
+
+    @Test
+    fun reminderBridgeBindsTheLeaseAndWipesTheEncryptedScheduleOnLogout() {
+        val owner = newReminderOwner() ?: return
+        val account = Account(owner.row.name, owner.row.type)
+        val type = SystemSyncPolicy.Type.CALENDAR
         withHomeFixture {
             launchWebHome(account).use { scenario ->
                 awaitPage(scenario, START_TITLE)
@@ -1017,11 +1029,9 @@ class WebAppActivityRuntimeTest {
                     val secret = android.app.Notification.VISIBILITY_SECRET
                     assertEquals(secret, ReminderDelivery.channel(context).lockscreenVisibility)
                     val entry = ReminderEntry("item", "slot", 0, "Private fixture")
-                    for (group in listOf(listOf(entry), listOf(entry, entry.copy(id = "other")))) {
-                        val notification = ReminderDelivery.notification(context, id, type, group)
-                        assertEquals(secret, notification.visibility)
-                        assertNull(notification.publicVersion)
-                    }
+                    val notification = ReminderDelivery.notification(context, id, type, entry)
+                    assertEquals(secret, notification.visibility)
+                    assertNull(notification.publicVersion)
                     val spec = ReminderStorage.keySpec("fixture")
                     assertFalse(spec.isUserAuthenticationRequired)
                     assertFalse(spec.isUnlockedDeviceRequired)

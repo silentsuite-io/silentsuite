@@ -417,6 +417,7 @@
     "remindersBlocked": "Alte Kopien prüfen ({type})",
     "remindersLimited": "Nur die nächsten 128 je Typ sind geplant",
     "remindersBothBlocked": "Alte Systemkopien prüfen",
+    "remindersRetrying": "Neuer Versuch für Erinnerungen",
     "remindersLate": "Kann später eintreffen",
     "exactAlarmSettings": "Alarme und Erinnerungen",
     "controls": "Android-Steuerung",

@@ -259,6 +259,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const blocked = (['calendar', 'tasks'] as const).filter(type =>
     account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
   const reminderStatus = !reminders?.enabled ? null
+    : reminders.retrying ? t('remindersRetrying')
     : !reminders.permitted ? t('notificationsOff')
     : blocked.length === 2 ? t('remindersBothBlocked')
     : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })

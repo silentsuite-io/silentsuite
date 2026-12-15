@@ -350,10 +350,11 @@ describe('Android Settings', () => {
 
 it('offers local reminders only on opt-in and explains retained copies and inexact alarms', async () => {
   let enabled = false
+  let retrying = false
   const bridge = new FakeBridge(command => {
     if (command.operation === 'setReminders') enabled = command.args.enabled
     const result = command.operation === 'readReminders'
-      ? { enabled, calendar: '', tasks: 'current', permitted: true, exact: false, limited: false }
+      ? { enabled, calendar: '', tasks: 'current', permitted: true, exact: false, limited: false, retrying }
       : command.operation === 'readDeviceSettings' ? device
       : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true,
           integrations: { ...account.integrations, calendar: { ...integration, mode: 'webOnly' } } }
@@ -368,6 +369,11 @@ it('offers local reminders only on opt-in and explains retained copies and inexa
   expect(await screen.findByText(/Check old Calendar copies first/)).toBeInTheDocument()
   expect(screen.queryByText('May arrive late')).toBeNull()
   expect(screen.getByRole('button', { name: 'Alarms & reminders' })).toBeInTheDocument()
+  retrying = true
+  fireEvent(window, new Event('focus'))
+  expect(await screen.findByText('Retrying reminders')).toBeInTheDocument()
+  expect(screen.queryByText(/Check old Calendar copies first/)).toBeNull()
+  expect(toggle).toBeChecked()
   await waitFor(() => expect(toggle).toBeEnabled())
   fireEvent.click(toggle)
   await waitFor(() => expect(toggle).not.toBeChecked())

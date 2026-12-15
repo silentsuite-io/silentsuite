@@ -33,19 +33,23 @@ internal class ReminderBridge(private val activity: WebAppActivity, private val 
     }
 
     private fun status(owner: ReminderDelivery.Owner): JSONObject {
-        val id = owner.installation(app)?.takeIf { owner.active(app) }
-        val result = JSONObject().put("enabled", id != null).put("exact", ReminderDelivery.exact(app))
-            .put("permitted", ReminderDelivery.permitted(app))
+        val id = owner.installation(app)
+        val result = JSONObject().put("enabled", id != null).put("exact", runCatching { ReminderDelivery.exact(app) }.getOrDefault(false))
+            .put("permitted", runCatching { ReminderDelivery.permitted(app) }.getOrDefault(false))
         var limited = false
         for (type in ReminderDelivery.types) {
-            val revision = id?.let { ReminderDelivery.revision(app, owner, type) }
+            val revision = id?.let {
+                runCatching { ReminderDelivery.revision(app, owner, type) }
+                    .onFailure { ReminderDelivery.retry(app, id, type) }.getOrNull()
+            }
             result.put(type.name.lowercase(), if (revision == null) "" else "$id:$revision")
             if (id != null && revision != null) {
-                val state = ReminderStorage(app, id, type.name).read()
+                val state = runCatching { ReminderStorage(app, id, type.name).read() }
+                    .onFailure { ReminderDelivery.retry(app, id, type) }.getOrNull()
                 if (state?.modeRevision == revision && state.truncated) limited = true
             }
         }
-        return result.put("limited", limited)
+        return result.put("limited", limited).put("retrying", id != null && ReminderDelivery.retrying(id))
     }
 
     fun run(row: ExactAccountIdentity, request: WebSettingsProtocol.Request, allowed: () -> Boolean,
@@ -92,7 +96,8 @@ internal class ReminderBridge(private val activity: WebAppActivity, private val 
                                 val entry = ReminderEntry(request.string("item"), request.string("slot"), request.integer("at"),
                                     request.string("title"), request.string("wall"), request.integer("offset"))
                                 val now = System.currentTimeMillis()
-                                check(entry.at in (now - ReminderSchedule.GRACE)..(now + ReminderSchedule.HORIZON))
+                                // An entry can age past grace in transit. claim() prunes it without losing the batch.
+                                check(entry.at in (now - ReminderSchedule.GRACE - 60_000)..(now + ReminderSchedule.HORIZON))
                                 check(entry.inZone(ZoneId.systemDefault()).at == entry.at)
                                 active.entries.add(entry)
                             } else {

@@ -165,7 +165,7 @@ internal class SystemSyncPolicy(
 
     fun reminderOwner(account: Account, generation: String, type: Type): ReminderOwner? = synchronized(lock) {
         val row = current(account, generation) ?: return@synchronized null
-        val setting = runCatching { load(row) }.getOrNull()?.settings?.get(type) ?: return@synchronized null
+        val setting = load(row)?.settings?.get(type) ?: return@synchronized null
         if (type == Type.CONTACTS || setting.mode != Mode.WEB_ONLY || setting.change != null ||
             targets(row, type).any { it.syncableValue() != 0 || it.automatic() || it.busy() } ||
             current(account, generation) != row) return@synchronized null

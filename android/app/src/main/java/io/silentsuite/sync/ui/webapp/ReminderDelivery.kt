@@ -3,6 +3,7 @@ package io.silentsuite.sync.ui.webapp
 
 import android.Manifest
 import android.accounts.Account
+import android.accounts.AccountManager
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.Notification
@@ -18,6 +19,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.CalendarContract.Calendars
 import at.bitfire.ical4android.TaskProvider
+import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
@@ -27,6 +30,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.dmfs.tasks.contract.TaskContract.TaskLists
@@ -43,11 +47,57 @@ internal object ReminderDelivery {
     private val revoking = ConcurrentHashMap.newKeySet<String>()
     private fun prefs(app: Context) = app.getSharedPreferences("local-reminders", Context.MODE_PRIVATE)
 
+    // Only the writer touches retry state. Never persist an exception, profile name or title.
+    private val failures = mutableSetOf<String>()
+    private var retryQueued = false
+    fun retrying(id: String) = types.any { group(id, it) in failures }
+    fun retry(app: Context, id: String, type: Type) {
+        failures.add(group(id, type))
+        if (retryQueued) return
+        testing?.let {
+            it.retries++
+            return
+        }
+        retryQueued = true
+        // A system wake survives process death. Fall back to the writer if AlarmManager itself failed.
+        runCatching {
+            val intent = Intent(app, ReminderReceiver::class.java).setAction("retry-reminders")
+            val pending = PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+            checkNotNull(app.getSystemService(AlarmManager::class.java)).setAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP, android.os.SystemClock.elapsedRealtime() + 60_000, pending)
+        }.onFailure {
+            scope.launch {
+                delay(60_000)
+                rebuild(app)
+            }
+        }
+    }
+
+    class TestHooks {
+        var now = System.currentTimeMillis()
+        var retries = 0
+        var denyNotifications = false
+        var denyProvider = false
+        var alarm: (String, Long?) -> Unit = { _, _ -> }
+    }
+
+    @Volatile var testing: TestHooks? = null
+        set(value) {
+            check(BuildConfig.DEBUG)
+            field = value
+        }
+
+    private fun now() = testing?.now ?: System.currentTimeMillis()
+
     // A recovered WebView profile can belong to a different creation ID. Bind to both.
     data class Owner(val row: ExactAccountIdentity, val profile: String) {
         val key = profile + "-" + checkNotNull(WebAppAccountBinding.profileName(row.type, row.name, row.creationId))
-        fun active(app: Context) = key !in revoking && WebHome.choice(app, row) == true &&
-            WebCalendar.get().reminderProfile(row)?.name == profile
+        fun active(app: Context): Boolean {
+            if (key in revoking || WebCalendar.get().reminderProfile(row)?.name != profile) return false
+            // Propagate account service failures. An unavailable choice is not a request to disable.
+            return checkNotNull(AccountSettings.webHomeChoice(AccountManager.get(app),
+                Account(row.name, row.type), row.creationId))
+        }
         fun installation(app: Context): String? = prefs(app).getString(key, null)
     }
 
@@ -79,6 +129,7 @@ internal object ReminderDelivery {
         // Remove admission before cancelling OS work. Old broadcasts cannot address a new opt-in.
         prefs(app).edit().remove(key).commit()
         for (type in types) {
+            failures.remove(group(id, type))
             val storage = ReminderStorage(app, id, type.name)
             val token = runCatching { storage.read()?.token }.getOrNull()
             runCatching { cancel(app, id, type, token) }
@@ -103,6 +154,7 @@ internal object ReminderDelivery {
         app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
 
     fun permitted(app: Context): Boolean {
+        if (testing?.denyNotifications == true) return false
         val nm = app.getSystemService(NotificationManager::class.java) ?: return false
         return (Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED) && nm.areNotificationsEnabled() &&
@@ -117,11 +169,10 @@ internal object ReminderDelivery {
         val account = Account(row.name, row.type)
         val state = policy.reminderOwner(account, row.creationId, type) ?: return null
         fun clear(uri: Uri, name: String, kind: String, permission: String): Boolean {
-            if (app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) return state.webFromSetup
-            return runCatching {
-                app.contentResolver.query(uri, arrayOf("_id"), "$name=? AND $kind=?",
-                    arrayOf(row.name, row.type), null)?.use { !it.moveToFirst() } == true
-            }.getOrDefault(false)
+            if (testing?.denyProvider == true || app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED)
+                return state.webFromSetup
+            return checkNotNull(app.contentResolver.query(uri, arrayOf("_id"), "$name=? AND $kind=?",
+                arrayOf(row.name, row.type), null)).use { !it.moveToFirst() }
         }
         val empty = when (type) {
             Type.CALENDAR -> clear(Calendars.CONTENT_URI, Calendars.ACCOUNT_NAME, Calendars.ACCOUNT_TYPE,
@@ -143,17 +194,31 @@ internal object ReminderDelivery {
     }
 
     private fun disarm(app: Context, token: String) {
+        testing?.let {
+            it.alarm(token, null)
+            return
+        }
         val alarms = app.getSystemService(AlarmManager::class.java) ?: return
         alarms.cancel(wake(app, token, false))
         alarms.cancel(wake(app, token, true))
     }
 
+    private fun group(id: String, type: Type) = "$id-${type.name}"
+
     private fun cancel(app: Context, id: String, type: Type, token: String?) {
-        app.getSystemService(NotificationManager::class.java)?.cancel(id, type.ordinal)
+        val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
+        val tag = group(id, type)
+        for (posted in manager.activeNotifications) {
+            if (posted.tag?.startsWith("$tag/") == true) manager.cancel(posted.tag, posted.id)
+        }
         if (token != null) disarm(app, token)
     }
 
     private fun arm(app: Context, token: String, at: Long) {
+        testing?.let {
+            it.alarm(token, at)
+            return
+        }
         val alarms = checkNotNull(app.getSystemService(AlarmManager::class.java))
         // Revocation kills the process and drops all exact alarms. Keep a distinct safety wake.
         alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, wake(app, token, true))
@@ -168,26 +233,55 @@ internal object ReminderDelivery {
         val app = context.applicationContext
         scope.launch {
             try {
+                if (token == null) retryQueued = false
                 val installations = prefs(app).all
                 if (installations.isEmpty()) return@launch
-                val active = owners()?.associateBy { it.key } ?: return@launch
+                val active = owners()?.associateBy { it.key }
                 for ((key, value) in installations) {
-                    val owner = active[key]
-                    if (owner == null || !owner.active(app)) {
-                        revoke(app, key)
-                        continue
+                    val id = value as? String ?: continue
+                    try {
+                        val owner = checkNotNull(active)[key]
+                        if (owner == null || !owner.active(app)) {
+                            revoke(app, key)
+                            continue
+                        }
+                        restore(app, owner, id, token)
+                    } catch (_: Exception) {
+                        types.forEach { retry(app, id, it) }
                     }
-                    for (type in types) runCatching {
-                        val installation = value as String
-                        val storage = ReminderStorage(app, installation, type.name)
-                        val state = storage.read() ?: return@runCatching
-                        if (token == null || token == state.token) deliver(app, owner, installation, type, state)
-                    }.onFailure { revoke(app, key) }
                 }
             } catch (_: Exception) {
-                // Inaccessible account or credential storage cannot authorize a notification.
+                // Inaccessible credential storage cannot authorize a notification.
             } finally {
                 finished()
+            }
+        }
+    }
+
+    private fun restore(app: Context, owner: Owner, id: String, token: String?) {
+        for (type in types) {
+            val storage = ReminderStorage(app, id, type.name)
+            try {
+                val state = storage.read()
+                if (token != null && token != state?.token) continue
+                if (state != null) deliver(app, owner, id, type, state)
+                failures.remove(group(id, type))
+            } catch (_: ReminderStorage.Corrupt) {
+                // Only an authenticated decryption failure or invalid file size is conclusive.
+                cancel(app, id, type, null)
+                storage.clear()
+                failures.add(group(id, type))
+            } catch (_: ReminderStorage.MissingKey) {
+                // Both files depend on the missing key. Require fresh authorized publications.
+                storage.createKey()
+                for (affected in types) {
+                    cancel(app, id, affected, null)
+                    ReminderStorage(app, id, affected.name).clear()
+                    failures.add(group(id, affected))
+                }
+                return
+            } catch (_: Exception) {
+                retry(app, id, type)
             }
         }
     }
@@ -204,25 +298,28 @@ internal object ReminderDelivery {
             cancel(app, id, type, state.token)
             return
         }
-        val (next, due) = state.claim(System.currentTimeMillis(), ZoneId.systemDefault())
-        if (next != state) storage.save(next)
-        if (!current()) return
+        val (next, due) = state.claim(now(), ZoneId.systemDefault())
+        // A failed arm must not consume this wake's due reminders.
         val first = next.entries.firstOrNull()
         if (first != null) arm(app, next.token, first.at) else disarm(app, next.token)
-        if (due.isEmpty()) return
-        val notification = notification(app, id, type, due)
-        if (permitted(app) && current() && owner.key !in revoking) NotificationUtils.notify(app, id, type.ordinal, notification)
+        if (next != state) storage.save(next)
+        for (entry in due) {
+            val notification = notification(app, id, type, entry)
+            if (!permitted(app) || !current() || owner.key in revoking) return
+            // Keep distinct slots separate even if their 32-bit notification IDs collide.
+            val tag = "${group(id, type)}/${UUID.randomUUID()}"
+            NotificationUtils.notify(app, tag, entry.id.hashCode(), notification)
+        }
     }
 
-    fun notification(app: Context, id: String, type: Type, due: List<ReminderEntry>): Notification {
+    fun notification(app: Context, id: String, type: Type, entry: ReminderEntry): Notification {
         val launch = Intent(app, ReminderOpenActivity::class.java).setData(Uri.parse("reminder://open/$id/${type.name}"))
         val label = app.getString(if (type == Type.CALENDAR) R.string.settings_caldav else R.string.settings_taskdav)
-        val titles = due.map { it.title.ifBlank { label } }
         return NotificationUtils.newBuilder(app, CHANNEL)
             .setSmallIcon(R.drawable.ic_event_light)
-            .setContentTitle(titles.first())
+            .setContentTitle(entry.title.ifBlank { label })
             .setContentText(label)
-            .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(titles.joinToString("\n")))
+            .setGroup(group(id, type))
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(app, 0, launch, PendingIntent.FLAG_IMMUTABLE))
@@ -232,13 +329,25 @@ internal object ReminderDelivery {
     fun replace(app: Context, owner: Owner, id: String, type: Type, revision: Long, item: String,
                 entries: List<ReminderEntry>, limited: Boolean, valid: () -> Boolean) {
         val storage = ReminderStorage(app, id, type.name)
-        val old = storage.read()
+        val old = try {
+            storage.read()
+        } catch (failure: Exception) {
+            retry(app, id, type)
+            throw failure
+        }
         val base = old?.takeIf { it.modeRevision == revision } ?: ReminderSchedule(revision)
-        val next = base.replace(entries, item, System.currentTimeMillis(), limited)
+        val next = base.replace(entries, item, now(), limited)
         check(owner.installation(app) == id && ReminderDelivery.revision(app, owner, type) == revision && valid())
-        storage.save(next)
-        if (old != null) disarm(app, old.token)
-        deliver(app, owner, id, type, next)
+        try {
+            if (old == null) storage.createKey()
+            storage.save(next)
+            if (old != null) disarm(app, old.token)
+            deliver(app, owner, id, type, next)
+            failures.remove(group(id, type))
+        } catch (failure: Exception) {
+            retry(app, id, type)
+            throw failure
+        }
     }
 
     private var destination: Pair<String, Type>? = null

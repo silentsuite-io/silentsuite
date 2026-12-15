@@ -73,6 +73,7 @@
         </service>
 
         <activity android:name=".ui.webapp.ReminderOpenActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true" android:noHistory="true" />
         <receiver android:name=".ui.webapp.ReminderReceiver" android:exported="false">
             <intent-filter>

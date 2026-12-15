@@ -11,6 +11,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -18,12 +19,16 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** One random installation ID per opt-in. No file or alias contains account or item identifiers. */
 internal class ReminderStorage(context: Context, owner: String, type: String) {
+    class Corrupt : Exception()
+    class MissingKey : Exception()
+
     private val alias = "reminders-v1-$owner"
     private val binding = "$alias-$type"
     private val file = AtomicFile(File(context.noBackupFilesDir, binding))
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     fun createKey() {
+        if (store().containsAlias(alias)) return
         KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(keySpec(alias))
             generateKey()
@@ -34,7 +39,11 @@ internal class ReminderStorage(context: Context, owner: String, type: String) {
     fun clear() = file.delete()
 
     private fun cipher(iv: ByteArray? = null): Cipher {
-        val key = store().getKey(alias, null) as SecretKey
+        val keys = store()
+        val key = keys.getKey(alias, null) as? SecretKey ?: run {
+            check(!keys.containsAlias(alias))
+            throw MissingKey()
+        }
         return Cipher.getInstance("AES/GCM/NoPadding").apply {
             if (iv == null) init(Cipher.ENCRYPT_MODE, key)
             else init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
@@ -76,9 +85,13 @@ internal class ReminderStorage(context: Context, owner: String, type: String) {
 
     fun read(): ReminderSchedule? {
         if (!file.baseFile.exists()) return null
-        require(file.baseFile.length() in 28L..524288L)
+        if (file.baseFile.length() !in 28L..524288L) throw Corrupt()
         val bytes = file.readFully()
-        val plain = cipher(bytes.copyOfRange(0, 12)).doFinal(bytes, 12, bytes.size - 12)
+        val plain = try {
+            cipher(bytes.copyOfRange(0, 12)).doFinal(bytes, 12, bytes.size - 12)
+        } catch (_: AEADBadTagException) {
+            throw Corrupt()
+        }
         return DataInputStream(ByteArrayInputStream(plain)).use { input ->
             val revision = input.readLong()
             val token = input.readUTF()
