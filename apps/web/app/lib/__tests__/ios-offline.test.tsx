@@ -5,7 +5,11 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import ExperimentalSettingsPage from '@/app/(app)/settings/experimental/page'
 import * as core from '@silentsuite/core'
 import { AuthProvider } from '../../providers/auth-provider'
-import { endSessionAfterSyncRefusal, useAuthStore } from '../../stores/use-auth-store'
+import { endSessionAfterSyncRefusal, NOTE_TEXT_NOT_STORED_MESSAGE, useAuthStore } from '../../stores/use-auth-store'
+import * as etebase from '../../stores/use-etebase-store'
+import { registerNoteEditor, getMountedNoteEditor, useNoteStore } from '../../stores/use-note-store'
+import { useNotebookStore } from '../../stores/use-notebook-store'
+import { useToastStore } from '../../stores/use-toast-store'
 import { useEtebaseStore } from '../../stores/use-etebase-store'
 import { establishLogoutGeneration, getAccountEpoch } from '../account-epoch'
 import { ETEBASE_SERVER_URL } from '../config'
@@ -53,6 +57,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   platform.value = 'ios'
+  useEtebaseStore.setState({ updateItem: useEtebaseStore.getInitialState().updateItem })
   await auth().logout()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -119,6 +124,55 @@ it('retires a sync 401 even during a pending refresh, preserving queued work and
   expect(await getAll({ accountEpoch: getAccountEpoch(), accountFingerprint: 'fingerprint' })).toContainEqual(expect.objectContaining({ id: queued }))
   await coldStart()
   expect(auth().isAuthenticated).toBe(false)
+})
+
+it.each(['stored', 'write failed', 'new typing'])('protects unsaved notes when an iPhone save gets a 401 (%s)', async mode => {
+  expect(await admitOfflineCopy(true)).toBeTruthy()
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(identity))
+    .mockResolvedValueOnce(Response.json({ statusProof: 'proof' }))
+    .mockResolvedValueOnce(Response.json({ contractVersion: 2, signup: 'complete', status: 'active', hostedAccess: 'entitled', readOnly: false, notice: null }))
+  await coldStart()
+  expect(auth().canWrite()).toBe(true)
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  const epoch = getAccountEpoch()
+  useToastStore.setState({ toasts: [] })
+  useNotebookStore.setState({ lists: [{ id: 'book', name: 'Notes', accessLevel: 1, visible: true, color: '#000000' }] })
+  const base = { title: 'Title', content: 'saved', revision: 'r1' }
+  const drafts = [{ title: 'Title', content: 'refused typing' }, { title: 'Title', content: 'another editor' }]
+  useNoteStore.setState({ notes: drafts.map((_, i) => ({
+    ...base, id: 'note-' + i, uid: 'note-' + i, notebookId: 'book', created_at: new Date(), updated_at: new Date(),
+  })) })
+  drafts.forEach((_, i) => registerNoteEditor('note-' + i, {
+    periodGen: () => 0, isClean: () => false, chainIdle: () => true, base: () => base,
+    flushAndWait: async () => {}, draft: () => drafts[i]!,
+  }))
+  const write = etebase.writeHeldNoteRecord
+  if (mode === 'write failed') vi.spyOn(etebase, 'writeHeldNoteRecord').mockResolvedValue(null)
+  if (mode === 'new typing') vi.spyOn(etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+    const record = await write(...args)
+    drafts[0] = { title: 'Title', content: 'newer typing' }
+    return record
+  })
+  const save = vi.fn().mockRejectedValueOnce({ name: 'UnauthorizedError' })
+  useEtebaseStore.setState({ updateItem: save })
+  expect(await useNoteStore.getState().updateNote('note-0', drafts[0]!, { base })).toBe(false)
+  expect(save).toHaveBeenCalledOnce()
+  if (mode === 'stored') {
+    await vi.waitFor(() => expect(useEtebaseStore.getState().account).toBeNull())
+    expect(auth().desktopAuthIssue).toBe('notesKept')
+    expect(auth().isAuthenticated).toBe(false)
+    useEtebaseStore.setState({ account, accountFingerprint })
+    expect(await etebase.openHeldNoteRecords()).toEqual(expect.arrayContaining(drafts.map(draft => expect.objectContaining({ draft }))))
+  } else {
+    await vi.waitFor(() => expect(useToastStore.getState().toasts).toContainEqual(expect.objectContaining({ message: NOTE_TEXT_NOT_STORED_MESSAGE })))
+    expect(auth().isAuthenticated).toBe(true)
+    expect(auth().canWrite()).toBe(false)
+    expect(getAccountEpoch()).toBe(epoch)
+    expect(getMountedNoteEditor('note-0')?.draft?.()).toEqual(drafts[0])
+    expect(getMountedNoteEditor('note-1')?.draft?.()).toEqual(drafts[1])
+  }
+  expect(readDesktopAdmission()).toBeNull()
+  await expectWipe()
 })
 
 it('renews a self-hosted iPhone validation only after whoami confirms the same account', async () => {

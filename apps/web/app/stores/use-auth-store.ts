@@ -2159,7 +2159,7 @@ async function readSubscription(
   return 'not-published'
 }
 
-type DesktopAuthIssue = 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'accountMismatch' | 'unlockRequired'
+type DesktopAuthIssue = 'notesKept' | 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'accountMismatch' | 'unlockRequired'
 type AuthGet = () => AuthState
 type AuthSet = (partial: Partial<AuthState>) => void
 const OFFLINE_RECHECK_MS = 60_000
@@ -2465,13 +2465,40 @@ async function retireDesktopSession(active: DesktopAttempt, op: DesktopOperation
   clearDesktopAdmission()
   desktopActive = null
   desktopPending = isIOSStore ? null : { ...active, previous: null }
+  if (isIOSStore) {
+    // Revocation cannot wait for storage. Keep the editor mounted while its
+    // latest typing goes into the same sealed queue that survives sign-in.
+    set({ desktopReadOnly: true, desktopCheckAt: null })
+    const clearing = clearIOSOfflineAccess(op.current)
+    const notes = await import('@/app/stores/use-note-store').catch(() => null)
+    if (!op.current()) return false
+    let stored = false
+    try {
+      notes?.pauseNoteEditing(true)
+      const pageText = notes?.readNoteTextOnlyInPage() ?? []
+      const held = await holdPageTextBeforeSignOut(pageText)
+      await clearing
+      if (!op.current()) return false
+      // An in-flight save or another editor may have produced a newer draft.
+      stored = held && notes?.countNoteTextOnlyInPage() === 0
+      if (stored && pageText.some(({ id }) => notes?.getHeldNoteDraft(id))) issue = 'notesKept'
+    } catch {
+      // A failed read is not proof that the page holds no text.
+    } finally {
+      notes?.pauseNoteEditing(false)
+    }
+    if (!op.current()) return false
+    if (!stored) {
+      showErrorToast(NOTE_TEXT_NOT_STORED_MESSAGE)
+      return false
+    }
+  }
   setSessionScope(null)
   set({
     user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null,
     ...clearedAccountNotice, desktopReadOnly: true, desktopCheckAt: null,
     desktopAuthIssue: issue,
   })
-  await clearIOSOfflineAccess(op.current)
   if (!op.current()) return false
   await resetInMemoryAccountState('invalid-hosted-auth', op.current, op.owner).catch(() => undefined)
   return false
@@ -4009,7 +4036,8 @@ let refusedSessionKeptSignedInEpoch: number | null = null
  * session stays, as before. Returns true when that session end, or another session
  * end without Log out, runs or already ran for this account, false when it
  * does not apply (a request made for an earlier account, no account, a Log
- * out under way, the desktop app).
+ * out under way, or the desktop app outside iOS). On iOS the editor stays
+ * read-only if this device cannot store its text, even after access is revoked.
  */
 export function endSessionAfterSyncRefusal(accountEpoch = getAccountEpoch()): boolean {
   if (typeof window === 'undefined') return false

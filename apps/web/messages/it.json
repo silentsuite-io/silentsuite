@@ -66,6 +66,7 @@
     "billingUnavailable": "Non è possibile verificare l'abbonamento in questo momento",
     "serverUnreachable": "Non è possibile raggiungere questo server",
     "accountMismatch": "Su questo dispositivo è attivo un altro account. Esci per cambiare account.",
+    "notesKept": "Il testo delle note non sincronizzato è stato salvato su questo dispositivo. Accedi di nuovo con lo stesso account per riaprirlo.",
     "unlockRequired": "Accedi di nuovo per sbloccare il tuo account su questo dispositivo.",
     "connectionHelp": "Controlla la connessione e l'indirizzo del server. Se gestisci il server, potrebbe essere necessario consentire l'accesso all'app desktop.",
     "checkAgain": "Controlla di nuovo",
