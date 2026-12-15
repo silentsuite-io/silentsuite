@@ -16,7 +16,7 @@ import android.os.TransactionTooLargeException
 import java.util.*
 import java.util.logging.Level
 
-class ProviderRowTooLargeException : Exception("Provider row exceeds the transaction limit")
+class ProviderRowTooLargeException : CalendarStorageException("Provider row exceeds the transaction limit")
 
 // Leave room for Binder framing. Splitting a batch cannot make an individual row smaller.
 fun checkProviderRow(row: android.os.Parcelable) {

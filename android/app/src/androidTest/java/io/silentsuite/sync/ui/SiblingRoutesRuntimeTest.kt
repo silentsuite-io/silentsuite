@@ -498,6 +498,25 @@ class SiblingRoutesRuntimeTest {
 
     @Test
     fun importCompletionShowsResultAndReturnsToCallerForExactCollection() {
+        // File imports catch storage errors per entry. Sync also needs the specific row failure.
+        val accepted = mutableListOf<String>()
+        for (text in listOf("x".repeat(550_000), "next")) {
+            val row = android.content.ContentValues().apply { put("description", text) }
+            try {
+                at.bitfire.ical4android.checkProviderRow(row)
+                accepted.add("event:$text")
+            } catch (e: at.bitfire.ical4android.CalendarStorageException) {
+                assertTrue(e is at.bitfire.ical4android.ProviderRowTooLargeException)
+            }
+            try {
+                at.bitfire.vcard4android.checkProviderRow(row)
+                accepted.add("contact:$text")
+            } catch (e: at.bitfire.vcard4android.ContactsStorageException) {
+                assertTrue(e is at.bitfire.vcard4android.ProviderRowTooLargeException)
+            }
+        }
+        assertEquals(listOf("event:next", "contact:next"), accepted)
+
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = AccountManager.get(context)
         val account = addAccount(manager, "import-complete", "import-complete-generation")
