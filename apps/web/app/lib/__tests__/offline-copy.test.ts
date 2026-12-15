@@ -1,0 +1,335 @@
+// @vitest-environment node
+import 'fake-indexeddb/auto'
+import { createRequire } from 'node:module'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import {
+  admitCollections, getAccountFingerprint, setCollectionKeyPinStore, COLLECTION_TYPE_CONTACTS,
+  COLLECTION_TYPE_PREFERENCES, COLLECTION_TYPE_NOTES,
+} from '@silentsuite/core'
+import { collectionKeyPinStore, ensureFingerprint } from '../data-cache'
+import type { OfflineAccess } from '../offline-admission'
+import { commitOfflineSnapshot, readOfflineSnapshot, type AcceptedSnapshot } from '../offline-copy'
+import { offlineDatabase, wipeOfflineGeneration } from '../offline-generation'
+
+const requireSDK = createRequire(new URL('../../../../../packages/core/package.json', import.meta.url))
+const sdk = requireSDK('etebase')
+const encoder = new TextEncoder()
+const domain = COLLECTION_TYPE_NOTES
+
+async function fixture() {
+  await sdk.ready
+  const secret = new Uint8Array(32).fill(4)
+  const raw = new sdk.Account(secret, sdk.CURRENT_VERSION)
+  raw.user = {
+    username: 'test', email: 'test@example.invalid', pubkey: new Uint8Array(32).fill(2),
+    encryptedContent: sdk.getMainCryptoManager(secret, sdk.CURRENT_VERSION).encrypt(new Uint8Array(64).fill(17)),
+  }
+  raw.serverUrl = 'https://test.invalid/'
+  raw.authToken = 'synthetic'
+  const account = await sdk.Account.restore(await raw.save())
+  const profile = getAccountFingerprint(account)
+  await ensureFingerprint(profile)
+  setCollectionKeyPinStore(collectionKeyPinStore)
+  const manager = account.getCollectionManager()
+  async function create(type: string, pin = true) {
+    const collection = await manager.create(type, { name: 'private notebook' }, 'metadata body')
+    Object.assign(collection.encryptedCollection, { stoken: 'discovery-only', accessLevel: 1 })
+    collection.item.encryptedItem.__markSaved()
+    if (pin) await admitCollections(account, [collection])
+    return collection
+  }
+  const collection = await create(domain)
+  const items = manager.getItemManager(collection)
+  const note = await items.create({ name: 'private.md', mtime: 123, custom: 'note metadata' }, 'private text')
+  note.encryptedItem.__markSaved()
+  const generation = crypto.randomUUID()
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+  const access: OfflineAccess = {
+    profile, generation, current: () => true,
+    async seal(id, bytes) {
+      const iv = crypto.getRandomValues(new Uint8Array(12))
+      return { iv, ct: await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(id) }, key, bytes) }
+    },
+    async open(id, { iv, ct }) {
+      return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode(id) }, key, ct))
+    },
+  }
+  const page = { collection, items: [note], previous: null, next: 'item-list-1', done: true }
+  const full = { kind: 'full', applied: true, pages: [page], expectedCollectionUids: [collection.uid] } as const
+  const commit = (rev: string | null, batch: AcceptedSnapshot = full) => commitOfflineSnapshot(access, account, domain, rev, batch)
+  const delta = (rev: string, changes: typeof note[], next = 'item-list-2', previous = page.next) =>
+    commit(rev, { kind: 'delta', applied: true, pages: [{ ...page, items: changes, previous, next }] })
+  const read = () => readOfflineSnapshot(access, account, domain)
+  return { access, manager, account, create, items, collection, note, page, full, commit, delta, read }
+}
+
+let f: Awaited<ReturnType<typeof fixture>>
+beforeEach(async () => { f = await fixture() })
+afterEach(async () => {
+  vi.restoreAllMocks()
+  setCollectionKeyPinStore(null)
+  await wipeOfflineGeneration(f.access.generation)
+})
+
+it('round trips the pinned SDK with immutable Note bytes, access and the exact item-list cursor', async () => {
+  expect(requireSDK('etebase/package.json').version).toBe('0.43.1')
+  const committing = f.commit(null)
+  await f.note.setContent('later edit')
+  const revision = await committing
+  const saved = await f.read()
+  expect(saved.revision).toBe(revision)
+  const restored = saved.snapshot!.collections[0]!
+  expect(restored.cursor).toBe('item-list-1')
+  expect(restored.collection.accessLevel).toBe(1)
+  expect(restored.collection.getMeta()).toMatchObject({ name: 'private notebook' })
+  expect(await restored.collection.getContent(1)).toBe('metadata body')
+  expect(restored.items[0]!.getMeta()).toMatchObject({ custom: 'note metadata' })
+  expect(await restored.items[0]!.getContent(1)).toBe('private text')
+})
+
+it.each([COLLECTION_TYPE_CONTACTS, COLLECTION_TYPE_PREFERENCES])('retains all content chunks of %s', async type => {
+  const collection = await f.create(type)
+  const content = new Uint8Array(256 * 1024)
+  for (let i = 0; i < content.length; i += 65536) crypto.getRandomValues(content.subarray(i, i + 65536))
+  const item = await f.manager.getItemManager(collection).create({ name: 'synthetic' }, content)
+  item.encryptedItem.__markSaved()
+  expect(item.encryptedItem.serialize().content.chunks.length).toBeGreaterThan(1)
+  await commitOfflineSnapshot(f.access, f.account, type, null, {
+    ...f.full, expectedCollectionUids: [collection.uid], pages: [{ ...f.page, collection, items: [item] }],
+  })
+  const restored = (await readOfflineSnapshot(f.access, f.account, type)).snapshot!.collections[0]!
+  expect(Buffer.from(await restored.items[0]!.getContent()).equals(content)).toBe(true)
+})
+
+it('atomically applies updates, creates, tombstones and empty cursor advances', async () => {
+  const first = await f.commit(null)
+  await f.note.setContent('updated')
+  f.note.encryptedItem.__markSaved()
+  const added = await f.items.create({}, 'added')
+  added.encryptedItem.__markSaved()
+  const second = await f.delta(first, [f.note, added])
+  expect((await f.read()).snapshot!.collections[0]!.items).toHaveLength(2)
+  added.delete()
+  added.encryptedItem.__markSaved()
+  const third = await f.delta(second, [added], '3', 'item-list-2')
+  await f.delta(third, [], '4', '3')
+  const restored = (await f.read()).snapshot!.collections[0]!
+  expect(restored.cursor).toBe('4')
+  expect(restored.items).toHaveLength(1)
+  expect(await restored.items[0]!.getContent(1)).toBe('updated')
+})
+
+it('rejects a partial group, a failed apply, duplicate rows, missing content, unsaved edits and an absent cursor', async () => {
+  const rev = await f.commit(null)
+  const partial = f.items.cacheLoad(f.items.cacheSave(f.note, { saveContent: false }))
+  for (const change of [{ done: false }, { next: null }, { items: [partial] }, { items: [f.note, f.note] }]) {
+    await expect(f.commit(rev, { ...f.full, pages: [{ ...f.page, ...change }] })).rejects.toThrow()
+  }
+  await expect(f.commit(rev, { ...f.full, applied: false })).rejects.toThrow()
+  await expect(f.commit(rev, { ...f.full, expectedCollectionUids: [f.collection.uid, 'missing'] })).rejects.toThrow()
+  await f.note.setContent('local edit')
+  await expect(f.commit(rev)).rejects.toThrow()
+  expect((await f.read()).revision).toBe(rev)
+})
+
+it('refuses to create a missing pin from cached bytes', async () => {
+  const collection = await f.create(domain, false)
+  await expect(f.commit(null, { ...f.full, expectedCollectionUids: [collection.uid], pages: [
+    { ...f.page, collection, items: [] },
+  ] })).rejects.toThrow(/pin/)
+})
+
+it('rejects stale cursors and admits one competing writer for the same revision', async () => {
+  const rev = await f.commit(null)
+  await expect(f.delta(rev, [], 'other', 'discovery-only')).rejects.toThrow()
+  const attempts = await Promise.allSettled([f.delta(rev, [], 'one'), f.delta(rev, [], 'two')])
+  expect(attempts.filter(x => x.status === 'fulfilled')).toHaveLength(1)
+  await expect(f.commit(rev)).rejects.toThrow()
+  expect(['one', 'two']).toContain((await f.read()).snapshot!.collections[0]!.cursor)
+})
+
+async function inspect(mutate?: (store: IDBObjectStore, rows: Map<IDBValidKey, any>) => void) {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open(offlineDatabase(f.access.generation))
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => resolve(request.result)
+  })
+  try {
+    return await new Promise<Map<IDBValidKey, any>>((resolve, reject) => {
+      const tx = db.transaction('records', 'readwrite')
+      const store = tx.objectStore('records')
+      const keys = store.getAllKeys()
+      const values = store.getAll()
+      const rows = new Map<IDBValidKey, any>()
+      values.onsuccess = () => {
+        keys.result.forEach((key, index) => rows.set(key, values.result[index]))
+        mutate?.(store, rows)
+      }
+      tx.oncomplete = () => resolve(rows)
+      tx.onabort = () => reject(tx.error)
+    })
+  } finally { db.close() }
+}
+
+it('keeps names, membership, metadata and cursors sealed and collects replaced rows', async () => {
+  const rev = await f.commit(null)
+  const rows = await inspect()
+  const clear = JSON.stringify([...rows])
+  for (const marker of [domain, 'private', f.collection.uid, f.note.uid, f.note.etag, 'item-list-1', 'discovery-only']) {
+    expect(clear).not.toContain(marker)
+  }
+  expect([...rows.keys()].filter(Array.isArray)).toHaveLength(2)
+  await f.commit(rev, { ...f.full, expectedCollectionUids: [], pages: [] })
+  expect([...((await inspect()).keys())].filter(Array.isArray)).toHaveLength(0)
+  expect((await f.read()).snapshot?.collections).toEqual([])
+})
+
+it.each(['swapped', 'missing', 'damaged', 'manifest', 'unknown format', 'null cursor with items'])('refuses %s data without publishing partial coverage', async fault => {
+  const rev = await f.commit(null)
+  const rows = await inspect()
+  const headKey = [...rows.keys()].find(key => typeof key === 'string' && key !== 'generation')!
+  const head = rows.get(headKey)
+  const [a, b] = [...rows.keys()].filter(Array.isArray)
+  if (fault === 'unknown format' || fault === 'null cursor with items') {
+    const bytes = await f.access.open('manifest/' + rev, head.sealed)
+    const decoded = JSON.parse(new TextDecoder().decode(bytes))
+    if (fault === 'unknown format') decoded.format = 'future'
+    else decoded.collections[0].cursor = null
+    head.sealed = await f.access.seal('manifest/' + rev, encoder.encode(JSON.stringify(decoded)))
+  }
+  await inspect(store => {
+    if (fault === 'missing') store.delete(a!)
+    if (fault === 'swapped') {
+      store.put(rows.get(a!), b!)
+      store.put(rows.get(b!), a!)
+    }
+    if (fault === 'damaged') {
+      const row = rows.get(a!)
+      new Uint8Array(row.ct)[0] ^= 1
+      store.put(row, a!)
+    }
+    if (fault === 'manifest') head.sealed.iv[0] ^= 1
+    store.put(head, headKey)
+  })
+  expect(await f.read()).toEqual({ revision: rev, snapshot: null })
+  await f.commit(rev)
+  expect((await f.read()).snapshot).toBeTruthy()
+})
+
+it('rejects stale deltas after eviction and requires a full replacement', async () => {
+  const rev = await f.commit(null)
+  await wipeOfflineGeneration(f.access.generation)
+  await expect(f.delta(rev, [])).rejects.toThrow()
+  expect(await f.read()).toEqual({ revision: null, snapshot: null })
+  await f.commit(null)
+  expect((await f.read()).snapshot).toBeTruthy()
+})
+
+it('checks the database generation independently of the live page', async () => {
+  const rev = await f.commit(null)
+  await inspect(store => { store.put('different generation', 'generation') })
+  await expect(f.commit(rev)).rejects.toThrow()
+  await expect(f.read()).rejects.toThrow()
+})
+
+it.each(['staging', 'records', 'pointer', 'logout'])('keeps the previous complete generation on interruption at %s', async fault => {
+  const rev = await f.commit(null)
+  let valid = true
+  f.access.current = () => valid
+  if (fault === 'staging') vi.spyOn(f.access, 'seal').mockRejectedValueOnce(new Error('interrupted'))
+  if (fault === 'records') {
+    const add = IDBObjectStore.prototype.add
+    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const result = add.call(this, value, key)
+      if (this.name === 'records') result.onsuccess = () => this.transaction.abort()
+      return result
+    })
+  }
+  if (fault === 'pointer' || fault === 'logout') {
+    const put = IDBObjectStore.prototype.put
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, value, key) {
+      const result = put.call(this, value, key)
+      if (this.name === 'records') result.onsuccess = () => {
+        if (fault === 'pointer') this.transaction.abort()
+        else valid = false
+      }
+      return result
+    })
+  }
+  await expect(f.delta(rev, [], 'lost')).rejects.toThrow()
+  valid = true
+  const restored = await f.read()
+  expect(restored.revision).toBe(rev)
+  expect(restored.snapshot!.collections[0]!.cursor).toBe('item-list-1')
+})
+
+it('withdraws a restore that lost its session during decryption', async () => {
+  await f.commit(null)
+  const open = f.access.open
+  vi.spyOn(f.access, 'open').mockImplementationOnce(async (...args) => {
+    f.access.current = () => false
+    return open(...args)
+  })
+  await expect(f.read()).rejects.toThrow(/boundary/i)
+})
+
+it('rolls back a quota failure during full replacement and leaves other domains and pins alone', async () => {
+  const rev = await f.commit(null)
+  const type = COLLECTION_TYPE_PREFERENCES
+  const preferences = await f.create(type)
+  const prefsRev = await commitOfflineSnapshot(f.access, f.account, type, null, {
+    ...f.full, expectedCollectionUids: [preferences.uid], pages: [{ ...f.page, collection: preferences, items: [] }],
+  })
+  const add = vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(() => {
+    throw new DOMException('Full', 'QuotaExceededError')
+  })
+  await expect(f.commit(rev)).rejects.toThrow()
+  expect(add).toHaveBeenCalledOnce()
+  add.mockRestore()
+  expect((await f.read()).snapshot!.collections[0]!.cursor).toBe('item-list-1')
+  await f.commit(rev, { ...f.full, expectedCollectionUids: [], pages: [] })
+  const other = await readOfflineSnapshot(f.access, f.account, type)
+  expect(other.revision).toBe(prefsRev)
+  expect(other.snapshot!.collections[0]!.collection.uid).toBe(preferences.uid)
+})
+
+it('commits an empty sibling with a null item cursor and accepts its first delta', async () => {
+  const second = await f.create(domain)
+  const group = {
+    ...f.full, expectedCollectionUids: [f.collection.uid, second.uid],
+    pages: [f.page, { ...f.page, collection: second, items: [], next: null }],
+  }
+  const first = await f.commit(null, group)
+  const empty = (await f.read()).snapshot!.collections[1]!
+  expect(empty.collection.stoken).toBe('discovery-only')
+  expect(empty.cursor).toBeNull()
+  expect(empty.items).toEqual([])
+  const secondRev = await f.delta(first, [])
+  expect((await f.read()).snapshot!.collections.map(c => c.cursor)).toEqual(['item-list-2', null])
+
+  const item = await f.manager.getItemManager(second).create({}, 'first item')
+  item.encryptedItem.__markSaved()
+  const page = { collection: second, items: [item], previous: null, next: 'first-cursor', done: true }
+  const batch = { kind: 'delta', applied: true, pages: [page] } as const
+  await expect(f.commit(secondRev, { ...batch, pages: [{ ...page, previous: second.stoken }] })).rejects.toThrow()
+  const rev = await f.commit(secondRev, batch)
+  const restored = (await f.read()).snapshot!.collections
+  expect(restored.map(c => c.cursor)).toEqual(['item-list-2', 'first-cursor'])
+  expect(await restored[1]!.items[0]!.getContent(1)).toBe('first item')
+  await expect(f.commit(rev, batch)).rejects.toThrow()
+  await expect(f.commit(rev, { ...group, pages: [f.page] })).rejects.toThrow()
+  expect((await f.read()).revision).toBe(rev)
+  await f.commit(rev)
+  expect((await f.read()).snapshot!.collections.map(c => c.collection.uid)).toEqual([f.collection.uid])
+})
+
+it('rejects unfinished empty lists, blank cursors and a null reset of an existing cursor', async () => {
+  const rev = await f.commit(null)
+  const empty = { ...f.page, items: [], next: null }
+  await expect(f.commit(rev, { ...f.full, pages: [{ ...empty, done: false }] })).rejects.toThrow()
+  await expect(f.commit(rev, { ...f.full, pages: [{ ...empty, next: ' ' }] })).rejects.toThrow()
+  await expect(f.commit(rev, {
+    kind: 'delta', applied: true, pages: [{ ...empty, previous: f.page.next }],
+  })).rejects.toThrow()
+  expect((await f.read()).snapshot!.collections[0]!.cursor).toBe(f.page.next)
+})
