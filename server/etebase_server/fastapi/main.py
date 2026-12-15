@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from etebase_server.hosted_caldav.owner import HostedBoundary, router as hosted_router
 from etebase_server.outbound_caldav.boundary import ShareBoundary
 from etebase_server.outbound_caldav.config import enabled_origin
 
@@ -61,6 +62,9 @@ def create_application(prefix="", middlewares=[]):
     )
     app.include_router(websocket_router, prefix=f"{BASE_PATH}/ws", tags=["websocket"])
 
+    # Keep authenticated removal available after the operator stops new connections.
+    hosted_prefix = f"{BASE_PATH}/hosted-caldav"
+    app.include_router(hosted_router, prefix=hosted_prefix)
     owner_share_prefix = f"{BASE_PATH}/outbound-caldav"
     if enabled_origin():
         from etebase_server.outbound_caldav.dav import router as dav_router
@@ -93,6 +97,8 @@ def create_application(prefix="", middlewares=[]):
 
     for middleware in middlewares:
         app.add_middleware(middleware)
+
+    app.add_middleware(HostedBoundary, prefix=hosted_prefix)
 
     @app.on_event("startup")
     async def on_startup() -> None:
