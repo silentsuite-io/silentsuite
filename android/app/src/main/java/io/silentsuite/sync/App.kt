@@ -69,6 +69,7 @@ class App : Application() {
         // The process owner records its typed outcome for the blocked-startup report.
         postLoginBootstrapSucceeded = io.silentsuite.sync.ui.setup.PostLoginStartupChecks.runAtLaunch(this)
         WebCalendar.start(this)
+        io.silentsuite.sync.ui.webapp.ReminderDelivery.rebuild(this)
 
         clearLegacyLanguage()
         loadTheme()

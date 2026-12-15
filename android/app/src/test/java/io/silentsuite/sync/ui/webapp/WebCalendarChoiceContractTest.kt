@@ -9,9 +9,10 @@ import org.w3c.dom.Element
 
 class WebCalendarChoiceContractTest {
     @Test
-    fun onlyPresentationAndSyncOverviewAreAvailableOutsideSettings() {
+    fun onlyPresentationSyncOverviewAndReminderPublicationAreAvailableOutsideSettings() {
         val operations = WebSettingsProtocol.Operation.values().filterNot { it.settingsOnly }.map { it.name }
-        assertEquals(setOf("readPresentation", "openSyncOverview"), operations.toSet())
+        assertEquals(setOf("readPresentation", "openSyncOverview", "readReminders", "beginReminders",
+            "stageReminder", "commitReminders", "revokeReminders"), operations.toSet())
     }
 
     @Test

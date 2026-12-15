@@ -25,6 +25,7 @@ import {
   readDesktopAdmission, readDesktopSubscription, verifyDesktopPrincipal,
   type DesktopAdmission, type DesktopPrincipal, type DesktopSubscription,
 } from '@/app/lib/desktop-auth'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { clearScheduledAlarms } from '@/app/lib/notification-alarms'
 import { createLoginSessionPersistenceDiagnostics } from '@/app/lib/sync-restore-diagnostics'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
@@ -1763,6 +1764,14 @@ function finishSignOutMarker(operation: PendingSignOut): boolean {
   return true
 }
 
+// The native account owns its schedule. A temporary web restore failure does not sign it out.
+function revokeAndroidReminders() {
+  if (!isAndroidBundle) return
+  const client = connectAndroidSettings()
+  if (client) void client.request({ operation: 'revokeReminders', args: {} })
+    .catch(() => {}).finally(() => client.close())
+}
+
 function androidFingerprintForSignOut(operation: PendingSignOut): string | null {
   // After restart the retired account's fingerprint is unknown. Keep the
   // Android queue unless the departing session proved which entries it owned.
@@ -3197,6 +3206,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const departingSession = captureSyncSession()
     if (!isCurrentAccountEpoch(logoutEpoch)) return
     const fingerprint = isAndroidBundle ? useEtebaseStore.getState().accountFingerprint : null
+    revokeAndroidReminders()
     const operation = beginPendingSignOut()
     departingAndroidQueue = fingerprint ? { signOutId: operation.id, fingerprint } : null
     const departingEpoch = bumpAccountEpoch()
@@ -3217,6 +3227,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const { isAuthenticated, user } = get()
     if (!isAndroidBundle || !isAuthenticated || !generation() || checkAndroidSession(user?.email, androidBoundAccount()) !== 'mismatch') return
     const departingSession = captureSyncSession()
+    revokeAndroidReminders()
     const epoch = getAccountEpoch()
     const signedOut = (expectedEpoch: number) => generation() && get().user === null && getAccountEpoch() === expectedEpoch
     syncAdminCookie(false)

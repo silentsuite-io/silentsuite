@@ -117,6 +117,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const [blockedNotes, setBlockedNotes] = useState<'native' | 'web' | null>(null)
   const [error, setError] = useState('')
   const [proxyHost, setProxyHost] = useState('')
+  const [reminders, setReminders] = useState<AndroidSettingsResult<'readReminders'> | null>(null)
   const [proxyPort, setProxyPort] = useState('')
 
   useEffect(() => {
@@ -132,6 +133,9 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       const epoch = getAccountEpoch()
       const currentRead = () => clientRef.current === client && request === readSequence.current && isCurrentAccountEpoch(epoch)
       if (experimental) {
+        void client.request({ operation: 'readReminders', args: { takeRoute: false } }).then(state => {
+          if (currentRead()) setReminders(state)
+        }, () => { if (currentRead()) setReminders(null) })
         void client.request({ operation: 'readBirthdaysState', args: {} }).then(state => {
           if (currentRead()) setBirthdays(state)
         }, () => {
@@ -192,6 +196,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
             return
           }
           await updateSnapshot()
+          if (stillCurrent()) window.dispatchEvent(new Event('focus'))
         })
       } else if (command.operation === 'beginNotesHandoff') {
         setCheckingNotes(true)
@@ -204,6 +209,10 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
         window.dispatchEvent(new Event('focus'))
       } else {
         await client.request(command)
+        if (command.operation === 'setReminders' && stillCurrent()) {
+          setReminders(await client.request({ operation: 'readReminders', args: { takeRoute: false } }))
+          window.dispatchEvent(new Event('focus'))
+        }
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())
           setBirthdays({ enabled: command.args.enabled, blockedBy: null })
         await updateSnapshot()
@@ -247,6 +256,14 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void run(command)}>{label}</Button>
   )
   const account = snapshot?.account
+  const blocked = (['calendar', 'tasks'] as const).filter(type =>
+    account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
+  const reminderStatus = !reminders?.enabled ? null
+    : !reminders.permitted ? t('notificationsOff')
+    : blocked.length === 2 ? t('remindersBothBlocked')
+    : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })
+    : !reminders.exact ? t('remindersLate')
+    : reminders.limited ? t('remindersLimited') : null
   const device = snapshot?.device
   const port = Number(proxyPort)
   const validEndpoint = !!proxyHost.trim() && /^[0-9]+$/.test(proxyPort) && port > 0 && port <= 65535
@@ -262,6 +279,15 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               <Toggle label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
               {action(t('reviewWebAppData'), { operation: 'reviewWebAppData', args: {} }, !!account && !account.activeConsent && !account.hasEarlierWebData)}
             </SettingsGroup>
+            {account?.useWebHome && reminders && (
+              <SettingsGroup title={t('reminders')}>
+                <Toggle label={t('enableReminders')} checked={reminders.enabled}
+                  onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
+                {reminderStatus && <p className="text-sm text-[rgb(var(--muted))]" role="status">{reminderStatus}</p>}
+                {reminders.enabled && !reminders.permitted && action(t('notificationSettings'), { operation: 'openNotificationSettings', args: {} })}
+                {reminders.enabled && !reminders.exact && action(t('exactAlarmSettings'), { operation: 'openExactAlarms', args: {} })}
+              </SettingsGroup>
+            )}
             <SettingsGroup title={navigation('notes')} id="notes">
               {checkingNotes && <p role="status">{notes('checking')}</p>}
               {account?.notesEditor === 'web' ? (

@@ -90,7 +90,7 @@ function matchesNotification(a: Reminder, b: Reminder): boolean {
     && a.occurrence.start.getTime() === b.occurrence.start.getTime()
 }
 
-export function NotificationProvider({ children }: { children: React.ReactNode }) {
+export function NotificationProvider({ children, disabled = false }: { children: React.ReactNode; disabled?: boolean }) {
   const events = useCalendarStore((s) => s.events)
   const notificationSound = usePreferencesStore((s) => s.notificationSound)
   const [permission, setPermission] = useState<NotificationPermission | 'unsupported'>('unsupported')
@@ -209,7 +209,7 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   }, [])
 
   useEffect(() => {
-    if (permission !== 'granted') return
+    if (disabled || permission !== 'granted') return
     const timers = pending.current
     const interval = setInterval(schedule, REMINDER_REFRESH_MS)
     const onVisible = () => { if (document.visibilityState === 'visible') schedule() }
@@ -235,12 +235,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       for (const { handle } of timers.values()) clearTimeout(handle)
       timers.clear()
     }
-  }, [permission, schedule])
+  }, [disabled, permission, schedule])
 
   useEffect(() => {
     eventsRef.current = events
-    if (permission === 'granted') schedule()
-  }, [events, permission, schedule])
+    if (!disabled && permission === 'granted') schedule()
+  }, [disabled, events, permission, schedule])
 
   return (
     <NotificationContext.Provider value={{ permission, requestPermission }}>

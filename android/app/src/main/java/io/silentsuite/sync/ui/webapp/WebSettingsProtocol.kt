@@ -28,10 +28,12 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY }
+    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
+        readReminders(Shape.STATUS), setReminders(Shape.ENABLED), openExactAlarms, revokeReminders,
+        beginReminders(Shape.START), stageReminder(Shape.ENTRY), commitReminders(Shape.COMMIT),
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
@@ -45,11 +47,23 @@ internal object WebSettingsProtocol {
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
 
-        val settingsOnly: Boolean get() = this != readPresentation && this != openSyncOverview
+        val settingsOnly: Boolean get() = this !in setOf(readPresentation, openSyncOverview,
+            readReminders, beginReminders, stageReminder, commitReminders, revokeReminders)
 
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
             return when (shape) {
+                Shape.STATUS -> args.keys == setOf("takeRoute") && args["takeRoute"] is Boolean
+                Shape.START -> args.keys == setOf("type", "count", "item", "limited", "revision") &&
+                    (args["type"] == "calendar" || args["type"] == "tasks") && args["limited"] is Boolean &&
+                    args["revision"] is String && (args["count"] as? Long ?: -1L) in 0L..128L &&
+                    (args["item"] == "" || digest(args["item"]))
+                Shape.ENTRY -> args.keys == setOf("lease", "index", "item", "slot", "title", "at", "wall", "offset") &&
+                    id(args["lease"]) != null && digest(args["item"]) && digest(args["slot"]) &&
+                    (args["index"] as? Long ?: -1L) in 0L..127L && args["at"] is Long && args["offset"] is Long &&
+                    ((args["wall"] as? String)?.length ?: -1) in 0..23 &&
+                    ((args["title"] as? String)?.toByteArray()?.size ?: -1) in 0..512
+                Shape.COMMIT -> args.keys == setOf("lease") && id(args["lease"]) != null
                 Shape.EMPTY -> args.isEmpty()
                 Shape.ENABLED -> args.keys == setOf("enabled") && args["enabled"] is Boolean
                 Shape.OWNER -> args.keys == setOf("owner") && (args["owner"] == "native" || args["owner"] == "web")
@@ -113,6 +127,8 @@ internal object WebSettingsProtocol {
         else null
         return id to request
     }
+
+    private fun digest(value: Any?) = value is String && value.matches(Regex("[a-f0-9]{64}"))
 
     private fun id(value: Any?): String? = (value as? String)?.takeIf(idPattern::matches)
 

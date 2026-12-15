@@ -981,6 +981,82 @@ class WebAppActivityRuntimeTest {
     }
 
     @Test
+    fun reminderBridgeBindsTheLeaseAndWipesTheEncryptedScheduleOnLogout() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        val account = addHostedAccount("reminder")
+        val row = identity(account)
+        val profile = checkNotNull(WebCalendar.get().ownProfile(row))
+        val owner = ReminderDelivery.Owner(row, profile.name)
+        assertTrue(onMain { WebHome.setChoice(context, row, true) })
+        val policy = SystemSyncPolicy(context)
+        val type = SystemSyncPolicy.Type.CALENDAR
+        assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
+        try {
+            assertEquals(SystemSyncPolicy.Result.APPLIED, policy.saveSetupModes(account, row.creationId,
+                SystemSyncPolicy.Type.entries.associateWith { SystemSyncPolicy.Mode.WEB_ONLY }))
+        } finally {
+            check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
+        }
+        await("calendar pause settled") {
+            policy.reconcile(account, row.creationId, type).takeIf { it == SystemSyncPolicy.Result.APPLIED }
+        }
+        withHomeFixture {
+            launchWebHome(account).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                fun read() = settingsCommand(scenario, "readReminders", """{"takeRoute":false}""").getJSONObject("result")
+                assertFalse(read().getBoolean("enabled"))
+                assertTrue(settingsCommand(scenario, "setReminders", """{"enabled":true}""").getBoolean("ok"))
+                val id = checkNotNull(owner.installation(context))
+                try {
+                    val revision = read().getString("calendar")
+                    assertTrue(revision.isNotBlank())
+                    val channel = checkNotNull(context.getSystemService(android.app.NotificationManager::class.java))
+                        .getNotificationChannel(ReminderDelivery.CHANNEL)
+                    checkNotNull(channel)
+                    val secret = android.app.Notification.VISIBILITY_SECRET
+                    assertEquals(secret, ReminderDelivery.channel(context).lockscreenVisibility)
+                    val entry = ReminderEntry("item", "slot", 0, "Private fixture")
+                    for (group in listOf(listOf(entry), listOf(entry, entry.copy(id = "other")))) {
+                        val notification = ReminderDelivery.notification(context, id, type, group)
+                        assertEquals(secret, notification.visibility)
+                        assertNull(notification.publicVersion)
+                    }
+                    val spec = ReminderStorage.keySpec("fixture")
+                    assertFalse(spec.isUserAuthenticationRequired)
+                    assertFalse(spec.isUnlockedDeviceRequired)
+                    val storage = ReminderStorage(context, id, type.name)
+                    val file = java.io.File(context.noBackupFilesDir, "reminders-v1-$id-CALENDAR")
+                    val begin = """{"type":"calendar","revision":"$revision","item":"","count":1,"limited":false}"""
+                    fun lease() = settingsCommand(scenario, "beginReminders", begin).getJSONObject("result").getString("lease")
+                    val old = lease()
+                    val current = lease()
+                    val key = "a".repeat(64)
+                    val at = System.currentTimeMillis() + 120000
+                    fun stage(token: String) = settingsCommand(scenario, "stageReminder",
+                        """{"lease":"$token","index":0,"item":"$key","slot":"$key","title":"Private fixture","at":$at,"wall":"","offset":0}""")
+                    assertFalse(stage(old).getBoolean("ok"))
+                    assertTrue(stage(current).getBoolean("ok"))
+                    val commit = """{"lease":"$current"}"""
+                    assertTrue(settingsCommand(scenario, "commitReminders", commit).getBoolean("ok"))
+                    assertFalse(settingsCommand(scenario, "commitReminders", commit).getBoolean("ok"))
+                    assertEquals("Private fixture", storage.read()?.entries?.single()?.title)
+                    assertFalse(file.readBytes().toString(Charsets.UTF_8).contains("Private fixture"))
+                    val pending = lease()
+                    assertTrue(settingsCommand(scenario, "revokeReminders").getBoolean("ok"))
+                    assertFalse(stage(pending).getBoolean("ok"))
+                    assertFalse(read().getBoolean("enabled"))
+                    assertFalse(file.exists())
+                    assertFalse(java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                        .containsAlias("reminders-v1-$id"))
+                } finally {
+                    ReminderDelivery.disable(context, owner)
+                }
+            }
+        }
+    }
+
+    @Test
     fun settingsChannelWaitsForLocalCommitAndRejectsAnOpenSchema() {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val account = addHostedAccount("channel-schema")

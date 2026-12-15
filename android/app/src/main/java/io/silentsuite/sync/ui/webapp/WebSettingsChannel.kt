@@ -63,7 +63,10 @@ internal class WebSettingsChannel(
     }
 
     /** Called for every main-frame request before the request policy decides its disposition. */
-    fun startMainRequest(): Long = loads.incrementAndGet()
+    fun startMainRequest(): Long {
+        actions.invalidateReminders()
+        return loads.incrementAndGet()
+    }
 
     /** Called only after opening a manifest-selected HTML asset successfully. */
     fun markAssetResponse(load: Long, path: String, stream: InputStream): InputStream {
@@ -75,6 +78,7 @@ internal class WebSettingsChannel(
     }
 
     fun navigationStarted() {
+        actions.invalidateReminders()
         navigation++
         committed = null
         actions.invalidateNotesAttempt()
@@ -87,6 +91,7 @@ internal class WebSettingsChannel(
         val hadPath = routePath != null
         routePath = path
         if (hadPath) {
+            actions.invalidateReminders()
             routeRevision++
             actions.invalidateNotesAttempt()
             actions.dismissConfirmation()
@@ -148,6 +153,7 @@ internal class WebSettingsChannel(
     }
 
     fun pause() {
+        actions.invalidateReminders()
         resumed = false
         actions.invalidateNotesAttempt()
         actions.dismissConfirmation()
@@ -170,6 +176,14 @@ internal class WebSettingsChannel(
         if (closed) return
         val (id, request) = raw?.let(WebSettingsProtocol::decode) ?: return
         val document = committed
+        // A logout message can reach Android just after the client switched back to login.
+        // This path can only destroy the sending profile's schedule, never publish or read it.
+        if (request?.operation == Operation.revokeReminders && document != null &&
+            loads.get() == document.load && isShippedPage(view.url, documentPaths) && currentRow()) {
+            actions.revokeReminders(row)
+            send(reply, id)
+            return
+        }
         val settingsOnly = request?.operation?.settingsOnly ?: true
         if (document != null && loads.get() == document.load && isShippedPage(view.url, protectedPaths) && !currentRow()) {
             send(reply, id, error = Error.STALE)

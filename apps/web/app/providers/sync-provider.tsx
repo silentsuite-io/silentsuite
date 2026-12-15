@@ -15,7 +15,7 @@ import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { requestBirthdayReconcile } from '@/app/lib/birthday-calendar/trigger'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
-import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
+import { hydratedReminderRows, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
 import { startNoteContactLinkSession } from '@/app/stores/use-note-contact-link-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
@@ -301,8 +301,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
               return { ...task, id: item.uid, listId: item.collectionUid }
             })
             domainItemCount = tasks.length
+            if (current && isAndroidBundle) hydratedReminderRows.add(tasks)
             useTaskStore.getState().syncFromRemote(tasks)
-            useDomainSnapshotStore.getState().markApplied('tasks', accountEpoch)
+            useDomainSnapshotStore.getState().markApplied('tasks', accountEpoch, !!current)
             logger.log(`[sync-provider] Loaded ${tasks.length} tasks`)
           } else if (type === 'contacts') {
             const contacts = items.map((item) => {
@@ -326,8 +327,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
               return { ...event, id: item.uid, calendarId: item.collectionUid, ...(item.revision ? { revision: item.revision } : {}) }
             })
             domainItemCount = events.length
+            if (current && isAndroidBundle) hydratedReminderRows.add(events)
             useCalendarStore.getState().syncFromRemote(events)
-            useDomainSnapshotStore.getState().markApplied('calendar', accountEpoch)
+            useDomainSnapshotStore.getState().markApplied('calendar', accountEpoch, !!current)
             logger.log(`[sync-provider] Loaded ${events.length} calendar events`)
           }
           applied = true

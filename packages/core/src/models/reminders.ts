@@ -5,6 +5,8 @@ import { parseProperty, parseVAlarmBlock, type VAlarm } from '../utils/ical-pars
 import { parseICalDurationSeconds } from '../utils/ical-duration.js'
 import { resolveTimeZone } from '../utils/zoned-time.js'
 
+const END_ANCHOR_MARGIN_MS = 2 * 86_400_000
+
 type AlarmOccurrence = { start: Date; end: Date; instance: Date; title: string }
 
 export interface ReminderOccurrence {
@@ -97,7 +99,7 @@ export function reminderOccurrences(item: CalendarEvent | Task, now: number, unt
       // End anchors can belong to starts before the window. The margin covers nominal
       // durations that change across an offset transition.
       const length = timing.relatedEnd ? event.endDate.getTime() - event.startDate.getTime() : 0
-      const margin = timing.relatedEnd ? 2 * 86_400_000 : 0
+      const margin = timing.relatedEnd ? END_ANCHOR_MARGIN_MS : 0
       const start = new Date(now - timing.offset - length - margin)
       const end = new Date(until - timing.offset - length + margin)
       if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) continue

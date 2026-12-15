@@ -146,6 +146,7 @@ class WebAppActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isHome) ReminderDelivery.rebuild(this)
         closeUnlessStillBound()
         settingsChannel?.resume()
         homeStatus?.refresh()
@@ -435,6 +436,13 @@ class WebAppActivity : BaseActivity() {
     internal fun matchesBoundRow(row: ExactAccountIdentity) =
         boundRow == row && webView != null && !isFinishing && !isDestroyed &&
             WebCalendar.get().current(row) && WebCalendar.get().enabledProfile(row)?.name == boundProfile
+
+    internal fun requestReminderPermission() {
+        if (isHome && NotificationUtils.shouldRequestPermission(this)) {
+            NotificationUtils.markPermissionRequested(this)
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     private fun dispatchPermission(action: NotificationPermissionFlow.Action) {
         val row = boundRow ?: return

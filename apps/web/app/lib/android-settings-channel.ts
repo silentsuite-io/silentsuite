@@ -24,6 +24,13 @@ type SyncInterval = typeof syncIntervals[number]
 type NoArgs = Record<string, never>
 
 export interface AndroidSettingsArgs {
+  readReminders: { takeRoute: boolean }
+  setReminders: { enabled: boolean }
+  revokeReminders: NoArgs
+  openExactAlarms: NoArgs
+  beginReminders: { type: 'calendar' | 'tasks'; count: number; item: string; limited: boolean; revision: string }
+  stageReminder: { lease: string; index: number; item: string; slot: string; title: string; at: number; wall: string; offset: number }
+  commitReminders: { lease: string }
   readPresentation: NoArgs
   readDeviceSettings: NoArgs
   readAccountSettings: NoArgs
@@ -126,6 +133,11 @@ export const androidSettingsReadResults = {
 
 const androidSettingsResults = {
   ...androidSettingsReadResults,
+  readReminders: z.object({
+    enabled: z.boolean(), exact: z.boolean(), permitted: z.boolean(), limited: z.boolean(),
+    calendar: z.string(), tasks: z.string(), destination: z.enum(['calendar', 'tasks']).optional(),
+  }).strict(),
+  beginReminders: z.object({ lease: z.string().uuid() }).strict(),
   // Web → native returns the token that the bound view must settle.
   beginNotesHandoff: z.object({ attemptId: z.string().uuid() }).strict().nullable(),
 }

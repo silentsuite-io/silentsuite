@@ -412,6 +412,13 @@
     "deleteAndLogOut": "Löschen und abmelden"
   },
   "AndroidSettings": {
+    "reminders": "Erinnerungen",
+    "enableReminders": "In SilentSuite benachrichtigen",
+    "remindersBlocked": "Alte Kopien prüfen ({type})",
+    "remindersLimited": "Nur die nächsten 128 je Typ sind geplant",
+    "remindersBothBlocked": "Alte Systemkopien prüfen",
+    "remindersLate": "Kann später eintreffen",
+    "exactAlarmSettings": "Alarme und Erinnerungen",
     "controls": "Android-Steuerung",
     "experimentalControls": "Experimentelle Android-Steuerung",
     "controlsUnavailable": "Die Android-Steuerung ist nicht verfügbar.",
@@ -496,7 +503,7 @@
     "thisDevice": "Dieses Gerät",
     "title": "Android-Einstellungen",
     "description": "Systemsynchronisierung, Benachrichtigungen und App-Einstellungen",
-    "reminderDelivery": "Kalendererinnerungen auf Android hängen von der Kalendersynchronisierung und deinen Benachrichtigungseinstellungen ab.",
+    "reminderDelivery": "Für Android-Erinnerungen gelten die Einstellungen unter Systemsynchronisierung und Experimentell.",
     "signOut": "Von der Web-App abmelden",
     "loadingSettings": "Android-Einstellungen werden geladen …",
     "settingsLoadFailed": "Die Android-Einstellungen sind nicht verfügbar. Versuche es erneut oder öffne die Android-Synchronisierungsübersicht.",

@@ -54,6 +54,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
 import org.json.JSONObject
 import java.util.UUID
 
@@ -64,6 +65,13 @@ internal class WebSettingsActions(
 ) {
     private data class WebAttempt(val id: String, val issued: Long, val allowed: () -> Boolean) {
         fun valid() = clock() - issued < 60_000L && allowed()
+    }
+
+    private val reminders = ReminderBridge(activity, profile)
+    fun invalidateReminders() = reminders.invalidate()
+    fun revokeReminders(row: ExactAccountIdentity) {
+        reminders.invalidate()
+        ReminderDelivery.disable(activity.applicationContext, ReminderDelivery.Owner(row, profile))
     }
 
     private var webAttempt: WebAttempt? = null
@@ -142,6 +150,12 @@ internal class WebSettingsActions(
         try {
             val prefs = AppPreferences(activity)
             when (request.operation) {
+                Operation.openExactAlarms -> done(android.os.Build.VERSION.SDK_INT >= 31 &&
+                    open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}"))))
+                Operation.revokeReminders -> unavailable() // Only WebSettingsChannel admits the teardown path.
+                Operation.readReminders, Operation.setReminders, Operation.beginReminders,
+                Operation.stageReminder, Operation.commitReminders ->
+                    reminders.run(row, request, allowed, complete)
                 WebSettingsProtocol.Operation.readPresentation -> {
                     val types = checkNotNull(SystemSyncPolicy(activity).read(account, row.creationId)).types
                     complete(JSONObject().apply {

@@ -412,6 +412,13 @@
     "deleteAndLogOut": "Delete and log out"
   },
   "AndroidSettings": {
+    "reminders": "Reminders",
+    "enableReminders": "Notify me in SilentSuite",
+    "remindersBlocked": "Check old {type} copies first",
+    "remindersLimited": "Only the next 128 per type are scheduled",
+    "remindersBothBlocked": "Check old system copies first",
+    "remindersLate": "May arrive late",
+    "exactAlarmSettings": "Alarms & reminders",
     "controls": "Android controls",
     "experimentalControls": "Experimental Android controls",
     "controlsUnavailable": "Android controls are unavailable.",
@@ -496,7 +503,7 @@
     "thisDevice": "This device",
     "title": "Android settings",
     "description": "System sync, notifications and app controls",
-    "reminderDelivery": "Android delivery depends on Calendar system sync and your notification settings.",
+    "reminderDelivery": "Android reminders follow your system sync and Experimental settings.",
     "signOut": "Sign out of web app",
     "loadingSettings": "Loading Android settings…",
     "settingsLoadFailed": "Android settings are unavailable. Try again or open the Android sync overview.",

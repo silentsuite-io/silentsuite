@@ -347,3 +347,28 @@ describe('Android Settings', () => {
     expect(connectAndroidSettings()).toBeNull()
   })
 })
+
+it('offers local reminders only on opt-in and explains retained copies and inexact alarms', async () => {
+  let enabled = false
+  const bridge = new FakeBridge(command => {
+    if (command.operation === 'setReminders') enabled = command.args.enabled
+    const result = command.operation === 'readReminders'
+      ? { enabled, calendar: '', tasks: 'current', permitted: true, exact: false, limited: false }
+      : command.operation === 'readDeviceSettings' ? device
+      : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true,
+          integrations: { ...account.integrations, calendar: { ...integration, mode: 'webOnly' } } }
+      : command.operation === 'readBirthdaysState' ? { enabled: false, blockedBy: null } : null
+    bridge.reply({ version: 1, id: command.id, ok: true, result })
+  })
+  install(bridge)
+  renderSettings(true)
+  const toggle = await screen.findByLabelText('Notify me in SilentSuite')
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  expect(await screen.findByText(/Check old Calendar copies first/)).toBeInTheDocument()
+  expect(screen.queryByText('May arrive late')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Alarms & reminders' })).toBeInTheDocument()
+  await waitFor(() => expect(toggle).toBeEnabled())
+  fireEvent.click(toggle)
+  await waitFor(() => expect(toggle).not.toBeChecked())
+})
