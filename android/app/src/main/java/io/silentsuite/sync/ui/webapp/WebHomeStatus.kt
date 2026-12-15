@@ -35,7 +35,7 @@ internal class WebHomeStatus(
     parent: LinearLayout,
 ) {
     private val account = Account(row.name, row.type)
-    private val sync = Button(activity).apply { visibility = View.GONE }
+    private val sync = activity.layoutInflater.inflate(R.layout.web_home_sync_status, parent, false) as Button
     private val subscription = Button(activity).apply {
         visibility = View.GONE
         setOnClickListener {

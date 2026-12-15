@@ -284,6 +284,28 @@ describe('CalendarPage calendar visibility', () => {
     }
   })
 
+  it('searches all visible calendars when a named agenda has no visible calendars left', () => {
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
+      fingerprint: 'fp-a', enabled: true, views: [{ name: 'Sprint', days: 7, calendars: ['removed', 'hidden-cal'] }],
+    }))
+    storeMock.calendarState.searchQuery = 'event'
+    storeMock.calendarState.events = storeMock.calendarState.events.map(event => ({
+      ...event, startDate: new Date('2026-06-01T10:00Z'), endDate: new Date('2026-06-01T11:00Z'),
+    }))
+    try {
+      renderWithIntl(<CalendarPage />)
+      const picker = screen.getAllByRole('combobox', { name: 'Custom calendar views' })[0]!
+      fireEvent.change(picker, { target: { value: 'Sprint' } })
+      expect(screen.getAllByRole('button', { name: /Visible event/ })).toHaveLength(2)
+      expect(screen.queryByText('Hidden event')).not.toBeInTheDocument()
+      expect(screen.getByText('The calendars in this view are hidden or no longer available.')).toBeVisible()
+      expect(screen.queryByTestId('mobile-agenda')).not.toBeInTheDocument()
+    } finally {
+      sessionStorage.removeItem('silentsuite-calendar-views')
+    }
+  })
+
   it('keeps hidden calendar events out of the mobile multi-day grids', () => {
     renderWithIntl(<CalendarPage />)
 

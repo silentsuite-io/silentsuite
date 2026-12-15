@@ -461,7 +461,8 @@
   "CustomCalendarViews": {
     "empty": "No events in this view",
     "title": "Custom calendar views",
-    "description": "Create agendas for 1 to 31 days. They stay on this device until you sign out.",
+    "description": "Create agendas for 1 to 31 days. Views are saved only in this tab unless you stay signed in on this device. Signing out clears them.",
+    "unavailable": "The calendars in this view are hidden or no longer available.",
     "name": "View name",
     "days": "Number of days",
     "filter": "Choose calendars or leave all unchecked to include every visible calendar.",

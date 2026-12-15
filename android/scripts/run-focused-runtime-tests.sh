@@ -129,7 +129,7 @@ scenario_args=(
   "-Pandroid.testInstrumentationRunnerArguments.scenarioShard=${selector_mode}"
 )
 
-# Diagnostic only, API 29 account dashboard: a content-free, read-only snapshot of the effective runtime
+# Diagnostic only, API 29: a content-free, read-only snapshot of the emulator's
 # memory configuration, printed to stdout with a fixed prefix. One remote read and two host reads per site,
 # each under a finite deadline; nothing is retried, polled or written to the device, and a read that times
 # out or fails is reported as such. It returns 0 and never touches the caller's status, but it does add
@@ -328,6 +328,35 @@ elif [[ "${api_level}:${shard}" == "29:first-run-setup" ]]; then
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_first_run_setup_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:status-routes" ]]; then
+  # Android 10 can start Zygote with the 16 MiB fallback before Ranchu sets
+  # dalvik.vm.heapsize on boot. Recreate it once with the settled AVD settings
+  # on the disposable CI emulator, before installing or running any tests.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    device_profile before
+    timeout --kill-after=5s 120s adb -e shell '
+      set -e
+      test "$(getprop ro.kernel.qemu)" = 1
+      test "$(getprop ro.build.version.sdk)" = 29
+      test "$(getprop sys.boot_completed)" = 1
+      test -n "$(getprop dalvik.vm.heapsize)"
+      old=$(pidof zygote)
+      test -n "$old"
+      su 0 setprop sys.boot_completed 0
+      test "$(getprop sys.boot_completed)" = 0
+      su 0 setprop ctl.restart zygote
+      until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done
+      new=$(pidof zygote)
+      test -n "$new"
+      # pidof can also see a fork before it gets its own process name.
+      for pid in $old; do
+        case " $new " in
+          *" $pid "*) echo "Zygote PID $pid survived restart" >&2; exit 1 ;;
+        esac
+      done
+      echo "API 29 Zygote changed from $old to $new after boot"
+      input keyevent 82
+    '
+  fi
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_status_routes_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:sibling-routes" ]]; then

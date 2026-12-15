@@ -18,6 +18,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.net.http.SslCertificate
 import android.net.http.SslError
@@ -280,6 +281,11 @@ class WebAppActivityRuntimeTest {
                     val permissionButton = awaitHomeButton(scenario, R.string.dashboard_status_permission_needed)
                     assertTrue(permissionRequests.isEmpty())
                     scenario.onActivity { activity ->
+                        assertEquals(activity.getColor(R.color.semantic_system_bar),
+                            (permissionButton.background as ColorDrawable).color)
+                        assertEquals(activity.getColor(R.color.semantic_on_system_bar), permissionButton.currentTextColor)
+                        assertTrue(permissionButton.minHeight >= activity.resources.getDimensionPixelSize(R.dimen.touch_target_min))
+                        assertTrue(permissionButton.compoundDrawablesRelative[2] != null)
                         assertTrue(permissionButton.performClick())
                         assertEquals(listOf(activity to ContextualPermissionPlan.CALENDAR), permissionRequests.toList())
                     }
@@ -447,6 +453,12 @@ class WebAppActivityRuntimeTest {
             launchWebHome(account).use { scenario ->
                 awaitPage(scenario, START_TITLE)
                 assertStored(scenario, null)
+                // A failed navigation still has a working page behind it. Only the next Back
+                // should open the native overview from the initial sign-in page.
+                scenario.onActivity { checkNotNull(it.webViewForTesting).loadUrl("$ORIGIN/never-bundled/") }
+                awaitPage(scenario, NOT_FOUND_TITLE)
+                UiDevice.getInstance(instrumentation).pressBack()
+                awaitPage(scenario, START_TITLE)
                 scenario.onActivity { checkNotNull(it.webViewForTesting).setNetworkAvailable(false) }
                 await("the signed-out page to observe that it is offline") {
                     true.takeIf { evaluateOrNull(scenario, "navigator.onLine") == false }
