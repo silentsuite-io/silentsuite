@@ -1,5 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useOutboundStatusStore } from '@/app/lib/outbound-caldav/session'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 // Real core and the SDK it bundles; only the SDK account boundary below is faked.
 import * as Etebase from '../../../../../../../packages/core/node_modules/etebase'
@@ -15,6 +17,14 @@ import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { useEtebaseStore, type PendingCollectionInvite } from '@/app/stores/use-etebase-store'
 import SharingSettingsPage from '../page'
 import { distinctLabels } from '../sharing-model'
+
+const build = vi.hoisted(() => ({ android: false, ios: false }))
+vi.mock('@/app/lib/android-bundle', async (original) => ({
+  ...await original<object>(), get isAndroidBundle() { return build.android },
+}))
+vi.mock('@/app/lib/ios-store', async (original) => ({
+  ...await original<object>(), get isIOSStore() { return build.ios },
+}))
 
 const toastStoreMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 
@@ -230,6 +240,100 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+describe('SharingSettingsPage destinations', () => {
+  const preference = 'silentsuite-external-calendar-sharing-v1:account-1-fp'
+
+  function setupDestinations() {
+    vi.stubGlobal('isSecureContext', true)
+    localStorage.setItem(preference, 'on')
+    useAuthStore.setState({ isAuthenticated: true, user: { id: 'me', email: 'me@example.com', planId: 'free', isAdmin: false, onboardedAt: null } })
+    const { account } = setupCollections({ calendar: [adminCollection('calendar')] }, {
+      before: ({ account }) => {
+        Object.assign(account, { serverUrl: 'https://native.fixture.invalid/' })
+        useEtebaseStore.setState({ isInitialized: true, restoreBlocked: false })
+      },
+    })
+    return (availability: 'ready' | 'disabled' = 'ready', agentPairing = true) => act(() => {
+      useOutboundStatusStore.setState({ current: {
+        session: { account: account as any, fingerprint: 'account-1-fp', epoch: getAccountEpoch(), origin: 'https://native.fixture.invalid', userId: 'me' },
+        status: { availability, agentPairing, kinds: ['events', 'contacts'] },
+      } })
+    })
+  }
+
+  afterEach(() => {
+    build.android = build.ios = false
+    vi.unstubAllGlobals()
+    localStorage.removeItem(preference)
+    useOutboundStatusStore.setState({ current: null })
+    useAuthStore.setState({ isAuthenticated: false, user: null })
+    useEtebaseStore.setState({ isInitialized: false })
+  })
+
+  it('offers supported destinations, restores focus and opens the native form', async () => {
+    const status = setupDestinations()
+    status()
+    await screen.findByText('Nothing shared yet.')
+    expect(screen.getByRole('link', { name: 'Manage external shares' })).toHaveAttribute('href', '/settings/external-sharing')
+    const share = screen.getByRole('button', { name: 'Share' })
+    share.focus()
+    fireEvent.click(share)
+    const chooser = screen.getByRole('dialog', { name: 'Share with' })
+    expect(within(chooser).getByRole('button', { name: 'Close' })).toHaveFocus()
+    expect(within(chooser).getByRole('link', { name: /CalDAV .*CardDAV/ })).toHaveAttribute('href', '/settings/external-sharing?mode=dav')
+    expect(within(chooser).getByRole('link', { name: /AI agent/ })).toHaveAttribute('href', '/settings/external-sharing?mode=agent')
+    fireEvent.keyDown(chooser, { key: 'Escape' })
+    expect(share).toHaveFocus()
+    status('ready', false)
+    fireEvent.click(share)
+    expect(screen.queryByRole('link', { name: /AI agent/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /SilentSuite user/ }))
+    expect(screen.getByLabelText('Share with')).toHaveValue('')
+  })
+
+  it('keeps management available without offering external creation to read-only accounts', async () => {
+    const status = setupDestinations()
+    const subscriptionStatus = useAuthStore.getState().subscriptionStatus
+    try {
+      act(() => useAuthStore.setState({ subscriptionStatus: 'expired' }))
+      status()
+      await screen.findByText('Nothing shared yet.')
+      expect(screen.getByRole('link', { name: 'Manage external shares' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+      expect(screen.getByLabelText('Share with')).toHaveValue('')
+    } finally {
+      act(() => useAuthStore.setState({ subscriptionStatus }))
+    }
+  })
+
+  it('keeps the native form open when capabilities arrive and closes the chooser on opt-out', async () => {
+    const status = setupDestinations()
+    await screen.findByText('Nothing shared yet.')
+    const share = screen.getByRole('button', { name: 'Share' })
+    fireEvent.click(share)
+    status()
+    expect(screen.getByLabelText('Share with')).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    fireEvent.click(share)
+    expect(screen.getByRole('dialog', { name: 'Share with' })).toBeInTheDocument()
+    localStorage.removeItem(preference)
+    fireEvent(window, new StorageEvent('storage', { key: preference }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(share)
+    expect(screen.getByLabelText('Share with')).toHaveValue('')
+  })
+
+  it.each(['android', 'ios', 'disabled'] as const)('opens native sharing directly for %s', async (surface) => {
+    if (surface !== 'disabled') build[surface] = true
+    const status = setupDestinations()
+    status(surface === 'disabled' ? 'disabled' : 'ready')
+    await screen.findByText('Nothing shared yet.')
+    expect(screen.queryByRole('link', { name: 'Manage external shares' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }))
+    expect(screen.getByLabelText('Share with')).toHaveValue('')
+  })
 })
 
 describe('SharingSettingsPage invite fingerprint confirmation', () => {
@@ -1272,7 +1376,7 @@ describe('SharingSettingsPage copy', () => {
   it('states the encryption claim once and points to the existing Security fingerprint', async () => {
     setupPage()
 
-    expect(await screen.findByText(/^Share calendars, address books, task lists and notebooks with other SilentSuite accounts\. Everything stays\s+end-to-end encrypted\.$/)).toBeInTheDocument()
+    expect(await screen.findByText('Sharing with another SilentSuite account is end-to-end encrypted.')).toBeInTheDocument()
     expect(screen.queryByText('End-to-end encrypted sharing')).toBeNull()
     expect(screen.queryByText('Zero-knowledge sharing')).toBeNull()
     expect(screen.getByRole('link', { name: 'Settings → Security' })).toHaveAttribute('href', '/settings/security')

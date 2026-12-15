@@ -1,6 +1,6 @@
 /**
  * Two-factor authentication (2FA) for the web app: the server's /mfa/ routes,
- * the sign-in code step and the Experimental switch for the Security card.
+ * the sign-in code step and the Experimental settings switch.
  *
  * Sign-in: the server answers a correct password with `401 mfa_required` and a
  * short-lived `mfaToken`. The SDK hands that answer to `completeMfaLogin`, which

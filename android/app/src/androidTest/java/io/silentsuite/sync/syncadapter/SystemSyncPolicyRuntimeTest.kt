@@ -63,6 +63,7 @@ class SystemSyncPolicyRuntimeTest {
             PostLoginSyncConfigurator.configure(context, account)
         }
         val snapshot = requireNotNull(SystemSyncPolicy(context).read(account, generation))
+        assertEquals(3600L, snapshot.interval)
         assertEquals(choices, snapshot.types.mapValues { it.value.mode })
         assertFalse(snapshot.types.getValue(Type.CALENDAR).manual)
         assertFalse(snapshot.types.getValue(Type.CONTACTS).mode.visible)
