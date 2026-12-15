@@ -16,6 +16,7 @@ import android.app.Activity
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
@@ -114,6 +115,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.xmlpull.v1.XmlPullParser
 import org.junit.runner.RunWith
 import java.net.InetAddress
 import java.util.UUID
@@ -424,6 +426,17 @@ class WebAppActivityRuntimeTest {
 
             launchWebHome(account).use { scenario ->
                 awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                fun binding() = settingsCommand(scenario, "readPresentation").getJSONObject("result")
+                    .getString("offlineBinding")
+                val first = binding()
+                assertTrue(first.matches(Regex("[0-9a-f]{64}")))
+                assertTrue(first == binding() && first == WebOfflineBinding.read(context, profile))
+                val nonce = java.io.File(context.noBackupFilesDir, "web_offline_installation").readBytes()
+                assertEquals(32, nonce.size)
+                assertFalse(first == WebOfflineBinding.derive(ByteArray(32), profile))
+                assertFalse(first == WebOfflineBinding.derive(nonce, profile.copy(owner = row.copy(creationId = "replacement"))))
+                assertFalse(first == WebOfflineBinding.derive(nonce, profile.copy(generation = profile.generation + 1)))
                 scenario.onActivity { home ->
                     val webView = checkNotNull(home.webViewForTesting)
                     @Suppress("DEPRECATION")
@@ -495,6 +508,7 @@ class WebAppActivityRuntimeTest {
                 fun request(enabled: Boolean) = postSettings(scenario, "setUseWebHome", """{"enabled":$enabled}""")
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
+                assertFalse(settingsCommand(scenario, "readPresentation").getJSONObject("result").has("offlineBinding"))
                 snapshot(scenario, useHome = false, canRecover = false)
                 val cancelOn = request(true)
                 pressDialog(android.R.string.cancel)
@@ -754,8 +768,51 @@ class WebAppActivityRuntimeTest {
         }
     }
 
+    // Inspect the installed target, including on the API floor where WebView profiles
+    // are unavailable. The root exclusion covers WebView's private app directories.
+    private fun assertInstalledBackupPolicy() {
+        val info = context.applicationInfo
+        assertEquals(0, info.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
+        assertNull(info.backupAgentName)
+        val android = "http://schemas.android.com/apk/res/android"
+        context.assets.openXmlResourceParser("AndroidManifest.xml").use { xml ->
+            while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                if (xml.eventType == XmlPullParser.START_TAG && xml.name == "application") break
+            }
+            assertEquals("application", xml.name)
+            assertFalse(xml.getAttributeBooleanValue(android, "fullBackupContent", true))
+            assertEquals(R.xml.data_extraction_rules, xml.getAttributeResourceValue(android, "dataExtractionRules", 0))
+        }
+        val domains = setOf("root", "file", "database", "sharedpref", "external",
+            "device_root", "device_file", "device_database", "device_sharedpref")
+        val modes = mutableMapOf<String, MutableSet<String>>()
+        context.resources.getXml(R.xml.data_extraction_rules).use { xml ->
+            var mode = ""
+            while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                if (xml.eventType != XmlPullParser.START_TAG) continue
+                when (xml.depth) {
+                    1 -> assertEquals("data-extraction-rules", xml.name)
+                    2 -> {
+                        mode = xml.name
+                        assertNull(modes.put(mode, mutableSetOf()))
+                    }
+                    else -> {
+                        assertEquals(3, xml.depth)
+                        assertEquals("exclude", xml.name)
+                        assertEquals(".", xml.getAttributeValue(null, "path"))
+                        assertTrue(modes.getValue(mode).add(checkNotNull(xml.getAttributeValue(null, "domain"))))
+                    }
+                }
+            }
+        }
+        // No registered cross-platform destination or platform-specific parameters.
+        assertEquals(setOf("cloud-backup", "device-transfer"), modes.keys)
+        modes.values.forEach { assertEquals(domains, it) }
+    }
+
     @Test
     fun thePagePolicyRunsOnlyListedInlineScriptsRefusesEvalAndKeepsWebCryptoAndIndexedDb() {
+        assertInstalledBackupPolicy()
         if (refusedByAWebViewWithoutProfiles()) return
         val account = addHostedAccount("policy")
         launch(account).use { scenario ->

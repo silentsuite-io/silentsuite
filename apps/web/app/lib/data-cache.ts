@@ -493,7 +493,7 @@ export async function storedEnvelopeKeyOpens(sealed: { iv: number[]; ct: number[
   return stored !== null && await tryOpen(stored, sealed.iv, sealed.ct, associatedData) !== null
 }
 
-/** Lowercase-hex SHA-256 of a JSON canonical form. Only ever stored inside sealed payloads. */
+/** Lowercase-hex SHA-256 of a JSON canonical form. Keep content digests inside sealed payloads. */
 export async function sealedPayloadDigest(parts: readonly unknown[]): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify(parts)))
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')

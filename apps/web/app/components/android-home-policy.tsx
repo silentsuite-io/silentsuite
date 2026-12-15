@@ -4,7 +4,7 @@ import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePathname, useRouter } from 'next/navigation'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, firstAndroidPage, publishAndroidNotesOwner, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesOwned, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
+import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, firstAndroidPage, publishAndroidNotesOwner, publishAndroidOfflineBinding, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesOwned, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession } from '@/app/lib/android-bundle'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -49,6 +49,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
     const revokeNotes = () => publishAndroidNotesOwner('native', readFingerprint)
     if (!client) {
       // The debug asset-only entry intentionally has no native channel.
+      publishAndroidOfflineBinding(undefined, readFingerprint)
       revokeNotes()
       publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
       setReady(true)
@@ -78,11 +79,13 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
           publishAndroidNotesOwner(presentation.notesEditor, readFingerprint, notesVersion)
         }
         if (!currentRead()) return
+        publishAndroidOfflineBinding(presentation.offlineBinding, readFingerprint)
         publishAndroidPresentation(presentation, revision)
         setReady(true)
         setFailed(false)
       } catch {
         if (!currentRead()) return
+        publishAndroidOfflineBinding(undefined, readFingerprint)
         setFailed(true)
         try {
           if (await drainNotes()) publishAndroidNotesOwner('native', readFingerprint, notesVersion)
@@ -98,6 +101,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
     window.addEventListener('pageshow', refresh)
     return () => {
       active = false
+      publishAndroidOfflineBinding(undefined, readFingerprint)
       revokeNotes()
       client.close()
       window.removeEventListener('focus', refresh)

@@ -281,6 +281,10 @@
     "OfflineCopy": {
       "title": "Keep an offline copy on this device",
       "description": "Save an encrypted copy in this browser. Anyone using this browser profile can open your data without signing in again. Offline data may be out of date. Signing out removes the copy.",
+      "androidDescription": "Save an encrypted copy of the sections you use in this app. Anyone who can open the app on this device can read it. Offline data may be out of date. Signing out removes the copy.",
+      "noSections": "No sections are enabled in the app.",
+      "androidSaveError": "Could not save an offline copy. Check your connection and device storage, then try again.",
+      "androidRemoveError": "Could not confirm removal. Close and reopen SilentSuite.",
       "saving": "Saving your offline copy…",
       "removing": "Removing offline copy…",
       "ready": "Offline copy ready.",

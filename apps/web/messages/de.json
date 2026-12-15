@@ -281,6 +281,10 @@
     "OfflineCopy": {
       "title": "Offline-Kopie auf diesem Gerät speichern",
       "description": "Speichere eine verschlüsselte Kopie in diesem Browser. Alle, die dieses Browserprofil verwenden, können deine Daten ohne erneute Anmeldung öffnen. Offline-Daten können veraltet sein. Wenn du dich abmeldest, wird die Kopie gelöscht.",
+      "androidDescription": "Speichere eine verschlüsselte Kopie der Bereiche, die du in dieser App nutzt. Wer die App auf diesem Gerät öffnen kann, kann die Kopie lesen. Offline-Daten können veraltet sein. Wenn du dich abmeldest, wird die Kopie gelöscht.",
+      "noSections": "In der App sind keine Bereiche aktiviert.",
+      "androidSaveError": "Die Offline-Kopie konnte nicht gespeichert werden. Prüfe deine Verbindung und den Gerätespeicher und versuche es erneut.",
+      "androidRemoveError": "Das Löschen konnte nicht bestätigt werden. Schließe SilentSuite und öffne die App erneut.",
       "saving": "Deine Offline-Kopie wird gespeichert…",
       "removing": "Die Offline-Kopie wird gelöscht…",
       "ready": "Deine Offline-Kopie ist bereit.",

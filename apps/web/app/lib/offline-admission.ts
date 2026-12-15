@@ -2,7 +2,8 @@ import { useAuthStore, reminderDeadline } from '../stores/use-auth-store'
 import { useEtebaseStore } from '../stores/use-etebase-store'
 import { AccountBoundaryChangedError, boundLogoutGeneration, captureSessionBoundary, isCurrentAccountEpoch } from './account-epoch'
 import { isAndroidBundle } from './android-bundle'
-import { readMeta } from './data-cache'
+import { androidOfflineBinding } from './android-presentation'
+import { readMeta, sealedPayloadDigest } from './data-cache'
 import { isDesktopBundle } from './desktop-bundle'
 import { isIOSStore } from './ios-store'
 import { offlineGeneration, wipeOfflineGeneration } from './offline-generation'
@@ -14,10 +15,8 @@ import { fetchWhoami, serverBase } from './sync-session-identity'
 
 type Sealed = { iv: Uint8Array<ArrayBuffer>; ct: ArrayBuffer }
 
-function records(entry: PurposeKey, current: () => boolean) {
+function records(entry: PurposeKey, current: () => boolean, accountFingerprint: string) {
   const { identity, generation, owner, profile, server, key } = entry
-  // On the web the random generation identifies this local installation of
-  // the profile. Native shells need their own creation identity before use.
   function algorithm(id: string, iv: Uint8Array<ArrayBuffer>) {
     if (!current()) throw new AccountBoundaryChangedError()
     const additionalData = new TextEncoder().encode(JSON.stringify([
@@ -26,7 +25,7 @@ function records(entry: PurposeKey, current: () => boolean) {
     return { name: 'AES-GCM', iv, additionalData }
   }
   return {
-    generation, current, profile,
+    generation, current, profile: accountFingerprint,
     async seal(id: string, bytes: Uint8Array<ArrayBuffer>): Promise<Sealed> {
       const iv = crypto.getRandomValues(new Uint8Array(12))
       const ct = await crypto.subtle.encrypt(algorithm(id, iv), key, bytes)
@@ -57,18 +56,21 @@ async function loadNames(access: OfflineAccess) {
 }
 
 function deviceContext() {
-  if (isDesktopBundle || isAndroidBundle || isIOSStore || getSessionScope() !== 'device') return null
+  if (isDesktopBundle || isIOSStore || getSessionScope() !== 'device') return null
   const binding = boundLogoutGeneration()
   const { account, accountFingerprint } = useEtebaseStore.getState()
   if (!binding || !account?.authToken || !account.serverUrl || !accountFingerprint) return null
   const server = account.serverUrl
   const owner = getDeviceOwner()
+  const androidBinding = isAndroidBundle ? androidOfflineBinding(accountFingerprint) : null
+  if (isAndroidBundle && (!androidBinding || !owner)) return null
   const scope = sessionScopeVersion()
   const boundary = captureSessionBoundary(true, binding.value)
   const eligible = (principal?: number) => {
     const { user, isAuthenticated } = useAuthStore.getState()
     const live = useEtebaseStore.getState()
     return boundary() && binding === boundLogoutGeneration() && isCurrentAccountEpoch(binding.epoch)
+      && (!isAndroidBundle || androidOfflineBinding(accountFingerprint) === androidBinding)
       && scope === sessionScopeVersion() && live.account === account && live.accountFingerprint === accountFingerprint
       && serverBase(normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? '')) === serverBase(server)
       && isUserSelfHosted(server) === (owner === null) && isAuthenticated && user?.id === (owner ?? 'self-hosted')
@@ -82,7 +84,7 @@ function deviceContext() {
     return saved.authToken && saved.serverUrl === server && saved.authToken === account.authToken
       && getAccountFingerprint(saved) === accountFingerprint ? saved : null
   }
-  return { eligible, matches, owner, server, accountFingerprint }
+  return { eligible, matches, owner, server, accountFingerprint, androidBinding }
 }
 
 // Checking the switch must never create a key, migrate names or contact the server.
@@ -134,7 +136,10 @@ export async function admitOfflineCopy(enable = false) {
       && [...originals].every(([name, value]) => localStorage.getItem(name) === value))
     const expires = owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
     if (!expires) return null
-    const entry = await devicePurposeKey(REPLICA_KEY, server, accountFingerprint, expires, preparing, async (session, identity) => {
+    const profile = device.androidBinding
+      ? await sealedPayloadDigest(['android-replica-v1', accountFingerprint, device.androidBinding])
+      : accountFingerprint
+    const entry = await devicePurposeKey(REPLICA_KEY, server, profile, expires, preparing, async (session, identity) => {
       const saved = await device.matches(session)
       if (!saved?.authToken || !preparing()) return null
       if (!identity && enable && owner === null) {
@@ -151,14 +156,14 @@ export async function admitOfflineCopy(enable = false) {
         for (const name of NAME_STORE_KEYS) {
           const value = localStorage.getItem(name)
           originals.set(name, value)
-          if (value !== null) names.set(name, await records(fresh, preparing).seal(nameId(name), new TextEncoder().encode(value)))
+          if (value !== null) names.set(name, await records(fresh, preparing, accountFingerprint).seal(nameId(name), new TextEncoder().encode(value)))
         }
         return names
       },
-    } : undefined)
+    } : undefined, device.androidBinding ?? undefined)
     if (!entry || !current()) return null
     admitted = true
-    const access = records(entry, current)
+    const access = records(entry, current, accountFingerprint)
     for (const name of NAME_STORE_KEYS) {
       if (!current()) return null
       localStorage.removeItem(name)

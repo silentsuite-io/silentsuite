@@ -10,6 +10,7 @@ import { AndroidSettingsControls } from '../android/settings-controls'
 import { usePlanningDisposition, usePlanningDuration, usePlanningEnabled } from '@/app/hooks/use-planning-enabled'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { isValidPlanningDuration, PLANNING_DURATION_MAX, PLANNING_DURATION_MIN, useExperimentalStore, type ContactsMapMode, type PlanningDisposition } from '@/app/stores/use-experimental-store'
+import { OfflineCopySetting } from './offline-copy-setting'
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
 import { MfaExperimentSetting } from '@/app/(app)/settings/security/two-factor-section'
@@ -29,6 +30,7 @@ function ExperimentalSettings() {
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">{t('experimentalDescription')}</p>
       </div>
       {isAndroidBundle ? <AndroidSettingsControls experimental /> : <BrowserExperiments />}
+      {isAndroidBundle && <OfflineCopySetting />}
       <CalendarViewsSetting />
       <PlanningSetting />
       <ContactsMapSetting />

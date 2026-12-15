@@ -281,6 +281,10 @@
     "OfflineCopy": {
       "title": "Conserva una copia offline su questo dispositivo",
       "description": "Salva una copia crittografata in questo browser. Chiunque usi questo profilo del browser può aprire i tuoi dati senza accedere di nuovo. I dati offline potrebbero non essere aggiornati. Quando esci dal tuo account, la copia viene eliminata.",
+      "androidDescription": "Salva una copia crittografata delle sezioni che usi in questa app. Chiunque possa aprire l’app su questo dispositivo può leggerla. I dati offline potrebbero non essere aggiornati. Quando esci dal tuo account, la copia viene eliminata.",
+      "noSections": "Nessuna sezione è attiva nell’app.",
+      "androidSaveError": "Impossibile salvare una copia offline. Controlla la connessione e lo spazio disponibile sul dispositivo, poi riprova.",
+      "androidRemoveError": "Impossibile confermare l’eliminazione. Chiudi e riapri SilentSuite.",
       "saving": "Salvataggio della copia offline in corso…",
       "removing": "Eliminazione della copia offline in corso…",
       "ready": "La copia offline è pronta.",

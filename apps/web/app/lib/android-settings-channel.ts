@@ -83,6 +83,7 @@ const integration = z.object({
 export const androidSettingsReadResults = {
   readPresentation: z.object({
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
+    offlineBinding: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   }).strict(),
   readDeviceSettings: z.object({
     preferTasksOrg: z.boolean(),

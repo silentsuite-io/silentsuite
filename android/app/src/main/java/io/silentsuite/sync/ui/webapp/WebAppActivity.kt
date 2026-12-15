@@ -82,7 +82,7 @@ class WebAppActivity : BaseActivity() {
     private var permissionFlow: NotificationPermissionFlow? = null
     private var homeStatus: WebHomeStatus? = null
     private val isInternalEntry get() = intent.component?.className == WebAppActivity::class.java.name
-    private val isHome get() = isInternalEntry && intent.getBooleanExtra(EXTRA_HOME, false)
+    internal val isHome get() = isInternalEntry && intent.getBooleanExtra(EXTRA_HOME, false)
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(), notificationRegistryForTesting ?: activityResultRegistry,
     ) {
