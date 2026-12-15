@@ -1064,6 +1064,7 @@
     <string name="notes_notebook_discard">Discard</string>
     <string name="notes_notebook_keep">Keep</string>
     <string name="notes_notebook_sync_asked">Asked for a Notes sync. Check the count again before you delete or leave this notebook.</string>
+    <string name="notes_notebook_hold_failed">Couldn’t pause all edits. Check Unsynced text for paused edits.</string>
     <string name="notes_notebook_failed_kept">This attempt deleted no unsynced Notes text. Check Unsynced text for paused edits. Choose Try again to sync or Discard to delete them.</string>
     <!-- Added to a refused notebook delete: the notebook is still on the server, so the kept text syncs to it. -->
     <string name="notes_notebook_refused_kept">This attempt deleted no unsynced Notes text. Check Unsynced text for paused edits. Choose Try again to sync or Discard to delete them.</string>

@@ -929,6 +929,7 @@
     <string name="notes_notebook_discard">Verwerfen</string>
     <string name="notes_notebook_keep">Behalten</string>
     <string name="notes_notebook_sync_asked">Notizen-Synchronisierung angefordert. Prüfe die Anzahl erneut, bevor du dieses Notizbuch löschst oder verlässt.</string>
+    <string name="notes_notebook_hold_failed">Nicht alle Änderungen konnten pausiert werden. Prüfe „Nicht synchronisierter Text“ auf pausierte Änderungen.</string>
     <string name="notes_notebook_failed_kept">Dieser Versuch hat keinen nicht synchronisierten Notiztext gelöscht. Prüfe pausierte Änderungen unter „Nicht synchronisierter Text“. Wähle „Erneut versuchen“ zum Synchronisieren oder „Verwerfen“ zum Löschen.</string>
     <string name="notes_notebook_refused_kept">Dieser Versuch hat keinen nicht synchronisierten Notiztext gelöscht. Prüfe pausierte Änderungen unter „Nicht synchronisierter Text“. Wähle „Erneut versuchen“ zum Synchronisieren oder „Verwerfen“ zum Löschen.</string>
     <string name="notes_notebook_refused_kept_short">Nicht synchronisierter Text wurde behalten. Prüfe „Nicht synchronisierter Text“ auf pausierte Änderungen.</string>
