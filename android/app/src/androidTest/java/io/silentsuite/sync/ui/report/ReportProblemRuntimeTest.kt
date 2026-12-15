@@ -63,8 +63,7 @@ class ReportProblemRuntimeTest {
         }
     }
 
-    @Test
-    fun featureEntryStartsWithoutDiagnosticsAndRespectsChangesOnRecreation() {
+    private fun featureEntryStartsWithoutDiagnosticsAndRespectsChangesOnRecreation() {
         val intent = ReportProblemActivity.newFeatureIntent(instrumentation.targetContext)
         ActivityScenario.launch<ReportProblemActivity>(intent).use { scenario ->
             scenario.onActivity {
@@ -121,6 +120,7 @@ class ReportProblemRuntimeTest {
     @Test
     fun openingEditingTogglingBackgroundingAndCancellingSendNothing() {
         ReportProblemViewModel.transportForTest = { sent += it; true }
+        featureEntryStartsWithoutDiagnosticsAndRespectsChangesOnRecreation()
         val scenario = launch()
         scenario.onActivity { activity ->
             fill(activity)
