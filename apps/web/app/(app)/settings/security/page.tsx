@@ -16,7 +16,7 @@ import { withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
-import { TwoFactorSection, useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
+import { useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
 import { MfaCodeField, mfaFactor, useMfaErrorText, useReauthFailureText } from '@/app/components/mfa-code-field'
 import { mfaErrorFromSdk, reauthFailure, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
 import { captureAccountOwner, classifyAccountMode, isAccountOwner, readStoredServerUrl, type AccountMode } from './account-mode'
@@ -478,7 +478,6 @@ function WebSecurityPage() {
     <div className="space-y-6">
       <AccountFingerprintSection />
       <RestoreDiagnosticsSection />
-      <TwoFactorSection status={mfa.status} check={mfa.check} reload={mfa.reload} />
       {/* A status that is not confirmed counts as unknown: the server asks for a code if needed. */}
       <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />
       {isAndroidBundle && (

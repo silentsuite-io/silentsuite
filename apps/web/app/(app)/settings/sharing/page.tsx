@@ -1,12 +1,13 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { appPageHref, isAndroidBundle } from '@/app/lib/android-bundle'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ChevronDown, ChevronRight, Plus, RefreshCcw } from 'lucide-react'
 import type { CollectionAccessLevel } from '@silentsuite/core'
-import { ExternalSharingLink } from '@/app/lib/outbound-caldav/settings-entry'
+import { ExternalSharingLink, type ExternalShareOptions } from '@/app/lib/outbound-caldav/settings-entry'
 import { isManagedBirthdayCalendar, useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
 import { useHiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import {
@@ -15,7 +16,7 @@ import {
   type PendingCollectionInvite,
 } from '@/app/stores/use-etebase-store'
 import { CollectionDialog } from './collection-dialog'
-import { ShareDialog, type ShareForm } from './share-dialog'
+import { ShareChooser, ShareDialog, type ShareForm } from './share-dialog'
 import { FingerprintConfirmDialog } from './sharing-dialogs'
 import {
   ACCESS_LEVEL_LABELS,
@@ -87,6 +88,24 @@ function sameUidSet(a: readonly string[], b: readonly string[]): boolean {
 const secondaryButton = 'max-md:min-h-[44px] inline-flex items-center gap-1.5 rounded-lg border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] disabled:opacity-50'
 const primaryButton = 'max-md:min-h-[44px] inline-flex items-center gap-1.5 rounded-lg bg-[rgb(var(--primary-strong))] px-3 py-1.5 text-xs font-medium text-white hover:bg-[rgb(var(--primary-strong-hover))] disabled:opacity-50'
 const groupLabelClass = 'px-1 text-[11px] font-semibold uppercase tracking-wide text-[rgb(var(--muted))]'
+
+function ShareButton({ external, onShare }: { external?: ExternalShareOptions; onShare: () => void }) {
+  const [choosing, setChoosing] = useState(false)
+  const close = () => setChoosing(false)
+  useEffect(() => {
+    if (!external) setChoosing(false)
+  }, [external])
+
+  return <>
+    <button type="button" onClick={external ? () => setChoosing(true) : onShare} className={primaryButton}>
+      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+      Share
+    </button>
+    {choosing && external && (
+      <ShareChooser {...external} onClose={close} onNative={() => { close(); onShare() }} />
+    )}
+  </>
+}
 
 export default function SharingSettingsPage() {
   const account = useEtebaseStore((state) => state.account)
@@ -595,12 +614,7 @@ export default function SharingSettingsPage() {
   ) : null
   const sheetOpen = shareOpen || openCard !== null
 
-  const shareButton = (
-    <button type="button" onClick={openShare} className={primaryButton}>
-      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-      Share
-    </button>
-  )
+  const shareButton = (external?: ExternalShareOptions) => <ShareButton external={external} onShare={openShare} />
 
   const renderGroups = (list: typeof rows) => groupCards(list).map((group) => (
     <div key={group.type} className="space-y-1">
@@ -634,13 +648,16 @@ export default function SharingSettingsPage() {
       <div className="space-y-2">
         <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">Sharing</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
-          Share calendars, address books, task lists and notebooks with other SilentSuite accounts. Everything stays
-          end-to-end encrypted.
+          Sharing with another SilentSuite account is end-to-end encrypted.
         </p>
         <p className="text-xs text-[rgb(var(--muted))]">
           Your own fingerprint is under{' '}
           <DesktopBrowserLink href={appPageHref('/settings/security')} className="underline text-[rgb(var(--primary-text))]">Settings → Security</DesktopBrowserLink>.
         </p>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {isAndroidBundle || isIOSStore ? shareButton() : <ExternalSharingLink>{shareButton}</ExternalSharingLink>}
       </div>
 
       {!sheetOpen && status}
@@ -681,23 +698,19 @@ export default function SharingSettingsPage() {
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">Shared</h3>
-          <div className="flex items-center gap-2">
-            <button type="button" onClick={() => void refreshAll()} disabled={loadingInvites} className={secondaryButton}>
-              <RefreshCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              Refresh
-            </button>
-            {!nothingShared && shareButton}
-          </div>
+          <button type="button" onClick={() => void refreshAll()} disabled={loadingInvites} className={secondaryButton}>
+            <RefreshCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            Refresh
+          </button>
         </div>
         {renderGroups(sharedRows)}
         {loadingAccess && (
           <p className="text-xs text-[rgb(var(--muted))]" aria-busy="true">Checking who has access…</p>
         )}
         {nothingShared && !loadingAccess && (
-          <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed border-[rgb(var(--border))] p-4">
-            <p className="text-sm text-[rgb(var(--muted))]">Nothing shared yet.</p>
-            {shareButton}
-          </div>
+          <p className="rounded-lg border border-dashed border-[rgb(var(--border))] p-4 text-sm text-[rgb(var(--muted))]">
+            Nothing shared yet.
+          </p>
         )}
       </section>
 
@@ -717,8 +730,6 @@ export default function SharingSettingsPage() {
           {notSharedOpen && renderGroups(notSharedRows)}
         </section>
       )}
-
-      {!isAndroidBundle && <ExternalSharingLink />}
 
       {shareOpen && (
         <ShareDialog

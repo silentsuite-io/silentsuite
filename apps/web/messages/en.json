@@ -1237,7 +1237,9 @@
   "TwoFactor": {
     "title": "Two-factor authentication",
     "expTitle": "Two-factor authentication (2FA)",
-    "expHint": "Show 2FA settings under Security.",
+    "expHint": "Show settings for authenticator apps.",
+    "androidHint": "Set up 2FA in the web app under Settings → Experimental.",
+    "unavailableHint": "This server isn’t accepting new 2FA setups.",
     "offHint": "Ask for a code from an authenticator app when you sign in on a new device.",
     "turnOn": "Turn on",
     "turnOff": "Turn off",
