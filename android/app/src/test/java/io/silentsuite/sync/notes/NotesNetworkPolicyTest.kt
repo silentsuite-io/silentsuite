@@ -330,8 +330,8 @@ class NotesNetworkPolicyTest {
     @Test fun `the list shows one sentence for each row of the notice table`() {
         val expected = mapOf(
             "1" to null,
-            "2" to NoticeLine.NETWORK_NAME,
-            "2, off Wi-Fi" to NoticeLine.NETWORK_NAME,
+            "2" to NoticeLine.NETWORK_NAME_TRY_NOW,
+            "2, off Wi-Fi" to NoticeLine.NETWORK_NAME_TRY_NOW,
             "2, off Wi-Fi, Sync now on Wi-Fi only" to NoticeLine.NETWORK_NAME,
             "3" to NoticeLine.WAITING_FOR_WIFI_TRY_NOW,
             "4" to NoticeLine.WAITING_FOR_WIFI,

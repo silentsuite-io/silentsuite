@@ -79,9 +79,9 @@ const appShellNetworkFirst = {
   },
 }
 
-// Every other page of this site (the sign-in pages, /admin, the sign-in return pages)
-// comes from the network only and is never stored. Offline, the options let next-pwa
-// add its fallback, so the offline page shows.
+// Other navigations reaching runtime routing (sign-in, /admin, callbacks) use
+// only the network. Static OAuth callback files may already have been served
+// by the precache. The options let next-pwa add its offline fallback.
 const otherPagesNetworkOnly = {
   urlPattern: ({ request, sameOrigin }) => sameOrigin && request.mode === 'navigate',
   handler: 'NetworkOnly',

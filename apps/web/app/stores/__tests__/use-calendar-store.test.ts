@@ -523,6 +523,19 @@ describe('useCalendarStore.importEvents', () => {
     resetStore()
   })
 
+  it('stops importing events when the session ends between calendars', async () => {
+    acknowledgeImports()
+    etebaseMock.state.createItemsBatch.mockImplementationOnce(async () => {
+      bumpAccountEpoch()
+      return ['saved']
+    })
+    const event = { title: 'Meeting', startDate: new Date(), endDate: new Date() }
+    await expect(useCalendarStore.getState().importEvents([
+      { ...event, calendarId: 'first' }, { ...event, calendarId: 'second' },
+    ])).rejects.toMatchObject({ name: 'AccountBoundaryChangedError' })
+    expect(etebaseMock.state.createItemsBatch).toHaveBeenCalledTimes(1)
+  })
+
   it('imports valid siblings when one event cannot be serialized', async () => {
     acknowledgeImports()
     const valid = { title: 'Valid', startDate: new Date('2026-11-17T10:00Z'), endDate: new Date('2026-11-17T11:00Z') }
@@ -974,6 +987,16 @@ describe('useCalendarStore.updateEvent calendar moves', () => {
     expect(etebaseMock.state.moveItem).not.toHaveBeenCalled()
     expect(useCalendarStore.getState().events[0]!.id).toBe('item-1')
     expect(useCalendarStore.getState().events[0]!.calendarId).toBe('cal-a')
+  })
+
+  it('moves cancelled slots along with an all-events time change', async () => {
+    const master = makeRecurringEvent({ exceptions: [new Date('2026-06-03T09:00:00Z')] })
+    useCalendarStore.setState({ events: [master] })
+    await useCalendarStore.getState().updateRecurringEvent(master.id, {
+      startDate: new Date('2026-06-01T10:00:00Z'),
+      endDate: new Date('2026-06-01T10:30:00Z'),
+    }, 'all', master.startDate)
+    expect(useCalendarStore.getState().events[0]!.exceptions).toEqual([new Date('2026-06-03T10:00:00Z')])
   })
 
   it('moves a recurring master when all occurrences are changed to another calendar', async () => {
@@ -1842,6 +1865,23 @@ describe('useCalendarStore edits while the create is still being saved', () => {
     toastMock.showErrorToast.mockReset()
   })
   afterEach(() => _setEncryptedQueuePersistenceAvailableForTests(true))
+
+  it('syncs edits and deletes during import under the corresponding batch item ids', async () => {
+    acknowledgeImports()
+    etebaseMock.state.createItemsBatch.mockImplementation(async () => {
+      etebaseMock.state.itemCache = new Map([['first', {}], ['second', {}]])
+      return ['first', 'second']
+    })
+    const store = useCalendarStore.getState()
+    const importing = store.importEvents([input, { ...input, title: 'Second' }])
+    const [first, second] = useCalendarStore.getState().events
+    const edit = store.updateEvent(first!.id, { title: 'Edited' })
+    const remove = store.deleteEvent(second!.id)
+    await Promise.all([importing, edit, remove])
+    expect(etebaseMock.state.updateItem.mock.calls[0]?.[1]).toBe('first')
+    expect(etebaseMock.state.deleteItem).toHaveBeenCalledWith('calendar', 'second')
+    expect(useCalendarStore.getState().events).toMatchObject([{ id: 'first', title: 'Edited' }])
+  })
 
   it('uploads an edit made before the create was acknowledged', async () => {
     const finish = deferredCreate()

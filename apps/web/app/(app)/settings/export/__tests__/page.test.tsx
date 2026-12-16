@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
@@ -1170,6 +1170,9 @@ describe('ExportPage Notes export', () => {
 
     const select = document.getElementById('export-notes-select') as HTMLSelectElement
     expect([...select.options].slice(1).map((option) => option.textContent)).toEqual(['Work', 'test2', 'Test10'])
+  })
+
+  afterEach(() => {
     useNotebookStore.setState({ activeListId: 'all' })
   })
 

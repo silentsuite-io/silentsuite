@@ -3,6 +3,9 @@ import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/messages/en.json'
 
+const platform = vi.hoisted(() => ({ isAndroidBundle: false }))
+vi.mock('@/app/lib/android-bundle', () => platform)
+
 const mocks = vi.hoisted(() => ({
   disableMfa: vi.fn(),
   startMfaEnrollment: vi.fn(),
@@ -16,7 +19,7 @@ vi.mock('@/app/stores/use-etebase-store', () => {
   return { useEtebaseStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => state }) }
 })
 
-import { TwoFactorSection, useMfaStatus } from '../two-factor-section'
+import { MfaExperimentSetting, TwoFactorSection } from '../two-factor-section'
 import type { MfaStatus } from '@/app/lib/mfa'
 
 function deferred<T>() {
@@ -31,14 +34,8 @@ function renderCard(status: MfaStatus) {
   return reload
 }
 
-/** The card as the Security page mounts it: status read from the server. */
-function LiveCard() {
-  const mfa = useMfaStatus()
-  return <TwoFactorSection status={mfa.status} check={mfa.check} reload={mfa.reload} />
-}
-
 function renderLive() {
-  render(<NextIntlClientProvider locale="en" messages={en}><LiveCard /></NextIntlClientProvider>)
+  render(<NextIntlClientProvider locale="en" messages={en}><MfaExperimentSetting /></NextIntlClientProvider>)
 }
 
 const ON: MfaStatus = { enabled: true, methods: ['totp', 'recovery'], recoveryCodesRemaining: 7, enrollmentAvailable: false }
@@ -46,10 +43,48 @@ const OFF: MfaStatus = { enabled: false, methods: [], recoveryCodesRemaining: 0,
 
 beforeEach(() => {
   for (const fn of Object.values(mocks)) fn.mockReset()
+  platform.isAndroidBundle = false
   localStorage.clear()
 })
 
 describe('TwoFactorSection', () => {
+  it('shows setup only after opting in and hides it again without enrolling', async () => {
+    mocks.fetchMfaStatus.mockResolvedValueOnce(OFF)
+    renderLive()
+    const toggle = await screen.findByRole('switch')
+    expect(toggle).not.toBeChecked()
+    expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Turn on' })).toBeEnabled()
+    expect(localStorage.getItem('silentsuite-experimental-2fa-v1')).toBe('on')
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument()
+    expect(mocks.startMfaEnrollment).not.toHaveBeenCalled()
+  })
+
+  it('respects disabled server enrollment after opt-in', () => {
+    renderCard({ ...OFF, enrollmentAvailable: false })
+    fireEvent.click(screen.getByRole('switch'))
+    expect(screen.getByText(en.TwoFactor.unavailableHint)).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('offers web instructions on Android only after opt-in', () => {
+    platform.isAndroidBundle = true
+    renderCard(OFF)
+    expect(screen.queryByText(en.TwoFactor.androidHint)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch'))
+    expect(screen.getByText(en.TwoFactor.androidHint)).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('keeps enrolled Android accounts read-only', () => {
+    platform.isAndroidBundle = true
+    renderCard(ON)
+    expect(screen.getByText('Recovery codes left: 7')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+  })
+
   it('keeps Cancel disabled while Turn off is being confirmed', async () => {
     const answer = deferred<{ ok: true }>()
     mocks.disableMfa.mockReturnValueOnce(answer.promise)
@@ -99,6 +134,20 @@ describe('TwoFactorSection', () => {
       expect(screen.queryByText('On')).not.toBeInTheDocument()
       expect(screen.queryByText(/Recovery codes left/)).not.toBeInTheDocument()
     }
+
+    it('hides the old count after Done until the new status arrives', async () => {
+      const reread = deferred<MfaStatus | null>()
+      mocks.fetchMfaStatus.mockResolvedValueOnce(ON).mockReturnValueOnce(reread.promise)
+      mocks.regenerateRecoveryCodes.mockResolvedValueOnce({ ok: true, codes: ['AAAA-BBBB'] })
+      renderLive()
+      await confirmStepUp('New recovery codes')
+      fireEvent.click(screen.getByLabelText(/saved my recovery codes/))
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      expect(screen.getByRole('status')).toHaveTextContent('Checking two-factor status')
+      expectNeitherOnNorCount()
+      await act(async () => { reread.resolve({ ...ON, recoveryCodesRemaining: 10 }) })
+      expect(screen.getByText('Recovery codes left: 10')).toBeInTheDocument()
+    })
 
     it('Turn off committed: shows Off from the server, not On and the old count', async () => {
       localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')

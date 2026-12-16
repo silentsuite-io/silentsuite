@@ -18,7 +18,7 @@ vi.mock('@/app/lib/microsoft-import/importer', () => {
 import MicrosoftImportButton from '../MicrosoftImportButton'
 
 describe('Import from Microsoft button (#48)', () => {
-  const popup = { close: vi.fn(), closed: false }
+  const popup = { sessionStorage: { clear: vi.fn() }, close: vi.fn(), closed: false }
   beforeEach(() => {
     config.MICROSOFT_IMPORT_CLIENT_ID = '00000000-0000-0000-0000-000000000001'
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
@@ -52,6 +52,7 @@ describe('Import from Microsoft button (#48)', () => {
     expect(importer.evaluated).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Import from Microsoft' }))
     expect(window.open).toHaveBeenCalledWith('about:blank', 'silentsuite-microsoft-import-contacts', 'popup,width=520,height=680')
+    expect(popup.sessionStorage.clear).toHaveBeenCalled()
     await waitFor(() => expect(onLoaded).toHaveBeenCalledWith(result))
     expect(importer.loadMicrosoftContacts).toHaveBeenCalledWith(expect.objectContaining({ clientId: '00000000-0000-0000-0000-000000000001', popup }))
   })

@@ -13,6 +13,7 @@ import {
   isLegacyEntry,
   MAX_QUEUE_SIZE,
   onCountChange,
+  queueCounts,
   retryFailed,
   type OfflineQueueAccountGuard,
   type QueueEntry,
@@ -98,6 +99,11 @@ export function PendingSyncBanner() {
     const read = () => {
       getAll(guard).then((entries) => {
         if (cancelled) return
+        // Retry may be the first successful read since the sync store started.
+        if (noticeReads > 0) {
+          assertCurrentAccountEpoch(guard.accountEpoch)
+          useSyncStore.setState(queueCounts(entries))
+        }
         setUnlistedFor(null)
         setNotices(entries
           .filter((entry) => (entry.sealed && entry.held) || isLegacyEntry(entry))

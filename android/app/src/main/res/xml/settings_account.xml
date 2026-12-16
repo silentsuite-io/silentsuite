@@ -11,5 +11,6 @@
     <Preference android:key="account_identity" android:title="@string/settings_account_current" android:selectable="false" android:persistent="false" />
     <Preference android:key="manage_account" android:title="@string/settings_account_dashboard" android:summary="@string/settings_account_dashboard_summary" android:persistent="false" />
     <Preference android:key="manage_subscription" android:title="@string/settings_subscription" android:summary="@string/settings_subscription_summary" android:persistent="false" />
+    <Preference android:key="sign_in_again" android:title="@string/sign_in_again" android:summary="@string/sign_in_again_summary" android:persistent="false" />
     <Preference android:key="password" android:title="@string/settings_encryption_password" android:summary="@string/settings_encryption_password_summary" android:persistent="false" />
 </PreferenceScreen>

@@ -221,16 +221,19 @@ def outgoing_create(
     if not is_collection_admin(collection, user):
         raise PermissionDenied("admin_access_required", "User is not an admin of this collection")
 
-    if collection.members.filter(user=to_user).exists():
-        raise HttpError(
-            "already_member",
-            "User is already a member of this collection",
-            status_code=status.HTTP_409_CONFLICT,
-        )
-
-    member = collection.members.get(user=user)
-
     with transaction.atomic():
+        collection = get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
+        member = collection.members.filter(user=user).first()
+        if member is None or member.accessLevel != models.AccessLevels.ADMIN:
+            raise PermissionDenied("admin_access_required", "User is not an admin of this collection")
+
+        if collection.members.filter(user=to_user).exists():
+            raise HttpError(
+                "already_member",
+                "User is already a member of this collection",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+
         try:
             models.CollectionInvitation.objects.create(
                 **data.dict(exclude={"collection", "username"}), user=to_user, fromMember=member

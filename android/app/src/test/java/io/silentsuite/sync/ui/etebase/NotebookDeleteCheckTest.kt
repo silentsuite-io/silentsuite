@@ -480,7 +480,7 @@ class NotebookDeleteCheckTest {
                 "                                } catch (e: Exception) {\n",
             "if (mayBeDeleted) CollectionListRefresh.forgetRecentListing(identity.account.name, identity.creationId)\n" +
                 "                                    throw e\n                                }\n",
-            "if (call != ServerCall.ACCOUNT_CHANGED) cachedCollection.col.delete()",
+            "if (call == ServerCall.FOUND_DELETED) cachedCollection.col.delete()",
             "discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })")
         val at = steps.map { run.indexOf(it) }
         assertTrue("$at", at.first() >= 0 && at.zipWithNext().all { (a, b) -> a < b })
@@ -495,10 +495,9 @@ class NotebookDeleteCheckTest {
         assertEquals("the delete forgets the listing once", 1, edit.split("forgetRecentListing(").size - 1)
         assertEquals("one admission, for the check, the screen's copy and the fetch after a conflict", 1,
             run.split("admitCollections(").size - 1)
-        // Only a deletion found after a conflict discards nothing; the server call ends with no other outcome.
-        for (call in listOf("ServerCall.TOOK", "ServerCall.FOUND_DELETED")) {
-            assertEquals(call, 1, edit.split(call).size - 1)
-        }
+        assertEquals("returned only after upload", 1, edit.split("ServerCall.TOOK").size - 1)
+        assertEquals("returned after caching and checked to mark the retained copy deleted",
+            2, edit.split("ServerCall.FOUND_DELETED").size - 1)
         assertTrue(run.contains(
             "val removed = ended is Ended.Removed || ended is Ended.DiscardFailed || ended is Ended.FoundDeleted\n"))
         // A delete that does not end as done starts the Notes run it canceled again, once, as the same kind of run,

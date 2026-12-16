@@ -83,7 +83,11 @@ class CollectionItemFragment : Fragment() {
 
     private val retained: CollectionItemContentViewModel by viewModels()
 
-    private lateinit var cachedItem: CachedItem
+    // A detached pager tab can be restored without going through TabsAdapter.getItem.
+    // Read the in-memory entry from this screen whenever a tab builds its view.
+    internal lateinit var cachedItem: CachedItem
+        private set
+    internal val cachedCollection: CachedCollection get() = requireNotNull(collectionModel.value)
 
     private var emailInvitationEvent: Event? = null
     private var emailInvitationEventString: String? = null
@@ -114,7 +118,7 @@ class CollectionItemFragment : Fragment() {
             collectionModel.observe(this) {
                 (activity as? BaseActivity?)?.supportActionBar?.title = it.meta.name
                 if (container != null) {
-                    initUi(inflater, ret, it)
+                    initUi(ret)
                 }
                 // Restore depends on the collection type, which is only known once it loads.
                 activity?.invalidateOptionsMenu()
@@ -124,9 +128,9 @@ class CollectionItemFragment : Fragment() {
         return ret
     }
 
-    private fun initUi(inflater: LayoutInflater, v: View, cachedCollection: CachedCollection) {
+    private fun initUi(v: View) {
         val viewPager = v.findViewById<ViewPager>(R.id.viewpager)
-        viewPager.adapter = TabsAdapter(childFragmentManager, requireContext(), cachedCollection, cachedItem)
+        viewPager.adapter = TabsAdapter(childFragmentManager, requireContext())
 
         val tabLayout = v.findViewById<TabLayout>(R.id.tabs)
         tabLayout.setupWithViewPager(viewPager)
@@ -348,7 +352,7 @@ class CollectionItemFragment : Fragment() {
     }
 }
 
-private class TabsAdapter(fm: FragmentManager, private val context: Context, private val cachedCollection: CachedCollection, private val cachedItem: CachedItem) : FragmentPagerAdapter(fm, BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT) {
+private class TabsAdapter(fm: FragmentManager, private val context: Context) : FragmentPagerAdapter(fm, BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT) {
 
     override fun getCount(): Int {
         // FIXME: Make it depend on info enumType (only have non-raw for known types)
@@ -367,34 +371,25 @@ private class TabsAdapter(fm: FragmentManager, private val context: Context, pri
 
     override fun getItem(position: Int): Fragment {
         return if (position == 0) {
-            PrettyFragment.newInstance(cachedCollection, cachedItem.content)
+            PrettyFragment()
         } else if (position == 1) {
-            TextFragment.newInstance(cachedItem.content)
+            TextFragment()
         } else {
-            ItemRevisionsListFragment.newInstance(cachedCollection, cachedItem)
+            ItemRevisionsListFragment()
         }
     }
 }
 
 
 class TextFragment : Fragment() {
-    private lateinit var content: String
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
         val v = inflater.inflate(R.layout.text_fragment, container, false)
 
         val tv = v.findViewById<View>(R.id.content) as TextView
 
-        tv.text = content
+        tv.text = (requireParentFragment() as CollectionItemFragment).cachedItem.content
 
         return v
-    }
-
-    companion object {
-        fun newInstance(content: String): TextFragment {
-            val ret = TextFragment()
-            ret.content = content
-            return ret
-        }
     }
 }
 
@@ -404,6 +399,9 @@ class PrettyFragment : Fragment() {
     private lateinit var content: String
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
+        val screen = requireParentFragment() as CollectionItemFragment
+        cachedCollection = screen.cachedCollection
+        content = screen.cachedItem.content
         var v: View? = null
 
         when (cachedCollection.collectionType) {
@@ -676,13 +674,6 @@ class PrettyFragment : Fragment() {
     }
 
     companion object {
-        fun newInstance(cachedCollection: CachedCollection, content: String): PrettyFragment {
-            val ret = PrettyFragment()
-            ret.cachedCollection = cachedCollection
-            ret.content = content
-            return ret
-        }
-
         private fun addInfoItem(context: Context, parent: ViewGroup, type: String, label: String?, value: String?): View {
             val layout = parent.findViewById<View>(R.id.container) as ViewGroup
             val infoItem = LayoutInflater.from(context).inflate(R.layout.contact_info_item, layout, false)

@@ -381,6 +381,26 @@ class BirthdayCalendarBoundaryRuntimeTest {
         assertEquals(LEGACY_SUMMARY, eventRow(account, local, legacy)?.title)
         assertEquals(SyncManager.ProviderOutcome.SUCCESS, sync(account, local))
         assertEquals("both rows stay after a second sync", 2, allRows(account, local).size)
+
+        // Neither a malformed revision nor a single oversized provider row blocks later pages.
+        fake.itemPageSize = 1
+        val items = server.collectionManager.getItemManager(calendar)
+        val malformed = items.fetch(generated)
+        malformed.setContent("BEGIN:VCALENDAR")
+        items.batch(arrayOf(malformed))
+        changeOnServer(calendar, legacy, LEGACY_EVENT_UID, "x".repeat(550_000))
+        val later = uploadEvent(calendar, "later", "Later")
+        refresh(account, "gen-bday-ordinary-items")
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, sync(account, local))
+        assertEquals(SUMMARY, eventRow(account, local, generated)?.title)
+        assertEquals(LEGACY_SUMMARY, eventRow(account, local, legacy)?.title)
+        assertEquals("Later", eventRow(account, local, later)?.title)
+        changeOnServer(calendar, generated, EVENT_UID, "Fixed")
+        changeOnServer(calendar, legacy, LEGACY_EVENT_UID, "Smaller")
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sync(account, local))
+        assertEquals("Fixed", eventRow(account, local, generated)?.title)
+        assertEquals("Smaller", eventRow(account, local, legacy)?.title)
+        assertEquals(3, allRows(account, local).size)
     }
 
     // ---- (e) a retired Birthdays calendar on the phone: never synced, read-only and hidden, nothing removed ----

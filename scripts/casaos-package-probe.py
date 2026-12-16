@@ -49,9 +49,14 @@ def absent_account():
         "POST", "/api/v1/authentication/login_challenge/",
         probe.msgpack({"username": probe.USERNAME}), probe.MSGPACK,
     )
+    # Pinned releases return user_not_found. Newer servers issue a synthetic challenge.
+    missing_code = probe.msgpack("code") + probe.msgpack("user_not_found")
+    _, _, remainder = body.partition(probe.msgpack("salt") + b"\xc4\x20")
+    salt = remainder[:32]
     probe.check(
-        "account created after the backup is absent after restore (401 user_not_found)",
-        status == 401 and b"user_not_found" in body,
+        f"account created after the backup is absent after restore (HTTP {status})",
+        (status == 401 and missing_code in body)
+        or (status == 200 and len(salt) == 32 and salt != probe.SIGNUP_SALT),
     )
 
 

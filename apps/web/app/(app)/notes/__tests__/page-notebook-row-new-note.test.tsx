@@ -164,6 +164,19 @@ describe('a notebook row "+" on the Notes page', () => {
     expect(screen.getByRole('combobox', { name: 'Notebook' })).toHaveValue('work')
   })
 
+  it.each(['toolbar', 'row'])('dismisses the delete dialog when a pending %s create opens another note', async (source) => {
+    const finish = pendingCreate()
+    renderApp()
+    fireEvent.click(screen.getByRole('button', { name: /existing/ }))
+    fireEvent.click(source === 'toolbar' ? newNoteButton() : rowButton('Work'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete note' }))
+    expect(screen.getByRole('dialog', { name: 'Delete note?' })).toHaveTextContent('existing')
+    await finish()
+    expect(title()).toHaveValue('Untitled')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(storeMock.noteState.deleteNote).not.toHaveBeenCalled()
+  })
+
   it('leaves the default notebook and the narrowed list as they were', async () => {
     renderApp()
     const chips = () => within(screen.getByRole('group', { name: 'Show notes from' }))

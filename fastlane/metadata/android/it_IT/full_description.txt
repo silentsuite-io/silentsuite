@@ -1,6 +1,18 @@
-Calendario, contatti e attività dovrebbero rimanere sincronizzati ovunque lavori: Android, macOS, Windows, Linux e sul web. SilentSuite mantiene questi dati disponibili su tutti i tuoi dispositivi applicando la crittografia end-to-end prima che qualsiasi informazione lasci il tuo dispositivo.
+Sincronizza calendari, contatti e attività su Android, macOS, Windows, Linux e sul web.
 
-<b>Sincronizzazione Zero-Knowledge</b><br />La crittografia e la decrittografia avvengono sul tuo dispositivo e le tue chiavi rimangono lì. Il server memorizza solo testo cifrato, quindi non può leggere ciò che conservi al suo interno. Questo è ciò che significa zero-knowledge nella pratica: la garanzia della privacy è un vincolo tecnico, non una dichiarazione di intenti.
+<b>Crittografia end-to-end predefinita</b><br />I tuoi dispositivi cifrano le raccolte di SilentSuite prima di sincronizzarle. Le chiavi restano sui dispositivi. Gli inviti ad altri utenti di SilentSuite mantengono questa protezione. La condivisione esterna e la futura connessione CalDAV usano copie separate che il server può leggere.
+
+<b>Condivisione esterna</b><br />Questa opzione sperimentale è disattivata di default. Il server conserva una copia leggibile di ciò che condividi. L'app, il servizio o l'agente di IA scelto usa credenziali proprie per accedervi. Il server salva anche l'etichetta del destinatario e il fuso orario che inserisci. Un agente può inviare ciò che legge al fornitore del servizio di IA.
+
+Anche in sola lettura sono visibili tutti i dettagli delle raccolte scelte. L'accesso completo consente di aggiungere, modificare ed eliminare elementi. I servizi di prenotazione vedono gli orari occupati e le prenotazioni. Possono aggiungere appuntamenti senza vedere i dettagli degli altri eventi.
+
+Se esci o disattivi la funzione, gli accessi restano attivi. Per rimuovere credenziali e copie dal server, revoca le condivisioni o elimina l'account. I destinatari possono conservare le copie già scaricate.
+
+<b>Calendari collegati (in programma)</b><br />La funzione non è ancora disponibile. Con il tuo consenso, il server userebbe l'indirizzo CalDAV, il nome utente e una password per l'app per elencare i calendari. I dati temporanei scadrebbero dopo cinque minuti o verrebbero rimossi prima se colleghi un calendario o esci dall'account.
+
+Per ogni connessione il server conserverebbe le credenziali, i calendari selezionati e la cronologia delle modifiche. Potrebbe decifrarli per scaricare aggiornamenti e inviare le modifiche autorizzate anche dopo il logout. Trascorse 48 ore dalla conclusione di ogni modifica, il server eliminerebbe la proposta completa durante la pulizia periodica. La condivisione richiederebbe un passaggio separato. Se lo sincronizzassi anche con Android, le app con accesso al calendario potrebbero leggere la copia sul dispositivo.
+
+La pausa fermerebbe la sincronizzazione senza cancellare i dati. Scollegando il calendario, elimineresti dal server le credenziali, le copie dei calendari e la cronologia. Anche l'eliminazione dell'account o la perdita confermata dei permessi di lettura rimuoverebbero le copie. Gli eventi resterebbero presso il fornitore. Le modifiche già inviate potrebbero ancora avere effetto.
 
 <b>Si adatta a ogni sistema che usi</b><br />Su Android, SilentSuite funziona come un adapter di sincronizzazione nativo per app compatibili di calendario, contatti e attività. Su macOS, Windows e Linux si integra tramite un bridge desktop leggero, consentendo ai tuoi dati crittografati di apparire negli strumenti già integrati nel tuo flusso di lavoro. L'app web ti offre l'accesso dal browser quando sei lontano dai tuoi dispositivi. Il supporto per iPhone arriverà presto.
 

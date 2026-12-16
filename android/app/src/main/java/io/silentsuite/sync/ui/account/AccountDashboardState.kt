@@ -73,9 +73,10 @@ fun reduceAccountDashboardState(input: AccountDashboardInput): AccountDashboardM
     if (status?.activeAttemptId != null)
         return AccountDashboardModel(AccountDashboardState.SETTLING)
     // Android reports periodic/background pending work without an app-owned request ID.
-    if (input.pending)
+    // Neither a queued job nor a request can resolve a missing permission.
+    if (input.permissionReady && input.pending)
         return AccountDashboardModel(AccountDashboardState.QUEUED)
-    if (status?.activeRequestId != null)
+    if (input.permissionReady && status?.activeRequestId != null)
         return AccountDashboardModel(AccountDashboardState.REQUESTED)
     if (!input.setupComplete || !input.collectionsAvailable)
         return AccountDashboardModel(AccountDashboardState.SETUP_REQUIRED, setupDueToMissingCollections = !input.collectionsAvailable)

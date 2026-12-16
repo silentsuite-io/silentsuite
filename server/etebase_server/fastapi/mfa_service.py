@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import ipaddress
 import logging
 import math
 import secrets
@@ -18,7 +19,7 @@ import uuid
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Count, Min, Q
 from django.utils import timezone
 from fastapi import Request
@@ -344,6 +345,55 @@ def rate_limit_wait(scope, limit, now, *, window=None, **filters) -> int:
     if window is None:
         return _retry_after_until(until, now)
     return max(1, math.ceil((until - now).total_seconds()))
+
+
+LOGIN_WINDOW = timedelta(minutes=1)
+LOGIN_ACCOUNT_LIMIT = 20
+LOGIN_PAIR_LIMIT = 10
+LOGIN_SOURCE_LIMIT = 180
+_PRIVATE_NETWORKS = tuple(ipaddress.ip_network(net) for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+
+
+def login_rate_limit(request: Request, action: str, account: str) -> int:
+    """Reserve one attempt per applicable budget, without extending a denial."""
+    try:
+        address = ipaddress.ip_address(client_ip(request))
+        if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+            address = address.ipv4_mapped
+    except ValueError:
+        address = None
+    source = str(address)
+    # A local address can represent a whole installation, even for trusted
+    # proxies that forward no client address. Keep both account limits there.
+    budgets = [("account", account, LOGIN_ACCOUNT_LIMIT), ("pair", (account, source), LOGIN_PAIR_LIMIT)]
+    if address and not address.is_loopback and not any(address in net for net in _PRIVATE_NETWORKS):
+        budgets.append(("source", source, LOGIN_SOURCE_LIMIT))
+
+    keys = []
+    for kind, value, limit in budgets:
+        scope = f"auth_{action}_{kind}"
+        digest = hmac.new(settings.SECRET_KEY.encode(), f"{scope}:{value!r}".encode(), hashlib.sha256).hexdigest()
+        keys.append((digest, scope, limit))
+
+    with transaction.atomic():
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                for digest, _, _ in sorted(keys):
+                    lock = int.from_bytes(bytes.fromhex(digest[:16]), "big", signed=True)
+                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock])
+        now = timezone.now()
+        wait = max(rate_limit_wait(scope, limit, now, window=LOGIN_WINDOW, ip_hash=digest)
+                   for digest, scope, limit in keys)
+        if wait:
+            return wait
+        for digest, scope, _ in keys:
+            record_rate_limit_event(scope, user=None, ip_hash=digest, now=now)
+        # Standalone installs may have no scheduled cleanup.
+        expired = MfaRateLimitEvent.objects.filter(scope__startswith="auth_", created_at__lte=now - LOGIN_WINDOW)
+        ids = list(expired.order_by("created_at", "pk").values_list("pk", flat=True)[:32])
+        if ids:
+            MfaRateLimitEvent.objects.filter(pk__in=ids).delete()
+    return 0
 
 
 def check_rate_limit(scope: str, *, user: UserType | None, ip_hash: str | None) -> int:

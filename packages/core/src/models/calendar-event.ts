@@ -272,7 +272,7 @@ export function expandEventRecurrence(event: CalendarEvent, range: DateRange): D
  * exact. Null for a missing, negative, zero or unreadable duration, or a timed part on an all-day
  * event.
  */
-function addICalDuration(start: Date, duration: string, allDay: boolean, timeZone: string | undefined): Date | null {
+export function addICalDuration(start: Date, duration: string, allDay: boolean, timeZone: string | undefined): Date | null {
   const match = duration.match(/^\+?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i);
   if (!match) return null;
   const [weeks, days, hours, minutes, seconds] = match.slice(1, 6).map((v) => Number(v ?? 0)) as [

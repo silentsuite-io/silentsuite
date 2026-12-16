@@ -60,6 +60,7 @@ describe('SecurityPage change password: why the current-password check failed', 
   })
 
   it.each([
+    ['a stale login name', sdkError('UnauthorizedError', { content: { code: 'user_not_found' } }), 'Your account changed during the password update. Please sign in again.'],
     ['the server rejects the password (401)', sdkError('UnauthorizedError', { content: { detail: 'Wrong password for user.' } }), 'Current password is incorrect'],
     ['429 with Retry-After', sdkError('HTTPError', { status: 429, retryAfter: '125' }), 'Too many attempts. Try again in 3 minutes.'],
     ['429 without Retry-After', sdkError('HTTPError', { status: 429, retryAfter: null }), 'Too many attempts. Wait a moment and try again.'],

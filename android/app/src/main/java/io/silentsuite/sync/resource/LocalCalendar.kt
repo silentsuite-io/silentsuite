@@ -35,6 +35,9 @@ class LocalCalendar private constructor(
         id: Long
 ): AndroidCalendar<LocalEvent>(account, provider, LocalEvent.Factory, id), LocalCollection<LocalEvent> {
 
+    internal var hosted = false
+        private set
+
     var linked = false
         private set
 
@@ -45,10 +48,13 @@ class LocalCalendar private constructor(
                 if (!it.moveToFirst()) throw CalendarStorageException("Calendar is no longer available")
                 it.getString(0)
             }
-        linked = marker == io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE
+        // Both external paths use the same moved-row protection, never the same wire format.
+        hosted = marker == HOSTED_MARKER
+        linked = hosted || marker == io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE
     }
 
     companion object {
+        internal const val HOSTED_MARKER = "hosted-caldav-v1"
         val defaultColor = -0x743cb6     // light green 500 - should be "8BC349"?
 
         fun parseColor(color_: String?): Int {

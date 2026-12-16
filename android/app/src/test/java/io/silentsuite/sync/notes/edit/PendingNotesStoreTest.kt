@@ -835,6 +835,24 @@ class PendingNotesStoreTest {
         assertNull(next.entry("copy1").origin)
     }
 
+    @Test fun `a renamed entry stays readable while recovery retries the directory sync`() {
+        val d = tmp.newFolder("rename-sync")
+        val only = PendingEntry("n1", "b1", PendingEntry.State.UPSERT, 4, "r4", false, blob = blob("the only copy"))
+        val bytes = PendingCodec.encodeEntry(only)
+        File(d, "n1.note.new").writeBytes(bytes)
+        var attempts = 0
+        val s = PendingNotesStore.open(d, rename = atomicMove, syncDirectory = {
+            if (++attempts < 3) throw java.io.IOException("directory sync failed")
+        })
+        repeat(2) {
+            assertThrows(java.io.IOException::class.java) { s.scan() }
+            assertFalse(File(d, "n1.note.new").exists())
+            assertArrayEquals(bytes, File(d, "n1.note").readBytes())
+        }
+        assertEquals(only, s.scan().entries.single())
+        assertEquals(3, attempts)
+    }
+
     @Test fun `a recovery that ends with an error other than an I O failure is not taken for done`() {
         val d = tmp.newFolder("interrupted-recovery")
         val only = PendingEntry("n1", "b1", PendingEntry.State.UPSERT, 4, "r4", false, blob = blob("the only copy"))

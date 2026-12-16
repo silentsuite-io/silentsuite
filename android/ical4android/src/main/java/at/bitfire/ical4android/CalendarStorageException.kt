@@ -8,7 +8,7 @@
 
 package at.bitfire.ical4android
 
-class CalendarStorageException: Exception {
+open class CalendarStorageException: Exception {
 
     constructor(message: String): super(message)
     constructor(message: String, ex: Throwable): super(message, ex)

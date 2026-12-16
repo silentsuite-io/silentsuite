@@ -381,15 +381,17 @@ export async function reconcileScopedCalendarItems(
   account: Etebase.Account,
   collection: Etebase.Collection,
   attempt: ScopedCalendarItems,
-): Promise<SavedScopedCalendarItems | { kind: 'retry' | 'unconfirmed' }> {
-  const [master, copy] = await Promise.all([
-    fetchItemFresh(account, collection, attempt.master.uid),
-    fetchItemFresh(account, collection, attempt.copy.uid),
-  ]);
+): Promise<SavedScopedCalendarItems | { kind: 'retry' | 'conflict' | 'unconfirmed' }> {
+  // Read the copy after the master so a transaction between reads cannot look like
+  // a changed master with an absent copy.
+  const master = await fetchItemFresh(account, collection, attempt.master.uid);
+  const copy = await fetchItemFresh(account, collection, attempt.copy.uid);
   if (master && !master.isDeleted && master.etag === attempt.master.etag
     && copy && !copy.isDeleted && copy.etag === attempt.copy.etag) return { kind: 'saved', master, copy };
-  if (master && !master.isDeleted && savedRevisionOf(master) === attempt.baseRevision && copy === null) {
-    return { kind: 'retry' };
+  if (master && !master.isDeleted && copy === null) {
+    const revision = savedRevisionOf(master);
+    if (revision === attempt.baseRevision) return { kind: 'retry' };
+    if (revision && master.etag !== attempt.master.etag) return { kind: 'conflict' };
   }
   return { kind: 'unconfirmed' };
 }
