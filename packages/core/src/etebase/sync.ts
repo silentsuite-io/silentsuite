@@ -122,6 +122,7 @@ export class SyncEngine {
   private activeReads = 0;
   private readonly waitingReads: (() => void)[] = [];
   private activePoll?: Promise<PollResult>;
+  private pollsStarted = 0;
   private lastPollAt = -Infinity;
   private reconnectAttempt = 0;
   private isDestroyed = false;
@@ -248,6 +249,19 @@ export class SyncEngine {
   async syncNow(onRefreshResult?: (success: boolean) => void): Promise<void> {
     // The outer refresh owns its whole attempt, including this inner poll.
     await this.runSyncCycle(onRefreshResult ?? this.onPollResult);
+  }
+
+  /** A later timer poll can cover a foreground wake while discovery is still running. */
+  get pollGeneration(): number { return this.pollsStarted; }
+
+  /** A foreground wake replaces the timer tick. Only an explicit Retry may bypass read holds. */
+  async syncOnReturn(onRefreshResult?: (success: boolean) => void): Promise<void> {
+    if (!this.account || !this.canCatchUp()) return;
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+    await this.runSyncCycle(onRefreshResult ?? this.onPollResult, true);
   }
 
   /** Decide freshness at return time. A read already underway may miss a later edit. */
@@ -386,6 +400,7 @@ export class SyncEngine {
 
   private syncAll(scheduled: boolean): Promise<PollResult> {
     if (!this.activePoll) {
+      this.pollsStarted++;
       this.activePoll = this.runCollections(scheduled).finally(() => { this.activePoll = undefined; });
     }
     return this.activePoll;

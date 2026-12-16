@@ -126,12 +126,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         document.visibilityState === 'visible' && !useContactStore.getState().fileImport &&
         useEtebaseStore.getState().syncEngine === engine && !engine.isPaused()
       if (!current()) return
+      const pollAtReturn = engine.pollGeneration
       waiting = true
       try {
         if (await engine.waitForStalePoll() && current()) {
           // Bound repeated focus events even if discovery fails before a poll.
           lastAttempt = Date.now()
-          useSyncStore.getState().simulateSyncCycle('foreground', () => current() && engine.canCatchUp())
+          useSyncStore.getState().simulateSyncCycle('foreground', () => current() && engine.canCatchUp() && engine.pollGeneration === pollAtReturn)
         }
       } finally {
         waiting = false

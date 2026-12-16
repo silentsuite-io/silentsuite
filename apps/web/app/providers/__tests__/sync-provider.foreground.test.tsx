@@ -109,6 +109,16 @@ describe('foreground calendar sync', () => {
     },
   )
 
+  it('does not repeat a scheduled read completed during foreground discovery', async () => {
+    vi.setSystemTime(Date.now() + 31_000)
+    reconcile.mockImplementationOnce(async () => { await engine.syncOnReturn() })
+    foreground()
+    await waitFor(() => expect(list).toHaveBeenCalledOnce())
+    await vi.dynamicImportSettled()
+    expect(reconcile).toHaveBeenCalledOnce()
+    expect(list).toHaveBeenCalledOnce()
+  })
+
   it('does not duplicate a reconnect that has already started reconciliation', async () => {
     vi.setSystemTime(Date.now() + 31_000)
     let finish!: () => void

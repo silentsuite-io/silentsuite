@@ -216,6 +216,30 @@ describe('SyncEngine', () => {
     engine.stop();
   });
 
+  it('uses scheduled read rules on return and replaces the old timer without delaying manual Retry', async () => {
+    const { account, mockCollectionManager, mockItemManager } = createMockAccount();
+    mockCollectionManager.fetch.mockResolvedValue({ uid: 'col-1', stoken: 'metadata' });
+    const engine = new SyncEngine(defaultOptions({ pollIntervalMs: 30_000 }));
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'col-1');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    await vi.advanceTimersByTimeAsync(29_999);
+    vi.setSystemTime(Date.now() + 1_001);
+    expect(await engine.waitForStalePoll()).toBe(true);
+    await engine.syncOnReturn();
+    expect(mockCollectionManager.fetch).toHaveBeenCalledTimes(2);
+    expect(mockItemManager.list).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(mockCollectionManager.fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mockCollectionManager.fetch).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(1);
+    await engine.syncNow();
+    expect(mockItemManager.list).toHaveBeenCalledTimes(2);
+    engine.stop();
+  });
+
   it('retries incomplete lists and keeps listing when metadata has no token', async () => {
     const { account, mockCollectionManager, mockItemManager } = createMockAccount();
     mockCollectionManager.fetch.mockResolvedValue({ uid: 'col-1', stoken: 'metadata' });

@@ -377,10 +377,12 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       let pollStatus: SyncStatus | 'rejected' | undefined
       if (engine) {
         try {
-          if (engine.appliesSnapshots && (foreground || (source === 'background-recovery' && reconciledEtebase.offlineReplayBlocked === false))) {
+          if (foreground || (engine.appliesSnapshots && source === 'background-recovery' && reconciledEtebase.offlineReplayBlocked === false)) {
             // A newly started engine already polled using the restored cursors.
-            if (syncEngineBeforeReconcile) await engine.syncNow((success: boolean) => { pollSucceeded = success })
-            else pollSucceeded = engine.getStatus() === 'synced'
+            const observe = (success: boolean) => { pollSucceeded = success }
+            if (!syncEngineBeforeReconcile) pollSucceeded = engine.getStatus() === 'synced'
+            else if (foreground) await engine.syncOnReturn(observe)
+            else await engine.syncNow(observe)
           } else if (engine.appliesSnapshots) pollSucceeded = await engine.refreshSnapshots()
           else await engine.syncNow((success: boolean) => { pollSucceeded = success })
           pollStatus = engine.getStatus()
