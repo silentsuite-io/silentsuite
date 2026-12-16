@@ -1,6 +1,9 @@
-import { render, waitFor } from '@testing-library/react'
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useExperimentalStore } from '@/app/stores/use-experimental-store'
+import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
+import { act, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SyncEngine, SyncPageDeferred } from '@silentsuite/core'
+import { encodeMfaRequest as encodeMsgpack, SyncEngine, SyncPageDeferred } from '@silentsuite/core'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
@@ -215,5 +218,237 @@ describe('foreground calendar sync', () => {
     await waitFor(() => expect(list).toHaveBeenCalledOnce())
     expect(reconcile).toHaveBeenCalledOnce()
     expect(connected).toHaveBeenCalledOnce()
+  })
+
+  describe('live calendar updates', () => {
+    const protocol = 'silentsuite.hints.v1'
+    const ticket = 'x'.repeat(43)
+    const token = 'a'.repeat(40)
+    const request = vi.fn()
+    const sockets: Socket[] = []
+    class Socket {
+      protocol = protocol
+      close = vi.fn()
+      onopen?: () => void
+      onmessage?: (event: { data: unknown }) => void
+      onclose?: (event: { code: number }) => void
+      constructor(public url: string, public protocols: string[]) { sockets.push(this) }
+    }
+    function response(value = ticket + '=') {
+      return new Response(new Uint8Array(encodeMsgpack({ ticket: value })))
+    }
+    beforeEach(() => {
+      vi.stubGlobal('isSecureContext', true)
+      vi.stubGlobal('WebSocket', Socket)
+      vi.stubGlobal('fetch', request.mockReset().mockResolvedValue(response()))
+      act(() => {
+        useAuthStore.setState({ isAuthenticated: true, user: { id: 'one', email: 'one@example.test', planId: null } })
+        useEtebaseStore.setState({
+          account: Object.assign(useEtebaseStore.getState().account, { serverUrl: 'https://example.test/', authToken: token }),
+          collections: { ...useEtebaseStore.getState().collections, calendar: [{ uid: 'calendar' }, { uid: 'other' }] },
+          domainLoadState: { ...useEtebaseStore.getState().domainLoadState, calendar: 'loaded' },
+        })
+        useCalendarListStore.setState({
+          defaultCalendarId: 'calendar',
+          calendars: [{ id: 'calendar', name: 'Personal', visible: true, color: '', accessLevel: 1, birthdayMarker: 'none' }],
+        })
+      })
+      expect(request).not.toHaveBeenCalled()
+    })
+    afterEach(() => {
+      unmount()
+      useExperimentalStore.getState().setLiveCalendarEnabled('test', false)
+      useAuthStore.setState(useAuthStore.getInitialState(), true)
+      useCalendarListStore.setState(useCalendarListStore.getInitialState(), true)
+      sockets.length = 0
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
+
+    function enable() {
+      act(() => useExperimentalStore.getState().setLiveCalendarEnabled('test', true))
+    }
+
+    it('uses a fresh ticket and collapses exact hints into one guarded incremental read', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      expect(request).toHaveBeenCalledExactlyOnceWith('https://example.test/api/v1/collection/calendar/item/subscription-ticket/', expect.objectContaining({
+        method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
+        headers: expect.objectContaining({ Authorization: 'Token ' + token }),
+      }))
+      expect(request.mock.calls[0][1].body).toBeUndefined()
+      const socket = sockets[0]
+      expect(socket.url).toBe('wss://example.test/api/v1/ws/hints/v1/')
+      expect(socket.protocols).toEqual([protocol, 'ticket.' + ticket])
+      socket.onopen!()
+      expect(list).not.toHaveBeenCalled()
+      list.mockResolvedValueOnce({ ...page, stoken: 'later' })
+      for (let i = 0; i < 100; i++) socket.onmessage!({ data: 'changed' })
+      await waitFor(() => expect(engine.getStoken('calendar')).toBe('later'))
+      expect(list).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stoken: 'first' }))
+      expect(reconcile).toHaveBeenCalledOnce()
+      expect(connected).not.toHaveBeenCalled()
+    })
+
+    it('suspends while hidden and cancels pending work on logout', async () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      enable()
+      expect(request).not.toHaveBeenCalled()
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      const socket = sockets[0]
+      socket.onopen!()
+      socket.onmessage!({ data: 'changed' })
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      expect(socket.close).toHaveBeenCalledOnce()
+      let finish!: (value: Response) => void
+      request.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
+      act(() => useAuthStore.setState({ user: null, isAuthenticated: false }))
+      expect(request.mock.calls[1][1].signal.aborted).toBe(true)
+      finish(response())
+      await vi.dynamicImportSettled()
+      expect(sockets).toHaveLength(1)
+      expect(list).not.toHaveBeenCalled()
+    })
+
+    it.each(['disabled', 'offline', 'membership', 'user', 'account', 'managed'])('closes on %s and ignores stale hints', async reason => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      const socket = sockets[0]
+      socket.onopen!()
+      const stale = socket.onmessage!
+      act(() => {
+        if (reason === 'disabled') useExperimentalStore.getState().setLiveCalendarEnabled('test', false)
+        if (reason === 'offline') useSyncStore.getState().setOnline(false)
+        if (reason === 'membership') useEtebaseStore.setState({ collections: { ...useEtebaseStore.getState().collections, calendar: [] } })
+        if (reason === 'user') useAuthStore.setState({ user: null })
+        if (reason === 'account') useEtebaseStore.setState({ accountFingerprint: 'other' })
+        if (reason === 'managed') useCalendarListStore.getState().updateCalendar('calendar', { birthdayMarker: 'active' })
+      })
+      expect(socket.close).toHaveBeenCalledOnce()
+      stale({ data: 'changed' })
+      expect(request).toHaveBeenCalledOnce()
+    })
+
+    it('retires the old socket when the default changes and rejects a redirected ticket', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      sockets[0].onopen!()
+      const redirected = response()
+      Object.defineProperty(redirected, 'redirected', { value: true })
+      request.mockResolvedValueOnce(redirected)
+      const calendar = useCalendarListStore.getState().calendars[0]
+      act(() => useCalendarListStore.setState({
+        calendars: [calendar, { ...calendar, id: 'other' }], defaultCalendarId: 'other',
+      }))
+      await vi.dynamicImportSettled()
+      expect(sockets[0].close).toHaveBeenCalledOnce()
+      expect(request.mock.calls[1][0]).toBe('https://example.test/api/v1/collection/other/item/subscription-ticket/')
+      expect(sockets).toHaveLength(1)
+      expect(useExperimentalStore.getState().liveCalendarConnected).toBeNull()
+    })
+
+    it('backs off after disconnect and reconciles once on reconnect using a new ticket', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      vi.useFakeTimers()
+      sockets[0].onopen!()
+      sockets[0].onclose!({ code: 1006 })
+      request.mockResolvedValueOnce(response('y'.repeat(43)))
+      await vi.advanceTimersByTimeAsync(999)
+      expect(request).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(sockets).toHaveLength(2)
+      expect(sockets[1].protocols[1]).toBe('ticket.' + 'y'.repeat(43))
+      sockets[1].onopen!()
+      await vi.advanceTimersByTimeAsync(300)
+      await vi.dynamicImportSettled()
+      expect(list).toHaveBeenCalledOnce()
+      sockets[1].onclose!({ code: 1008 })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
+    it.each(['wrong protocol', 'binary', 'payload'])('rejects %s without polling', async reason => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      const socket = sockets[0]
+      if (reason === 'wrong protocol') socket.protocol = 'other'
+      socket.onopen!()
+      if (reason !== 'wrong protocol') socket.onmessage!({ data: reason === 'binary' ? new Uint8Array() : 'changed ' })
+      expect(socket.close).toHaveBeenCalledOnce()
+      expect(reconcile).not.toHaveBeenCalled()
+    })
+
+    it.each([501, 403, 401, 404, 200])('leaves normal polling in control after unsupported or malformed response %s', async status => {
+      request.mockResolvedValueOnce(status === 200 ? response('invalid') : new Response(null, { status }))
+      enable()
+      await vi.dynamicImportSettled()
+      expect(request).toHaveBeenCalledOnce()
+      expect(sockets).toHaveLength(0)
+      expect(reconcile).not.toHaveBeenCalled()
+    })
+
+    it('does not repeat a poll started during discovery after a hint', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      sockets[0].onopen!()
+      reconcile.mockImplementationOnce(async () => { await engine.syncOnReturn() })
+      sockets[0].onmessage!({ data: 'changed' })
+      await waitFor(() => expect(list).toHaveBeenCalledOnce())
+      await vi.dynamicImportSettled()
+      expect(reconcile).toHaveBeenCalledOnce()
+      expect(list).toHaveBeenCalledOnce()
+    })
+
+    it('coalesces a hint during a poll into one bounded follow-up after the poll', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      sockets[0].onopen!()
+      let finish!: () => void
+      list.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(page) }))
+      const prior = engine.syncNow()
+      await waitFor(() => expect(list).toHaveBeenCalledOnce())
+      vi.useFakeTimers()
+      for (let i = 0; i < 10; i++) sockets[0].onmessage!({ data: 'changed' })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(reconcile).not.toHaveBeenCalled()
+      finish()
+      await prior
+      await vi.advanceTimersByTimeAsync(2000)
+      await vi.dynamicImportSettled()
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(reconcile).toHaveBeenCalledOnce()
+    })
+
+    it('limits sustained messages and leaves failed sync to ordinary recovery', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      sockets[0].onopen!()
+      vi.useFakeTimers()
+      for (let i = 0; i < 5; i++) {
+        sockets[0].onmessage!({ data: 'changed' })
+        await vi.advanceTimersByTimeAsync(300)
+        await vi.dynamicImportSettled()
+      }
+      expect(reconcile).toHaveBeenCalledOnce()
+      useSyncStore.setState({ syncStatus: 'error' })
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(reconcile).toHaveBeenCalledOnce()
+    })
+
+    it.each(['http://example.test', 'https://other@example.test', 'https://example.test/?x', 'https://example.test/proxy'])(
+      'never requests tickets at an ineligible endpoint %s', async serverUrl => {
+        act(() => useEtebaseStore.setState({ account: { ...useEtebaseStore.getState().account, serverUrl } }))
+        enable()
+        await vi.dynamicImportSettled()
+        expect(request).not.toHaveBeenCalled()
+      },
+    )
   })
 })

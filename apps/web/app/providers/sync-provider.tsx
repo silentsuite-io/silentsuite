@@ -1,5 +1,8 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+import { LiveCalendarHints, canRefreshVisibleTab } from './live-calendar-hints'
 import { HostedEvents } from './hosted-events'
 import { useEffect, useRef } from 'react'
 import { recordActivity, recordSyncOutcome, recordWebHistoryFailure } from '@/app/lib/sync-activity'
@@ -121,10 +124,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       if (event.type === 'visibilitychange') discover()
       const engine = useEtebaseStore.getState().syncEngine
       if (isAndroidBundle || !startupComplete.current || waiting || !engine || Date.now() - lastAttempt < engine.options.pollIntervalMs) return
-      const current = () => !disposed && isCurrentAccountEpoch(epoch) &&
-        navigator.onLine && useSyncStore.getState().isOnline && !isFullRefreshPending(epoch) &&
-        document.visibilityState === 'visible' && !useContactStore.getState().fileImport &&
-        useEtebaseStore.getState().syncEngine === engine && !engine.isPaused()
+      const current = () => !disposed && canRefreshVisibleTab(epoch, engine)
       if (!current()) return
       const pollAtReturn = engine.pollGeneration
       waiting = true
@@ -558,5 +558,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     return wiring.dispose
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <><HostedEvents />{children}</>
+  return <>
+    <HostedEvents />
+    {!isAndroidBundle && !isDesktopBundle && !isIOSStore && <LiveCalendarHints startupComplete={startupComplete} />}
+    {children}
+  </>
 }
