@@ -9,8 +9,6 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
 
-const ios = vi.hoisted(() => ({ isIOSStore: false }))
-vi.mock('@/app/lib/ios-store', async (original) => ({ ...await original<typeof import('@/app/lib/ios-store')>(), get isIOSStore() { return ios.isIOSStore } }))
 
 const calls = vi.hoisted(() => ({
   ios: false,
@@ -42,7 +40,6 @@ function renderSettings() {
 beforeEach(() => {
   calls.ios = false
   vi.restoreAllMocks()
-  ios.isIOSStore = false
   useEtebaseStore.setState({ account: {} as NonNullable<ReturnType<typeof useEtebaseStore.getState>['account']> })
   localStorage.clear()
   useExperimentalStore.setState({ hydrated: false, notesAccounts: [], planningAccounts: [], planningDispositions: {}, planningDurations: {}, contactsMapModes: {} })
@@ -99,7 +96,7 @@ describe('Experimental 2FA', () => {
   })
 
   it('omits the experiment on iOS store builds', () => {
-    ios.isIOSStore = true
+    calls.ios = true
     renderSettings()
     expect(mfa.fetchMfaStatus).not.toHaveBeenCalled()
   })
