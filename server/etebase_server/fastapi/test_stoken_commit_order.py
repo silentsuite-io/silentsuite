@@ -258,9 +258,13 @@ def test_batch_first_use_and_stale_revision_rollback(user_factory, settings, tmp
     assert not models.CollectionItemRevision.objects.filter(uid=update.content.uid).exists()
 
 
-def test_unrelated_save_during_import(user_factory, settings, tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("batched", [False, True, True, False, True, False, False, True])
+def test_unrelated_save_during_import(user_factory, settings, tmp_path, monkeypatch, capsys, batched):
     """Report one synthetic overlap. Only query counts and ordering are deterministic."""
     settings.MEDIA_ROOT = str(tmp_path)
+    # Interleave the direct lookup fallback and the batch path on the same runner.
+    if not batched:
+        monkeypatch.setattr(routes._BatchChunks, "by_uid", None)
     importer = user_factory("importer")
     editor = user_factory("editor", email="editor@example.com")
     destination, calendar = _add_collection(importer), _add_collection(editor)
@@ -329,7 +333,7 @@ def test_unrelated_save_during_import(user_factory, settings, tmp_path, monkeypa
             stats["batch_ns"] = time.perf_counter_ns() - started - stats.get("probe_ns", 0)
         assert stats["hold_ns"] >= stats["storage_ns"] > 0
         assert stats["files"] == len(batch)
-        assert stats["chunk_reads"] == 1
+        assert stats["chunk_reads"] == (1 if batched else len(batch))
         return stats
 
     first_ready, second_ready = Queue(), Queue()
@@ -358,7 +362,7 @@ def test_unrelated_save_during_import(user_factory, settings, tmp_path, monkeypa
     # Import hold and batch exclude the probe. For the blocked save, also report
     # the part of the wait after both writers were ready.
     with capsys.disabled():
-        print("batch import", imported, "blocked save", contended, "solo save", standalone)
+        print("batched", batched, "batch import", imported, "blocked save", contended, "solo save", standalone)
 
 
 def test_failed_item_does_not_supply_chunks_to_later_items(user_factory, settings, tmp_path):
