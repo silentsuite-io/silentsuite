@@ -505,6 +505,7 @@ class WebAppActivityRuntimeTest {
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
                 snapshot(scenario, useHome = false, canRecover = false)
+                assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
                 assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))
                 val cancelOn = request(true)
                 pressDialog(android.R.string.cancel)
@@ -545,6 +546,140 @@ class WebAppActivityRuntimeTest {
                 loadSettings(reopened)
                 snapshot(reopened, useHome = false, canRecover = true)
             }
+            assertSyncRepairCapabilities()
+        }
+    }
+
+    private fun assertSyncRepairCapabilities() {
+        val account = addHostedAccount("sync-repairs")
+        val row = identity(account)
+        val prefs = AppPreferences(context)
+        val previousReminder = prefs.hideTaskAppReminder
+        val previousProvider = TaskProviderHandling.wantedProviderResolver
+        val previousPermission = SystemSyncPolicy.permissionGrantedForTesting
+        val previousMaster = ContentResolver.getMasterSyncAutomatically()
+        val previousEnable = AccountActivity.masterSyncEnableOverride
+        val authority = CalendarContract.AUTHORITY
+        val policyKey = SystemSyncPolicy.KEY
+        try {
+            prefs.hideTaskAppReminder = false
+            TaskProviderHandling.wantedProviderResolver = { null }
+            SystemSyncPolicy.permissionGrantedForTesting = { true }
+            ContentResolver.setMasterSyncAutomatically(false)
+            var enableCalls = 0
+            AccountActivity.masterSyncEnableOverride = { enableCalls++ }
+            assertTrue(onMain { WebHome.setChoice(context, row, true) })
+            launch(account).use { scenario ->
+                fun settings() = settingsCommand(scenario, "readAccountSettings").getJSONObject("result")
+                fun repairs() = settings().getJSONObject("repairs")
+                fun press(positive: Boolean) = onView(withId(if (positive) android.R.id.button1 else android.R.id.button2))
+                    .inRoot(isDialog()).perform(click())
+                fun answer(operation: String, positive: Boolean): JSONObject {
+                    val id = postSettings(scenario, operation)
+                    press(positive)
+                    return awaitSettingsReply(scenario, id)
+                }
+
+                awaitPage(scenario, START_TITLE)
+                assertEquals("unavailable", settingsCommand(scenario, "resetSyncModes").getString("error"))
+                loadSettings(scenario)
+                for (operation in WebSettingsProtocol.Operation.entries.filter { it.syncRepair }) {
+                    assertEquals("invalid", settingsCommand(scenario, operation.name,
+                        """{"package":"arbitrary"}""").getString("error"))
+                }
+                assertEquals("unavailable", settingsCommand(scenario, "resetSyncModes").getString("error"))
+                assertTrue(AccountSettings.writeVerified(manager, account, policyKey, "broken"))
+                assertTrue(repairs().getBoolean("unreadable"))
+                assertEquals("unavailable", settingsCommand(scenario, "setSyncInterval",
+                    """{"seconds":1800}""").getString("error"))
+                assertEquals("cancelled", answer("resetSyncModes", false).getString("error"))
+                assertEquals("broken", manager.getUserData(account, policyKey))
+
+                // An account replaced while the question is open must keep its own choices.
+                postSettings(scenario, "resetSyncModes")
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).check(matches(isDisplayed()))
+                try {
+                    assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "replacement"))
+                    press(true)
+                    assertEquals("broken", manager.getUserData(account, policyKey))
+                } finally {
+                    check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, row.creationId))
+                }
+                val syncable = ContentResolver.getIsSyncable(account, authority)
+                assertTrue(answer("resetSyncModes", true).getBoolean("ok"))
+                assertNull(manager.getUserData(account, policyKey))
+                assertFalse(repairs().getBoolean("unreadable"))
+                assertEquals(syncable, ContentResolver.getIsSyncable(account, authority))
+                assertFalse(ContentResolver.getSyncAutomatically(account, authority))
+
+                ContentResolver.setIsSyncable(account, authority, 1)
+                assertFalse(repairs().getBoolean("masterPaused"))
+                assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
+                ContentResolver.setSyncAutomatically(account, authority, true)
+                assertTrue(repairs().getBoolean("masterPaused"))
+                SystemSyncPolicy.permissionGrantedForTesting = { false }
+                assertEquals("permissionRequired", settings().getJSONObject("integrations")
+                    .getJSONObject("calendar").getString("availability"))
+                assertFalse(repairs().getBoolean("masterPaused"))
+                scenario.moveToState(Lifecycle.State.STARTED)
+                SystemSyncPolicy.permissionGrantedForTesting = { true }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                awaitSettings(scenario)
+                assertTrue(repairs().getBoolean("masterPaused"))
+                assertEquals("cancelled", answer("enableMasterSync", false).getString("error"))
+                assertEquals(0, enableCalls)
+                // The stand-in records the call without flipping the global switch. Readback must catch that.
+                assertEquals("failed", answer("enableMasterSync", true).getString("error"))
+                assertEquals(1, enableCalls)
+                assertFalse(ContentResolver.getMasterSyncAutomatically())
+                ContentResolver.setSyncAutomatically(account, authority, false)
+                ContentResolver.setIsSyncable(account, authority, 0)
+
+                assertEquals("unavailable", settingsCommand(scenario, "openIntegrationPermissions",
+                    """{"type":"tasks"}""").getString("error"))
+                assertTrue(repairs().getBoolean("taskReminder"))
+                val attempts = mutableListOf<Uri?>()
+                val missingStore = object : android.app.Instrumentation.ActivityMonitor() {
+                    override fun onStartActivity(intent: Intent): android.app.Instrumentation.ActivityResult? {
+                        if (intent.action != Intent.ACTION_VIEW) return null
+                        attempts.add(intent.data)
+                        throw android.content.ActivityNotFoundException()
+                    }
+                }
+                instrumentation.addMonitor(missingStore)
+                try {
+                    assertEquals("failed", settingsCommand(scenario, "installTasksOrg").getString("error"))
+                    assertEquals("failed", settingsCommand(scenario, "installOpenTasks").getString("error"))
+                    assertEquals(listOf(AccountActivity.tasksOrgPackage, AccountActivity.openTasksPackage),
+                        attempts.map { uri -> uri?.getQueryParameter("id") ?: uri?.lastPathSegment })
+                } finally {
+                    instrumentation.removeMonitor(missingStore)
+                }
+                assertTrue(answer("hideTaskReminder", true).getBoolean("ok"))
+                assertFalse(prefs.hideTaskAppReminder)
+                scenario.recreate()
+                awaitPage(scenario, SETTINGS_TITLE)
+                awaitSettings(scenario)
+                assertFalse(repairs().getBoolean("taskReminder"))
+                assertEquals("unavailable", settings().getJSONObject("integrations").getJSONObject("tasks").getString("availability"))
+            }
+            launch(account).use { fresh ->
+                awaitPage(fresh, START_TITLE)
+                loadSettings(fresh)
+                val id = postSettings(fresh, "hideTaskReminder")
+                onView(withId(R.id.task_reminder_dont_show_again)).inRoot(isDialog()).perform(click())
+                onView(withId(android.R.id.button1)).inRoot(isDialog()).perform(click())
+                assertTrue(awaitSettingsReply(fresh, id).getBoolean("ok"))
+                assertTrue(prefs.hideTaskAppReminder)
+            }
+        } finally {
+            AccountActivity.masterSyncEnableOverride = previousEnable
+            SystemSyncPolicy.permissionGrantedForTesting = previousPermission
+            TaskProviderHandling.wantedProviderResolver = previousProvider
+            prefs.hideTaskAppReminder = previousReminder
+            ContentResolver.setSyncAutomatically(account, authority, false)
+            ContentResolver.setIsSyncable(account, authority, 0)
+            ContentResolver.setMasterSyncAutomatically(previousMaster)
         }
     }
 

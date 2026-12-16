@@ -24,6 +24,12 @@ type SyncInterval = typeof syncIntervals[number]
 type NoArgs = Record<string, never>
 
 export interface AndroidSettingsArgs {
+  resetSyncModes: NoArgs
+  enableMasterSync: NoArgs
+  installTasksOrg: NoArgs
+  installOpenTasks: NoArgs
+  hideTaskReminder: NoArgs
+  openBatterySettings: NoArgs
   readTransfers: { offset: number }
   importCollection: { type: Integration; uid: string }
   exportData: { type: Integration; uid?: string } | { type: 'zip' }
@@ -129,6 +135,15 @@ export const androidSettingsReadResults = {
     notesSyncNowNetwork: z.enum(notesNetworkPolicies),
     widgetsEnabled: z.boolean(),
     calendarWidgetsAvailable: z.boolean(),
+    repairs: z.object({
+      unreadable: z.boolean(),
+      masterPaused: z.boolean(),
+      batteryRestricted: z.boolean(),
+      taskProvider: z.enum(['tasksOrg', 'openTasks', 'none']),
+      installTasksOrg: z.boolean(),
+      installOpenTasks: z.boolean(),
+      taskReminder: z.boolean(),
+    }).strict().optional(),
     integrations: z.object({ calendar: integration, contacts: integration, tasks: integration }).strict(),
     syncInterval: z.union([z.literal(-1), z.literal(900), z.literal(1800), z.literal(3600), z.literal(7200), z.literal(14400), z.literal(86400)]),
     syncWifiOnly: z.boolean(),

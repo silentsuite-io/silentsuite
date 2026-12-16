@@ -28,7 +28,7 @@ const inputClass = 'min-h-11 rounded-md border border-[rgb(var(--border))] bg-[r
 
 function SettingsGroup({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   return (
-    <fieldset id={id} className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
+    <fieldset id={id} className="min-w-0 space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
       <legend className="px-1 text-sm font-medium text-[rgb(var(--foreground))]">{title}</legend>
       {children}
     </fieldset>
@@ -51,7 +51,7 @@ function Choice<T extends string | number>({ label, value, options, labels, onCh
   return (
     <label className="flex flex-wrap items-center justify-between gap-2 text-sm">
       {label}
-      <select className={inputClass} value={value ?? ''} onChange={event => {
+      <select className={inputClass + ' max-w-full'} value={value ?? ''} onChange={event => {
         const selected = options.find(option => String(option) === event.target.value)
         if (selected !== undefined) onChange(selected)
       }}>
@@ -83,7 +83,6 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const navigation = useTranslations('Navigation')
   const report = useTranslations('SettingsReport')
   const integrationLabels = { calendar: navigation('calendar'), contacts: navigation('contacts'), tasks: navigation('tasks') }
-  const modeLabels = { both: t('both'), androidOnly: t('androidOnly'), webOnly: t('webOnly') }
   const networkLabels = { wifiOnly: t('wifiOnly'), any: t('anyNetwork') }
   const themeLabels = { system: t('followSystem'), light: t('light'), dark: t('dark') }
   const intervalLabels = {
@@ -103,6 +102,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const changing = useRef(false)
   const readSequence = useRef(0)
   const pendingRefresh = useRef<(() => Promise<void>) | null>(null)
+  const [readFailed, setReadFailed] = useState(false)
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
   const transfer = useTranslations('AndroidTransfers')
@@ -145,11 +145,15 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       try {
         const next = await readSettings(client)
         if (currentRead() && !changing.current) {
-          publishAndroidIntegrations(next.account.integrations)
+          setReadFailed(false)
+          if (!next.account.repairs?.unreadable) publishAndroidIntegrations(next.account.integrations)
           setSnapshot(next)
         }
       } catch {
-        if (currentRead() && !changing.current) setSnapshot(null)
+        if (currentRead() && !changing.current) {
+          setSnapshot(null)
+          setReadFailed(true)
+        }
       }
     }
     void refresh()
@@ -168,7 +172,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     if (command.operation === 'setBirthdaysEnabled' && (birthdays?.enabled == null || birthdays.blockedBy !== null)) return
     if (command.operation === 'setConnectedCalendarsEnabled' && !command.args.enabled) publishAndroidCalendars()
     changing.current = true
-    if (command.operation === 'setBirthdaysEnabled') readSequence.current++
+    readSequence.current++
     setBusy(true)
     setError('')
     if (command.operation === 'beginNotesHandoff') setBlockedNotes(null)
@@ -177,7 +181,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     const updateSnapshot = async () => {
       const next = await readSettings(client)
       if (stillCurrent()) {
-        publishAndroidIntegrations(next.account.integrations)
+        if (!next.account.repairs?.unreadable) publishAndroidIntegrations(next.account.integrations)
         setSnapshot(next)
       }
       return next
@@ -220,6 +224,9 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
         window.dispatchEvent(new Event('focus'))
       } else {
         await client.request(command)
+        // Launch acknowledgements precede Android's onResume snapshot.
+        if (command.operation === 'installTasksOrg' || command.operation === 'installOpenTasks' ||
+          command.operation === 'openBatterySettings' || command.operation === 'openIntegrationPermissions') return
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())
           setBirthdays({ enabled: command.args.enabled, blockedBy: null })
         await updateSnapshot()
@@ -238,6 +245,8 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
         return
       }
       if (code === 'stale') setSnapshot(null)
+      if (code !== 'stale' && (command.operation === 'resetSyncModes' || command.operation === 'enableMasterSync' ||
+        command.operation === 'hideTaskReminder')) window.dispatchEvent(new Event('focus'))
       if (command.operation === 'setBirthdaysEnabled' && (code === 'contactsSyncPaused' || code === 'contactsSyncEnabling')) {
         setBirthdays(previous => previous && { ...previous, blockedBy: code })
         return
@@ -264,16 +273,32 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void run(command)}>{label}</Button>
   )
   const account = snapshot?.account
+  const repairs = account?.useWebHome && account.activeConsent ? account.repairs : undefined
+  const modeLabels = repairs
+    ? { both: t('appAndAndroid'), androidOnly: t('justAndroid'), webOnly: t('justApp') }
+    : { both: t('both'), androidOnly: t('androidOnly'), webOnly: t('webOnly') }
   const missing = integrationTypes.filter(type => !transfers?.ready.includes(type))
   const device = snapshot?.device
+  const repair = (message: string, button: ReactNode) => (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>{message}</span>{button}</div>
+  )
+  const taskApps = repairs && (
+    <div className="flex flex-wrap gap-2">
+      {repairs.installTasksOrg && action(t('installTasksOrg'), { operation: 'installTasksOrg', args: {} })}
+      {repairs.installOpenTasks && action(t('installOpenTasks'), { operation: 'installOpenTasks', args: {} })}
+    </div>
+  )
   const port = Number(proxyPort)
   const validEndpoint = !!proxyHost.trim() && /^[0-9]+$/.test(proxyPort) && port > 0 && port <= 65535
 
   return (
     <div className="space-y-3">
-      {!snapshot && <p role="status" className="text-sm text-[rgb(var(--muted))]">{t('controlsUnavailable')}</p>}
+      {!snapshot && <div role="status" className="text-sm text-[rgb(var(--muted))]">
+        <p>{t('controlsUnavailable')}</p>
+        {readFailed && <Button type="button" size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event('focus'))}>{t('retryRead')}</Button>}
+      </div>}
       {error && <p role="alert" className="text-sm text-red-500">{error}</p>}
-      <fieldset disabled={!snapshot || busy} className="space-y-4" aria-label={experimental ? t('experimentalControls') : t('controls')}>
+      <fieldset disabled={!snapshot || busy} className="min-w-0 space-y-4" aria-label={experimental ? t('experimentalControls') : t('controls')}>
         {experimental ? (
           <>
             <SettingsGroup title={t('androidHome')}>
@@ -380,22 +405,67 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               </SettingsGroup>
             )}
             <SettingsGroup title={t('systemSync')}>
-              {integrationTypes.map(type => {
-                const current = account?.integrations[type]
-                return (
-                  <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined} className="space-y-1">
-                    <Choice label={integrationLabels[type]} value={current?.mode} options={integrationModes} labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
-                    {current && <p className="text-xs text-[rgb(var(--muted))]">{availabilityLabels[current.availability]} · {current.automatic ? t('automaticSyncOn') : t('automaticSyncOff')}</p>}
-                    {action(t(`permissions.${type}`), { operation: 'openIntegrationPermissions', args: { type } }, current?.mode === 'webOnly')}
-                  </div>
-                )
-              })}
-              <p className="text-sm text-[rgb(var(--muted))]">{t('integrationVisibility')}</p>
-              <p className="text-sm text-[rgb(var(--muted))]">{t('integrationCopies')}</p>
-              <Choice label={t('syncInterval')} value={account?.syncInterval} options={syncIntervals} labels={intervalLabels} onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
-              <Toggle label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
-              {account?.hasLegacyWifiNetwork && action(t('removeSavedWifi'), { operation: 'clearLegacyWifiNetwork', args: {} })}
-              <Toggle label={t('preferTasksOrg')} checked={device?.preferTasksOrg} onChange={enabled => void run({ operation: 'setPreferTasksOrg', args: { enabled } })} />
+              {repairs?.unreadable ? repair(t('unreadable'), action(t('resetModes'), { operation: 'resetSyncModes', args: {} })) : (
+                <>
+                  {repairs?.masterPaused && repair(t('syncPaused'), action(t('enableSync'), { operation: 'enableMasterSync', args: {} }))}
+                  {repairs?.batteryRestricted && repair(t('batteryRestricted'), action(t('batterySettings'), { operation: 'openBatterySettings', args: {} }))}
+                  {integrationTypes.map(type => {
+                    const current = account?.integrations[type]
+                    const showTasks = repairs && type === 'tasks' && current?.mode !== 'webOnly'
+                    const missing = showTasks && repairs.taskProvider === 'none'
+                    const selected = showTasks && !missing && !repairs.installTasksOrg && !repairs.installOpenTasks
+                      ? (repairs.taskProvider === 'tasksOrg' ? 'Tasks.org' : 'OpenTasks') : null
+                    return (
+                      <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined} className="space-y-1">
+                        <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode} options={integrationModes} labels={modeLabels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                        {!repairs ? (
+                          <>
+                            {current && <p className="text-xs text-[rgb(var(--muted))]">{availabilityLabels[current.availability]} · {current.automatic ? t('automaticSyncOn') : t('automaticSyncOff')}</p>}
+                            {action(t(`permissions.${type}`), { operation: 'openIntegrationPermissions', args: { type } }, current?.mode === 'webOnly')}
+                          </>
+                        ) : missing ? (
+                          <>
+                            {repairs.taskReminder
+                              ? repair(t('taskAppNeeded'), action(t('hideReminder'), { operation: 'hideTaskReminder', args: {} }))
+                              : <p className="text-sm">{t('unavailable')}</p>}
+                            {taskApps}
+                          </>
+                        ) : (
+                          <>
+                            {current?.availability === 'waiting' && <p className="text-sm">{t('waiting')}</p>}
+                            {current?.mode !== 'webOnly' && current?.availability === 'permissionRequired' &&
+                              repair(t('permissionRequired'), action(t('reviewPermission'), { operation: 'openIntegrationPermissions', args: { type } }))}
+                            {current?.mode !== 'webOnly' && current?.availability === 'unavailable' && <p className="text-sm">{t('unavailable')}</p>}
+                            {showTasks && (repairs.installTasksOrg || repairs.installOpenTasks) && (
+                              <details className="text-sm">
+                                <summary className="cursor-pointer py-2">{repairs.taskProvider === 'tasksOrg' ? 'Tasks.org' : 'OpenTasks'}</summary>
+                                {taskApps}
+                              </details>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )
+                  })}
+                  {repairs ? (
+                    <details className="text-sm">
+                      <summary className="cursor-pointer py-2">{t('modeHelp')}</summary>
+                      <p>{t('integrationVisibility')}</p>
+                      <p>{t('integrationCopies')}</p>
+                    </details>
+                  ) : (
+                    <>
+                      <p className="text-sm text-[rgb(var(--muted))]">{t('integrationVisibility')}</p>
+                      <p className="text-sm text-[rgb(var(--muted))]">{t('integrationCopies')}</p>
+                    </>
+                  )}
+                  <Choice label={repairs ? t('allInterval') : t('syncInterval')} value={account?.syncInterval} options={syncIntervals} labels={intervalLabels} onChange={seconds => void run({ operation: 'setSyncInterval', args: { seconds } })} />
+                  <Toggle label={t('syncWifiOnly')} checked={account?.syncWifiOnly} onChange={enabled => void run({ operation: 'setSyncWifiOnly', args: { enabled } })} />
+                  {account?.hasLegacyWifiNetwork && action(t('removeSavedWifi'), { operation: 'clearLegacyWifiNetwork', args: {} })}
+                  {(!repairs || (account?.integrations.tasks.mode !== 'webOnly' && repairs.taskProvider !== 'none' && !repairs.installTasksOrg && !repairs.installOpenTasks)) &&
+                    <Toggle label={t('preferTasksOrg')} checked={device?.preferTasksOrg} onChange={enabled => void run({ operation: 'setPreferTasksOrg', args: { enabled } })} />}
+                </>
+              )}
             </SettingsGroup>
             <SettingsGroup title={t('nativeNotes')}>
               <Toggle label={t('enableNativeNotes')} checked={account?.notesEnabled} onChange={enabled => void run({ operation: 'setNotesEnabled', args: { enabled } })} />

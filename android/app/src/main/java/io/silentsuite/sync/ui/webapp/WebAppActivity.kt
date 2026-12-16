@@ -94,6 +94,7 @@ class WebAppActivity : BaseActivity() {
     ) {
         permissionFlow?.onNotificationResult()?.let(::dispatchPermission)
     }
+    internal var taskReminderHidden = false
     // Rotation retains the exact request. Process death discards it instead of replaying a picker result.
     internal class ExportState : ViewModel() {
         data class Pending(val row: ExactAccountIdentity, val profile: String, val type: String, val uid: String?)
@@ -182,6 +183,7 @@ class WebAppActivity : BaseActivity() {
         val history = savedInstanceState?.takeIf {
             it.getString(STATE_PROFILE) == profile.name && it.getString(EXTRA_CREATION_ID) == row.creationId
         }
+        taskReminderHidden = history?.getBoolean(STATE_TASK_REMINDER_HIDDEN) == true
         showWebView(bundle, row, profile.name, history)
         if (webView == null || isFinishing) return
         AccountManager.get(this).addOnAccountsUpdatedListener(accountsListener, null, false, arrayOf(App.accountType))
@@ -231,6 +233,7 @@ class WebAppActivity : BaseActivity() {
         outState.putBoolean(STATE_NOTIFICATION_PENDING, permissionFlow?.notificationRequestPending == true)
         outState.putBoolean(STATE_RUNTIME_STARTED, permissionFlow?.runtimePermissionFlowStarted == true)
         val view = webView ?: return
+        outState.putBoolean(STATE_TASK_REMINDER_HIDDEN, taskReminderHidden)
         view.saveState(outState)
         outState.putString(STATE_PROFILE, boundProfile)
         outState.putString(EXTRA_CREATION_ID, boundRow?.creationId)
@@ -523,6 +526,7 @@ class WebAppActivity : BaseActivity() {
         private const val EXTRA_ACCOUNT = "account"
         private const val EXTRA_ACCOUNT_TYPE = "accountType"
         private const val EXTRA_CREATION_ID = "creationId"
+        private const val STATE_TASK_REMINDER_HIDDEN = "webapp.task_reminder_hidden"
         private const val STATE_PROFILE = "webapp.profile"
         private const val EXTRA_HOME = "webapp.home"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"

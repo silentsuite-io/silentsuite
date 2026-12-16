@@ -85,6 +85,7 @@ internal class WebSettingsChannel(
         val path = path(url)
         if (routePath == path) return
         val hadPath = routePath != null
+        if (routePath == "/settings/android/") actions.leaveAndroidSettings()
         routePath = path
         if (hadPath) {
             routeRevision++
@@ -191,13 +192,21 @@ internal class WebSettingsChannel(
             send(reply, id, error = Error.UNAVAILABLE)
             return
         }
-        val pinnedPath = if (request.operation.transfer || request.operation == Operation.beginNotesHandoff) path(view.url) else null
+        val androidSettings = path(view.url) == "/settings/android/"
+        if (request.operation.syncRepair && (!androidSettings || !actions.repairsEnabled(row))) {
+            send(reply, id, error = Error.UNAVAILABLE)
+            return
+        }
+        val pinRoute = request.operation.transfer || request.operation.syncRepair || request.operation == Operation.beginNotesHandoff ||
+            request.operation == Operation.openIntegrationPermissions || request.operation == Operation.readAccountSettings
+        val pinnedPath = if (pinRoute) path(view.url) else null
         val pinnedRevision = routeRevision
         val allowed = {
             admitted(document, settingsOnly) &&
-                (pinnedPath == null || (pinnedPath == path(view.url) && pinnedRevision == routeRevision))
+                (pinnedPath == null || (pinnedPath == path(view.url) && pinnedRevision == routeRevision)) &&
+                (!request.operation.syncRepair || actions.repairsEnabled(row))
         }
-        actions.run(row, request, allowed) { result, error ->
+        actions.run(row, request, androidSettings, allowed) { result, error ->
             if (allowed()) send(reply, id, result, error)
         }
     }
