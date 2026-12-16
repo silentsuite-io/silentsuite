@@ -46,7 +46,11 @@ internal class HostedEdits(
             val deleted = calendar.queryEvents(
                 "(${Events._ID}=? OR ${Events.ORIGINAL_ID}=?) AND ${Events.DELETED}!=0",
                 arrayOf(id.toString(), id.toString())).mapNotNull { it.id }.sorted()
-            val snapshot = deleted.joinToString(",") + "\n" + ReplicaChanges.stableSnapshot(row.content).joinToString("\n")
+            return fingerprint(row.content, deleted)
+        }
+
+        fun fingerprint(content: String, deleted: List<Long>): String {
+            val snapshot = deleted.joinToString(",") + "\n" + ReplicaChanges.stableSnapshot(content).joinToString("\n")
             return MessageDigest.getInstance("SHA-256").digest(snapshot.toByteArray()).joinToString("") { "%02x".format(it) }
         }
     }

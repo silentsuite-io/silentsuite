@@ -136,8 +136,11 @@ internal object HostedCalendarSync {
             // for accounts with no native calendars and never persist the captured token.
             sdk.collectionManager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
             val api = HostedDavHttp(http.okHttpClient, origin, requireNotNull(capture.tokenFor(origin)))
-            return HostedProjection(account, provider, binding, cache, current, api,
-                HostedDrafts(cache.hostedDraftsDirectory, binding, sdk.collectionManager)).run()
+            val drafts = HostedDrafts(cache.hostedDraftsDirectory, binding, sdk.collectionManager,
+                cache.replicaDirectory(principal.toString(), generation)) { uid ->
+                cache.collectionGet(sdk.collectionManager, uid).col
+            }
+            return HostedProjection(account, provider, binding, cache, current, api, drafts).run()
         }
     }
 }
@@ -173,7 +176,7 @@ internal class HostedProjection(
         for ((name, source) in listing.active) {
             val existing = local.singleOrNull { it.name == name }
             try {
-                project(name, existing, source)
+                project(name, existing, source, listing.retained)
             } catch (failure: StaleSyncRunException) {
                 throw failure
             } catch (failure: HostedDavFailure) {
@@ -193,7 +196,7 @@ internal class HostedProjection(
         return outcome
     }
 
-    private data class Membership(val active: Map<String, HostedSource>, val outcome: ProviderOutcome)
+    private data class Membership(val active: Map<String, HostedSource>, val retained: Set<String>, val outcome: ProviderOutcome)
 
     private fun calendarWrite(action: () -> Unit): Boolean = try {
         guard.write(cache, action)
@@ -261,7 +264,7 @@ internal class HostedProjection(
                         put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_READ)
                     })
                 } else if (opaque != null || phase == "suspending") {
-                    drafts.withdraw(calendar, name.substringAfterLast(':'), stamp, state ?: "initializing")
+                    drafts.withdraw(calendar, name.substringAfterLast(':'), stamp, state ?: "initializing", retained)
                 }
             }
             if (!completed) {
@@ -270,10 +273,10 @@ internal class HostedProjection(
                 outcome = ProviderOutcome.FAILURE
             }
         }
-        return Membership(active, outcome)
+        return Membership(active, retained, outcome)
     }
 
-    private fun project(name: String, existing: LocalCalendar?, source: HostedSource) {
+    private fun project(name: String, existing: LocalCalendar?, source: HostedSource, retained: Set<String>) {
         val writable = !source.stale && source.rights.any { it in setOf("create", "update", "delete") }
         val stamp = "${source.epoch}:${source.revision}"
         var previousStamp: String? = null
@@ -314,7 +317,7 @@ internal class HostedProjection(
         // The device may miss pause and resume entirely. Protect edits to the old
         // provider snapshot even when the first listing we see is already active.
         if (previousGrant && existing != null && (source.stale || dirty.any { it.fileName != null })) {
-            guard.write(cache) { drafts.withdraw(existing, source.id, previousStamp, "initializing") }
+            guard.write(cache) { drafts.withdraw(existing, source.id, previousStamp, "initializing", retained) }
             if (source.stale) return
             dirty = emptyList()
         }

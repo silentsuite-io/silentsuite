@@ -430,13 +430,12 @@ abstract class AndroidEvent(
         }
     }
 
-    protected open fun populateExceptions() {
-        requireNotNull(id)
-        val event = requireNotNull(event)
+    protected open fun queryExceptions() = calendar.provider.query(calendar.syncAdapterURI(Events.CONTENT_URI),
+            null, Events.ORIGINAL_ID + "=?", arrayOf(requireNotNull(id).toString()), null)
 
-        calendar.provider.query(calendar.syncAdapterURI(Events.CONTENT_URI),
-                null,
-                Events.ORIGINAL_ID + "=?", arrayOf(id.toString()), null)?.use { c ->
+    protected open fun populateExceptions() {
+        val event = requireNotNull(event)
+        queryExceptions()?.use { c ->
             while (c.moveToNext()) {
                 val values = c.toValues(true)
                 try {

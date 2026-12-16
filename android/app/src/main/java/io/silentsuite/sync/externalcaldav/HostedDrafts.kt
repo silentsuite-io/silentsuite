@@ -7,6 +7,7 @@ import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.util.AtomicFile
 import at.bitfire.ical4android.Event
+import com.etebase.client.Collection
 import com.etebase.client.CollectionManager
 import com.etebase.client.ItemMetadata
 import io.silentsuite.sync.clearPendingUploads
@@ -18,7 +19,13 @@ import java.io.StringReader
 import java.util.UUID
 
 /** Device-only SDK collection key and ciphertext under the account's sign-out cleanup fence. */
-internal class HostedDrafts(private val root: File, private val binding: UUID, private val manager: CollectionManager) {
+internal class HostedDrafts(
+    private val root: File,
+    private val binding: UUID,
+    private val manager: CollectionManager,
+    private val replicaDirectory: File,
+    private val cachedReplica: (String) -> Collection? = { null },
+) {
     private val directory = File(root, binding.toString())
 
     private fun save(file: File, bytes: ByteArray) {
@@ -81,7 +88,7 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
             arrayOf(id.toString(), id.toString())).mapNotNull { it.id }.sorted()
         if (current.event?.uid.isNullOrBlank()) current.event?.uid = "local-$id"
         val data = JSONObject().put("binding", binding.toString()).put("source", source).put("row", file.name)
-            .put("ics", current.content).put("stamp", stamp)
+            .put("ics", current.content).put("stamp", stamp).put("occurrence", current.hostedOccurrence)
             .put("target", current.fileName ?: current.hostedDraftTarget).put("version", current.eTag)
             .put("held", current.hostedBase?.takeIf { it.startsWith("held:") }).put("intent", current.hostedProposal)
             .put("deviceRow", current.fileName == null).put("deleted", id in deleted).put("deletedExceptions", org.json.JSONArray(deleted.filter { it != id }))
@@ -111,38 +118,46 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
         calendar.update(ContentValues().apply { putNull(Calendars.CAL_SYNC7) })
     }
 
-    private fun removeForeignRows(calendar: LocalCalendar) {
-        val events = calendar.eventsSyncURI()
-        val origin = LocalEvent.COLUMN_LINKED_ORIGIN
-        val foreign = "${Events.CALENDAR_ID}=? AND $origin LIKE 'linked-v1:%' AND $origin!=?"
-        val args = arrayOf(calendar.id.toString(), "linked-v1:${calendar.name}")
-        val masters = requireNotNull(calendar.provider.query(events, arrayOf(Events._ID),
-            "$foreign AND ${Events.ORIGINAL_ID} IS NULL", args, null)).use { cursor ->
-            buildList { while (cursor.moveToNext()) add(cursor.getLong(0).toString()) }
+    private fun saveMoved(origin: String, snapshot: HostedMovedRows.Snapshot, retained: Set<String>) {
+        if (origin.startsWith("hosted:")) {
+            val source = origin.removePrefix("hosted:$binding:")
+            // Only a source listed for this exact account binding can recover its content.
+            if (source !in retained) return
+            val file = File(File(directory, source), snapshot.row.toString())
+            val data = JSONObject().put("binding", binding.toString()).put("source", source).put("row", file.name)
+                .put("ics", snapshot.ics).put("target", snapshot.target).put("occurrence", snapshot.occurrence)
+                .put("unchangedMove", snapshot.unchanged).put("movedRow", snapshot.row)
+                .put("intent", snapshot.intent).put("held", "held:check provider:")
+                .put("deviceRow", snapshot.deviceRow)
+                .put("deleted", snapshot.row in snapshot.deleted)
+                .put("deletedExceptions", org.json.JSONArray(snapshot.deleted.filter { it != snapshot.row }))
+                .put("fingerprint", HostedEdits.fingerprint(snapshot.ics, snapshot.deleted))
+            save(file, key.cacheSaveWithContent(key.create(ItemMetadata(), data.toString())))
+        } else {
+            // Replica proposals use the replica's collection key and its existing
+            // discardable drafts. The hosted calendar has no right to publish them.
+            require(origin.matches(Regex("[A-Za-z0-9_-]+")))
+            ReplicaMembership(replicaDirectory).use { membership ->
+                val collection = requireNotNull(membership.archiveCollection(manager, origin) ?: cachedReplica(origin))
+                check(collection.collectionType == ExternalCalDavWire.COLLECTION_TYPE)
+                val localKey = collection.uid != origin
+                check(!localKey || membership.removed(origin))
+                ReplicaJournal(File(replicaDirectory, "$origin.db"), manager.getItemManager(collection), localKey).use { journal ->
+                    val deletions = if (snapshot.row in snapshot.deleted) "master" else snapshot.deleted.joinToString(",")
+                    journal.holdMoved(snapshot.row, snapshot.target, snapshot.ics, deletions)
+                }
+            }
         }
-        // A moved series belongs to its original source. Remove it locally, including
-        // exceptions without their own marker. Recheck ownership in the delete transaction.
-        for (master in masters) {
-            calendar.provider.applyBatch(arrayListOf(
-                ContentProviderOperation.newAssertQuery(events).withExpectedCount(1)
-                    .withSelection("$foreign AND ${Events.ORIGINAL_ID} IS NULL AND ${Events._ID}=?", args + master).build(),
-                ContentProviderOperation.newDelete(events).withSelection(
-                    "${Events.CALENDAR_ID}=? AND (${Events._ID}=? OR ${Events.ORIGINAL_ID}=?)",
-                    arrayOf(calendar.id.toString(), master, master)).build()
-            ))
-        }
-        // Calendar apps can also move an individual exception.
-        calendar.provider.delete(events, "$foreign AND ${Events.ORIGINAL_ID} IS NOT NULL", args)
     }
 
     // CAL_SYNC6 survives a process exit between the encrypted save and the guarded provider delete.
-    fun withdraw(calendar: LocalCalendar, source: String, stamp: String?, status: String) {
+    fun withdraw(calendar: LocalCalendar, source: String, stamp: String?, status: String, retained: Set<String>) {
         calendar.update(ContentValues().apply {
             put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_READ)
             put(Calendars.CALENDAR_DISPLAY_NAME, "CalDAV ($status)")
             put(Calendars.CAL_SYNC6, "suspending")
         })
-        removeForeignRows(calendar)
+        HostedMovedRows(calendar).retire { origin, snapshot -> saveMoved(origin, snapshot, retained) }
         finishPublication(calendar, source)
         // The atomic delete also checks the row's calendar and pending changes.
         for (row in calendar.linkedMasters()) {
@@ -206,6 +221,21 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
                 write { remove(file) }
                 continue
             }
+            if (data.has("movedRow")) {
+                // Capture and CalendarProvider deletion are separate commits. A retry
+                // can still replace the encrypted copy while the moved row exists.
+                val present = requireNotNull(calendar.provider.query(calendar.eventsSyncURI(), arrayOf(Events._ID),
+                    "${Events._ID}=?", arrayOf(data.getLong("movedRow").toString()), null)).use { it.moveToFirst() }
+                if (present) continue
+                if (data.optBoolean("unchangedMove")) {
+                    write { remove(file) }
+                    continue
+                }
+                if (target == null && data.has("occurrence")) {
+                    status = "check provider"
+                    continue
+                }
+            }
             val intent = intent(data)
             var reason = data.optString("held").takeIf { it.startsWith("held:") }
                 ?.removePrefix("held:")?.substringBefore(':') ?: "conflict"
@@ -248,7 +278,8 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
             }
             val event = Event.eventsFromReader(StringReader(data.getString("ics"))).single()
             write {
-                LocalEvent(calendar, event, null, null).addHostedDraft(marker, target, reason, data.getString("fingerprint"))
+                LocalEvent(calendar, event, null, null).addHostedDraft(marker, target, reason, data.getString("fingerprint"),
+                    data.optString("occurrence").takeIf { it.isNotEmpty() })
                 finishPublication(calendar, source.id)
             }
             status = "$reason, saved on device"
