@@ -205,7 +205,7 @@ function splitParams(paramStr: string): string[] {
 }
 
 /** Read ACTION, TRIGGER and DESCRIPTION from one complete VALARM block's own lines. */
-function parseVAlarmBlock(block: string[]): VAlarm {
+export function parseVAlarmBlock(block: string[]): VAlarm {
   const alarm: VAlarm = { action: '', trigger: '' };
   let depth = 0;
   for (const line of block) {

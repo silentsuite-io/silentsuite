@@ -184,12 +184,20 @@ internal class WebSettingsChannel(
             send(reply, id, error = Error.INVALID)
             return
         }
+        if (request.operation == Operation.refreshAfterInvitation && path(view.url) != "/settings/sharing/") {
+            send(reply, id, error = Error.UNAVAILABLE)
+            return
+        }
+        if (request.operation.transfer && path(view.url) != "/settings/android/") {
+            send(reply, id, error = Error.UNAVAILABLE)
+            return
+        }
         val androidSettings = path(view.url) == "/settings/android/"
         if (request.operation.syncRepair && (!androidSettings || !actions.repairsEnabled(row))) {
             send(reply, id, error = Error.UNAVAILABLE)
             return
         }
-        val pinRoute = request.operation.syncRepair || request.operation == Operation.beginNotesHandoff ||
+        val pinRoute = request.operation.transfer || request.operation.syncRepair || request.operation == Operation.beginNotesHandoff ||
             request.operation == Operation.openIntegrationPermissions || request.operation == Operation.readAccountSettings
         val pinnedPath = if (pinRoute) path(view.url) else null
         val pinnedRevision = routeRevision

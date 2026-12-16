@@ -17,7 +17,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
-import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { hiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import { canWriteCollection } from '@/app/lib/collection-access'
@@ -772,6 +772,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         // Update the master event directly
         const masterIndex = events.findIndex((e) => e.id === id)
         const updated = { ...mergeEventPatch(master, patch), updated: now, revision: undefined }
+        if (!('exceptions' in patch) && master.exceptions.length) {
+          updated.exceptions = shiftRecurrenceExclusions(master, master, updated, master.exceptions)
+        }
         const next = [...events]
         next[masterIndex] = updated
         set({ events: next })
@@ -961,6 +964,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
   importEvents: async (newEvents: NewCalendarEvent[], facts?: ImportFacts) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
     if (newEvents.length === 0) return 0
+    const importEpoch = getAccountEpoch()
     for (const newEvent of newEvents) {
       if (isConnectedId((newEvent as CalendarEvent).id)) throw new Error('Copying a connected event is unavailable.')
       assertUserWritableCalendar(newEvent.calendarId ?? defaultCalendarId())
@@ -997,6 +1001,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       }
     })
 
+    // Register before publishing so edits and deletes can wait for each assigned item id.
+    const pending = new Map(events.map(event => [event.id, trackCreate(event.id)]))
     // Optimistic local update — add all at once
     set((state) => ({ events: [...state.events, ...events] }))
 
@@ -1013,6 +1019,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         })
 
         for (const [targetCollectionUid, positions] of groups) {
+          if (!isCurrentAccountEpoch(importEpoch)) break
           const validPositions: number[] = []
           const contents: Array<{ content: string; tempId: string }> = []
           for (const position of positions) {
@@ -1039,6 +1046,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
             continue
           }
           if (uids.filter(Boolean).length < contents.length) uncertain = true
+          if (!isCurrentAccountEpoch(importEpoch)) break
           // Each acknowledged event takes its item id for this concrete collection and keeps its own VEVENT UID.
           const itemIds = new Map<string, string>()
           validPositions.forEach((position, index) => {
@@ -1058,12 +1066,18 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
               } : e
             }),
           }))
+          for (const [tempId, uid] of itemIds) {
+            pending.get(tempId)?.(uid)
+            pending.delete(tempId)
+          }
         }
       } catch (err) {
         console.error('[calendar-store] Failed to batch import events', getSafeErrorDetails(err))
       }
     }
 
+    for (const settle of pending.values()) settle(null)
+    assertCurrentAccountEpoch(importEpoch)
     if (acknowledged.size === events.length) return events.length
     const unsaved = events.map((_, position) => position).filter((position) => !acknowledged.has(position))
     // Unacknowledged temp events would vanish on the next refresh; the importer keeps their input.

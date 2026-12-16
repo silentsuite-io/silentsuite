@@ -419,6 +419,41 @@ describe('the note store and sync rows read before its own accepted writes', () 
     expect(storedNote(item.uid)).toMatchObject({ title: SAVED_TITLE, revision: replayed.etag })
   })
 
+  async function loseReplayReply() {
+    let lost = false
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await server.handle(url, options)
+      if (!lost && String(options?.method).toLowerCase() === 'post' && /item\/transaction\/?$/.test(new URL(url).pathname)) {
+        lost = true
+        throw new TypeError('Network request failed')
+      }
+      return response
+    }
+    expect((await replayQueue()).map((result) => result.success)).toEqual([false])
+    expect(lost).toBe(true)
+  }
+
+  it('ignores a same-text revision proved before a lost replay reply but accepts a newer edit', async () => {
+    const { account, collection, item, queued } = await queueOfflineEdit()
+    const manager = account.getCollectionManager().getItemManager(collection)
+    const same = (await manager.fetch(item.uid))._clone()
+    await same.setMeta({ ...same.getMeta() })
+    await manager.transaction([same])
+    const page = await readNotebookPage(account, collection)
+    expect(page.revisions).toEqual([same.etag])
+    await loseReplayReply()
+    expect((await manager.fetch(item.uid)).getMeta().name).toBe(SAVED_TITLE)
+    expect((await replayQueue()).map((result) => result.success)).toEqual([true])
+    await page.deliver()
+    expect(storedNote(item.uid)).toBe(queued)
+
+    const newer = (await manager.fetch(item.uid))._clone()
+    await newer.setMeta({ ...newer.getMeta(), name: LATEST_TITLE })
+    await manager.transaction([newer])
+    await (await readNotebookPage(account, collection)).deliver()
+    expect(storedNote(item.uid)).toMatchObject({ title: LATEST_TITLE, revision: newer.etag })
+  })
+
   it.each([
     ['at its base', false],
     ['at the revision it proved', true],
@@ -508,18 +543,9 @@ describe('the note store and sync rows read before its own accepted writes', () 
     const page = await readNotebookPage(account, collection)
     expect(page.revisions).toEqual([item.etag])
     // The first replay's delete lands on the server, and its response is lost.
-    let lost = false
-    EtebaseRequest.default = async (url: string, options: any) => {
-      const response = await server.handle(url, options)
-      if (!lost && String(options?.method).toLowerCase() === 'post' && /item\/transaction\/?$/.test(new URL(url).pathname)) {
-        lost = true
-        throw new TypeError('Network request failed')
-      }
-      return response
-    }
-    expect((await replayQueue()).map((result) => result.success)).toEqual([false])
+    await loseReplayReply()
     const tombstone = await account.getCollectionManager().getItemManager(collection).fetch(item.uid)
-    expect([lost, tombstone.isDeleted, (await getAll(queueGuard())).map((entry: any) => entry.type)]).toEqual([true, true, ['delete']])
+    expect([tombstone.isDeleted, (await getAll(queueGuard())).map((entry: any) => entry.type)]).toEqual([true, ['delete']])
 
     // The next replay finds the note already deleted, sends nothing, and records the delete as landed.
     const sent = server.transactions.length

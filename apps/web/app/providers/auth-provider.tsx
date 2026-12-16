@@ -29,7 +29,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const restoreSession = useAuthStore((s) => s.restoreSession)
   const fetchSubscription = useAuthStore((s) => s.fetchSubscription)
   const retryBillingConnection = useAuthStore((s) => s.retryBillingConnection)
-  const isDegraded = useAuthStore((s) => s.isDegraded())
+  // A subscription read can succeed while the restored user still lacks a confirmed identity.
+  const retryUser = useAuthStore((s) => s.isAuthenticated && (s.isDegraded() || (s.user?.planId === 'unknown' && !s.user.email)) ? s.user : null)
   const desktopCheckAt = useAuthStore((s) => s.desktopCheckAt)
   const [isInitialized, setIsInitialized] = useState(false)
   const retryTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -63,9 +64,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Auto-retry billing connection when in degraded mode
   useEffect(() => {
-    if (!isDesktopBundle && isDegraded && isInitialized) {
+    if (!isDesktopBundle && retryUser && isInitialized) {
       retryTimerRef.current = setInterval(() => {
-        retryBillingConnection()
+        if (useAuthStore.getState().user === retryUser) void retryBillingConnection()
       }, DEGRADED_RETRY_INTERVAL_MS)
     }
     return () => {
@@ -74,7 +75,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         retryTimerRef.current = null
       }
     }
-  }, [isDegraded, isInitialized, retryBillingConnection])
+  }, [retryUser, isInitialized, retryBillingConnection])
 
   if (!isInitialized) {
     return <LoadingSpinner />

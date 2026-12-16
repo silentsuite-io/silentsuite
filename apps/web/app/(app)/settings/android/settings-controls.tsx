@@ -104,6 +104,8 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const [readFailed, setReadFailed] = useState(false)
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
+  const transfer = useTranslations('AndroidTransfers')
+  const [transfers, setTransfers] = useState<(AndroidSettingsResult<'readTransfers'> & { offset: number }) | null>(null)
   const notes = useTranslations('AndroidNotes')
   const [busy, setBusy] = useState(false)
   const router = useRouter()
@@ -128,6 +130,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
         pendingRefresh.current = refresh
         return
       }
+      setTransfers(null)
       const request = ++readSequence.current
       const epoch = getAccountEpoch()
       const currentRead = () => clientRef.current === client && request === readSequence.current && isCurrentAccountEpoch(epoch)
@@ -182,6 +185,17 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       return next
     }
     try {
+      setTransfers(null)
+      if (command.operation === 'readTransfers') {
+        const page = await client.request(command)
+        if (stillCurrent()) setTransfers({ ...page, offset: command.args.offset })
+        return
+      }
+      if (command.operation === 'importCollection' || command.operation === 'exportData') {
+        // Android reports completion. A picker launch alone says nothing about the result.
+        await client.request(command)
+        return
+      }
       if (command.operation === 'setSystemSync') {
         await changeAndroidIntegration(command.args.type, async () => {
           if (!stillCurrent()) return
@@ -260,6 +274,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const modeLabels = repairs
     ? { both: t('appAndAndroid'), androidOnly: t('justAndroid'), webOnly: t('justApp') }
     : { both: t('both'), androidOnly: t('androidOnly'), webOnly: t('webOnly') }
+  const missing = integrationTypes.filter(type => !transfers?.ready.includes(type))
   const device = snapshot?.device
   const repair = (message: string, button: ReactNode) => (
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>{message}</span>{button}</div>
@@ -339,6 +354,47 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 {action(t('removeAccount'), { operation: 'reviewRemoveAccount', args: {} }, account?.canRemoveAccount === false)}
               </div>
             </SettingsGroup>
+            {account?.useWebHome && (
+              <SettingsGroup title={transfer('title')} id="transfers">
+                {!transfers ? action(transfer('show'), { operation: 'readTransfers', args: { offset: 0 } }) : (
+                  <>
+                    <p className="text-sm text-[rgb(var(--muted))]">{transfer('warning')}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {transfers.ready.map(type => (
+                        <span key={type}>
+                          {action(transfer('exportType', { type: integrationLabels[type], format: type === 'contacts' ? 'VCF' : 'ICS' }),
+                            { operation: 'exportData', args: { type } })}
+                        </span>
+                      ))}
+                      {!missing.length && (
+                        <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal"
+                          onClick={() => void run({ operation: 'exportData', args: { type: 'zip' } })}>
+                          {transfer('zip')}
+                        </Button>
+                      )}
+                    </div>
+                    {missing.length > 0 && (
+                      <p className="text-sm text-[rgb(var(--muted))]">
+                        {transfer('missing', { types: missing.map(type => integrationLabels[type]).join(', ') })}
+                      </p>
+                    )}
+                    {transfers.collections.map(({ uid, name, type, writable }) => (
+                      <div key={uid} role="group" aria-label={name || transfer('unnamed')} className="space-y-2 border-t border-[rgb(var(--border))] pt-3">
+                        <p className="break-words text-sm">{name || transfer('unnamed')} · {integrationLabels[type]}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {writable && action(transfer('import'), { operation: 'importCollection', args: { type, uid } })}
+                          {action(transfer('export'), { operation: 'exportData', args: { type, uid } })}
+                        </div>
+                      </div>
+                    ))}
+                    <div className="flex flex-wrap gap-2">
+                      {transfers.offset > 0 && action(transfer('previous'), { operation: 'readTransfers', args: { offset: transfers.offset - 6 } })}
+                      {transfers.more && action(transfer('next'), { operation: 'readTransfers', args: { offset: transfers.offset + 6 } })}
+                    </div>
+                  </>
+                )}
+              </SettingsGroup>
+            )}
             <SettingsGroup title={t('systemSync')}>
               {repairs?.unreadable ? repair(t('unreadable'), action(t('resetModes'), { operation: 'resetSyncModes', args: {} })) : (
                 <>
@@ -421,7 +477,21 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 {action(t('reviewUnsyncedNotes'), { operation: 'openUnsyncedNotes', args: {} }, account?.hasUnsyncedNotes === false)}
               </div>
             </SettingsGroup>
-            <SettingsGroup title={t('helpAdvanced')}>
+            <SettingsGroup title={t('helpAbout')}>
+              {device && <p className="text-sm">SilentSuite {device.appVersion}</p>}
+              <div className="flex flex-wrap gap-x-4 text-sm text-[rgb(var(--primary-text))] underline">
+                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/apps/android">{t('guide')}</a>
+                <a className="touch-target" href="https://docs.silentsuite.io/user-guide/faq">{t('faq')}</a>
+                <a className="touch-target" href="https://github.com/silentsuite-io/silentsuite">{t('source')}</a>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {action(report('title'), { operation: 'reportProblem', args: {} })}
+                {action(report('kindFeature'), { operation: 'requestFeature', args: {} })}
+                {action(t('debugInfo'), { operation: 'openDebugInfo', args: {} })}
+                {action(t('licenses'), { operation: 'openLicenses', args: {} })}
+              </div>
+            </SettingsGroup>
+            <SettingsGroup title={t('advanced')}>
               <Toggle label={t('useProxy')} checked={device?.proxyEnabled} onChange={enabled => void run({ operation: 'setNativeProxy', args: { enabled } })} />
               {device?.proxyConfigured && <p className="text-sm text-[rgb(var(--muted))]">{t('proxySaved')}</p>}
               <label className="block text-sm">{t('proxyHost')}<Input value={proxyHost} maxLength={253} onChange={event => setProxyHost(event.target.value)} /></label>
@@ -432,9 +502,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               <Toggle label={t('logToFile')} checked={device?.logToFile} onChange={enabled => void run({ operation: 'setLogToFile', args: { enabled } })} />
               <Toggle label={t('verboseLogging')} checked={device?.verboseLogging} onChange={enabled => void run({ operation: 'setVerboseLogging', args: { enabled } })} />
               <div className="flex flex-wrap gap-2">
-                {action(report('title'), { operation: 'reportProblem', args: {} })}
                 {action(t('schedulingDiagnostics'), { operation: 'openSchedulingDiagnostics', args: {} })}
-                {action(t('debugInfo'), { operation: 'openDebugInfo', args: {} })}
               </div>
             </SettingsGroup>
           </>

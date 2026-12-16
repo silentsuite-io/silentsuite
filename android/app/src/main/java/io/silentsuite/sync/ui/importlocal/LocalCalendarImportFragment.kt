@@ -24,6 +24,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
+import io.silentsuite.sync.ui.webapp.WebTransfers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -225,10 +226,11 @@ class LocalCalendarImportFragment : ListFragment() {
         )
         progressDialog.show()
         val applicationContext = requireContext().applicationContext
+        val profile = requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE)
 
         lifecycleScope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { doImportEvents(fromCalendar, progressDialog, identity, applicationContext) }
+                withContext(Dispatchers.IO) { doImportEvents(fromCalendar, progressDialog, identity, applicationContext, profile) }
             } finally {
                 importInProgress = false
             }
@@ -251,9 +253,11 @@ class LocalCalendarImportFragment : ListFragment() {
         progressDialog: Dialog,
         identity: CollectionLifecycleIdentity,
         applicationContext: Context,
+        profile: String?,
     ): ResultFragment.ImportResult {
         try {
-            if (!identity.validate(applicationContext)) return staleImportResult()
+            val current = WebTransfers.importGuard(applicationContext, identity, profile)
+            if (!current()) return staleImportResult()
             val provider = applicationContext.contentResolver.acquireContentProviderClient(CalendarContract.CONTENT_URI)
                 ?: throw Exception("Could not acquire calendar provider")
             try {
@@ -269,7 +273,7 @@ class LocalCalendarImportFragment : ListFragment() {
                 val source = AndroidCalendar.findByID(fromCalendar.account, provider, LocalCalendar.Factory, fromCalendar.id)
                 val progressBar = ProgressDialogHelper.getProgressBar(progressDialog)
                 return DeviceImporter.copyCalendar(source, localCalendar,
-                    stillCurrent = { identity.validate(applicationContext) },
+                    stillCurrent = current,
                     progress = { done, total ->
                         activity?.runOnUiThread {
                             progressBar.max = total

@@ -1,0 +1,74 @@
+{
+  "timeZone": "America/New_York",
+  "now": "2026-03-07T00:00:00Z",
+  "until": "2026-03-12T00:00:00Z",
+  "cases": [
+    {
+      "name": "Local 09:00 across DST with an exclusion, cancellation and move",
+      "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:E\r\nDTSTART;TZID=America/New_York:20260307T090000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=America/New_York:20260309T090000\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:E\r\nRECURRENCE-ID:20260310T130000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:E\r\nRECURRENCE-ID:20260311T130000Z\r\nDTSTART:20260311T150000Z\r\nEND:VEVENT\r\nEND:VCALENDAR",
+      "previous": [
+        ["E_1773147600000_-PT15M", "2026-03-10T12:45:00Z"],
+        ["E_1773234000000_-PT15M", "2026-03-11T12:45:00Z"]
+      ],
+      "expected": [
+        ["E_1772892000000_-PT15M", "2026-03-07T13:45:00Z"],
+        ["E_1772974800000_-PT15M", "2026-03-08T12:45:00Z"],
+        ["E_1773234000000_-PT15M", "2026-03-11T14:45:00Z"]
+      ],
+      "cancel": ["E_1773147600000_-PT15M", "E_1773234000000_-PT15M"]
+    },
+    {
+      "name": "All-day starts use local midnight",
+      "ics": "BEGIN:VEVENT\r\nUID:D\r\nDTSTART;VALUE=DATE:20260309\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:PT0S\r\nEND:VALARM\r\nEND:VEVENT",
+      "expected": [["D_1773028800000_PT0S", "2026-03-09T04:00:00Z"]]
+    },
+    {
+      "name": "An absolute alarm fires once for a series",
+      "ics": "BEGIN:VEVENT\r\nUID:A\r\nDTSTART:20260308T090000Z\r\nRRULE:FREQ=DAILY\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20260307T100000Z\r\nEND:VALARM\r\nEND:VEVENT",
+      "expected": [["A_absolute_0_20260307T100000Z", "2026-03-07T10:00:00Z"]]
+    },
+    {
+      "name": "A task due date alone stays silent",
+      "ics": "BEGIN:VTODO\r\nUID:T\r\nDUE:20260308T100000Z\r\nEND:VTODO",
+      "expected": []
+    },
+    {
+      "name": "Only the explicit end trigger uses DUE when DTSTART is absent",
+      "ics": "BEGIN:VTODO\r\nUID:T\r\nDUE:20260308T100000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT30M\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:-PT5M\r\nEND:VALARM\r\nEND:VTODO",
+      "expected": [["task:T_1772964000000_-PT5M_end_1", "2026-03-08T09:55:00Z"]]
+    },
+    {
+      "name": "Task completion cancels the previous reminder",
+      "ics": "BEGIN:VTODO\r\nUID:T\r\nSTATUS:COMPLETED\r\nDTSTART:20260308T100000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT30M\r\nEND:VALARM\r\nEND:VTODO",
+      "previous": [["task:T_1772964000000_-PT30M", "2026-03-08T09:30:00Z"]],
+      "expected": [],
+      "cancel": ["task:T_1772964000000_-PT30M"]
+    },
+    {
+      "name": "Task duration keeps wall time over DST and an unchanged ID stays scheduled",
+      "ics": "BEGIN:VTODO\r\nUID:S\r\nDTSTART;TZID=America/New_York:20260307T090000\r\nDURATION:P1D\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:PT0S\r\nEND:VALARM\r\nEND:VTODO",
+      "previous": [["task:S_1772892000000_PT0S_end_0", "2026-03-08T13:00:00Z"]],
+      "expected": [["task:S_1772892000000_PT0S_end_0", "2026-03-08T13:00:00Z"]]
+    },
+    {
+      "name": "A task series skips excluded and completed slots and follows a moved due date",
+      "ics": "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:T\r\nDTSTART:20260307T090000Z\r\nDUE:20260307T100000Z\r\nRRULE:FREQ=DAILY;COUNT=4\r\nEXDATE:20260308T090000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;RELATED=END:PT0S\r\nEND:VALARM\r\nEND:VTODO\r\nBEGIN:VTODO\r\nUID:T\r\nRECURRENCE-ID:20260309T090000Z\r\nPERCENT-COMPLETE:100\r\nEND:VTODO\r\nBEGIN:VTODO\r\nUID:T\r\nRECURRENCE-ID:20260310T090000Z\r\nDTSTART:20260310T130000Z\r\nDUE:20260310T150000Z\r\nEND:VTODO\r\nEND:VCALENDAR",
+      "expected": [
+        ["task:T_1772874000000_PT0S_end_0", "2026-03-07T10:00:00Z"],
+        ["task:T_1773133200000_PT0S_end_0", "2026-03-10T15:00:00Z"]
+      ]
+    },
+    {
+      "name": "An absolute task alarm needs no start or due date",
+      "ics": "BEGIN:VTODO\r\nUID:U\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER;VALUE=DATE-TIME:20260307T100000Z\r\nEND:VALARM\r\nEND:VTODO",
+      "expected": [["task:U_absolute_0_20260307T100000Z", "2026-03-07T10:00:00Z"]]
+    },
+    {
+      "name": "Deletion removes all pending IDs",
+      "ics": null,
+      "previous": [["D_1773028800000_PT0S", "2026-03-09T04:00:00Z"]],
+      "expected": [],
+      "cancel": ["D_1773028800000_PT0S"]
+    }
+  ]
+}

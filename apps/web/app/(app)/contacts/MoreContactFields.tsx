@@ -10,7 +10,7 @@ type Values = Pick<Contact, 'name' | 'addresses' | 'departments' | 'unknownPrope
 const input = 'min-w-0 w-full rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm'
 const button = 'min-h-11 rounded px-2 text-sm text-[rgb(var(--primary-text))]'
 
-function fieldsOf(values: Values) {
+function fieldsOf(values: Values, editing: boolean) {
   const rows: { field: Field; index: number; value: string; label?: string }[] = []
   if (values.name.additional) rows.push({ field: 'additional', index: 0, value: unescapeVCardText(values.name.additional) })
   values.departments?.forEach((value, index) => rows.push({ field: 'department', index, value }))
@@ -19,7 +19,7 @@ function fieldsOf(values: Values) {
       if (address[field]) rows.push({ field, index, value: unescapeVCardText(address[field]), label: address.street || address.type })
     }
   })
-  return [...rows, ...extendedRows(values.unknownProperties ?? [])]
+  return [...rows, ...extendedRows(values.unknownProperties ?? [], editing)]
 }
 
 export function MoreContactFields({ values, onChange, immediate = false }: {
@@ -28,11 +28,12 @@ export function MoreContactFields({ values, onChange, immediate = false }: {
   immediate?: boolean
 }) {
   const t = useTranslations('ContactFields')
+  const contacts = useTranslations('ContactsPage')
   const [open, setOpen] = useState(false)
   const [adding, setAdding] = useState<Field | null>(null)
   const [addressIndex, setAddressIndex] = useState(0)
   const [newLabel, setNewLabel] = useState('')
-  const rows = fieldsOf(values)
+  const rows = fieldsOf(values, !!onChange)
   const lines = values.unknownProperties ?? []
 
   function update(field: Field, index: number, value: string) {
@@ -86,7 +87,7 @@ export function MoreContactFields({ values, onChange, immediate = false }: {
           const href = ['website', 'social', 'im', 'calendar', 'calendarAddress', 'availability', 'directory'].includes(field) && safeFieldHref(value)
           return <div key={key} className="text-sm [overflow-wrap:anywhere]">
             <span className="text-[rgb(var(--muted))]">{title}{label ? ' (' + (Object.values(typeOptions).some(options => options.includes(label)) ? t('types.' + label) : label) + ')' : ''}</span>{' '}
-            {href ? <a href={href} rel="noreferrer" className="underline">{value}</a> : <span>{value}</span>}
+            {href ? <a href={href} rel="noreferrer" className="underline">{value}</a> : <span>{field === 'kind' && value.toLowerCase() === 'org' ? contacts('organization') : value}</span>}
           </div>
         }
         return <div key={key} className="space-y-1">

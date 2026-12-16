@@ -1,5 +1,6 @@
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import LoginPage from '../page'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
@@ -55,7 +56,7 @@ afterEach(cleanup)
 
 describe('LoginPage session restore retry', () => {
   it('offers Retry after automatic restore gives up, and keeps the login form', () => {
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     expect(screen.getByRole('alert')).toHaveTextContent(/retry restoring your session/i)
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
@@ -65,7 +66,7 @@ describe('LoginPage session restore retry', () => {
 
   it('does not offer Retry for other errors', () => {
     useAuthStore.setState({ error: 'Invalid email or password. Please try again.' })
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
@@ -77,7 +78,7 @@ describe('LoginPage session restore retry', () => {
       await pending.promise
       useAuthStore.setState({ isLoading: false, isAuthenticated: true })
     })
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     const retrying = await screen.findByRole('button', { name: 'Retrying...' })
@@ -99,7 +100,7 @@ describe('LoginPage session restore retry', () => {
       await Promise.resolve()
       useAuthStore.setState({ isLoading: false, error: mocks.message })
     })
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
@@ -114,7 +115,7 @@ describe('LoginPage session restore retry', () => {
       await Promise.resolve()
       useAuthStore.setState({ isLoading: false })
     })
-    render(<LoginPage />)
+    renderWithIntl(<LoginPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: /retry/i })).not.toBeInTheDocument())

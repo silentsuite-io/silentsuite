@@ -141,8 +141,13 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(Promise.all([
     dropUnusedEntries().catch(() => []),
     dropAppShell().catch(() => caches.delete('app-shell').catch(() => {}).then(() => [])),
-  ]).then(([pages, shell]) => {
-    for (const url of new Set([...shell, ...pages])) keepPage(url).catch(() => {})
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => []),
+  ]).then(([pages, shell, windows]) => {
+    // The first page in a new tab may have loaded before this worker took control.
+    const open = windows.map(client => new URL(client.url))
+      .filter(url => isAppPage(url) && APP_PAGE.test(url.pathname))
+      .map(url => url.origin + url.pathname)
+    for (const url of new Set([...shell, ...pages, ...open])) keepPage(url).catch(() => {})
   }))
 })
 
@@ -154,10 +159,12 @@ const keeping = new Set()
 
 self.addEventListener('fetch', (event) => {
   const { request } = event
-  if (request.method !== 'GET' || request.headers.get('RSC') !== '1') return
+  if (request.method !== 'GET') return
   if (request.headers.has('Next-Router-Prefetch') || request.headers.has('Next-Router-Segment-Prefetch')) return
   const url = new URL(request.url)
-  if (!isAppPage(url)) return
+  if (!isAppPage(url) || !APP_PAGE.test(url.pathname)) return
+  // For a direct visit with query values, fetch a clean document separately.
+  if (request.headers.get('RSC') !== '1' && !(request.mode === 'navigate' && url.search)) return
   const page = url.origin + url.pathname
   if (keeping.has(page)) return
   keeping.add(page)

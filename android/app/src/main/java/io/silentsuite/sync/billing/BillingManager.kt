@@ -295,7 +295,7 @@ class BillingManager private constructor() {
         val notification = NotificationUtils.newBuilder(context, NotificationUtils.CHANNEL_SYNC_STATUS)
             .setSmallIcon(R.drawable.ic_sync_dark)
             .setContentTitle("SilentSuite")
-            .setContentText("Unable to verify subscription — sync continues")
+            .setContentText(context.getString(R.string.subscription_check_warning))
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .build()

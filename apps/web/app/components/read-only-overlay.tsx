@@ -74,7 +74,7 @@ export function ReadOnlyBanner() {
       {!isAndroidBundle && !isIOSStore && <div className="flex shrink-0 items-center gap-3">
         <DesktopBrowserLink
           href="/settings/subscription"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-amber-800 focus-visible:outline-amber-500 dark:bg-amber-400 dark:text-amber-950 dark:hover:bg-amber-300"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-amber-800 focus-visible:outline-amber-800 dark:focus-visible:outline-amber-300 dark:bg-amber-400 dark:text-amber-950 dark:hover:bg-amber-300"
         >
           {t(PLAN_ACTION_LABELS[history])}
         </DesktopBrowserLink>

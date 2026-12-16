@@ -19,7 +19,7 @@ You can create multiple calendars. Each calendar is a separate encrypted collect
 
 To block time for a task in the week view, see [Plan Time for a Task](./tasks.md#plan-time-for-a-task-experimental) (experimental).
 
-Each event can be all-day or have a start and end time. The time zone defaults to your browser's and can be changed per event. Reminders (`VALARM`) can be relative, such as 15 minutes before the start, or at a fixed time.
+Each event can be all-day or have a start and end time. New events use your preferred time zone, which you can change per event. In the editor, choose how long before the start to get a reminder, such as 15 minutes. Imported events can also have fixed-time reminders.
 
 ## Edit an Event
 
@@ -35,7 +35,7 @@ Each event can be all-day or have a start and end time. The time zone defaults t
 
 ## Import
 
-You can import events from `.ics` files in **Settings → Import**. This is useful for migrating from another calendar service or importing shared event files. Your browser parses the file and encrypts the imported items for sync. Imported events keep their original time zones (`TZID`) and reminders (`VALARM`).
+You can import events from `.ics` files in **Settings → Import**. This is useful for migrating from another calendar service or importing shared event files. Your browser parses the file and encrypts the imported items for sync. The importer reads reminders (`VALARM`).
 
 When you select several `.ics` files at once, SilentSuite asks whether to create one calendar per file or import every file into a single calendar. Calendar names are suggested from the file metadata or filename before anything is imported.
 
@@ -52,7 +52,7 @@ Both are built from the data already decrypted on your device, so they work offl
 
 ## Time Zones
 
-Each event stores its time zone as a `TZID` reference instead of converting it to UTC on save. An imported event keeps its original time zone through later edits, so it stays correct when you travel.
+All-day events use dates. Timed events can use UTC, a named time zone (`TZID`), or a floating time that follows local time. If an imported event has different start and end zones, SilentSuite keeps the start zone and drops the separate end-zone label.
 
 ## Recurring Events
 

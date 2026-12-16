@@ -33,7 +33,7 @@ import type { ArmedPlaceOptions, PlaceOptions } from './components/PlaceTaskForm
 import { RightSidebarPortal } from '@/app/components/right-sidebar'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
-import { floatingToDisplay } from './lib/calendar-grid-events'
+import { floatingFromDisplay } from './lib/calendar-grid-events'
 import { toSearchResults } from './lib/search-results'
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
@@ -64,7 +64,7 @@ function formatSearchResultDate(
   allDay: boolean,
   locale: string,
 ): string {
-  const dateLabel = formatDate(date, dateFormat, { dateStyle: 'medium' })
+  const dateLabel = formatDate(allDay ? date : floatingFromDisplay(date, timeZone), dateFormat, { dateStyle: 'medium' })
   if (allDay) return dateLabel
 
   const timeLabel = date.toLocaleTimeString(locale, {
@@ -404,9 +404,9 @@ function CalendarPageBody() {
   const searching = searchQuery.trim() !== ''
   const visibleSearchResults = useMemo(
     () => searching
-      ? toSearchResults(filteredEvents.filter((event) => visibleCalendarIds.has(event.calendarId ?? 'default')))
+      ? toSearchResults(filteredEvents.filter((event) => visibleCalendarIds.has(event.calendarId ?? 'default')), new Date(), userTz)
       : [],
-    [searching, filteredEvents, visibleCalendarIds],
+    [searching, filteredEvents, visibleCalendarIds, userTz],
   )
 
   const handleSlotClick = useCallback((slot: SlotClickEvent) => {
@@ -470,7 +470,7 @@ function CalendarPageBody() {
             key={e.id}
             type="button"
             onClick={() => {
-              useCalendarStore.getState().setCurrentDate(new Date(startDate))
+              useCalendarStore.getState().setCurrentDate(e.allDay ? new Date(startDate) : floatingFromDisplay(startDate, userTz))
               useCalendarStore.getState().setSelectedEvent(e.id)
               setEventInstanceDate(instanceDate)
             }}
@@ -485,7 +485,7 @@ function CalendarPageBody() {
               <span className="text-sm font-medium text-[rgb(var(--foreground))] truncate">{e.title || calendarText('untitled')}</span>
             </div>
             <div className="ml-4 text-xs text-[rgb(var(--muted))] truncate">
-              {calendarName ? `${calendarName} · ` : ''}{formatSearchResultDate(e.floating && !e.allDay ? floatingToDisplay(startDate, userTz) : startDate, dateFormat, timeFormat, userTz, e.allDay, locale)}
+              {calendarName ? `${calendarName} · ` : ''}{formatSearchResultDate(startDate, dateFormat, timeFormat, userTz, e.allDay, locale)}
             </div>
           </button>
         )

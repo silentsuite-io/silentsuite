@@ -244,7 +244,7 @@ export default function BitcoinPaymentPanel({
         </div>
       ) : (
         <div className="flex flex-col items-center justify-center py-8">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary))] border-t-transparent" />
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
           <p className="mt-3 text-sm text-[rgb(var(--muted))]">Loading cryptocurrency payment details...</p>
         </div>
       )}

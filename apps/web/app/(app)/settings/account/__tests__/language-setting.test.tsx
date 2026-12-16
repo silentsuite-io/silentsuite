@@ -41,6 +41,11 @@ afterEach(() => {
   delete (document as unknown as Record<string, unknown>).cookie
 })
 
+it('offers the contacts map on the account page', () => {
+  renderAccount()
+  expect(screen.getByRole('switch', { name: 'Contacts map' })).toBeInTheDocument()
+})
+
 describe('Account language preference', () => {
   it('shows the language buttons first in Preferences with decorative flags and native names', () => {
     renderAccount()

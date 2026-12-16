@@ -12,7 +12,7 @@ import type { ImportFacts } from '@/app/lib/import-report'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
-import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 
 interface NewTask {
@@ -431,6 +431,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
       importTasks: async (newTasks: NewTask[], facts?: ImportFacts) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
         if (newTasks.length === 0) return 0
+        const importEpoch = getAccountEpoch()
 
         const now = new Date()
         const tasks: Task[] = newTasks.map((nt) => {
@@ -472,12 +473,14 @@ export const useTaskStore = create<TaskState & TaskActions>()(
             })
 
             for (const [targetCollectionUid, positions] of groups) {
+              if (!isCurrentAccountEpoch(importEpoch)) break
               const contents = positions.map((position) => ({
                 content: serializeTask(tasks[position]!),
                 tempId: tasks[position]!.id,
               }))
               sent = true
               const uids = await etebase.createItemsBatch('tasks', contents, targetCollectionUid, undefined, { report: facts })
+              if (!isCurrentAccountEpoch(importEpoch)) break
               // Each acknowledged task takes its item id and keeps its own VTODO UID.
               const itemIds = new Map<string, string>()
               positions.forEach((position, index) => {
@@ -499,6 +502,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           }
         }
 
+        assertCurrentAccountEpoch(importEpoch)
         if (acknowledged.size === tasks.length) return tasks.length
         const unsaved = tasks.map((_, position) => position).filter((position) => !acknowledged.has(position))
         // Unacknowledged temp tasks would vanish on the next refresh; the importer keeps their input.

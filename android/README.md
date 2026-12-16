@@ -22,11 +22,12 @@ Based on [EteSync for Android](https://github.com/etesync/android) by Ricki Hirn
 # Building
 
 The vendored libraries (`cert4android`, `ical4android`, `vcard4android`) are plain
-directories in this repository and build as subprojects of `android/`, so a normal clone is enough.
+directories in this repository and build as subprojects of `android/`, so no submodule checkout is needed.
 
 1. Clone the repo: `git clone https://github.com/silentsuite-io/silentsuite`
 2. Change to the directory `cd silentsuite/android`
-3. Open with Android studio or build with gradle:
+3. From `android/`, run `scripts/build-etebase-client-16kb.sh` before building. This produces the patched Etebase AAR required for sync. A debug build can compile with the Maven fallback, but it lacks the native collection fingerprint check and cannot sync an account with existing collections. Release builds require the patched AAR.
+4. Open with Android studio or build with gradle:
   1. Android studio (easier): `android-studio .`
   2. Gradle: `./gradlew assembleDebug`
 

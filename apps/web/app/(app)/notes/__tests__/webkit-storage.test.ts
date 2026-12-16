@@ -32,6 +32,12 @@ describe('webKitStorageCapApplies', () => {
     expect(webKitStorageCapApplies(fakeWindow({ gestureEvent: true, standalone: true }))).toBe(false)
   })
 
+  it('exempts a standalone Dock app without navigator.standalone', () => {
+    const win = fakeWindow({ gestureEvent: true })
+    win.matchMedia = query => ({ matches: query === '(display-mode: standalone)' } as MediaQueryList)
+    expect(webKitStorageCapApplies(win)).toBe(false)
+  })
+
   it('reads the jsdom window as not WebKit', () => {
     expect(webKitStorageCapApplies(window)).toBe(false)
   })

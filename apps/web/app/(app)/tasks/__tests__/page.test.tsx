@@ -759,6 +759,8 @@ describe('TasksPage search and mobile editor', () => {
     expect(within(dialog).queryByRole('button', { name: 'Work' })).not.toBeInTheDocument()
 
     fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Alpha revised' } })
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2027-09-05' } })
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2027-09-05' } })
     fireEvent.change(within(dialog).getByLabelText('Task status'), { target: { value: 'in-process' } })
     fireEvent.change(within(dialog).getByLabelText('Location'), { target: { value: 'Home' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -767,6 +769,8 @@ describe('TasksPage search and mobile editor', () => {
     const patch = storeMock.taskState.updateTask.mock.calls[0]?.[1] as Record<string, unknown>
     expect(patch).not.toHaveProperty('listId')
     expect(patch).toEqual(expect.objectContaining({ title: 'Alpha revised', status: 'in-process', location: 'Home' }))
+    expect(patch.start_ical).toEqual({ kind: 'date', value: '20270905' })
+    expect(patch.due_ical).toEqual({ kind: 'date', value: '20270905' })
   })
 
   it('still sends listId from the create dialog', async () => {

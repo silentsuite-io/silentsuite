@@ -986,7 +986,7 @@ def setup_macos_apple_accounts(dns_names=(), ip_addresses=(), replace_existing=F
     print()
     print("macOS setup steps (run on the Mac that hosts the bridge):")
     print("  1. Trust this certificate in Keychain with SSL set to Always Trust.")
-    print("  2. Enable SSL as above, restart the bridge, and open the dashboard URL printed at startup.")
+    print("  2. Enable SSL as above, restart Bridge on the Mac that runs it, and open the dashboard URL printed at startup.")
     print("  3. In Internet Accounts, choose CardDAV Account > Manual, then repeat for CalDAV.")
     print("     Paste the full HTTPS DAV URL from the dashboard into Server Address.")
     print("     Use your SilentSuite account email and Bridge DAV password.")

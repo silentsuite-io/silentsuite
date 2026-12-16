@@ -490,17 +490,17 @@ describe('offline-queue', () => {
       const unsub = onCountChange((count) => counts.push(count))
 
       await enqueue({ type: 'create', collectionType: 'tasks', content: 'a' })
-      // Allow async notification to settle
-      await new Promise((r) => setTimeout(r, 10))
+      await vi.waitFor(() => expect(counts).toEqual([1]))
 
       await enqueue({ type: 'delete', collectionType: 'tasks', itemUid: 'u1' })
-      await new Promise((r) => setTimeout(r, 10))
-
-      expect(counts).toEqual([1, 2])
+      await vi.waitFor(() => expect(counts).toEqual([1, 2]))
       unsub()
+      const remaining = vi.fn()
+      const stop = onCountChange(remaining)
 
       await enqueue({ type: 'update', collectionType: 'tasks', content: 'b', itemUid: 'u2' })
-      await new Promise((r) => setTimeout(r, 10))
+      await vi.waitFor(() => expect(remaining).toHaveBeenCalledWith(3))
+      stop()
       // Should not receive notification after unsubscribe
       expect(counts).toEqual([1, 2])
     })

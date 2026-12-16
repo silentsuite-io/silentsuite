@@ -1,29 +1,10 @@
 import type { CalendarEventExternal } from '@schedule-x/calendar'
-import { expandEventRecurrence, occurrenceEnd, fromVEvent, parseICalDateValue } from '@silentsuite/core'
-import { topLevelProperty } from '@silentsuite/core/utils/ical-parser'
-import type { CalendarEvent, DateRange } from '@silentsuite/core'
+import { expandGridEventsForRange as expandGrid } from '@silentsuite/core'
+import type { CalendarEvent, DateRange, DisplayEvent, DisplayEventExpansion } from '@silentsuite/core'
 import { dateToPlainDate, isMultiDayTimedRange, toAllDayEndPlainDate, toTimedMonthEndPlainDate } from './all-day'
 
-/** Expanded event used for display — may be a recurring instance */
-export interface DisplayEvent {
-  id: string
-  /** The master event id (for recurring instances, this differs from id) */
-  masterId: string
-  title: string
-  description: string
-  location: string
-  startDate: Date
-  endDate: Date
-  allDay: boolean
-  isRecurring: boolean
-  /** The specific occurrence date for this instance */
-  instanceDate: Date
-  calendarId?: string
-  categories?: string[]
-  timezone?: string
-  /** True for a floating start (no TZID, no Z): its stored wall clock is shown in the display zone. */
-  floating?: true
-}
+export { expandEventsForRange, overriddenOccurrence, isDetachedCancellation } from '@silentsuite/core'
+export type { DisplayEvent, DisplayEventExpansion } from '@silentsuite/core'
 
 /**
  * A floating time (RFC 5545 §3.3.5) is a wall clock without a zone. The app keeps it as that wall
@@ -90,208 +71,13 @@ export interface ScheduleXProjection {
   droppedCount: number
 }
 
-export interface DisplayEventExpansion {
-  events: DisplayEvent[]
-  droppedCount: number
-}
-
-/**
- * A same-UID RECURRENCE-ID override of `event`'s series: the occurrence it replaces and, unless it
- * cancels that occurrence, the single event shown instead (the series' fields it does not set).
- * Null when it does not apply or cannot be read, so the series' own occurrence stays.
- */
-function readOverride(event: CalendarEvent, block: string[]): { instance: Date; changed: CalendarEvent | null } | null {
-  if (!event.recurrenceRule || topLevelProperty(block, 'UID')?.value !== event.uid) return null
-  const rid = topLevelProperty(block, 'RECURRENCE-ID')
-  if (!rid) return null
-  const instance = parseICalDateValue(rid.value, rid.params.TZID ?? event.timezone).date
-  if (!Number.isFinite(instance.getTime())) return null
-  if (topLevelProperty(block, 'STATUS')?.value.toUpperCase() === 'CANCELLED') return { instance, changed: null }
-  try {
-    const changed = fromVEvent(block.join('\r\n'))
-    if (!Number.isFinite(changed.startDate.getTime()) || !Number.isFinite(changed.endDate.getTime())) return null
-    return {
-      instance,
-      changed: {
-        ...changed, recurrenceRule: null, overrides: undefined, calendarId: event.calendarId,
-        title: topLevelProperty(block, 'SUMMARY') ? changed.title : event.title,
-        description: topLevelProperty(block, 'DESCRIPTION') ? changed.description : event.description,
-        location: topLevelProperty(block, 'LOCATION') ? changed.location : event.location,
-        categories: topLevelProperty(block, 'CATEGORIES') ? changed.categories : event.categories,
-        // Without its own end an override keeps the series' length, except a date-only one in a
-        // timed series, which lasts its day (RFC 5545 §3.6.1).
-        endDate: topLevelProperty(block, 'DTEND') || topLevelProperty(block, 'DURATION')
-          ? changed.endDate
-          : changed.allDay && !event.allDay
-            ? new Date(changed.startDate.getFullYear(), changed.startDate.getMonth(), changed.startDate.getDate() + 1)
-            : occurrenceEnd(event, changed.startDate),
-      },
-    }
-  } catch {
-    // Keep the master slot if an unreadable override cannot replace it.
-    return null
-  }
-}
-
-/**
- * The occurrence of `master` at `instance` as a same-UID override moved or changed it: the series
- * with the override's start, end, time form (all-day, zone or floating), title, description,
- * location and labels, as the grid shows it. Undefined when no readable override replaces that
- * occurrence.
- */
-export function overriddenOccurrence(master: CalendarEvent, instance: Date): CalendarEvent | undefined {
-  for (const block of master.overrides ?? []) {
-    const override = readOverride(master, block)
-    if (!override?.changed || override.instance.getTime() !== instance.getTime()) continue
-    const { changed } = override
-    const occurrence: CalendarEvent = {
-      ...master,
-      startDate: changed.startDate,
-      endDate: changed.endDate,
-      allDay: changed.allDay,
-      title: changed.title,
-      description: changed.description,
-      location: changed.location,
-      categories: changed.categories,
-    }
-    // The override's own DTSTART form wins: a moved occurrence can be timed in an all-day series.
-    if (changed.timezone) occurrence.timezone = changed.timezone
-    else delete occurrence.timezone
-    if (changed.floating) occurrence.floating = true
-    else delete occurrence.floating
-    if (changed.startWallClock) occurrence.startWallClock = changed.startWallClock
-    else delete occurrence.startWallClock
-    return occurrence
-  }
-  return undefined
-}
-
-/** A cancelled occurrence stored on its own (RECURRENCE-ID, no RRULE): it hides a slot and shows nothing itself. */
-export function isDetachedCancellation(event: CalendarEvent): boolean {
-  return event.status?.toUpperCase() === 'CANCELLED' && !event.recurrenceRule
-    && event.unknownProperties?.some(line => /^RECURRENCE-ID[;:]/i.test(line)) === true
-}
-
-function expandEvents(
-  events: CalendarEvent[],
-  displayRange: DateRange,
-  gridSemantics: boolean,
-  displayZone?: string,
-): DisplayEventExpansion {
-  const result: DisplayEvent[] = []
-  let droppedCount = 0
-
-  for (const event of events) {
-    if (isDetachedCancellation(event)) continue
-    // A floating event is shown at its wall clock in the display zone, so its range is that zone's.
-    const floating = event.floating === true && !event.allDay
-    const range = floating && displayZone
-      ? { start: floatingFromDisplay(displayRange.start, displayZone), end: floatingFromDisplay(displayRange.end, displayZone) }
-      : displayRange
-    const replaced = new Set<number>()
-    const replacements: DisplayEvent[] = []
-    for (const block of event.overrides ?? []) {
-      const override = readOverride(event, block)
-      if (!override) continue
-      replaced.add(override.instance.getTime())
-      if (!override.changed) continue
-      const display = expandEvents([override.changed], displayRange, gridSemantics, displayZone)
-      droppedCount += display.droppedCount
-      replacements.push(...display.events.map(occurrence => ({
-        ...occurrence, id: `${event.id}__${override.instance.getTime()}`, masterId: event.id,
-        isRecurring: true, instanceDate: override.instance,
-      })))
-    }
-    if (!event.recurrenceRule) {
-      const overlaps = gridSemantics
-        // A zero-length event at the range start has no length inside the range but still shows.
-        ? (event.endDate > range.start || event.startDate >= range.start) && event.startDate < range.end
-        : (event.allDay ? event.endDate > range.start : event.endDate >= range.start)
-          && event.startDate <= range.end
-      if (overlaps) {
-        result.push({
-          id: event.id,
-          masterId: event.id,
-          title: event.title,
-          description: event.description,
-          location: event.location,
-          startDate: event.startDate,
-          endDate: event.endDate,
-          allDay: event.allDay,
-          isRecurring: false,
-          instanceDate: event.startDate,
-          calendarId: event.calendarId,
-          categories: event.categories,
-          timezone: event.timezone,
-          ...(floating ? { floating: true as const } : {}),
-        })
-      }
-    } else {
-      const duration = event.endDate.getTime() - event.startDate.getTime()
-      if (gridSemantics && (!Number.isFinite(duration) || duration < 0)) {
-        droppedCount += 1
-        continue
-      }
-      let recurrenceRange = range
-      if (gridSemantics) {
-        // A day or week DURATION is nominal: across DST changes an occurrence can be longer than
-        // the first one (a 23-hour spring start and a 25-hour fall occurrence differ by two hours,
-        // and some zones shift by more). A day's margin covers any zone's shift.
-        const lookbackMs = range.start.getTime() - duration - (event.duration ? 86_400_000 : 0)
-        const lookbackDate = new Date(lookbackMs)
-        if (!Number.isFinite(lookbackMs) || !Number.isFinite(lookbackDate.getTime())) {
-          droppedCount += 1
-          continue
-        }
-        recurrenceRange = {
-          start: new Date(Math.max(event.startDate.getTime(), lookbackDate.getTime())),
-          end: range.end,
-        }
-      }
-      // Occurrences repeat in the event's own anchor zone (TZID, UTC or floating).
-      const occurrences = expandEventRecurrence(event, recurrenceRange)
-
-      for (const occDate of occurrences) {
-        if (replaced.has(occDate.getTime())) continue
-        // Each occurrence takes its own end: a day or week DURATION keeps its wall clock across DST.
-        const occEnd = occurrenceEnd(event, occDate)
-        if (gridSemantics && !(occDate < range.end && (occEnd > range.start || occDate >= range.start))) continue
-        result.push({
-          id: `${event.id}__${occDate.getTime()}`,
-          masterId: event.id,
-          title: event.title,
-          description: event.description,
-          location: event.location,
-          startDate: occDate,
-          endDate: occEnd,
-          allDay: event.allDay,
-          isRecurring: true,
-          instanceDate: occDate,
-          calendarId: event.calendarId,
-          categories: event.categories,
-          timezone: event.timezone,
-          ...(floating ? { floating: true as const } : {}),
-        })
-      }
-    }
-    result.push(...replacements)
-  }
-
-  return { events: result, droppedCount }
-}
-
-/** Preserve the established Agenda/list expansion contract. */
-export function expandEventsForRange(events: CalendarEvent[], range: DateRange): DisplayEvent[] {
-  return expandEvents(events, range, false).events
-}
-
 /** Grid-only half-open expansion with duration lookback and diagnostics. */
 export function expandGridEventsForRange(
   events: CalendarEvent[],
   range: DateRange,
   displayZone?: string,
 ): DisplayEventExpansion {
-  return expandEvents(events, range, true, displayZone)
+  return expandGrid(events, range, displayZone ? date => floatingFromDisplay(date, displayZone) : undefined)
 }
 
 export function toScheduleXEvents(
@@ -305,8 +91,11 @@ export function toScheduleXEvents(
     const color = calendarColors.get(e.calendarId ?? 'default') ?? '#10b981'
     const calendarId = e.calendarId ?? 'default'
     const colorClass = `sx-cal-color-${calendarId.replace(/[^a-zA-Z0-9_-]/g, '_')}`
-    const renderAsTimedMonthBar =
-      currentView === 'month' && !e.allDay && isMultiDayTimedRange(e.startDate, e.endDate)
+    // Month bar helpers read local date fields. Give them the display zone's civil dates.
+    const timedMonth = currentView === 'month' && !e.allDay
+    const monthStart = timedMonth ? floatingFromDisplay(e.startDate, userTz) : e.startDate
+    const monthEnd = timedMonth ? floatingFromDisplay(e.endDate, userTz) : e.endDate
+    const renderAsTimedMonthBar = timedMonth && isMultiDayTimedRange(monthStart, monthEnd)
     const allDayMonthEnd = e.allDay ? toAllDayEndPlainDate(e.startDate, e.endDate) : null
     const renderAsAllDayMonthBar =
       currentView === 'month'
@@ -322,12 +111,12 @@ export function toScheduleXEvents(
       id: e.id,
       title: e.isRecurring ? `↻ ${e.title}` : e.title,
       start: e.allDay || renderAsTimedMonthBar
-        ? dateToPlainDate(e.startDate)
+        ? dateToPlainDate(monthStart)
         : toScheduleXDateTime(e.startDate, userTz),
       end: e.allDay
         ? allDayMonthEnd!
         : renderAsTimedMonthBar
-          ? toTimedMonthEndPlainDate(e.startDate, e.endDate)
+          ? toTimedMonthEndPlainDate(monthStart, monthEnd)
           : toScheduleXDateTime(e.endDate, userTz),
       description: e.description || undefined,
       location: e.location || undefined,
@@ -537,9 +326,12 @@ export function toScheduleXProjection(
             // Schedule-X ends its week and day ranges at 23:59:00 on the last visible day and drops
             // timed events that end later, so a segment reaching midnight ends at 23:59. A later
             // end would hide the segment whenever its day is the last visible column.
-            const scheduleEnd = Temporal.ZonedDateTime.compare(segmentEndExclusive, nextDayStart) === 0
-              ? laterZonedDateTime(segmentStart, nextDayStart.subtract({ minutes: 1 }))
-              : segmentEndExclusive
+            const reachesMidnight = Temporal.ZonedDateTime.compare(segmentEndExclusive, nextDayStart) === 0
+            const scheduleEnd = reachesMidnight ? nextDayStart.subtract({ minutes: 1 }) : segmentEndExclusive
+            // A start in the last minute needs a visible minute before that cutoff.
+            const scheduleStart = Temporal.ZonedDateTime.compare(segmentStart, scheduleEnd) >= 0
+              ? scheduleEnd.subtract({ minutes: 1 })
+              : segmentStart
             const base = toScheduleXEvents(
               [source],
               calendarColors,
@@ -549,7 +341,7 @@ export function toScheduleXProjection(
             )[0]!
             const event: CalendarEventExternal = {
               ...base,
-              start: segmentStart,
+              start: scheduleStart,
               end: scheduleEnd,
               _options: {
                 ...base._options,

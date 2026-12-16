@@ -126,7 +126,7 @@
     <string name="account_synchronizing_now">Synchronizing now</string>
     <string name="account_show_fingerprint">Verify encryption fingerprint</string>
     <string name="account_delete_confirmation_title">Sign out on this device?</string>
-    <string name="account_delete_confirmation_text">This removes local copies of your contacts, calendars and tasks. Your server data is kept. Revoking the server session is a separate action.</string>
+    <string name="account_delete_confirmation_text">This removes local copies of your contacts, calendars and tasks. Your server data is kept. Your server session stays valid until it expires.</string>
     <string name="account_sign_out_failed">Couldn’t sign out. Your account and local data were preserved.</string>
     <string name="account_sign_out_cleanup_failed">The account was signed out, but local cleanup didn’t finish.</string>
     <string name="account_tasks_not_showing">Task app needed. Android does not include a built-in task provider. Install Tasks.org or OpenTasks to create and sync tasks.</string>
@@ -359,6 +359,7 @@
     <string name="mfa_cancel">Cancel</string>
     <string name="mfa_err_invalid">That code didn\'t work. Try again.</string>
     <string name="mfa_err_expired">This sign-in took too long. Sign in again.</string>
+    <string name="mfa_err_locked_unknown">Too many attempts. Try again later.</string>
     <string name="mfa_err_locked">Too many attempts. Try again in %1$s.</string>
     <string name="mfa_err_unavailable">Two-factor sign-in isn\'t available right now. Try again later.</string>
     <string name="mfa_change_password_on_web">Change your password on the web.</string>
@@ -1075,7 +1076,8 @@
     <!-- The notebook list's network line while Notes do not sync by themselves on this network: one sentence. -->
     <string name="notes_network_waiting_wifi_try_now">Waiting for Wi-Fi to sync Notes, or pull down to sync now.</string>
     <string name="notes_network_waiting_wifi">Waiting for Wi-Fi to sync Notes.</string>
-    <string name="notes_network_name_saved">Notes don’t sync by themselves while a Wi-Fi name is saved in Settings, Sync.</string>
+    <string name="notes_network_name_saved_try_now">A saved Wi-Fi name pauses automatic sync. Pull down to try syncing now.</string>
+    <string name="notes_network_name_saved">A saved Wi-Fi name pauses automatic sync. Pull down to sync when you’re on Wi-Fi.</string>
     <string name="report_problem_title">Report a problem</string>
     <string name="report_problem_pref_summary">Send a problem or feature request to the SilentSuite team</string>
     <string name="report_problem_kind_problem">Problem</string>
@@ -1189,4 +1191,7 @@
     <string name="notes_uses_web_editor">Notes uses the web editor on this device.</string>
     <string name="notes_open_web_app">Open web app</string>
     <string name="web_notes_delete_warning">Calendar, Tasks, Contacts and Notes may have unsynced changes on this device. Open the web app to sync first. If you delete its local data, any unsynced changes will be lost.</string>
+    <string name="subscription_check_warning">Unable to verify subscription — sync continues</string>
+    <string name="collection_save_error">The collection could not be saved.</string>
+    <string name="collection_metadata_save_error">Collection metadata could not be saved safely.</string>
 </resources>

@@ -10,8 +10,8 @@ images; it builds none of its own.
 | --- | --- | --- |
 | `postgres` | `postgres` (alpine) | Database, loopback only, password-checked TCP |
 | `init` (oneshot) | SilentSuite server | Prepares `/data` ownership and the private server INI |
-| `server` | `ghcr.io/silent-suite/silentsuite-server` | Etebase-compatible sync API on port 3735 |
-| `web` | `ghcr.io/silent-suite/silentsuite-web-selfhost` | Web app on port 3000 |
+| `server` | SilentSuite server | Etebase-compatible sync API on port 3735 |
+| `web` | SilentSuite self-hosted web app | Web app on port 3000 |
 | `router` | `nginxinc/nginx-unprivileged` | One origin on port 8080: `/api/` to the server, the rest to the web app |
 
 Images are pinned by tag and multi-arch index digest in `startos/manifest/index.ts`

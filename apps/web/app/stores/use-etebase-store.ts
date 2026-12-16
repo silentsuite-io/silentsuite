@@ -54,6 +54,7 @@ import { offlineGeneration } from '@/app/lib/offline-generation'
 import { secureGet } from '@/app/lib/secure-storage'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { logger } from '@/app/lib/logger'
 import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser'
@@ -852,9 +853,9 @@ export async function writeHeldNoteRecord(
   // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
   const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
   assertGuard()
-  const sealed = await cacheSealQueuePayload(JSON.stringify(payload), `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint) })
+  const sealed = await cacheSealQueuePayload(JSON.stringify(payload), `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
   assertGuard()
-  if (!sealed) return null
+  if (!sealed) return known && afterSessionEnd ? 'blocked' : null
   // In place, the text goes only into a record that counts after this account's session end, while
   // that end's record is there (casStub's `newNoteText`): one left from before the end takes none.
   if (known) {
@@ -1520,14 +1521,21 @@ export async function hasOutstandingNoteCustody(itemUid: string): Promise<boolea
  * replay never sends. Unlike the check above, an unreadable queue answers false: this only lets a
  * label say the edit waits, so unknown claims nothing.
  */
-export async function hasWaitingNoteCustody(itemUid: string): Promise<boolean> {
+export async function hasWaitingNoteCustody(itemUid: string, draft: { title: string; content: string }): Promise<boolean> {
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint })
   if (!guard) return false
   try {
     const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
     assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-    return outstanding.some((entry) => entry.status === 'pending' && !entry.held && !isLegacyEntry(entry))
+    // Another tab can replace a pending edit without changing the note ID.
+    const entry = outstanding.find((entry) => entry.status === 'pending' && !entry.held && !isLegacyEntry(entry))
+    if (!entry?.sealed) return false
+    const opened = await cacheOpenQueuePayload(entry.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
+    assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+    if (opened.kind === 'not-ready' || opened.kind === 'unreadable') return false
+    const payload = parseSealedNotePayload(opened.plaintext)
+    return payload?.body.meta.name === draft.title && payload.body.content === draft.content
   } catch {
     return false
   }
@@ -4486,10 +4494,20 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       if (!isCurrentSharingBoundary(binding, get())) throw new AccountBoundaryChangedError()
       await core.acceptInvitation(account, binding.invitation, confirmedFromPubkey)
-      assertCurrentAccountEpoch(accountEpoch)
-      await get().reconcileCollections()
-      assertCurrentAccountEpoch(accountEpoch)
-      return true
+      if (!isCurrentSharingBoundary(binding, get())) return false
+      // The server already accepted the invitation. Neither refresh can undo it.
+      if (isAndroidBundle) {
+        const client = connectAndroidSettings()
+        void client?.request({ operation: 'refreshAfterInvitation', args: {} })
+          .catch(() => logger.warn('[etebase-store] Android collection refresh unavailable'))
+          .finally(() => client.close())
+        await get().reconcileCollections().catch(() => {
+          if (isCurrentSharingBoundary(binding, get())) showErrorToast(incompleteLoadMessage())
+        })
+      } else {
+        await get().reconcileCollections()
+      }
+      return isCurrentSharingBoundary(binding, get())
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
       console.error('[etebase-store] Failed to accept invitation', getSafeErrorDetails(err))
@@ -5159,6 +5177,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (!await proves(child)) return hold('base-changed')
           const provedRevision = core.savedRevisionOf(child)
           if (!provedRevision) throw new ReplayNotConfirmedError('Sealed custody target revision is unknown')
+          if (kind === 'note') {
+            const { rememberNoteReplayProof } = await import('@/app/stores/use-note-store')
+            assertOfflineQueueAccountGuard(guard, get())
+            rememberNoteReplayProof(itemUid, provedRevision)
+          }
           // After the proof, right before the write: this exact record must still be the item's
           // only, unheld custody at this revision. A successor that replaced it, or was already
           // written and acknowledged meanwhile, is never overwritten by these older bytes.
@@ -5771,7 +5794,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (prepared) {
         const recovered = await reconcile(prepared)
         if (recovered.kind === 'saved') saved = recovered
-        else if (recovered.kind !== 'retry' || !sameIntent) return { kind: 'unconfirmed' }
+        else if (recovered.kind === 'conflict' || (recovered.kind === 'retry' && !sameIntent)) {
+          // No copy exists. Refresh and require a fresh draft instead of replaying the old one.
+          progress.pending = undefined
+          return { kind: 'conflict' }
+        } else if (recovered.kind !== 'retry') return { kind: 'unconfirmed' }
       }
       if (!saved) {
         if (!canWriteCollection(source) || !canWriteCollection(target())) return { kind: 'failed' }
@@ -6210,6 +6237,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       : collections[type]
     if (!account || targetCollections.length === 0) return []
 
+    let incomplete = false
     try {
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
@@ -6265,6 +6293,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             } catch (err) {
               if (err instanceof AccountBoundaryChangedError) throw err
               // Skip items whose content, or a note's metadata, fails to decode
+              incomplete = true
               if (report) report.unreadable += 1
             }
           }
@@ -6316,6 +6345,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         domainLoadState: { ...state.domainLoadState, [type]: nextDomainStatus },
       }))
 
+      if (incomplete && !report) {
+        showErrorToast('Some items could not be read. The list may be incomplete.')
+      }
       if (service && !collectionUid) recordWebSyncStep(accountEpoch, 'download', 'recovered', startedAt, service)
       logger.debug(`[etebase-store] Refreshed ${type}: ${allResults.length} items`)
       return allResults
