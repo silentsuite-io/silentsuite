@@ -18,6 +18,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.CalendarContract.Calendars
+import androidx.core.app.NotificationCompat
 import at.bitfire.ical4android.TaskProvider
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.BuildConfig
@@ -320,7 +321,7 @@ internal object ReminderDelivery {
             .setContentTitle(entry.title.ifBlank { label })
             .setContentText(label)
             .setGroup(group(id, type))
-            .setVisibility(Notification.VISIBILITY_SECRET)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
             .setAutoCancel(true)
             .setContentIntent(PendingIntent.getActivity(app, 0, launch, PendingIntent.FLAG_IMMUTABLE))
             .build()
