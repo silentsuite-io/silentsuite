@@ -27,12 +27,12 @@ from . import config, dav_store, dav_v2_store, rate_limit
 from .dav_ical import UnsupportedTimeFilter, expand_booking, ical_utc, matches_time, overlaps
 from .dav_store import AccessUnavailable
 from .dav_xml import (
-    A,
     ADDRESS_REPORTS,
-    C,
-    D,
     MAX_XML_BYTES,
     REPORTS,
+    A,
+    C,
+    D,
     DavError,
     Properties,
     Report,
