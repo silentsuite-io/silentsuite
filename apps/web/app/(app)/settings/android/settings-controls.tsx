@@ -64,6 +64,16 @@ function Choice<T extends string | number>({ label, value, options, labels, onCh
 
 interface SettingsSnapshot { device: AndroidDeviceSettings; account: AndroidAccountSettings }
 
+async function readReminders(client: AndroidSettingsClient) {
+  const read = () => client.request({ operation: 'readReminders', args: { takeRoute: false } })
+  try {
+    return await read()
+  } catch (error) {
+    if (error instanceof AndroidSettingsError && error.code === 'stale') return read().catch(() => null)
+    return null
+  }
+}
+
 async function readSettings(client: AndroidSettingsClient): Promise<SettingsSnapshot> {
   const [device, account] = await Promise.all([
     client.request({ operation: 'readDeviceSettings', args: {} }),
@@ -120,7 +130,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const [blockedNotes, setBlockedNotes] = useState<'native' | 'web' | null>(null)
   const [error, setError] = useState('')
   const [proxyHost, setProxyHost] = useState('')
-  const [reminders, setReminders] = useState<AndroidSettingsResult<'readReminders'> | null>(null)
+  const [reminders, setReminders] = useState<AndroidSettingsResult<'readReminders'> | null>()
   const [proxyPort, setProxyPort] = useState('')
 
   useEffect(() => {
@@ -137,9 +147,9 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       const epoch = getAccountEpoch()
       const currentRead = () => clientRef.current === client && request === readSequence.current && isCurrentAccountEpoch(epoch)
       if (experimental) {
-        void client.request({ operation: 'readReminders', args: { takeRoute: false } }).then(state => {
+        void readReminders(client).then(state => {
           if (currentRead()) setReminders(state)
-        }, () => { if (currentRead()) setReminders(null) })
+        })
         void client.request({ operation: 'readBirthdaysState', args: {} }).then(state => {
           if (currentRead()) setBirthdays(state)
         }, () => {
@@ -230,7 +240,9 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       } else {
         await client.request(command)
         if (command.operation === 'setReminders' && stillCurrent()) {
-          setReminders(await client.request({ operation: 'readReminders', args: { takeRoute: false } }))
+          const saved = await readReminders(client)
+          if (!stillCurrent()) return
+          setReminders(saved)
           window.dispatchEvent(new Event('focus'))
         }
         // Launch acknowledgements precede Android's onResume snapshot.
@@ -323,6 +335,12 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               <Toggle label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
               {action(t('reviewWebAppData'), { operation: 'reviewWebAppData', args: {} }, !!account && !account.activeConsent && !account.hasEarlierWebData)}
             </SettingsGroup>
+            {account?.useWebHome && reminders === null && (
+              <SettingsGroup title={t('reminders')}>
+                <Button type="button" size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event('focus'))}>{t('retryRead')}</Button>
+                {action(t('disableReminders'), { operation: 'setReminders', args: { enabled: false } })}
+              </SettingsGroup>
+            )}
             {account?.useWebHome && reminders && (
               <SettingsGroup title={t('reminders')}>
                 <Toggle label={t('enableReminders')} checked={reminders.enabled}

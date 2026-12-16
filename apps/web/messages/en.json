@@ -426,6 +426,7 @@
   },
   "AndroidSettings": {
     "reminders": "Reminders",
+    "disableReminders": "Turn off reminders",
     "enableReminders": "Notify me in SilentSuite",
     "remindersBlocked": "Check old {type} copies first",
     "remindersLimited": "Only the next 128 per type are scheduled",

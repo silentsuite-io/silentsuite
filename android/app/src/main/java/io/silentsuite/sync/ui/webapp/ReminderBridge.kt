@@ -17,7 +17,8 @@ import java.util.concurrent.atomic.AtomicLong
 /** One bounded, document-owned transfer. Native chooses the account and checks every lease. */
 internal class ReminderBridge(private val activity: WebAppActivity, private val profile: String) {
     private val app = activity.applicationContext
-    private val generation = AtomicLong()
+    private val settingsGeneration = AtomicLong()
+    private val transferGeneration = AtomicLong()
     @Volatile private var batch: Batch? = null
 
     private class Batch(val id: String, val type: Type, val revision: Long, val item: String,
@@ -28,7 +29,12 @@ internal class ReminderBridge(private val activity: WebAppActivity, private val 
     }
 
     fun invalidate() {
-        generation.incrementAndGet()
+        settingsGeneration.incrementAndGet()
+        invalidateTransfer()
+    }
+
+    private fun invalidateTransfer() {
+        transferGeneration.incrementAndGet()
         batch = null
     }
 
@@ -55,7 +61,14 @@ internal class ReminderBridge(private val activity: WebAppActivity, private val 
     fun run(row: ExactAccountIdentity, request: WebSettingsProtocol.Request, allowed: () -> Boolean,
             complete: (JSONObject?, WebSettingsProtocol.Error?) -> Unit) {
         val owner = ReminderDelivery.Owner(row, profile)
-        if (request.operation == Operation.beginReminders || request.operation == Operation.setReminders) invalidate()
+        // Focus refreshes settings and publishes schedules concurrently. A new lease
+        // supersedes the prior transfer, never the settings read or opt-out.
+        if (request.operation == Operation.setReminders) invalidate()
+        if (request.operation == Operation.beginReminders) invalidateTransfer()
+        val generation = when (request.operation) {
+            Operation.readReminders, Operation.setReminders -> settingsGeneration
+            else -> transferGeneration
+        }
         val expected = generation.get()
         activity.lifecycleScope.launch {
             val result = runCatching {

@@ -572,3 +572,50 @@ it('offers local reminders only on opt-in and explains retained copies and inexa
   fireEvent.click(toggle)
   await waitFor(() => expect(toggle).not.toBeChecked())
 })
+
+it('keeps the saved reminder switch reachable through enable and disable on the same screen', async () => {
+  let saved = false
+  let fail = false
+  let reads = 0
+  const bridge = new FakeBridge(command => {
+    if (command.operation === 'setReminders') saved = command.args.enabled
+    // The provider starts publishing during the focus refresh after the first readback.
+    if (command.operation === 'readReminders' && (++reads === 3 || fail)) {
+      bridge.reply({ version: 1, id: command.id, ok: false, error: 'stale' })
+      return
+    }
+    const result = command.operation === 'readReminders'
+      ? { enabled: saved, calendar: 'current', tasks: '', permitted: true, exact: true, limited: false, retrying: false }
+      : command.operation === 'readDeviceSettings' ? device
+      : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
+      : command.operation === 'readBirthdaysState' ? { enabled: false, blockedBy: null } : null
+    bridge.reply({ version: 1, id: command.id, ok: true, result })
+  })
+  install(bridge)
+  renderSettings(true)
+  const label = 'Notify me in SilentSuite'
+  const toggle = await screen.findByLabelText(label)
+  expect(toggle).not.toBeChecked()
+  fireEvent.click(toggle)
+  await waitFor(() => {
+    expect(reads).toBeGreaterThan(3)
+    expect(screen.getByLabelText(label)).toBeChecked()
+    expect(toggle).toBeEnabled()
+  })
+  expect(saved).toBe(true)
+  fireEvent.click(toggle)
+  await waitFor(() => {
+    expect(screen.getByLabelText(label)).not.toBeChecked()
+    expect(toggle).toBeEnabled()
+  })
+  expect(saved).toBe(false)
+  saved = true
+  fail = true
+  fireEvent(window, new Event('focus'))
+  const disable = await screen.findByRole('button', { name: 'Turn off reminders' })
+  expect(screen.queryByLabelText(label)).toBeNull()
+  fail = false
+  fireEvent.click(disable)
+  expect(await screen.findByLabelText(label)).not.toBeChecked()
+  expect(saved).toBe(false)
+})

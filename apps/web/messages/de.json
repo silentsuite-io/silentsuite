@@ -426,6 +426,7 @@
   },
   "AndroidSettings": {
     "reminders": "Erinnerungen",
+    "disableReminders": "Erinnerungen ausschalten",
     "enableReminders": "In SilentSuite benachrichtigen",
     "remindersBlocked": "Alte Kopien prüfen ({type})",
     "remindersLimited": "Nur die nächsten 128 je Typ sind geplant",

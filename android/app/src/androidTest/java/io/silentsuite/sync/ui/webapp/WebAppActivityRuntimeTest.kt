@@ -1440,6 +1440,25 @@ class WebAppActivityRuntimeTest {
                     val storage = ReminderStorage(context, id, type.name)
                     val file = java.io.File(context.noBackupFilesDir, "reminders-v1-$id-CALENDAR")
                     val begin = """{"type":"calendar","revision":"$revision","item":"","count":1,"limited":false}"""
+                    // Both requests enter on one main-thread turn, before either can reply.
+                    val replies = CountDownLatch(2)
+                    val status = AtomicReference<JSONObject?>()
+                    val batch = AtomicReference<JSONObject?>()
+                    scenario.onActivity { activity ->
+                        val bridge = ReminderBridge(activity, owner.profile)
+                        fun send(operation: String, args: String, target: AtomicReference<JSONObject?>) {
+                            val message = settingsMessage(UUID.randomUUID().toString(), operation, args)
+                            bridge.run(owner.row, checkNotNull(WebSettingsProtocol.decode(message)?.second), { true }) { value, _ ->
+                                target.set(value)
+                                replies.countDown()
+                            }
+                        }
+                        send("readReminders", """{"takeRoute":false}""", status)
+                        send("beginReminders", begin, batch)
+                    }
+                    assertTrue(replies.await(10, TimeUnit.SECONDS))
+                    assertTrue(checkNotNull(status.get()).getBoolean("enabled"))
+                    assertTrue(checkNotNull(batch.get()).has("lease"))
                     fun lease() = settingsCommand(scenario, "beginReminders", begin).getJSONObject("result").getString("lease")
                     val old = lease()
                     val current = lease()

@@ -426,6 +426,7 @@
   },
   "AndroidSettings": {
     "reminders": "Promemoria",
+    "disableReminders": "Disattiva promemoria",
     "enableReminders": "Avvisami in SilentSuite",
     "remindersBlocked": "Verifica le vecchie copie ({type})",
     "remindersLimited": "Solo i prossimi 128 per tipo sono attivi",
