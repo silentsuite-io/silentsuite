@@ -138,6 +138,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     let unsubStatus: (() => void) | null = null
     let unwatchEngine: (() => void) | null = null
     let discoveryRetryTimer: ReturnType<typeof setTimeout> | null = null
+    let discoveryFailures = 0
     let startupReplay: Promise<number> | undefined
     const recoveringDomains = new Map<VisibleDomain, Promise<void>>()
     let preferenceChangeReads = 0
@@ -506,13 +507,18 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
 
     function scheduleDiscoveryRetry() {
-      // With no engine there is no poll timer. Use the same cadence until
-      // discovery succeeds, letting browser reconnect and Retry act sooner.
+      // With no engine there is no poll timer or engine backoff. Each call
+      // follows a failed discovery (startup or the previous retry, even one
+      // that failed at once), so double the poll cadence up to the engine's
+      // 5-minute collection-retry cap until discovery succeeds. Retry and
+      // browser reconnect still act sooner; they bypass this timer.
+      discoveryFailures += 1
+      const delay = Math.min(30_000 * 2 ** (discoveryFailures - 1), 5 * 60_000)
       discoveryRetryTimer = setTimeout(() => {
         if (wiring.disposed || !isCurrentAccountEpoch(accountEpoch) || useEtebaseStore.getState().syncEngine) return
         useSyncStore.getState().simulateSyncCycle('background-recovery')
         scheduleDiscoveryRetry()
-      }, 30_000)
+      }, delay)
     }
 
     init()

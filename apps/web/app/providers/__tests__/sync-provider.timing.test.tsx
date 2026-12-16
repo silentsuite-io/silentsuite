@@ -480,6 +480,35 @@ describe('SyncProvider timing instrumentation', () => {
     expect(syncStoreMock.setError).toHaveBeenLastCalledWith('Sync error occurred')
   })
 
+  it('lengthens automatic discovery retries after consecutive failures and stops once discovery recovers', async () => {
+    vi.useFakeTimers()
+    try {
+      etebaseMock.state.syncEngine = null
+      etebaseMock.state.accountFingerprint = 'test-account'
+      renderProvider()
+      // Settle startup without moving the clock (vi.waitFor would advance fake time).
+      for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0)
+      expect(etebaseMock.subscribe).toHaveBeenCalledTimes(1)
+      expect(syncStoreMock.simulateSyncCycle).not.toHaveBeenCalled()
+
+      // Each background attempt returns at once with no engine: a prompt failure.
+      for (const [attempt, delay] of [30_000, 60_000, 120_000, 240_000, 300_000, 300_000].entries()) {
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(attempt)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(attempt + 1)
+        expect(syncStoreMock.simulateSyncCycle).toHaveBeenLastCalledWith('background-recovery')
+      }
+
+      etebaseMock.state.syncEngine = { getStatus: () => 'synced' }
+      etebaseMock.subscribe.mock.calls[0]![0](etebaseMock.state)
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps an older refresh from advancing the last success time after a failed poll', async () => {
     renderProvider()
     await waitFor(() => expect(syncStoreMock.setLastSynced).toHaveBeenCalledTimes(1))
