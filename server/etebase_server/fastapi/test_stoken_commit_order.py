@@ -194,7 +194,10 @@ def _is_chunk_read(sql):
     return sql.startswith("SELECT") and models.CollectionItemChunk._meta.db_table in sql
 
 
-def test_existing_chunk_reads_and_replay(user_factory, settings, tmp_path):
+@pytest.mark.parametrize("reference_limit, expected_reads", [(60, 1), (59, 60)])
+def test_existing_chunk_reads_and_replay(user_factory, settings, tmp_path, monkeypatch, reference_limit, expected_reads):
+    # Crossing the lookup budget must fall back without rejecting the batch.
+    monkeypatch.setattr(routes, "MAX_BULK_ITEMS", reference_limit)
     settings.MEDIA_ROOT = str(tmp_path)
     owner = user_factory("chunk-reuse")
     collection = _add_collection(owner)
@@ -217,7 +220,7 @@ def test_existing_chunk_reads_and_replay(user_factory, settings, tmp_path):
 
     with connection.execute_wrapper(count_reads):
         _batch(owner, collection, items)
-    assert reads == 60  # One lookup per reference, including duplicates.
+    assert reads == expected_reads
     reads = 0
     with connection.execute_wrapper(count_reads):
         _batch(owner, collection, items)
@@ -325,7 +328,8 @@ def test_unrelated_save_during_import(user_factory, settings, tmp_path, monkeypa
             _batch(owner, collection, batch)
             stats["batch_ns"] = time.perf_counter_ns() - started - stats.get("probe_ns", 0)
         assert stats["hold_ns"] >= stats["storage_ns"] > 0
-        assert stats["files"] == stats["chunk_reads"] == len(batch)
+        assert stats["files"] == len(batch)
+        assert stats["chunk_reads"] == 1
         return stats
 
     first_ready, second_ready = Queue(), Queue()
@@ -355,3 +359,34 @@ def test_unrelated_save_during_import(user_factory, settings, tmp_path, monkeypa
     # the part of the wait after both writers were ready.
     with capsys.disabled():
         print("batch import", imported, "blocked save", contended, "solo save", standalone)
+
+
+def test_failed_item_does_not_supply_chunks_to_later_items(user_factory, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    owner = user_factory("chunk-savepoint")
+    collection = _add_collection(owner)
+    chunk = _uid("chunk")
+    first, second = [_item(_uid("item"), _uid("rev")) for _ in range(2)]
+    first.content.chunks = [(chunk, b"rolled back"), (_uid("chunk"), None)]
+    second.content.chunks = [(chunk, None)]
+    with pytest.raises(ValidationError) as exc:
+        _batch(owner, collection, [first, second])
+    assert [(error.field, error.code) for error in exc.value.errors] == [
+        (first.uid, "chunk_no_content"),
+        (second.uid, "chunk_no_content"),
+    ]
+    assert not collection.chunks.exists()
+
+
+def test_batch_does_not_query_invalid_chunk_uid_on_replay(user_factory):
+    owner = user_factory("chunk-replay")
+    collection = _add_collection(owner)
+    chunk = _uid("chunk")
+    models.CollectionItemChunk.objects.create(collection=collection, uid=chunk, chunkFile="existing")
+    valid = _item(_uid("item"), _uid("rev"))
+    valid.content.chunks = [(chunk, None)]
+    replay = _item(collection.uid, collection.etag)
+    # PostgreSQL rejects NUL in a text parameter. Replay must skip this content.
+    replay.content.chunks = [("invalid\x00", None)]
+    _batch(owner, collection, [valid, replay])
+    assert collection.items.get(uid=valid.uid).etag == valid.content.uid
