@@ -64,6 +64,16 @@ function Choice<T extends string | number>({ label, value, options, labels, onCh
 
 interface SettingsSnapshot { device: AndroidDeviceSettings; account: AndroidAccountSettings }
 
+async function readReminders(client: AndroidSettingsClient) {
+  const read = () => client.request({ operation: 'readReminders', args: { takeRoute: false } })
+  try {
+    return await read()
+  } catch (error) {
+    if (error instanceof AndroidSettingsError && error.code === 'stale') return read().catch(() => null)
+    return null
+  }
+}
+
 async function readSettings(client: AndroidSettingsClient): Promise<SettingsSnapshot> {
   const [device, account] = await Promise.all([
     client.request({ operation: 'readDeviceSettings', args: {} }),
@@ -120,6 +130,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const [blockedNotes, setBlockedNotes] = useState<'native' | 'web' | null>(null)
   const [error, setError] = useState('')
   const [proxyHost, setProxyHost] = useState('')
+  const [reminders, setReminders] = useState<AndroidSettingsResult<'readReminders'> | null>()
   const [proxyPort, setProxyPort] = useState('')
 
   useEffect(() => {
@@ -136,6 +147,9 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
       const epoch = getAccountEpoch()
       const currentRead = () => clientRef.current === client && request === readSequence.current && isCurrentAccountEpoch(epoch)
       if (experimental) {
+        void readReminders(client).then(state => {
+          if (currentRead()) setReminders(state)
+        })
         void client.request({ operation: 'readBirthdaysState', args: {} }).then(state => {
           if (currentRead()) setBirthdays(state)
         }, () => {
@@ -212,6 +226,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
             return
           }
           await updateSnapshot()
+          if (stillCurrent()) window.dispatchEvent(new Event('focus'))
         })
       } else if (command.operation === 'beginNotesHandoff') {
         setCheckingNotes(true)
@@ -224,6 +239,12 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
         window.dispatchEvent(new Event('focus'))
       } else {
         await client.request(command)
+        if (command.operation === 'setReminders' && stillCurrent()) {
+          const saved = await readReminders(client)
+          if (!stillCurrent()) return
+          setReminders(saved)
+          window.dispatchEvent(new Event('focus'))
+        }
         // Launch acknowledgements precede Android's onResume snapshot.
         if (command.operation === 'installTasksOrg' || command.operation === 'installOpenTasks' ||
           command.operation === 'openBatterySettings' || command.operation === 'openIntegrationPermissions') return
@@ -273,6 +294,15 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void run(command)}>{label}</Button>
   )
   const account = snapshot?.account
+  const blocked = (['calendar', 'tasks'] as const).filter(type =>
+    account?.integrations[type].mode === 'webOnly' && !reminders?.[type])
+  const reminderStatus = !reminders?.enabled ? null
+    : reminders.retrying ? t('remindersRetrying')
+    : !reminders.permitted ? t('notificationsOff')
+    : blocked.length === 2 ? t('remindersBothBlocked')
+    : blocked[0] ? t('remindersBlocked', { type: integrationLabels[blocked[0]] })
+    : !reminders.exact ? t('remindersLate')
+    : reminders.limited ? t('remindersLimited') : null
   const repairs = account?.useWebHome && account.activeConsent ? account.repairs : undefined
   const modeLabels = repairs
     ? { both: t('appAndAndroid'), androidOnly: t('justAndroid'), webOnly: t('justApp') }
@@ -305,6 +335,21 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               <Toggle label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
               {action(t('reviewWebAppData'), { operation: 'reviewWebAppData', args: {} }, !!account && !account.activeConsent && !account.hasEarlierWebData)}
             </SettingsGroup>
+            {account?.useWebHome && reminders === null && (
+              <SettingsGroup title={t('reminders')}>
+                <Button type="button" size="sm" variant="outline" onClick={() => window.dispatchEvent(new Event('focus'))}>{t('retryRead')}</Button>
+                {action(t('disableReminders'), { operation: 'setReminders', args: { enabled: false } })}
+              </SettingsGroup>
+            )}
+            {account?.useWebHome && reminders && (
+              <SettingsGroup title={t('reminders')}>
+                <Toggle label={t('enableReminders')} checked={reminders.enabled}
+                  onChange={enabled => void run({ operation: 'setReminders', args: { enabled } })} />
+                {reminderStatus && <p className="text-sm text-[rgb(var(--muted))]" role="status">{reminderStatus}</p>}
+                {reminders.enabled && !reminders.permitted && action(t('notificationSettings'), { operation: 'openNotificationSettings', args: {} })}
+                {reminders.enabled && !reminders.exact && action(t('exactAlarmSettings'), { operation: 'openExactAlarms', args: {} })}
+              </SettingsGroup>
+            )}
             <SettingsGroup title="CalDAV" id="connected-calendars">
               <Toggle label="Connected calendars" checked={account?.connectedCalendarsEnabled}
                 disabled={account?.connectedCalendarsEnabled === undefined}

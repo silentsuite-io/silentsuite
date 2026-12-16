@@ -335,6 +335,10 @@
       "iphoneDescription": "Save an encrypted copy on this iPhone. You can read it offline for up to seven days after verification. Anyone who can open the app can read it. Signing out removes the copy.",
       "title": "Keep an offline copy on this device",
       "description": "Save an encrypted copy in this browser. Anyone using this browser profile can open your data without signing in again. Offline data may be out of date. Signing out removes the copy.",
+      "androidDescription": "Save an encrypted copy of the sections you use in this app. Anyone who can open the app on this device can read it. Offline data may be out of date. Signing out removes the copy.",
+      "noSections": "No sections are enabled in the app.",
+      "androidSaveError": "Could not save an offline copy. Check your connection and device storage, then try again.",
+      "androidRemoveError": "Could not confirm removal. Close and reopen SilentSuite.",
       "saving": "Saving your offline copy…",
       "removing": "Removing offline copy…",
       "ready": "Offline copy ready.",
@@ -490,6 +494,15 @@
     "next": "Next"
   },
   "AndroidSettings": {
+    "reminders": "Reminders",
+    "disableReminders": "Turn off reminders",
+    "enableReminders": "Notify me in SilentSuite",
+    "remindersBlocked": "Check old {type} copies first",
+    "remindersLimited": "Only the next 128 per type are scheduled",
+    "remindersBothBlocked": "Check old system copies first",
+    "remindersRetrying": "Retrying reminders",
+    "remindersLate": "May arrive late",
+    "exactAlarmSettings": "Alarms & reminders",
     "controls": "Android controls",
     "experimentalControls": "Experimental Android controls",
     "controlsUnavailable": "Android controls are unavailable.",
@@ -591,7 +604,7 @@
     "thisDevice": "This device",
     "title": "Android settings",
     "description": "System sync, notifications and app controls",
-    "reminderDelivery": "Android delivery depends on Calendar system sync and your notification settings.",
+    "reminderDelivery": "Android reminders follow your system sync and Experimental settings.",
     "signOut": "Sign out of web app",
     "loadingSettings": "Loading Android settings…",
     "settingsLoadFailed": "Android settings are unavailable. Try again or open the Android sync overview.",
@@ -1076,6 +1089,7 @@
     "logOut": "Log out"
   },
   "SharedAccess": {
+    "checkingAccount": "Checking your account…",
     "accountUnconfirmed": "Your account could not be confirmed yet. Check your connection and try again.",
     "retrying": "Retrying…",
     "retry": "Retry",

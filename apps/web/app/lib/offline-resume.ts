@@ -1,4 +1,6 @@
 import type { AcceptedSyncPage, restoreSession } from '@silentsuite/core'
+import { isAndroidBundle } from './android-bundle'
+import { androidDomainVisible } from './android-presentation'
 import { offlineGeneration } from './offline-generation'
 import { admitOfflineCopy, type OfflineAccess } from './offline-admission'
 import { discardOfflineSnapshot, prepareOfflineSnapshot, readOfflineSnapshot, type AcceptedCollection } from './offline-copy'
@@ -49,6 +51,15 @@ export class OfflineResume {
 
   allowed(domain: string) {
     if (!this.current()) return false
+    if (isAndroidBundle) {
+      switch (domain) {
+        case 'etebase.vevent': return androidDomainVisible('calendar')
+        case 'etebase.vtodo': return androidDomainVisible('tasks')
+        case 'etebase.vcard': return androidDomainVisible('contacts')
+        case 'etebase.md.note': return androidDomainVisible('notes')
+        default: return false
+      }
+    }
     if (domain !== 'etebase.md.note') return true
     const settings = useExperimentalStore.getState()
     return settings.hydrated && settings.notesAccounts.includes(this.access.profile)

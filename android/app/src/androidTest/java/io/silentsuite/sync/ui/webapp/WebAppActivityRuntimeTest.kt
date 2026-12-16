@@ -16,6 +16,7 @@ import android.app.Activity
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
@@ -25,6 +26,7 @@ import android.net.http.SslError
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.CalendarContract
+import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
@@ -121,6 +123,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.xmlpull.v1.XmlPullParser
 import org.junit.runner.RunWith
 import java.io.File
 import java.net.InetAddress
@@ -433,6 +436,17 @@ class WebAppActivityRuntimeTest {
 
             launchWebHome(account).use { scenario ->
                 awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                fun binding() = settingsCommand(scenario, "readPresentation").getJSONObject("result")
+                    .getString("offlineBinding")
+                val first = binding()
+                assertTrue(first.matches(Regex("[0-9a-f]{64}")))
+                assertTrue(first == binding() && first == WebOfflineBinding.read(context, profile))
+                val nonce = java.io.File(context.noBackupFilesDir, "web_offline_installation").readBytes()
+                assertEquals(32, nonce.size)
+                assertFalse(first == WebOfflineBinding.derive(ByteArray(32), profile))
+                assertFalse(first == WebOfflineBinding.derive(nonce, profile.copy(owner = row.copy(creationId = "replacement"))))
+                assertFalse(first == WebOfflineBinding.derive(nonce, profile.copy(generation = profile.generation + 1)))
                 scenario.onActivity { home ->
                     val webView = checkNotNull(home.webViewForTesting)
                     @Suppress("DEPRECATION")
@@ -504,6 +518,7 @@ class WebAppActivityRuntimeTest {
                 fun request(enabled: Boolean) = postSettings(scenario, "setUseWebHome", """{"enabled":$enabled}""")
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
+                assertFalse(settingsCommand(scenario, "readPresentation").getJSONObject("result").has("offlineBinding"))
                 snapshot(scenario, useHome = false, canRecover = false)
                 assertEquals("unavailable", settingsCommand(scenario, "enableMasterSync").getString("error"))
                 assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))
@@ -1156,8 +1171,59 @@ class WebAppActivityRuntimeTest {
         }
     }
 
+    // Inspect the installed target, including on the API floor where WebView profiles
+    // are unavailable. The root exclusion covers WebView's private app directories.
+    private fun assertInstalledBackupPolicy() {
+        val info = context.applicationInfo
+        assertEquals(0, info.flags and ApplicationInfo.FLAG_ALLOW_BACKUP)
+        assertNull(info.backupAgentName)
+        val android = "http://schemas.android.com/apk/res/android"
+        // The instrumentation APK also contributes AndroidManifest.xml. Select
+        // the APK containing the target's rules instead of searching both assets.
+        val rules = TypedValue()
+        context.resources.getValue(R.xml.data_extraction_rules, rules, true)
+        assertTrue(rules.assetCookie > 0)
+        context.assets.openXmlResourceParser(rules.assetCookie, "AndroidManifest.xml").use { xml ->
+            while (xml.next() != XmlPullParser.START_TAG) check(xml.eventType != XmlPullParser.END_DOCUMENT)
+            assertEquals("manifest", xml.name)
+            assertEquals(context.packageName, xml.getAttributeValue(null, "package"))
+            while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                if (xml.eventType == XmlPullParser.START_TAG && xml.name == "application") break
+            }
+            assertEquals("application", xml.name)
+            assertFalse(xml.getAttributeBooleanValue(android, "fullBackupContent", true))
+            assertEquals(R.xml.data_extraction_rules, xml.getAttributeResourceValue(android, "dataExtractionRules", 0))
+        }
+        val domains = setOf("root", "file", "database", "sharedpref", "external",
+            "device_root", "device_file", "device_database", "device_sharedpref")
+        val modes = mutableMapOf<String, MutableSet<String>>()
+        context.resources.getXml(R.xml.data_extraction_rules).use { xml ->
+            var mode = ""
+            while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                if (xml.eventType != XmlPullParser.START_TAG) continue
+                when (xml.depth) {
+                    1 -> assertEquals("data-extraction-rules", xml.name)
+                    2 -> {
+                        mode = xml.name
+                        assertNull(modes.put(mode, mutableSetOf()))
+                    }
+                    else -> {
+                        assertEquals(3, xml.depth)
+                        assertEquals("exclude", xml.name)
+                        assertEquals(".", xml.getAttributeValue(null, "path"))
+                        assertTrue(modes.getValue(mode).add(checkNotNull(xml.getAttributeValue(null, "domain"))))
+                    }
+                }
+            }
+        }
+        // No registered cross-platform destination or platform-specific parameters.
+        assertEquals(setOf("cloud-backup", "device-transfer"), modes.keys)
+        modes.values.forEach { assertEquals(domains, it) }
+    }
+
     @Test
     fun thePagePolicyRunsOnlyListedInlineScriptsRefusesEvalAndKeepsWebCryptoAndIndexedDb() {
+        assertInstalledBackupPolicy()
         if (refusedByAWebViewWithoutProfiles()) return
         val account = addHostedAccount("policy")
         launch(account).use { scenario ->
@@ -1379,6 +1445,111 @@ class WebAppActivityRuntimeTest {
         } finally {
             if (AccountSettings.notesEditor(manager, account, row.creationId) == AccountSettings.Companion.NotesEditor.NATIVE)
                 store.discard(note)
+        }
+    }
+
+    internal fun newReminderOwner(): ReminderDelivery.Owner? {
+        if (refusedByAWebViewWithoutSettingsChannel()) return null
+        val account = addHostedAccount("reminder")
+        val row = identity(account)
+        val profile = checkNotNull(WebCalendar.get().ownProfile(row))
+        val owner = ReminderDelivery.Owner(row, profile.name)
+        assertTrue(onMain { WebHome.setChoice(context, row, true) })
+        val policy = SystemSyncPolicy(context)
+        val type = SystemSyncPolicy.Type.CALENDAR
+        assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
+        try {
+            assertEquals(SystemSyncPolicy.Result.APPLIED, policy.saveSetupModes(account, row.creationId,
+                SystemSyncPolicy.Type.entries.associateWith { SystemSyncPolicy.Mode.WEB_ONLY }))
+        } finally {
+            check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
+        }
+        await("calendar pause settled") {
+            policy.reconcile(account, row.creationId, type).takeIf { it == SystemSyncPolicy.Result.APPLIED }
+        }
+        return owner
+    }
+
+    internal fun replaceReminderAccount(row: ExactAccountIdentity) {
+        removeAccountAndWait(Account(row.name, row.type))
+        addAccount(row.name, "new-reminder-row", HOSTED_SERVER, optIn = false)
+    }
+
+    @Test
+    fun reminderBridgeBindsTheLeaseAndWipesTheEncryptedScheduleOnLogout() {
+        val owner = newReminderOwner() ?: return
+        val account = Account(owner.row.name, owner.row.type)
+        val type = SystemSyncPolicy.Type.CALENDAR
+        withHomeFixture {
+            launchWebHome(account).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                fun read() = settingsCommand(scenario, "readReminders", """{"takeRoute":false}""").getJSONObject("result")
+                assertFalse(read().getBoolean("enabled"))
+                assertTrue(settingsCommand(scenario, "setReminders", """{"enabled":true}""").getBoolean("ok"))
+                val id = checkNotNull(owner.installation(context))
+                try {
+                    val revision = read().getString("calendar")
+                    assertTrue(revision.isNotBlank())
+                    val channel = checkNotNull(context.getSystemService(android.app.NotificationManager::class.java))
+                        .getNotificationChannel(ReminderDelivery.CHANNEL)
+                    checkNotNull(channel)
+                    val secret = android.app.Notification.VISIBILITY_SECRET
+                    assertEquals(secret, ReminderDelivery.channel(context).lockscreenVisibility)
+                    val entry = ReminderEntry("item", "slot", 0, "Private fixture")
+                    val notification = ReminderDelivery.notification(context, id, type, entry)
+                    assertEquals(secret, notification.visibility)
+                    assertNull(notification.publicVersion)
+                    val spec = ReminderStorage.keySpec("fixture")
+                    assertFalse(spec.isUserAuthenticationRequired)
+                    assertFalse(spec.isUnlockedDeviceRequired)
+                    val storage = ReminderStorage(context, id, type.name)
+                    val file = java.io.File(context.noBackupFilesDir, "reminders-v1-$id-CALENDAR")
+                    val begin = """{"type":"calendar","revision":"$revision","item":"","count":1,"limited":false}"""
+                    // Both requests enter on one main-thread turn, before either can reply.
+                    val replies = CountDownLatch(2)
+                    val status = AtomicReference<JSONObject?>()
+                    val batch = AtomicReference<JSONObject?>()
+                    scenario.onActivity { activity ->
+                        val bridge = ReminderBridge(activity, owner.profile)
+                        fun send(operation: String, args: String, target: AtomicReference<JSONObject?>) {
+                            val message = settingsMessage(UUID.randomUUID().toString(), operation, args)
+                            bridge.run(owner.row, checkNotNull(WebSettingsProtocol.decode(message)?.second), { true }) { value, _ ->
+                                target.set(value)
+                                replies.countDown()
+                            }
+                        }
+                        send("readReminders", """{"takeRoute":false}""", status)
+                        send("beginReminders", begin, batch)
+                    }
+                    assertTrue(replies.await(10, TimeUnit.SECONDS))
+                    assertTrue(checkNotNull(status.get()).getBoolean("enabled"))
+                    assertTrue(checkNotNull(batch.get()).has("lease"))
+                    fun lease() = settingsCommand(scenario, "beginReminders", begin).getJSONObject("result").getString("lease")
+                    val old = lease()
+                    val current = lease()
+                    val key = "a".repeat(64)
+                    val at = System.currentTimeMillis() + 120000
+                    fun stage(token: String) = settingsCommand(scenario, "stageReminder",
+                        """{"lease":"$token","index":0,"item":"$key","slot":"$key","title":"Private fixture","at":$at,"wall":"","offset":0}""")
+                    assertFalse(stage(old).getBoolean("ok"))
+                    assertTrue(stage(current).getBoolean("ok"))
+                    val commit = """{"lease":"$current"}"""
+                    assertTrue(settingsCommand(scenario, "commitReminders", commit).getBoolean("ok"))
+                    assertFalse(settingsCommand(scenario, "commitReminders", commit).getBoolean("ok"))
+                    assertEquals("Private fixture", storage.read()?.entries?.single()?.title)
+                    assertFalse(file.readBytes().toString(Charsets.UTF_8).contains("Private fixture"))
+                    val pending = lease()
+                    assertTrue(settingsCommand(scenario, "revokeReminders").getBoolean("ok"))
+                    assertFalse(stage(pending).getBoolean("ok"))
+                    assertFalse(read().getBoolean("enabled"))
+                    assertFalse(file.exists())
+                    assertFalse(java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                        .containsAlias("reminders-v1-$id"))
+                } finally {
+                    ReminderDelivery.disable(context, owner)
+                }
+            }
         }
     }
 

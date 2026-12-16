@@ -63,7 +63,10 @@ internal class WebSettingsChannel(
     }
 
     /** Called for every main-frame request before the request policy decides its disposition. */
-    fun startMainRequest(): Long = loads.incrementAndGet()
+    fun startMainRequest(): Long {
+        actions.invalidateReminders()
+        return loads.incrementAndGet()
+    }
 
     /** Called only after opening a manifest-selected HTML asset successfully. */
     fun markAssetResponse(load: Long, path: String, stream: InputStream): InputStream {
@@ -75,6 +78,7 @@ internal class WebSettingsChannel(
     }
 
     fun navigationStarted() {
+        actions.invalidateReminders()
         navigation++
         committed = null
         actions.invalidateNotesAttempt()
@@ -88,6 +92,7 @@ internal class WebSettingsChannel(
         if (routePath == "/settings/android/") actions.leaveAndroidSettings()
         routePath = path
         if (hadPath) {
+            actions.invalidateReminders()
             routeRevision++
             actions.invalidateNotesAttempt()
             actions.dismissConfirmation()
@@ -149,6 +154,7 @@ internal class WebSettingsChannel(
     }
 
     fun pause() {
+        actions.invalidateReminders()
         resumed = false
         actions.invalidateNotesAttempt()
         actions.dismissConfirmation()
@@ -177,6 +183,14 @@ internal class WebSettingsChannel(
         if (closed) return
         val (id, request) = raw?.let(WebSettingsProtocol::decode) ?: return
         val document = committed
+        // A logout message can reach Android just after the client switched back to login.
+        // This path can only destroy the sending profile's schedule, never publish or read it.
+        if (request?.operation == Operation.revokeReminders && document != null &&
+            loads.get() == document.load && isShippedPage(view.url, documentPaths) && currentRow()) {
+            actions.revokeReminders(row)
+            send(reply, id)
+            return
+        }
         val route = path(view.url)
         if (document != null && loads.get() == document.load && isShippedPage(view.url, protectedPaths) && !currentRow()) {
             send(reply, id, error = Error.STALE)
@@ -196,7 +210,7 @@ internal class WebSettingsChannel(
             return
         }
         // A permission confirmation must not survive a change of tab, mode or account.
-        val systemType = if (settings) null else request.args["type"] as? String
+        val systemType = request.systemTypeOn(settings)
         val androidSettings = route == "/settings/android/"
         val pinned = systemType != null || request.operation.transfer || request.operation.syncRepair ||
             request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||

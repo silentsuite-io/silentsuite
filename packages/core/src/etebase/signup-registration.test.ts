@@ -1,3 +1,5 @@
+import { createPublicKey, randomBytes, verify, webcrypto } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -26,6 +28,7 @@ const requests: RecordedRequest[] = [];
 let codec: Codec;
 let signupBody: any;
 let loginChallengeStatus = 200;
+let challenge: Uint8Array;
 
 function respond(req: RecordedRequest): { status: number; body: Uint8Array } {
   const path = new URL(req.url).pathname;
@@ -45,10 +48,12 @@ function respond(req: RecordedRequest): { status: number; body: Uint8Array } {
       }
       return {
         status: 200,
-        body: codec.msgpackEncode({ salt: signupBody.salt, challenge: new Uint8Array(32), version: 1 }),
+        body: codec.msgpackEncode({ salt: signupBody.salt, challenge, version: 1 }),
       };
     case '/api/v1/authentication/login/':
       return { status: 200, body: codec.msgpackEncode({ token: 'synthetic-auth-token-2', user: user() }) };
+    case '/api/v1/collection/':
+      return { status: 201, body: new Uint8Array() };
     case '/api/v1/authentication/change_password/':
     case '/api/v1/authentication/logout/':
       return { status: 204, body: new Uint8Array() };
@@ -109,6 +114,7 @@ beforeEach(() => {
   requests.length = 0;
   signupBody = undefined;
   loginChallengeStatus = 200;
+  challenge = new Uint8Array(32);
 });
 
 function requestsTo(suffix: string) {
@@ -254,4 +260,77 @@ describe('login email change signature through the real SDK', () => {
       expect(Array.from(body)).toEqual(Array.from(codec.msgpackEncode({ response, signature })));
     }
   });
+});
+
+// Compare Android's deterministic Ed25519 login signature against the JS SDK
+// for the same synthetic challenge. No server, real credentials or new SDKs.
+const loginAsset = new URL('../../../../android/app/src/androidTest/assets/web-login.json', import.meta.url);
+const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+const bytes = (value: string) => Buffer.from(value, 'base64');
+
+async function loginVector() {
+  const username = 'device@example.invalid';
+  await core.signUp(SERVER_URL, username, PASSWORD);
+  const web = await core.logIn(SERVER_URL, username, PASSWORD);
+  const saved = await core.saveSession(web);
+  const clone = await core.restoreSession(SERVER_URL, saved);
+  clone.authToken = null;
+  // Wrap the SDK string like web secure storage. Android's pinned JNI binding
+  // cannot reliably restore with an explicit SDK key. Only this synthetic
+  // test fixture keeps the envelope key alongside the ciphertext.
+  const storageKey = randomBytes(32);
+  const iv = randomBytes(12);
+  const key = await webcrypto.subtle.importKey('raw', storageKey, 'AES-GCM', false, ['encrypt']);
+  const transfer = await webcrypto.subtle.encrypt(
+    { name: 'AES-GCM', iv }, key, new TextEncoder().encode(await clone.save()),
+  );
+  const manager = web.getCollectionManager();
+  await manager.upload(await manager.create('etebase.vevent', { name: 'Shared calendar' }, 'from JS'));
+  const upload = requestsTo('/collection/').at(-1)!;
+  expect(upload.headers.authorization === 'Token synthetic-auth-token-2').toBe(true);
+
+  challenge = randomBytes(32);
+  await clone.fetchToken();
+  const login = codec.msgpackDecode(requestsTo('/authentication/login/').at(-1)!.body!);
+  return {
+    saved, transfer: b64(new Uint8Array(transfer)), iv: b64(iv), storageKey: b64(storageKey),
+    collection: b64(upload.body!),
+    signup: b64(requestsTo('/authentication/signup/')[0].body!), challenge: b64(challenge),
+    response: b64(login.response), signature: b64(login.signature),
+  };
+}
+
+async function checkLoginVector(vector: Awaited<ReturnType<typeof loginVector>>) {
+  const web = await core.restoreSession(SERVER_URL, vector.saved);
+  const envelopeKey = await webcrypto.subtle.importKey('raw', bytes(vector.storageKey), 'AES-GCM', false, ['decrypt']);
+  const plain = await webcrypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: bytes(vector.iv) }, envelopeKey, bytes(vector.transfer),
+  );
+  const device = await core.restoreSession(SERVER_URL, new TextDecoder().decode(plain));
+  expect(web.authToken === 'synthetic-auth-token-2' && device.authToken === null).toBe(true);
+  expect(device.serverUrl === SERVER_URL && device.user.username === 'device@example.invalid').toBe(true);
+  expect(core.getAccountFingerprint(device) === core.getAccountFingerprint(web)).toBe(true);
+  signupBody = codec.msgpackDecode(bytes(vector.signup));
+  expect(b64(device.getInvitationManager().pubkey) === b64(signupBody.pubkey)).toBe(true);
+  const key = createPublicKey({
+    format: 'jwk', key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(signupBody.loginPubkey).toString('base64url') },
+  });
+  const response = bytes(vector.response);
+  expect(verify(null, response, key, bytes(vector.signature))).toBe(true);
+  challenge = bytes(vector.challenge);
+  await device.fetchToken();
+  const signed = codec.msgpackDecode(requestsTo('/authentication/login/').at(-1)!.body!);
+  expect(response.equals(signed.response) && bytes(vector.signature).equals(signed.signature)).toBe(true);
+}
+
+it('exports a bearer-free account that signs a fresh login challenge', async () => {
+  const vector = await loginVector();
+  await checkLoginVector(vector);
+  if (process.env.UPDATE_WEB_LOGIN_VECTOR === '1' && !process.env.CI) {
+    writeFileSync(loginAsset, JSON.stringify(vector, null, 2) + '\n');
+  }
+}, 60_000);
+
+it('verifies the Android login fixture against the signup key and restored JS account', async () => {
+  await checkLoginVector(JSON.parse(readFileSync(loginAsset, 'utf8')));
 });

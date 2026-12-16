@@ -60,6 +60,7 @@ internal class SystemSyncPolicy(
         val mode: Mode = Mode.BOTH,
         val change: Change? = null,
         val revision: Long = 0,
+        val webFromSetup: Boolean = false,
     )
     private data class Record(
         val interval: Long,
@@ -103,7 +104,7 @@ internal class SystemSyncPolicy(
             val revision = item.getLong("revision")
             check(revision >= 0)
             check(change == null || (change == Change.PAUSE) == !mode.allowsAndroid)
-            Setting(mode, change, revision)
+            Setting(mode, change, revision, item.opt("webFromSetup") == true && mode == Mode.WEB_ONLY && revision == 1L)
         }
         check(json.has("taskAuthority"))
         val taskAuthority = if (json.isNull("taskAuthority")) null else json.getString("taskAuthority")
@@ -119,7 +120,7 @@ internal class SystemSyncPolicy(
             json.put(type.name, JSONObject()
                 .put("mode", setting.mode.name)
                 .put("change", setting.change?.name ?: JSONObject.NULL)
-                .put("revision", setting.revision))
+                .put("revision", setting.revision).put("webFromSetup", setting.webFromSetup))
         }
         val eligibilityChanged = contactsWriterBlock(row) != contactsWriterBlock(record.settings.getValue(Type.CONTACTS))
         val saved = AccountSettings.writeVerified(manager, row.account, KEY, json.toString()) &&
@@ -160,6 +161,17 @@ internal class SystemSyncPolicy(
         }.getOrNull()
     }
 
+    data class ReminderOwner(val revision: Long, val webFromSetup: Boolean)
+
+    fun reminderOwner(account: Account, generation: String, type: Type): ReminderOwner? = synchronized(lock) {
+        val row = current(account, generation) ?: return@synchronized null
+        val setting = load(row)?.settings?.get(type) ?: return@synchronized null
+        if (type == Type.CONTACTS || setting.mode != Mode.WEB_ONLY || setting.change != null ||
+            targets(row, type).any { it.syncableValue() != 0 || it.automatic() || it.busy() } ||
+            current(account, generation) != row) return@synchronized null
+        ReminderOwner(setting.revision, setting.webFromSetup)
+    }
+
     fun setMode(account: Account, creationId: String, type: Type, mode: Mode): Result =
         mutate(account, creationId) { row ->
             var record = load(row) ?: initial(row)
@@ -176,9 +188,11 @@ internal class SystemSyncPolicy(
             }
             val setting = Setting(mode, change,
                 if (mode.allowsAndroid == previous.mode.allowsAndroid) previous.revision
-                else Math.incrementExact(previous.revision))
+                else Math.incrementExact(previous.revision),
+                previous.webFromSetup && mode == Mode.WEB_ONLY)
             val next = record.copy(settings = record.settings + (type to setting))
             if (!persist(row, next)) return@mutate Result.UNAVAILABLE
+            if (previous.mode != mode) io.silentsuite.sync.ui.webapp.ReminderDelivery.rebuild(app)
             if (!mode.allowsAndroid) cancelRuns(row, type)
             if (mode.allowsAndroid != previous.mode.allowsAndroid) {
                 io.silentsuite.sync.widgets.WidgetSettings.clearViews(app)
@@ -211,7 +225,9 @@ internal class SystemSyncPolicy(
     fun resetUnreadable(account: Account, creationId: String): Result = mutate(account, creationId) { row ->
         val raw = manager.getUserData(account, KEY) ?: return@mutate Result.APPLIED
         if (runCatching { decode(row, raw) }.isSuccess) return@mutate Result.UNAVAILABLE
-        if (AccountSettings.writeVerified(manager, account, KEY, null)) Result.APPLIED else Result.UNAVAILABLE
+        if (!AccountSettings.writeVerified(manager, account, KEY, null)) return@mutate Result.UNAVAILABLE
+        io.silentsuite.sync.ui.webapp.ReminderDelivery.rebuild(app)
+        Result.APPLIED
     }
 
     /** The setup decision is durable before the existing configurator can touch any authority. */
@@ -225,7 +241,7 @@ internal class SystemSyncPolicy(
                     Result.APPLIED else Result.UNAVAILABLE
             }
             val record = Record(Constants.DEFAULT_SYNC_INTERVAL.toLong(), modes.mapValues { (_, mode) ->
-                Setting(mode, if (mode.allowsAndroid) Change.ENABLE else Change.PAUSE, 1)
+                Setting(mode, if (mode.allowsAndroid) Change.ENABLE else Change.PAUSE, 1, webFromSetup = mode == Mode.WEB_ONLY)
             })
             if (persist(row, record)) Result.APPLIED else Result.UNAVAILABLE
         }

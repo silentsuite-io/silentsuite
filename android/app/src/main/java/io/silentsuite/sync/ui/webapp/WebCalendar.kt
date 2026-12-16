@@ -83,6 +83,9 @@ internal class WebCalendar private constructor(private val context: Context) {
             }
         }
 
+    // Background delivery must check consent without constructing a WebView.
+    fun reminderProfile(row: ExactAccountIdentity): WebCalendarProfile? =
+        if (canOpenInBuild()) profiles.enabledProfile(row) else null
     // Transfer workers need the exact consent check without initializing WebView off the main thread.
     internal fun transferProfileCurrent(row: ExactAccountIdentity, profile: String): Boolean =
         webCalendarOperation(false) { profiles.enabledProfile(row)?.name == profile }
@@ -126,7 +129,10 @@ internal class WebCalendar private constructor(private val context: Context) {
     @MainThread
     fun settleChoice(choice: WebCalendarChoice, delete: Boolean): WebCalendarProfile? =
         webCalendarOperation(null) {
-            profiles.settleChoice(choice, delete)?.also { WebCalendarNotice.clear(context, it.name) }
+            profiles.settleChoice(choice, delete)?.also {
+                WebCalendarNotice.clear(context, it.name)
+                ReminderDelivery.rebuild(context)
+            }
         }
 
     fun row(account: Account): ExactAccountIdentity? =
@@ -154,6 +160,7 @@ internal class WebCalendar private constructor(private val context: Context) {
     fun reconcileRows() {
         webCalendarOperation(Unit) {
             profiles.reconcileRows()
+            ReminderDelivery.rebuild(context)
             postKeptNotices()
         }
     }

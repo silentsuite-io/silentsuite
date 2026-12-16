@@ -350,7 +350,11 @@ export function createWebPageConsumer(core: typeof Core, account: unknown, epoch
             projection.forget(uid)
           }
           projection.publish(removed)
-          if (domain !== 'notes' && live.domainLoadState[domain] === 'loaded') useDomainSnapshotStore.getState().markApplied(domain, epoch)
+          if (domain !== 'notes' && live.domainLoadState[domain] === 'loaded') {
+            // A single collection page cannot turn a hydrated cache into a complete server snapshot.
+            const snapshots = useDomainSnapshotStore.getState()
+            snapshots.markApplied(domain, epoch, snapshots.serverEpoch[domain] !== epoch)
+          }
         }
         return { check, publish }
       }

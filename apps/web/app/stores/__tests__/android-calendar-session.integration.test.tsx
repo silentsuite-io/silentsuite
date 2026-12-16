@@ -449,11 +449,21 @@ describe('Android calendar logout', () => {
 
   it('syncs B before logging out and leaves A and ownerless records pending and untouched', async () => {
     const dialog = await openAsBWithBothAccountsPending()
+    const revocations: boolean[] = []
+    const port = Object.assign(new EventTarget(), {
+      postMessage(raw: string) {
+        const { operation, id, version } = JSON.parse(raw)
+        if (operation === 'revokeReminders') revocations.push(useAuthStore.getState().isAuthenticated)
+        port.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ version, id, ok: true }) }))
+      },
+    })
+    vi.stubGlobal('silentSuiteAndroidSettings', port)
     const earlierRecords = (await getAll()).filter((entry) => entry.accountFingerprint !== fingerprintB)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Sync now' }))
     await waitFor(() => expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).not.toBeNull())
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(sdk.deleteItem).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fingerprint: fingerprintB }), calendar, remoteItems[1])
+    expect(revocations).toEqual([true])
     expect(await getAll()).toEqual(earlierRecords)
   })
 

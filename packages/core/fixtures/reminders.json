@@ -2,7 +2,32 @@
   "timeZone": "America/New_York",
   "now": "2026-03-07T00:00:00Z",
   "until": "2026-03-12T00:00:00Z",
+  "travel": {
+    "from": "America/New_York",
+    "to": "America/Los_Angeles",
+    "slots": [
+      {
+        "wall": "2026-03-07T09:00:00.000",
+        "ics": "BEGIN:VEVENT\r\nUID:floating\r\nDTSTART:20260307T090000\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:PT0S\r\nEND:VALARM\r\nEND:VEVENT"
+      },
+      {
+        "wall": "2026-03-09T00:00:00.000",
+        "ics": "BEGIN:VEVENT\r\nUID:date\r\nDTSTART;VALUE=DATE:20260309\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:PT0S\r\nEND:VALARM\r\nEND:VEVENT"
+      }
+    ],
+    "pendingAt": "2026-03-09T07:00:00Z"
+  },
   "cases": [
+    {
+      "name": "A moved override with its own alarm keeps the master trigger once",
+      "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:M\r\nDTSTART:20260307T090000Z\r\nRRULE:FREQ=DAILY;COUNT=1\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:M\r\nRECURRENCE-ID:20260307T090000Z\r\nDTSTART:20260307T110000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT1H\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR",
+      "expected": [
+        [
+          "M_1772874000000_-PT15M",
+          "2026-03-07T10:45:00Z"
+        ]
+      ]
+    },
     {
       "name": "Local 09:00 across DST with an exclusion, cancellation and move",
       "ics": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:E\r\nDTSTART;TZID=America/New_York:20260307T090000\r\nRRULE:FREQ=DAILY;COUNT=5\r\nEXDATE;TZID=America/New_York:20260309T090000\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:E\r\nRECURRENCE-ID:20260310T130000Z\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:E\r\nRECURRENCE-ID:20260311T130000Z\r\nDTSTART:20260311T150000Z\r\nEND:VEVENT\r\nEND:VCALENDAR",

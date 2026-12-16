@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { isIOSStore } from '@/app/lib/ios-store'
 import { useLocale, useTranslations } from 'next-intl'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { useAndroidPresentation } from '@/app/lib/android-presentation'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { getSessionScope, registerScopedStore } from '@/app/lib/session-scope'
 import { canOfferOfflineCopy } from '@/app/lib/offline-admission'
@@ -17,6 +19,7 @@ export function OfflineCopySetting() {
   const scope = useSyncExternalStore(registerScopedStore, getSessionScope, () => null)
   const account = useEtebaseStore(state => state.isInitialized && !state.restoreBlocked ? state.account : null)
   const copy = useEtebaseStore(state => state.offlineCopy)
+  const visible = useAndroidPresentation()
   const notes = useNotesEnabled()
   const online = useSyncStore(state => state.isOnline)
   const syncing = useSyncStore(state => state.syncStatus === 'syncing')
@@ -71,12 +74,17 @@ export function OfflineCopySetting() {
     }
   }
 
-  const domains = ['etebase.vevent', 'etebase.vtodo', 'etebase.vcard']
+  const domains = []
+  if (visible.calendar) domains.push('etebase.vevent')
+  if (visible.tasks) domains.push('etebase.vtodo')
+  if (visible.contacts) domains.push('etebase.vcard')
   if (notes) domains.push('etebase.md.note')
-  const last = Math.min(...domains.map(domain => copy?.saved[domain] ?? 0))
+  if (!domains.length && !copy && !changed) return null
+  const last = domains.length ? Math.min(...domains.map(domain => copy?.saved[domain] ?? 0)) : 0
   const status = changed ? t(changed)
     : busy ? t(busy)
     : !copy ? ''
+    : !domains.length ? t('noSections')
     : !online ? t(last ? 'offline' : 'offlineIncomplete')
     : last ? t('ready')
     : syncing ? t('saving')
@@ -91,14 +99,16 @@ export function OfflineCopySetting() {
           className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500" />
       </div>
       <p id="offline-copy-description" className="text-sm text-[rgb(var(--muted))]">
-        {t(isIOSStore ? 'iphoneDescription' : 'description')}
+        {t(isAndroidBundle ? 'androidDescription' : isIOSStore ? 'iphoneDescription' : 'description')}
       </p>
       {status && <p role="status" className="text-sm text-[rgb(var(--muted))]">
         {status} {last > 0 && !changed && !busy && t('lastSynced', {
           time: new Date(last).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }),
         })}
       </p>}
-      {error && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t(error)}</p>}
+      {error && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{isAndroidBundle
+        ? t(error === 'removeError' ? 'androidRemoveError' : 'androidSaveError')
+        : t(error)}</p>}
     </div>
   )
 }

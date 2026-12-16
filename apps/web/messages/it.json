@@ -335,6 +335,10 @@
       "iphoneDescription": "Salva una copia cifrata su questo iPhone. Puoi leggerla offline fino a sette giorni dopo la verifica. Chiunque possa aprire l’app può leggerla. Quando esci, la copia viene eliminata.",
       "title": "Conserva una copia offline su questo dispositivo",
       "description": "Salva una copia crittografata in questo browser. Chiunque usi questo profilo del browser può aprire i tuoi dati senza accedere di nuovo. I dati offline potrebbero non essere aggiornati. Quando esci dal tuo account, la copia viene eliminata.",
+      "androidDescription": "Salva una copia crittografata delle sezioni che usi in questa app. Chiunque possa aprire l’app su questo dispositivo può leggerla. I dati offline potrebbero non essere aggiornati. Quando esci dal tuo account, la copia viene eliminata.",
+      "noSections": "Nessuna sezione è attiva nell’app.",
+      "androidSaveError": "Impossibile salvare una copia offline. Controlla la connessione e lo spazio disponibile sul dispositivo, poi riprova.",
+      "androidRemoveError": "Impossibile confermare l’eliminazione. Chiudi e riapri SilentSuite.",
       "saving": "Salvataggio della copia offline in corso…",
       "removing": "Eliminazione della copia offline in corso…",
       "ready": "La copia offline è pronta.",
@@ -490,6 +494,15 @@
     "next": "Avanti"
   },
   "AndroidSettings": {
+    "reminders": "Promemoria",
+    "disableReminders": "Disattiva promemoria",
+    "enableReminders": "Avvisami in SilentSuite",
+    "remindersBlocked": "Verifica le vecchie copie ({type})",
+    "remindersLimited": "Solo i prossimi 128 per tipo sono attivi",
+    "remindersBothBlocked": "Verifica le vecchie copie di sistema",
+    "remindersRetrying": "Nuovo tentativo per i promemoria",
+    "remindersLate": "Potrebbero arrivare in ritardo",
+    "exactAlarmSettings": "Sveglie e promemoria",
     "controls": "Controlli Android",
     "experimentalControls": "Controlli Android sperimentali",
     "controlsUnavailable": "I controlli Android non sono disponibili.",
@@ -591,7 +604,7 @@
     "thisDevice": "Questo dispositivo",
     "title": "Impostazioni Android",
     "description": "Sincronizzazione di sistema, notifiche e controlli dell’app",
-    "reminderDelivery": "La ricezione dei promemoria su Android dipende dalla sincronizzazione di sistema del calendario e dalle impostazioni delle notifiche.",
+    "reminderDelivery": "I promemoria Android seguono le impostazioni di sincronizzazione di sistema e quelle sperimentali.",
     "signOut": "Esci dall’app web",
     "loadingSettings": "Caricamento delle impostazioni Android…",
     "settingsLoadFailed": "Le impostazioni Android non sono disponibili. Riprova o apri il riepilogo della sincronizzazione Android.",
@@ -1076,6 +1089,7 @@
     "logOut": "Esci"
   },
   "SharedAccess": {
+    "checkingAccount": "Verifica del tuo account in corso…",
     "accountUnconfirmed": "Non è stato ancora possibile confermare il tuo account. Controlla la connessione e riprova.",
     "retrying": "Nuovo tentativo…",
     "retry": "Riprova",

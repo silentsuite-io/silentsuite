@@ -210,6 +210,7 @@ async function storedPlaintext(record: unknown, key: unknown): Promise<string | 
 // Consent must outlive a lost key, but never transfer to a different account.
 const REPLICA_OPT_IN = 'replica-opt-in-v1'
 export const REPLICA_KEY = 'replica-key-v1'
+export const ANDROID_REPLICA_ACCOUNT = 'android-account-v1'
 export const REMINDER_KEY = 'reminder-key-v1'
 
 export interface PurposeKey {
@@ -278,6 +279,7 @@ function retireReplica(store: IDBObjectStore, generation: string) {
 function deleteReplica(store: IDBObjectStore, rebuild = false) {
   if (!rebuild) store.delete(REPLICA_OPT_IN)
   store.delete(REPLICA_KEY)
+  store.delete('replica:' + ANDROID_REPLICA_ACCOUNT)
   for (const name of NAME_STORE_KEYS) store.delete('replica:' + name)
 }
 
@@ -331,6 +333,8 @@ export async function devicePurposeKey(
   purpose: typeof REMINDER_KEY | typeof REPLICA_KEY, server: string, profile: string, expires: number, current: () => boolean,
   verify: (session: string, identity: SessionIdentity | null) => Promise<SessionIdentity | null>,
   create?: { generation: string; rebuildFrom?: string; prepare: (entry: PurposeKey) => Promise<Map<string, unknown>> },
+  androidBinding?: string,
+  verifyOnly = false,
 ): Promise<PurposeKey | null> {
   const owner = getDeviceOwner()
   const valid = () => current() && getSessionScope() === 'device' && getDeviceOwner() === owner && Date.now() < expires
@@ -342,13 +346,27 @@ export async function devicePurposeKey(
   if (!session || !valid()) return null
   const identity = await verify(session, isSessionIdentity(snapshot.identity) ? snapshot.identity : null)
   if (!valid() || !isSessionIdentity(identity)) return null
+  // A non-extractable WebCrypto key alone can travel with a copied profile.
+  // Persist only HKDF material on Android. The other input comes from the
+  // current native account row and an installation nonce outside WebView.
+  async function usable(entry: PurposeKey): Promise<PurposeKey> {
+    if (!androidBinding) return entry
+    const encoder = new TextEncoder()
+    const key = await crypto.subtle.deriveKey({
+      name: 'HKDF', hash: 'SHA-256', salt: encoder.encode(androidBinding),
+      info: encoder.encode('android-replica-v1/' + entry.generation),
+    }, entry.key, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
+    return { ...entry, key }
+  }
   const key = purpose === REPLICA_KEY && !create ? null
+    : androidBinding ? await crypto.subtle.importKey('raw', crypto.getRandomValues(new Uint8Array(32)), 'HKDF', false, ['deriveKey'])
     : await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
   const fresh: PurposeKey | null = key && {
     v: 1, generation: create?.generation ?? crypto.randomUUID(), owner, server, profile, identity, expires, key,
   }
-  const names = create && fresh ? await create.prepare(fresh) : null
+  const names = create && fresh ? await create.prepare(androidBinding ? await usable(fresh) : fresh) : null
   let stale: string | null = null
+  let rebuild = true
   let entry: PurposeKey | null = null
   await withCommittedStore(store => withAccountStorageGuard(store, valid, () => {
     const saved = store.get(SESSION_KEY)
@@ -359,10 +377,24 @@ export async function devicePurposeKey(
       const old = previous.result as PurposeKey | undefined
       const reusable = old && samePrincipal(old, owner, identity) && old.server === server && old.profile === profile
         && (purpose === REPLICA_KEY || old.expires > Date.now())
-        && old.key?.extractable === false && old.key.algorithm?.name === 'AES-GCM'
+        && old.key?.extractable === false && old.key.algorithm?.name === (androidBinding ? 'HKDF' : 'AES-GCM')
       if (purpose === REPLICA_KEY) {
         const generation = offlineGeneration()
         const optIn = consent?.result as ReplicaOptIn | undefined
+        // Cold-start account verification must never repair, refresh or
+        // discard anything before the protected route admits the account.
+        if (verifyOnly) {
+          if (reusable && old.generation === generation && optIn?.generation === generation &&
+              optIn.profile === profile && optIn.server === server && samePrincipal(optIn, owner, identity)) entry = old
+          return
+        }
+        // A recovered WebView profile has no consent for a replacement row.
+        if (androidBinding && optIn && optIn.profile !== profile &&
+            (generation === optIn.generation || generation === 'rebuild:' + optIn.generation)) {
+          stale = optIn.generation
+          rebuild = false
+          return
+        }
         if (create?.rebuildFrom) {
           if (generation !== 'rebuild:' + create.rebuildFrom || old || !optIn || optIn.generation !== create.rebuildFrom
             || !samePrincipal(optIn, owner, identity) || optIn.server !== server || optIn.profile !== profile) return
@@ -411,9 +443,15 @@ export async function devicePurposeKey(
     // Deletion changes the generation fence itself. Do it in a separate
     // transaction conditional on the same key, after the admission guard.
     const generation = stale
-    await removeReplica(generation, () => offlineGeneration() === generation || offlineGeneration() === 'rebuild:' + generation, true)
+    await removeReplica(generation, () => {
+      const marker = offlineGeneration()
+      return marker === generation || marker === 'rebuild:' + generation || (!rebuild && marker === 'deleting:' + generation)
+    }, rebuild)
   }
-  return valid() ? entry : null
+  if (!entry || !valid()) return null
+  if (!androidBinding) return entry
+  const result = await usable(entry)
+  return valid() ? result : null
 }
 
 /** Delete the durable session, its owner and its key (inside a readwrite transaction). */

@@ -35,7 +35,11 @@ internal object WebHome {
         // Kept data must be reviewed through the existing explicit recovery action.
         if (enabled && (!eligible(row) || (calendar.enabledProfile(row) == null && !calendar.enable(row))))
             return@runCatching false
-        AccountSettings.writeWebHomeChoice(AccountManager.get(context), account(row), row.creationId, enabled)
+        AccountSettings.writeWebHomeChoice(AccountManager.get(context), account(row), row.creationId, enabled).also {
+            if (it && !enabled) calendar.ownProfile(row)?.let { profile ->
+                ReminderDelivery.disable(context, ReminderDelivery.Owner(row, profile.name))
+            }
+        }
     }.getOrDefault(false)
 
     fun canOpen(context: Context, row: ExactAccountIdentity): Boolean = runCatching {

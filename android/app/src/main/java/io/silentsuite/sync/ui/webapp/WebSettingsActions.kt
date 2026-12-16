@@ -63,6 +63,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
 import org.json.JSONObject
 import java.util.UUID
 
@@ -73,6 +74,13 @@ internal class WebSettingsActions(
 ) {
     private data class WebAttempt(val id: String, val issued: Long, val allowed: () -> Boolean) {
         fun valid() = clock() - issued < 60_000L && allowed()
+    }
+
+    private val reminders = ReminderBridge(activity, profile)
+    fun invalidateReminders() = reminders.invalidate()
+    fun revokeReminders(row: ExactAccountIdentity) {
+        reminders.invalidate()
+        ReminderDelivery.disable(activity.applicationContext, ReminderDelivery.Owner(row, profile))
     }
 
     private var webAttempt: WebAttempt? = null
@@ -174,6 +182,12 @@ internal class WebSettingsActions(
             fun canEnable() = sync().let { it.readable && masterPaused(account, it) }
             fun showReminder() = sync().let { it.readable && taskReminder(it, prefs) }
             when (request.operation) {
+                Operation.openExactAlarms -> done(android.os.Build.VERSION.SDK_INT >= 31 &&
+                    open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}"))))
+                Operation.revokeReminders -> unavailable() // Only WebSettingsChannel admits the teardown path.
+                Operation.readReminders, Operation.setReminders, Operation.beginReminders,
+                Operation.stageReminder, Operation.commitReminders ->
+                    reminders.run(row, request, allowed, complete)
                 WebSettingsProtocol.Operation.resetSyncModes -> {
                     if (!canReset()) return unavailable()
                     confirm(R.string.web_home_reset_sync_modes,
@@ -248,12 +262,30 @@ internal class WebSettingsActions(
                     }
                 }
                 WebSettingsProtocol.Operation.readPresentation -> {
-                    val types = sync().types
-                    complete(JSONObject().apply {
-                        types.forEach { (type, state) -> put(type.name.lowercase(), state.mode.visible) }
-                        put("notesEditor", notesEditor(row))
-                        put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
-                    }, null)
+                    fun respond(binding: String?) {
+                        if (!allowed()) return
+                        // Read the current modes after any disk work, never before it.
+                        val result = runCatching {
+                            val types = sync().types
+                            JSONObject().apply {
+                                types.forEach { (type, state) -> put(type.name.lowercase(), state.mode.visible) }
+                                put("notesEditor", notesEditor(row))
+                                put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
+                                if (binding != null) put("offlineBinding", binding)
+                            }
+                        }.getOrNull() ?: return unavailable()
+                        complete(result, null)
+                    }
+                    val home = if (activity.isHome) WebCalendar.get().enabledProfile(row)?.takeIf {
+                        it.name == profile && it.state == WebCalendarProfileState.ACTIVE
+                    } else null
+                    if (home == null) respond(null)
+                    else activity.lifecycleScope.launch {
+                        val binding = withContext(Dispatchers.IO) { WebOfflineBinding.read(activity, home) }
+                        respond(binding?.takeIf {
+                            WebHome.canOpen(activity, row) && WebCalendar.get().enabledProfile(row) == home
+                        })
+                    }
                 }
                 WebSettingsProtocol.Operation.readSystemSync -> {
                     val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }

@@ -29,10 +29,12 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, SYSTEM_PAGE, PAGE, IMPORT, EXPORT }
+    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
+        readReminders(Shape.STATUS), setReminders(Shape.ENABLED), openExactAlarms, revokeReminders,
+        beginReminders(Shape.START), stageReminder(Shape.ENTRY), commitReminders(Shape.COMMIT),
         resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings,
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
@@ -59,6 +61,17 @@ internal object WebSettingsProtocol {
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
             return when (shape) {
+                Shape.STATUS -> args.keys == setOf("takeRoute") && args["takeRoute"] is Boolean
+                Shape.START -> args.keys == setOf("type", "count", "item", "limited", "revision") &&
+                    (args["type"] == "calendar" || args["type"] == "tasks") && args["limited"] is Boolean &&
+                    args["revision"] is String && (args["count"] as? Long ?: -1L) in 0L..128L &&
+                    (args["item"] == "" || digest(args["item"]))
+                Shape.ENTRY -> args.keys == setOf("lease", "index", "item", "slot", "title", "at", "wall", "offset") &&
+                    id(args["lease"]) != null && digest(args["item"]) && digest(args["slot"]) &&
+                    (args["index"] as? Long ?: -1L) in 0L..127L && args["at"] is Long && args["offset"] is Long &&
+                    ((args["wall"] as? String)?.length ?: -1) in 0..23 &&
+                    ((args["title"] as? String)?.toByteArray()?.size ?: -1) in 0..512
+                Shape.COMMIT -> args.keys == setOf("lease") && id(args["lease"]) != null
                 Shape.PAGE -> args.keys == setOf("offset") && (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true
                 Shape.IMPORT, Shape.EXPORT -> {
                     val uid = args["uid"] as? String
@@ -97,8 +110,16 @@ internal object WebSettingsProtocol {
     }
 
     data class Request(val id: String, val operation: Operation, val args: Map<String, Any>) {
+        // Reminder publication also carries a type, but runs on any protected page.
+        fun systemTypeOn(settings: Boolean): String? = when (operation) {
+            Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp -> string("type")
+            Operation.openIntegrationPermissions -> if (settings) null else string("type")
+            else -> null
+        }
+
         fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
-            Operation.readPresentation, Operation.openSyncOverview -> true
+            Operation.readPresentation, Operation.openSyncOverview, Operation.readReminders, Operation.beginReminders,
+            Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders -> true
             Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp -> path == "/${args["type"]}/"
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
@@ -140,6 +161,8 @@ internal object WebSettingsProtocol {
         else null
         return id to request
     }
+
+    private fun digest(value: Any?) = value is String && value.matches(Regex("[a-f0-9]{64}"))
 
     private fun id(value: Any?): String? = (value as? String)?.takeIf(idPattern::matches)
 

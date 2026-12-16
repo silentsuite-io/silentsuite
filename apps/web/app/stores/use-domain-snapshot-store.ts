@@ -7,7 +7,8 @@ export type SnapshotDomain = 'calendar' | 'tasks' | 'contacts'
 interface DomainSnapshotState {
   /** Account epoch in which each domain's loaded server snapshot last reached its UI store. */
   appliedEpoch: Partial<Record<SnapshotDomain, number>>
-  markApplied: (domain: SnapshotDomain, accountEpoch: number) => void
+  serverEpoch: Partial<Record<SnapshotDomain, number>>
+  markApplied: (domain: SnapshotDomain, accountEpoch: number, local?: boolean) => void
 }
 
 /**
@@ -19,9 +20,16 @@ interface DomainSnapshotState {
  */
 export const useDomainSnapshotStore = create<DomainSnapshotState>((set) => ({
   appliedEpoch: {},
-  markApplied: (domain, accountEpoch) =>
-    set((state) => ({ appliedEpoch: { ...state.appliedEpoch, [domain]: accountEpoch } })),
+  serverEpoch: {},
+  markApplied: (domain, accountEpoch, local = false) =>
+    set((state) => ({
+      appliedEpoch: { ...state.appliedEpoch, [domain]: accountEpoch },
+      serverEpoch: { ...state.serverEpoch, [domain]: local ? undefined : accountEpoch },
+    })),
 }))
+
+// Store subscriptions run synchronously, before markApplied. Hydration isn't a local edit.
+export const hydratedReminderRows = new WeakSet<object>()
 
 /** Whether the domain's loaded server snapshot reached its UI store for the current account. */
 export function isSnapshotApplied(
