@@ -5,8 +5,7 @@ from asgiref.sync import sync_to_async
 from django.core import exceptions as django_exceptions
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch as OrmPrefetch
-from django.db.models import Q, QuerySet, prefetch_related_objects
+from django.db.models import Prefetch as OrmPrefetch, Q, QuerySet, prefetch_related_objects
 from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, status
 
 from etebase_server.django import models

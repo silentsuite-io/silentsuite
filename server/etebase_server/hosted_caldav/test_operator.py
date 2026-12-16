@@ -9,6 +9,7 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import transaction
+from django.db.models.functions import Now
 from django.utils import timezone
 
 from . import config, keys, operator, test_control
@@ -85,12 +86,14 @@ def test_empty_commissioning_exact_generation_and_status(monkeypatch):
     for generation in ("0", "1"):
         with pytest.raises(CommandError):
             command("--enable-generation", generation)
-    DeploymentGate.objects.update(heartbeat=timezone.now())
+    # Match the worker clock. SQLite can compare a microsecond app timestamp as future.
+    DeploymentGate.objects.update(heartbeat=Now())
     assert command("--status") == '{"enabled":true,"heartbeat_fresh":true,"generation":1}\n'
     assert config.enabled()
     for offset in (-121, 60):
         DeploymentGate.objects.update(heartbeat=timezone.now() + timedelta(seconds=offset))
         assert command("--status") == '{"enabled":true,"heartbeat_fresh":false,"generation":1}\n'
+        assert not config.enabled()
     monkeypatch.setattr(config, "configured", lambda: False)
     command("--rollback")
     assert command("--status") == '{"enabled":false,"heartbeat_fresh":false,"generation":2}\n'

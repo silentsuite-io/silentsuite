@@ -40,8 +40,8 @@ from .dav_xml import (
     missing_response,
     multistatus,
     parse_report,
-    propfind_properties,
     property_value,
+    propfind_properties,
     resource_response,
 )
 from .kinds import VCARD_VERSIONS, ResourceKind, card_identity, collection_name, resource_kind
