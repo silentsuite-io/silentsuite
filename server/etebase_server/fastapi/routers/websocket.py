@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import typing as t
 
 import nacl.encoding
@@ -29,6 +30,7 @@ websocket_router = APIRouter(route_class=MsgpackRoute, responses=permission_resp
 
 
 TICKET_VALIDITY_SECONDS = 10
+HINT_PROTOCOL = "silentsuite.hints.v1"
 
 
 class TicketRequest(BaseModel):
@@ -189,20 +191,56 @@ async def close_pubsub(pubsub: aioredis.client.PubSub):
         logger.warning("Could not close the websocket Redis subscription", exc_info=True)
 
 
-async def redis_connector(websocket: WebSocket, ticket_model: TicketInner, user: UserType, stoken: t.Optional[str]):
+@websocket_router.websocket("/hints/v1/")
+async def hint_endpoint(websocket: WebSocket):
+    # Two path segments cannot match a legacy /{ticket}/ socket. Keep the
+    # credential out of URLs and echo only the public protocol name.
+    offers = websocket.scope.get("subprotocols", [])
+    if len(offers) != 2 or offers[0] != HINT_PROTOCOL or websocket.query_params:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    # The 32-byte ticket's trailing '=' is not a valid subprotocol character.
+    match = re.fullmatch(r"ticket\.([A-Za-z0-9_-]{43})", offers[1])
+    if not match:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    try:
+        ticket = await load_websocket_ticket(websocket, match[1] + "=")
+        if ticket is None or not await verify_websocket_access(websocket, ticket):
+            return
+        await websocket.accept(subprotocol=HINT_PROTOCOL)
+        await redis_connector(websocket, ticket, None, None, hints_only=True)
+    except ConnectionError:
+        await websocket.close(code=status.WS_1012_SERVICE_RESTART)
+
+
+async def redis_connector(
+    websocket: WebSocket,
+    ticket_model: TicketInner,
+    user: t.Optional[UserType],
+    stoken: t.Optional[str],
+    *,
+    hints_only: bool = False,
+):
     async def producer_handler(r: aioredis.Redis, ws: WebSocket):
         pubsub = r.pubsub()
         channel_name = f"col.{ticket_model.req.collection}"
         try:
+            if hints_only and not await verify_websocket_access(ws, ticket_model):
+                return
             await pubsub.subscribe(channel_name)
 
-            # Send missing items if we are not up to date
-            collection = await get_websocket_collection(websocket, ticket_model, user)
-            if collection is None:
-                await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-                return
-            if not await send_item_updates(websocket, collection, user, stoken, ticket_model):
-                return
+            if hints_only:
+                if not await verify_websocket_access(ws, ticket_model):
+                    return
+            else:
+                assert user is not None
+                collection = await get_websocket_collection(websocket, ticket_model, user)
+                if collection is None:
+                    await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                    return
+                if not await send_item_updates(websocket, collection, user, stoken, ticket_model):
+                    return
 
             async def handle_message():
                 # redis-py returns a dict per message; the published payload is in "data".
@@ -210,7 +248,10 @@ async def redis_connector(websocket: WebSocket, ticket_model: TicketInner, user:
                 if msg is not None and msg["type"] == "message":
                     if not await verify_websocket_access(ws, ticket_model):
                         return False
-                    await ws.send_bytes(msg["data"])
+                    if hints_only:
+                        await ws.send_text("changed")
+                    else:
+                        await ws.send_bytes(msg["data"])
                 return True
 
             # We wait on the websocket so we fail if web sockets fail or get data
