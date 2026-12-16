@@ -26,6 +26,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
+import io.silentsuite.sync.ui.webapp.WebTransfers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -153,10 +154,11 @@ class LocalContactImportFragment : Fragment() {
         )
         progressDialog.show()
         val applicationContext = requireContext().applicationContext
+        val profile = requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE)
 
         lifecycleScope.launch {
             val result = try {
-                withContext(Dispatchers.IO) { doImportContacts(localAddressBook, progressDialog, identity, applicationContext) }
+                withContext(Dispatchers.IO) { doImportContacts(localAddressBook, progressDialog, identity, applicationContext, profile) }
             } finally {
                 importInProgress = false
             }
@@ -179,9 +181,11 @@ class LocalContactImportFragment : Fragment() {
         progressDialog: Dialog,
         identity: CollectionLifecycleIdentity,
         applicationContext: Context,
+        profile: String?,
     ): ResultFragment.ImportResult {
         try {
-            if (!identity.validate(applicationContext)) return staleImportResult()
+            val current = WebTransfers.importGuard(applicationContext, identity, profile)
+            if (!current()) return staleImportResult()
             val provider = applicationContext.contentResolver.acquireContentProviderClient(ContactsContract.RawContacts.CONTENT_URI)
                 ?: throw Exception("Could not acquire contacts provider")
             try {
@@ -196,14 +200,14 @@ class LocalContactImportFragment : Fragment() {
                 val source = LocalAddressBook(applicationContext, localAddressBook.account, provider)
                 val progressBar = ProgressDialogHelper.getProgressBar(progressDialog)
                 val result = DeviceImporter.copyContacts(source, addressBook,
-                    stillCurrent = { identity.validate(applicationContext) },
+                    stillCurrent = current,
                     progress = { done, total ->
                         activity?.runOnUiThread {
                             progressBar.max = total
                             progressBar.progress = done
                         }
                     })
-                if (!identity.validate(applicationContext)) return staleImportResult()
+                if (!current()) return staleImportResult()
                 return result
             } finally {
                 provider.release()

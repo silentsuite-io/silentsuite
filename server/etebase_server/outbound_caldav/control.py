@@ -47,6 +47,7 @@ from .service import (
     source_specs,
     stale,
     supersede_work,
+    supports_grant,
     uncopied,
 )
 
@@ -62,13 +63,13 @@ def sources(owner_id):
     return {"sourceUids": values}
 
 
-def create(owner_id, request, *, kinds=False):
+def create(owner_id, request, *, kinds=False, availability=False):
     password = issue_secret()
     origin = config.enabled_origin()
     if origin is None:
         raise missing()
     with native.stoken_write_transaction():
-        grant, tokens = create_locked(owner_id, request, kinds=kinds, password=password)
+        grant, tokens = create_locked(owner_id, request, kinds=kinds, availability=availability, password=password)
         return {
             "grant": grant_json(grant, tokens, timezone.now(), kinds=kinds),
             "username": grant.username,
@@ -77,7 +78,7 @@ def create(owner_id, request, *, kinds=False):
         }
 
 
-def create_locked(owner_id, request, *, kinds, password=None):
+def create_locked(owner_id, request, *, kinds, availability=False, password=None):
     """Caller holds the stoken lock and must bind a passwordless grant before commit."""
     salt = secrets.token_bytes(32)
     extras = sorted(request.busySourceUids or [])
@@ -89,7 +90,10 @@ def create_locked(owner_id, request, *, kinds, password=None):
         selected = [(request.sourceUid, "events"), *((source_uid, "events") for source_uid in extras)]
     else:
         raise invalid()
-    if request.accessLevel != "read_write" and (not kinds or request.mode == "scheduler"):
+    if request.mode == "scheduler" and availability and "accessLevel" not in request.model_fields_set:
+        # A missing read-only choice must never silently issue a booking credential.
+        raise invalid()
+    if request.accessLevel == "read_only" and (not kinds or (request.mode == "scheduler" and not availability)):
         raise invalid()
     source_uid, source_kind = selected[0]
     source_uids = [value for value, _ in selected]
@@ -150,7 +154,7 @@ def maintain_reservations():
             prune_reservations()
 
 
-def list_grants(owner_id, *, kinds=False):
+def list_grants(owner_id, *, kinds=False, availability=False):
     results = []
     maintain_reservations()
     grants = (
@@ -158,7 +162,7 @@ def list_grants(owner_id, *, kinds=False):
         .select_related("source").defer("busy").order_by("id")
     )
     for grant in grants[: config.MAX_GRANTS]:
-        if kinds or not needs_kinds(grant):
+        if supports_grant(grant, kinds, availability):
             results.append(grant_json(grant, grant_tokens(grant)[0], timezone.now(), kinds=kinds))
     return {"grants": results}
 
@@ -207,12 +211,12 @@ def pending(grant, token, now):
     )
 
 
-def state(owner_id, grant_id, *, kinds=False):
+def state(owner_id, grant_id, *, kinds=False, availability=False):
     with transaction.atomic():
         grant = Grant.objects.select_for_update().filter(pk=grant_id, owner_id=owner_id).first()
         if grant is None:
             raise missing()
-        require_kinds(grant, kinds)
+        require_kinds(grant, kinds, availability=availability)
         now = timezone.now()
         purge_bookings(grant, now)
         tokens, token = grant_tokens(grant)
@@ -230,7 +234,8 @@ def state(owner_id, grant_id, *, kinds=False):
         if grant.mode == "scheduler":
             # Copy work is derived from booking state and stays until copied,
             # whether or not the share is currently fresh.
-            work = copy_work(grant)
+            if grant.access_level == "read_write":
+                work = copy_work(grant)
         elif fresh(grant, token, now):
             specs = source_specs(grant)
             work = [
@@ -404,11 +409,11 @@ def replace_full(source, grant, index, entries, skipped, now):
     Resource.objects.bulk_create(replacements, batch_size=100)
 
 
-def publish(owner_id, grant_id, request, *, kinds=False):
+def publish(owner_id, grant_id, request, *, kinds=False, availability=False):
     candidate = Grant.objects.filter(pk=grant_id, owner_id=owner_id).select_related("source").first()
     if candidate is None:
         raise missing()
-    require_kinds(candidate, kinds)
+    require_kinds(candidate, kinds, availability=availability)
     if candidate.mode == "full" and isinstance(request, FullPublication):
         if not kinds and (request.skipped or any(entry.sourceUid is not None for entry in request.full)):
             raise invalid()
@@ -453,10 +458,10 @@ def publish(owner_id, grant_id, request, *, kinds=False):
         return {"grant": grant_json(grant, tokens, now, kinds=kinds)}
 
 
-def unavailable(owner_id, grant_id, request, *, kinds=False, reason=None):
+def unavailable(owner_id, grant_id, request, *, kinds=False, availability=False, reason=None):
     with native.stoken_write_transaction():
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
-        require_kinds(grant, kinds)
+        require_kinds(grant, kinds, availability=availability)
         if reason is None:
             reason = getattr(request, "reason", None)
             if reason is not None and (not kinds or grant.mode != "full"):
@@ -492,10 +497,12 @@ def check_work_source(grant, intent, request, kinds):
         raise invalid()
 
 
-def reject(owner_id, grant_id, intent_id, request, *, kinds=False):
+def reject(owner_id, grant_id, intent_id, request, *, kinds=False, availability=False):
     with native.stoken_write_transaction():
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
-        require_kinds(grant, kinds)
+        require_kinds(grant, kinds, availability=availability)
+        if grant.access_level == "read_only":
+            raise ShareError(403, "forbidden")
         if grant.mode == "scheduler":
             if request.sourceUid is not None:
                 raise invalid()
@@ -568,20 +575,20 @@ def check_replacement(resources, resource, intent):
         raise ShareError(409, CAPACITY)
 
 
-def commit(owner_id, grant_id, intent_id, request, *, kinds=False):
+def commit(owner_id, grant_id, intent_id, request, *, kinds=False, availability=False):
     item = request.item.decoded()
     # Keep commit receipts made by older publishers replayable.
     fingerprint = digest(request.model_dump(exclude={"sourceUid"} if request.sourceUid is None else None))
     notification = None
     with native.stoken_write_transaction():
         source, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
-        require_kinds(grant, kinds)
+        require_kinds(grant, kinds, availability=availability)
+        if grant.access_level == "read_only":
+            raise ShareError(403, "forbidden")
         if grant.mode == "scheduler":
             if request.sourceUid is not None:
                 raise invalid()
             return commit_copy(source, grant, intent_id, request, item, fingerprint)
-        if grant.access_level == "read_only":
-            raise ShareError(403, "forbidden")
         query = Intent.objects.select_for_update().filter(pk=intent_id, grant=grant)
         intent = query.first()
         if intent is None:
@@ -750,14 +757,14 @@ def commit_copy(source, grant, work_id, request, item, fingerprint):
     return {"committed": True}, (source.uid, changed.stoken.uid, [outgoing])
 
 
-def busy_add(owner_id, grant_id, request, *, kinds=False):
+def busy_add(owner_id, grant_id, request, *, kinds=False, availability=False):
     added = sorted((utc_instant(span.start), utc_instant(span.end)) for span in request.intervals)
     if any(start >= end for start, end in added):
         raise invalid()
     claimed = {(change.sourceUid, change.nativeUid) for change in request.changed}
     with native.stoken_write_transaction():
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
-        require_kinds(grant, kinds)
+        require_kinds(grant, kinds, availability=availability)
         if grant.mode != "scheduler":
             raise invalid()
         sources = grant_sources(grant)

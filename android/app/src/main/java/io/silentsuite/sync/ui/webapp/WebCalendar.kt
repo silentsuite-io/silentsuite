@@ -86,6 +86,9 @@ internal class WebCalendar private constructor(private val context: Context) {
     // Background delivery must check consent without constructing a WebView.
     fun reminderProfile(row: ExactAccountIdentity): WebCalendarProfile? =
         if (canOpenInBuild()) profiles.enabledProfile(row) else null
+    // Transfer workers need the exact consent check without initializing WebView off the main thread.
+    internal fun transferProfileCurrent(row: ExactAccountIdentity, profile: String): Boolean =
+        webCalendarOperation(false) { profiles.enabledProfile(row)?.name == profile }
 
     fun enabledProfile(row: ExactAccountIdentity): WebCalendarProfile? =
         if (canOpenInBuild()) enabledProfile(row, bundle()) else null

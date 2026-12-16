@@ -197,11 +197,19 @@ internal class WebSettingsChannel(
             send(reply, id, error = Error.INVALID)
             return
         }
-        val handoffPath = if (request.operation == Operation.beginNotesHandoff) path(view.url) else null
-        val handoffRevision = routeRevision
+        if (request.operation == Operation.refreshAfterInvitation && path(view.url) != "/settings/sharing/") {
+            send(reply, id, error = Error.UNAVAILABLE)
+            return
+        }
+        if (request.operation.transfer && path(view.url) != "/settings/android/") {
+            send(reply, id, error = Error.UNAVAILABLE)
+            return
+        }
+        val pinnedPath = if (request.operation.transfer || request.operation == Operation.beginNotesHandoff) path(view.url) else null
+        val pinnedRevision = routeRevision
         val allowed = {
             admitted(document, settingsOnly) &&
-                (handoffPath == null || (handoffPath == path(view.url) && handoffRevision == routeRevision))
+                (pinnedPath == null || (pinnedPath == path(view.url) && pinnedRevision == routeRevision))
         }
         actions.run(row, request, allowed) { result, error ->
             if (allowed()) send(reply, id, result, error)
