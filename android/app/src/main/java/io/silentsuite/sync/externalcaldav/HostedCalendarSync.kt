@@ -156,16 +156,21 @@ internal class HostedProjection(
         remote.post(path, body).also { guard.check() }
     }
 
-    fun run(): ProviderOutcome {
+    private fun boundCalendars(): List<LocalCalendar> {
         val all = HostedCalendarSync.calendars(account, provider)
         val (local, previous) = all.partition { it.name?.startsWith("hosted:$binding:") == true }
         guard.write(cache) {
             drafts.clearOtherBindings()
             previous.forEach { it.delete() }
         }
-        val active = membership(local) ?: return ProviderOutcome.SKIPPED
-        var failed = false
-        for ((name, source) in active) {
+        return local
+    }
+
+    fun run(): ProviderOutcome {
+        val local = boundCalendars()
+        val listing = membership(local)
+        var outcome = listing.outcome
+        for ((name, source) in listing.active) {
             val existing = local.singleOrNull { it.name == name }
             try {
                 project(name, existing, source)
@@ -175,26 +180,39 @@ internal class HostedProjection(
                 if (failure.code == 409) {
                     // A pause, 401 or reauthorization can fence a snapshot after the listing.
                     // Enforce the new membership before leaving this sync cycle.
-                    membership(HostedCalendarSync.calendars(account, provider))
+                    membership(boundCalendars())
+                    guard.check()
                     return ProviderOutcome.FAILURE
                 }
-                failed = true
+                outcome = ProviderOutcome.FAILURE
             } catch (_: Exception) {
-                failed = true
+                outcome = ProviderOutcome.FAILURE
             }
         }
-        return if (failed) ProviderOutcome.FAILURE else ProviderOutcome.SUCCESS
+        guard.check()
+        return outcome
     }
 
-    private fun membership(local: List<LocalCalendar>): Map<String, HostedSource>? {
+    private data class Membership(val active: Map<String, HostedSource>, val outcome: ProviderOutcome)
+
+    private fun calendarWrite(action: () -> Unit): Boolean = try {
+        guard.write(cache, action)
+        true
+    } catch (failure: StaleSyncRunException) {
+        throw failure
+    } catch (_: Exception) {
+        guard.check()
+        false
+    }
+
+    private fun membership(local: List<LocalCalendar>): Membership {
         val response = try {
             api.post("sources", JSONObject())
         } catch (failure: HostedDavFailure) {
-            if (failure.code == 401 || failure.code == 403)
-                guard.write(cache) {
-                    drafts.retain(emptySet())
-                    local.forEach { it.delete() }
-                }
+            if (failure.code == 401 || failure.code == 403) {
+                for (calendar in local) calendarWrite { calendar.delete() }
+                for (source in drafts.storedSources()) calendarWrite { drafts.clear(source) }
+            }
             throw failure
         }
         val enabled = response.getBoolean("enabled")
@@ -214,14 +232,18 @@ internal class HostedProjection(
                 require(active.put(name, HostedSource(data)) == null)
             }
         }
-        guard.write(cache) {
-            drafts.retain((active.keys + suspended.keys).map { it.substringAfterLast(':') }.toSet())
-            for (calendar in local) {
-                val name = calendar.name.orEmpty()
+        var outcome = if (enabled) ProviderOutcome.SUCCESS else ProviderOutcome.SKIPPED
+        val retained = (active.keys + suspended.keys).map { it.substringAfterLast(':') }.toSet()
+        for (source in drafts.storedSources()) {
+            if (source !in retained && !calendarWrite { drafts.clear(source) }) outcome = ProviderOutcome.FAILURE
+        }
+        for (calendar in local) {
+            val name = calendar.name.orEmpty()
+            val completed = calendarWrite {
                 val opaque = suspended[name]
                 if (opaque == null && name !in active) {
                     calendar.delete()
-                    continue
+                    return@calendarWrite
                 }
                 val (stamp, phase) = requireNotNull(provider.query(calendar.calendarSyncURI(),
                     arrayOf(Calendars.CAL_SYNC1, Calendars.CAL_SYNC6), null, null, null)).use {
@@ -242,8 +264,13 @@ internal class HostedProjection(
                     drafts.withdraw(calendar, name.substringAfterLast(':'), stamp, state ?: "initializing")
                 }
             }
+            if (!completed) {
+                // In particular, never project a calendar whose interrupted withdrawal failed again.
+                active.remove(name)
+                outcome = ProviderOutcome.FAILURE
+            }
         }
-        return if (enabled) active else null
+        return Membership(active, outcome)
     }
 
     private fun project(name: String, existing: LocalCalendar?, source: HostedSource) {

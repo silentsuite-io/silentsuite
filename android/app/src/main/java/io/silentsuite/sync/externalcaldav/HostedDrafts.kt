@@ -49,9 +49,7 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
         root.listFiles()?.filter { it != directory }?.forEach(::clearPendingUploads)
     }
 
-    fun retain(sources: Set<String>) {
-        directory.listFiles()?.filter { it.isDirectory && it.name !in sources }?.forEach(::clearPendingUploads)
-    }
+    fun storedSources(): List<String> = directory.listFiles().orEmpty().filter { it.isDirectory }.map { it.name }
 
     fun clear(source: String) = clearPendingUploads(File(directory, source))
 
@@ -77,6 +75,8 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
         val id = requireNotNull(row.id)
         val file = draftFile(calendar, source, row)
         val current = calendar.findById(id)
+        val origin = current.linkedOrigin
+        check(origin?.startsWith("linked-v1:") != true || origin == "linked-v1:${calendar.name}")
         val deleted = calendar.queryEvents("(${Events._ID}=? OR ${Events.ORIGINAL_ID}=?) AND ${Events.DELETED}!=0",
             arrayOf(id.toString(), id.toString())).mapNotNull { it.id }.sorted()
         if (current.event?.uid.isNullOrBlank()) current.event?.uid = "local-$id"
@@ -111,6 +111,30 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
         calendar.update(ContentValues().apply { putNull(Calendars.CAL_SYNC7) })
     }
 
+    private fun removeForeignRows(calendar: LocalCalendar) {
+        val events = calendar.eventsSyncURI()
+        val origin = LocalEvent.COLUMN_LINKED_ORIGIN
+        val foreign = "${Events.CALENDAR_ID}=? AND $origin LIKE 'linked-v1:%' AND $origin!=?"
+        val args = arrayOf(calendar.id.toString(), "linked-v1:${calendar.name}")
+        val masters = requireNotNull(calendar.provider.query(events, arrayOf(Events._ID),
+            "$foreign AND ${Events.ORIGINAL_ID} IS NULL", args, null)).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getLong(0).toString()) }
+        }
+        // A moved series belongs to its original source. Remove it locally, including
+        // exceptions without their own marker. Recheck ownership in the delete transaction.
+        for (master in masters) {
+            calendar.provider.applyBatch(arrayListOf(
+                ContentProviderOperation.newAssertQuery(events).withExpectedCount(1)
+                    .withSelection("$foreign AND ${Events.ORIGINAL_ID} IS NULL AND ${Events._ID}=?", args + master).build(),
+                ContentProviderOperation.newDelete(events).withSelection(
+                    "${Events.CALENDAR_ID}=? AND (${Events._ID}=? OR ${Events.ORIGINAL_ID}=?)",
+                    arrayOf(calendar.id.toString(), master, master)).build()
+            ))
+        }
+        // Calendar apps can also move an individual exception.
+        calendar.provider.delete(events, "$foreign AND ${Events.ORIGINAL_ID} IS NOT NULL", args)
+    }
+
     // CAL_SYNC6 survives a process exit between the encrypted save and the guarded provider delete.
     fun withdraw(calendar: LocalCalendar, source: String, stamp: String?, status: String) {
         calendar.update(ContentValues().apply {
@@ -118,6 +142,7 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
             put(Calendars.CALENDAR_DISPLAY_NAME, "CalDAV ($status)")
             put(Calendars.CAL_SYNC6, "suspending")
         })
+        removeForeignRows(calendar)
         finishPublication(calendar, source)
         // The atomic delete also checks the row's calendar and pending changes.
         for (row in calendar.linkedMasters()) {
@@ -128,7 +153,7 @@ internal class HostedDrafts(private val root: File, private val binding: UUID, p
                 calendar.claimLinkedChanges(id, requireNotNull(calendar.name))
                 val deleted = capture(calendar, source, row, stamp)
                 calendar.replaceLinkedIfClean(row, null, allowDeleted = true, retiredSource = calendar.name, retiredDeleted = deleted)
-            } else calendar.replaceLinkedIfClean(row, null)
+            } else calendar.replaceLinkedIfClean(row, null, retiredSource = calendar.name)
         }
         // Force a complete snapshot before restoring any device proposal, even at the same revision.
         calendar.provider.applyBatch(arrayListOf(
