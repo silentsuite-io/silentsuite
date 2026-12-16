@@ -239,13 +239,14 @@ async function ensureCollectionsForAccount(
 
   // List every type before creating anything: a default is admitted only when
   // the whole discovery completed, never from a partial or failed listing.
+  // Address books share this listing, so a stalled page fails the whole
+  // discovery: no partial membership and no defaults.
+  const listed = await core.listCollections(
+    account, COLLECTION_DEFINITIONS.map(([, type]) => type), { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS },
+  )
+  if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
   for (const [key, colType] of COLLECTION_DEFINITIONS) {
-    // A stalled address-book page fails the whole discovery: no partial membership and no defaults.
-    const existing = key === 'contacts'
-      ? await core.listCollections(account, colType, { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS })
-      : await core.listCollections(account, colType)
-    if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
-    collections[key] = existing
+    collections[key] = listed.get(colType)!
   }
 
   const desktopAuth = isDesktopBundle ? (await import('@/app/stores/use-auth-store')).useAuthStore : null

@@ -90,17 +90,23 @@ export async function createCollection(
 const MAX_COLLECTION_LIST_PAGES = 1000;
 
 /**
- * List all collections of a given type, following every server page.
+ * List one type or group several types, following every server page.
  * Throws rather than returning a partial list if paging cannot complete, and
  * throws CollectionKeyPinError if any collection's key fails its pin.
  * With `pageTimeoutMs`, a page that has not settled by then fails the whole listing
  * (SyncReadTimeoutError); its late response is ignored and nothing is admitted.
  */
+export function listCollections(
+  account: Etebase.Account, collectionType: string[], options?: { pageTimeoutMs?: number },
+): Promise<Map<string, Etebase.Collection[]>>;
+export function listCollections(
+  account: Etebase.Account, collectionType: string, options?: { pageTimeoutMs?: number },
+): Promise<Etebase.Collection[]>;
 export async function listCollections(
   account: Etebase.Account,
-  collectionType: string,
+  collectionType: string | string[],
   options?: { pageTimeoutMs?: number },
-): Promise<Etebase.Collection[]> {
+): Promise<Etebase.Collection[] | Map<string, Etebase.Collection[]>> {
   const collectionManager = account.getCollectionManager();
   const listPage = async (stoken?: string) => {
     const request = stoken === undefined
@@ -145,6 +151,28 @@ export async function listCollections(
     for (const removed of response.removedMemberships ?? []) byUid.delete(removed.uid);
   }
   await admitCollections(account, seen);
+  if (Array.isArray(collectionType)) {
+    const groups = new Map<string, Etebase.Collection[]>();
+    for (const type of collectionType) groups.set(type, []);
+    for (const collection of byUid.values()) {
+      if (collection.isDeleted) continue;
+      const type = collection.getCollectionType();
+      if (INTERNAL_TYPES.has(type)) {
+        groups.get(type)?.push(collection);
+        continue;
+      }
+      // list_multi returns untyped memberships for every filter. The SDK may
+      // still infer a type from legacy metadata, so check the membership itself.
+      if (collection.encryptedCollection.serialize().collectionType == null) {
+        for (const group of groups.values()) group.push(collection);
+      } else {
+        const group = groups.get(type);
+        if (!group) throw new Error('Unexpected collection type in listing');
+        group.push(collection);
+      }
+    }
+    return groups;
+  }
   return [...byUid.values()].filter((collection) => {
     const type = collection.getCollectionType?.();
     return !collection.isDeleted && (type === collectionType || !INTERNAL_TYPES.has(type ?? ''));

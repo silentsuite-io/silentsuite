@@ -86,6 +86,12 @@ const offline = () => new TypeError('Failed to fetch')
 const billingUser = (overrides = {}) => ({ id: 'calendar-user', email, rememberDevice: true, ...overrides })
 const queueOwner = (accountFingerprint: string) => ({ accountEpoch: getAccountEpoch(), accountFingerprint })
 
+function listWithCalendars(calendars: unknown[]) {
+  return async (_account: unknown, types: string[]) => new Map(types.map(type => [
+    type, type === 'etebase.md.note' ? [] : type === 'etebase.vevent' ? calendars : [{ ...calendar, uid: type }],
+  ]))
+}
+
 beforeEach(async () => {
   build.android = true
   vi.stubGlobal('crypto', webcrypto)
@@ -120,8 +126,7 @@ beforeEach(async () => {
   sdk.saveSession.mockReset().mockImplementation(async ({ fingerprint }) => fingerprint)
   sdk.restoreSession.mockReset().mockImplementation(async (_url, fingerprint) => ({ fingerprint, serverUrl: 'https://sync.example.test', authToken: 'fixture-token' }))
   sdk.getAccountFingerprint.mockReset().mockImplementation(({ fingerprint }) => fingerprint)
-  sdk.listCollections.mockReset().mockImplementation(async (_account, type: string) =>
-    type === 'etebase.md.note' ? [] : type === 'etebase.vevent' ? [calendar] : [{ ...calendar, uid: type }])
+  sdk.listCollections.mockReset().mockImplementation(listWithCalendars([calendar]))
   sdk.listItems.mockReset().mockImplementation(async (_account, collection) => ({
     items: collection.uid === calendar.uid ? remoteItems : [], done: true, stoken: null,
   }))
@@ -240,7 +245,7 @@ describe('Android calendar session and offline deletions', () => {
       { ...calendar, uid: '0', accessLevel: 0, getMeta: () => ({ color: '#10b981' }) },
       { ...calendar, uid: 'z' }, { ...calendar, uid: 'a' },
     ]
-    sdk.listCollections.mockImplementation(async (_account, type) => type === 'etebase.vevent' ? calendars : type === 'etebase.md.note' ? [] : [{ ...calendar, uid: type }])
+    sdk.listCollections.mockImplementation(listWithCalendars(calendars))
     await initializeVault()
     const state = useCalendarListStore.getState()
     expect(state.defaultCalendarId).toBe('a')
@@ -269,7 +274,7 @@ describe('Android calendar session and offline deletions', () => {
     expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
     await initializeVault()
     expect(useEtebaseStore.getState().restoreBlocked).toBe(false)
-    expect(sdk.listCollections).toHaveBeenCalledWith(expect.anything(), 'etebase.vtodo')
+    expect(sdk.listCollections).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['etebase.vtodo']))
   })
 
   it.each([401, 403, 400])('preserves an offline deletion when restore returns %s and replays it after signing back in', async (status) => {
