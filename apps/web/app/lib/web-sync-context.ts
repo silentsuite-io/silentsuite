@@ -18,6 +18,9 @@ type YesNo = 'yes' | 'no'
 
 const ERROR_NAMES: Readonly<Record<string, FailureCause>> = {
   FileImportTimeoutError: 'timed_out',
+  // Contacts request bounds: DownloadStalledError (web store), SyncReadTimeoutError (core SyncEngine).
+  DownloadStalledError: 'timed_out',
+  SyncReadTimeoutError: 'timed_out',
   NetworkError: 'no_response',
   UnauthorizedError: 'http_401',
   PermissionDeniedError: 'http_403',

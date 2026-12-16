@@ -327,6 +327,8 @@ async function startSyncEngine(
   const engine = new core.SyncEngine({
     serverUrl: isDesktopBundle ? account.serverUrl : serverUrl,
     pollIntervalMs: 30_000,
+    // Contacts metadata and list requests share the startup/refresh bound; a timeout fails the poll into its backoff.
+    readTimeoutsMs: { 'etebase.vcard': CONTACTS_REQUEST_TIMEOUT_MS },
   }, success => {
     recordSyncOutcome(accountEpoch, success ? 'success' : 'sync_failed')
     requestNoteContactLinkRefresh(accountEpoch)
@@ -399,6 +401,25 @@ export function nextItemPageStoken(maxPages = MAX_ITEM_LIST_PAGES) {
 }
 
 /**
+ * A contacts request that never settles would keep the domain loading forever at
+ * startup, or hold every later retry of a refresh. Each request is bounded on its
+ * own, so a large address book that keeps making progress is not cut off. A late
+ * response is ignored: nothing awaits it any more.
+ */
+export const CONTACTS_REQUEST_TIMEOUT_MS = 30_000
+
+export class DownloadStalledError extends Error {
+  constructor() {
+    super('Download stalled')
+    this.name = 'DownloadStalledError'
+  }
+}
+
+function boundDownloadRequest<T>(type: CollectionTypeKey, request: Promise<T>): Promise<T> {
+  return type === 'contacts' ? withRequestTimeout(request, CONTACTS_REQUEST_TIMEOUT_MS, new DownloadStalledError()) : request
+}
+
+/**
  * List every item for a single visible domain into the shared cache maps.
  * Paginates each concrete collection to completion and skips tombstones.
  * Returns privacy-safe aggregate counts only (no UIDs, no content).
@@ -430,7 +451,7 @@ async function loadInitialDomainItems(
     while (!done) {
       if (!notesAccess() || !androidDomainVisible(key)) return { itemCount, pageCount, seeds }
       // Double the server default on cold opens. Photo-heavy pages can be large at the 500-item cap.
-      const response = await core.listItems(account, collection, stoken, 100)
+      const response = await boundDownloadRequest(key, core.listItems(account, collection, stoken, 100))
       assertCurrentAccountEpoch(accountEpoch)
       if (!notesAccess()) return { itemCount, pageCount, seeds }
       pageCount += 1
@@ -6273,7 +6294,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       for (const collection of targetCollections) {
         if (!notesAccess() || !androidDomainVisible(type)) return []
         // Fetch fresh collection reference from server; its items are cached for later writes.
-        const freshCollection = await core.getCollection(account, collection.uid)
+        const freshCollection = await boundDownloadRequest(type, core.getCollection(account, collection.uid))
         assertCurrentAccountEpoch(accountEpoch)
         // A domain hidden during the fetch keeps its queued work and cached items, as in a reconcile.
         if (!notesAccess() || !androidDomainVisible(type)) return []
@@ -6295,7 +6316,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const nextStoken = nextItemPageStoken()
         while (!done) {
           if (!notesAccess() || !androidDomainVisible(type)) return []
-          const response: { data: any[]; stoken: string | null; done: boolean } = await itemManager.list({ stoken })
+          const response: { data: any[]; stoken: string | null; done: boolean } = await boundDownloadRequest(type, itemManager.list({ stoken }))
           assertCurrentAccountEpoch(accountEpoch)
           if (!notesAccess()) return []
           for (const item of response.data) {

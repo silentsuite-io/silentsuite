@@ -107,6 +107,150 @@ describe('SyncEngine', () => {
     engine.stop();
   });
 
+  it('fails a stalled contacts metadata or list read after its timeout and recovers on the backoff poll', async () => {
+    const { account, mockItemManager, mockCollectionManager } = createMockAccount();
+    const pollResult = vi.fn();
+    const initialResult = vi.fn();
+    const engine = new SyncEngine(defaultOptions({ readTimeoutsMs: { 'etebase.vcard': 30_000 } }), pollResult);
+    engine.trackCollection('etebase.vcard', 'col-1');
+    let releaseLate!: (value: ReturnType<typeof createMockListResponse>) => void;
+    mockItemManager.list.mockReturnValueOnce(new Promise((resolve) => { releaseLate = resolve; }));
+    // @ts-expect-error - partial SDK fixture
+    const started = engine.start(account, initialResult);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(initialResult).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await started;
+    expect(initialResult).toHaveBeenCalledExactlyOnceWith(false);
+    expect(engine.getStatus()).toBe('error');
+
+    // The late page is ignored; handleSyncError's first backoff poll reads again and recovers.
+    releaseLate(createMockListResponse([createMockItem('late')]));
+    mockCollectionManager.fetch.mockReturnValueOnce(new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(1_000 + 30_000);
+    expect(pollResult).toHaveBeenLastCalledWith(false);
+    expect(engine.getStatus()).toBe('error');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(pollResult).toHaveBeenLastCalledWith(true);
+    expect(engine.getStatus()).toBe('synced');
+    engine.stop();
+  });
+
+  it('backs off a failing contacts collection while a healthy sibling keeps the normal cadence', async () => {
+    const meta = { getMeta: vi.fn().mockReturnValue({}), getContent: vi.fn().mockResolvedValue(new Uint8Array()) };
+    const contactsFetch = vi.fn<() => Promise<unknown>>(() => Promise.reject(Object.assign(new Error('offline'), { name: 'NetworkError' })));
+    const calendarFetch = vi.fn(async () => ({ uid: 'cal', stoken: 's', ...meta }));
+    const list = vi.fn().mockResolvedValue(createMockListResponse([]));
+    const account = {
+      getCollectionManager: () => ({
+        fetch: (uid: string) => uid === 'cal' ? calendarFetch() : contactsFetch(),
+        getItemManager: () => ({ list }),
+      }),
+    };
+    const pollResult = vi.fn();
+    const engine = new SyncEngine(defaultOptions({ pollIntervalMs: 30_000, readTimeoutsMs: { 'etebase.vcard': 30_000 } }), pollResult);
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'cal');
+    engine.trackCollection('etebase.vcard', 'con');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    expect(contactsFetch).toHaveBeenCalledTimes(1);
+
+    // Contacts retry after 30 s, then 60 s, then 120 s; the calendar is read on every poll.
+    const contactsReadsAt: number[] = [];
+    for (let poll = 1; poll <= 7; poll++) {
+      const before = contactsFetch.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      if (contactsFetch.mock.calls.length > before) contactsReadsAt.push(poll);
+    }
+    expect(calendarFetch).toHaveBeenCalledTimes(8);
+    expect(contactsReadsAt).toEqual([1, 3, 7]);
+    expect(pollResult).toHaveBeenLastCalledWith(false);
+
+    // A stalled read also counts as a failure (8 min delay is capped at 5 min, 10 polls).
+    contactsFetch.mockImplementationOnce(() => new Promise(() => {}));
+    const stalled = engine.syncNow();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await stalled;
+    // Manual sync bypassed the wait above, timed out after 30 s, and backed off again.
+    expect(contactsFetch).toHaveBeenCalledTimes(5);
+    const healthyBefore = calendarFetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(4 * 30_000);
+    expect(contactsFetch).toHaveBeenCalledTimes(5);
+    expect(calendarFetch.mock.calls.length).toBe(healthyBefore + 4);
+
+    // Manual Retry reads at once; a success resets the backoff to the normal cadence.
+    contactsFetch.mockImplementation(async () => ({ uid: 'con', stoken: 'c', ...meta }));
+    await engine.syncNow();
+    expect(contactsFetch).toHaveBeenCalledTimes(6);
+    expect(pollResult).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(2 * 30_000);
+    expect(contactsFetch).toHaveBeenCalledTimes(8);
+    expect(engine.getStatus()).toBe('synced');
+    engine.stop();
+  });
+
+  it('holds no failing contacts read when every collection failed, leaving the reconnect backoff in charge', async () => {
+    const contactsFetch = vi.fn(() => Promise.reject(Object.assign(new Error('offline'), { name: 'NetworkError' })));
+    const calendarFetch = vi.fn(() => Promise.reject(Object.assign(new Error('offline'), { name: 'NetworkError' })));
+    const account = {
+      getCollectionManager: () => ({
+        fetch: (uid: string) => uid === 'cal' ? calendarFetch() : contactsFetch(),
+        getItemManager: () => ({ list: vi.fn() }),
+      }),
+    };
+    const engine = new SyncEngine(defaultOptions({ pollIntervalMs: 30_000, readTimeoutsMs: { 'etebase.vcard': 30_000 } }));
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'cal');
+    engine.trackCollection('etebase.vcard', 'con');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    expect(engine.getStatus()).toBe('error');
+    // handleSyncError retries after 1 s and 2 s; contacts are read every time.
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(calendarFetch).toHaveBeenCalledTimes(3);
+    expect(contactsFetch).toHaveBeenCalledTimes(3);
+    engine.stop();
+  });
+
+  it('skips a held address book group whole, publishing none of its staged siblings', async () => {
+    const meta = { getMeta: vi.fn().mockReturnValue({}), getContent: vi.fn().mockResolvedValue(new Uint8Array()) };
+    const failing = vi.fn<() => Promise<unknown>>(() => Promise.reject(Object.assign(new Error('offline'), { name: 'NetworkError' })));
+    const fetches: Record<string, () => Promise<unknown>> = {
+      cal: async () => ({ uid: 'cal', stoken: 's', ...meta }),
+      book1: async () => ({ uid: 'book1', stoken: 'b', ...meta }),
+      book2: failing,
+    };
+    const fetchSpy = vi.fn((uid: string) => fetches[uid]!());
+    const account = {
+      getCollectionManager: () => ({ fetch: fetchSpy, getItemManager: () => ({ list: vi.fn().mockResolvedValue(createMockListResponse([])) }) }),
+    };
+    const begin = vi.fn((_type: string, _uid: string) => async () => ({ check: vi.fn(), publish: vi.fn() }));
+    const domainSnapshotApplied = vi.fn();
+    const engine = new SyncEngine(defaultOptions({ pollIntervalMs: 30_000, readTimeoutsMs: { 'etebase.vcard': 30_000 } }), undefined, {
+      begin, domainSnapshotApplied, needsDomainSnapshot: (type: string) => type === 'etebase.vcard',
+    } as never);
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'cal');
+    engine.trackCollection('etebase.vcard', 'book1');
+    engine.trackCollection('etebase.vcard', 'book2');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    expect(domainSnapshotApplied).not.toHaveBeenCalledWith('etebase.vcard');
+    const bookReads = () => fetchSpy.mock.calls.filter(([uid]) => uid !== 'cal').length;
+    // The first retry comes one poll later and fails again, doubling the hold to 60 s.
+    await vi.advanceTimersByTimeAsync(30_000);
+    const readsAfterFailure = bookReads();
+    expect(readsAfterFailure).toBe(4);
+
+    // The next timer poll holds book2, so book1 is not read or staged either.
+    begin.mockClear();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(bookReads()).toBe(readsAfterFailure);
+    expect(fetchSpy.mock.calls.filter(([uid]) => uid === 'cal').length).toBeGreaterThan(1);
+    expect(begin).not.toHaveBeenCalledWith('etebase.vcard', expect.anything());
+    expect(domainSnapshotApplied).not.toHaveBeenCalledWith('etebase.vcard');
+    engine.stop();
+  });
+
   it('hands the first failure of a stage to the consumer so it can classify it', async () => {
     const { account, mockItemManager } = createMockAccount();
     const failure = Object.assign(new Error('503 private text'), { name: 'TemporaryServerError', status: 503 });

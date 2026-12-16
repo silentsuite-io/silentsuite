@@ -91,6 +91,11 @@ type ObserveCollectionStage = (stage: ObservedStage, succeeded: boolean, error?:
 interface TrackedCollection {
   listedMetadataToken?: string;
   recover?: boolean;
+  /** Consecutive failed reads, and the earliest time a scheduled poll reads again (readTimeoutsMs types only). */
+  failures?: number;
+  retryAt?: number;
+  /** This poll read the collection successfully. */
+  readOk?: boolean;
   collectionType: CollectionType;
   collectionUid: string;
   stoken: string | null;
@@ -99,6 +104,15 @@ interface TrackedCollection {
 const DEFAULT_POLL_INTERVAL_MS = 30_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
 const BASE_RECONNECT_DELAY_MS = 1_000;
+const MAX_COLLECTION_RETRY_DELAY_MS = 5 * 60_000;
+
+/** A tracked collection's metadata or list request did not settle within its read timeout. */
+export class SyncReadTimeoutError extends Error {
+  constructor() {
+    super('Sync read timed out');
+    this.name = 'SyncReadTimeoutError';
+  }
+}
 
 /**
  * Polling-based sync engine for Etebase collections.
@@ -127,13 +141,16 @@ export class SyncEngine {
   private paused = false;
 
   readonly options: Required<SyncEngineOptions>;
+  private readonly readTimeoutsMs: Readonly<Record<string, number>>;
 
   constructor(options: SyncEngineOptions, private readonly onPollResult?: (success: boolean) => void, private readonly consumer?: SyncPageConsumer) {
+    this.readTimeoutsMs = { ...options.readTimeoutsMs };
     this.options = {
       serverUrl: options.serverUrl,
       pollIntervalMs: options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
       maxReconnectDelayMs: options.maxReconnectDelayMs ?? MAX_RECONNECT_DELAY_MS,
       enableOfflineQueue: options.enableOfflineQueue ?? true,
+      readTimeoutsMs: this.readTimeoutsMs,
     };
   }
 
@@ -391,6 +408,12 @@ export class SyncEngine {
       stages.set(stage, previous && !previous.succeeded ? previous : { succeeded, ...(!succeeded && { error }) });
       observations.set(type, stages);
     };
+    // A bounded collection that failed while a sibling synced waits out a growing
+    // delay on timer polls; manual syncs (Retry) read it at once. Siblings keep the
+    // normal cadence.
+    const held = (tracked: TrackedCollection) =>
+      scheduled && tracked.retryAt !== undefined && Date.now() < tracked.retryAt;
+    for (const tracked of collections) tracked.readOk = undefined;
     const groups = new Map<CollectionType, TrackedCollection[]>();
     const jobs: Promise<PollResult>[] = [];
     const replacing = new Set(this.consumer?.accepted
@@ -401,10 +424,16 @@ export class SyncEngine {
         group.push(tracked);
         groups.set(tracked.collectionType, group);
       } else {
-        jobs.push(this.readCollection(tracked, observe(tracked.collectionType), scheduled));
+        jobs.push(held(tracked) ? Promise.resolve(false) : this.readCollection(tracked, observe(tracked.collectionType), scheduled));
       }
     }
     for (const [type, group] of groups) {
+      // A held member skips the whole group before anything is staged, so its siblings
+      // are never published as a complete snapshot without it.
+      if (group.some(held)) {
+        jobs.push(Promise.resolve(false));
+        continue;
+      }
       jobs.push((async () => {
         const staged: StagedPage[] = [];
         const results = await Promise.allSettled(group.map(t => this.readCollection(t, observe(type), false, staged)));
@@ -430,6 +459,9 @@ export class SyncEngine {
       })());
     }
     const results = await Promise.allSettled(jobs);
+    // Holds apply only after a mixed outcome. When nothing synced, handleSyncError's
+    // reconnect backoff (or the next poll) governs, so the two delays never stack.
+    if (!collections.some(t => t.readOk)) for (const tracked of collections) tracked.retryAt = undefined;
 
     const outcome = combinedResult(results);
     for (const [type, stages] of observations) {
@@ -459,9 +491,20 @@ export class SyncEngine {
     const current = () => !this.isDestroyed && (this.consumer?.active?.() ?? true) && this.account === account &&
       this.trackedCollections.get(tracked.collectionUid) === tracked;
     try {
-      return await this.readCollectionPages(account, tracked, current, observe, scheduled, staged);
+      const result = await this.readCollectionPages(account, tracked, current, observe, scheduled, staged);
+      if (result === true) {
+        tracked.readOk = true;
+        tracked.failures = undefined;
+        tracked.retryAt = undefined;
+      }
+      return result;
     } catch (error) {
       if (!(error instanceof SyncPageDeferred) && current()) {
+        if (this.readTimeoutsMs[tracked.collectionType]) {
+          tracked.failures = (tracked.failures ?? 0) + 1;
+          tracked.retryAt = Date.now() + Math.min(
+            this.options.pollIntervalMs * Math.pow(2, tracked.failures - 1), MAX_COLLECTION_RETRY_DELAY_MS);
+        }
         this.consumer?.collectionReadFailed?.(tracked.collectionType, tracked.collectionUid);
       }
       throw error;
@@ -470,12 +513,24 @@ export class SyncEngine {
 
   // Limit individual requests across all domains. A staged group must never
   // hold a slot while waiting for sibling collections to finish.
-  private async read<T>(current: () => boolean, request: () => Promise<T>): Promise<T> {
+  private async read<T>(current: () => boolean, request: () => Promise<T>, collectionType?: string): Promise<T> {
     if (this.activeReads < 4) this.activeReads++;
     else await new Promise<void>(resolve => this.waitingReads.push(resolve));
     try {
       if (!current()) throw new SyncPageDeferred('Collection changed');
-      return await request();
+      const timeoutMs = collectionType ? this.readTimeoutsMs[collectionType] : undefined;
+      if (!timeoutMs) return await request();
+      // A request that never settles fails this collection's poll, so the poll's
+      // normal failure path (and handleSyncError's backoff) retries it. The slot is
+      // released; a late response is ignored.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([request(), new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new SyncReadTimeoutError()), timeoutMs);
+        })]);
+      } finally {
+        clearTimeout(timer);
+      }
     } finally {
       const next = this.waitingReads.shift();
       if (next) next();
@@ -506,7 +561,7 @@ export class SyncEngine {
 
     let collection: Etebase.Collection;
     try {
-      collection = await this.read(current, () => collectionManager.fetch(tracked.collectionUid));
+      collection = await this.read(current, () => collectionManager.fetch(tracked.collectionUid), tracked.collectionType);
     } catch (err) {
       if (!current()) return 'deferred';
       observe('download', false, err);
@@ -545,7 +600,7 @@ export class SyncEngine {
       try {
         response = unchanged && !snapshot
           ? { data: [], stoken: cursor, done: true }
-          : await this.read(current, () => itemManager.list({ stoken: cursor ?? undefined }));
+          : await this.read(current, () => itemManager.list({ stoken: cursor ?? undefined }), tracked.collectionType);
       } catch (err) {
         if (!current()) return 'deferred';
         if (cursor !== null && !snapshot && this.isStokenStaleError(err)) {
