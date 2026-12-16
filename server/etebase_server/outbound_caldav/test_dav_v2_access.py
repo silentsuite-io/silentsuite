@@ -1,6 +1,7 @@
 """Recipient DAV must not turn a hosted access lapse into a bad password or free time."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -9,7 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from etebase_server.fastapi.test_list_limits import _add_collection
-from etebase_server.hosted_caldav import access, config as hosted_config, provider, test_control
+from etebase_server.hosted_caldav import access, config as hosted_config, provider, test_control, test_worker
 from etebase_server.hosted_caldav.models import AccessLease, DeploymentGate, Operation
 
 from . import config, dav, dav_v2_store as store, grants_v2, service
@@ -129,6 +130,74 @@ def test_expiry_after_authentication(recipient, monkeypatch, point):
     assert_retry(response)
     assert charged == [str(grant.pk)]
     assert not (Operation.objects.exists() or Reservation.objects.exists() or DavReceipt.objects.exists())
+
+
+@pytest.mark.parametrize("point", ["stage", "result", "expire"])
+def test_uncertain_provider_during_booking_write(recipient, monkeypatch, point):
+    client, grant, auth, _, charged = recipient
+    path = f"{config.DAV_V2_BASE}calendars/{grant.pk}/bookings/booking-1.ics"
+    sent = []
+
+    def book():
+        return client.put(path, auth=auth, content=envelope(),
+                          headers={"Content-Type": "text/calendar", "If-None-Match": "*"})
+
+    def dispatch(profile, intent, *, guard):
+        guard()
+        sent.append(dict(test_worker.resource(), href=intent["href"], ics=intent["ics"]))
+
+    def uncertain(*args, guard, **kwargs):
+        guard()
+        raise provider.ProviderError("uncertain")
+
+    monkeypatch.setattr(access, "refresh", lambda *args, **kwargs: "allowed")
+    monkeypatch.setattr(provider, "_bind", lambda profile, guard: (None, profile["candidate"], False))
+    monkeypatch.setattr(provider, "dispatch", dispatch)
+    monkeypatch.setattr(provider, "snapshot", uncertain)
+    monkeypatch.setattr(provider, "reconcile", uncertain)
+
+    method = "stage" if point == "stage" else "result"
+    original = getattr(store, method)
+
+    def interrupt(*args, **kwargs):
+        if point == "expire" and not kwargs.get("expire"):
+            pending = original(*args, **kwargs)
+            assert pending["status"] == 102
+            # End only the DAV wait after one ordinary poll, keeping the worker lease live.
+            request.setattr(dav, "time", SimpleNamespace(monotonic=lambda: float("inf")))
+            return pending
+        assert kwargs.get("expire", False) == (point == "expire")
+        test_worker.step()  # Poll before admission, or dispatch and lose the read-back.
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as request:
+        request.setattr(store, method, interrupt)
+        request.setattr(dav, "POLL_SECONDS", 0)
+        assert_retry(book())
+
+    assert charged == [str(grant.pk)]
+    grant.hosted_source.refresh_from_db()
+    assert grant.hosted_source.state == "uncertain"
+    if point == "stage":
+        assert not (sent or Operation.objects.exists() or Reservation.objects.exists() or DavReceipt.objects.exists())
+        return
+
+    receipt = DavReceipt.objects.get(grant=grant)
+    assert receipt.status == 102 and receipt.operation.phase == "unknown"
+    assert len(sent) == 1 and Reservation.objects.get(grant=grant).uncertain
+
+    def snapshot(profile, previous, stage, *, guard):
+        guard()
+        return {"done": True, "resources": sent, "candidate": profile["candidate"], "token": "new"}
+
+    monkeypatch.setattr(provider, "snapshot", snapshot)
+    monkeypatch.setattr(provider, "reconcile", lambda *args, **kwargs: sent[0])
+    test_worker.step()  # Complete poll before retrying the unknown operation.
+    test_worker.step()  # Read back the original create without dispatching again.
+    receipt.refresh_from_db()
+    assert receipt.status == 201 and receipt.operation.phase == "applied"
+    assert book().status_code == 201
+    assert len(sent) == Operation.objects.count() == DavReceipt.objects.count() == 1
 
 
 def test_secondary_hosted_source_fences_full_grant_only(recipient):

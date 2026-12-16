@@ -146,7 +146,7 @@ def result(grant_id, receipt_id, expire=False):
             receipt = DavReceipt.objects.filter(grant=grant, pk=service.uid(receipt_id)).exclude(status=200).first()
             return _outcome(receipt, expire) if receipt else {"status": 404}
     except ShareError as error:
-        if error.code == "access_unavailable":
+        if dav_store.retryable_access(error):
             raise dav_store.AccessUnavailable from None
         return {"status": error.status}
     except (DatabaseError, keys.KeyUnavailable):
@@ -355,7 +355,7 @@ def stage(grant_id, collection, href, method, uid, text, match, none, *, deadlin
         with service.stage_transaction():
             return _stage(grant_id, collection, href, method, uid, text, match, none, deadline)
     except ShareError as error:
-        if error.code == "access_unavailable":
+        if dav_store.retryable_access(error):
             raise dav_store.AccessUnavailable from None
         return {"status": error.status}
     except HTTPException as error:

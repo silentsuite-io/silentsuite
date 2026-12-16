@@ -43,11 +43,16 @@ from .service import (
 
 
 class AccessUnavailable(Exception):
-    """Only verified credentials may reach a hosted lease check."""
+    """A verified DAV request must retry after a temporary access or provider failure."""
 
     def __init__(self, grant_id=None):
         super().__init__()
         self.grant_id = grant_id
+
+
+def retryable_access(error: ShareError) -> bool:
+    # A provider may already have accepted the write when read-back becomes uncertain.
+    return error.code == "access_unavailable" or isinstance(error, UncertainSource)
 
 
 @clean_database
@@ -73,7 +78,7 @@ def authenticate(username, password, *, version=1):
                 _, active = lock_source_and_grant(grant.pk, version=2)
                 return str(grant.pk) if active else None
         except ShareError as error:
-            if error.code == "access_unavailable" or isinstance(error, UncertainSource):
+            if retryable_access(error):
                 raise AccessUnavailable(str(grant.pk)) from None
             return None
     if live_sources(grant.owner_id).filter(pk=grant.source_id).exists():
