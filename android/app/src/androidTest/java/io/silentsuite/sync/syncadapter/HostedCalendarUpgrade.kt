@@ -33,13 +33,17 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     val binding = UUID.randomUUID()
     val first = UUID.randomUUID().toString()
     val second = UUID.randomUUID().toString()
+    val expiring = UUID.randomUUID().toString()
     val event = UUID.randomUUID().toString()
     val version = UUID.randomUUID().toString()
-    var sources = listOf(first, second)
+    var sources = listOf(first, second, expiring)
     var enabled = true
     var stale = false
     var uncertain = false
     var receiptPhase = "applied"
+    var pages = 0
+    var onPage: (() -> Unit)? = null
+    var lastSubmissionId: String? = null
     var statusChecks = 0
     var submissions = 0
     var refuse: Int? = null
@@ -55,7 +59,11 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     val api = HostedDavApi { path, body ->
         if (!enabled) {
             assertEquals("sources", path)
-            return@HostedDavApi JSONObject().put("enabled", false).put("sources", JSONArray())
+            return@HostedDavApi JSONObject().put("enabled", false).put("sources", JSONArray().apply {
+                for (id in sources) put(JSONObject().put("sourceId", id).put("state", "active")
+                    .put("validUntil", if (id == expiring) "2000-01-01T00:00:00Z" else JSONObject.NULL)
+                    .put("rights", JSONArray()).put("label", JSONObject.NULL))
+            })
         }
         val rights = JSONArray(if (stale || uncertain) listOf("read") else listOf("read", "create", "update"))
         when {
@@ -65,6 +73,8 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                     .put("stale", stale || uncertain).put("rights", rights))
             })
             path.endsWith("/changes") -> {
+                pages++
+                onPage?.invoke()
                 check(!body.has("cursor")) // A second page fails before any partial snapshot is applied.
                 val summary = if (applied && path.contains(first)) providerSummary else "Lunch"
                 val ics = listOf(
@@ -83,6 +93,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             }
             path == "sources/$first/operations" -> {
                 submissions++
+                lastSubmissionId = body.getString("opId")
                 refuse?.let {
                     if (staleOnRefusal) uncertain = true
                     throw HostedDavFailure(it)
@@ -121,7 +132,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
         fun master(key: String) = calendar(key).linkedMasters().single()
         try {
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
-            assertEquals(2, calendars().size)
+            assertEquals(3, calendars().size)
             val original = master(first).id
             assertNotEquals(original, master(second).id)
             assertEquals("Lunch", master(second).event?.summary)
@@ -147,7 +158,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertEquals(original, master(first).id)
             assertTrue(calendar(first).hasPendingUpload(requireNotNull(original)))
             val pendingBeforeOutage = requireNotNull(master(first).hostedProposal)
-            val secondId = master(second).id
+            sources = listOf(first, expiring)
             enabled = false
             repeat(2) {
                 assertEquals(SyncManager.ProviderOutcome.SKIPPED, projection.run())
@@ -155,7 +166,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 assertEquals("Rescheduled", master(first).event?.summary)
                 assertTrue(calendar(first).hasPendingUpload(requireNotNull(original)))
                 assertEquals(pendingBeforeOutage, master(first).hostedProposal)
-                assertEquals(secondId, master(second).id)
+                assertEquals(listOf(calendar(first).id), calendars().map { it.id })
                 for (retained in calendars()) {
                     assertEquals("Test (CalDAV, unavailable)", retained.displayName)
                     requireNotNull(client.query(retained.calendarSyncURI(), arrayOf(Calendars.CALENDAR_ACCESS_LEVEL),
@@ -166,6 +177,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 }
             }
             enabled = true
+            sources = listOf(first)
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
             val proposal = requireNotNull(submitted)
             assertEquals(version, proposal.getString("baseVersion"))
@@ -299,22 +311,115 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 put(Events.EVENT_TIMEZONE, "UTC")
                 put(Events.HAS_ALARM, 1)
             })))
-            requireNotNull(resolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
+            val reminder = requireNotNull(resolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
                 put(Reminders.EVENT_ID, draftId)
                 put(Reminders.MINUTES, 10)
                 put(Reminders.METHOD, Reminders.METHOD_ALERT)
             }))
             val beforeCreate = submissions
-            repeat(2) {
+            var heldPages = 0
+            repeat(2) { iteration ->
                 assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
                 val draft = calendar(first).findById(draftId)
                 assertEquals("Device reminder", draft.event?.summary)
                 assertTrue(draft.content.contains("BEGIN:VALARM"))
-                assertTrue(calendar(first).hasPendingUpload(draftId))
+                assertFalse(calendar(first).hasPendingUpload(draftId))
                 assertNull(draft.hostedProposal)
                 assertTrue(calendar(first).displayName.orEmpty().contains("unsupported, saved on device"))
                 assertEquals(beforeCreate, submissions)
+                if (iteration == 0) heldPages = pages else assertEquals(heldPages, pages)
             }
+            fun assertWritableGrant() {
+                requireNotNull(client.query(calendar(first).calendarSyncURI(),
+                    arrayOf(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_SYNC1), null, null, null)).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(Calendars.CAL_ACCESS_CONTRIBUTOR, it.getInt(0))
+                    assertEquals("$epoch:$revision", it.getString(1))
+                }
+            }
+            fun editDraft(title: String) {
+                assertEquals(1, resolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, draftId),
+                    ContentValues().apply { put(Events.TITLE, title) }, null, null))
+            }
+            // An unsubmitted edit made under the old grant cannot acquire the new epoch.
+            assertEquals(1, resolver.delete(reminder, null, null))
+            editDraft("Before reauthorization")
+            epoch++
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertWritableGrant()
+            assertEquals("Before reauthorization", calendar(first).findById(draftId).event?.summary)
+            assertFalse(calendar(first).hasPendingUpload(draftId))
+            assertEquals(beforeCreate, submissions)
+
+            // An edit arriving after the grant scan must keep the calendar fenced.
+            epoch++
+            onPage = {
+                onPage = null
+                client.update(calendar(first).eventsSyncURI(), ContentValues().apply {
+                    put(Events.TITLE, "During reauthorization")
+                    put(Events.DIRTY, 1)
+                }, "${Events._ID}=?", arrayOf(draftId.toString()))
+            }
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            requireNotNull(client.query(calendar(first).calendarSyncURI(),
+                arrayOf(Calendars.CAL_SYNC1, Calendars.CALENDAR_ACCESS_LEVEL), null, null, null)).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("${epoch - 1}:$revision", it.getString(0))
+                assertEquals(Calendars.CAL_ACCESS_READ, it.getInt(1))
+            }
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertWritableGrant()
+            assertEquals(beforeCreate, submissions)
+            editDraft("Retry after reauthorization")
+            refuse = 403
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            val refusedId = requireNotNull(lastSubmissionId)
+            val pagesAfterRefusal = pages
+            assertEquals(beforeCreate + 1, submissions)
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertEquals(beforeCreate + 1, submissions)
+            assertEquals(pagesAfterRefusal, pages)
+            assertWritableGrant()
+            assertEquals("Retry after reauthorization", calendar(first).findById(draftId).event?.summary)
+
+            // Recover a process death after clearing DIRTY while a newer local
+            // edit was racing settlement. Recover the edit before trying a new ID.
+            editDraft("Corrected after refusal")
+            assertEquals(1, client.update(calendar(first).eventsSyncURI(), ContentValues().apply {
+                put(Events.DIRTY, 0)
+                put(Events.SYNC_DATA5, "holding-create-v1")
+            }, "${Events._ID}=?", arrayOf(draftId.toString())))
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertTrue(calendar(first).hasPendingUpload(draftId))
+            assertEquals(beforeCreate + 1, submissions)
+            refuse = 503
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, projection.run())
+            val lostId = requireNotNull(lastSubmissionId)
+            assertNotEquals(refusedId, lostId)
+            assertNotNull(calendar(first).findById(draftId).hostedProposal)
+            epoch++
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertWritableGrant()
+            assertNull(calendar(first).findById(draftId).hostedProposal)
+            assertEquals(beforeCreate + 2, submissions)
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertEquals(beforeCreate + 2, submissions)
+            editDraft("Corrected after reconnect")
+            refuse = null
+            receiptPhase = "unknown"
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            val retry = requireNotNull(submitted)
+            assertNotEquals(lostId, retry.getString("opId"))
+            assertEquals("create", retry.getString("action"))
+            assertEquals(epoch, retry.getLong("epoch"))
+            assertEquals("Corrected after reconnect", retry.getJSONObject("fields").getString("SUMMARY"))
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            editDraft("Edited after unknown outcome")
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertEquals(beforeCreate + 3, submissions)
+            assertEquals("Edited after unknown outcome", calendar(first).findById(draftId).event?.summary)
+            assertTrue(calendar(first).displayName.orEmpty().contains("check provider"))
+            assertWritableGrant()
         } finally {
             assertTrue(HostedCalendarSync.setEnabled(manager, account, generation, false))
             HostedCalendarSync.onPreferenceChanged(context, account, generation)

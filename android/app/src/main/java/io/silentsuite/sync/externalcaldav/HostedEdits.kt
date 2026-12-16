@@ -13,7 +13,9 @@ import java.io.StringReader
 import java.security.MessageDigest
 import java.util.UUID
 
-/** SYNC_DATA4 is the device's own rendering, never the provider's raw record.
+private const val HOLDING_CREATE = "holding-create-v1"
+
+/** SYNC_DATA4 stores the device rendering of a provider row or the fingerprint of a held create.
  * SYNC_DATA5 keeps one operation ID across crashes, timeouts and later device edits. */
 internal class HostedEdits(
     private val calendar: LocalCalendar,
@@ -47,6 +49,29 @@ internal class HostedEdits(
         return MessageDigest.getInstance("SHA-256").digest(snapshot.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
+    // A create has no provider projection in SYNC_DATA4. Keep its local
+    // fingerprint there so unchanged device-only data cannot become a new operation.
+    private fun holdCreate(row: LocalEvent, digest: String, reason: String): String {
+        val id = requireNotNull(row.id)
+        guard.write(cache) {
+            // Keep a resumable marker until both the provider dirty bits and
+            // the content fingerprint agree. A process death can split these writes.
+            update(id, ContentValues().apply {
+                put(Events.SYNC_DATA4, "held:$reason:$digest")
+                put(Events.SYNC_DATA5, HOLDING_CREATE)
+                put(LocalEvent.COLUMN_LINKED_ORIGIN, "linked-v1:" + calendar.name)
+            })
+            if (fingerprint(calendar.findById(id)) == digest)
+                calendar.claimLinkedChanges(id)
+            val changed = fingerprint(calendar.findById(id)) != digest
+            update(id, ContentValues().apply {
+                if (changed) put(Events.DIRTY, 1)
+                putNull(Events.SYNC_DATA5)
+            })
+        }
+        return "$reason, saved on device"
+    }
+
     fun reconcile(row: LocalEvent, snapshot: Map<String, HostedResource>, reserved: MutableSet<String>,
                   previousGrant: Boolean): String? {
         if (source.stale) return "stale"
@@ -60,12 +85,24 @@ internal class HostedEdits(
             }
             row.event?.uid = uid
         }
+        if (row.hostedProposal == HOLDING_CREATE) {
+            val held = requireNotNull(row.hostedBase).removePrefix("held:")
+            return holdCreate(row, held.substringAfterLast(':'), held.substringBefore(':'))
+        }
         val pending = row.hostedProposal?.let { JSONObject(it) }
         val opId = pending?.hostedId("opId") ?: UUID.randomUUID().toString()
         val observed = fingerprint(row)
         val digest = pending?.getString("digest") ?: observed
-        fun retire(status: String = "conflict") =
-            restore(row, row.fileName, observed, snapshot, reserved, status)
+        fun retire(status: String = "conflict", baseline: String = observed) =
+            if (row.fileName == null && !deleted(id)) holdCreate(row, baseline, status)
+            else restore(row, row.fileName, observed, snapshot, reserved, status)
+        val held = row.hostedBase?.takeIf { row.fileName == null && it.startsWith("held:") }
+        if (held != null && pending == null) {
+            if (deleted(id)) return restore(row, null, observed, snapshot, reserved, null)
+            val reason = held.removePrefix("held:").substringBefore(':')
+            if (reason == "check provider" || held.substringAfterLast(':') == observed)
+                return holdCreate(row, observed, reason)
+        }
         if (pending != null) {
             val receipt = try {
                 api.post("${source.path}/operation-status", JSONObject().put("opId", opId))
@@ -73,9 +110,13 @@ internal class HostedEdits(
                 if (failure.code != 404) throw failure
                 null
             }
-            if (receipt != null) return finish(row, receipt, opId, digest, observed, snapshot, reserved)
-            if (pending.getLong("epoch") != source.epoch || observed != digest || pending.optBoolean("refused"))
-                return retire()
+            if (receipt != null) return finish(row, receipt, opId, digest, observed, snapshot, reserved, previousGrant)
+            if (pending.optBoolean("refused"))
+                return retire(baseline = if (previousGrant) observed else digest)
+            // With a missing receipt, a newer epoch fences any late submission.
+            // In the same epoch a timed-out create could still arrive after the lookup.
+            if (pending.getLong("epoch") != source.epoch) return retire()
+            if (observed != digest) return retire(if (row.fileName == null) "check provider" else "conflict")
         }
         if (previousGrant) return retire()
         val remote = row.fileName?.let { snapshot[it] }
@@ -97,10 +138,14 @@ internal class HostedEdits(
         if (pending == null) guard.write(cache) {
             update(id, ContentValues().apply {
                 put(Events.SYNC_DATA5, intent.toString())
+                if (held != null) putNull(Events.SYNC_DATA4)
                 put(LocalEvent.COLUMN_LINKED_ORIGIN, "linked-v1:" + calendar.name)
             })
         }
-        if (fingerprint(calendar.findById(id)) != digest) return "conflict"
+        if (fingerprint(calendar.findById(id)) != digest) {
+            if (pending == null && action == "create") return holdCreate(row, digest, "conflict")
+            return "conflict"
+        }
         val receipt = try {
             api.post("${source.path}/operations", proposal)
         } catch (failure: HostedDavFailure) {
@@ -117,13 +162,13 @@ internal class HostedEdits(
             if (!listing.getBoolean("enabled") || current == null || current.getString("state") != "active" ||
                 current.getBoolean("stale") || current.getLong("epoch") != source.epoch ||
                 current.getLong("revision") != source.revision || "read" !in current.rights()) return "stale"
-            return retire()
+            return retire(baseline = digest)
         }
-        return finish(row, receipt, opId, digest, observed, snapshot, reserved)
+        return finish(row, receipt, opId, digest, observed, snapshot, reserved, previousGrant)
     }
 
     private fun finish(row: LocalEvent, receipt: JSONObject, opId: String, digest: String, observed: String,
-                       snapshot: Map<String, HostedResource>, reserved: MutableSet<String>): String? {
+                       snapshot: Map<String, HostedResource>, reserved: MutableSet<String>, previousGrant: Boolean): String? {
         require(receipt.hostedId("opId") == opId)
         val result = when (receipt.getString("phase")) {
             "queued", "dispatched" -> return "pending"
@@ -131,12 +176,20 @@ internal class HostedEdits(
             "conflict", "denied", "unsupported", "unknown" -> null
             else -> error("Invalid operation phase")
         }
+        if (result == null && row.fileName == null && !deleted(requireNotNull(row.id))) {
+            val unknown = receipt.getString("phase") == "unknown"
+            return holdCreate(row, if (unknown || previousGrant) observed else digest,
+                if (unknown) "check provider" else "conflict")
+        }
         val target = result?.hostedId("resourceId") ?: row.fileName
         require(row.fileName == null || row.fileName == target)
         if (result != null) {
             val removed = result.optBoolean("removed", false)
             val item = target?.let { snapshot[it] }
             val matches = if (removed) item == null else item?.version == result.hostedId("version")
+            if (row.fileName == null && !deleted(requireNotNull(row.id)) &&
+                ((matches && digest != observed) || (previousGrant && !matches)))
+                return holdCreate(row, observed, "check provider")
             if (digest != observed || !matches) {
                 if (target != null) reserved.add(target)
                 return "conflict"
@@ -149,10 +202,6 @@ internal class HostedEdits(
     // snapshot. An edit during the request must survive for the next sync.
     private fun restore(row: LocalEvent, target: String?, observed: String, snapshot: Map<String, HostedResource>,
                         reserved: MutableSet<String>, outcome: String?): String? {
-        // A rejected create has no provider copy to restore. Keep the device
-        // row and its reminder/other fields, including any outstanding intent.
-        if (target == null && outcome != null && !deleted(requireNotNull(row.id)))
-            return "$outcome, saved on device"
         if (target != null) reserved.add(target)
         val item = target?.let { snapshot[it] }
         val replacement = item?.let {
