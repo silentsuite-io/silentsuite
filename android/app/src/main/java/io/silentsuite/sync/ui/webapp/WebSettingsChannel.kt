@@ -85,6 +85,7 @@ internal class WebSettingsChannel(
         val path = path(url)
         if (routePath == path) return
         val hadPath = routePath != null
+        if (routePath == "/settings/android/") actions.leaveAndroidSettings()
         routePath = path
         if (hadPath) {
             routeRevision++
@@ -196,13 +197,17 @@ internal class WebSettingsChannel(
         }
         // A permission confirmation must not survive a change of tab, mode or account.
         val systemType = if (settings) null else request.args["type"] as? String
-        val pinned = systemType != null || request.operation == Operation.beginNotesHandoff
+        val androidSettings = route == "/settings/android/"
+        val pinned = systemType != null || request.operation.transfer || request.operation.syncRepair ||
+            request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||
+            request.operation == Operation.readAccountSettings
         val revision = routeRevision
         fun sameRoute() = admitted(document) &&
             (!pinned || (route == path(view.url) && revision == routeRevision)) &&
             (!settings || path(view.url) in settingsPaths)
-        fun sameMode() = systemType == null || actions.systemOnly(row, systemType)
-        actions.run(row, request, { sameRoute() && sameMode() }) { result, error ->
+        fun sameMode() = (systemType == null || actions.systemOnly(row, systemType)) &&
+            (!request.operation.syncRepair || actions.repairsEnabled(row))
+        actions.run(row, request, androidSettings, { sameRoute() && sameMode() }) { result, error ->
             if (sameRoute()) {
                 if (sameMode()) send(reply, id, result, error)
                 else send(reply, id, error = Error.UNAVAILABLE)

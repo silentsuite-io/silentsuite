@@ -461,6 +461,19 @@
       "SETUP_NEEDED": "Einrichtung erforderlich"
     }
   },
+  "AndroidTransfers": {
+    "title": "Import und Export",
+    "show": "Synchronisierte Daten anzeigen",
+    "warning": "Exportierte Dateien enthalten die Daten der letzten Android-Synchronisierung im Klartext.",
+    "exportType": "{type} ({format})",
+    "zip": "Kalender, Aufgaben und Kontakte (ZIP)",
+    "missing": "Kein ZIP verfügbar. Android-Synchronisierung fehlt für {types}.",
+    "unnamed": "Unbenannte Sammlung",
+    "import": "Importieren",
+    "export": "Exportieren",
+    "previous": "Zurück",
+    "next": "Weiter"
+  },
   "AndroidSettings": {
     "controls": "Android-Steuerung",
     "experimentalControls": "Experimentelle Android-Steuerung",
@@ -496,6 +509,23 @@
       "contacts": "Android-Berechtigungen für Kontakte",
       "tasks": "Android-Berechtigungen für Aufgaben"
     },
+    "appAndAndroid": "App + Android",
+    "justAndroid": "Nur Android",
+    "justApp": "Nur App",
+    "retryRead": "Erneut versuchen",
+    "unreadable": "Sync-Auswahl nicht lesbar.",
+    "resetModes": "Zurücksetzen",
+    "syncPaused": "Android-Autosync ist aus.",
+    "enableSync": "Aktivieren",
+    "batteryRestricted": "Sync eingeschränkt.",
+    "batterySettings": "Akkuoptionen",
+    "taskAppNeeded": "Eine Aufgaben-App fehlt.",
+    "hideReminder": "Ausblenden",
+    "installTasksOrg": "Tasks.org installieren",
+    "installOpenTasks": "OpenTasks installieren",
+    "reviewPermission": "Prüfen",
+    "modeHelp": "So funktioniert die Synchronisierung",
+    "allInterval": "Intervall für alle Typen",
     "integrationVisibility": "„Nur mit Android synchronisieren“ zeigt den Sync-Status statt des Editors. Ausstehende Webänderungen warten, bis du zurückwechselst.",
     "integrationCopies": "Wenn du nur diese App wählst, bleiben vorhandene Kopien in Android-Apps erhalten und werden nicht mehr aktualisiert. Android plant keine neuen Kalendererinnerungen und entfernt dieses Konto aus den Widget-Daten. Bereits geplante Erinnerungen können weiterhin erscheinen.",
     "syncInterval": "Synchronisierungsintervall",
@@ -541,7 +571,7 @@
     "logToFile": "In Datei protokollieren",
     "verboseLogging": "Ausführliche Protokollierung",
     "schedulingDiagnostics": "Diagnose der Synchronisierungsplanung",
-    "debugInfo": "Debug-Infos kopieren",
+    "debugInfo": "Debug-Infos ansehen und kopieren",
     "experimentalFeatures": "Experimentelle Funktionen",
     "thisDevice": "Dieses Gerät",
     "title": "Android-Einstellungen",
@@ -554,6 +584,7 @@
     "offline": "Wenn du die Web-App offline öffnest, zeigt sie erst Einträge an, wenn du wieder online bist. Zum Erstellen und Bearbeiten von Einträgen brauchst du eine Verbindung. Offline gespeicherte Löschungen werden gesendet, sobald du wieder online bist und die Web-App geöffnet ist."
   },
   "SettingsInvitations": {
+    "sharedCollection": "Geteilte Sammlung",
     "incoming": "Einladung für dich",
     "incomingMany": "Einladungen für dich ({count})",
     "sent": "Gesendete Einladungen",

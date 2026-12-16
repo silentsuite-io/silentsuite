@@ -8,6 +8,7 @@ on:
       - integrations/outbound-caldav-tests/**
       - server/**
       - apps/web/app/lib/outbound-caldav/**
+      - apps/web/app/lib/native-origin.ts
       - packages/core/**
       - patches/etebase@0.43.1.patch
 

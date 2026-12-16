@@ -14,6 +14,7 @@ import android.provider.CalendarContract
 import at.bitfire.ical4android.AndroidCalendar
 import io.silentsuite.sync.*
 import io.silentsuite.sync.birthdays.BirthdayCollections
+import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalCalendar
@@ -58,6 +59,8 @@ class CalendarsSyncAdapterService : SyncAdapterService() {
                 }
             }
 
+            val hosted = HostedCalendarSync.sync(context, account, provider, settings, principal)
+            providerOutcome = aggregateDirectProviderOutcome(providerOutcome, hosted)
             Logger.log.info("Calendar sync complete")
             return when (providerOutcome) {
                 DirectProviderAggregate.FAILURE -> Completion.FAILURE
@@ -99,6 +102,7 @@ internal fun updateLocalCalendars(context: Context, provider: ContentProviderCli
     // delete obsolete local calendar
     for (calendar in local) {
         SystemSyncPolicy.checkRun()
+        if (calendar.hosted) continue
         val url = calendar.name
         val collection = remote[url]
         if (collection == null && calendar.linked) {
@@ -131,4 +135,4 @@ internal fun updateLocalCalendars(context: Context, provider: ContentProviderCli
 
 internal fun calendarsToSync(account: Account, provider: ContentProviderClient, inventory: CalendarInventory): List<LocalCalendar> =
     AndroidCalendar.find(account, provider, LocalCalendar.Factory, CalendarContract.Calendars.SYNC_EVENTS + "!=0", null)
-        .filter { it.name !in inventory.retired && (!it.linked || it.name in inventory.synced) }
+        .filter { !it.hosted && it.name !in inventory.retired && (!it.linked || it.name in inventory.synced) }

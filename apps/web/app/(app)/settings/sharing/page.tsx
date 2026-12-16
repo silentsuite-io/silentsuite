@@ -705,7 +705,7 @@ export default function SharingSettingsPage() {
             {outgoingInvitations.map((invitation) => {
               if (typeof invitation?.collection !== 'string' || typeof invitation.uid !== 'string') return null
               const recipient = recipientTitle(invitation)
-              const collection = collectionCards.find(card => card.uid === invitation.collection)?.name ?? invitation.collection
+              const collection = collectionCards.find(card => card.uid === invitation.collection)?.name ?? t('sharedCollection')
               return (
                 <li key={invitation.uid} className="flex items-center justify-between gap-2 px-3 py-2">
                   <div className="min-w-0 break-words text-sm">

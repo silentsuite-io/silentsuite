@@ -1,0 +1,362 @@
+"""Hosted worker integration with a synthetic provider and the owner API."""
+
+from datetime import timedelta
+from uuid import uuid4
+
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.db import connection
+from django.utils import timezone
+
+from . import config, keys, provider, test_control, worker
+from .control import dispatch
+from .models import DeploymentGate, Discovery, Job, Operation, Resource, Source
+
+pytestmark = pytest.mark.django_db(transaction=True)
+
+
+@pytest.fixture
+def auth(settings, monkeypatch):
+    auth = test_control.setup_owner(settings, monkeypatch)
+    DeploymentGate.objects.update_or_create(pk=1, defaults={"enabled": True, "heartbeat": timezone.now()})
+
+    def no_network(*args, **kwargs):
+        pytest.fail("A worker test attempted a real exchange")
+
+    monkeypatch.setattr(provider, "Transport", no_network)
+    return auth
+
+
+def step():
+    Job.objects.update(due_at=timezone.now() - timedelta(seconds=1))
+    ticket = worker.claim()
+    assert ticket
+    worker.process(ticket)
+
+
+def candidate():
+    return {
+        "principal": "https://dav.example.org/me/", "collection": "https://dav.example.org/home/work/",
+        "candidateId": str(uuid4()), "label": "Synthetic", "rights": ["read", "create", "update", "delete"],
+    }
+
+
+def resource():
+    return {"href": "item.ics", "etag": '"1"', "ics": "synthetic", "rights": ["read", "update", "delete"]}
+
+
+def fail(code, retry=None):
+    def provider_error(*args, guard, **kwargs):
+        guard()
+        raise provider.ProviderError(code, retry)
+    return provider_error
+
+
+def test_discovery_and_checkpointed_publication(auth, monkeypatch):
+    choice = candidate()
+
+    def discover(credentials, *, guard):
+        assert not connection.in_atomic_block and credentials == test_control.LOGIN
+        guard()
+        return [choice]
+
+    monkeypatch.setattr(provider, "discover", discover)
+    request = dispatch("discover", *auth, test_control.LOGIN)
+    step()
+    result = dispatch("discovery", *auth, request)
+    assert result["state"] == "ready" and "collection" not in result["candidates"][0]
+    dispatch("connect", *auth, {
+        **request, "requestId": str(uuid4()), "selections": [{"candidateId": choice["candidateId"], "consent": "write"}],
+    })
+    item = resource()
+    partial = {"done": False, "resources": [item]}
+
+    def poll(profile, previous, stage, *, guard):
+        guard()
+        assert not connection.in_atomic_block and not previous
+        if stage is None:
+            return partial
+        assert stage == partial
+        return {"done": True, "resources": [item], "candidate": choice, "token": "token"}
+
+    monkeypatch.setattr(provider, "snapshot", poll)
+    step()
+    assert not Resource.objects.exists()
+    source = Source.objects.get()
+    assert keys.unseal(source)["stage"]["data"] == partial and source.revision == 0
+    step()
+    source.refresh_from_db()
+    assert source.state == "active" and source.revision == 1
+    assert keys.unseal(source)["token"] == "token" and "stage" not in keys.unseal(source)
+    assert keys.unseal(Resource.objects.get()) == item
+    assert not Job.objects.get().lease_id and worker.claim() is None
+
+
+def test_fences_and_incomplete_poll(auth, monkeypatch):
+    source = test_control.active(auth)
+    row = test_control.member(source)
+    ticket = worker.claim()
+    assert ticket and not worker.claim()
+    Job.objects.update(lease_until=timezone.now() - timedelta(seconds=1))
+    newer = worker.claim()
+    assert newer.lease_id != ticket.lease_id
+    with pytest.raises(worker.Fenced):
+        worker.guard(ticket)
+    monkeypatch.setattr(provider, "snapshot", fail("transient", 1800))
+    worker.process(newer)
+    assert Job.objects.get().due_at > timezone.now() + timedelta(minutes=29)
+    assert Resource.objects.filter(pk=row.pk).exists()
+    Source.objects.update(last_success=timezone.now() - timedelta(minutes=11))
+    page = dispatch("changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)
+    assert page["stale"] and page["upserts"][0]["rights"] == ["read"]
+    # An early wakeup must respect Retry-After.
+    step()
+    source.refresh_from_db()
+    assert source.state == "active"
+    data = keys.unseal(source)
+    del data["retryAfter"]
+    keys.seal(source, data)
+    source.save()
+    monkeypatch.setattr(provider, "snapshot", fail("uncertain"))
+    step()
+    source.refresh_from_db()
+    assert source.state == "uncertain" and Resource.objects.count() == 1
+    assert dispatch("changes", *auth, {"epoch": 1, "sinceRevision": 0}, source.pk)["stale"]
+
+
+def test_revocation_during_exchange_and_session_logout(auth):
+    dispatch("discover", *auth, test_control.LOGIN)
+    ticket = worker.claim()
+    auth[1].delete()
+    with pytest.raises(worker.Fenced):
+        worker.guard(ticket)
+    assert not Discovery.objects.exists()
+
+
+@pytest.mark.parametrize("reason", ["revoked", "unauthorized"])
+def test_provider_access_loss(auth, monkeypatch, reason):
+    source = test_control.active(auth)
+    test_control.member(source)
+    monkeypatch.setattr(provider, "snapshot", fail(reason))
+    step()
+    assert not Job.objects.exists()
+    if reason == "revoked":
+        assert not Source.objects.exists() and not Resource.objects.exists()
+    else:
+        source.refresh_from_db()
+        assert source.state == "unauthorized" and source.epoch == 2 and "input" not in keys.unseal(source)
+        test_control.denied(403, "changes", *auth, {"epoch": 2, "sinceRevision": 0}, source.pk)
+
+
+def queue(auth, monkeypatch):
+    source = test_control.active(auth)
+    row = test_control.member(source)
+    body = test_control.edit(row)
+    dispatch("operations", *auth, body, source.pk)
+
+    def prepare(profile, proposal, base, *, guard):
+        guard()
+        assert not connection.in_atomic_block and proposal == body
+        return {"action": "update", "href": base["href"], "base": base, "ics": "updated", "etag": base["etag"]}
+
+    monkeypatch.setattr(provider, "prepare", prepare)
+    return source, row, body
+
+
+def test_crash_after_dispatch_only_reconciles(auth, monkeypatch):
+    source, row, body = queue(auth, monkeypatch)
+    attempts = []
+
+    def interrupted(profile, intent, *, guard):
+        guard()
+        assert not connection.in_atomic_block
+        op = Operation.objects.get()
+        assert op.phase == "dispatched" and keys.unseal(op)["intent"] == intent
+        attempts.append(intent["href"])
+        raise RuntimeError
+
+    def reconcile(profile, intent, *, guard, expired):
+        guard()
+        return {**intent["base"], "ics": intent["ics"], "etag": '"2"'}
+
+    monkeypatch.setattr(provider, "dispatch", interrupted)
+    monkeypatch.setattr(provider, "reconcile", reconcile)
+    with pytest.raises(RuntimeError):
+        step()
+    Job.objects.update(lease_until=timezone.now() - timedelta(seconds=1))
+    step()
+    receipt = dispatch("operations", *auth, body, source.pk)
+    row.refresh_from_db()
+    assert receipt["phase"] == "applied" and receipt["result"]["version"] == str(row.version)
+    assert keys.unseal(row)["ics"] == "updated" and attempts == [keys.unseal(row)["href"]]
+    Operation.objects.update(settled_at=timezone.now() - timedelta(days=3))
+    worker.cleanup()
+    assert set(keys.unseal(Operation.objects.get())) == {"digest", "result"}
+    assert dispatch("operations", *auth, body, source.pk) == receipt
+
+
+def test_unknown_never_resends_and_disconnect_is_bounded(auth, monkeypatch):
+    source, row, _ = queue(auth, monkeypatch)
+    monkeypatch.setattr(provider, "dispatch", fail("unknown"))
+    step()
+    assert Operation.objects.get().phase == "unknown"
+    test_control.denied(409, "operations", *auth, test_control.edit(row), source.pk)
+    monkeypatch.setattr(provider, "dispatch", lambda *args, **kwargs: pytest.fail("resent"))
+    monkeypatch.setattr(provider, "reconcile", fail("transient"))
+    step()
+    assert dispatch("disconnect", *auth, {"epoch": 1}, source.pk) == {"state": "disconnecting", "unknown": True}
+    step()
+    assert Source.objects.exists()
+    Source.objects.update(state_changed_at=timezone.now() - timedelta(seconds=61))
+    worker.cleanup()
+    assert not any(model.objects.exists() for model in (Source, Operation, Resource, Job))
+
+
+def test_disabled_and_rollback_fences(auth, monkeypatch):
+    source, _, _ = queue(auth, monkeypatch)
+    ticket = worker.claim()
+    monkeypatch.setattr(config, "entitled", lambda owner: False)
+    with pytest.raises(worker.Fenced):
+        worker.guard(ticket)
+    monkeypatch.setattr(config, "entitled", lambda owner: True)
+    call_command("hosted_caldav_worker", "--rollback")
+    source.refresh_from_db()
+    assert source.epoch == 2 and source.state == "initializing" and source.last_success is None
+    assert Operation.objects.get().phase == "denied"
+    assert not DeploymentGate.objects.get().enabled and not worker.claim()
+    with pytest.raises(worker.Fenced):
+        worker.guard(ticket)
+    with pytest.raises(CommandError):
+        call_command("hosted_caldav_worker")
+
+
+def test_pause_between_provider_response_and_publish(auth, monkeypatch):
+    source = test_control.active(auth)
+    row = test_control.member(source)
+
+    def poll(profile, previous, stage, *, guard):
+        guard()
+        dispatch("pause", *auth, {"epoch": 1}, source.pk)
+        return {"done": True, "candidate": profile["candidate"], "resources": [], "token": "late"}
+
+    monkeypatch.setattr(provider, "snapshot", poll)
+    step()
+    source.refresh_from_db()
+    assert source.state == "paused" and "token" not in keys.unseal(source)
+    assert Resource.objects.get(pk=row.pk).removed_at is None
+
+
+def test_confirmed_removal_advances_reset_floor(auth, monkeypatch):
+    source = test_control.active(auth)
+    row = test_control.member(source)
+
+    def empty(profile, previous, stage, *, guard):
+        guard()
+        return {"done": True, "candidate": profile["candidate"], "resources": [], "token": "empty"}
+
+    monkeypatch.setattr(provider, "snapshot", empty)
+    step()
+    body = {"epoch": 1, "sinceRevision": 2}
+    assert dispatch("changes", *auth, body, source.pk)["removals"] == [str(row.pk)]
+    Resource.objects.update(removed_at=timezone.now() - timedelta(days=3))
+    worker.cleanup()
+    assert not Resource.objects.exists()
+    assert dispatch("changes", *auth, body, source.pk)["reset"]
+
+
+@pytest.mark.postgres_only
+def test_parallel_claims_do_not_share_a_lease(auth):
+    from .test_races import race
+
+    test_control.active(auth)
+    results = race(worker.claim, worker.claim)
+    assert results.count(None) == 1
+    worker.guard(next(ticket for ticket in results if ticket))
+
+
+@pytest.mark.parametrize("reason", ["denied", "unsupported", "conflict"])
+def test_failed_preflight_cannot_dispatch(auth, monkeypatch, reason):
+    queue(auth, monkeypatch)
+    monkeypatch.setattr(provider, "prepare", fail(reason))
+    monkeypatch.setattr(provider, "dispatch", lambda *args, **kwargs: pytest.fail("unexpected mutation"))
+    step()
+    op = Operation.objects.get()
+    assert op.phase == reason and op.dispatch_at is None
+
+
+def test_unknown_create_read_back_after_a_complete_poll(auth, monkeypatch):
+    source = test_control.active(auth)
+    body = {
+        "opId": str(uuid4()), "epoch": 1, "action": "create",
+        "fields": {
+            "SUMMARY": "Lunch", "DTSTART": {"form": "utc", "value": "20261215T120000Z"},
+            "DTEND": {"form": "utc", "value": "20261215T130000Z"},
+        },
+    }
+    dispatch("operations", *auth, body, source.pk)
+    item = resource()
+
+    def prepare(profile, proposal, base, *, guard):
+        guard()
+        return {"action": "create", "base": None, "href": item["href"], "ics": item["ics"], "etag": None}
+
+    def snapshot(profile, previous, stage, *, guard):
+        guard()
+        return {"done": True, "resources": [item], "candidate": profile["candidate"], "token": "new"}
+
+    monkeypatch.setattr(provider, "prepare", prepare)
+    monkeypatch.setattr(provider, "dispatch", fail("unknown"))
+    monkeypatch.setattr(provider, "reconcile", fail("unknown"))
+    monkeypatch.setattr(provider, "snapshot", snapshot)
+    step()
+    monkeypatch.setattr(provider, "dispatch", lambda *args, **kwargs: pytest.fail("resent"))
+    step()
+    step()
+    row = Resource.objects.get()
+    assert Operation.objects.get().resource_id == row.pk
+    monkeypatch.setattr(provider, "reconcile", lambda *args, **kwargs: item)
+    step()
+    assert Resource.objects.count() == 1
+    assert dispatch("operations", *auth, body, source.pk)["result"] == {
+        "resourceId": str(row.pk), "version": str(row.version),
+    }
+
+
+def test_unknown_after_epoch_change_only_checks_the_provider(auth, monkeypatch):
+    source, _, _ = queue(auth, monkeypatch)
+    monkeypatch.setattr(provider, "dispatch", fail("unknown"))
+    step()
+    Operation.objects.update(dispatch_at=timezone.now() - timedelta(minutes=3))
+    Source.objects.filter(pk=source.pk).update(epoch=2)
+
+    def verify(profile, intent, *, guard, expired):
+        guard()
+        assert expired
+        raise provider.ProviderError("conflict")
+
+    monkeypatch.setattr(provider, "reconcile", verify)
+    monkeypatch.setattr(provider, "dispatch", lambda *a, **kw: pytest.fail("unexpected resend"))
+    step()
+    assert Operation.objects.get().phase == "conflict"
+
+
+def test_batch_preserves_last_good_checkpoint_on_retry(auth, monkeypatch):
+    source = test_control.active(auth)
+    calls = []
+
+    def advance(profile, previous, stage, *, guard):
+        guard()
+        calls.append(stage)
+        if not stage:
+            return {"done": False, "pending": ["last", "first"], "resources": []}
+        if stage["pending"].pop() == "first":
+            return stage
+        raise provider.ProviderError("transient", 90)
+
+    monkeypatch.setattr(provider, "snapshot", advance)
+    step()
+    source.refresh_from_db()
+    assert len(calls) == 3
+    assert keys.unseal(source)["stage"]["data"]["pending"] == ["last"]
+    assert source.next_poll > timezone.now() + timedelta(seconds=80)

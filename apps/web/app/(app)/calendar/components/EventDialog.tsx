@@ -11,6 +11,7 @@ import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { useConnectedCalendars } from '@/app/stores/connected-calendars'
+import { useHostedEvents } from '@/app/stores/hosted-events'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
@@ -457,8 +458,11 @@ export function EventDialog({
   // Calendar selection
   const listedCalendars = useShownCalendars()
   // Only ordinary calendars can be chosen (or defaulted to) for a user event.
-  const connectedCalendars = useConnectedCalendars(s => s.calendars)
-  const linked = useConnectedCalendars(s => s.events.find(e => e.id === event?.id)?.linked)
+  const bridge = useConnectedCalendars(s => s.calendars)
+  const hosted = useHostedEvents(s => s.calendars)
+  const connectedCalendars = useMemo(() => [...bridge, ...hosted], [bridge, hosted])
+  const hostedLink = useHostedEvents(s => s.events.find(e => e.id === event?.id)?.linked)
+  const linked = useConnectedCalendars(s => s.events.find(e => e.id === event?.id)?.linked) ?? hostedLink
   const proposal = useConnectedCalendars(s => s.proposals.find(p => p.calendarId + ':' + p.body.eventUid === event?.id))
   const isConnected = isEdit && isConnectedId(event.calendarId)
   const calendarLists = useMemo(
@@ -489,6 +493,7 @@ export function EventDialog({
   const calendarWritable = isConnected ? !!linked?.update : canWriteCollection(isEdit ? eventCalendar : target)
   const canWrite = canWriteAccount && calendarWritable && !isManagedEvent
 
+  const hostedCreate = !isEdit && selectedCalendarId?.startsWith('caldav:hosted:')
   const canDelete = isConnected ? canWriteAccount && !!linked?.delete : canWrite
 
   useEffect(() => {
@@ -682,7 +687,7 @@ export function EventDialog({
         const eventAlarms: VAlarm[] = alarms
           .map((row) => rowAlarm(row, title))
           .filter((a): a is VAlarm => a !== null)
-        if (eventAlarms.length !== event.alarms.length || eventAlarms.some((alarm, i) => alarm !== event.alarms[i])) {
+        if (!hostedLink && (eventAlarms.length !== event.alarms.length || eventAlarms.some((alarm, i) => alarm !== event.alarms[i]))) {
           patch.alarms = eventAlarms
         }
 
@@ -741,7 +746,7 @@ export function EventDialog({
             categories,
             timezone,
             calendarId: selectedCalendarId,
-            alarms: alarms
+            alarms: hostedCreate ? [] : alarms
               .map((row) => rowAlarm(row, title))
               .filter((a): a is VAlarm => a !== null),
           })
@@ -764,7 +769,7 @@ export function EventDialog({
   }, [
     isManagedEvent,
     openedEpoch,
-    isConnected,
+    isConnected, hostedCreate, hostedLink,
     title,
     description,
     location,
@@ -1125,6 +1130,7 @@ export function EventDialog({
           {/* Body — scrollable */}
           <div className="flex-1 overflow-y-auto overscroll-contain">
             <div className="flex flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
+              {hostedCreate && <p className="text-sm text-[rgb(var(--muted))]">This event will sync to the provider without reminders. SilentSuite can read it.</p>}
               {isConnected && (
                 <div className="text-sm text-[rgb(var(--muted))]">
                   {!proposal && linked && <span>{te('confirmedByProvider')} · </span>}
@@ -1178,7 +1184,7 @@ export function EventDialog({
                       <LabelEditor
                         labels={categories}
                         onChange={setCategories}
-                        disabled={!canWrite || isConnected}
+                        disabled={!canWrite || isConnected || hostedCreate}
                         source="calendar"
                         aria-label={t('eventLabels')}
                       />
@@ -1216,6 +1222,7 @@ export function EventDialog({
                         <button
                           key={cal.id}
                           type="button"
+                          disabled={!isEdit && cal.id.startsWith('caldav:hosted:') && (!!recurrenceRule || categories.length > 0)}
                           onClick={() => setSelectedCalendarId(cal.id)}
                           className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${focusRing} ${
                             selectedCalendarId === cal.id
@@ -1343,7 +1350,7 @@ export function EventDialog({
                     <RecurrencePicker
                       value={recurrenceRule}
                       onChange={setRecurrenceRule}
-                      disabled={!canWrite || isConnected}
+                      disabled={!canWrite || isConnected || hostedCreate}
                       allDay={allDay}
                       // The zone the saved series expands in: the event's own (a floating or UTC
                       // anchor included) unless the zone is changed or an all-day event turns timed.
@@ -1384,7 +1391,7 @@ export function EventDialog({
               </section>
 
               {/* Reminders */}
-              <section className={`${sectionClass} space-y-3`}>
+              {!hostedCreate && <section className={`${sectionClass} space-y-3`}>
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <Bell className={iconClass} />
@@ -1487,7 +1494,7 @@ export function EventDialog({
                     </button>
                   </div>
                 )}
-              </section>
+              </section>}
 
               {/* Description */}
               <section className={`${sectionClass} space-y-3`}>

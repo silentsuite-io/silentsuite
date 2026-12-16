@@ -1,5 +1,6 @@
 'use client'
 
+import { HostedEvents } from './hosted-events'
 import { useEffect, useRef } from 'react'
 import { recordActivity, recordSyncOutcome, recordWebHistoryFailure } from '@/app/lib/sync-activity'
 import * as Sentry from '@sentry/nextjs'
@@ -515,5 +516,5 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     return wiring.dispose
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <>{children}</>
+  return <><HostedEvents />{children}</>
 }

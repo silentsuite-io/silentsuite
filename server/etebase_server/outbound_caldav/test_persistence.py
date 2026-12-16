@@ -3,11 +3,13 @@ import hashlib
 import hmac
 import json
 from datetime import timedelta
+from io import StringIO
 from uuid import UUID, uuid4
 
 import pytest
 from django.apps import apps
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connection, connections
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
@@ -26,6 +28,7 @@ from etebase_server.outbound_caldav.models import Grant, Intent, Resource
 from etebase_server.outbound_caldav.owner import router
 from etebase_server.outbound_caldav.schema import NativeItem, utc_instant, utc_string
 
+from . import test_dav as dav_http
 from .test_carddav import card
 from .test_dav_notes import MARKDOWN
 from .test_dav_tasks import TASK
@@ -1299,3 +1302,189 @@ def test_collection_kinds_migration_refuses_to_drop_scope(sharing, owner, _backe
         MigrationExecutor(connection).migrate([LATEST])
     record = Grant.objects.get(pk=legacy["id"])
     assert (record.source_kind, record.extra_sources, record.access_level) == ("events", [], "read_write")
+
+
+AVAILABILITY = "?kinds=1&availability=1"
+
+
+def availability_request(source, *extras):
+    return {
+        "mode": "scheduler", "accessLevel": "read_only", "label": "Private recipient", "zone": "UTC",
+        "sourceUid": source.uid, "busySourceUids": [extra.uid for extra in extras],
+    }
+
+
+def create_availability(client, owner, *extras):
+    _, source, headers = owner
+    result = client.post(f"{BASE}/grants{AVAILABILITY}", headers=headers, json=availability_request(source, *extras))
+    assert result.status_code == 201, result.json()
+    issued = result.json()
+    assert issued["grant"]["accessLevel"] == "read_only"
+    return issued
+
+
+def test_availability_requires_explicit_owner_protocol_and_access_level(sharing, owner):
+    user, source, headers = owner
+    url = f"{BASE}/grants"
+    capability = f"{BASE}/capability"
+    request = availability_request(source)
+    for query in ("", "?kinds=1", "?kinds=1&busyOnlyAdd=1"):
+        assert "availabilityOnly" not in sharing.get(capability + query, headers=headers).json()
+        assert sharing.post(url + query, headers=headers, json=request).status_code == 400
+    for query in ("?availability=1", "?kinds=1&availability=0", AVAILABILITY + "&availability=1"):
+        assert sharing.get(capability + query, headers=headers).status_code == 400
+        assert sharing.get(url + query, headers=headers).status_code == 400
+        assert sharing.post(url + query, headers=headers, json=request).status_code == 400
+    assert sharing.get(capability + AVAILABILITY, headers=headers).json()["availabilityOnly"] is True
+    for bad in (
+        {key: value for key, value in request.items() if key != "accessLevel"},
+        request | {"busySourceUids": [source.uid]},
+        request | {"sources": [{"kind": "tasks", "uid": source.uid}]},
+        request | {"zone": "invalid"},
+    ):
+        assert sharing.post(url + AVAILABILITY, headers=headers, json=bad).status_code == 400
+    assert not Grant.objects.exists()
+
+    issued = create_availability(sharing, owner, _add_collection(user))
+    grant = issued["grant"]
+    assert sharing.get(url + AVAILABILITY, headers=headers).json()["grants"] == [grant]
+    target = f"{url}/{grant['id']}"
+    work = f"/work/{uuid4()}"
+    proposals = {
+        "/publish": guard(grant) | year_window(timezone.now().replace(microsecond=0)) | {"busy": []},
+        "/unavailable": guard(grant),
+        "/busy-add": guard(grant) | {"changed": [], "intervals": []},
+        work + "/commit": guard(grant) | {"item": wire(_uid("item"))},
+        work + "/reject": {"generation": grant["generation"], "reason": "conflict"},
+    }
+    for query in ("", "?kinds=1", "?kinds=1&busyOnlyAdd=1"):
+        assert sharing.get(url + query, headers=headers).json() == {"grants": []}
+        assert sharing.get(target + "/state" + query, headers=headers).status_code == 404
+        for path, body in proposals.items():
+            assert sharing.post(target + path + query, headers=headers, json=body).status_code == 404
+    for path in (work + "/commit", work + "/reject"):
+        assert sharing.post(target + path + AVAILABILITY, headers=headers, json=proposals[path]).status_code == 403
+    for body in (guard(grant) | {"full": []}, proposals["/publish"] | {"accessLevel": "read_write"}):
+        assert sharing.post(target + "/publish" + AVAILABILITY, headers=headers, json=body).status_code == 400
+    assert not Resource.objects.exists() and not Intent.objects.exists()
+    assert sharing.delete(target, headers=headers).status_code == 404
+    assert sharing.delete(target + "?kinds=1", headers=headers).status_code == 204
+    assert dav_store.authenticate(issued["username"], issued["password"]) is None
+    writable = sharing.post(url + AVAILABILITY, headers=headers, json=request | {"accessLevel": "read_write"})
+    assert writable.status_code == 201 and writable.json()["grant"]["accessLevel"] == "read_write"
+
+
+def test_availability_dav_masks_overlapping_bookings_after_copy(sharing, owner, monkeypatch, settings, tmp_path):
+    from etebase_server.fastapi.main import create_application
+
+    settings.STATIC_ROOT = str(tmp_path)
+    client = TestClient(create_application(), base_url=ORIGIN, follow_redirects=False)
+    user, source, headers = owner
+    other = _add_collection(user)
+    now = timezone.now().replace(microsecond=0)
+    issued = create_availability(client, owner, other)
+    grant = issued["grant"]
+    target = f"{BASE}/grants/{grant['id']}"
+    monkeypatch.setitem(dav_http.CREDENTIALS, "scheduler", (issued["username"], issued["password"]))
+    home = f"{dav_http.HOME}{grant['id']}/"
+    busy, bookings = home + "busy/", home + "bookings/"
+    guessed = bookings + "synthetic-booking.ics"
+    props = "<d:displayname/><d:current-user-privilege-set/>"
+    discovery = dav_http.propfind(client, home, props, depth="1")
+    assert set(dav_http.rows(discovery)) == {home, busy}
+    assert "Bookings" not in discovery.text and "bind" not in discovery.text
+    assert dav_http.propfind(client, bookings, props).status_code == 404
+    assert dav_http.request(client, "GET", guessed).status_code == 404
+    assert dav_http.calendar_query(client, bookings).status_code == 404
+
+    # Recurrences are projected by the owner. A booking in the second calendar overlaps one occurrence.
+    occurrences = [slot(now, day, hour=10, hours=2) for day in (3, 10)]
+    projection = [{"id": str(uuid4()), "start": lo, "end": hi} for lo, hi in map(as_wire, occurrences)]
+    publication = guard(grant) | year_window(now) | {"busy": projection}
+    path = target + "/publish" + AVAILABILITY
+    assert client.post(path, headers=headers, json=publication).status_code == 200
+    assert client.post(path, headers=headers, json=publication).status_code == 409
+    scheduler = publish(client, add_scheduler(client, owner, destination=other), headers, busy=[], **year_window(now))
+    span = slot(now, 3, hour=11, hours=2)
+    assert book(scheduler, span)["status"] == 201
+    assert book(grant, span) == {"status": 403}
+    assert book(grant, span, method="DELETE") == {"status": 403}
+    assert copy_once(client, scheduler["id"], headers)[0].json() == {"committed": True}
+    assert dav_store.snapshot(scheduler["id"])["fresh"]
+    snapshot = dav_store.snapshot(grant["id"])
+    assert snapshot["fresh"] and snapshot["resources"] == [] and snapshot["accessLevel"] == "read_only"
+    assert served(grant["id"]) == [as_wire((occurrences[0][0], span[1])), as_wire(occurrences[1])]
+    current = client.get(target + "/state" + AVAILABILITY, headers=headers).json()
+    assert current["work"] == [] and current["grant"]["pendingCopies"] == 0
+
+    def query():
+        return dav_http.calendar_query(
+            client, busy, start=now.strftime(DATE), end=(now + timedelta(days=14)).strftime(DATE),
+        )
+
+    result = query()
+    rows = dav_http.rows(result)
+    assert len(rows) == 2 and result.text.count("SUMMARY:Busy") == 2
+    for private in (
+        source.uid, other.uid, grant["label"], "synthetic-booking", "Synthetic", "ATTENDEE", "RECURRENCE-ID",
+        projection[0]["id"], projection[1]["id"],
+    ):
+        assert private not in result.text
+    actual = next(iter(rows))
+    multiget = dav_http.rows(dav_http.multiget(client, busy, actual, guessed))
+    assert multiget[guessed].findtext(dav_http.D + "status") == "HTTP/1.1 404 Not Found"
+    assert "SUMMARY:Busy" in dav_http.request(client, "GET", actual).text
+    for href in (actual, guessed):
+        for method in ("PUT", "DELETE", "MKCOL"):
+            assert dav_http.request(client, method, href).status_code == 403
+
+    written = native_write(source)
+    fallback = busy + f"busy-{snapshot['fallbackId']}.ics"
+    assert set(dav_http.rows(query())) == {fallback}
+    stale = client.get(target + "/state" + AVAILABILITY, headers=headers).json()["grant"]
+    added = guard(stale) | {
+        "changed": [{"sourceUid": source.uid, "nativeUid": written["uid"]}],
+        "intervals": [{"start": utc_string(span[0]), "end": utc_string(span[1])}],
+    }
+    assert client.post(target + "/busy-add" + AVAILABILITY, headers=headers, json=added).status_code == 200
+    assert set(dav_http.rows(query())) == set(rows)
+    outside = dav_http.calendar_query(
+        client, busy, start=(now + timedelta(days=370)).strftime(DATE), end=(now + timedelta(days=371)).strftime(DATE),
+    )
+    assert set(dav_http.rows(outside)) == {busy + f"busy-{snapshot['fallbackId']}-after.ics"}
+    native.CollectionMember.objects.filter(collection=other, user=user).delete()
+    assert set(dav_http.rows(query())) == {fallback}
+    assert client.delete(target + AVAILABILITY, headers=headers).status_code == 204
+    assert dav_http.propfind(client, home, props).status_code == 401
+
+
+def test_availability_downgrade_command_counts_and_revokes_only_matching_grants(sharing, owner, settings):
+    _, source, headers = owner
+    issued = create_availability(sharing, owner)
+    grant_id = issued["grant"]["id"]
+    full = add_kinds_grant(sharing, headers, [(source, "events")], access="read_only")
+    now = timezone.now().replace(microsecond=0)
+    scheduler = publish(sharing, add_scheduler(sharing, owner), headers, busy=[], **year_window(now))
+    # Simulate an unexpected dependent row. It must never be readable and must cascade.
+    row = Resource.objects.create(grant_id=grant_id, href=EVENT_NAME, uid=EVENT_UID, ics=ics(), size=1, etag="x")
+    assert dav_store.snapshot(grant_id)["resources"] == []
+    assert sharing.get(f"{BASE}/grants?kinds=1", headers=headers).json()["grants"] == [
+        item for item in sharing.get(f"{BASE}/grants{AVAILABILITY}", headers=headers).json()["grants"]
+        if item["id"] != grant_id
+    ]
+    command = "revoke_availability_grants"
+    output = StringIO()
+    call_command(command, stdout=output)
+    assert output.getvalue().strip() == "Availability-only grants: 1"
+    with pytest.raises(CommandError, match="Disable outbound"):
+        call_command(command, "--apply")
+    assert Resource.objects.filter(pk=row.pk).exists()
+    settings.ETEBASE_OUTBOUND_CALDAV_ENABLED = False
+    output = StringIO()
+    call_command(command, "--apply", stdout=output)
+    assert output.getvalue().strip() == "Availability-only grants before: 1, after: 0"
+    assert not Resource.objects.filter(pk=row.pk).exists()
+    settings.ETEBASE_OUTBOUND_CALDAV_ENABLED = True
+    assert dav_store.authenticate(issued["username"], issued["password"]) is None
+    assert kind_state(sharing, headers, full["id"])["grant"] == full
+    assert book(scheduler, slot(now, 4))["status"] == 201

@@ -461,6 +461,19 @@
       "SETUP_NEEDED": "Configurazione necessaria"
     }
   },
+  "AndroidTransfers": {
+    "title": "Importazione ed esportazione",
+    "show": "Mostra dati sincronizzati",
+    "warning": "I file esportati contengono i dati in chiaro dell’ultima sincronizzazione Android.",
+    "exportType": "{type} ({format})",
+    "zip": "Calendari, attività e contatti (ZIP)",
+    "missing": "ZIP non disponibile. Manca la sincronizzazione Android per {types}.",
+    "unnamed": "Raccolta senza nome",
+    "import": "Importa",
+    "export": "Esporta",
+    "previous": "Indietro",
+    "next": "Avanti"
+  },
   "AndroidSettings": {
     "controls": "Controlli Android",
     "experimentalControls": "Controlli Android sperimentali",
@@ -496,6 +509,23 @@
       "contacts": "Autorizzazioni Android per i contatti",
       "tasks": "Autorizzazioni Android per le attività"
     },
+    "appAndAndroid": "App + Android",
+    "justAndroid": "Solo Android",
+    "justApp": "Solo app",
+    "retryRead": "Riprova",
+    "unreadable": "Opzioni di sync illeggibili.",
+    "resetModes": "Ripristina",
+    "syncPaused": "Sync automatica disattivata su Android.",
+    "enableSync": "Attiva",
+    "batteryRestricted": "Sync in background limitata.",
+    "batterySettings": "Impostazioni batteria",
+    "taskAppNeeded": "Serve un’app per le attività.",
+    "hideReminder": "Nascondi",
+    "installTasksOrg": "Installa Tasks.org",
+    "installOpenTasks": "Installa OpenTasks",
+    "reviewPermission": "Verifica",
+    "modeHelp": "Come funziona la sincronizzazione",
+    "allInterval": "Intervallo per tutti i tipi sincronizzati",
     "integrationVisibility": "“Sincronizza solo con Android” mostra lo stato della sincronizzazione al posto dell’editor. Le modifiche web in sospeso attendono il ripristino della modalità precedente.",
     "integrationCopies": "Se scegli solo questa app, le copie esistenti rimangono in Android e non vengono più aggiornate. Per il calendario, Android smette di programmare nuovi promemoria e rimuove questo account dai dati dei widget. I promemoria già programmati possono ancora comparire.",
     "syncInterval": "Intervallo di sincronizzazione",
@@ -541,7 +571,7 @@
     "logToFile": "Salva i log in un file",
     "verboseLogging": "Log dettagliati",
     "schedulingDiagnostics": "Diagnostica della pianificazione",
-    "debugInfo": "Copia dati di debug",
+    "debugInfo": "Visualizza e copia dati di debug",
     "experimentalFeatures": "Funzionalità sperimentali",
     "thisDevice": "Questo dispositivo",
     "title": "Impostazioni Android",
@@ -554,6 +584,7 @@
     "offline": "Se apri l’app web offline, gli elementi saranno visibili quando torni online. Per creare o modificare elementi serve una connessione. Le eliminazioni salvate offline vengono inviate quando torni online con l’app web aperta."
   },
   "SettingsInvitations": {
+    "sharedCollection": "Raccolta condivisa",
     "incoming": "Invito per te",
     "incomingMany": "Inviti per te ({count})",
     "sent": "Inviti inviati",

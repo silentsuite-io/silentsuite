@@ -24,6 +24,15 @@ type SyncInterval = typeof syncIntervals[number]
 type NoArgs = Record<string, never>
 
 export interface AndroidSettingsArgs {
+  resetSyncModes: NoArgs
+  enableMasterSync: NoArgs
+  installTasksOrg: NoArgs
+  installOpenTasks: NoArgs
+  hideTaskReminder: NoArgs
+  openBatterySettings: NoArgs
+  readTransfers: { offset: number }
+  importCollection: { type: Integration; uid: string }
+  exportData: { type: Integration; uid?: string } | { type: 'zip' }
   readPresentation: NoArgs
   readSystemSync: { type: Integration; offset: number; revision: number }
   syncSystemType: { type: Integration }
@@ -41,6 +50,7 @@ export interface AndroidSettingsArgs {
   syncNativeNotesForHandoff: NoArgs
   beginNotesHandoff: { owner: 'native' | 'web' }
   settleWebNotesHandoff: { attemptId: string; result: 'clean' | 'blocked' }
+  setConnectedCalendarsEnabled: { enabled: boolean }
   setNotesEnabled: { enabled: boolean }
   setNotesAutomaticNetwork: { policy: NotesNetwork }
   setNotesSyncNowNetwork: { policy: NotesNetwork }
@@ -87,7 +97,16 @@ const integration = z.object({
 }).strict()
 
 export const androidSettingsReadResults = {
+  readTransfers: z.object({
+    ready: z.array(z.enum(integrationTypes)).max(3),
+    collections: z.array(z.object({
+      type: z.enum(integrationTypes), uid: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+      name: z.string().max(96), writable: z.boolean(),
+    }).strict()).max(6),
+    more: z.boolean(),
+  }).strict(),
   readPresentation: z.object({
+    connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
   }).strict(),
   readSystemSync: z.object({
@@ -132,11 +151,21 @@ export const androidSettingsReadResults = {
     activeConsent: z.boolean(),
     hasEarlierWebData: z.boolean(),
     notesEditor,
+    connectedCalendarsEnabled: z.boolean().optional(),
     notesEnabled: z.boolean(),
     notesAutomaticNetwork: z.enum(notesNetworkPolicies),
     notesSyncNowNetwork: z.enum(notesNetworkPolicies),
     widgetsEnabled: z.boolean(),
     calendarWidgetsAvailable: z.boolean(),
+    repairs: z.object({
+      unreadable: z.boolean(),
+      masterPaused: z.boolean(),
+      batteryRestricted: z.boolean(),
+      taskProvider: z.enum(['tasksOrg', 'openTasks', 'none']),
+      installTasksOrg: z.boolean(),
+      installOpenTasks: z.boolean(),
+      taskReminder: z.boolean(),
+    }).strict().optional(),
     integrations: z.object({ calendar: integration, contacts: integration, tasks: integration }).strict(),
     syncInterval: z.union([z.literal(-1), z.literal(900), z.literal(1800), z.literal(3600), z.literal(7200), z.literal(14400), z.literal(86400)]),
     syncWifiOnly: z.boolean(),

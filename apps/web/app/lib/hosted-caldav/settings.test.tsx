@@ -1,0 +1,187 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { ConnectedCalendarsSetting } from './settings'
+
+vi.mock('@/app/stores/use-auth-store', async () => {
+  const { create } = await import('zustand')
+  return { useAuthStore: create(() => ({ isAuthenticated: true, user: { id: 'user' }, canWrite: () => true })) }
+})
+vi.mock('@/app/stores/use-sync-store', async () => {
+  const { create } = await import('zustand')
+  return { useSyncStore: create(() => ({ isOnline: true })) }
+})
+vi.mock('@/app/stores/use-etebase-store', async () => {
+  const { create } = await import('zustand')
+  return { useEtebaseStore: create(() => ({ isInitialized: true, accountFingerprint: 'owner' })) }
+})
+
+const sourceId = 'c08730fc-7800-402c-9a10-de8c97e66305'
+const candidateId = '27b022a8-9e75-467b-b954-25199c412570'
+const discoveryId = '17c162a2-538c-4924-859a-5ca4256752bd'
+const source = {
+  sourceId, epoch: 2, revision: 3, label: 'Work', stale: false, state: 'active', validUntil: null,
+  lastSuccess: '2026-12-15T10:00:00Z', nextPoll: null, pending: 0, atCapacity: false, rights: ['read'], capabilities: ['read'],
+}
+const account = { serverUrl: 'https://native.fixture.invalid/', authToken: 'x'.repeat(40) }
+const root = account.serverUrl + 'api/v1/hosted-caldav/'
+const button = (name: string) => screen.getByRole('button', { name })
+const toggle = () => fireEvent.click(screen.getByRole('switch', { name: 'Connected calendars' }))
+const input = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const send = vi.fn<typeof fetch>()
+
+beforeEach(() => {
+  localStorage.clear()
+  send.mockReset()
+  vi.stubGlobal('isSecureContext', true)
+  vi.stubGlobal('fetch', send)
+  useEtebaseStore.setState({ account, accountFingerprint: 'owner' } as never)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+async function openSetup() {
+  render(<ConnectedCalendarsSetting />)
+  expect(screen.getByRole('switch')).not.toBeChecked()
+  toggle()
+  expect(send).not.toHaveBeenCalled()
+  fireEvent.click(button('Manage CalDAV connections'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect CalDAV' }))
+  const notice = screen.getByText(/Sync continues after sign-out/)
+  expect(notice).toHaveTextContent(/Disconnecting leaves events at your provider/)
+  expect(notice.compareDocumentPosition(screen.getByLabelText('CalDAV address')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  input('CalDAV address', 'https://provider.fixture.invalid/calendar/')
+  input('Username', 'test-user')
+  input('App password', 'fixture-secret')
+  expect(button('Find calendars')).toBeDisabled()
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(button('Find calendars'))
+}
+
+it('separates credential consent from per-calendar consent and retries only the same connect request', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    .mockResolvedValueOnce(Response.json({ discoveryId }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ state: 'ready', candidates: [
+      { candidateId, label: 'Work', rights: ['read', 'update'] },
+      { candidateId: sourceId, label: 'Holidays', rights: ['read'] },
+    ] }))
+    .mockRejectedValueOnce(new Error('fixture-secret'))
+    .mockResolvedValueOnce(Response.json({ sourceIds: [sourceId] }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sources: [source] }))
+  await openSetup()
+  expect(await screen.findByRole('combobox', { name: 'Work' })).toHaveValue('')
+  expect(screen.getByRole('combobox', { name: 'Holidays' })).toHaveValue('')
+  expect(screen.getAllByRole('option', { name: 'Allow changes at provider' })).toHaveLength(1)
+  expect(button('Connect selected calendars')).toBeDisabled()
+  expect(screen.queryByDisplayValue('fixture-secret')).toBeNull()
+  expect(send.mock.calls.map(([url]) => url)).toEqual(['sources', 'discover', 'discovery'].map((path) => root + path))
+  const request = send.mock.calls[1]![1]!
+  expect(request).toMatchObject({ method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error',
+    referrerPolicy: 'no-referrer', headers: { Authorization: 'Token ' + account.authToken } })
+  expect(JSON.parse(String(request.body))).toEqual({ endpoint: 'https://provider.fixture.invalid/calendar/',
+    username: 'test-user', appPassword: 'fixture-secret', consent: true })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Work' }), { target: { value: 'write' } })
+  fireEvent.click(button('Connect selected calendars'))
+  expect(await screen.findByRole('alert')).not.toHaveTextContent('fixture-secret')
+  fireEvent.click(button('Connect selected calendars'))
+  await screen.findByRole('button', { name: 'Pause' })
+  const first = send.mock.calls[3]![1]!.body
+  expect(send.mock.calls[4]![1]!.body).toBe(first)
+  expect(JSON.parse(String(first))).toEqual({ requestId: expect.any(String), discoveryId, selections: [{ candidateId, consent: 'write' }] })
+  expect(Object.values(localStorage)).toEqual(['on'])
+})
+
+it('distinguishes calendars with the same name and submits only the selected ID', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    .mockResolvedValueOnce(Response.json({ discoveryId }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ state: 'ready', candidates: [
+      { candidateId, label: 'Calendar', rights: ['read', 'update'] },
+      { candidateId: sourceId, label: 'Calendar', rights: ['read'] },
+    ] }))
+    .mockResolvedValueOnce(Response.json({ sourceIds: [sourceId] }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sources: [source] }))
+  await openSetup()
+  const second = await screen.findByRole('combobox', { name: '2. Calendar' })
+  expect(screen.getByRole('combobox', { name: '1. Calendar' })).toHaveValue('')
+  expect(second).toHaveValue('')
+  fireEvent.change(second, { target: { value: 'read' } })
+  fireEvent.click(button('Connect selected calendars'))
+  await screen.findByRole('button', { name: 'Pause' })
+  expect(JSON.parse(String(send.mock.calls[3]![1]!.body)).selections).toEqual([{ candidateId: sourceId, consent: 'read' }])
+})
+
+it('requires a new discovery and one explicit selection before reauthorizing', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [{ ...source, state: 'unauthorized' }] }))
+    .mockResolvedValueOnce(Response.json({ discoveryId }, { status: 202 }))
+    .mockResolvedValueOnce(Response.json({ state: 'ready', candidates: [{ candidateId, label: 'Work', rights: ['read'] }] }))
+    .mockResolvedValueOnce(Response.json({ state: 'initializing', epoch: 3 }))
+    .mockResolvedValueOnce(Response.json({ enabled: true, sources: [source] }))
+  render(<ConnectedCalendarsSetting />)
+  toggle()
+  fireEvent.click(button('Manage CalDAV connections'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize' }))
+  input('CalDAV address', 'https://provider.fixture.invalid/calendar/')
+  input('Username', 'test-user')
+  input('App password', 'fixture-secret')
+  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.click(button('Find calendars'))
+  const pick = await screen.findByRole('combobox', { name: 'Work' })
+  expect(button('Restart sync')).toBeDisabled()
+  fireEvent.change(pick, { target: { value: 'read' } })
+  fireEvent.click(button('Restart sync'))
+  await screen.findByRole('button', { name: 'Pause' })
+  expect(send.mock.calls[3]![0]).toBe(root + 'sources/' + sourceId + '/reauthorize')
+  expect(JSON.parse(String(send.mock.calls[3]![1]!.body))).toEqual({ epoch: 2, candidateId, discoveryId, consent: 'read' })
+})
+
+it('preserves purge when both the server and browser opt-in are disabled', async () => {
+  send.mockResolvedValueOnce(Response.json({ enabled: false, sources: [{ ...source, label: null, capabilities: [], rights: [] }] }))
+    .mockResolvedValueOnce(Response.json({ state: 'disconnected', unknown: true }))
+    .mockResolvedValueOnce(Response.json({ enabled: false, sources: [] }))
+  render(<ConnectedCalendarsSetting />)
+  fireEvent.click(button('Manage CalDAV connections'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
+  expect(screen.queryByText('Connect CalDAV')).toBeNull()
+  expect(send).toHaveBeenCalledTimes(1)
+  fireEvent.click(button('Confirm disconnect'))
+  await screen.findByText(/Check the provider/)
+  expect(send.mock.calls[1]![0]).toBe(root + 'sources/' + sourceId + '/disconnect')
+  expect(JSON.parse(String(send.mock.calls[1]![1]!.body))).toEqual({ epoch: 2 })
+})
+
+it('uses the refreshed epoch for resume and shows progress during a drain', async () => {
+  const status = (state: string, epoch: number) => Response.json({ enabled: true, sources: [{ ...source, state, epoch }] })
+  send.mockResolvedValueOnce(status('active', 2)).mockResolvedValueOnce(Response.json({ state: 'paused', epoch: 3 }))
+    .mockResolvedValueOnce(status('paused', 3)).mockResolvedValueOnce(Response.json({ state: 'initializing', epoch: 4 }))
+    .mockResolvedValueOnce(status('disconnecting', 5))
+  render(<ConnectedCalendarsSetting />)
+  toggle()
+  fireEvent.click(button('Manage CalDAV connections'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Pause' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Resume' }))
+  await screen.findByText('Disconnecting. Refresh to check progress.')
+  expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
+  expect(screen.queryByText('Reauthorize')).toBeNull()
+  expect(send.mock.calls[3]![0]).toBe(root + 'sources/' + sourceId + '/resume')
+  expect(JSON.parse(String(send.mock.calls[3]![1]!.body))).toEqual({ epoch: 3 })
+})
+
+it('fences discovery across account changes and ignores delayed replies', async () => {
+  let finish!: (response: Response) => void
+  send.mockResolvedValueOnce(Response.json({ enabled: true, sources: [] }))
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+  await openSetup()
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+  expect(screen.getByLabelText('App password')).toHaveValue('')
+  act(() => useEtebaseStore.setState({ accountFingerprint: 'other' }))
+  expect(send.mock.calls[1]![1]!.signal?.aborted).toBe(true)
+  expect(screen.getByRole('switch')).not.toBeChecked()
+  await act(async () => finish(Response.json({ discoveryId }, { status: 202 })))
+  expect(send.mock.calls.some(([url]) => url === root + 'discovery')).toBe(false)
+})
+
+it('never offers credential entry over an insecure transport', () => {
+  useEtebaseStore.setState({ account: { ...account, serverUrl: 'http://fixture.invalid/' } } as never)
+  render(<ConnectedCalendarsSetting />)
+  expect(screen.queryByRole('switch')).toBeNull()
+  expect(send).not.toHaveBeenCalled()
+})

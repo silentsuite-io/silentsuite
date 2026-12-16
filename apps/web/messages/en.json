@@ -461,6 +461,19 @@
       "SETUP_NEEDED": "Setup needed"
     }
   },
+  "AndroidTransfers": {
+    "title": "Import and export",
+    "show": "Show synced data",
+    "warning": "Exports contain readable copies of the last Android sync.",
+    "exportType": "{type} ({format})",
+    "zip": "Calendars, tasks and contacts (ZIP)",
+    "missing": "ZIP unavailable. Missing Android sync for {types}.",
+    "unnamed": "Unnamed collection",
+    "import": "Import",
+    "export": "Export",
+    "previous": "Previous",
+    "next": "Next"
+  },
   "AndroidSettings": {
     "controls": "Android controls",
     "experimentalControls": "Experimental Android controls",
@@ -496,6 +509,23 @@
       "contacts": "Android permissions for Contacts",
       "tasks": "Android permissions for Tasks"
     },
+    "appAndAndroid": "App + Android",
+    "justAndroid": "Android only",
+    "justApp": "App only",
+    "retryRead": "Retry",
+    "unreadable": "Sync choices can’t be read.",
+    "resetModes": "Reset choices",
+    "syncPaused": "Android auto-sync is off.",
+    "enableSync": "Turn on",
+    "batteryRestricted": "Background sync is restricted.",
+    "batterySettings": "Battery settings",
+    "taskAppNeeded": "Tasks need an Android app.",
+    "hideReminder": "Hide",
+    "installTasksOrg": "Install Tasks.org",
+    "installOpenTasks": "Install OpenTasks",
+    "reviewPermission": "Review",
+    "modeHelp": "How sync works",
+    "allInterval": "Sync interval (all types)",
     "integrationVisibility": "Only sync to Android shows sync status instead of the editor. Pending web changes wait until you switch back.",
     "integrationCopies": "When you choose only this app, existing copies stay in Android and stop updating. For Calendar, Android stops scheduling new reminders and removes this account from widget data. Already scheduled reminders may still appear.",
     "syncInterval": "Sync interval",
@@ -554,6 +584,7 @@
     "offline": "Opening the web app offline shows no items until you reconnect. Creating and editing need a connection. Deletions saved offline are sent when you’re back online with the web app open."
   },
   "SettingsInvitations": {
+    "sharedCollection": "Shared collection",
     "incoming": "Invitation for you",
     "incomingMany": "Invitations for you ({count})",
     "sent": "Invitations you sent",

@@ -15,6 +15,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useCalendarStore, type CalendarView } from '@/app/stores/use-calendar-store'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { useConnectedCalendars } from '@/app/stores/connected-calendars'
+import { useHostedEvents } from '@/app/stores/hosted-events'
 import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { isManagedBirthdayCalendar } from '@/app/lib/birthday-calendar/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -294,11 +295,12 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
   const calendars = useShownCalendars()
   const connectedCalendars = useConnectedCalendars(s => s.calendars)
+  const hostedCalendars = useHostedEvents(s => s.calendars)
   const calendarColors = useMemo(() => {
     const map = new Map<string, string>()
-    for (const cal of [...calendars, ...connectedCalendars]) map.set(cal.id, cal.color)
+    for (const cal of [...calendars, ...connectedCalendars, ...hostedCalendars]) map.set(cal.id, cal.color)
     return map
-  }, [calendars, connectedCalendars])
+  }, [calendars, connectedCalendars, hostedCalendars])
 
   const [eventsPlugin] = useState(() => createEventsServicePlugin())
   // Draws the "now" line in today's column, in the calendar's configured timezone.

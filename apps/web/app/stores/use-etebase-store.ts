@@ -1,6 +1,7 @@
 'use client'
 
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
+import { resetHostedEvents } from './hosted-events'
 import { resetConnectedCalendars } from './connected-calendars'
 import { recordSyncOutcome, recordWebSyncStep } from '@/app/lib/sync-activity'
 import { endSessionOnSyncRefusal, isSyncSessionRefusal } from '@/app/lib/sync-session-refusal'
@@ -6374,6 +6375,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     const epoch = bumpAccountEpoch()
     dropOtherAccountCreates()
     resetConnectedCalendars()
+    resetHostedEvents(true)
     resetNoteContactLinks()
     resetBirthdayMarkers(leaving)
     void import('@/app/lib/birthday-calendar/session').then(({ resetBirthdayProjection }) => {

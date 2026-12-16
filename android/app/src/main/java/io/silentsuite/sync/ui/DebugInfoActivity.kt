@@ -63,8 +63,9 @@ class DebugInfoActivity : BaseActivity() {
                     findViewById<View>(R.id.copy_debug_info).apply {
                         visibility = View.VISIBLE
                         setOnClickListener {
-                            if (SensitiveClip.copy(this@DebugInfoActivity, getString(R.string.debug_info_title), data))
-                                Toast.makeText(this@DebugInfoActivity, R.string.startup_report_copied, Toast.LENGTH_SHORT).show()
+                            if (SensitiveClip.copy(this@DebugInfoActivity, getString(R.string.debug_info_title), data) &&
+                                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
+                                Toast.makeText(this@DebugInfoActivity, R.string.notes_held_copied, Toast.LENGTH_SHORT).show()
                         }
                     }
                 }

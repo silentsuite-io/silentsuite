@@ -255,3 +255,8 @@ export { EXTERNAL_CALDAV_TYPE, decodeUnfoldedCalendar, readReplicaRecord } from 
 export type { ReplicaRecord, TemporalValue } from './etebase/external-caldav-wire.js';
 export { readReplicaCalendar, projectReplicaEvent, prepareReplicaIntent, reviewReplicaOperation, projectPendingUpdate, operationFrame } from './etebase/external-caldav-client.js';
 export type { ReplicaEvent, ReplicaOperation, ReplicaSnapshot } from './etebase/external-caldav-client.js';
+
+export { expandGridEventsForRange, expandEventsForRange, overriddenOccurrence, isDetachedCancellation } from './models/event-occurrences.js';
+export type { DisplayEvent, DisplayEventExpansion } from './models/event-occurrences.js';
+export { reminderOccurrences, checkOverdue, taskAlarms, cancelledReminderIds } from './models/reminders.js';
+export type { ReminderOccurrence } from './models/reminders.js';

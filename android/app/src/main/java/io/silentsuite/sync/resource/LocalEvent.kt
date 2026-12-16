@@ -44,6 +44,54 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
     internal var linkedOrigin: String? = null
         private set
 
+    internal var hostedBase: String? = null
+        private set
+    internal var hostedProposal: String? = null
+        private set
+
+    internal var hostedDraftTarget: String? = null
+        private set
+    internal var hostedRecoveryId: String? = null
+        private set
+
+    internal var hostedOccurrence: String? = null
+        private set
+
+    private var archiveComponentOnly = false
+
+    // Moved exceptions can be in a different calendar from their master. Read
+    // individual components so the archiver can enforce the origin on each one.
+    internal fun archiveComponent(): Event {
+        archiveComponentOnly = true
+        return requireNotNull(event)
+    }
+
+    override fun queryExceptions(): android.database.Cursor? {
+        if (archiveComponentOnly) return null
+        val local = calendar as? LocalCalendar
+        if (local?.linked != true) return super.queryExceptions()
+        // A moved override retains its old parent ID. Never serialize an override
+        // from another calendar or grant into this calendar's outbound proposal.
+        return local.provider.query(local.eventsSyncURI(), null,
+            "${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID}=? AND " +
+                "($COLUMN_LINKED_ORIGIN IS NULL OR $COLUMN_LINKED_ORIGIN NOT LIKE 'linked-v1:%' OR $COLUMN_LINKED_ORIGIN=?)",
+            arrayOf(local.id.toString(), requireNotNull(id).toString(), "linked-v1:${local.name}"), null)
+    }
+
+    internal fun addHostedDraft(marker: String, target: String?, reason: String, fingerprint: String, occurrence: String? = null) {
+        hostedRecoveryId = marker
+        hostedOccurrence = occurrence
+        hostedDraftTarget = target
+        hostedBase = "held:$reason:$fingerprint"
+        val batch = BatchOperation(calendar.provider, atomic = true)
+        addOrUpdateRows(batch)
+        // The user can delete the newly visible event before the private file is
+        // retired. Keep its acknowledgement in the same provider transaction.
+        batch.enqueue(BatchOperation.CpoBuilder.newUpdate(calendar.calendarSyncURI())
+            .withValue(CalendarContract.Calendars.CAL_SYNC7, marker))
+        batch.commit()
+    }
+
     var weAreOrganizer = true
 
     override val content: String
@@ -70,6 +118,13 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
 
     protected constructor(calendar: AndroidCalendar<*>, baseInfo: ContentValues) : super(calendar, baseInfo) {
         linkedOrigin = baseInfo.getAsString(COLUMN_LINKED_ORIGIN)
+        if ((calendar as? LocalCalendar)?.hosted == true) {
+            hostedBase = baseInfo.getAsString(Events.SYNC_DATA4)
+            hostedProposal = baseInfo.getAsString(Events.SYNC_DATA5)
+            hostedRecoveryId = baseInfo.getAsString(Events.SYNC_DATA6)
+            hostedDraftTarget = baseInfo.getAsString(Events.SYNC_DATA7)
+            hostedOccurrence = baseInfo.getAsString(Events.SYNC_DATA9)
+        }
         fileName = baseInfo.getAsString(Events._SYNC_ID)
         eTag = baseInfo.getAsString(COLUMN_ETAG)
     }
@@ -99,6 +154,12 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
                 .withValue(CalendarContract.Events.DIRTY, if (saveAsDirty) 1 else 0)
                 .withValue(CalendarContract.Events.DELETED, 0)
 
+        if (!buildException && hostedRecoveryId != null) {
+            builder.withValue(Events.SYNC_DATA4, hostedBase)
+                .withValue(Events.SYNC_DATA6, hostedRecoveryId)
+                .withValue(Events.SYNC_DATA7, hostedDraftTarget)
+                .withValue(Events.SYNC_DATA9, hostedOccurrence)
+        }
         if (buildException)
             builder.withValue(Events.ORIGINAL_SYNC_ID, fileName)
         else

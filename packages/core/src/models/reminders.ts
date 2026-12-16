@@ -1,0 +1,173 @@
+import { addICalDuration, parseICalDateValue, recurrenceTimeZone, type CalendarEvent } from './calendar-event.js'
+import { expandEventsForRange } from './event-occurrences.js'
+import { fromVTodo, type Task } from './task.js'
+import { parseProperty, parseVAlarmBlock, type VAlarm } from '../utils/ical-parser.js'
+import { parseICalDurationSeconds } from '../utils/ical-duration.js'
+import { resolveTimeZone } from '../utils/zoned-time.js'
+
+type AlarmOccurrence = { start: Date; end: Date; instance: Date; title: string }
+
+export interface ReminderOccurrence {
+  id: string
+  alarmIndex: number
+  occurrence: AlarmOccurrence
+  triggerAt: number
+  offset: number
+  relatedEnd: boolean
+  absoluteAt?: number
+}
+
+function alarmTiming(alarm: VAlarm | undefined, timezone?: string, task?: Task) {
+  if (!alarm || alarm.action.toUpperCase() !== 'DISPLAY') return null
+  const param = (key: string) => alarm.triggerParams?.[key]?.replace(/^"(.*)"$/, '$1').toUpperCase()
+  if (task && (!['DATE-TIME', 'DURATION'].includes(param('VALUE') ?? 'DURATION')
+    || !['START', 'END'].includes(param('RELATED') ?? 'START'))) return null
+  if (param('VALUE') === 'DATE-TIME') {
+    const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(alarm.trigger)
+    if (!match) return null
+    const absoluteAt = Date.UTC(+match[1]!, +match[2]! - 1, +match[3]!, +match[4]!, +match[5]!, +match[6]!)
+    if (new Date(absoluteAt).toISOString().replace(/[-:]/g, '').replace('.000', '') !== alarm.trigger) return null
+    return { trigger: alarm.trigger, absoluteAt, relatedEnd: false, offset: 0 }
+  }
+  if (timezone && !resolveTimeZone(timezone)) return null
+  const seconds = parseICalDurationSeconds(alarm.trigger)
+  if (seconds === null) return null
+  return { trigger: alarm.trigger, absoluteAt: undefined, relatedEnd: param('RELATED') === 'END', offset: seconds * 1000 }
+}
+
+function singleOccurrence(event: CalendarEvent): AlarmOccurrence {
+  return { start: event.startDate, end: event.endDate, instance: event.startDate, title: event.title }
+}
+
+function expandAlarmOccurrences(event: CalendarEvent, range: { start: Date; end: Date }, overrideRange = range): AlarmOccurrence[] {
+  return expandEventsForRange([event], range, overrideRange).map((occurrence) => ({
+    start: occurrence.startDate, end: occurrence.endDate, title: occurrence.title, instance: occurrence.instanceDate,
+  }))
+}
+
+function makeReminder(itemId: string, alarmIndex: number, timing: NonNullable<ReturnType<typeof alarmTiming>>, occurrence: AlarmOccurrence): ReminderOccurrence {
+  const { absoluteAt, offset, relatedEnd, trigger } = timing
+  const { start, end, instance } = occurrence
+  const triggerAt = absoluteAt ?? (relatedEnd ? end : start).getTime() + offset
+  // A moved occurrence keeps its recurrence identity, even if it lands on another slot.
+  const id = absoluteAt !== undefined
+    ? `${itemId}_absolute_${alarmIndex}_${trigger}`
+    : `${itemId}_${instance.getTime()}_${trigger}${relatedEnd ? `_end_${alarmIndex}` : alarmIndex ? `_${alarmIndex}` : ''}`
+  return { id, alarmIndex, occurrence, triggerAt, offset, relatedEnd, absoluteAt }
+}
+
+/** Resolve a still-pending alarm from the slot it was scheduled for, even outside the forward window. */
+export function checkOverdue(previous: ReminderOccurrence, event: CalendarEvent): ReminderOccurrence | null {
+  if (event.status?.toUpperCase() === 'CANCELLED') return null
+  const timing = alarmTiming(event.alarms[previous.alarmIndex], event.timezone)
+  if (!timing) return null
+  let occurrence = singleOccurrence(event)
+  if (timing.absoluteAt === undefined && event.recurrenceRule) {
+    const { start, end, instance } = previous.occurrence
+    try {
+      const slot = expandAlarmOccurrences(event, { start, end })
+        .find((candidate) => candidate.instance.getTime() === instance.getTime())
+      if (!slot) return null
+      occurrence = slot
+    } catch {
+      return null
+    }
+  }
+  const current = makeReminder(event.id, previous.alarmIndex, timing, occurrence)
+  return current.id === previous.id && current.triggerAt === previous.triggerAt ? current : null
+}
+
+/** The window is open at both ends. Only a previously pending timer may fire overdue. */
+export function reminderOccurrences(item: CalendarEvent | Task, now: number, until: number): ReminderOccurrence[] {
+  const task = 'completed' in item ? item : undefined
+  const event = 'completed' in item ? taskEvent(item) : item
+  if (!event || event.status?.toUpperCase() === 'CANCELLED') return []
+  const result: ReminderOccurrence[] = []
+  for (let index = 0; index < (event.alarms?.length ?? 0); index++) {
+    const timing = alarmTiming(event.alarms[index], event.timezone, task)
+    if (!timing) continue
+    if (task && timing.absoluteAt === undefined) {
+      // A due date never substitutes for DTSTART. END requires DUE or DTSTART plus DURATION.
+      if (timing.relatedEnd ? !task.due_date && !event.duration : !task.start_date) continue
+      const zone = timing.relatedEnd && task.due_ical?.tzid
+      if (zone && !resolveTimeZone(zone)) continue
+    }
+    let occurrences = [singleOccurrence(event)]
+    if (timing.absoluteAt === undefined && event.recurrenceRule) {
+      // End anchors can belong to starts before the window. The margin covers nominal
+      // durations that change across an offset transition.
+      const length = timing.relatedEnd ? event.endDate.getTime() - event.startDate.getTime() : 0
+      const margin = timing.relatedEnd ? 2 * 86_400_000 : 0
+      const start = new Date(now - timing.offset - length - margin)
+      const end = new Date(until - timing.offset - length + margin)
+      if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) continue
+      try {
+        // Overrides have their own duration. Match their actual end against the alarm
+        // window without expanding the whole series across its potentially long duration.
+        const overrideRange = timing.relatedEnd ? {
+          start: new Date(now - timing.offset),
+          end: new Date(until - timing.offset),
+        } : undefined
+        occurrences = expandAlarmOccurrences(event, { start, end }, overrideRange)
+      } catch {
+        // Keep the base occurrence when the series cannot be expanded.
+      }
+    }
+    for (const occurrence of occurrences) {
+      const reminder = makeReminder(event.id, index, timing, occurrence)
+      if (reminder.triggerAt > now && reminder.triggerAt < until) result.push(reminder)
+    }
+  }
+  return result
+}
+
+/** Typed read-only view. Keep the original blocks as the sole serialization source. */
+export function taskAlarms(task: Task): VAlarm[] {
+  return (task.unknownComponents ?? [])
+    .filter(block => /^BEGIN:VALARM$/i.test(block[0] ?? '') && /^END:VALARM$/i.test(block.at(-1) ?? ''))
+    .map(parseVAlarmBlock)
+}
+
+// Project task dates onto the same recurrence engine, without writing back to the task.
+function taskEvent(task: Task): CalendarEvent | null {
+  if (task.completed || task.status === 'completed' || task.status === 'cancelled' || task.percent_complete === 100) return null
+  const alarms = taskAlarms(task)
+  if (!alarms.length) return null
+  const properties = (task.unknownProperties ?? []).map(parseProperty)
+  const timezone = task.start_ical?.tzid
+  const allDay = task.start_ical?.kind === 'date'
+  const floating = task.start_ical?.kind === 'floating' || undefined
+  const duration = !task.due_date ? properties.find(p => p.name === 'DURATION')?.value : undefined
+  const durationEnd = duration && task.start_date
+    ? addICalDuration(task.start_date, duration, allDay, recurrenceTimeZone({ allDay, timezone, floating }))
+    : null
+  const startDate = task.start_date ?? task.due_date ?? new Date(0)
+  return {
+    id: 'task:' + task.id, uid: task.uid, title: task.title, description: task.description,
+    location: task.location ?? '', created: task.created_at, updated: task.updated_at,
+    alarms, startDate, endDate: task.due_date ?? durationEnd ?? startDate,
+    allDay, timezone, floating, duration: durationEnd ? duration : undefined,
+    recurrenceRule: task.start_date ? properties.find(p => p.name === 'RRULE')?.value ?? null : null,
+    exceptions: properties.filter(p => p.name === 'EXDATE').flatMap(p =>
+      p.value.split(',').map(value => parseICalDateValue(value, p.params.TZID ?? timezone).date)),
+    overrides: task.overrides?.map(taskOverride),
+  }
+}
+
+// A completed exception hides the original slot, including completion recorded by percentage.
+function taskOverride(block: string[]): string[] {
+  const override = fromVTodo(block.join('\r\n'))
+  const lines = block.map(line => line.replace(/^DUE(?=[:;])/i, 'DTEND'))
+  lines[0] = 'BEGIN:VEVENT'
+  lines[lines.length - 1] = 'END:VEVENT'
+  if (override.completed) lines.splice(1, 0, 'STATUS:CANCELLED')
+  return lines
+}
+
+type ScheduledTime = Pick<ReminderOccurrence, 'id' | 'triggerAt'>
+
+/** Cancel removed or retimed IDs before installing the replacement schedule for this account. */
+export function cancelledReminderIds(previous: readonly ScheduledTime[], next: readonly ScheduledTime[]): string[] {
+  const times = new Map(next.map(({ id, triggerAt }) => [id, triggerAt]))
+  return previous.filter(({ id, triggerAt }) => times.get(id) !== triggerAt).map(({ id }) => id)
+}

@@ -4,6 +4,7 @@ import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePathname } from 'next/navigation'
 import { AndroidSystemSync } from './system-sync-page'
+import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, publishAndroidNotesOwner, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession } from '@/app/lib/android-bundle'
@@ -72,6 +73,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       try {
         const presentation = await client.request({ operation: 'readPresentation', args: {} })
         if (!currentRead()) return
+        publishAndroidCalendars(presentation.connectedCalendarsEnabled ? readFingerprint : undefined)
         if (presentation.notesEditor === 'web') {
           setAndroidNotesUnverified(false)
           publishAndroidNotesOwner('web', readFingerprint, notesVersion)
@@ -84,6 +86,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
         setFailed(false)
       } catch {
         if (!currentRead()) return
+        publishAndroidCalendars()
         setFailed(true)
         try {
           if (await drainNotes()) publishAndroidNotesOwner('native', readFingerprint, notesVersion)
@@ -99,6 +102,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
     window.addEventListener('pageshow', refresh)
     return () => {
       active = false
+      publishAndroidCalendars()
       revokeNotes()
       client.close()
       window.removeEventListener('focus', refresh)
