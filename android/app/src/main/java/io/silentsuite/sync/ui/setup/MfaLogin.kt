@@ -122,7 +122,7 @@ class MfaLoginInterceptor(
         response.header("Retry-After")?.trim()?.toLongOrNull()?.coerceIn(1, MfaMessages.MAX_WAIT_SECONDS) ?: 60
 
     companion object {
-        private const val LOGIN_PATH = "/authentication/login/"
+        internal const val LOGIN_PATH = "/authentication/login/"
         private const val VERIFY_PATH = "/authentication/mfa/verify/"
         private const val MSGPACK = "application/msgpack"
         private const val MAX_ERROR_BYTES = 64L * 1024

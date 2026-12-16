@@ -153,12 +153,12 @@ describe('Sidebar preference readiness', () => {
     expect(screen.getByText('mini calendar')).toBeInTheDocument()
   })
 
-  it('omits the Calendar tab and panels in wide Android mode when Calendar is hidden', () => {
+  it('keeps the system Calendar tab without mounting web calendar panels', () => {
     state.android = true
     state.preferenceStatus = 'ready'
     publishAndroidPresentation({ calendar: false, tasks: true, contacts: true })
     render(<Sidebar />)
-    expect(screen.queryByRole('link', { name: /calendar/i })).toBeNull()
+    expect(screen.getByRole('link', { name: /calendar/i })).toBeInTheDocument()
     expect(screen.queryByText('calendar lists')).toBeNull()
     expect(state.miniCalendar).not.toHaveBeenCalled()
   })

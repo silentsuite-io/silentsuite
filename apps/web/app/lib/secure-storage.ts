@@ -51,6 +51,7 @@ interface StoredSessionSnapshot {
   key: unknown
   owner: unknown
   identity: unknown
+  replica?: PurposeKey
 }
 
 /** Sensitive localStorage keys that were migrated — cleared on first load. */
@@ -174,7 +175,7 @@ async function readStoredSessionSnapshot(): Promise<StoredSessionSnapshot> {
   return readStoredSnapshotNow()
 }
 
-async function readStoredSnapshotNow(): Promise<StoredSessionSnapshot> {
+async function readStoredSnapshotNow(includeReplica = false): Promise<StoredSessionSnapshot> {
   const db = await openDB()
   return new Promise<StoredSessionSnapshot>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly')
@@ -183,7 +184,8 @@ async function readStoredSnapshotNow(): Promise<StoredSessionSnapshot> {
     const key = store.get(SESSION_WRAP_KEY)
     const owner = store.get(SESSION_OWNER_KEY)
     const identity = store.get(SESSION_IDENTITY_KEY)
-    tx.oncomplete = () => resolve({ record: record.result, key: key.result, owner: owner.result, identity: identity.result })
+    const replica = includeReplica ? store.get(REPLICA_KEY) : null
+    tx.oncomplete = () => resolve({ record: record.result, key: key.result, owner: owner.result, identity: identity.result, replica: replica?.result })
     tx.onerror = () => reject(tx.error)
     tx.onabort = () => reject(tx.error)
   })
@@ -226,6 +228,21 @@ type ReplicaOptIn = Omit<PurposeKey, 'key' | 'expires'>
 function samePrincipal(entry: ReplicaOptIn, owner: string | null, identity: SessionIdentity | null) {
   return entry.v === 1 && entry.owner === owner && !!identity && entry.identity?.id === identity.id
     && entry.identity.loginVersion === identity.loginVersion && entry.identity.username === identity.username
+}
+
+// An offline launch has no live account yet. Check the wrapped session and
+// the key created by explicit opt-in in the same transaction before admission.
+export async function storedSessionIdentity(owner: string, session: string, copy?: { server: string; profile: string; generation: string }) {
+  await durableQueue
+  const snapshot = await readStoredSnapshotNow(!!copy)
+  const { replica, identity, record } = snapshot
+  if (snapshot.owner !== owner || !isSessionIdentity(identity) || !isWrappedSession(record)
+    || await storedPlaintext(record, snapshot.key) !== session) return null
+  if (copy && (!replica || replica.generation !== copy.generation || replica.server !== copy.server
+    || replica.profile !== copy.profile || !samePrincipal(replica, owner, identity)
+    || replica.key?.extractable !== false || replica.key.algorithm?.name !== 'AES-GCM'
+    || offlineGeneration() !== copy.generation)) return null
+  return identity
 }
 
 // Queue the read before a session clear. Only a committed change may remove

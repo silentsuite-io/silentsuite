@@ -253,6 +253,27 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         fsCache.itemUnset(itemMgr, colUid, itemUid)
     }
 
+    // Keep only opaque IDs beside pending uploads. A cache refresh must not unblock an old local edit.
+    internal fun failedItems(colUid: String): Set<String> {
+        require(isUid(colUid))
+        val dir = File(pendingCreatesDir, colUid)
+        if (!dir.exists()) return emptySet()
+        val names = dir.list() ?: throw java.io.IOException("Cannot list pending items")
+        return names.filter { it.endsWith(".failed") }.map { it.removeSuffix(".failed") }.toSet()
+    }
+
+    internal fun markFailed(colUid: String, itemUid: String, failed: Boolean) {
+        require(isUid(colUid) && isUid(itemUid))
+        val dir = File(pendingCreatesDir, colUid)
+        val marker = File(dir, "$itemUid.failed")
+        if (failed) {
+            dir.mkdirs()
+            marker.createNewFile()
+        } else if (!marker.delete() && marker.exists()) {
+            throw java.io.IOException("Cannot clear pending item")
+        }
+    }
+
     private fun pendingCreateFile(colUid: String, itemUid: String): File? =
         if (isUid(colUid) && isUid(itemUid)) File(File(pendingCreatesDir, colUid), itemUid) else null
 

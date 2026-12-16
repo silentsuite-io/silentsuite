@@ -314,9 +314,9 @@ class NotebookLeaveOrDeleteContractTest {
             storeCall.findAll(glue).map { it.groupValues[3] }.toList())
         val opener = Regex("""\bstore\(""")
         val opens = Regex("""\bstore\(context, identity\)""").findAll(glue).map { it.range.first }.toList()
-        assertEquals("the count's, the discard's and the check's", 3, opens.size)
-        assertEquals("and no other use of the opener", 4, opener.findAll(glue).count())
-        for ((at, function) in opens.zip(listOf("fun count(", "fun discard(", "fun stopped("))) {
+        assertEquals("the count's, the discard's and the check's and hold", 4, opens.size)
+        assertEquals("and no other use of the opener", 5, opener.findAll(glue).count())
+        for ((at, function) in opens.zip(listOf("fun count(", "fun holdForDiscard(", "fun discard(", "fun stopped("))) {
             assertEquals(function, glue.lastIndexOf("    $function", at), glue.lastIndexOf("    fun ", at))
         }
         // Sync now asks for a Notes run and touches no pending store, so it stays on the main thread.
@@ -339,12 +339,12 @@ class NotebookLeaveOrDeleteContractTest {
         assertEquals("the policy's", emptyList<String>(),
             glueCall.findAll(code("NotebookLeaveOrDeletePolicy.kt")).map { it.value }.toList())
 
-        val onIo = mapOf("count" to 3, "discard" to 2, "stopped" to 1, "remove" to 1, "again" to 1, "running" to 1,
+        val onIo = mapOf("count" to 2, "holdForDiscard" to 1, "discard" to 2, "stopped" to 1, "remove" to 1, "again" to 1, "running" to 1,
             "cancel" to 1)
         for (name in listOf("EditCollectionFragment.kt", "CollectionMembersFragment.kt")) {
             val screen = code(name)
             assertFalse(name, screen.contains("unsyncedInNotebook") || screen.contains("PendingNotesStore"))
-            assertEquals(name, 3, screen.split("NotebookLeaveOrDelete.count(applicationContext, identity)").size - 1)
+            assertEquals(name, 2, screen.split("NotebookLeaveOrDelete.count(applicationContext, identity)").size - 1)
             val io = ioBlocks(screen)
             val calls = glueCall.findAll(screen).toList()
             assertEquals("$name: the glue's members a screen calls",
@@ -442,14 +442,12 @@ class NotebookLeaveOrDeleteContractTest {
             "else -> context.getString(R.string.notes_notebook_failed_kept)").map { line.indexOf(it) }
         assertTrue("$steps", steps.first() >= 0 && steps.zipWithNext().all { (a, b) -> a < b })
         assertTrue(body(dialog, "internal fun failure(", "        ").contains("line(context, kept, stopped, refused)"))
-        // A refusal's dialog says the kept text syncs to the notebook as usual: the server never had the delete. A
-        // failure does not, as the server may hold the notebook deleted.
         assertTrue(dialog.contains("Step.REFUSED -> builder"))
         assertTrue(dialog.substringAfter("Step.REFUSED -> builder")
             .contains("args.getBoolean(ARG_STOPPED), refused = true))"))
         assertEquals("the refusal's dialog alone", 1, dialog.split("refused = true").size - 1)
         assertTrue(stringText("notes_notebook_refused_kept").endsWith(
-            "Unsynced text stays on this device and syncs to this notebook as usual."))
+            "Check Unsynced text for paused edits. Choose Try again to sync or Discard to delete them."))
         // The message that stands in for it shows two lines at most from Android 12 on, so, as a failure's message, it
         // says first that the text was kept, or the warning a stopped discard adds, and then the title and the reason.
         assertTrue(body(dialog, "internal fun refused(", "        ").endsWith(
@@ -463,7 +461,7 @@ class NotebookLeaveOrDeleteContractTest {
             "else -> line(context, kept, stopped)").map { short.indexOf(it) }
         assertTrue("$shortSteps", shortSteps.first() >= 0 && shortSteps.zipWithNext().all { (a, b) -> a < b })
         // The short line promises no sync: a store whose changes are all unreadable has kept text that never syncs.
-        assertEquals("Unsynced text was kept.", stringText("notes_notebook_refused_kept_short"))
+        assertEquals("Unsynced text was kept. Check paused edits in Unsynced text.", stringText("notes_notebook_refused_kept_short"))
         assertTrue(stringText("notes_discard_not_finished").contains("may already be deleted"))
         // The glue asks the store's own state, and from memory the folders of stopped instances when it cannot open it.
         assertTrue(code("NotebookLeaveOrDelete.kt").contains(

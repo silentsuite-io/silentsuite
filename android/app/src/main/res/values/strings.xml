@@ -161,7 +161,12 @@
     <string name="dashboard_detail_settling">Android is completing the latest work.</string>
     <string name="dashboard_detail_interrupted">Android didn\'t finish the latest request.</string>
     <string name="dashboard_detail_network">SilentSuite will retry when a connection is available.</string>
-    <string name="dashboard_detail_authentication">This account couldn\'t authenticate. Open account settings or sign out and sign in again.</string>
+    <string name="dashboard_detail_authentication">Open account settings and choose Sign in again.</string>
+    <string name="sign_in_again">Sign in again</string>
+    <string name="sign_in_again_summary">Keep your local changes while you reconnect this account.</string>
+    <string name="sign_in_again_progress">Checking your account…</string>
+    <string name="sign_in_again_success">Signed in again.</string>
+    <string name="sign_in_again_failed">Couldn’t reconnect this account. Check that you used the same account.</string>
     <string name="dashboard_detail_configuration">Android sync configuration is incomplete for this service.</string>
     <string name="dashboard_detail_provider">%1$s provider couldn\'t sync.</string>
     <string name="dashboard_detail_permission">Allow %1$s access on this device.</string>
@@ -893,6 +898,7 @@
     <string name="notes_held_reason_repeated_conflict">It conflicted again with a newer copy on the server.</string>
     <string name="notes_held_reason_unreadable_metadata">The copy on the server has details this app cannot update without changing them.</string>
     <string name="notes_held_reason_read_back_failed">The note made for sending did not check out, so it was not sent.</string>
+    <string name="notes_held_reason_discard_requested">You chose to discard this text. Sync is paused. Choose Try again to sync it or Discard to delete it.</string>
     <string name="notes_held_reason_not_built">It could not be made into a note to send.</string>
     <string name="notes_held_not_writable">Its notebook is read-only or gone, so it will not sync from there. Discard is offered once the next sync sets it aside.</string>
     <string name="notes_held_unavailable_title">This text can\'t be shown right now</string>
@@ -1063,11 +1069,12 @@
     <string name="notes_notebook_discard">Discard</string>
     <string name="notes_notebook_keep">Keep</string>
     <string name="notes_notebook_sync_asked">Asked for a Notes sync. Check the count again before you delete or leave this notebook.</string>
-    <string name="notes_notebook_failed_kept">This attempt deleted no unsynced Notes text.</string>
+    <string name="notes_notebook_hold_failed">Couldn’t pause all edits. Check Unsynced text for paused edits.</string>
+    <string name="notes_notebook_failed_kept">This attempt deleted no unsynced Notes text. Check Unsynced text for paused edits. Choose Try again to sync or Discard to delete them.</string>
     <!-- Added to a refused notebook delete: the notebook is still on the server, so the kept text syncs to it. -->
-    <string name="notes_notebook_refused_kept">This attempt deleted no unsynced Notes text. Unsynced text stays on this device and syncs to this notebook as usual.</string>
+    <string name="notes_notebook_refused_kept">This attempt deleted no unsynced Notes text. Check Unsynced text for paused edits. Choose Try again to sync or Discard to delete them.</string>
     <!-- The same, short, first in the message that stands in for the refusal's dialog. -->
-    <string name="notes_notebook_refused_kept_short">Unsynced text was kept.</string>
+    <string name="notes_notebook_refused_kept_short">Unsynced text was kept. Check paused edits in Unsynced text.</string>
     <string name="notes_notebook_delete_confirm_unnamed">This notebook and all its data will be removed from the server.</string>
     <!-- Delete notebook refused by its check on the server before the server had the deletion: the title, and why. -->
     <string name="notes_notebook_not_deleted_title">Notebook not deleted</string>
@@ -1194,4 +1201,5 @@
     <string name="subscription_check_warning">Unable to verify subscription — sync continues</string>
     <string name="collection_save_error">The collection could not be saved.</string>
     <string name="collection_metadata_save_error">Collection metadata could not be saved safely.</string>
+    <string name="sync_items_pending">Items waiting to sync: %1$d. Sync will retry them.</string>
 </resources>

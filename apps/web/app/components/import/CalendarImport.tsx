@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, ChevronDown, ExternalLink, Loader2 } from 'lucide-react'
@@ -423,7 +424,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         </h2>
       )}
       {/* Platform instructions */}
-      <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
+      {!isIOSStore && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
         {PLATFORM_INSTRUCTIONS.map((platform) => (
           <div key={platform.name}>
             <button
@@ -458,7 +459,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
             )}
           </div>
         ))}
-      </div>
+      </div>}
 
       {/* A lone file left by a one-per-file retry keeps its own destination, so the selector stays hidden for it. */}
       {(importMode === 'single' || groups.length === 0) && (
@@ -473,9 +474,9 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
 
       <FileDropZone accept=".ics" onFiles={handleFiles} disabled={isImporting} />
 
-      <GoogleImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Google', result)} onError={setError} />
+      {!isIOSStore && <GoogleImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Google', result)} onError={setError} />}
 
-      <MicrosoftImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Microsoft', result)} onError={setError} />
+      {!isIOSStore && <MicrosoftImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Microsoft', result)} onError={setError} />}
 
       {providerNotice && (
         <p className="rounded-md bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--muted))]">{providerNotice}</p>

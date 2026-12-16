@@ -1,5 +1,8 @@
 'use client'
 
+import { IOSFileSetting } from './ios-file-setting'
+import { AppLockSetting } from './app-lock-setting'
+import { IOSRemindersSetting } from '@/app/providers/ios-reminders'
 import { useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { isIOSStore } from '@/app/lib/ios-store'
@@ -29,10 +32,13 @@ function ExperimentalSettings() {
         <p className="mt-1 text-sm text-[rgb(var(--muted))]">{t('experimentalDescription')}</p>
       </div>
       {isAndroidBundle ? <AndroidSettingsControls experimental /> : <BrowserExperiments />}
+      {isIOSStore && <AppLockSetting />}
+      {isIOSStore && <IOSRemindersSetting />}
+      {isIOSStore && <IOSFileSetting />}
       {!isIOSStore && <MfaExperimentSetting />}
       {!isIOSStore && <ConnectedCalendarsSetting />}
       <CalendarViewsSetting />
-      <PlanningSetting />
+      {!isIOSStore && <PlanningSetting />}
       {!isAndroidBundle && (
         <>
           <AppearanceSetting />

@@ -449,7 +449,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 )}
               </SettingsGroup>
             )}
-            <SettingsGroup title={t('systemSync')}>
+            <SettingsGroup title={t('systemSync')} id="system-sync">
               {repairs?.unreadable ? repair(t('unreadable'), action(t('resetModes'), { operation: 'resetSyncModes', args: {} })) : (
                 <>
                   {repairs?.masterPaused && repair(t('syncPaused'), action(t('enableSync'), { operation: 'enableMasterSync', args: {} }))}

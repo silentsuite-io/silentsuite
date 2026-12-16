@@ -792,6 +792,7 @@ internal class PendingNotesStore private constructor(
         when {
             read is Read.Unreadable -> SendOutcome.Unreadable
             e == null -> SendOutcome.Done
+            e.held?.reason == HeldReason.DISCARD_REQUESTED -> SendOutcome.Done
             e.version == sentVersion -> {
                 remove(noteFile(noteUid))
                 SendOutcome.Done
@@ -2822,6 +2823,21 @@ internal class PendingNotesStore private constructor(
     fun unsyncedInNotebook(notebookUid: String): UnsyncedNotes = synchronized(lock) {
         checkNotDropped()
         countNotebook(checkedUid(notebookUid)).answer
+    }
+
+    /** Pause the confirmed edits before cancelling a run. Keep their versions for the final discard. */
+    fun holdForDiscard(notebookUid: String, shown: UnsyncedNotes): UnsyncedNotes = locked {
+        val count = countNotebook(checkedUid(notebookUid))
+        if (shown.listed && shown.covers(count.answer)) {
+            for (name in count.placed.orEmpty()) {
+                val uid = name.removeSuffix(NOTE)
+                val entry = (readEntry(uid) as? Read.Present)?.entry ?: continue
+                // hold() drops deletes, including the original of a move.
+                if (entry.state == PendingEntry.State.UPSERT)
+                    hold(uid, HeldReason.DISCARD_REQUESTED, System.currentTimeMillis(), entry.version)
+            }
+        }
+        count.answer
     }
 
     /** What [discardNotebook] did. */

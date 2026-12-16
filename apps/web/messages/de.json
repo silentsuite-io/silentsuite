@@ -41,6 +41,19 @@
     "signup": "Registrieren"
   },
   "Experiments": {
+    "iosFiles": "Dateiimport und Kontakte teilen",
+    "iosFilesDescription": "Importiere Termine (.ics) oder Kontakte (.vcf) aus der Dateien-App. In Kontakte kannst du Namen, Telefonnummern und E-Mail-Adressen als vCard teilen.",
+    "iosFilesFailed": "Einstellung konnte nicht gespeichert werden.",
+    "iosCalendarFile": "Termine importieren",
+    "iosContactFile": "Kontakte importieren",
+    "iosShareContact": "Kontakt teilen",
+    "iosShareFailed": "Das Teilen-Menü konnte nicht geöffnet werden.",
+    "iosRemindersTitle": "Erinnerungen auf diesem iPhone",
+    "iosRemindersDescription": "Mitteilungen zeigen die Titel von Terminen und Aufgaben. iOS speichert sie im Klartext, auch bei ausgeblendeter Vorschau. Öffne SilentSuite, um bis zu 64 Erinnerungen für die nächsten 14 Tage zu aktualisieren.",
+    "iosRemindersPermission": "Erlaube Mitteilungen für SilentSuite in den iPhone-Einstellungen und versuche es erneut.",
+    "iosRemindersError": "Erinnerungen konnten nicht geändert werden. Versuche es erneut.",
+    "appLockTitle": "App-Sperre",
+    "appLockDescription": "Entsperre SilentSuite auf diesem iPhone bei jeder Rückkehr mit Face ID, Touch ID oder deinem Code.",
     "map": "Zeige Kontakte nach Land an. Die Stadt allein reicht, wenn sie auf der Offline-Karte nur in einem Land vorkommt. Der Abgleich erfolgt im Browser. Diese Einstellung gilt nur für dieses Konto in diesem Browser.",
     "cities": "Zeigt Kontakte in ihrer Stadt an, wenn der Name genau mit den Kartendaten übereinstimmt. Wenn du die Karte ausschaltest, wird auch diese Option deaktiviert.",
     "planning": "Auf größeren Bildschirmen kannst du neben dem Kalender eine Aufgabenleiste öffnen. Ziehe eine Aufgabe in ein Zeitfenster der Wochenansicht, um einen Termin zu erstellen. Diese Einstellungen gelten nur für dieses Konto in diesem Browser.",
@@ -53,6 +66,7 @@
     "billingUnavailable": "Dein Abonnement lässt sich gerade nicht prüfen",
     "serverUnreachable": "Dieser Server ist nicht erreichbar",
     "accountMismatch": "Du bist auf diesem Gerät mit einem anderen Konto angemeldet. Melde dich ab, um das Konto zu wechseln.",
+    "notesKept": "Nicht synchronisierter Notiztext wurde auf diesem Gerät gespeichert. Melde dich mit demselben Konto wieder an, um ihn zu öffnen.",
     "unlockRequired": "Melde dich erneut an, um dein Konto auf diesem Gerät zu entsperren.",
     "connectionHelp": "Prüfe deine Verbindung und die Serveradresse. Wenn du einen eigenen Server betreibst, musst du dort möglicherweise den Zugriff für die Desktop-App erlauben.",
     "checkAgain": "Erneut prüfen",
@@ -318,6 +332,7 @@
   },
   "SettingsExperimental": {
     "OfflineCopy": {
+      "iphoneDescription": "Speichere eine verschlüsselte Kopie auf diesem iPhone. Nach der Prüfung kannst du sie bis zu sieben Tage offline lesen. Wer die App öffnen kann, kann die Kopie lesen. Beim Abmelden wird sie gelöscht.",
       "title": "Offline-Kopie auf diesem Gerät speichern",
       "description": "Speichere eine verschlüsselte Kopie in diesem Browser. Alle, die dieses Browserprofil verwenden, können deine Daten ohne erneute Anmeldung öffnen. Offline-Daten können veraltet sein. Wenn du dich abmeldest, wird die Kopie gelöscht.",
       "saving": "Deine Offline-Kopie wird gespeichert…",
@@ -411,6 +426,56 @@
     "confirmUnknown": "Alle Änderungen, die nur auf diesem Gerät sind, werden beim Abmelden gelöscht. Sie können nicht wiederhergestellt werden.",
     "deleteAndLogOut": "Löschen und abmelden"
   },
+  "SystemSync": {
+    "title": {
+      "calendar": "Kalendersynchronisierung",
+      "tasks": "Aufgabensynchronisierung",
+      "contacts": "Kontaktsynchronisierung"
+    },
+    "open": {
+      "calendar": "Kalender-App öffnen",
+      "tasks": "Aufgaben-App öffnen",
+      "contacts": "Kontakte-App öffnen"
+    },
+    "collections": {
+      "calendar": "Kalender",
+      "tasks": "Aufgabenlisten",
+      "contacts": "Adressbücher"
+    },
+    "syncNow": "Jetzt synchronisieren",
+    "permissions": "Berechtigungen prüfen",
+    "lastSuccess": "Zuletzt erfolgreich synchronisiert · {time}",
+    "allTypes": "Alle synchronisierten Datentypen",
+    "noApp": "Keine passende App konnte geöffnet werden.",
+    "loadFailed": "Synchronisierungsdaten nicht verfügbar.",
+    "empty": "Noch keine Sammlungen.",
+    "untitled": "Ohne Titel",
+    "readOnly": "Schreibgeschützt",
+    "removed": "Zugriff entzogen",
+    "more": "Mehr anzeigen",
+    "status": {
+      "CHECKING": "Status wird geprüft…",
+      "SYNCING": "Synchronisierung läuft…",
+      "SETTLING": "Synchronisierung wird abgeschlossen…",
+      "QUEUED": "Synchronisierung vorgemerkt",
+      "REQUESTED": "Synchronisierung angefordert",
+      "NEVER_SYNCED": "Noch nicht synchronisiert",
+      "SYNCED": "Synchronisiert",
+      "INTERRUPTED": "Synchronisierung unterbrochen",
+      "NETWORK": "Verbindung prüfen",
+      "AUTHENTICATION": "Zum Synchronisieren erneut anmelden",
+      "CONFIGURATION": "Synchronisierungseinstellungen prüfen",
+      "PROVIDER": "Kein Zugriff auf die System-App",
+      "STORAGE": "Kein Zugriff auf den Gerätespeicher",
+      "PARENT_REFRESH": "Adressbücher konnten nicht aktualisiert werden",
+      "CHILD_REMOVED": "Ein Adressbuch wurde entfernt",
+      "UNKNOWN": "Synchronisierung fehlgeschlagen",
+      "SYNC_PAUSED": "Automatische Synchronisierung auf dem Gerät ist aus",
+      "PERMISSION_NEEDED": "Berechtigung erforderlich",
+      "TASK_APP_NEEDED": "Kompatible Aufgaben-App installieren",
+      "SETUP_NEEDED": "Einrichtung erforderlich"
+    }
+  },
   "AndroidTransfers": {
     "title": "Import und Export",
     "show": "Synchronisierte Daten anzeigen",
@@ -485,7 +550,7 @@
     "reviewPermission": "Prüfen",
     "modeHelp": "So funktioniert die Synchronisierung",
     "allInterval": "Intervall für alle Typen",
-    "integrationVisibility": "Wähle die kombinierte Option, um den Tab anzuzeigen und mit Android zu synchronisieren. Wenn du nur mit Android synchronisierst, wird der Tab ausgeblendet. Ausstehende Änderungen aus der Web-App warten, bis du ihn wieder einblendest.",
+    "integrationVisibility": "„Nur mit Android synchronisieren“ zeigt den Sync-Status statt des Editors. Ausstehende Webänderungen warten, bis du zurückwechselst.",
     "integrationCopies": "Wenn du nur diese App wählst, bleiben vorhandene Kopien in Android-Apps erhalten und werden nicht mehr aktualisiert. Android plant keine neuen Kalendererinnerungen und entfernt dieses Konto aus den Widget-Daten. Bereits geplante Erinnerungen können weiterhin erscheinen.",
     "syncInterval": "Synchronisierungsintervall",
     "manual": "Manuell",

@@ -8,7 +8,7 @@
 
 package at.bitfire.vcard4android
 
-class ContactsStorageException @JvmOverloads constructor(
+open class ContactsStorageException @JvmOverloads constructor(
         message: String?,
         ex: Throwable? = null
 ): Exception(message, ex)

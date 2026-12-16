@@ -6,6 +6,7 @@ import json
 from datetime import timedelta
 from uuid import UUID
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core import signing
 from django.db import connection, transaction
@@ -16,7 +17,7 @@ from pydantic import ValidationError
 
 from etebase_server.django.token_auth.models import AuthToken
 
-from . import config, keys, schema
+from . import access, config, keys, schema
 from .models import DeploymentGate, Discovery, Job, Operation, Resource, Source
 
 MAX_RECEIPTS = 100_000
@@ -323,13 +324,16 @@ def _dispatch(action, user, token, body, request, source_id):
     _require(owner, 401)
     session = AuthToken.objects.select_for_update().filter(pk=token.pk, user=owner, key=token.key).first()
     _require(session and (session.expiry is None or session.expiry > timezone.now()), 401)
-    enabled = config.enabled() and config.entitled(owner)
+    deployed = config.enabled()
+    enabled = deployed and action != "disconnect" and config.entitled(owner)
     if action == "sources":
+        # Billing outages and an expired heartbeat are not deployment rollbacks.
+        rolled_back = not deployed and DeploymentGate.objects.filter(pk=1, enabled=False).exists()
         sources = Source.objects.select_for_update().filter(owner=owner).order_by("id")
         statuses = []
         for row in sources:
             now = timezone.now()
-            if row.state == "disconnecting" and (not enabled or _drain_expired(row, now)):
+            if row.state == "disconnecting" and (rolled_back or _drain_expired(row, now)):
                 row.delete()
             else:
                 statuses.append(_status(row, enabled, now))
@@ -361,7 +365,7 @@ def _dispatch(action, user, token, body, request, source_id):
         return _changes(source, profile, request, now)
     if action == "operations":
         return _operation(source, profile, request, body, now)
-    return _transition(action, source, profile, request, session, now, enabled)
+    return _transition(action, source, profile, request, session, now, deployed)
 
 
 def dispatch(action: str, user, token, body: dict, source_id: UUID | None = None) -> dict:
@@ -371,6 +375,12 @@ def dispatch(action: str, user, token, body: dict, source_id: UUID | None = None
         request = validator.validate_python(body) if action == "operations" else validator.model_validate(body)
     except ValidationError:
         raise HTTPException(status_code=400) from None
+    if action != "disconnect" and settings.ETEBASE_SIGNUP_MODE == "hosted-pass":
+        # The route authenticated the session. Recheck before any external
+        # lookup, then validate the session and current lease under lock below.
+        session = AuthToken.objects.filter(pk=token.pk, user=user, key=token.key).first()
+        _require(session and (session.expiry is None or session.expiry > timezone.now()), 401)
+        access.refresh(user.pk)
     if action in ("discover", "discovery", "connect", "reauthorize", "sources", "disconnect"):
         # A failed lookup must not roll back removal of expired credentials.
         Discovery.objects.filter(owner=user, expires_at__lte=timezone.now()).delete()

@@ -313,6 +313,8 @@ def test_entitlement_loss_blocks_admission_and_allows_purge(auth, monkeypatch):
     status = dispatch("sources", *auth, {})
     assert not status["enabled"] and status["sources"][0]["label"] is None
     assert [entry["sourceId"] for entry in status["sources"]] == [str(source.pk)]
-    assert dispatch("disconnect", *auth, {"epoch": 1}, source.pk) == {"state": "disconnected", "unknown": True}
+    assert dispatch("disconnect", *auth, {"epoch": 1}, source.pk) == {"state": "disconnecting", "unknown": True}
+    assert dispatch("sources", *auth, {})["sources"][0]["state"] == "disconnecting"
+    Source.objects.update(state_changed_at=timezone.now() - timedelta(seconds=61))
     assert dispatch("sources", *auth, {}) == {"enabled": False, "sources": []}
     assert not Job.objects.exists()

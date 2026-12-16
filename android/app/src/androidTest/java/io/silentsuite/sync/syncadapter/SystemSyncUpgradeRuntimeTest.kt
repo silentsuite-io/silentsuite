@@ -3,24 +3,33 @@ package io.silentsuite.sync.syncadapter
 
 import android.accounts.AccountManager
 import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
+import android.provider.CalendarContract.Events
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import com.etebase.client.Client
+import com.etebase.client.User
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.billing.BillingManager
+import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Mode
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Result
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.Type
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.ActiveAccountManager
+import io.silentsuite.sync.ui.ChangeEncryptionPasswordActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.setup.BaseConfigurationFinder.Configuration
+import io.silentsuite.sync.ui.setup.CredentialReplacement
 import io.silentsuite.sync.ui.webapp.WebAppActivity
 import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.ui.webapp.WebCalendarProfileState
@@ -29,6 +38,7 @@ import io.silentsuite.sync.ui.webapp.WebHomeGateOverride
 import io.silentsuite.sync.ui.webapp.offer
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.widgets.WidgetSettings
+import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -121,6 +131,64 @@ class SystemSyncUpgradeRuntimeTest {
             assertLaunchDestination(expectWeb = false)
             assertEquals(true, WebHome.choice(context, hostedRow))
         }
+    }
+
+    @Test fun signingInAgainKeepsTheUpgradedRowAndPendingEdit() {
+        assertFalse(ContentResolver.getMasterSyncAutomatically())
+        val resolver = context.contentResolver
+        val event = requireNotNull(resolver.insert(Events.CONTENT_URI, ContentValues().apply {
+            put(Events.CALENDAR_ID, ContentUris.parseId(calendar))
+            put(Events.TITLE, "Pending local change")
+            put(Events.DTSTART, 1_900_000_000_000L)
+            put(Events.DTEND, 1_900_003_600_000L)
+            put(Events.EVENT_TIMEZONE, "UTC")
+        }))
+        fun assertPending() {
+            resolver.query(event, arrayOf(Events.TITLE, Events.DIRTY, Events.CALENDAR_ID), null, null, null)!!.use {
+                assertTrue(it.moveToFirst())
+                assertEquals("Pending local change", it.getString(0))
+                assertEquals(1, it.getInt(1))
+                assertEquals(ContentUris.parseId(calendar), it.getLong(2))
+            }
+        }
+        assertPending()
+        val settings = AccountSettings(context, account)
+        val server = requireNotNull(settings.uri)
+        fun signup(name: String): com.etebase.client.Account {
+            val fake = FakeEtebaseServer(server.toString())
+            val client = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
+            return com.etebase.client.Account.signup(client, User(name, "fixture@example.invalid"), "fixture-only")
+        }
+        val original = signup("original")
+        val old = original.save(null)
+        settings.etebaseSession = old
+        val target = CredentialReplacement(context, account, generation)
+        val wrong = signup("other").save(null)
+        assertTrue(runCatching { target.Verified(Configuration(server, account.name, wrong, null)) }.isFailure)
+        assertTrue(runCatching { CredentialReplacement(context, account, "stale") }.isFailure)
+        val next = original.save(null)
+        val verified = target.Verified(Configuration(server, "Renamed", next, null))
+        assertFalse(verified.save(active = { false }))
+        settings.etebaseSession = wrong
+        assertFalse(verified.save(active = { true }))
+        assertTrue(settings.etebaseSession == wrong)
+        settings.etebaseSession = old
+        assertFalse(verified.save(active = { true }) { key, value ->
+            key != AccountSettings.KEY_ETEBASE_SESSION && AccountSettings.writeVerified(manager, account, key, value)
+        })
+        assertEquals(account.name, settings.username())
+        assertTrue(settings.etebaseSession == old)
+        assertTrue(verified.save(active = { true }))
+        assertEquals("Renamed", settings.username())
+        assertEquals("Renamed", ChangeEncryptionPasswordActivity.loginForPasswordChange(settings) { it })
+        assertTrue(settings.etebaseSession == next)
+        assertTrue(account in manager.getAccountsByType(account.type))
+        assertEquals(generation, manager.getUserData(account, AccountSettings.KEY_CREATION_ID))
+        assertEquals("COMPLETE", manager.getUserData(account, AccountSettings.KEY_POST_LOGIN_SETUP_STATE))
+        assertEquals(server, settings.uri)
+        assertEquals(Mode.WEB_ONLY, requireNotNull(policy.read(account, generation)).types.getValue(Type.CALENDAR).mode)
+        assertCalendarStillPresent()
+        assertPending()
     }
 
     @Test fun freshProcessRetainsThePauseUntilExplicitReenable() {

@@ -29,7 +29,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, PAGE, IMPORT, EXPORT }
+    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -38,6 +38,7 @@ internal object WebSettingsProtocol {
         resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings,
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
+        readSystemSync(Shape.SYSTEM_PAGE), syncSystemType(Shape.TYPE), openSystemApp(Shape.TYPE),
         refreshAfterInvitation, openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
@@ -56,8 +57,6 @@ internal object WebSettingsProtocol {
         }
 
         val transfer: Boolean get() = this == readTransfers || this == importCollection || this == exportData
-        val settingsOnly: Boolean get() = this !in setOf(readPresentation, openSyncOverview,
-            readReminders, beginReminders, stageReminder, commitReminders, revokeReminders)
 
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
@@ -88,6 +87,9 @@ internal object WebSettingsProtocol {
                 Shape.MODE -> args.keys == setOf("type", "mode") && type &&
                     (args["mode"] as? String) in setOf("both", "androidOnly", "webOnly")
                 Shape.TYPE -> args.keys == setOf("type") && type
+                Shape.SYSTEM_PAGE -> args.keys == setOf("type", "offset", "revision") && type &&
+                    (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
+                    (args["revision"] as? Long)?.let { it >= 0L } == true
                 Shape.INTERVAL -> args.keys == setOf("seconds") && (args["seconds"] as? Long) in intervals
                 Shape.THEME -> args.keys == setOf("mode") && (args["mode"] as? String) in setOf("system", "light", "dark")
                 Shape.PROXY -> args["enabled"] is Boolean &&
@@ -108,6 +110,23 @@ internal object WebSettingsProtocol {
     }
 
     data class Request(val id: String, val operation: Operation, val args: Map<String, Any>) {
+        // Reminder publication also carries a type, but runs on any protected page.
+        fun systemTypeOn(settings: Boolean): String? = when (operation) {
+            Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp -> string("type")
+            Operation.openIntegrationPermissions -> if (settings) null else string("type")
+            else -> null
+        }
+
+        fun allowedOn(path: String, settings: Boolean): Boolean = when (operation) {
+            Operation.readPresentation, Operation.openSyncOverview, Operation.readReminders, Operation.beginReminders,
+            Operation.stageReminder, Operation.commitReminders, Operation.revokeReminders -> true
+            Operation.readSystemSync, Operation.syncSystemType, Operation.openSystemApp -> path == "/${args["type"]}/"
+            Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
+            Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
+            Operation.refreshAfterInvitation -> settings && path == "/settings/sharing/"
+            else -> settings && (!operation.syncRepair || path == "/settings/android/")
+        }
+
         val enabled: Boolean get() = args.getValue("enabled") as Boolean
         val proxyEndpoint: Endpoint? get() = endpoint(args["endpoint"])
         fun string(key: String) = args.getValue(key) as String

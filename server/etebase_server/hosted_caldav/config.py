@@ -44,6 +44,6 @@ def enabled():
 
 
 def entitled(owner):
-    # A signup pass proves initial registration, not an ongoing subscription.
-    # Hosted deployments stay closed until Billing supplies current authorization.
-    return owner.is_active and settings.ETEBASE_SIGNUP_MODE != "hosted-pass"
+    from .access import allowed
+
+    return allowed(owner)

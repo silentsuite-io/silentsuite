@@ -91,12 +91,7 @@ internal class WebHomeStatus(
             if (!mode.mode.allowsAndroid ||
                 (type == SystemSyncPolicy.Type.TASKS && !mode.providerAvailable && AppPreferences(activity).hideTaskAppReminder))
                 return@mapNotNull null
-            reduceAccountDashboardState(AccountDashboardInput(
-                loaded = service != null, running = service?.refreshing == true, setupComplete = true,
-                masterSyncEnabled = master, permissionReady = mode.permissionGranted,
-                providerReady = mode.providerAvailable, collectionsAvailable = service?.infos?.isNotEmpty() == true,
-                status = service?.status, loadFailed = info.loadFailed, pending = service?.pending == true, now = now,
-            ))
+            systemDashboardState(service, mode, master, info.loadFailed)
         }.toMutableList()
         info.notes?.let {
             services.add(reduceAccountDashboardState(AccountDashboardInput(
@@ -123,3 +118,15 @@ internal class WebHomeStatus(
         val quietLabels = setOf(AccountDashboardLabel.CHECKING, AccountDashboardLabel.SYNCED, AccountDashboardLabel.NEVER_SYNCED)
     }
 }
+
+internal fun systemDashboardState(
+    service: AccountActivity.AccountInfo.ServiceInfo?,
+    state: SystemSyncPolicy.Effective,
+    master: Boolean,
+    loadFailed: Boolean,
+) = reduceAccountDashboardState(AccountDashboardInput(
+    loaded = service != null, running = service?.refreshing == true, setupComplete = true,
+    masterSyncEnabled = master, permissionReady = state.permissionGranted,
+    providerReady = state.providerAvailable, collectionsAvailable = service?.infos?.isNotEmpty() == true,
+    status = service?.status, loadFailed = loadFailed, pending = service?.pending == true, now = System.currentTimeMillis(),
+))

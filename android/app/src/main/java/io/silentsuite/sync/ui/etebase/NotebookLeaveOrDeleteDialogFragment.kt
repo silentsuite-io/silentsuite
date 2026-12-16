@@ -187,9 +187,7 @@ class NotebookLeaveOrDeleteDialogFragment : DialogFragment() {
          * What a server call that failed adds when [kept], after a confirmation of changes to discard: that this
          * attempt deleted no unsynced Notes text, or, while a clear or a discard of the store that got as far as
          * deleting has stopped in this process ([stopped]), that the discard did not finish and some changes may
-         * already be deleted. After a delete its check [refused], the server never had the delete and the notebook is
-         * still there, so the line also says that the text stays on this device and syncs to the notebook as usual,
-         * also to a shared one, where another member can cause the refusal.
+         * already be deleted. Confirmed edits stay paused even if the server refuses deletion.
          */
         private fun line(context: Context, kept: Boolean, stopped: Boolean, refused: Boolean = false): String? = when {
             !kept -> null

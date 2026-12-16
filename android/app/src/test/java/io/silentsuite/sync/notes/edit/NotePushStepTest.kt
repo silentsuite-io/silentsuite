@@ -298,6 +298,37 @@ class NotePushStepTest {
         return saved
     }
 
+    @Test fun confirmedDiscardSurvivesQueuedAndLaterRunsUntilExplicitRetry() {
+        save("a", "kept")
+        save("b", "other", notebook = "b2")
+        val queued = step(false)
+        val shown = store.unsyncedInNotebook("b1")
+        assertEquals(shown, store.holdForDiscard("b1", shown))
+        queued.pass()
+        run()
+        assertEquals(listOf("b"), uploaded())
+        assertEquals(HeldReason.DISCARD_REQUESTED, entry("a").held?.reason)
+        assertTrue(store.release("a"))
+        run()
+        assertEquals(listOf("b", "a"), uploaded())
+    }
+
+    @Test fun confirmedDiscardLeavesDeletesAndMoveDeletesIntact() {
+        deleteLocally("a", "old")
+        moveLocally("b", "old")
+        val before = listOf(entry("a"), entry("b"))
+        store.holdForDiscard("b1", store.unsyncedInNotebook("b1"))
+        assertEquals(before, listOf(entry("a"), entry("b")))
+    }
+
+    @Test fun staleDiscardDoesNotHoldANewerSave() {
+        save("a", "first")
+        val shown = store.unsyncedInNotebook("b1")
+        save("a", "second")
+        assertFalse(shown.covers(store.holdForDiscard("b1", shown)))
+        assertNull(entry("a").held)
+    }
+
     private fun http(status: Int) = HttpException("HTTP error $status! Code: ''. Detail: ''")
 
     /** n1 was uploaded once, that upload landed and its answer was lost, and the user then saved again. Returns the landed revision. */

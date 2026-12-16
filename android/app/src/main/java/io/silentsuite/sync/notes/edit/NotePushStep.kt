@@ -309,6 +309,12 @@ internal class NotePushStep(
             }
         }
         val saved = try {
+            // The notebook may have been held after this run took its snapshot.
+            val current = (store.read(uid) as? PendingNotesStore.Read.Present)?.entry
+            if (current == null || current.held != null) {
+                settled += uid
+                return
+            }
             remote.upload(snapshot)
         } catch (e: Exception) {
             uploadFailed(snapshot, e, firstSend)

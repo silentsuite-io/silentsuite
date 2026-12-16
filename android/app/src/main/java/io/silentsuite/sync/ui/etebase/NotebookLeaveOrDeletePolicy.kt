@@ -63,6 +63,9 @@ internal object NotebookLeaveOrDeletePolicy {
         /** The account's generation is gone, before the server call or after it. Nothing was discarded. */
         object AccountChanged : Ended()
 
+        /** Pausing edits failed before the server call. Some edits may already be paused. */
+        object HoldFailed : Ended()
+
         /** The notebook holds what the confirmation does not cover, before the server was called: [now]. */
         data class AskAgain(val now: UnsyncedNotes) : Ended()
 
@@ -156,6 +159,7 @@ internal object NotebookLeaveOrDeletePolicy {
      */
     fun after(ended: Ended, askedAgain: Boolean): After = when (ended) {
         Ended.AccountChanged -> After.Quiet
+        Ended.HoldFailed -> After.Say(R.string.notes_notebook_hold_failed)
         is Ended.AskAgain -> After.ShowCount(ended.now)
         is Ended.DiscardFailed -> After.Say(
             if (ended.known) R.string.notes_notebook_nothing_deleted else R.string.notes_notebook_discard_unknown)

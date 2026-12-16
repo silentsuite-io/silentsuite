@@ -7,13 +7,14 @@ from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID, uuid4
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.db.models.functions import Now
 from django.utils import timezone
 
-from . import config, control, keys, provider
+from . import access, config, control, keys, provider
 from .models import DeploymentGate, Discovery, Job, Operation, Resource, Source
 
 LEASE = timedelta(seconds=60)
@@ -25,6 +26,10 @@ FINAL_ERRORS = ("denied", "unsupported", "conflict")
 
 class Fenced(Exception):
     """No further exchange or publication is allowed for this claim."""
+
+
+class AccessExpired(Fenced):
+    """Stop the step without losing a dispatched operation or starving other jobs."""
 
 
 def _check(condition):
@@ -98,24 +103,32 @@ def _owner(ticket):
     return get_user_model().objects.filter(pk=ticket.owner_id, is_active=True)
 
 
+def _require_access(owner):
+    _check(owner)
+    if not config.entitled(owner):
+        raise AccessExpired
+
+
 def guard(ticket):
     """Called again after DNS/TLS, immediately before sending credentials or a mutation."""
     _check(config.enabled() and _gate(ticket).exists())
     owner = _owner(ticket).first()
-    _check(owner and config.entitled(owner) and _subject(ticket).exists() and _lease(ticket).exists())
+    _check(_subject(ticket).exists() and _lease(ticket).exists())
+    _require_access(owner)
 
 
 @contextmanager
 def locked(ticket):
-    # All publish/admission paths lock gate, owner, subject, job then operation.
+    # Lock gate, owner (serializing lease changes), subject, job then operation.
     # A claim never retains its independent job lock while entering this order.
     with transaction.atomic():
         _check(config.enabled() and _gate(ticket).select_for_update().exists())
         owner = _owner(ticket).select_for_update().first()
-        _check(owner and config.entitled(owner))
+        _require_access(owner)
         row = _subject(ticket).select_for_update(of=("self",)).first()
         _check(row and _lease(ticket).select_for_update().exists())
         yield row
+        _require_access(owner)
         # A long publication cannot outlive its lease. Removing the parent cascades the job.
         if row.pk and Job.objects.filter(pk=ticket.job_id).exists():
             _check(_lease(ticket).exists())
@@ -451,13 +464,23 @@ def _failure(ticket, error, *, recovering=None):
 def process(ticket):
     """Leave a failed lease to expire. Never log provider data or exception details."""
     try:
-        if ticket.discovery_id:
-            _discover(ticket)
-            return
+        if settings.ETEBASE_SIGNUP_MODE == "hosted-pass":
+            _check(_gate(ticket).exists() and _lease(ticket).exists())
+            decision = access.refresh(ticket.owner_id)
+            if decision != "allowed":
+                delay = timedelta(hours=1) if decision == "denied" else timedelta(minutes=1)
+                _release(ticket, Now() + delay)
+                return
         try:
-            due = _step(ticket)
-        except provider.ProviderError as error:
-            due = _failure(ticket, error)
+            if ticket.discovery_id:
+                _discover(ticket)
+                return
+            try:
+                due = _step(ticket)
+            except provider.ProviderError as error:
+                due = _failure(ticket, error)
+        except AccessExpired:
+            due = Now() + timedelta(minutes=1)
         if due is not None:
             _release(ticket, due)
     except Fenced:

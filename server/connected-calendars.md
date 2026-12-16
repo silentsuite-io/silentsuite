@@ -10,7 +10,15 @@ The API and worker can decrypt provider credentials, endpoints, selected calenda
 
 Explain this access, unattended sync, Android system copies, deletion and actual backup expiry in the service's consent, privacy, security and distribution materials. Distinguish connected calendars from native encrypted collections and any separately approved sharing. A read-only connection still exposes the full selected calendar to the server.
 
-Use the same server revision, migrated PostgreSQL database, deployment identity and keyring across API and worker processes. The worker requires Linux process isolation, trusted DNS and TLS roots. Run it separately as a non-root process without a public listener. The API does not start it. SQLite and deployments with request-dependent read or write permission hooks fail the configuration check. The current entitlement check excludes inactive accounts and the `hosted-pass` signup mode.
+Use the same server revision, migrated PostgreSQL database, deployment identity and keyring across API and worker processes. The worker requires Linux process isolation, trusted DNS and TLS roots. Run it separately as a non-root process without a public listener. The API does not start it. SQLite and deployments with request-dependent read or write permission hooks fail the configuration check. Inactive accounts cannot sync. Self-hosted installations outside `hosted-pass` mode need no access service.
+
+### Hosted access
+
+In `hosted-pass` mode the API and worker send only the authenticated account's numeric principal to `POST /internal/calendar-access` for a yes or no decision. The dedicated secret is available to both processes, including the worker that parses provider data. Give it no other permissions. Restrict service egress to that exact origin and allowlist only API and worker addresses at a dedicated ingress. Disable request logging and caching. Verify the edge and application limits together under load before enabling. Allow for two simultaneous lookups per process across all replicas and worker children. The service limits lookups to four concurrent database requests per process and 3,000 checks per minute per credential. A shared public rate limit can be lower.
+
+Before activation, count entitled accounts with missing principal bindings in aggregate only. Affected owners should sign in again on the web to establish the binding. Never substitute a username. Check recovery and account removal with test accounts.
+
+Access lasts at most 60 seconds from the start of the check. A denial pauses sync and defers the next scheduled attempt for an hour. Temporary failures retry after a minute. Users can still list and disconnect sources. During payment retry the server retains credentials and snapshots until disconnection or account removal, subject to normal expiry. Keep recipient sharing disabled until the worker can renew access independently of provider polls and those checks have passed load and isolation tests.
 
 ### Configuration checks
 
@@ -24,6 +32,8 @@ Use the same server revision, migrated PostgreSQL database, deployment identity 
 | `ETEBASE_HOSTED_CALDAV_ISOLATED_EGRESS` | Operator confirmation that worker network isolation has been verified. |
 | `ETEBASE_HOSTED_CALDAV_DEPLOYMENT` | Stable, nonempty identity used to authenticate encrypted records. Preserve it across restarts and restores. |
 | `ETEBASE_HOSTED_CALDAV_KEYRING` | Path to the dedicated private keyring file mounted read-only. |
+| `ETEBASE_HOSTED_CALDAV_ACCESS_ORIGIN` | Hosted only. Trusted access service HTTPS origin on port 443. |
+| `ETEBASE_HOSTED_CALDAV_ACCESS_TOKEN_FILE` | Hosted only. Absolute path to a separate read-only file owned by the service user, mode 0600, with 64 random lowercase hex characters and an optional final LF. |
 
 The ingress and egress flags record operator checks. They do not configure a proxy or firewall.
 

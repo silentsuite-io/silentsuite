@@ -37,6 +37,8 @@ import { ContactsEmptyState, SearchEmptyState, ContactDetailEmptyState } from '@
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
+import { IOSShareContact } from './ios-share-contact'
+import { isIOSStore } from '@/app/lib/ios-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
@@ -1236,6 +1238,7 @@ function ContactDetail({
               </p>
             )}
           </div>
+          {isIOSStore && <IOSShareContact contact={contact} />}
         </div>
 
         <div className="space-y-5">

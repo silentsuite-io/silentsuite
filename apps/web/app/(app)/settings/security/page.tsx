@@ -12,6 +12,7 @@ import { Input } from '@silentsuite/ui'
 import { useAuthStore, type User } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
+import { withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
@@ -335,11 +336,17 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
       let billingWarning = (mode === 'local' && !isSelfHosted) || (mode === 'hosted' && !stillHosted)
       if (stillHosted) {
         try {
-          const res = await fetch(`${BILLING_API_URL}/account/password`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}),
-            credentials: 'include',
+          const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+          if (!isAccountOwner(owner)) throw accountChanged()
+          const etebaseLinkProof = await issueBillingLinkProof(newSession, serverUrl)
+          const res = await withSessionLock(() => {
+            if (!isAccountOwner(owner)) throw accountChanged()
+            return fetch(`${BILLING_API_URL}/account/password`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ etebaseLinkProof, rememberDevice: user?.rememberDevice === true }),
+              credentials: 'include',
+            })
           })
 
           if (!res.ok) {
