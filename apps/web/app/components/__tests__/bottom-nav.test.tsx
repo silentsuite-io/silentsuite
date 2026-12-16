@@ -117,7 +117,7 @@ describe('BottomNav', () => {
     expect(mobileNav).toHaveClass('md:hidden')
   })
 
-  it('hides Android-only tabs and redirects blocked direct routes without mounting their data', () => {
+  it('keeps system tabs without mounting their web data or redirecting', () => {
     nav.android = true
     nav.pathname = '/calendar/'
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
@@ -126,8 +126,8 @@ describe('BottomNav', () => {
     renderWithIntl(<><BottomNav /><AndroidDomainRoute><h1>Calendar data</h1></AndroidDomainRoute></>)
 
     expect(screen.getAllByRole('link').map(link => link.getAttribute('href')))
-      .toEqual(['/tasks/', '/settings/experimental/#notes', '/settings/'])
+      .toEqual(['/calendar/', '/tasks/', '/contacts/', '/settings/experimental/#notes', '/settings/'])
     expect(screen.queryByRole('heading', { name: 'Calendar data' })).toBeNull()
-    expect(nav.replace).toHaveBeenLastCalledWith('/tasks/')
+    expect(nav.replace).not.toHaveBeenCalled()
   })
 })

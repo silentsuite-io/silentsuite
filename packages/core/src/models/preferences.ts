@@ -328,6 +328,16 @@ export function getSyncedPreferenceTimestamps(preferences: SyncedPreferencesV1):
   };
 }
 
+// Dismissing an older release in another tab cannot undo a newer dismissal.
+function compareReleases(left: string, right: string): number {
+  const [a = '', preA] = left.split('-');
+  const [b = '', preB] = right.split('-');
+  const order = a.localeCompare(b, 'en', { numeric: true });
+  if (order) return order;
+  if (!preA || !preB) return Number(!preA) - Number(!preB);
+  return preA.localeCompare(preB, 'en', { numeric: true });
+}
+
 export function mergeSyncedPreferences(preferences: SyncedPreferencesV1[]): SyncedPreferencesV1 {
   let merged = createSyncedPreferences(DEFAULT_SYNCED_PREFERENCES, DEFAULT_TIMESTAMPS, 0);
 
@@ -338,7 +348,10 @@ export function mergeSyncedPreferences(preferences: SyncedPreferencesV1[]): Sync
 
     for (const key of SYNCED_PREFERENCE_KEYS) {
       const incoming = normalized.fields[key];
-      if (incoming.updatedAt >= nextTimestamps[key]) {
+      const order = key === 'lastSeenReleaseNotes'
+        ? compareReleases(normalized.fields.lastSeenReleaseNotes.value, nextValues.lastSeenReleaseNotes)
+        : 0;
+      if (order > 0 || (order === 0 && incoming.updatedAt >= nextTimestamps[key])) {
         nextValues[key] = incoming.value as never;
         nextTimestamps[key] = incoming.updatedAt;
       }

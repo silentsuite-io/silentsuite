@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useTranslations } from 'next-intl'
+import { androidPageDomain, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { LogOut, Menu, Settings, Lock, RefreshCw } from 'lucide-react'
@@ -32,6 +33,8 @@ const titleKeys: Record<string, 'calendar' | 'tasks' | 'notes' | 'contacts' | 's
 
 export function Header() {
   const pathname = usePathname()
+  const domain = androidPageDomain(pathname)
+  const presentation = useAndroidPresentation()
   const t = useTranslations('Navigation')
   const android = useTranslations('AndroidSettings')
   const chrome = useTranslations('SharedChrome')
@@ -143,7 +146,7 @@ export function Header() {
       </div>
 
       <div className="flex items-center gap-1">
-        <SyncIndicator />
+        {(!domain || presentation[domain]) && <SyncIndicator />}
         <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
           <Lock className="h-3 w-3 text-success-500" />
           <span className="text-[10px] font-medium text-success-500">{chrome('e2eEncrypted')}</span>

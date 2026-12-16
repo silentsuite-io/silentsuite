@@ -3,6 +3,7 @@
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import { ChevronRight } from 'lucide-react'
+import { useHostedEnabled, useHostedSession } from '@/app/lib/hosted-caldav/client'
 import { isSelfHosted } from '@/app/lib/self-hosted'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { formatDaysLeft, useAccountTrialCountdown } from '@/app/hooks/use-trial-countdown'
@@ -10,7 +11,7 @@ import { appPageHref, isAndroidAppPage, isAndroidBundle } from '@/app/lib/androi
 import { isIOSPage, isIOSStore } from '@/app/lib/ios-store'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 
-type SettingsLink = { label: string; href: string; hint: string; hostedOnly?: boolean; desktopOnly?: boolean }
+type SettingsLink = { anchor?: string; label: string; href: string; hint: string; hostedOnly?: boolean; desktopOnly?: boolean }
 type SettingsGroup = { id: string; label: string; links: SettingsLink[] }
 
 // The desktop sidebar links Admin; the sidebar is hidden on phones, so the overview
@@ -25,6 +26,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
   const t = useTranslations('SettingsNavigation')
   const language = useTranslations('SettingsAccount.Preferences.Language')
   const android = useTranslations('AndroidSettings')
+  const connected = useHostedEnabled(useHostedSession())
   const settingsGroups: SettingsGroup[] = [
     {
       id: 'account',
@@ -41,6 +43,7 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
       label: t('data'),
       links: [
         { label: t('sharing'), href: '/settings/sharing', hint: t('sharingHint') },
+        ...(connected ? [{ label: 'Connected calendars', href: '/settings/experimental', anchor: '#caldav-connections', hint: 'Manage CalDAV connections' }] : []),
         { label: 'Import', href: '/settings/import', hint: 'Calendars, tasks & contacts' },
         { label: 'Export', href: '/settings/export', hint: 'Download your data' },
       ],
@@ -127,18 +130,18 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
               }
             >
               {group.links.map((link) => {
-                const isActive = !isOverview && isSettingsLinkActive(pathname, link.href)
+                const isActive = !isOverview && !link.anchor && isSettingsLinkActive(pathname, link.href)
                 const linkTrialDays = link.href === '/settings/subscription' ? trialDays : null
                 return (
                   <li key={link.href}>
                     {isOverview ? (
                       <DesktopBrowserLink
-                        href={appPageHref(link.href)}
+                        href={appPageHref(link.href) + (link.anchor ?? '')}
                         className={`flex min-h-11 items-center gap-3 px-4 py-3 transition-colors hover:bg-[rgb(var(--primary))]/5 ${focusRing} focus-visible:ring-inset`}
                       >
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-medium text-[rgb(var(--foreground))]">{link.label}</span>
-                          <span className={`mt-0.5 block text-xs ${linkTrialDays ? 'text-amber-700 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`}>
+                          <span className={`mt-0.5 block text-xs ${linkTrialDays ? 'text-amber-800 dark:text-amber-400' : 'text-[rgb(var(--muted))]'}`}>
                             {linkTrialDays ? `Free trial · ${linkTrialDays}` : link.hint}
                           </span>
                         </span>
@@ -146,16 +149,16 @@ export function SettingsNav({ variant, pathname }: { variant: 'overview' | 'rail
                       </DesktopBrowserLink>
                     ) : (
                       <DesktopBrowserLink
-                        href={appPageHref(link.href)}
+                        href={appPageHref(link.href) + (link.anchor ?? '')}
                         aria-current={isActive ? 'page' : undefined}
                         className={`flex min-h-11 items-center rounded-md border-l-2 px-3 text-sm transition-colors ${focusRing} ${
                           isActive
-                            ? 'border-[rgb(var(--primary))] bg-[rgb(var(--primary))]/10 font-medium text-[rgb(var(--foreground))]'
+                            ? 'border-[rgb(var(--primary-text))] bg-[rgb(var(--primary))]/10 font-medium text-[rgb(var(--foreground))]'
                             : 'border-transparent text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))]'
                         }`}
                       >
                         {link.label}
-                        {linkTrialDays && <>{' '}<span className="ml-1 text-xs text-amber-700 dark:text-amber-400">· {linkTrialDays}</span></>}
+                        {linkTrialDays && <>{' '}<span className="ml-1 text-xs text-amber-800 dark:text-amber-400">· {linkTrialDays}</span></>}
                       </DesktopBrowserLink>
                     )}
                   </li>

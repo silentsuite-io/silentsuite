@@ -234,6 +234,7 @@ describe('requestLoginEmailChange', () => {
   })
 
   it.each([
+    ['a stale login name', { name: 'UnauthorizedError', content: { code: 'user_not_found' } }, 'account-changed'],
     ['the server rejects the password (401)', { name: 'UnauthorizedError' }, 'wrong-password'],
     ['429 with Retry-After', { name: 'HTTPError', status: 429, retryAfter: '90' }, { reauth: { kind: 'rate-limited', retryAfterSeconds: 90 } }],
     ['429 without Retry-After', { name: 'HTTPError', status: 429, retryAfter: null }, { reauth: { kind: 'rate-limited', retryAfterSeconds: undefined } }],

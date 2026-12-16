@@ -1,5 +1,5 @@
 import type { CalendarEvent } from '@silentsuite/core'
-import { expandEventsForRange } from './calendar-grid-events'
+import { expandEventsForRange, floatingToDisplay } from './calendar-grid-events'
 
 const DAY_MS = 86_400_000
 
@@ -36,14 +36,15 @@ function searchOccurrence(event: CalendarEvent, now: Date) {
 }
 
 /** Search results in date order, each repeating event at its next (or latest) occurrence. */
-export function toSearchResults(events: CalendarEvent[], now: Date = new Date()): SearchResult[] {
+export function toSearchResults(events: CalendarEvent[], now: Date = new Date(), displayZone?: string): SearchResult[] {
   return events
     .map((event): SearchResult => {
-      if (!event.recurrenceRule) return { event, startDate: event.startDate }
-      const occurrence = searchOccurrence(event, now)
-      return occurrence
-        ? { event, startDate: occurrence.startDate, instanceDate: occurrence.instanceDate }
-        : { event, startDate: event.startDate }
+      const occurrence = event.recurrenceRule ? searchOccurrence(event, now) : undefined
+      const shown = occurrence ?? event
+      const startDate = displayZone && shown.floating && !shown.allDay
+        ? floatingToDisplay(shown.startDate, displayZone)
+        : shown.startDate
+      return { event, startDate, ...(occurrence && { instanceDate: occurrence.instanceDate }) }
     })
     .sort((a, b) => a.startDate.getTime() - b.startDate.getTime())
 }

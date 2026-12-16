@@ -82,19 +82,38 @@ class ICalPreprocessorTest {
         for ((original, fixed) in cases)
             for (eol in listOf("\r\n", "\n")) {
                 val ics = "BEGIN:VALARM${eol}ACTION:DISPLAY$eol$original${eol}END:VALARM$eol"
-                assertEquals(ics.replace(original, fixed), ICalPreprocessor.fixWeekDurations(StringReader(ics)).readText())
+                assertEquals(ics.replace(original, fixed), ICalPreprocessor.fixDurationsAndRecurrences(StringReader(ics)).readText())
             }
 
         // folded lines are unfolded (as ical4j does anyway) and then fixed
         assertEquals(
             "BEGIN:VALARM\r\nDESCRIPTION:long text\r\nTRIGGER:-P9DT15H\r\nEND:VALARM\r\n",
-            ICalPreprocessor.fixWeekDurations(StringReader(
+            ICalPreprocessor.fixDurationsAndRecurrences(StringReader(
                 "BEGIN:VALARM\r\nDESCRIPTION:long\r\n  text\r\nTRIGGER:-P1W\r\n 2D\r\n\tT15H\r\nEND:VALARM\r\n"
             )).readText()
         )
         // without anything to fix, the folding is kept
         val folded = "BEGIN:VALARM\r\nDESCRIPTION:long\r\n  text\r\nTRIGGER:-P2W\r\nEND:VALARM\r\n"
-        assertEquals(folded, ICalPreprocessor.fixWeekDurations(StringReader(folded)).readText())
+        assertEquals(folded, ICalPreprocessor.fixDurationsAndRecurrences(StringReader(folded)).readText())
+    }
+
+    @Test
+    fun recurrenceTokensOnUnfoldedLines() {
+        fun fix(text: String) = ICalPreprocessor.fixDurationsAndRecurrences(StringReader(text)).readText()
+        for (end in listOf("\n", "\r\n")) {
+            val prefix = "DESCRIPTION:demo\u2028RRULE:freq=daily${end}RRULE;X-NAME=\"open:freq=daily$end"
+            val params = "RRULE;X-NAME=\"a:b;c\";X-OTHER=\"d:e\":"
+            assertEquals(prefix + params + "FREQ=WEEKLY;BYDAY=MO,TU;X-ID=YQ==;X-Label=MiXeD$end",
+                fix(prefix + params + "freq=wee${end}\tkly;byday=mo,tu;X-ID=YQ==;X-Label=MiXeD$end"))
+            assertEquals("EXRULE:FREQ=MONTHLY;COUNT=3$end", fix("EXRULE:freq=monthly;BYDAY=;count=3$end"))
+        }
+        for (rule in listOf("freq=weekly;count=3", "FREQ=WEEKLY;BYDAY=")) {
+            val event = listOf("BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT",
+                "UID:test", "DTSTART:20261214T120000Z", "RRULE:$rule", "END:VEVENT", "END:VCALENDAR")
+                .joinToString("\r\n", postfix = "\r\n")
+            val parsed = CalendarBuilder().build(StringReader(fix(event)))
+            assertEquals(1, parsed.components.size)
+        }
     }
 
     @Test

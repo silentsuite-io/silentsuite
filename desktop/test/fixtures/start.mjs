@@ -36,6 +36,9 @@ function syncServer({ name, port, hosts, cors, work, python, ca, machineKey, con
     `static_root = ${path.join(dir, 'static')}`, `media_root = ${path.join(dir, 'media')}`, '',
     '[allowed_hosts]', ...hosts.map((host, index) => `host${index} = ${host}`), '',
     '[database]', 'engine = django.db.backends.sqlite3', `name = ${path.join(dir, 'db.sqlite3')}`, '',
+    // Login reads before inserting a token. Wait for competing writers before the read,
+    // since SQLite can reject a deferred lock upgrade immediately.
+    '[database-options]', 'transaction_mode = IMMEDIATE', '',
   ].join('\n'))
   const env = {
     ...process.env,

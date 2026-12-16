@@ -255,6 +255,7 @@ class SchedulingDiagnosticsContractTest {
                         "ACCESS_NETWORK_STATE", "ACCESS_WIFI_STATE", "INTERNET",
                         "READ_SYNC_SETTINGS", "READ_SYNC_STATS", "WRITE_SYNC_SETTINGS",
                         "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "POST_NOTIFICATIONS",
+                        "SCHEDULE_EXACT_ALARM", "RECEIVE_BOOT_COMPLETED",
                         "AUTHENTICATE_ACCOUNTS", "GET_ACCOUNTS", "MANAGE_ACCOUNTS",
                         "WRITE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE",
                         "READ_CONTACTS", "WRITE_CONTACTS", "READ_CALENDAR", "WRITE_CALENDAR"

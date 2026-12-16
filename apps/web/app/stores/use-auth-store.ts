@@ -9,22 +9,27 @@ import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { classifyEndedHistory, parseAccountNotice, type AccountNotice, type EndedHistory } from '@/app/lib/account-notice'
 import { logger } from '@/app/lib/logger'
+import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
-import { secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, readTabSession } from '@/app/lib/session-scope'
+import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
+import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, readTabSession } from '@/app/lib/session-scope'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
 import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
 import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChanges, refreshKeptChanges, reportNotKept, type KeepingAccount } from '@/app/lib/kept-changes'
 import type { PageNoteText } from '@/app/stores/use-note-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { androidBoundAccount, checkAndroidSession, isAndroidBundle, rememberAndroidLoginFingerprint } from '@/app/lib/android-bundle'
+import { clearIOSReminders } from '@/app/lib/ios-reminders'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { iosOfflinePrefix, offlineGeneration } from '@/app/lib/offline-generation'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import {
-  clearDesktopAdmission, DESKTOP_CHECK_INTERVAL_MS, desktopServerBase, markDesktopAdmission,
+  checkDesktopIdentity, clearDesktopAdmission, DESKTOP_CHECK_INTERVAL_MS, desktopServerBase, markDesktopAdmission,
   readDesktopAdmission, readDesktopSubscription, verifyDesktopPrincipal,
   type DesktopAdmission, type DesktopPrincipal, type DesktopSubscription,
 } from '@/app/lib/desktop-auth'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { clearScheduledAlarms } from '@/app/lib/notification-alarms'
 import { createLoginSessionPersistenceDiagnostics } from '@/app/lib/sync-restore-diagnostics'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
@@ -587,14 +592,15 @@ function refreshRetryDelayMs(value: string | null): number {
 // fetch, or the body read, reject as a dropped connection does, and the caller
 // handles it as one, except that restore skips its sign-out cleanup after a
 // timeout; a server answer within the limit is unchanged.
-const BILLING_REQUEST_TIMEOUT_MS = 5_000
+const REFRESH_TIMEOUT_MS = 15_000
+const SUBSCRIPTION_TIMEOUT_MS = 5_000
 
-/** Aborts `signal` after BILLING_REQUEST_TIMEOUT_MS unless `end()` runs first. `end()` is idempotent. */
-function billingRequestDeadline(): { signal: AbortSignal; end: () => void } {
+/** Aborts `signal` at the deadline unless `end()` runs first. `end()` is idempotent. */
+function billingRequestDeadline(timeoutMs: number): { signal: AbortSignal; end: () => void } {
   const controller = new AbortController()
   const timer = setTimeout(() => {
     controller.abort(new DOMException('Billing did not answer in time', 'TimeoutError'))
-  }, BILLING_REQUEST_TIMEOUT_MS)
+  }, timeoutMs)
   return { signal: controller.signal, end: () => clearTimeout(timer) }
 }
 
@@ -1160,7 +1166,7 @@ function destroyEtebaseFor(owner: AccountBoundaryOwner, etebase: typeof EtebaseS
 
 /** Resolves false when `current` reports another operation now owns the boundary. */
 async function resetInMemoryAccountState(
-  reason: 'login' | 'logout' | 'invalid-hosted-auth',
+  reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth',
   current: () => boolean = () => true,
   owner: AccountBoundaryOwner = { epoch: 0, etebaseDestroyed: false },
 ): Promise<boolean> {
@@ -1205,6 +1211,7 @@ async function resetInMemoryAccountState(
     destroyEtebaseFor(owner, etebase)
     // Store subscribers run synchronously and may re-enter account setup, so
     // ownership is rechecked after every reset that can notify listeners.
+    const resetPreference = (reset: () => void) => reason === 'restore' ? resetCalendarPreferencesInMemory(reset) : reset()
     const resets = [
       () => useCalendarStore.setState({
         events: [],
@@ -1219,10 +1226,10 @@ async function resetInMemoryAccountState(
       () => useNoteStore.setState({ notes: [], syncStatus: 'synced' }),
       // Note obligations and editor registrations hold callbacks over draft text (#744).
       () => resetNoteLifecycle(),
-      () => useCalendarListStore.setState({
+      () => resetPreference(() => useCalendarListStore.setState({
         calendars: [{ id: 'default', name: 'Personal', color: '#10b981', visible: true }],
         defaultCalendarId: 'default',
-      }),
+      })),
       () => useTaskListStore.setState({
         lists: [{ id: 'default', name: 'My Tasks', color: '#3b82f6', visible: true }],
         activeListId: 'all',
@@ -1236,10 +1243,16 @@ async function resetInMemoryAccountState(
         activeListId: 'all',
       }),
       () => useLabelSuggestionsStore.getState().reset(),
-      () => useLabelColorStore.setState({ colors: {} }),
+      () => resetPreference(() => useLabelColorStore.setState({ colors: {} })),
       () => usePreferencesSyncStore.getState().destroy(),
       () => usePreferencesStore.getState().resetSyncedPreferences(),
     ]
+    if (reason === 'restore') {
+      resets.push(
+        () => { void useCalendarListStore.persist?.rehydrate() },
+        () => { void useLabelColorStore.persist?.rehydrate() },
+      )
+    }
     for (const reset of resets) {
       if (!current()) return false
       reset()
@@ -1630,6 +1643,7 @@ type ClearOptions = {
   owner?: AccountBoundaryOwner
   departingFingerprint?: string | null
   keepLocalChanges?: boolean
+  retainOfflineData?: boolean
   /** Clears secure storage in place of `secureClear` at a session end without Log out. */
   clearStoredSession?: (current: () => boolean) => Promise<void>
 }
@@ -1646,13 +1660,14 @@ async function clearLocalAuthMaterial(
 async function clearLocalAuthMaterialNow(
   reason: 'logout' | 'invalid-hosted-auth',
   ownerCurrent?: (epoch: number) => boolean,
-  { owner = { epoch: getAccountEpoch(), etebaseDestroyed: false }, departingFingerprint = null, keepLocalChanges = true, clearStoredSession }:
+  { owner = { epoch: getAccountEpoch(), etebaseDestroyed: false }, departingFingerprint = null, keepLocalChanges = true, retainOfflineData: retain = false, clearStoredSession }:
     ClearOptions = {},
 ): Promise<boolean> {
   // The reset assigns this cleanup's own invalidation token before yielding;
   // later teardown may only replace it with the token that teardown produced.
   const current = () => !ownerCurrent || ownerCurrent(owner.epoch)
   const strict = reason === 'logout'
+  const retainOfflineData = !strict && retain
   // The account whose session ends, read before its state is reset.
   const departing = departingFingerprint ?? useEtebaseStore.getState().accountFingerprint
   let complete = true
@@ -1669,7 +1684,7 @@ async function clearLocalAuthMaterialNow(
   }
   // A session end without Log out keeps the account's changes, sealed with its
   // own key, before any of them is cleared (#1267). Joins a seal already begun.
-  if (!strict && keepLocalChanges) {
+  if (!strict && keepLocalChanges && !retainOfflineData) {
     // What it could not keep is deleted below with the rest: the sign-in page says so. The Android
     // app's bundle leaves those records queued, but the key and item copies they need go with the data
     // cache, so they are lost there too.
@@ -1702,9 +1717,9 @@ async function clearLocalAuthMaterialNow(
   }
 
   await credential
-  await clear('local data cache', () => clearLocalDataCache(current))
+  if (!retainOfflineData) await clear('local data cache', () => clearLocalDataCache(current))
   // A session end without Log out keeps the record that the session ended, which refuses later writes.
-  if (!isAndroidBundle) await clear('offline queue', () => clearOfflineQueue(current, !strict))
+  if (!retainOfflineData && !isAndroidBundle) await clear('offline queue', () => clearOfflineQueue(current, !strict))
   else if (strict) await clear('offline queue', () => clearAccountOfflineQueue(departingFingerprint, current))
   await clear('scheduled reminders', () => clearScheduledAlarms(current))
   // Log out deletes changes kept from an earlier session end, after its own count and confirmation.
@@ -1758,6 +1773,14 @@ function finishSignOutMarker(operation: PendingSignOut): boolean {
   if (!retirePendingSignOut(operation)) return false
   if (departingAndroidQueue?.signOutId === operation.id) departingAndroidQueue = null
   return true
+}
+
+// The native account owns its schedule. A temporary web restore failure does not sign it out.
+function revokeAndroidReminders() {
+  if (!isAndroidBundle) return
+  const client = connectAndroidSettings()
+  if (client) void client.request({ operation: 'revokeReminders', args: {} })
+    .catch(() => {}).finally(() => client.close())
 }
 
 function androidFingerprintForSignOut(operation: PendingSignOut): string | null {
@@ -1836,7 +1859,7 @@ function syncAdminCookie(isAdmin: boolean, rememberDevice = false) {
 
 async function deleteHostedServerSession(context: string, signal?: AbortSignal) {
   try {
-    await fetch(`${BILLING_API_URL}/auth/session`, { method: 'DELETE', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(signal ? { signal } : {}) })
+    await fetch(`${BILLING_API_URL}/auth/session`, { method: 'DELETE', credentials: 'include', keepalive: true, headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(signal ? { signal } : {}) })
   } catch (err) {
     logger.warn(`[auth-store] Failed to delete server session during ${context}:`, err)
   }
@@ -1845,6 +1868,18 @@ async function deleteHostedServerSession(context: string, signal?: AbortSignal) 
 interface DepartingSyncSession {
   serverUrl: string
   token: string
+}
+
+function captureSyncSession(): DepartingSyncSession | null {
+  try {
+    const account = useEtebaseStore.getState().account
+    if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
+      return { serverUrl: account.serverUrl, token: account.authToken }
+    }
+  } catch {
+    // An unavailable store cannot prevent local sign-out.
+  }
+  return null
 }
 
 async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSignal): Promise<void> {
@@ -1856,7 +1891,7 @@ async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSig
     // Account.logout in the pinned SDK drops the network promise. Use the same
     // endpoint with an immutable token snapshot, without mutating an SDK account.
     await fetch(endpoint.toString(), {
-      method: 'POST', credentials: 'omit', signal,
+      method: 'POST', credentials: 'omit', signal, keepalive: true,
       ...(isDesktopBundle ? { redirect: 'error' } : {}),
       headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', Authorization: `Token ${session.token}` },
     })
@@ -2105,7 +2140,7 @@ async function readSubscription(
     return 'not-published'
   }
 
-  const deadline = billingRequestDeadline()
+  const deadline = billingRequestDeadline(SUBSCRIPTION_TIMEOUT_MS)
   try {
     const res = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include', signal: deadline.signal })
     if (!owned()) return discarded()
@@ -2141,10 +2176,11 @@ async function readSubscription(
   return 'not-published'
 }
 
-type DesktopAuthIssue = 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'accountMismatch' | 'unlockRequired'
+type DesktopAuthIssue = 'notesKept' | 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'accountMismatch' | 'unlockRequired'
 type AuthGet = () => AuthState
 type AuthSet = (partial: Partial<AuthState>) => void
-type DesktopAttempt = { principal: DesktopPrincipal; rememberDevice: boolean; previous: DesktopAdmission | null }
+const OFFLINE_RECHECK_MS = 60_000
+type DesktopAttempt = { offline?: boolean; principal: DesktopPrincipal; rememberDevice: boolean; previous: DesktopAdmission | null }
 type DesktopOperation = { signal: AbortSignal; owner: AccountBoundaryOwner; current: () => boolean }
 
 let desktopPending: DesktopAttempt | null = null
@@ -2172,6 +2208,33 @@ function runDesktopOperation(run: (op: DesktopOperation) => Promise<boolean>): P
 
 function desktopOwnerId(server: string, accountId: string): string {
   return JSON.stringify([server, accountId])
+}
+
+export function iosOfflineDeadline(owner: string | null, server: string) {
+  const marker = readDesktopAdmission()
+  if (!marker?.rememberDevice || marker.server !== server || owner !== desktopOwnerId(server, marker.accountId)
+    || !Number.isSafeInteger(marker.validatedAt) || marker.validatedAt > Date.now()) return null
+  return marker.validatedAt + HOSTED_REMEMBERED_MARKER_TTL_MS
+}
+
+async function iosCopyIdentity(marker: DesktopAdmission, savedSession: string, profile: string) {
+  const prefix = iosOfflinePrefix()
+  const generation = offlineGeneration()
+  const owner = desktopOwnerId(marker.server, marker.accountId)
+  if (!prefix || !generation?.startsWith(prefix)) return null
+  const identity = await storedSessionIdentity(owner, savedSession, { server: marker.server, profile, generation })
+  if (!identity || String(identity.id) !== marker.accountId
+    || (iosOfflineDeadline(owner, marker.server) ?? 0) <= Date.now()) return null
+  return identity
+}
+
+async function clearIOSOfflineAccess(current: () => boolean) {
+  if (!isIOSStore || !current()) return
+  const removeCopy = async () => {
+    const generation = offlineGeneration()?.replace(/^(rebuild|deleting):/, '')
+    if (generation) await removeReplica(generation, current)
+  }
+  await Promise.allSettled([clearIOSReminders(current), removeCopy()])
 }
 
 function matchesDesktopAdmission(principal: DesktopPrincipal, marker: Pick<DesktopAdmission, 'server' | 'accountId'>): boolean {
@@ -2216,15 +2279,28 @@ async function admitDesktopAttempt(
   const { server, savedSession, identity, fingerprint } = principal
   const accountId = String(identity.id)
   const owner = desktopOwnerId(server, accountId)
-  const status = await checkDesktopSubscription(principal, op)
+  let status: DesktopSubscription = attempt.offline ? { kind: 'unavailable' } : await checkDesktopSubscription(principal, op)
   if (!op.current()) return false
-  const degraded = previous && (status.kind === 'unavailable' || status.kind === 'rateLimited')
+  if (status.kind === 'transportFailure') {
+    if (restoreStoredSession && previous?.rememberDevice && await iosCopyIdentity(previous, savedSession, fingerprint)) {
+      attempt.offline = true
+      status = { kind: 'unavailable' }
+    } else {
+      status = { kind: 'serverUnreachable' }
+    }
+  }
+  if (!op.current()) return false
+  // On iOS only the transport fallback verified against the installed copy
+  // may reopen a remembered session without a completed access check.
+  const degraded = previous && (isIOSStore ? attempt.offline : status.kind === 'unavailable' || status.kind === 'rateLimited')
   if (status.kind !== 'complete' && !degraded) {
     desktopPending = attempt
     if (status.kind === 'unfinished' || status.kind === 'refused') {
       clearDesktopAdmission()
       // A definitive refusal voids prior admission, including on the next Check again.
-      desktopPending = { ...attempt, previous: null }
+      desktopPending = isIOSStore ? null : { ...attempt, previous: null }
+      await clearIOSOfflineAccess(op.current)
+      if (!op.current()) return false
     }
     set({
       isLoading: false,
@@ -2273,9 +2349,10 @@ async function admitDesktopAttempt(
     isAuthenticated: true, isLoading: false, error: null, desktopAuthIssue: null,
     ...clearedAccountNotice,
     ...(status.kind === 'complete' ? desktopSubscriptionState(status) : {
-      subscriptionStatus: 'billing_unavailable', hostedAccess: null, desktopReadOnly: false,
+      subscriptionStatus: 'billing_unavailable', hostedAccess: null, desktopReadOnly: !!attempt.offline,
     }),
-    desktopCheckAt: selfHosted ? null : status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS,
+    desktopCheckAt: attempt.offline ? Date.now() + OFFLINE_RECHECK_MS
+      : selfHosted && !isIOSStore ? null : status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS,
   })
   return true
 }
@@ -2302,8 +2379,8 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
       if (!op.current()) return false
       const principal = await verifyDesktopPrincipal(server, savedSession, op.signal)
       if (!op.current()) return false
-      if (!principal || (previous && !matchesDesktopAdmission(principal, previous))) {
-        set({ isLoading: false, desktopAuthIssue: principal ? 'accountMismatch' : 'serverUnreachable' })
+      if (!principal || principal === 'refused' || (previous && !matchesDesktopAdmission(principal, previous))) {
+        set({ isLoading: false, desktopAuthIssue: principal && principal !== 'refused' ? 'accountMismatch' : 'serverUnreachable' })
         return false
       }
       const admitted = await admitDesktopAttempt({
@@ -2334,6 +2411,14 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
 function restoreDesktopSession(set: AuthSet) {
   return runDesktopOperation(async op => {
     if (getAdmittedDesktopSession()) return true
+    if (isIOSStore) {
+      const prefix = iosOfflinePrefix()
+      const generation = offlineGeneration()?.replace(/^(rebuild|deleting):/, '')
+      if (generation && (!prefix || !generation.startsWith(prefix))) {
+        await clearIOSOfflineAccess(op.current)
+        if (!op.current()) return false
+      }
+    }
     const pending = desktopPending
     const marker = pending?.previous ?? (pending ? null : readDesktopAdmission())
     const expected = pending ? {
@@ -2353,20 +2438,87 @@ function restoreDesktopSession(set: AuthSet) {
         set({ isLoading: false, desktopAuthIssue: 'unlockRequired' })
         return false
       }
-      const principal = await verifyDesktopPrincipal(expected.server, savedSession, op.signal)
+      let offline = false
+      const fallback = isIOSStore && restoreStored && marker?.rememberDevice
+        ? async (profile: string, username: string) => {
+          if (!op.current()) return null
+          const identity = await iosCopyIdentity(marker, savedSession, profile)
+          if (!identity || identity.username !== username) return null
+          offline = true
+          return identity
+        } : undefined
+      const principal = await verifyDesktopPrincipal(expected.server, savedSession, op.signal, fallback)
       if (!op.current()) return false
-      if (!principal || !matchesDesktopAdmission(principal, expected)) {
-        set({ isLoading: false, desktopAuthIssue: principal ? 'accountMismatch' : 'serverUnreachable' })
+      let mismatch = principal && principal !== 'refused' && !matchesDesktopAdmission(principal, expected)
+      if (fallback && principal && principal !== 'refused' && !offline && !mismatch) {
+        const owner = desktopOwnerId(expected.server, expected.accountId)
+        const stored = await storedSessionIdentity(owner, savedSession)
+        if (!op.current()) return false
+        mismatch = !stored || stored.id !== principal.identity.id || stored.loginVersion !== principal.identity.loginVersion
+          || stored.username !== principal.identity.username
+      }
+      if (!principal || principal === 'refused' || mismatch) {
+        if (isIOSStore && principal) {
+          clearDesktopAdmission()
+          await clearIOSOfflineAccess(op.current)
+          if (!op.current()) return false
+        }
+        set({ isLoading: false, desktopAuthIssue: mismatch ? 'accountMismatch' : 'serverUnreachable' })
         return false
       }
       return await admitDesktopAttempt({
-        principal, rememberDevice: expected.rememberDevice, previous: marker,
+        principal, rememberDevice: expected.rememberDevice, previous: marker, offline,
       }, op, set, restoreStored)
     } catch {
       if (op.current()) set({ isLoading: false, desktopAuthIssue: 'serverUnreachable' })
       return false
     }
   })
+}
+
+// An involuntary refusal retires the regenerable copy and reminders. Unlike
+// explicit logout, it leaves the encrypted queue for the same account.
+async function retireDesktopSession(active: DesktopAttempt, op: DesktopOperation, set: AuthSet, issue: DesktopAuthIssue) {
+  clearDesktopAdmission()
+  desktopActive = null
+  desktopPending = isIOSStore ? null : { ...active, previous: null }
+  if (isIOSStore) {
+    // Revocation cannot wait for storage. Keep the editor mounted while its
+    // latest typing goes into the same sealed queue that survives sign-in.
+    set({ desktopReadOnly: true, desktopCheckAt: null })
+    const clearing = clearIOSOfflineAccess(op.current)
+    const notes = await import('@/app/stores/use-note-store').catch(() => null)
+    if (!op.current()) return false
+    let stored = false
+    try {
+      notes?.pauseNoteEditing(true)
+      const pageText = notes?.readNoteTextOnlyInPage() ?? []
+      const held = await holdPageTextBeforeSignOut(pageText)
+      await clearing
+      if (!op.current()) return false
+      // An in-flight save or another editor may have produced a newer draft.
+      stored = held && notes?.countNoteTextOnlyInPage() === 0
+      if (stored && pageText.some(({ id }) => notes?.getHeldNoteDraft(id))) issue = 'notesKept'
+    } catch {
+      // A failed read is not proof that the page holds no text.
+    } finally {
+      notes?.pauseNoteEditing(false)
+    }
+    if (!op.current()) return false
+    if (!stored) {
+      showErrorToast(NOTE_TEXT_NOT_STORED_MESSAGE)
+      return false
+    }
+  }
+  setSessionScope(null)
+  set({
+    user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null,
+    ...clearedAccountNotice, desktopReadOnly: true, desktopCheckAt: null,
+    desktopAuthIssue: issue,
+  })
+  if (!op.current()) return false
+  await resetInMemoryAccountState('invalid-hosted-auth', op.current, op.owner).catch(() => undefined)
+  return false
 }
 
 function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) {
@@ -2376,29 +2528,36 @@ function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) 
     if (!active || getAdmittedDesktopSession() !== active.principal) return false
     const { desktopCheckAt } = get()
     if (desktopCheckAt === null) return true
-    if (!manual && Date.now() < desktopCheckAt) return false
-    const status = await checkDesktopSubscription(active.principal, op)
+    if (!manual && Date.now() < desktopCheckAt && !(active.offline && navigator.onLine)) return false
+    const { server, accountId } = active.marker
+    let refused = !!active.offline && (iosOfflineDeadline(desktopOwnerId(server, accountId), server) ?? 0) <= Date.now()
+    // Self-hosted iPhones have no billing proof. Refresh the remembered
+    // validation only after whoami confirms the same login.
+    if ((active.offline || (isIOSStore && isCustomServer(server))) && !refused) {
+      const { token, identity } = active.principal
+      const current = await checkDesktopIdentity(server, token, op.signal)
+      if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
+      if (current === 'unavailable' || current === 'invalid') {
+        set({ desktopCheckAt: Date.now() + OFFLINE_RECHECK_MS })
+        return false
+      }
+      refused = current === 'refused' || current.id !== identity.id || current.username !== identity.username
+        || current.loginVersion !== identity.loginVersion
+    }
+    const status: DesktopSubscription = refused ? { kind: 'refused' } : await checkDesktopSubscription(active.principal, op)
     if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
     if (status.kind === 'complete') {
+      active.offline = false
       active.marker = { ...active.marker, validatedAt: Date.now() }
       markDesktopAdmission(active.marker)
       set({ ...desktopSubscriptionState(status), desktopCheckAt: Date.now() + DESKTOP_CHECK_INTERVAL_MS })
       return true
     }
     if (status.kind === 'unfinished' || status.kind === 'refused') {
-      clearDesktopAdmission()
-      desktopActive = null
-      desktopPending = { ...active, previous: null }
-      setSessionScope(null)
-      set({
-        user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null,
-        ...clearedAccountNotice, desktopReadOnly: true, desktopCheckAt: null,
-        desktopAuthIssue: status.kind === 'unfinished' ? 'unfinished' : 'billingUnavailable',
-      })
-      await resetInMemoryAccountState('invalid-hosted-auth', op.current, op.owner).catch(() => undefined)
-      return false
+      return retireDesktopSession(active, op, set, status.kind === 'unfinished' ? 'unfinished' : 'billingUnavailable')
     }
-    set({ desktopCheckAt: status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS })
+    set({ desktopCheckAt: status.kind === 'rateLimited' ? status.retryAt
+      : Date.now() + (active.offline ? OFFLINE_RECHECK_MS : DESKTOP_CHECK_INTERVAL_MS) })
     return false
   })
 }
@@ -2940,6 +3099,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   login: async (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => {
     if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl, rememberDevice); return }
     const attempt = ++loginAttempt
+    const originalUser = get().user
+    const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
     const generation = captureSessionBoundary(false)
     const boundary = captureSessionBoundary()
     const stillAttempting = () => attempt === loginAttempt && generation()
@@ -2964,7 +3125,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Failed login attempts never reach this point.
       // Reset all decrypted account-scoped stores at the same verified account
       // boundary so a partial restore cannot retain the prior account's data.
-      const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
+      owner.epoch = getAccountEpoch()
       const current = () => stillAttempting() && boundary() && getAccountEpoch() === owner.epoch
       if (!(await resetInMemoryAccountState('login', current, owner)) || !current()) return
       if (!isAndroidBundle) {
@@ -3014,12 +3175,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({ etebaseLinkProof, rememberDevice: rememberDevice === true }),
         credentials: 'include',
-      })
+      }).catch(() => null)
       if (!current()) return
 
-      if (res.status === 429) {
-        await clearLocalAuthMaterial('invalid-hosted-auth', epoch => stillAttempting() && boundary() && getAccountEpoch() === epoch)
-        set({ isLoading: false, error: AUTH_RATE_LIMIT_MESSAGE }); return
+      if (!res || res.status === 429 || res.status >= 500) {
+        // Only a verified match may keep this device's cache and queued edits in place.
+        const meta = accountFingerprint ? await readLocalDataCacheMeta().catch(() => null) : null
+        if (!current()) return
+        const retainOfflineData = !!accountFingerprint && meta?.accountFingerprint === accountFingerprint
+        await clearLocalAuthMaterial('invalid-hosted-auth', current, { owner, retainOfflineData })
+        if (current()) set({ isLoading: false, error: res?.status === 429 ? AUTH_RATE_LIMIT_MESSAGE : AUTH_TEMPORARY_UNAVAILABLE_MESSAGE })
+        return
       }
       if (res.status === 404 || res.status === 409) {
         const problem = await Promise.resolve().then(() => res.json()).catch(() => null)
@@ -3068,6 +3234,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
+    } finally {
+      // An unbound tab has no logout listener to release a cancelled sign-in.
+      if (attempt === loginAttempt && !generation() && get().user === originalUser
+        && getAccountEpoch() === owner.epoch && !get().pendingSignup && get().isLoading) {
+        set({ isLoading: false, signInCancelled: true })
+      }
     }
   },
 
@@ -3111,7 +3283,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // A Log out (here or in another tab) after this point opens no 2FA code step for this unlock.
     const mfaAttempt = captureMfaAttempt()
     const boundary = captureSessionBoundary()
-    const current = () => get().user === unlockingUser && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
+    const scope = sessionScopeVersion()
+    // Billing can refresh the same account while the password is being checked.
+    const current = () => {
+      const user = get().user
+      const sameOwner = user === unlockingUser || (hostedOwner && user?.id === unlockingUser.id
+        && user.email === currentEmail && (user.etebasePrincipal ?? null) === principal
+        && user.rememberDevice === unlockingUser.rememberDevice)
+      return sameOwner && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
+    }
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
       const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl, mfaAttempt)
@@ -3132,7 +3312,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       // The account changed while signing in (logout, another account): this
       // session belongs to nobody here any more.
-      if (!current()) {
+      if (!current() || sessionScopeVersion() !== scope) {
         set({ isLoading: false })
         return
       }
@@ -3166,17 +3346,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     if (isDesktopBundle) return desktopLogout(set)
     const logoutEpoch = getAccountEpoch()
-    let departingSession: DepartingSyncSession | null = null
-    try {
-      const account = useEtebaseStore.getState().account
-      if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
-        departingSession = { serverUrl: account.serverUrl, token: account.authToken }
-      }
-    } catch {
-      // An unavailable store cannot prevent local sign-out.
-    }
+    const departingSession = captureSyncSession()
     if (!isCurrentAccountEpoch(logoutEpoch)) return
     const fingerprint = isAndroidBundle ? useEtebaseStore.getState().accountFingerprint : null
+    revokeAndroidReminders()
     const operation = beginPendingSignOut()
     departingAndroidQueue = fingerprint ? { signOutId: operation.id, fingerprint } : null
     const departingEpoch = bumpAccountEpoch()
@@ -3196,12 +3369,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const generation = captureSessionBoundary()
     const { isAuthenticated, user } = get()
     if (!isAndroidBundle || !isAuthenticated || !generation() || checkAndroidSession(user?.email, androidBoundAccount()) !== 'mismatch') return
+    const departingSession = captureSyncSession()
+    revokeAndroidReminders()
     const epoch = getAccountEpoch()
     const signedOut = (expectedEpoch: number) => generation() && get().user === null && getAccountEpoch() === expectedEpoch
     syncAdminCookie(false)
     set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
     if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
-    await deleteHostedServerSession('invalid-hosted-auth')
+    await endExplicitServerSessions(departingSession)
     if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
     // Another account's session in this account's view: its changes are not kept (#1267).
     await clearLocalAuthMaterial('invalid-hosted-auth', signedOut, { keepLocalChanges: false })
@@ -3271,7 +3446,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     try {
-      const res = await fetch(`${BILLING_API_URL}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      const { response: res, revoked } = await refreshHostedSession(current)
       if (!current()) return false
       // Only treat the session as invalid on explicit auth failures. A 5xx
       // response or network blip would otherwise log out e.g. an unverified
@@ -3283,7 +3458,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut(epoch)) return false
-        await endSessionKeepingChanges('refresh auth failure', signedOut, epoch, pageText)
+        await endSessionKeepingChanges('refresh auth failure', signedOut, epoch, pageText, !revoked)
         return false
       }
       if (!res.ok) {
@@ -3319,7 +3494,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const owner: AccountBoundaryOwner = { epoch, etebaseDestroyed: false }
         const owned = () => generation() && get().user === originalUser && getAccountEpoch() === owner.epoch
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
-        if (!(await resetInMemoryAccountState('login', owned, owner)) || !owned()) return false
+        if (!(await resetInMemoryAccountState('restore', owned, owner)) || !owned()) return false
       }
       syncAdminCookie(isAdmin, rememberDevice)
       markHostedValidation(data.id, rememberDevice)
@@ -3396,14 +3571,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null })
     let confirmedRefreshRetrySequence = false
     // Each request below, and the body read that follows it, has its own deadline.
-    let deadline = billingRequestDeadline()
+    let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
-      let res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        signal: deadline.signal,
-      })
+      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal)
 
       // Three total requests; only this exact transient problem retries.
       for (let attempt = 1; ; attempt += 1) {
@@ -3436,15 +3606,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current()) return
 
         try {
-          deadline = billingRequestDeadline()
+          deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
           // Do not capture or replay a Cookie header. The browser attaches
           // whichever cookies it currently owns when each request starts.
-          res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            signal: deadline.signal,
-          })
+          ;({ response: res, revoked } = await refreshHostedSession(current, deadline.signal))
         } catch {
           if (!current()) return
           set({ isLoading: false, error: AUTH_REFRESH_RETRY_MESSAGE })
@@ -3483,7 +3648,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current()) return
         const isAdmin = data.isAdmin === true
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
-        if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('login', current, owner)) || !current())) return
+        if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('restore', current, owner)) || !current())) return
         syncAdminCookie(isAdmin, rememberDevice)
         markHostedValidation(data.id, rememberDevice)
         set({
@@ -3506,7 +3671,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut()) return
-        await endSessionKeepingChanges('restore auth failure', signedOut, owner.epoch)
+        await endSessionKeepingChanges('restore auth failure', signedOut, owner.epoch, [], !revoked)
       } else if (res.status === 429) {
         syncAdminCookie(false)
         if (isAndroidBundle && androidBoundAccount() !== null) {
@@ -3664,11 +3829,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const signedOut = (epoch = owner.epoch) => generation() && get().user === null && getAccountEpoch() === epoch
 
     // Each request below, and the body read that follows it, has its own deadline.
-    let deadline = billingRequestDeadline()
+    let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
       // Sequential: the refresh is validated before the subscription is read, and state is
       // applied only if BOTH succeed.
-      const refreshRes = await fetch(`${BILLING_API_URL}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' }, signal: deadline.signal })
+      const { response: refreshRes, revoked } = await refreshHostedSession(current, deadline.signal)
       if (!current()) return false
       if (refreshRes.status === 401 || refreshRes.status === 403 || (refreshRes.status >= 400 && refreshRes.status < 500 && refreshRes.status !== 429)) {
         const pageText = await readPageTextAtSessionEnd()
@@ -3676,7 +3841,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut()) return false
-        await endSessionKeepingChanges('retry auth failure', signedOut, owner.epoch, pageText)
+        await endSessionKeepingChanges('retry auth failure', signedOut, owner.epoch, pageText, !revoked)
         return false
       }
       if (!refreshRes.ok) return false
@@ -3707,7 +3872,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current() || !latest() || get().user?.id !== refreshData.id) return
         set({ ...failExpiryClaim(get().trialExpiryRefreshClaim, refreshData.id, owner.epoch, sequence) })
       }
-      deadline = billingRequestDeadline()
+      deadline = billingRequestDeadline(SUBSCRIPTION_TIMEOUT_MS)
       const subRes = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include', signal: deadline.signal }).catch(err => {
         failOwnedExpiryClaim()
         throw err
@@ -3726,8 +3891,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // `owner` and checks request ownership at every checkpoint, so a newer read stops it
       // before any teardown; recheck after resuming, since microtasks queued by the reset run first.
       const ownedLatest = () => current() && latest()
-      if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('login', ownedLatest, owner)) || !ownedLatest())) return false
       settleSessionMaterial(rememberDevice ? { kind: 'device', owner: refreshData.id } : retryUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: refreshData.id })
+      if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('restore', ownedLatest, owner)) || !ownedLatest())) return false
       if (rememberDevice) await dropForeignStoredSession(refreshData.id, ownedLatest)
       else await dropDurableMaterialAfterConfirmedTabOnly(ownedLatest)
       if (!ownedLatest()) return false
@@ -3832,10 +3997,18 @@ function signedOutElsewhere(): void {
   // signed-out publication starts, until destroy() takes the boundary with the account.
   const epoch = getAccountEpoch()
   syncSignedOutElsewhereState()
-  void import('@/app/stores/use-etebase-store').then((etebase) => {
+  void import('@/app/stores/use-note-store').catch(() => null).then((notes) => {
     // Only the account bound under the lost generation, and only while no newer boundary began.
-    const state = etebase.useEtebaseStore.getState()
-    if (boundLogoutGeneration() !== generation || getAccountEpoch() !== epoch) return
+    const current = () => boundLogoutGeneration() === generation && getAccountEpoch() === epoch
+    if (!current()) return
+    try {
+      notes?.resetNoteLifecycle()
+      if (current()) notes?.useNoteStore.setState({ notes: [], syncStatus: 'synced' })
+    } catch {
+      logger.warn('[auth-store] Failed to clear notes after a logout elsewhere')
+    }
+    const state = useEtebaseStore.getState()
+    if (!current()) return
     // Without a published account there is nothing to tear down; the binding still ends here.
     if (!state.account) {
       releaseLogoutGeneration()
@@ -3847,7 +4020,7 @@ function signedOutElsewhere(): void {
       logger.warn('[auth-store] Failed to end an account signed out in another tab:', err)
     }
   }).catch((err) => {
-    logger.warn('[auth-store] Failed to load the Etebase store after a logout elsewhere:', err)
+    logger.warn('[auth-store] Failed to finish a logout elsewhere:', err)
   }).finally(() => {
     signedOutElsewhereInFlight = false
   })
@@ -3880,12 +4053,22 @@ let refusedSessionKeptSignedInEpoch: number | null = null
  * session stays, as before. Returns true when that session end, or another session
  * end without Log out, runs or already ran for this account, false when it
  * does not apply (a request made for an earlier account, no account, a Log
- * out under way, the desktop app).
+ * out under way, or the desktop app outside iOS). On iOS the editor stays
+ * read-only if this device cannot store its text, even after access is revoked.
  */
 export function endSessionAfterSyncRefusal(accountEpoch = getAccountEpoch()): boolean {
-  if (isDesktopBundle || typeof window === 'undefined') return false
+  if (typeof window === 'undefined') return false
   const epoch = getAccountEpoch()
   if (epoch !== accountEpoch || hasLostLogoutGeneration() || readPendingSignOut() !== null) return false
+  if (isDesktopBundle) {
+    const active = desktopActive
+    if (!isIOSStore || !active || getAdmittedDesktopSession() !== active.principal) return false
+    // A pending access refresh must not republish a marker after a sync 401.
+    cancelDesktopOperations()
+    clearDesktopAdmission()
+    void runDesktopOperation(op => retireDesktopSession(active, op, useAuthStore.setState, 'unlockRequired'))
+    return true
+  }
   // Its note text or changes could not be kept, so this refused session stays, as before #1267:
   // each refused write shows its own error, and the text stays in its editor.
   if (refusedSessionStaysEpoch === epoch) return false

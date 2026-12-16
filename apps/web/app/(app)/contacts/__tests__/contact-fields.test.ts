@@ -13,6 +13,14 @@ describe.each(['3.0', '4.0'])('vCard %s contact fields', version => {
     return deserializeContact(['BEGIN:VCARD', 'VERSION:' + version, 'UID:field-test', 'FN:Ada', ...lines, 'END:VCARD'].join('\r\n'))
   }
 
+  it.each(['Al,Lex', 'Al\\, Jr.,Lex', 'Al\\\\,Lex'])('keeps nickname separators when editing %s', names => {
+    const source = contact(['NICKNAME:' + names])
+    const [row] = extendedRows(source.unknownProperties!)
+    const next = changeProperty(source.unknownProperties!, 'nickname', row!.index, { value: row!.value.replace('Lex', 'Lexie') })
+    expect(deserializeContact(serializeContact({ ...source, unknownProperties: next })).unknownProperties)
+      .toEqual(['NICKNAME:' + names.replace('Lex', 'Lexie')])
+  })
+
   it.each(Object.entries(properties))('preserves %s across a note edit and updates just its value', (name, property) => {
     const source = contact([...values, property + ';LANGUAGE=it:Original'])
     const wire = serializeContact({ ...source, notes: 'Updated' })

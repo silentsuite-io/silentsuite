@@ -345,6 +345,7 @@ describe('Place form values', () => {
     expect(placeSlotStart('2026-11-18', '13:30', 'UTC')).toEqual(new Date('2026-11-18T13:30:00Z'))
     expect(placeSlotStart('2026-11-18', '13:30', 'Europe/Berlin')).toEqual(new Date('2026-11-18T12:30:00Z'))
     expect(placeSlotStart('', '13:30', 'UTC')).toBeNull()
+    expect(placeSlotStart('2026-03-08', '02:30', 'America/New_York')).toBeNull()
     expect(placeSlotStart('2026-11-18', '', 'UTC')).toBeNull()
   })
 

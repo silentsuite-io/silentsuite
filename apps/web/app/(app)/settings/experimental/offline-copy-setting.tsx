@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useLocale, useTranslations } from 'next-intl'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useAndroidPresentation } from '@/app/lib/android-presentation'
@@ -98,7 +99,7 @@ export function OfflineCopySetting() {
           className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500" />
       </div>
       <p id="offline-copy-description" className="text-sm text-[rgb(var(--muted))]">
-        {t(isAndroidBundle ? 'androidDescription' : 'description')}
+        {t(isAndroidBundle ? 'androidDescription' : isIOSStore ? 'iphoneDescription' : 'description')}
       </p>
       {status && <p role="status" className="text-sm text-[rgb(var(--muted))]">
         {status} {last > 0 && !changed && !busy && t('lastSynced', {

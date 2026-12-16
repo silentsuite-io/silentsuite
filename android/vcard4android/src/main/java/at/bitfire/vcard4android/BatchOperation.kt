@@ -10,10 +10,24 @@ package at.bitfire.vcard4android
 
 import android.content.*
 import android.net.Uri
+import android.os.Parcel
 import android.os.RemoteException
 import android.os.TransactionTooLargeException
 import java.util.*
 import java.util.logging.Level
+
+class ProviderRowTooLargeException : ContactsStorageException("Provider row exceeds the transaction limit")
+
+// Leave room for Binder framing. Splitting a batch cannot make an individual row smaller.
+fun checkProviderRow(row: android.os.Parcelable) {
+    val parcel = Parcel.obtain()
+    try {
+        row.writeToParcel(parcel, 0)
+        if (parcel.dataSize() > 900 * 1024) throw ProviderRowTooLargeException()
+    } finally {
+        parcel.recycle()
+    }
+}
 
 class BatchOperation(
         private val providerClient: ContentProviderClient
@@ -42,6 +56,8 @@ class BatchOperation(
     }
 
     fun commit(): Int {
+        // Check every row before any prefix can commit, including deletes in an update.
+        for (operation in queue) checkProviderRow(operation.build())
         var affected = 0
         if (!queue.isEmpty())
             try {

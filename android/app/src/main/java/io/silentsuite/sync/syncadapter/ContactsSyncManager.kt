@@ -58,7 +58,6 @@ import java.util.logging.Level
  */
 class ContactsSyncManager
 constructor(context: Context, account: Account, settings: AccountSettings, extras: Bundle, authority: String, private val provider: ContentProviderClient, result: SyncResult, localAddressBook: LocalAddressBook, private val remote: HttpUrl) : SyncManager<LocalAddress>(context, account, settings, extras, authority, result, localAddressBook.url, CollectionInfo.Type.ADDRESS_BOOK, localAddressBook.mainAccount.name) {
-    private val resourceDownloader: ResourceDownloader
 
     protected override val syncErrorTitle: String
         get() = context.getString(R.string.sync_error_contacts, account.name)
@@ -68,7 +67,6 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
 
     init {
         localCollection = localAddressBook
-        resourceDownloader = ResourceDownloader(context)
     }
 
     /**
@@ -150,7 +148,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 Logger.log.info("Stopping a replay whose address book generation changed before its pending memberships were merged")
                 throw InterruptedException()
             }
-            LocalGroup.applyPendingMemberships(localAddressBook(), keepLocalChanges = true)
+            // After a partial listing, some of the referenced contacts may still be missing.
+            if (!retryingItems)
+                LocalGroup.applyPendingMemberships(localAddressBook(), keepLocalChanges = true)
         }
         propagateLabelGroupEdits()
         // Membership-only edits queue their groups for this batch, before findDirty takes its snapshot.
@@ -244,7 +244,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         if (cached == null || cached.item.isDeleted)
             throw ContactsStorageException("Authoritative cached read-only contact is unavailable")
 
-        val remote = Contact.fromReader(StringReader(cached.content), resourceDownloader)
+        val remote = Contact.fromReader(StringReader(cached.content), null)
         if (remote.isEmpty())
             throw ContactsStorageException("Authoritative cached read-only contact is invalid")
 
@@ -280,6 +280,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
      * this run, which lists the address book from the start to obtain one.
      */
     private val heldIds = HashSet<Long>()
+    private val awaitingLabels = HashSet<Long>()
 
     /**
      * Before any upload, restores the label memberships of rows not (or not completely) projected, from the
@@ -289,6 +290,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
      */
     private fun reconcileCategoryProjection() {
         heldIds.clear()
+        awaitingLabels.clear()
         listedUnusableIds.clear()
         if (cachedCollection.col.accessLevel == CollectionAccessLevel.ReadOnly)
             return
@@ -331,8 +333,10 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 recovered++
             } else if (candidate.dirty && !candidate.released)
                 heldIds += candidate.id
-            else
+            else {
+                awaitingLabels += candidate.id
                 waiting++
+            }
         }
         if (recovered > 0 || heldIds.isNotEmpty() || waiting > 0)
             Logger.log.info("Label projection: $recovered recovered from the cache, ${heldIds.size} held, $waiting awaiting delivery")
@@ -403,9 +407,10 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
             return false
         val addressBook = localAddressBook()
         val uri = ContentUris.withAppendedId(ContactsContract.Groups.CONTENT_URI, local.id ?: return false)
-        return addressBook.provider!!.query(addressBook.syncAdapterURI(uri), arrayOf(ContactsContract.Groups.DIRTY), null, null, null)?.use { cursor ->
-            cursor.moveToNext() && cursor.getInt(0) != 0
-        } ?: false
+        return addressBook.provider!!.query(addressBook.syncAdapterURI(uri), arrayOf(
+            ContactsContract.Groups.DIRTY, ContactsContract.Groups.DELETED), null, null, null)?.use { cursor ->
+            cursor.moveToNext() && (cursor.getInt(0) != 0 || cursor.getInt(1) != 0)
+        } ?: throw ContactsStorageException("Could not check group changes")
     }
 
     @Throws(ContactsStorageException::class)
@@ -474,12 +479,22 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return localCollection as LocalAddressBook
     }
 
+    override fun hasLocalChange(item: Item): Boolean =
+        localCollection!!.findByFilename(item.uid)?.let(::isDirty) == true
+
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
+        if (canReuse(item) && local is LocalContact && local.eTag == item.etag &&
+            local.id?.let { it in awaitingLabels } != true && !isDirty(local)) return
+        val contact = if (item.isDeleted) null else {
+            val reader = StringReader(String(item.content))
+            decodeRemoteItem { Contact.fromReader(reader, null) }
+        }
+
         // A held edit takes the listed item's labels as its basis; the rules below then keep the edit itself.
         if (local is LocalContact && !item.isDeleted && local.id?.let { it in heldIds } == true) {
-            val listed = Contact.fromReader(StringReader(String(item.content)), null).firstOrNull()
+            val listed = contact
             if (listed != null && !listed.group) {
                 local.replaceCategoryProjection(listed.categories)
                 heldIds -= local.id!!
@@ -498,24 +513,13 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
             Logger.log.info("Keeping a local change made during this listing for the next upload")
             // A locally edited group still takes the server's member list as its merge baseline.
             if (local is LocalGroup)
-                Contact.fromReader(StringReader(String(item.content)), resourceDownloader).firstOrNull()
+                contact
                     ?.takeIf { it.group }
                     ?.let { local.stagePendingMembers(it) }
             return
         }
 
-        if (!item.isDeleted) {
-            val inputReader = StringReader(String(item.content))
-
-            val contacts = Contact.fromReader(inputReader, resourceDownloader)
-            if (contacts.size == 0) {
-                Logger.log.warning("Received VCard without data, ignoring")
-                return
-            } else if (contacts.size > 1) {
-                Logger.log.warning("Received multiple VCALs, using first one")
-            }
-
-            val contact = contacts[0]
+        if (contact != null) {
             processContact(item, contact, local)
         } else {
             if (local != null) {
@@ -549,14 +553,10 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
                 syncResult.stats.numUpdates++
 
             } else {
-                // group has become an individual contact or vice versa
-                try {
-                    local.delete()
-                    local = null
-                } catch (e: CalendarStorageException) {
-                    // CalendarStorageException is not used by LocalGroup and LocalContact
-                }
-
+                // Insert the replacement before deleting the old type so an oversized row leaves it intact.
+                val replacement = processContact(item, newData, null)
+                local.delete()
+                return replacement
             }
         }
 
@@ -581,7 +581,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return local
     }
 
-    // downloader helper class
+    // Used by local import only. Sync must never contact hosts named in a vCard.
 
     class ResourceDownloader(internal var context: Context) : Contact.Downloader {
 

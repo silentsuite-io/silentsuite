@@ -1,4 +1,4 @@
-import { useAuthStore, reminderDeadline } from '../stores/use-auth-store'
+import { useAuthStore, reminderDeadline, iosOfflineDeadline } from '../stores/use-auth-store'
 import { useEtebaseStore } from '../stores/use-etebase-store'
 import { AccountBoundaryChangedError, boundLogoutGeneration, captureSessionBoundary, getAccountEpoch, isCurrentAccountEpoch } from './account-epoch'
 import { androidBoundAccount, checkAndroidSession, isAndroidBundle } from './android-bundle'
@@ -6,11 +6,11 @@ import { androidOfflineBinding } from './android-presentation'
 import { readMeta, sealedPayloadDigest } from './data-cache'
 import { isDesktopBundle } from './desktop-bundle'
 import { isIOSStore } from './ios-store'
-import { offlineGeneration, wipeOfflineGeneration } from './offline-generation'
+import { iosOfflinePrefix, offlineGeneration, wipeOfflineGeneration } from './offline-generation'
 import { ANDROID_REPLICA_ACCOUNT, devicePurposeKey, secureGetSessionWithIdentity, readReplicaName, removeReplica, REPLICA_KEY, saveReplicaName, type PurposeKey } from './secure-storage'
 import { isUserSelfHosted } from './self-hosted'
 import { normalizeServerUrl } from './server-url'
-import { getDeviceOwner, getSessionScope, NAME_STORE_KEYS, publishPrivateNames, sessionScopeVersion } from './session-scope'
+import { admittedPreference, ownedPreference, getDeviceOwner, getSessionScope, NAME_STORE_KEYS, publishPrivateNames, sessionScopeVersion } from './session-scope'
 import { fetchWhoami, serverBase } from './sync-session-identity'
 
 type Sealed = { iv: Uint8Array<ArrayBuffer>; ct: ArrayBuffer }
@@ -56,7 +56,9 @@ async function loadNames(access: OfflineAccess) {
 }
 
 function deviceContext() {
-  if (isDesktopBundle || isIOSStore || getSessionScope() !== 'device') return null
+  if ((isDesktopBundle && !isIOSStore) || getSessionScope() !== 'device') return null
+  const prefix = isIOSStore ? iosOfflinePrefix() : ''
+  if (prefix === null) return null
   const binding = boundLogoutGeneration()
   const { account, accountFingerprint } = useEtebaseStore.getState()
   if (!binding || !account?.authToken || !account.serverUrl || !accountFingerprint) return null
@@ -64,6 +66,8 @@ function deviceContext() {
   const owner = getDeviceOwner()
   const androidBinding = isAndroidBundle ? androidOfflineBinding(accountFingerprint) : null
   if (isAndroidBundle && (!androidBinding || !owner)) return null
+  const deadline = () => isIOSStore ? iosOfflineDeadline(owner, serverBase(server))
+    : owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
   const scope = sessionScopeVersion()
   const boundary = captureSessionBoundary(true, binding.value)
   const eligible = (principal?: number) => {
@@ -73,8 +77,10 @@ function deviceContext() {
       && (!isAndroidBundle || androidOfflineBinding(accountFingerprint) === androidBinding)
       && scope === sessionScopeVersion() && live.account === account && live.accountFingerprint === accountFingerprint
       && serverBase(normalizeServerUrl(localStorage.getItem('silentsuite-server-url') ?? '')) === serverBase(server)
-      && isUserSelfHosted(server) === (owner === null) && isAuthenticated && user?.id === (owner ?? 'self-hosted')
-      && (owner === null || (user.rememberDevice === true && (reminderDeadline(owner) ?? 0) > Date.now()
+      && (!isIOSStore || (iosOfflinePrefix() === prefix && owner !== null))
+      && (isIOSStore || isUserSelfHosted(server) === (owner === null))
+      && isAuthenticated && user?.id === (isUserSelfHosted(server) ? 'self-hosted' : owner)
+      && (owner === null || (user.rememberDevice === true && (deadline() ?? 0) > Date.now()
         && (!principal || user.etebasePrincipal == null || user.etebasePrincipal === String(principal))))
   }
 
@@ -84,7 +90,7 @@ function deviceContext() {
     return saved.authToken && saved.serverUrl === server && saved.authToken === account.authToken
       && getAccountFingerprint(saved) === accountFingerprint ? saved : null
   }
-  return { eligible, matches, owner, server, accountFingerprint, androidBinding }
+  return { eligible, matches, owner, server, accountFingerprint, androidBinding, prefix, deadline }
 }
 
 // The protected route runs before the SDK store and native home policy mount.
@@ -165,9 +171,10 @@ export async function admitOfflineCopy(enable = false) {
     if (enable ? marker !== null : !marker) return null
     if ((await readMeta())?.accountFingerprint !== accountFingerprint || !eligible()) return null
     const rebuildFrom = marker?.startsWith('rebuild:') ? marker.slice('rebuild:'.length) : undefined
+    if (marker && !(rebuildFrom ?? marker).startsWith(device.prefix)) return null
     if (rebuildFrom && !await wipeOfflineGeneration(rebuildFrom)) return null
     const creating = enable || !!rebuildFrom
-    const generation = creating ? crypto.randomUUID() : marker!
+    const generation = creating ? device.prefix + crypto.randomUUID() : marker!
     let admitted = false
     let retired = false
     const current = () => {
@@ -183,7 +190,7 @@ export async function admitOfflineCopy(enable = false) {
     const originals = new Map<string, string | null>()
     const preparing = () => current() || (creating && eligible() && offlineGeneration() === marker
       && [...originals].every(([name, value]) => localStorage.getItem(name) === value))
-    const expires = owner === null ? Number.MAX_SAFE_INTEGER : reminderDeadline(owner)
+    const expires = device.deadline()
     if (!expires) return null
     const profile = device.androidBinding
       ? await sealedPayloadDigest(['android-replica-v1', accountFingerprint, device.androidBinding])
@@ -209,8 +216,9 @@ export async function admitOfflineCopy(enable = false) {
         }
         if (rebuildFrom) return names
         for (const name of NAME_STORE_KEYS) {
-          const value = localStorage.getItem(name)
-          originals.set(name, value)
+          const raw = localStorage.getItem(name)
+          originals.set(name, raw)
+          const value = admittedPreference(name, raw)
           if (value !== null) names.set(name, await records(fresh, preparing, accountFingerprint).seal(nameId(name), new TextEncoder().encode(value)))
         }
         return names
@@ -246,7 +254,7 @@ export async function admitOfflineCopy(enable = false) {
         if (!removed || !eligible() || offlineGeneration()) return false
         for (const [name, value] of values) {
           if (!eligible() || offlineGeneration()) return false
-          localStorage.setItem(name, value)
+          localStorage.setItem(name, ownedPreference(name, value, owner))
           if (offlineGeneration()) localStorage.removeItem(name)
         }
         return true

@@ -475,7 +475,7 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
             }
             if (stored.items[uid]?.let { revisionOf(it.body) } == revisionOf(item)) continue
             stored.items.remove(uid)
-            stored.items[uid] = StoredItem(item.filterKeys { it != "etag" }, ++counter)
+            stored.items[uid] = StoredItem(itemOut(item), ++counter)
             stored.itemStoken = "i$counter"
             stored.changedAt = counter
         }
@@ -485,13 +485,19 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
     @Suppress("UNCHECKED_CAST")
     private fun revisionOf(item: Map<String, Any?>): String? = (item["content"] as? Map<String, Any?>)?.get("uid") as? String
 
+    // CollectionItemOut returns explicit null even when the JS upload omits encryptionKey.
+    private fun itemOut(item: Map<String, Any?>) = LinkedHashMap(item).apply {
+        remove("etag")
+        if ("encryptionKey" !in this) put("encryptionKey", null)
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun collectionOut(stored: StoredCollection): Map<String, Any?> = linkedMapOf(
         "collectionType" to stored.body["collectionType"],
         "collectionKey" to stored.body["collectionKey"],
         "accessLevel" to stored.accessLevel,
         "stoken" to stored.itemStoken,
-        "item" to (stored.body["item"] as Map<String, Any?>).filterKeys { it != "etag" },
+        "item" to itemOut(stored.body["item"] as Map<String, Any?>),
     )
 
     @Suppress("UNCHECKED_CAST")

@@ -21,7 +21,7 @@ import android.provider.ContactsContract.RawContacts
 import at.bitfire.vcard4android.BatchOperation
 import at.bitfire.vcard4android.CachedGroupMembership
 import at.bitfire.vcard4android.Contact
-import at.bitfire.vcard4android.ContactsStorageException
+import at.bitfire.vcard4android.ProviderRowTooLargeException
 import io.silentsuite.sync.App
 import java.io.StringReader
 
@@ -234,18 +234,23 @@ internal object ContactLabelReproduction {
         val oversized = parse(card("p9", "CATEGORIES:Work")).apply {
             unknownProperties = "BEGIN:VCARD\r\nVERSION:4.0\r\nX-BIG:${"x".repeat(800_000)}\r\nEND:VCARD\r\n"
         }
-        val failure = try {
-            ab.findContactByID(id).also { it.eTag = "p9-etag-B" }.update(oversized)
-            null
-        } catch (e: Exception) {
-            e
-        }
-        fixture(failure != null) { "the oversized update was accepted; the real split prefix is not reachable here" }
-        val causes = generateSequence<Throwable>(failure) { it.cause }.toList()
-        fixture(causes.any { it is ContactsStorageException && it.message?.contains("data row too large") == true }) {
-            "the oversized update failed for another reason: ${causes.map { "${it.javaClass.name}: ${it.message}" }}"
-        }
-        fixture(rawString(ab, id, RawContacts.SYNC2) == "p9-etag-B") { "the split committed no prefix (raw row did not take revision B)" }
+        val pending = ab.findContactByID(id).also { it.eTag = "p9-etag-B" }
+        val failure = runCatching { pending.update(oversized) }.exceptionOrNull()
+        fixture(failure is ProviderRowTooLargeException) { "expected oversized row rejection, got $failure" }
+        c.expect("p9-etag-1", rawString(ab, id, RawContacts.SYNC2), "revision after pre-check rejection")
+        certified(ab, id, c, "after pre-check rejection")
+        c.expect(listOf("Family"), uploadCategories(ab, id), "labels after pre-check rejection")
+
+        // Preflight prevents this oversized row from forcing a split. Commit only the production
+        // raw-row operation to exercise interruption before the membership rows and certification.
+        val uri = ab.syncAdapterURI(ContentUris.withAppendedId(RawContacts.CONTENT_URI, id))
+        val prefix = BatchOperation.CpoBuilder.newUpdate(uri)
+        LocalContact::class.java.getDeclaredMethod(
+            "buildContact", BatchOperation.CpoBuilder::class.java, java.lang.Boolean.TYPE
+        )
+            .apply { isAccessible = true }.invoke(pending, prefix, true)
+        BatchOperation(ab.requireProvider()).enqueue(prefix).commit()
+        fixture(rawString(ab, id, RawContacts.SYNC2) == "p9-etag-B") { "the prefix did not commit (raw row did not take revision B)" }
         c.check(rawString(ab, id, RawContacts.SYNC4) == null) { "a committed prefix leaves a previously certified row uncertified" }
         ab.findContactByID(id).also { it.eTag = "p9-etag-B" }.update(parse(card("p9", "CATEGORIES:Work")))
         certified(ab, id, c, "after retry")

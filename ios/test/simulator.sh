@@ -24,6 +24,7 @@ pair=$(xcrun simctl list devices available -j | jq -er '
     .key as $runtime | .value[] | select(.name | startswith("iPhone")) |
     [$runtime, .deviceTypeIdentifier]] | sort | last | @tsv')
 echo "$pair"
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
 device=$(xcrun simctl create SilentSuite "${pair#*$'\t'}" "${pair%%$'\t'*}")
 xcrun simctl bootstatus "$device" -b
 xcrun simctl keychain "$device" add-root-cert "$scratch/ca/ca.pem"

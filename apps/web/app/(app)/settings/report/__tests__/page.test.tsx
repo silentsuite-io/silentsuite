@@ -4,6 +4,8 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import ReportProblemPage from '../page'
 import { NO_DESCRIPTION, formatDiagnostics } from '@/app/lib/problem-report'
 
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }))
+
 const RELAY = 'https://relay.test/v1/reports'
 
 const state = vi.hoisted(() => ({
@@ -339,6 +341,23 @@ describe('recent activity on the report form', () => {
     expect(screen.getByLabelText('Problem')).toBeChecked()
     fireEvent.change(screen.getByLabelText('Description (optional)'), { target: { value: 'Cannot load.' } })
   }
+  it('follows a failure link in place without restoring cleared text or opting back in', async () => {
+    window.history.replaceState(null, '', '/settings/report')
+    const form = renderWithIntl(<ReportProblemPage />)
+    const box = await screen.findByLabelText(/Include recent activity log/)
+    await waitFor(() => expect(box).toBeEnabled())
+    window.history.replaceState(null, '', '/settings/report?reason=domain&domains=contacts')
+    form.rerender(<ReportProblemPage />)
+    expect(screen.getByLabelText('Summary')).toHaveValue('My contacts could not be loaded')
+    expect(box).toBeChecked()
+    fireEvent.click(box)
+    fireEvent.change(screen.getByLabelText('Summary'), { target: { value: '' } })
+    window.history.replaceState(null, '', '/settings/report?reason=sync')
+    form.rerender(<ReportProblemPage />)
+    expect(box).not.toBeChecked()
+    expect(screen.getByLabelText('Summary')).toHaveValue('')
+  })
+
   it('uses one preview for Send, Copy and Email, including after an old relay rejects the field', async () => {
     await showReport()
     activity.access.mockResolvedValue({ ...recent, log: { version: 1, entries: [] } })

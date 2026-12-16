@@ -39,7 +39,7 @@ tests = sorted(
     for class_name, methods in ledger["classes"].items()
     for method in methods
 )
-if len(tests) != 367 or len(set(tests)) != 367:
+if len(tests) != 376 or len(set(tests)) != 376:
     raise SystemExit(f"bad canonical runtime ledger size: {len(tests)}")
 
 mixed = [tuple(pair) for pair in ledger["shards"]["29:mixed"]]
@@ -62,7 +62,7 @@ api29_partition = [mixed, requested, api29_account_dashboard] + [owned(api29_gro
 api29_pairs = [pair for part in api29_partition for pair in part]
 if ledger["shards"]["29:remaining"] != "canonical-minus-mixed":
     raise SystemExit("unsupported API 29 coverage contract")
-if [len(part) for part in api29_partition] != [1, 1, 39, 20, 94, 212]:
+if [len(part) for part in api29_partition] != [1, 1, 39, 24, 99, 212]:
     raise SystemExit(f"bad API 29 partition sizes: {[len(part) for part in api29_partition]}")
 if len(api29_pairs) != len(set(api29_pairs)) or set(api29_pairs) != set(tests):
     raise SystemExit("API 29 execution shards are not a disjoint cover of the canonical runtime ledger")
@@ -85,11 +85,11 @@ expected = {
     "29:mixed": 1,
     "29:requested": 1,
     "29:account-dashboard": 39,
-    "35:all": 367,
+    "35:all": 376,
     "36:account-dashboard": 34,
-    "36:first-run-setup": 20,
+    "36:first-run-setup": 24,
     "36:launcher-recovery": 7,
-    "36:sibling-routes": 94,
+    "36:sibling-routes": 99,
     "36:status-routes": 212,
 }[mode]
 if len(selected) != expected:
@@ -274,10 +274,43 @@ print(f"validated {len(expected)} focused runtime scenario records")
 PY
 }
 
+prepare_api29_runtime() {
+  # Android 10 can start Zygote with the 16 MiB fallback before Ranchu sets
+  # dalvik.vm.heapsize on boot. Recreate it once with the settled AVD settings
+  # on the disposable CI emulator, before installing or running any tests.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    device_profile before-restart
+    timeout --kill-after=5s 120s adb -e shell '
+      set -e
+      test "$(getprop ro.kernel.qemu)" = 1
+      test "$(getprop ro.build.version.sdk)" = 29
+      test "$(getprop sys.boot_completed)" = 1
+      test -n "$(getprop dalvik.vm.heapsize)"
+      old=$(pidof zygote)
+      test -n "$old"
+      su 0 setprop sys.boot_completed 0
+      test "$(getprop sys.boot_completed)" = 0
+      su 0 setprop ctl.restart zygote
+      until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done
+      new=$(pidof zygote)
+      test -n "$new"
+      # pidof can also see a fork before it gets its own process name.
+      for pid in $old; do
+        case " $new " in
+          *" $pid "*) echo "Zygote PID $pid survived restart" >&2; exit 1 ;;
+        esac
+      done
+      echo "API 29 Zygote changed from $old to $new after boot"
+      input keyevent 82
+    '
+  fi
+}
+
 if [[ "${api_level}:${shard}" == "29:mixed" ]]; then
   timeout --signal=TERM --kill-after=10s 600s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${mixed_selector}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:account-dashboard" ]]; then
+  prepare_api29_runtime
   temp_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
   mkdir -p "${temp_root}"
   requested_results="$(mktemp -d "${temp_root%/}/pr567-api29-requested.XXXXXX")"
@@ -328,38 +361,11 @@ elif [[ "${api_level}:${shard}" == "29:first-run-setup" ]]; then
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_first_run_setup_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:status-routes" ]]; then
-  # Android 10 can start Zygote with the 16 MiB fallback before Ranchu sets
-  # dalvik.vm.heapsize on boot. Recreate it once with the settled AVD settings
-  # on the disposable CI emulator, before installing or running any tests.
-  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
-    device_profile before
-    timeout --kill-after=5s 120s adb -e shell '
-      set -e
-      test "$(getprop ro.kernel.qemu)" = 1
-      test "$(getprop ro.build.version.sdk)" = 29
-      test "$(getprop sys.boot_completed)" = 1
-      test -n "$(getprop dalvik.vm.heapsize)"
-      old=$(pidof zygote)
-      test -n "$old"
-      su 0 setprop sys.boot_completed 0
-      test "$(getprop sys.boot_completed)" = 0
-      su 0 setprop ctl.restart zygote
-      until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done
-      new=$(pidof zygote)
-      test -n "$new"
-      # pidof can also see a fork before it gets its own process name.
-      for pid in $old; do
-        case " $new " in
-          *" $pid "*) echo "Zygote PID $pid survived restart" >&2; exit 1 ;;
-        esac
-      done
-      echo "API 29 Zygote changed from $old to $new after boot"
-      input keyevent 82
-    '
-  fi
+  prepare_api29_runtime
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_status_routes_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:sibling-routes" ]]; then
+  prepare_api29_runtime
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_sibling_routes_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "35:all" ]]; then

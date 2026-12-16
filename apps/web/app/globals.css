@@ -728,7 +728,7 @@
    --------------------------------------------------------------------------- */
 .sx-silentsuite-calendar .sx__current-time-indicator {
   height: 2px;
-  background: rgb(var(--primary));
+  background: rgb(var(--primary-text));
   border: none;
   position: relative;
   z-index: 10;
@@ -743,7 +743,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: rgb(var(--primary));
+  background: rgb(var(--primary-text));
 }
 
 /* ---------------------------------------------------------------------------
@@ -1013,11 +1013,11 @@ body.is-drag-moving * {
   }
 }
 
-/* Below md the calendar's add button (bottom-20 and h-14, FloatingAddButton.tsx) sits just above
+/* Below md the calendar's add button (h-14, FloatingAddButton.tsx) sits just above
    the nav, so the toast stack goes above the button instead of over it. */
 @media not all and (min-width: 768px) {
   body:has([data-floating-add]) [data-toast-stack] {
-    bottom: max(calc(5rem + 3.5rem + 0.5rem), calc(var(--bottom-nav-height, 0px) + 1rem));
+    bottom: max(9rem, calc(var(--bottom-nav-height, 0px) + 5rem));
   }
 }
 

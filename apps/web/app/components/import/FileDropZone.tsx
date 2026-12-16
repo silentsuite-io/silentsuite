@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useCallback, useRef, useState } from 'react'
 import { Upload, File as FileIcon } from 'lucide-react'
 
@@ -64,7 +65,7 @@ export default function FileDropZone({ accept, onFiles, multiple = true, disable
         onDrop={handleDrop}
         className={`flex w-full cursor-pointer flex-col items-center gap-3 rounded-lg border-2 border-dashed p-5 transition-colors sm:p-8 ${
           isDragOver
-            ? 'border-[rgb(var(--primary))] bg-[rgb(var(--primary))]/10'
+            ? 'border-[rgb(var(--primary-text))] bg-[rgb(var(--primary))]/10'
             : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))]/50 hover:border-[rgb(var(--muted))]/50 hover:bg-[rgb(var(--surface))]'
         }`}
       >
@@ -73,7 +74,7 @@ export default function FileDropZone({ accept, onFiles, multiple = true, disable
         />
         <div className="text-center">
           <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-            Drop files here or click to browse
+            {isIOSStore ? 'Choose files' : 'Drop files here or click to browse'}
           </p>
           <p className="mt-1 text-xs text-[rgb(var(--muted))]">
             Accepted: {acceptExtensions}

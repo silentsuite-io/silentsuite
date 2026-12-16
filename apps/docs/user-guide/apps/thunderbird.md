@@ -6,7 +6,7 @@ Mozilla Thunderbird supports CalDAV and CardDAV natively (since version 91). Con
 
 1. **Thunderbird 91 or later** (earlier versions require the TbSync add-on).
 2. [SilentSuite Bridge](./dav-bridge.md) installed and running on your machine.
-3. Your account email and password.
+3. Your account email and Bridge DAV password.
 
 ## Add Calendars
 
@@ -61,7 +61,7 @@ Make sure the bridge is running. Verify by opening `http://localhost:37358/` in 
 
 ### Password rejected
 
-Use your **Bridge DAV password**.
+Use your **Bridge DAV password**. Older setups still use your SilentSuite account password until you sign in to Bridge again or reset the DAV password. Test the connection in your DAV client.
 
 ### Calendar not updating
 

@@ -308,7 +308,7 @@ def test_dashboard_uses_every_exact_approved_pr1_copy_string():
         "dashboard_status_task_app_needed": "Task app needed",
         "dashboard_detail_task_provider": "Tasks don't sync on this device without a compatible task app, such as Tasks.org or OpenTasks.",
         "dashboard_status_authentication": "Sign in again",
-        "dashboard_detail_authentication": "This account couldn't authenticate. Open account settings or sign out and sign in again.",
+        "dashboard_detail_authentication": "Open account settings and choose Sign in again.",
         "dashboard_status_configuration": "Review sync settings",
         "dashboard_detail_configuration": "Android sync configuration is incomplete for this service.",
         "dashboard_status_interrupted": "Sync was interrupted",
@@ -516,7 +516,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 367
+    assert len(canonical) == len(runtime_methods) == ledger_size == 376
     assert canonical == runtime_methods
 
     mixed = {tuple(pair) for pair in ledger["shards"]["29:mixed"]}
@@ -535,8 +535,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 365, 367)
-    assert tuple(len(api36[key]) for key in api36) == (34, 20, 7, 212, 94)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 374, 376)
+    assert tuple(len(api36[key]) for key in api36) == (34, 24, 7, 212, 99)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -554,6 +554,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     assert ledger["shards"]["36:sibling-routes"] == [
         "io.silentsuite.sync.ui.SiblingRoutesRuntimeTest",
         "io.silentsuite.sync.ui.importlocal.DeviceImportRuntimeTest",
+        "io.silentsuite.sync.ui.webapp.ReminderDeliveryTest",
         "io.silentsuite.sync.ui.webapp.WebAppActivityRuntimeTest",
     ]
     # The launcher recovery class runs on its own fresh API 36 emulator (#898).
@@ -583,7 +584,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 40, 20, 212, 94)
+    assert tuple(len(part) for part in api29.values()) == (1, 40, 24, 212, 99)
     assert len(api29["29:account-dashboard"] - requested) == 39
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
@@ -954,12 +955,14 @@ def test_review4_mutation_rebase_pending_copy_and_due_maintenance_contracts():
     assert "hasLifecycleFault(identity.storageKey, service)" in store
     assert "MutationResult.REJECTED" in adapter
     assert "signalPersistenceRetry" in adapter
-    assert "if (input.pending)" in reducer
-    assert "activeRequestId != null" not in reducer.split("if (input.pending)", 1)[1].split("if (status?.activeRequestId", 1)[0]
+    before_request, request_guard, _ = reducer.partition("if (input.permissionReady && status?.activeRequestId != null)")
+    assert request_guard
+    assert "if (input.permissionReady && input.pending)" in before_request
+    assert "activeRequestId != null" not in before_request
     assert "runDueLifecycleMaintenance(deadline)" in activity
     assert "lastImmediateLifecycleDeadline" in activity
     for text in (
-        "This account couldn\\'t authenticate. Open account settings or sign out and sign in again.",
+        "Open account settings and choose Sign in again.",
         "Android sync configuration is incomplete for this service.",
         "Allow %1$s access on this device.",
         "Review this account\\'s collections and Android integrations.",

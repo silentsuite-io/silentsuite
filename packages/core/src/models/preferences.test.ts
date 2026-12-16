@@ -62,6 +62,10 @@ describe('synced preferences', () => {
       expect(merged.fields.lastSeenReleaseNotes).toEqual({ value: '0.5.24-beta', updatedAt: 10 });
       expect(merged.fields.timeFormat).toEqual({ value: '24h', updatedAt: 20 });
     }
+    const stale = createSyncedPreferences({ lastSeenReleaseNotes: '0.5.9-beta' }, {}, 50);
+    for (const items of [[stale, seen], [seen, stale]]) {
+      expect(mergeSyncedPreferences(items).fields.lastSeenReleaseNotes).toEqual(seen.fields.lastSeenReleaseNotes);
+    }
     const next = createSyncedPreferences({ lastSeenReleaseNotes: '0.5.25-beta' }, {}, 30);
     expect(mergeSyncedPreferences([next, seen]).fields.lastSeenReleaseNotes).toEqual(next.fields.lastSeenReleaseNotes);
   });

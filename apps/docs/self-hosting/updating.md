@@ -4,10 +4,10 @@ Restart your current self-hosted release or move a standard Compose installation
 
 ## How Versions Are Pinned
 
-`docker-compose.yml` contains no image reference of its own. It requires `SILENTSUITE_SERVER_IMAGE` from `.env`, which the installer writes as the immutable OCI index digest of the release it verified:
+The installer sets `SILENTSUITE_SERVER_IMAGE` in `.env` using both fields from the verified `server-image.json`. The repository can change between releases. The complete reference includes `@sha256:` followed by the immutable OCI index digest.
 
 ```
-SILENTSUITE_SERVER_IMAGE=ghcr.io/silent-suite/silentsuite-server@sha256:<index digest>
+SILENTSUITE_SERVER_IMAGE=<imageRepository>@<indexDigest>
 ```
 
 There is deliberately no default, so Compose refuses to start rather than run an unverified image. A mutable `:version` tag is only ever used to *find* a release; `latest` is never the authority for what runs, and moving a tag cannot change your running server.

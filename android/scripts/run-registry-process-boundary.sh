@@ -267,6 +267,7 @@ if problem := checker.install_problem(before, install, after):
 print("System sync fixture: in-place APK install verified")
 PY_SYNC
   run_checked_step io.silentsuite.sync.syncadapter.SystemSyncUpgradeRuntimeTest upgradedRowPreservesExistingSwitchesAndCanPauseCalendar
+  run_checked_step io.silentsuite.sync.syncadapter.SystemSyncUpgradeRuntimeTest signingInAgainKeepsTheUpgradedRowAndPendingEdit
   run_checked_step io.silentsuite.sync.syncadapter.SystemSyncUpgradeRuntimeTest freshProcessRetainsThePauseUntilExplicitReenable
   run_checked_step "${upgrade_class}" existingNativeNotesKeepTheirPendingTextAndNativeCustodyAfterUpgrade
 fi

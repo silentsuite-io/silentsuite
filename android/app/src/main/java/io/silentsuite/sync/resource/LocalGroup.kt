@@ -300,6 +300,7 @@ class LocalGroup : AndroidGroup, LocalAddress {
         } finally {
             members.recycle()
         }
+        at.bitfire.vcard4android.checkProviderRow(values)
         addressBook.provider!!.update(groupSyncUri(), values, null, null)
     }
 

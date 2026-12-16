@@ -55,7 +55,7 @@ function scenario(name, verify, test = name) {
   const before = log('billing').length
   const start = log('sync-a').length
   const screens = {
-    Hosted: ['Calendar'], Views: ['Contacts', 'Tasks', 'Settings', 'Experimental', 'Notes'], Production: ['Login'],
+    Hosted: ['Calendar'], Views: ['Contacts', 'Tasks', 'Settings', 'Experimental', 'AppLock', 'Notes'], Production: ['Login', 'Keyboard'],
   }[name] ?? []
   console.log('Testing', name)
   try {
@@ -64,9 +64,14 @@ function scenario(name, verify, test = name) {
   } catch (error) {
     // Keep typed fixture inputs and raw test reports out of the workflow log.
     if (existsSync(result)) {
-      const report = execFileSync('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', result])
-      for (const failure of JSON.parse(report).testFailures) {
-        console.error(name, 'failed at', failure.fileName, failure.lineNumber)
+      const out = result + '-failure-attachments'
+      run('xcrun', 'xcresulttool', 'export', 'attachments', '--path', result, '--output-path', out)
+      const manifest = JSON.parse(readFileSync(join(out, 'manifest.json')))
+      for (const { attachments } of manifest) {
+        for (const attachment of attachments) {
+          const stage = /^RecoveryStage-([A-Za-z]+)(?:[_.]|$)/.exec(attachment.suggestedHumanReadableName)
+          if (stage) console.error('Recovery failed during', stage[1])
+        }
       }
     }
     throw error
@@ -141,6 +146,7 @@ try {
   }
 
   fixtures.setBilling('active')
+  scenario('Recovery', summary)
   scenario('Views', summary)
 
   // Rebuild without fixture code or data. Only open the empty sign-in form.

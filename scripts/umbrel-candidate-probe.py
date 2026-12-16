@@ -5,6 +5,7 @@ Uses only the standard library (with a minimal Msgpack encoder for signup bodies
 Prints check names only; never prints the synthetic CI fixture secrets.
 """
 
+import hashlib
 import http.client
 import json
 import os
@@ -18,6 +19,8 @@ ORIGIN = f"https://{HOST}"
 OWNER_PASSWORD = os.environ["APP_PASSWORD"]
 SIGNING = os.environ["APP_SILENTSUITE_REGISTRATION_SIGNING"]
 USERNAME = os.environ.get("PROBE_USERNAME", "ci_candidate_user")
+# Reproduce the fixture salt across separate restart and restore probes.
+SIGNUP_SALT = hashlib.sha256(USERNAME.encode()).digest()
 SIGNUP = "/api/v1/authentication/signup/"
 MSGPACK = {"Content-Type": "application/msgpack", "Accept": "application/msgpack"}
 
@@ -85,7 +88,7 @@ def owner_login(password, origin=ORIGIN):
 def signup_body():
     return msgpack({
         "user": {"username": USERNAME, "email": f"{USERNAME}@example.test"},
-        "salt": secrets.token_bytes(32),
+        "salt": SIGNUP_SALT,
         "loginPubkey": secrets.token_bytes(32),
         "pubkey": secrets.token_bytes(32),
         "encryptedContent": secrets.token_bytes(64),
@@ -133,8 +136,8 @@ def full_probe():
 
 
 def login_challenge_probe():
-    status, _, _ = request("POST", "/api/v1/authentication/login_challenge/", msgpack({"username": USERNAME}), MSGPACK)
-    check("login challenge exists for the created account", status == 200)
+    status, _, body = request("POST", "/api/v1/authentication/login_challenge/", msgpack({"username": USERNAME}), MSGPACK)
+    check("login challenge exists for the created account", status == 200 and msgpack("salt") + msgpack(SIGNUP_SALT) in body)
 
 
 def main() -> int:

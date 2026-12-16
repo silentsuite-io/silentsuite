@@ -232,8 +232,42 @@ describe('ContactsPage mobile reachability', () => {
   it('shows no total after a failed load, even though the empty list is final', () => {
     useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
     renderWithIntl(<ContactsPage />)
+    expect(screen.getByText("Couldn't load your contacts")).toBeInTheDocument()
+    expect(screen.queryByText('No contacts yet')).not.toBeInTheDocument()
     expect(document.querySelector('.skeleton-shimmer')).toBeNull()
     expect(screen.queryByTestId('contact-total')).not.toBeInTheDocument()
+  })
+
+  it('offers a country for new and existing contacts without filling it silently', async () => {
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    const address = { type: 'home', street: '1 Road', city: '', state: '', postalCode: '', country: '' }
+    storeMock.contactState.contacts = [{
+      id: 'ada', uid: 'ada', displayName: 'Ada', listId: 'book',
+      name: { given: 'Ada', family: '', prefix: '', suffix: '' }, addresses: [address],
+      phones: [], emails: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null,
+      created_at: new Date(), updated_at: new Date(),
+    }]
+    renderWithIntl(<ContactsPage />)
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    click('New Contact')
+    click('+ Add address')
+    const city = screen.getByPlaceholderText('City')
+    fireEvent.change(city, { target: { value: 'Berlin' } })
+    await screen.findByRole('button', { name: 'Add Germany' }, { timeout: 5000 })
+    expect(screen.getByPlaceholderText('Country')).toHaveValue('')
+    fireEvent.change(city, { target: { value: 'London' } })
+    expect(screen.queryByRole('button', { name: 'Add Germany' })).toBeNull()
+    fireEvent.change(city, { target: { value: 'Berlin' } })
+    click('Add Germany')
+    expect(screen.getByPlaceholderText('Country')).toHaveValue('Germany')
+    click('Close')
+    fireEvent.click(screen.getByText('Ada'))
+    click('Edit contact')
+    fireEvent.change(screen.getByPlaceholderText('City'), { target: { value: 'Berlin' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Germany' }))
+    expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('ada', expect.objectContaining({
+      addresses: [{ ...address, city: 'Berlin', country: 'Germany' }],
+    }))
   })
 
   it('preserves imported custom and multiple types when editing a value', () => {
@@ -254,6 +288,22 @@ describe('ContactsPage mobile reachability', () => {
     expect(storeMock.contactState.updateContact).toHaveBeenCalledWith('custom', expect.objectContaining({ phones: [{ type: 'Desk: west', value: '333' }, { type: 'home,voice', value: '222' }] }))
     fireEvent.change(screen.getByDisplayValue('Desk: west'), { target: { value: 'work' } })
     expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('custom', expect.objectContaining({ phones: [{ type: 'work', value: '111' }, { type: 'home,voice', value: '222' }] }))
+  })
+
+  it('shows an organization once in the header and translates its contact kind', () => {
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [{
+      id: 'org', uid: 'org', displayName: 'Example Org', organization: 'Example Org',
+      name: { prefix: '', given: '', family: '', suffix: '' }, phones: [], emails: [], addresses: [],
+      title: '', notes: '', birthday: null, photoUrl: null, unknownProperties: ['KIND:org'],
+      listId: 'book', created_at: new Date(), updated_at: new Date(),
+    }]
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText('Example Org'))
+    const heading = screen.getByRole('heading', { name: 'Example Org' })
+    expect(heading.parentElement!.textContent).toBe('Example Org')
+    expect(screen.getByText('Organization')).toBeInTheDocument()
+    expect(screen.queryByText('org')).toBeNull()
   })
 
   it('shows retained custom properties as read-only Other fields rows (#865)', () => {

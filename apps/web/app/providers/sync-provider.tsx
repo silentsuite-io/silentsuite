@@ -1,5 +1,6 @@
 'use client'
 
+import { HostedEvents } from './hosted-events'
 import { useEffect, useRef } from 'react'
 import { recordActivity, recordSyncOutcome, recordWebHistoryFailure } from '@/app/lib/sync-activity'
 import * as Sentry from '@sentry/nextjs'
@@ -15,7 +16,7 @@ import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { requestBirthdayReconcile } from '@/app/lib/birthday-calendar/trigger'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
-import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
+import { hydratedReminderRows, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
 import { startNoteContactLinkSession } from '@/app/stores/use-note-contact-link-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
@@ -277,7 +278,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
      * Only replaces the store when that domain is 'loaded' -- a failed/unknown
      * domain (Slice 4) keeps its existing store contents untouched.
      */
-    async function loadDomainIntoStore(type: VisibleDomain, current?: () => boolean) {
+    async function loadDomainIntoStore(type: VisibleDomain, current?: () => boolean, partial = false) {
       const notesAccess = captureAndroidNotesAccess(type)
       const startedAt = nowMs()
       const applyStartedAt = Date.now()
@@ -301,8 +302,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
               return { ...task, id: item.uid, listId: item.collectionUid }
             })
             domainItemCount = tasks.length
+            if ((current || partial) && isAndroidBundle) hydratedReminderRows.add(tasks)
             useTaskStore.getState().syncFromRemote(tasks)
-            useDomainSnapshotStore.getState().markApplied('tasks', accountEpoch)
+            useDomainSnapshotStore.getState().markApplied('tasks', accountEpoch, !!current || partial)
             logger.log(`[sync-provider] Loaded ${tasks.length} tasks`)
           } else if (type === 'contacts') {
             const contacts = items.map((item) => {
@@ -326,8 +328,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
               return { ...event, id: item.uid, calendarId: item.collectionUid, ...(item.revision ? { revision: item.revision } : {}) }
             })
             domainItemCount = events.length
+            if ((current || partial) && isAndroidBundle) hydratedReminderRows.add(events)
             useCalendarStore.getState().syncFromRemote(events)
-            useDomainSnapshotStore.getState().markApplied('calendar', accountEpoch)
+            useDomainSnapshotStore.getState().markApplied('calendar', accountEpoch, !!current || partial)
             logger.log(`[sync-provider] Loaded ${events.length} calendar events`)
           }
           applied = true
@@ -358,7 +361,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         if (wiring.disposed) return
         assertCurrentAccountEpoch(accountEpoch)
         if (useEtebaseStore.getState().domainLoadState[domain] === 'loaded') {
-          await loadDomainIntoStore(domain)
+          const partial = collectionUid !== undefined && (domain === 'tasks' || domain === 'calendar') &&
+            useDomainSnapshotStore.getState().serverEpoch[domain] !== accountEpoch
+          await loadDomainIntoStore(domain, undefined, partial)
         }
         assertCurrentAccountEpoch(accountEpoch)
         updatePartialLoadFlag()
@@ -515,5 +520,5 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     return wiring.dispose
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <>{children}</>
+  return <><HostedEvents />{children}</>
 }

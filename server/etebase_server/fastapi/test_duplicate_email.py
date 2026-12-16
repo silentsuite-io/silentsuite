@@ -20,7 +20,6 @@ from fastapi.testclient import TestClient
 from etebase_server.fastapi.conftest import (
     AUTH_PREFIX,
     decode_response,
-    login_challenge,
     msgpack_post,
     perform_login,
 )
@@ -126,14 +125,14 @@ def test_login_prefers_exact_username_over_duplicate_email(client, user_factory,
     assert perform_login(client, username=ALICE_EMAIL, signing_key=signing_key).status_code == 200
 
 
-def test_login_with_email_matching_several_users_fails_cleanly(client, user_factory):
+def test_login_with_email_matching_several_users_fails_cleanly(client, user_factory, signing_key):
     user_factory(username="first", email=ALICE_EMAIL)
     user_factory(username="second", email=ALICE_EMAIL.upper())
 
-    response, _ = login_challenge(client, ALICE_EMAIL)
+    response = perform_login(client, username=ALICE_EMAIL, signing_key=signing_key)
 
     assert response.status_code == 401
-    assert decode_response(response)["code"] == "user_not_found"
+    assert decode_response(response)["code"] == "login_bad_signature"
 
 
 def test_login_by_unique_email_still_works(client, user_factory, signing_key):

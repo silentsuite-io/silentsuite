@@ -53,7 +53,7 @@ const storeMock = vi.hoisted(() => ({
   syncState: { isOnline: true },
   authState: { canWrite: vi.fn(() => true) },
   /** Text an earlier editor of the open note could not save, as the store holds it; none unless a test sets it. */
-  held: undefined as undefined | { draft: { title: string; content: string }; base: { title: string; content: string; revision: string | null }; failed?: 'error'; copy?: 'unconfirmed' },
+  held: undefined as undefined | { draft: { title: string; content: string }; base: { title: string; content: string; revision: string | null }; failed?: 'error'; copy?: 'unconfirmed' | 'offline' },
 }))
 
 vi.mock('@/app/stores/use-note-store', () => ({
@@ -74,6 +74,7 @@ vi.mock('@/app/stores/use-note-store', () => ({
   releaseHeldNoteDraft: () => {},
   beginClosingNoteSave: () => {},
   endClosingNoteSave: () => {},
+  getNoteCopyNotebook: () => undefined,
   getNoteCopyInFlight: () => undefined,
   readNewerNoteVersion: async () => ({ kind: 'unknown' }),
 }))
@@ -312,6 +313,20 @@ describe('the seven-day storage warning in a WebKit tab', () => {
   })
 
   describe('a copy that failed on text held after an error, reopened with its notebook listed', () => {
+    it('retries the original save after an offline copy that never went out', async () => {
+      storeMock.held = {
+        draft: { title: 'Original', content: 'typed text' },
+        base: { title: 'Original', content: 'server body', revision: null },
+        failed: 'error',
+        copy: 'offline',
+      }
+      render(<NextIntlClientProvider locale="en" messages={enMessages}><NotesPage /></NextIntlClientProvider>)
+      fireEvent.click(screen.getByRole('button', { name: /Original/ }))
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500) })
+      expect(storeMock.noteState.updateNote).toHaveBeenCalledTimes(1)
+      expect(storeMock.noteState.saveNoteCopy).not.toHaveBeenCalled()
+    })
+
     // The held record is {failed: 'error', copy: 'unconfirmed'}: no refusal, a copy failure. Before the
     // warning existed this notice already showed Show newer version, and it keeps showing it.
     async function reopenHeld() {

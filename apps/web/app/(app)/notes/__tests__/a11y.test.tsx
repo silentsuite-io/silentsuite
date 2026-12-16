@@ -32,6 +32,7 @@ const storeMock = vi.hoisted(() => ({
     domainLoadState: {} as Record<string, 'unknown' | 'loaded' | 'failed'>,
   },
   noteState: {
+    closingNoteIds: [] as string[],
     notes: [] as Note[],
     isLoading: false,
     createNote: vi.fn(),
@@ -514,6 +515,18 @@ describe('Notes focus after Back, open and delete', () => {
     fireEvent.click(row(/Beta/), { detail: 0 })
     expect(title()).toHaveValue('Beta')
     expect(title()).toHaveFocus()
+  })
+
+  it.each([true, false])('waits for a closing save before focusing the title unless focus moved (%s)', moved => {
+    loaded([note('a', { title: 'Alpha' })])
+    storeMock.noteState.closingNoteIds = ['a']
+    const view = renderWithIntl(<NotesPage />)
+    fireEvent.click(row(/Alpha/), { detail: 0 })
+    const back = screen.getByRole('button', { name: 'Back to notes' })
+    if (moved) back.focus()
+    storeMock.noteState.closingNoteIds = []
+    view.rerender(<NotesPage />)
+    expect(moved ? back : title()).toHaveFocus()
   })
 
   it('leaves focus on the row on a keyboard open while the list stays shown', () => {

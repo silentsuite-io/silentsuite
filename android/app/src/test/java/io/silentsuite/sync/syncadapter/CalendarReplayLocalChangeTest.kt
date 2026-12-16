@@ -5,6 +5,21 @@ import org.junit.Test
 
 class CalendarReplayLocalChangeTest {
 
+    @Test fun onlyMalformedInputIsRetryablePerItem() {
+        for (error in listOf(InterruptedException(), java.io.InterruptedIOException(), StaleSyncRunException(),
+                java.util.concurrent.CancellationException(), SecurityException(), AssertionError())) {
+            val thrown = org.junit.Assert.assertThrows(Throwable::class.java) {
+                decodeRemoteItem<String> { throw error }
+            }
+            org.junit.Assert.assertSame(error, thrown)
+        }
+        org.junit.Assert.assertThrows(InvalidRemoteItem::class.java) { decodeRemoteItem<String> { emptyList() } }
+        org.junit.Assert.assertThrows(InvalidRemoteItem::class.java) {
+            decodeRemoteItem<String> { throw IllegalArgumentException() }
+        }
+        assertEquals("next", decodeRemoteItem { listOf("next") })
+    }
+
     @Test fun `outside a re-read every listed item is applied`() {
         for (deleted in listOf(false, true))
             for (pending in listOf(false, true))

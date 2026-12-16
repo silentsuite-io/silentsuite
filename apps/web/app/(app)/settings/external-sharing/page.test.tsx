@@ -9,6 +9,8 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import ExternalSharingPage from './page'
 
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }))
+
 const fixture = vi.hoisted(() => ({
   source: vi.fn(), canWrite: vi.fn(() => true), getContents: vi.fn(), reconcile: vi.fn(),
   account: { serverUrl: 'https://native.fixture.invalid/', authToken: 'synthetic-owner-auth', getCollectionManager: vi.fn() },
@@ -128,7 +130,7 @@ it('makes no automatic request while disabled in a read-only session, then lists
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
   await screen.findByText('No shares.')
   expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
-    ['/grants?kinds=1', 'GET'], ['/capability?kinds=1', 'GET'], ['/grants/share-1?kinds=1', 'DELETE'],
+    ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
   ])
   expect(approval.remove).toHaveBeenCalledWith('share-1', expect.objectContaining({ account: fixture.account }))
 })
@@ -163,7 +165,7 @@ it('uses only verified owned calendars, requires consent, then discards credenti
   expect(schedulingWarning).toHaveTextContent(
     'Your busy times will no longer be end-to-end encrypted. SilentSuite keeps the combined busy times from 1 calendar and the bookings people make in readable form on its servers. Busy times can reveal your schedule.',
   )
-  const schedulingHint = screen.getByText('Use Busy to check availability and Bookings as the destination.')
+  const schedulingHint = screen.getByText('Busy shows availability without event details. The app can add and manage appointments in Bookings.')
   expect(schedulingWarning.nextElementSibling).toBe(schedulingHint)
   fireEvent.change(access, { target: { value: 'full' } })
   expect(screen.getByRole('checkbox', { name: 'Personal calendar' })).toBeChecked()
@@ -199,9 +201,10 @@ it('fences account switches while capability is in flight', async () => {
     useEtebaseStore.setState({ accountFingerprint: 'fingerprint-b' })
   })
   expect(send.mock.calls[0]![1]?.signal?.aborted).toBe(true)
-  await act(async () => finish(Response.json({ enabled: true })))
+  await act(async () => finish(Response.json({ enabled: true, kinds: ['events'], availabilityOnly: true })))
+  expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
   // The new account is not opted in, so only its passive scheduling-share check runs, on a fresh request.
-  expect(send.mock.calls.map(([url]) => String(url).split('/outbound-caldav')[1])).toEqual(['/capability?kinds=1', '/grants?kinds=1'])
+  expect(send.mock.calls.map(([url]) => String(url).split('/outbound-caldav')[1])).toEqual(['/capability?kinds=1&availability=1', '/grants?kinds=1&availability=1'])
   expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(false)
   expect(screen.getByRole('switch', { name: toggleName })).not.toBeChecked()
 })
@@ -242,6 +245,7 @@ it('puts access first and builds a scheduling share from the ticked calendars', 
   fireEvent.click(screen.getByRole('switch', { name: toggleName }))
   const access = await screen.findByLabelText('Access', { exact: true })
   await screen.findByRole('checkbox', { name: 'cal-a' })
+  expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
   const form = access.closest('form')!
   expect(form.querySelector('select, input')).toBe(access)
   fireEvent.change(access, { target: { value: 'scheduler' } })
@@ -300,6 +304,58 @@ it('ticks nothing when more than 8 calendars are eligible and allows at most 8',
   expect(boxes[8]).toBeEnabled()
 })
 
+it('creates an availability login for explicit picks and revokes it without copying bookings', async () => {
+  const sources = ['Work', 'Family', 'Personal'].map((uid) => ({ uid, token: 'token-' + uid, kind: 'events' }))
+  const shared = { ...grant, sourceUid: 'Work', mode: 'scheduler', accessLevel: 'read_only', sources }
+  const { routes, send } = useAgentFetch()
+  useEtebaseStore.setState({ collections: { calendar: sources.map(({ uid }) => named(uid)) } } as never)
+  routes['/capability'] = () => Response.json({ enabled: true, kinds: ['events'], agentPairing: true, availabilityOnly: true })
+  routes['/sources'] = () => Response.json({ sourceUids: sources.map(({ uid }) => uid) })
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  fireEvent.click(await screen.findByRole('button', { name: 'CalDAV app' }))
+  await screen.findByRole('checkbox', { name: 'Work' })
+  fireEvent.change(screen.getByLabelText('Access'), { target: { value: 'availability' } })
+  expect(screen.getByRole('option', { name: 'Availability only', selected: true })).toBeInTheDocument()
+  expect(screen.queryByLabelText('Bookings go to')).toBeNull()
+  expect(new URL(String(send.mock.calls.find(([url]) => String(url).includes('/sources?'))![0])).search).toBe('?kinds=1')
+  const check = (name: string) => screen.getByRole('checkbox', { name })
+  for (const { uid } of sources) expect(check(uid)).not.toBeChecked()
+  const consent = screen.getByRole('checkbox', { name: /I confirm/ })
+  fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: grant.label } })
+  fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
+  fireEvent.click(check('Work'))
+  fireEvent.click(check('Personal'))
+  fireEvent.click(consent)
+  fireEvent.click(check('Family'))
+  expect(consent).not.toBeChecked()
+  expect(screen.getByRole('note')).toHaveTextContent('without event details')
+  routes['/grants'] = () => Response.json({
+    grant: shared, username: 'test-user', password: 'synthetic', davUrl: 'https://dav.fixture.invalid/',
+  })
+  fireEvent.click(consent)
+  fireEvent.click(screen.getByRole('button', { name: 'Create share' }))
+  await screen.findByLabelText('Password')
+  expect(screen.getByText('Availability only')).toBeVisible()
+  expect(approval.write.mock.calls[0]![0]).toMatchObject(shared)
+  const [url, options] = send.mock.calls.find(([, init]) => init?.method === 'POST')!
+  expect(new URL(String(url)).search).toBe('?kinds=1&availability=1')
+  expect(JSON.parse(String(options?.body))).toEqual({
+    mode: 'scheduler', sourceUid: 'Work', busySourceUids: ['Family', 'Personal'], accessLevel: 'read_only', label: grant.label, zone: 'UTC',
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  routes['/grants'] = () => Response.json({ grants: [shared] })
+  routes['/grants/share-1'] = () => new Response(null, { status: 204 })
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  await screen.findByText(grant.label)
+  expect(rowText(grant.label)).toContain('Availability only')
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Synthetic recipient' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
+  await waitFor(() => expect(screen.queryByText(grant.label)).toBeNull())
+  expect(fixture.reconcile).not.toHaveBeenCalled()
+  expect(send.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(true)
+})
+
 it('lists the calendars of a scheduling share and flags a missing one', async () => {
   const named = (uid: string, name: string) => ({ uid, getMeta: () => ({ name }) })
   useEtebaseStore.setState({ collections: { calendar: [named('cal-a', 'Personal'), named('cal-b', 'Work')] } } as never)
@@ -336,7 +392,7 @@ it('copies bookings before revoking a scheduling share and asks when some could 
   expect(fixture.reconcile).toHaveBeenCalledTimes(2)
   // The passive publisher may also list shares; only one write is sent.
   expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])
-    .filter(([, method]) => method !== 'GET')).toEqual([['/grants/share-1?kinds=1', 'DELETE']])
+    .filter(([, method]) => method !== 'GET')).toEqual([['/grants/share-1?kinds=1&availability=1', 'DELETE']])
 })
 
 function revokeAfterFailedCopy(state: () => Response) {
@@ -427,6 +483,7 @@ it('offers each kind of collection and shows notebooks only when Notes is on', a
   useMixedCollections()
   mixedFetch()
   await openForm()
+  expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
   const picker = screen.getByRole('group', { name: 'What to share' })
   for (const [group, name] of [['Calendars', 'cal-a'], ['Task lists', 'task-a'], ['Address books', 'book-a']]) {
     expect(within(screen.getByRole('group', { name: group })).getByRole('checkbox', { name })).not.toBeChecked()
@@ -509,7 +566,7 @@ it('creates a read-only share across kinds after consent and shows one address p
   fireEvent.click(submit)
   await screen.findByDisplayValue('synthetic-share-secret')
   const write = send.mock.calls.find(([, init]) => init?.method === 'POST')!
-  expect(String(write[0]).split('/outbound-caldav')[1]).toBe('/grants?kinds=1')
+  expect(String(write[0]).split('/outbound-caldav')[1]).toBe('/grants?kinds=1&availability=1')
   expect(JSON.parse(write[1]!.body as string)).toEqual({
     mode: 'full', label: 'Claude agent', zone: 'UTC', accessLevel: 'read_only',
     sources: [{ uid: 'cal-a', kind: 'events' }, { uid: 'task-a', kind: 'tasks' }, { uid: 'book-a', kind: 'contacts' }, { uid: 'note-a', kind: 'notes' }],
@@ -615,9 +672,9 @@ it('names the new settings copy and the sharing page link', async () => {
   mixedFetch()
   localStorage.setItem(preference, 'on')
   render(<><ExternalSharingPublisher /><ExternalSharingLink /><ExternalSharingPage /></>)
-  expect(await screen.findByRole('link', { name: 'Share with an external app or agent' })).toHaveAttribute('href', '/settings/external-sharing')
+  expect(await screen.findByRole('link', { name: 'Manage external shares' })).toHaveAttribute('href', '/settings/external-sharing')
   expect(screen.getByRole('heading', { name: 'External sharing', level: 2 })).toBeInTheDocument()
-  expect(screen.getByText('Keep an enabled, signed-in SilentSuite web tab online, or turn on External sharing in the Bridge, to publish updates and apply changes from apps and AI agents.')).toBeInTheDocument()
+  expect(screen.getByText('To sync changes, keep a signed-in web tab online with External sharing enabled, or turn it on in the Bridge.')).toBeInTheDocument()
 })
 
 it('says when approvals could not be read and reads them again on List shares', async () => {
@@ -839,7 +896,9 @@ it('names the kind of each collection, the warnings and the booking calendar bef
     sources: [{ ...work('note-work'), davPath: '/outbound-caldav/notes/share-note/notes-1/' }] }
   const schedulingShare = { ...grant, id: 'share-busy', label: 'Cal.com', mode: 'scheduler', sourceUid: 'cal-home', sourceToken: 'composite-token',
     sources: [{ uid: 'cal-home', token: 'token-home' }, { uid: 'cal-work', token: 'token-cal-work' }] }
-  mixedFetch([calendarShare, notebookShare, schedulingShare])
+  const availability = { ...schedulingShare, id: 'share-availability', label: 'Availability recipient', accessLevel: 'read_only',
+    sources: schedulingShare.sources.map((source) => ({ ...source, kind: 'events' })) }
+  mixedFetch([calendarShare, notebookShare, schedulingShare, availability])
   const fetchCollection = fixture.source.getMockImplementation()!
   fixture.source.mockImplementation(async (uid: string) => {
     const found = await fetchCollection(uid)
@@ -866,6 +925,10 @@ it('names the kind of each collection, the warnings and the booking calendar bef
   expect(scheduling.items).toEqual(['Home · Calendar', 'Work · Calendar'])
   expect(scheduling.text).toContain('Bookings go to Home')
   expect(scheduling.notes).toEqual([expect.stringContaining('combined busy times from 2 calendars and the bookings')])
+  const available = await confirmation('Availability recipient')
+  expect(available.items).toEqual(scheduling.items)
+  expect(available.text).toContain('Availability only')
+  expect(available.text).not.toContain('Bookings')
   expect(approval.write).not.toHaveBeenCalled()
 })
 
@@ -961,6 +1024,61 @@ function useAgentFetch() {
   return { request, send, paths, routes, state, waiting }
 }
 
+it.each(['dav', 'agent'])('opens only the %s view from a link after opt-in, without selecting or approving anything', async (mode) => {
+  const { paths } = useAgentFetch()
+  window.history.replaceState(null, '', '?mode=' + mode + '&code=' + sampleCode + '&source=cal-a&consent=true')
+  try {
+    renderSettings()
+    expect(screen.queryByRole('group', { name: 'Share with' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Manage shares' })).toHaveAttribute('href', '#existing-shares')
+    fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+    const dav = await screen.findByRole('button', { name: 'CalDAV app', pressed: mode === 'dav' })
+    const agent = screen.getByRole('button', { name: 'AI agent', pressed: mode === 'agent' })
+    if (mode === 'dav') {
+      expect(screen.queryByLabelText('Agent code')).toBeNull()
+      expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
+      expect(screen.getByRole('checkbox', { name: /I confirm/ })).not.toBeChecked()
+    } else {
+      expect(screen.getByLabelText('Agent code')).toHaveValue('')
+      expect(screen.getByText(/remote AI provider.*local model/)).toBeVisible()
+      expect(screen.queryByLabelText('Recipient label')).toBeNull()
+    }
+    fireEvent.click(mode === 'dav' ? agent : dav)
+    expect(dav).toHaveAttribute('aria-pressed', String(mode !== 'dav'))
+    expect(paths).not.toContain('/pairings/lookup')
+    expect(paths).not.toContain('/pairings/prepare')
+  } finally {
+    window.history.replaceState(null, '', window.location.pathname)
+  }
+})
+
+it.each([404, 503])('keeps new shares closed on a %s capability response even with a direct link', async (status) => {
+  const { routes } = useAgentFetch()
+  routes['/capability'] = () => new Response(null, { status })
+  localStorage.setItem(preference, 'on')
+  window.history.replaceState(null, '', '?mode=dav')
+  try {
+    renderSettings()
+    await screen.findByText(status === 404 ? /disabled on this server/ : /Could not check the current status/)
+    expect(screen.queryByLabelText('Recipient label')).toBeNull()
+    expect(screen.queryByLabelText('Agent code')).toBeNull()
+    expect(screen.getByRole('button', { name: 'List shares' })).toBeEnabled()
+  } finally {
+    window.history.replaceState(null, '', window.location.pathname)
+  }
+})
+
+it('discards the pairing review when switching to CalDAV', async () => {
+  const { paths } = useAgentFetch()
+  await reviewAgent()
+  fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
+  fireEvent.click(screen.getByRole('button', { name: 'CalDAV app' }))
+  expect(await screen.findByRole('checkbox', { name: 'cal-a' })).not.toBeChecked()
+  fireEvent.click(screen.getByRole('button', { name: 'AI agent' }))
+  expect(screen.getByLabelText('Agent code')).toHaveValue('')
+  expect(paths).not.toContain('/pairings/prepare')
+})
+
 async function reviewAgent() {
   renderSettings()
   fireEvent.click(screen.getByRole('switch', { name: toggleName }))
@@ -988,6 +1106,9 @@ it('looks up only a manually entered code and can deny a request without eligibl
   expect(screen.getByText(sampleCode)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Deny' }))
   expect(await screen.findByLabelText('Agent code')).toHaveValue('')
+  for (const [url] of send.mock.calls) {
+    if (new URL(String(url)).pathname.includes('/pairings')) expect(new URL(String(url)).search).toBe('?kinds=1')
+  }
   expect(JSON.parse(String(send.mock.calls[paths.indexOf('/pairings/deny')]![1]!.body))).toEqual({ userCode: sampleCode, requestId: request.requestId })
   expect([localStorage, sessionStorage].some((store) => JSON.stringify(store).includes(sampleCode))).toBe(false)
   expect(approval.write).not.toHaveBeenCalled()
@@ -1133,7 +1254,7 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
   const { routes } = useAgentFetch()
   localStorage.setItem(preference, 'on')
   renderSettings()
-  fireEvent.click(await screen.findByText('Create a share manually'))
+  fireEvent.click(await screen.findByRole('button', { name: 'CalDAV app' }))
   fireEvent.click(await screen.findByRole('checkbox', { name: 'cal-a' }))
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'My desk' } })
   fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
@@ -1143,10 +1264,10 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
   })
   fireEvent.click(screen.getByRole('button', { name: 'Create share' }))
   await screen.findByLabelText('Password')
-  fireEvent.change(screen.getByLabelText('Agent code'), { target: { value: sampleCode } })
-  expect(screen.getByRole('button', { name: 'Review request' })).toBeDisabled()
+  const agent = screen.getByRole('button', { name: 'AI agent' })
+  expect(agent).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Done' }))
-  expect(screen.getByRole('button', { name: 'Review request' })).toBeEnabled()
+  expect(agent).toBeEnabled()
   expect(screen.queryByLabelText('Password')).toBeNull()
 })
 

@@ -96,16 +96,63 @@ class CollectionLifecycleContractTest {
         assertTrue(edit.split("identity.validate(applicationContext)").size - 1 >= 2)
         assertTrue(fileImport.contains("if (savedInstanceState == null)"))
         assertTrue(fileImport.contains("if (!activeProcessWork ||"))
-        assertTrue(fileImport.split("identity.validate(context)").size - 1 >= 8)
+        val guard = File(imports, "../webapp/WebTransfers.kt").readText().substringAfter("fun importGuard(")
+        assertTrue(guard.contains("if (profile == null) return { identity.validate(context) }"))
+        assertTrue(guard.contains("check(item.writable)"))
+        assertTrue(guard.contains("transfers.current() && SystemSyncPolicy(context).read"))
+        assertTrue(fileImport.contains("if (identity == null || !identity.validate(context))"))
+        val fileGuard = "val current = WebTransfers.importGuard(context, identity, profile)"
+        assertTrue(fileImport.contains(fileGuard))
+        assertTrue(fileImport.substringAfter(fileGuard).split("if (!current())").size - 1 >= 7)
         assertTrue(fileImport.contains("closeSelectedInput()"))
         assertTrue(fileImport.contains("inputStream?.close()"))
-        assertTrue(calendarImport.contains("if (importInProgress) return"))
-        assertTrue(calendarImport.split("identity.validate(applicationContext)").size - 1 >= 2)
-        assertTrue(contactImport.contains("if (importInProgress) return"))
-        assertTrue(contactImport.split("identity.validate(applicationContext)").size - 1 >= 3)
+        val deviceGuard = "val current = WebTransfers.importGuard(applicationContext, identity, profile)"
+        for (source in listOf(calendarImport, contactImport)) {
+            assertTrue(source.contains("if (importInProgress) return"))
+            assertTrue(source.contains(deviceGuard))
+            val guarded = source.substringAfter(deviceGuard)
+            assertTrue(guarded.substringBefore("stillCurrent = current").contains("if (!current()) return staleImportResult()"))
+            assertTrue(guarded.contains("stillCurrent = current"))
+        }
+        assertTrue(contactImport.substringAfter("stillCurrent = current").contains("if (!current()) return staleImportResult()"))
         val view = File(etebase, "ViewCollectionFragment.kt").readText()
         val export = view.substringAfter("private fun createExportDocument")
         assertTrue(export.contains("identity.validate(applicationContext)"))
+    }
+
+    @Test
+    fun pinStorageFailureReportsAnErrorAndReleasesSaveForRetry() {
+        val save = File(etebase, "EditCollectionFragment.kt").readText().substringAfter("private fun saveCollection()")
+            .substringBefore("private suspend fun navigateWhenStarted")
+        val steps = listOf("cache.admitCollections(", "NoteMetaCodec.mergeCollection(", "uploadCollection(",
+            "catch (e: java.io.IOException)", "showCollectionSaveError(", "finally {", "loadingModel.setLoading(false)")
+        var position = -1
+        for (step in steps) {
+            position = save.indexOf(step, position + 1)
+            assertTrue(step, position >= 0)
+        }
+    }
+
+    @Test
+    fun createRetryFetchesTheAcknowledgedCollectionEvenWithoutPublishingTheCache() {
+        val draft = CollectionDraftViewModel()
+        assertTrue(draft.needsCreate(true, "new"))
+        // A failed attempt leaves the provisional collection alone.
+        assertTrue(draft.needsCreate(true, "new"))
+        draft.acknowledgeCreate("new")
+        assertFalse(draft.needsCreate(true, "new"))
+        assertTrue(draft.needsCreate(true, "other"))
+        assertFalse(draft.needsCreate(false, "other"))
+
+        val edit = File(etebase, "EditCollectionFragment.kt").readText()
+        val helper = edit.substringAfter("private fun uploadCollection(")
+        val acknowledged = helper.indexOf("if (isCreating) draft.acknowledgeCreate(col.uid)")
+        assertTrue(helper.indexOf("colMgr.upload(col)") in 0 until acknowledged)
+        assertTrue(acknowledged < helper.indexOf("etebaseLocalCache.collectionSet("))
+        val save = edit.substringAfter("private fun saveCollection()")
+        assertTrue(save.contains("val creating = draft.needsCreate(isCreating, onScreen.uid)"))
+        assertTrue(save.substringAfter("val col = if (creating) {", "").substringBefore("if (col.uid")
+            .contains("colMgr.fetch(onScreen.uid)"))
     }
 
     @Test
@@ -125,6 +172,13 @@ class CollectionLifecycleContractTest {
         assertEquals(listOf("col"), deletedBeforeUpload.toList())
         assertFalse(delete.contains("cachedCollection.col.delete()"))
         // Only once the server has the delete is the screen's collection marked deleted too.
-        assertTrue(delete.substring(upload).contains("onScreen.delete()"))
+        val helper = edit.substringAfter("private fun uploadCollection(")
+        val steps = listOf("val onScreen = if (col.isDeleted) cachedCollection.col else null",
+            "colMgr.upload(col, FetchOptions().stoken(stoken))", "onScreen?.delete()", "etebaseLocalCache.collectionSet(")
+            .map { helper.indexOf(it) }
+        assertTrue(steps.first() >= 0 && steps.zipWithNext().all { (a, b) -> a < b })
+        val save = edit.substringAfter("private fun saveCollection()").substringBefore("if (!uploadCollection(")
+        assertTrue(save.contains("if (onScreen.isDeleted) return@withContext null"))
+        assertTrue(save.contains("if (col.isDeleted) return@withContext null"))
     }
 }

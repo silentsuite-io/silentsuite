@@ -32,6 +32,7 @@ internal object HeldTextWording {
         HeldReason.REPEATED_CONFLICT -> R.string.notes_held_reason_repeated_conflict
         HeldReason.UNREADABLE_METADATA -> R.string.notes_held_reason_unreadable_metadata
         HeldReason.READ_BACK_FAILED -> R.string.notes_held_reason_read_back_failed
+        HeldReason.DISCARD_REQUESTED -> R.string.notes_held_reason_discard_requested
         HeldReason.NOT_BUILT -> R.string.notes_held_reason_not_built
     }
 }

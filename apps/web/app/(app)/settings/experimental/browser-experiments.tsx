@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import Link from 'next/link'
 import { OfflineCopySetting } from './offline-copy-setting'
 import { useRef, useState } from 'react'
@@ -65,8 +66,9 @@ export function BrowserExperiments() {
           />
         </div>
         <p id="notes-experiment-description" className="text-sm text-[rgb(var(--muted))]">
-          End-to-end encrypted Markdown notes. Experimental. The Android app has its own switch for Notes.
-          This choice is saved for this account in this browser, not synced to other devices.
+          End-to-end encrypted Markdown notes. Experimental.{' '}
+          {isIOSStore ? 'This choice is saved for this account on this iPhone.' :
+            'The Android app has its own switch for Notes. This choice is saved for this account in this browser, not synced to other devices.'}{' '}
           Turning Notes off hides the feature without deleting your notes or interrupting sync.
         </p>
         {!enabled && !ready && <p role="status" className="text-sm text-[rgb(var(--muted))]">Finish syncing your account before enabling Notes.</p>}

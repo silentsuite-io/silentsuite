@@ -282,6 +282,44 @@ export function publishPrivateNames(names: PrivateNames) {
   window.dispatchEvent(new Event('silentsuite-calendar-views'))
 }
 
+function calendarPreference(name: string) {
+  return !isDesktopBundle && (name === 'silentsuite-calendar-lists' || name === 'silentsuite-label-colors')
+}
+
+function preferenceOwner() {
+  return sessionScope === 'device' ? deviceOwner : readTabSessionOwner()
+}
+
+// Offline migration reads plaintext directly and must apply the same owner check.
+export function admittedPreference(name: string, raw: string | null): string | null {
+  if (!raw || !calendarPreference(name)) return raw
+  if (!sessionScope) return null
+  const owner = preferenceOwner()
+  if (sessionScope === 'tab' && !owner) return null
+  try {
+    return (JSON.parse(raw).owner ?? null) === owner ? raw : null
+  } catch {
+    return null
+  }
+}
+
+export function ownedPreference(name: string, value: string, owner: string | null) {
+  return owner && calendarPreference(name) ? JSON.stringify({ ...JSON.parse(value), owner }) : value
+}
+
+// Zustand persists setState synchronously. An account reset must clear memory
+// without replacing the incoming account's saved choices with empty defaults.
+let resettingPreferences = false
+export function resetCalendarPreferencesInMemory(reset: () => void) {
+  const previous = resettingPreferences
+  resettingPreferences = true
+  try {
+    reset()
+  } finally {
+    resettingPreferences = previous
+  }
+}
+
 /**
  * zustand storage for stores holding decrypted names: localStorage only while
  * this tab's session scope is 'device', sessionStorage otherwise (including
@@ -294,7 +332,7 @@ export const tabScopedStateStorage: StateStorage = {
     const target = sessionScope === 'device' ? deviceStorage() : tabStorage()
     try {
       if (offlineGeneration()) return privateNames?.current() ? privateNames.values.get(name) ?? null : null
-      return target?.getItem(name) ?? null
+      return admittedPreference(name, target?.getItem(name) ?? null)
     } catch {
       return null
     }
@@ -304,9 +342,16 @@ export const tabScopedStateStorage: StateStorage = {
     const target = onDevice ? deviceStorage() : tabStorage()
     const other = onDevice ? tabStorage() : deviceStorage()
     try {
+      if (resettingPreferences && calendarPreference(name)) return
       if (offlineGeneration()) {
         if (privateNames?.current()) privateNames.save(name, value)
         return
+      }
+      if (calendarPreference(name)) {
+        if (!sessionScope) return
+        const owner = preferenceOwner()
+        if (sessionScope === 'tab' && !owner) return
+        value = ownedPreference(name, value, owner)
       }
       target?.setItem(name, value)
       // Another tab can opt in between the first check and setItem.

@@ -6,10 +6,12 @@ on:
     branches: [main]
     paths:
       - 'bridge/**'
+      - 'tests/fixtures/external-caldav/**'
   pull_request:
     branches: [main]
     paths:
       - 'bridge/**'
+      - 'tests/fixtures/external-caldav/**'
 
 # A newer push to the same pull request cancels its superseded run. Every other
 # event gets a group of its own run, so main pushes and manual dispatches are

@@ -187,7 +187,8 @@ def _login_worker_with_timeout(timeout):
 
 
 @pytest.mark.parametrize("worker_waits", [False, True])
-def test_a_late_login_reply_spends_the_code_only_while_the_worker_waits(monkeypatch, worker_waits):
+def test_a_late_login_reply_spends_the_code_only_while_the_worker_waits(monkeypatch, worker_waits, no_proxy_settings):
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     gate = threading.Event()
     upstream, requests = _start_mfa_upstream(gate=gate)
     finished = threading.Event()

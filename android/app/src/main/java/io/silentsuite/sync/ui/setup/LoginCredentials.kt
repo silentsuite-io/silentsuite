@@ -10,4 +10,12 @@ package io.silentsuite.sync.ui.setup
 
 import java.net.URI
 
-class LoginCredentials(val uri: URI?, val userName: String, val password: String)
+class LoginCredentials(val uri: URI?, val userName: String, val password: String) {
+    internal var replacement: CredentialReplacement? = null
+        private set
+
+    internal constructor(target: CredentialReplacement, userName: String, password: String) :
+        this(target.uri, userName, password) {
+        replacement = target
+    }
+}

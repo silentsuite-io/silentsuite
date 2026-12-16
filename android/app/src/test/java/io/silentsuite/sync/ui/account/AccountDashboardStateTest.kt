@@ -42,6 +42,17 @@ class AccountDashboardStateTest {
         assertEquals(AccountDashboardState.QUEUED, reduceAccountDashboardState(input(status = request, now = 101, pending = true)).state)
     }
 
+    @Test fun `queued and requested work leave the permission action available`() {
+        val request = SyncStatusStore.Status(activeRequestId = "request", requestedAt = 1)
+        for (blocked in listOf(input(permission = false, pending = true),
+            input(permission = false, status = request), input(permission = false, pending = true, status = request))) {
+            val model = reduceAccountDashboardState(blocked)
+            assertEquals(AccountDashboardBlock.PERMISSION, model.blockedBy)
+            assertEquals(AccountDashboardAction.FIX_PERMISSIONS, presentAccountDashboard(model, null).action)
+            assertEquals(AccountDashboardState.RUNNING, reduceAccountDashboardState(blocked.copy(running = true)).state)
+        }
+    }
+
     @Test fun `platform pending outranks historical outcomes without a durable request`() {
         val historicalFailure = SyncStatusStore.Status(lastFailureAt = 1,
             lastFailureCategory = SyncStatusStore.FailureCategory.NETWORK)

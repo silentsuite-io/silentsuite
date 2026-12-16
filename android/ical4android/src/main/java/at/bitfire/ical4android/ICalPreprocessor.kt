@@ -92,7 +92,35 @@ object ICalPreprocessor {
     }
 
 
+    // Only LF starts another logical line. A Unicode separator can be part of a description.
+    private val recurrenceLine = Regex("""(?:\A|(?<=\n))(?:RRULE|EXRULE)[:;][^\r\n]*""", RegexOption.IGNORE_CASE)
+    private val ruleParts = setOf("FREQ", "COUNT", "UNTIL", "INTERVAL", "BYSECOND", "BYMINUTE", "BYHOUR",
+        "BYDAY", "BYMONTHDAY", "BYYEARDAY", "BYWEEKNO", "BYMONTH", "BYSETPOS", "WKST")
+
+    /** Locate the value outside quoted parameters on this unfolded line only. */
+    private fun fixRecurrence(line: String): String {
+        var quoted = false
+        for ((index, c) in line.withIndex()) {
+            if (c == '"') quoted = !quoted
+            if (quoted || c != ':') continue
+
+            // ical4j requires upper-case tokens and a value after BYDAY=. Leave extension
+            // values alone, including case-sensitive identifiers and base64 padding.
+            val parts = line.substring(index + 1).split(';').mapNotNull { part ->
+                val key = part.substringBefore('=').uppercase()
+                when {
+                    part.equals("BYDAY=", ignoreCase = true) -> null
+                    key in ruleParts -> part.uppercase()
+                    else -> part
+                }
+            }
+            return line.substring(0, index + 1) + parts.joinToString(";")
+        }
+        return line
+    }
+
     /**
+     * Fix recurrence tokens and mixed week durations in the same unfolded input.
      * ical4j 3 passes a duration with days or a time to [java.time.Duration.parse], which can't
      * read weeks, so a single `TRIGGER:-P1W2DT15H` made the whole iCalendar unparseable
      * (DateTimeParseException) and stopped the calendar's sync.
@@ -105,13 +133,14 @@ object ICalPreprocessor {
      * @param reader Reader that reads the potentially broken iCalendar (which for instance contains `TRIGGER:-P1W2DT15H`)
      * @return Reader that reads the fixed iCalendar (for instance `TRIGGER:-P9DT15H`)
      */
-    fun fixWeekDurations(reader: Reader): Reader {
+    fun fixDurationsAndRecurrences(reader: Reader): Reader {
         val original = reader.readText()
         val unfolded = original.replace(FOLD_REGEXP, "")
-        if (!WEEK_DURATION_REGEXP.containsMatchIn(unfolded))
-            return StringReader(original)
+        val rules = unfolded.replace(recurrenceLine) { fixRecurrence(it.value) }
+        if (!WEEK_DURATION_REGEXP.containsMatchIn(rules))
+            return StringReader(if (rules == unfolded) original else rules)
 
-        return StringReader(unfolded.replace(WEEK_DURATION_REGEXP) {
+        return StringReader(rules.replace(WEEK_DURATION_REGEXP) {
             val days = runCatching {
                 Math.addExact(Math.multiplyExact(it.groupValues[3].toLong(), 7L), it.groupValues[4].ifEmpty { "0" }.toLong())
             }.getOrNull()

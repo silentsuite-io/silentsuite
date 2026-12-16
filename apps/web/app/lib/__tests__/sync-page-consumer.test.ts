@@ -395,6 +395,49 @@ it.each(['tasks','calendar'] as const)('keeps a queued %s edit and a pending tem
   await pending
 })
 
+it('restores a polled event and its revision when a failed update is discarded before an empty delta', async () => {
+  const { useCalendarStore } = await import('../../stores/use-calendar-store')
+  const { useAuthStore } = await import('../../stores/use-auth-store')
+  const { resetRealOfflineQueue, queueGuard, TEST_FINGERPRINT } = await import('../../stores/__tests__/offline-queue-store-test-utils')
+  const { enqueue, replay, clearFailed, ReplayNotConfirmedError } = await import('../offline-queue')
+  await resetRealOfflineQueue()
+  useCalendarStore.setState({ events: [] })
+  const { engine, list } = await livePoll('calendar', [sdkRow('calendar', 'queued', 'local text', 'r1')])
+  const prior = useEtebaseStore.getState().updateItem
+  const auth = useAuthStore.getState().canWrite
+  let revision: string | undefined
+  const write = vi.fn(async (_domain: string, id: string, _content: string) => {
+    revision = useEtebaseStore.getState().itemCache.get(id).etag
+    return 'remote' as const
+  })
+  useAuthStore.setState({ canWrite: () => true })
+  useEtebaseStore.setState({ accountFingerprint: TEST_FINGERPRINT, updateItem: write })
+  onTestFinished(() => {
+    useAuthStore.setState({ canWrite: auth })
+    useEtebaseStore.setState({ updateItem: prior, accountFingerprint: null })
+    useSyncStore.setState({ failedQueueCount: 0 })
+  })
+  await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: 'a', itemUid: 'queued', expectedEtag: 'r1' }, queueGuard())
+  await replay(async (_, checkpoint) => {
+    await checkpoint({ status: 'failed' })
+    throw new ReplayNotConfirmedError('Replay item changed')
+  }, queueGuard())
+  useSyncStore.setState({ failedQueueCount: 1 })
+  list.mockResolvedValue({ data: [sdkRow('calendar', 'queued', 'remote text', 'r2')], done: true, stoken: 'new' })
+  await engine.syncNow()
+  expect(engine.getStoken('a')).toBe('new')
+  expect(useCalendarStore.getState().events[0].title).toBe('local text')
+  await clearFailed(queueGuard())
+  useSyncStore.setState({ failedQueueCount: 0 })
+  list.mockResolvedValue({ data: [], done: true, stoken: 'new' })
+  await engine.syncNow()
+  expect(useCalendarStore.getState().events).toMatchObject([{ title: 'remote text', revision: 'r2' }])
+  await useCalendarStore.getState().updateEvent('queued', { location: 'Kitchen' })
+  expect(write).toHaveBeenCalledOnce()
+  expect(revision).toBe('r2')
+  expect(core.deserializeCalendarEvent(write.mock.calls[0][2])).toMatchObject({ title: 'remote text', location: 'Kitchen' })
+})
+
 it.each(['create','delete'] as const)('keeps the cursor when a local %s races a paused delta', async mutation => {
   useContactStore.setState({contacts:[]})
   const base = sdkRow('contacts','id','original')

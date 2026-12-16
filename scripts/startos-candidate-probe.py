@@ -7,6 +7,7 @@ plaintext-leg requests carry none. Standard library only, with a minimal Msgpack
 encoder for signup bodies. Prints check names only, never the synthetic secrets.
 """
 
+import hashlib
 import http.client
 import json
 import os
@@ -20,6 +21,8 @@ ORIGIN = f"https://{HOST}"
 OWNER_PASSWORD = os.environ["OWNER_PASSWORD"]
 SIGNING = os.environ["SIGNING"]
 USERNAME = "ci_startos_user"
+# Reproduce the fixture salt across separate restart and restore probes.
+SIGNUP_SALT = hashlib.sha256(USERNAME.encode()).digest()
 SIGNUP = "/api/v1/authentication/signup/"
 DISCOVERY = "/api/v1/authentication/is_etebase/"
 MSGPACK = {"Content-Type": "application/msgpack", "Accept": "application/msgpack"}
@@ -89,7 +92,7 @@ def owner_login(password, origin=ORIGIN, tls=True):
 def signup_body():
     return msgpack({
         "user": {"username": USERNAME, "email": f"{USERNAME}@example.test"},
-        "salt": secrets.token_bytes(32),
+        "salt": SIGNUP_SALT,
         "loginPubkey": secrets.token_bytes(32),
         "pubkey": secrets.token_bytes(32),
         "encryptedContent": secrets.token_bytes(64),
@@ -156,8 +159,8 @@ def full_probe():
 
 
 def login_challenge_probe(label):
-    status, _, _ = request("POST", "/api/v1/authentication/login_challenge/", msgpack({"username": USERNAME}), MSGPACK)
-    check(f"{label}: login challenge exists for the created account", status == 200)
+    status, _, body = request("POST", "/api/v1/authentication/login_challenge/", msgpack({"username": USERNAME}), MSGPACK)
+    check(f"{label}: login challenge exists for the created account", status == 200 and msgpack("salt") + msgpack(SIGNUP_SALT) in body)
 
 
 def main() -> int:
