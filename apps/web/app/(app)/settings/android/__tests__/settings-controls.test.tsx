@@ -89,11 +89,186 @@ afterEach(() => {
 })
 
 describe('Android Settings', () => {
+  const repairs = {
+    unreadable: false, masterPaused: false, batteryRestricted: false,
+    taskProvider: 'tasksOrg', installTasksOrg: false, installOpenTasks: false, taskReminder: false,
+  } as const
+  const healthy = { ...account, useWebHome: true, repairs }
+  const missingApp = {
+    ...healthy,
+    repairs: { ...repairs, taskProvider: 'none', taskReminder: true, installTasksOrg: true, installOpenTasks: true },
+    integrations: { ...account.integrations, tasks: { ...integration, availability: 'unavailable', automatic: false } },
+  } as const
+
+  function repairBridge(read: () => AndroidAccountSettings) {
+    const bridge = new FakeBridge(command => {
+      if (command.operation !== 'readDeviceSettings' && command.operation !== 'readAccountSettings') return
+      bridge.reply({ version: 1, id: command.id, ok: true, result: command.operation === 'readDeviceSettings' ? device : read() })
+    })
+    install(bridge)
+    renderSettings()
+    return bridge
+  }
+
+  it('keeps healthy and manual sync quiet and identifies the selected task provider', async () => {
+    repairBridge(() => healthy)
+    expect(await screen.findByRole('combobox', { name: 'Tasks · Tasks.org' })).toBeEnabled()
+    expect(screen.getByRole('combobox', { name: 'Sync interval (all types)' })).toHaveValue('-1')
+    for (const text of ['Automatic sync off', 'Automatic sync on', 'Review', 'Turn on', 'Battery settings', 'Reset choices'])
+      expect(screen.queryByText(text)).toBeNull()
+  })
+
+  it('offers retry without reset when a read fails', async () => {
+    let fail = true
+    const bridge = new FakeBridge(command => {
+      if (fail) bridge.reply({ version: 1, id: command.id, ok: false, error: 'failed' })
+      else bridge.reply({ version: 1, id: command.id, ok: true, result: command.operation === 'readDeviceSettings' ? device : healthy })
+    })
+    install(bridge)
+    renderSettings()
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.queryByText('Reset choices')).toBeNull()
+    fail = false
+    fireEvent.click(retry)
+    expect(await screen.findByRole('combobox', { name: 'Tasks · Tasks.org' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
+  it('leaves repair controls out of the legacy home', async () => {
+    repairBridge(() => ({ ...missingApp, useWebHome: false }))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeEnabled())
+    expect(screen.queryByText('Install OpenTasks')).toBeNull()
+  })
+
+  it('replaces inferred modes with a single reset and refreshes on cancellation', async () => {
+    let corrupt = true
+    const bridge = repairBridge(() => ({ ...healthy, repairs: { ...repairs, unreadable: corrupt } }))
+    const button = await screen.findByRole('button', { name: 'Reset choices' })
+    expect(screen.queryByRole('combobox', { name: 'Calendar' })).toBeNull()
+    fireEvent.click(button)
+    fireEvent.click(button)
+    const calls = bridge.commands.filter(c => c.operation === 'resetSyncModes')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.args).toEqual({})
+    corrupt = false
+    bridge.reply({ version: 1, id: calls[0]!.id, ok: false, error: 'cancelled' })
+    expect(await screen.findByRole('combobox', { name: 'Calendar' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps task installation available after dismissal and refreshes on return', async () => {
+    let state: AndroidAccountSettings = missingApp
+    const bridge = repairBridge(() => state)
+    fireEvent.click(await screen.findByRole('button', { name: 'Hide' }))
+    const hide = bridge.commands.at(-1)!
+    expect(hide.operation).toBe('hideTaskReminder')
+    state = { ...missingApp, repairs: { ...missingApp.repairs, taskReminder: false } }
+    bridge.reply({ version: 1, id: hide.id, ok: true, result: null })
+    await waitFor(() => expect(screen.queryByText('Tasks need an Android app.')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Install OpenTasks' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Install Tasks.org' }))
+    const install = bridge.commands.at(-1)!
+    expect(install).toMatchObject({ operation: 'installTasksOrg', args: {} })
+    state = healthy
+    bridge.reply({ version: 1, id: install.id, ok: true, result: null })
+    fireEvent(window, new Event('focus'))
+    expect(await screen.findByRole('combobox', { name: 'Tasks · Tasks.org' })).toBeEnabled()
+    expect(bridge.commands.filter(c => c.operation === 'installTasksOrg')).toHaveLength(1)
+  })
+
+  it('limits permission repair to the blocked Android integration', async () => {
+    const bridge = repairBridge(() => ({
+      ...missingApp,
+      integrations: {
+        calendar: { ...integration, availability: 'permissionRequired' },
+        contacts: { ...integration, availability: 'waiting' },
+        tasks: { ...integration, mode: 'webOnly', availability: 'unavailable' },
+      },
+    }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Review' }))
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'openIntegrationPermissions', args: { type: 'calendar' } })
+    expect(screen.queryByText('Install Tasks.org')).toBeNull()
+    expect(screen.getByText('Waiting for Android')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['masterPaused', 'Turn on', 'enableMasterSync'],
+    ['batteryRestricted', 'Battery settings', 'openBatterySettings'],
+  ] as const)('sends a fixed action for %s and rejects stale replies', async (reason, label, operation) => {
+    const bridge = repairBridge(() => ({ ...healthy, syncInterval: 3600, repairs: { ...repairs, [reason]: true } }))
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    const request = bridge.commands.at(-1)!
+    expect(request).toMatchObject({ operation, args: {} })
+    const count = bridge.commands.length
+    bumpAccountEpoch()
+    await act(async () => bridge.reply({ version: 1, id: request.id, ok: true, result: null }))
+    expect(bridge.commands).toHaveLength(count)
+  })
+
   it('keeps native controls disabled without a negotiated channel', () => {
     renderSettings()
     expect(screen.getByText('Android controls are unavailable.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Remove Android account' })).toBeDisabled()
     expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeDisabled()
+  })
+
+  function installTransfers(ready: AndroidSettingsResult<'readTransfers'>['ready']) {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
+          : command.operation === 'readTransfers' ? {
+            ready, more: !command.args.offset,
+            collections: command.args.offset
+              ? [{ type: 'calendar', name: 'Birthdays', uid: 'cal2', writable: false }]
+              : [{ type: 'calendar', name: 'Family', uid: 'cal1', writable: true }],
+          } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings()
+    return bridge
+  }
+
+  it('keeps transfers out of settings with the experimental home disabled', async () => {
+    installBirthdays(() => ({ enabled: false, blockedBy: null }))
+    renderSettings()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove Android account' })).toBeEnabled())
+    expect(screen.queryByText('Import and export')).toBeNull()
+  })
+
+  it('withholds partial ZIPs and limits read-only collections to export', async () => {
+    const bridge = installTransfers(['calendar'])
+    fireEvent.click(await screen.findByRole('button', { name: 'Show synced data' }))
+    expect(await screen.findByText('ZIP unavailable. Missing Android sync for Contacts, Tasks.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /ZIP/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('Birthdays · Calendar')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'readTransfers', args: { offset: 6 } })
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(await screen.findByText('Family · Calendar')).toBeVisible()
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.queryByText('Family · Calendar')).toBeNull()
+  })
+
+  it.each([
+    ['Import', 'importCollection', { type: 'calendar', uid: 'cal1' }],
+    ['Export', 'exportData', { type: 'calendar', uid: 'cal1' }],
+    ['Contacts (VCF)', 'exportData', { type: 'contacts' }],
+    ['Tasks (ICS)', 'exportData', { type: 'tasks' }],
+    ['Calendars, tasks and contacts (ZIP)', 'exportData', { type: 'zip' }],
+  ] as const)('opens %s once with only the native selection', async (label, operation, args) => {
+    const bridge = installTransfers(['calendar', 'tasks', 'contacts'])
+    fireEvent.click(await screen.findByRole('button', { name: 'Show synced data' }))
+    const button = await screen.findByRole('button', { name: label })
+    await act(async () => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+    const launches = bridge.commands.filter(command => command.operation === operation)
+    expect(launches).toHaveLength(1)
+    expect(launches[0].args).toEqual(args)
+    expect(screen.queryByText('Family · Calendar')).toBeNull()
   })
 
   it.each([
@@ -116,6 +291,25 @@ describe('Android Settings', () => {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: label })) })
     expect(bridge.commands[2].operation).toBe(operation)
     expect(bridge.commands[2].args).toEqual({})
+  })
+
+  it('uses the bound Android calendar preference and verifies the updated snapshot', async () => {
+    let enabled = false
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'setConnectedCalendarsEnabled') enabled = command.args.enabled
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, connectedCalendarsEnabled: enabled }
+        : command.operation === 'readBirthdaysState' ? { enabled: false, blockedBy: null } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings(true)
+    const toggle = screen.getByRole('checkbox', { name: 'Connected calendars' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).toBeChecked())
+    expect(enabled).toBe(true)
   })
 
   it('opens the Notes settings row without enabling the editor', () => {

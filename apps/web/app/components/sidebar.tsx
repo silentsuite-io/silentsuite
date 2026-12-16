@@ -25,7 +25,7 @@ import { TrialStatusLink } from '@/app/components/trial-status-link'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { androidPageDomain, useAndroidPresentation } from '@/app/lib/android-presentation'
+import { useAndroidPresentation } from '@/app/lib/android-presentation'
 import { androidNavItems, browserDataNavItems, isAndroidNavItemActive } from './navigation-items'
 
 // Firefox can leave a keyboard-focused control with the top of its focus ring outside the scroll
@@ -49,10 +49,7 @@ export function Sidebar() {
   const preferenceStatus = usePreferencesSyncStore((state) => state.status)
   const preferencesTerminal = preferenceStatus === 'ready' || preferenceStatus === 'unavailable' || preferenceStatus === 'failed'
   const presentation = useAndroidPresentation()
-  const navItems = isAndroidBundle ? androidNavItems(notesEnabled).filter(({ href }) => {
-    const domain = androidPageDomain(href)
-    return !domain || presentation[domain]
-  }) : browserDataNavItems.filter(({ href }) => href !== '/notes' || notesEnabled)
+  const navItems = isAndroidBundle ? androidNavItems(notesEnabled) : browserDataNavItems.filter(({ href }) => href !== '/notes' || notesEnabled)
 
   useEffect(() => {
     initializeSidebar()

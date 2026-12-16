@@ -246,7 +246,7 @@ it('sends one same-origin encrypted commit and cancels dispatch when the owner b
   await expect(processWork(context, state)).resolves.toBe(true)
   expect(send).toHaveBeenCalledTimes(1)
   const [url, init] = send.mock.calls[0]!
-  expect(url).toBe(`${origin}api/v1/outbound-caldav/grants/owner-grant/work/synthetic-intent/commit?kinds=1`)
+  expect(url).toBe(`${origin}api/v1/outbound-caldav/grants/owner-grant/work/synthetic-intent/commit?kinds=1&availability=1`)
   expect(init).toMatchObject({ redirect: 'error', cache: 'no-store', credentials: 'omit', headers: { Authorization: 'Token synthetic-native-session' } })
   expect(JSON.parse(init?.body as string)).toMatchObject({ generation: 1, sourceToken, item: { etag: null, encryptionKey: null, content: { deleted: false } } })
   expect(init?.body).not.toContain('Synthetic original')
@@ -303,17 +303,23 @@ function twoCalendars(state: GrantState, otherUid: string, otherToken: string | 
   return state
 }
 
-it('projects every ticked calendar separately and invalidates the share when one calendar moved on', async () => {
+it.each(['read_write', 'read_only'] as const)('projects each selected %s calendar and invalidates stale busy times', async (access) => {
   const { collection, items, other, otherItems, account } = native
   const mine = saved(await items.create({ mtime: 1 }, event('same-uid', 'Destination')))
   const theirs = saved(await otherItems.create({ mtime: 1 }, event('same-uid', 'Busy only')))
   vi.spyOn(items, 'list').mockResolvedValue({ data: [collection.item, mine], done: true, stoken: 'cursor-a' })
   vi.spyOn(otherItems, 'list').mockResolvedValue({ data: [other.item, theirs], done: true, stoken: 'cursor-b' })
   const state = twoCalendars(view(collection.uid, 'scheduler'), other.uid)
+  state.grant.accessLevel = access
   await native.approve(state.grant)
+  if (access === 'read_only') {
+    const approvals = await loadApprovals(native.context)
+    expect(grantApprovalState({ ...state.grant, accessLevel: 'read_write' }, approvals)).toBe('mismatch')
+  }
   const projectBusy = vi.fn<Projection['projectBusy']>().mockReturnValue({ available: true, busy: [] })
   const idle = vi.fn(async () => undefined)
-  const send = vi.fn<typeof fetch>().mockImplementation(async (url) => Response.json(path(url).endsWith('/state') ? legacyState(state) : { grant: legacyGrant(state.grant) }))
+  const wire = access === 'read_only' ? state : legacyState(state)
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url) => Response.json(path(url).endsWith('/state') ? wire : { grant: wire.grant }))
   const context: PublisherContext = { account, assertCurrent: release, projection: { projectBusy }, now, assertSourcesIdle: idle,
     control: createOwnerControl({ account, signal: new AbortController().signal, assertCurrent: release }, send) }
   await refreshSnapshot(context, state)
@@ -460,7 +466,7 @@ it('publishes the selected event, task, contact and note sources as one snapshot
   await refreshSnapshot(context, state)
   expect(send.mock.calls.map(([url]) => path(url).split('/').at(-1))).toEqual(['state', 'publish'])
   const [url, init] = send.mock.calls[1]!
-  expect(new URL(String(url)).search).toBe('?kinds=1')
+  expect(new URL(String(url)).search).toBe('?kinds=1&availability=1')
   const first = JSON.parse(init!.body as string)
   expect(first).toEqual({ generation: 1, sourceToken: 'synthetic-composite-token', full: [
     { sourceUid: native.collection.uid, nativeUid: fullEvent.uid, nativeEtag: fullEvent.etag, href: 'same.ics', content: ics },
@@ -621,7 +627,7 @@ it('polls and commits work for the bound secondary source, and rejects unsupport
   await expect(processWork(context, read)).resolves.toBe(true)
   expect(eventsListed).toHaveBeenCalled()
   const [url, init] = send.mock.calls[1]!
-  expect(String(url)).toMatch(/\/work\/synthetic-intent\/commit\?kinds=1$/)
+  expect(String(url)).toMatch(/\/work\/synthetic-intent\/commit\?kinds=1&availability=1$/)
   expect(JSON.parse(init!.body as string)).toMatchObject({
     generation: 1, sourceToken: 'synthetic-composite-token', sourceUid, item: { etag: null, content: { deleted: false } },
   })
@@ -635,6 +641,25 @@ it('polls and commits work for the bound secondary source, and rejects unsupport
 
   state.work = [{ ...create, sourceKind: 'tasks' }]
   await expect(context.control.state(state.grant.id)).rejects.toMatchObject({ status: 0 })
+})
+
+it('requires explicit scheduling access and rejects a widened availability response or booking work', async () => {
+  const state = view(native.collection.uid, 'scheduler')
+  const { grant } = state
+  const send = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+    grant, username: 'recipient', password: 'synthetic-secret', davUrl: `${origin}outbound-caldav/`,
+  }))
+  const { control } = publisherContext(send)
+  const input = { mode: 'scheduler', sourceUid: grant.sourceUid, label: grant.label, zone: grant.zone } as const
+  await control.create({ ...input, accessLevel: 'read_write' })
+  expect(JSON.parse(String(send.mock.calls[0]![1]!.body))).toEqual({ ...input, accessLevel: 'read_write' })
+  expect(new URL(String(send.mock.calls[0]![0])).search).toBe('?kinds=1&availability=1')
+  await expect(control.create({ ...input, accessLevel: 'read_only' })).rejects.toThrow()
+  const work = legacyState({ ...state, work: [copy('create', oldICS)] }).work
+  send.mockImplementation(async () => Response.json({ ...state, work }))
+  expect((await control.state(grant.id)).work).toHaveLength(1)
+  grant.accessLevel = 'read_only'
+  await expect(control.state(grant.id)).rejects.toThrow()
 })
 
 it('sends advanced creation with ordered sources and read-only access', async () => {
@@ -651,7 +676,7 @@ it('sends advanced creation with ordered sources and read-only access', async ()
   const { control } = publisherContext(send)
   await expect(control.capability()).resolves.toEqual({ enabled: true, kinds: ['events', 'tasks', 'contacts', 'notes'] })
   await expect(control.create(input)).resolves.toMatchObject({ grant, davUrl: `${origin}outbound-caldav/` })
-  expect(String(send.mock.calls[1]![0])).toMatch(/\/grants\?kinds=1$/)
+  expect(String(send.mock.calls[1]![0])).toMatch(/\/grants\?kinds=1&availability=1$/)
   expect(JSON.parse(send.mock.calls[1]![1]!.body as string)).toEqual(input)
 })
 

@@ -6,18 +6,22 @@ import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.os.SystemClock
+import android.view.View
+import android.widget.CheckBox
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.lifecycleScope
 import at.bitfire.cert4android.CustomCertManager
+import at.bitfire.ical4android.TaskProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import io.silentsuite.sync.AccountSettings
@@ -28,19 +32,23 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.birthdays.BirthdayMaintenance
 import io.silentsuite.sync.birthdays.BirthdayReconciler
+import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
+import io.silentsuite.sync.syncadapter.requestSystemSync
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
+import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.AboutActivity
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
+import io.silentsuite.sync.ui.SchedulingDiagnostics
 import io.silentsuite.sync.ui.report.ReportProblemActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
@@ -48,6 +56,7 @@ import io.silentsuite.sync.ui.settings.SettingsCategory
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.utils.HintManager
 import io.silentsuite.sync.utils.TaskProviderHandling
+import io.silentsuite.sync.utils.packageInstalled
 import io.silentsuite.sync.widgets.WidgetSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -85,10 +94,19 @@ internal class WebSettingsActions(
 
     private val manager get() = AccountManager.get(activity)
     private var dialog: AlertDialog? = null
+    private var loadingTransfers = false
     private var openingNativeScreen = false
     private val requestedPermissions = mutableSetOf<String>()
 
+    private var systemPage: WebSystemSync? = null
+
+    fun systemOnly(row: ExactAccountIdentity, type: String): Boolean {
+        val state = SystemSyncPolicy(activity).read(Account(row.name, row.type), row.creationId) ?: return false
+        return state.readable && state.types[SystemSyncPolicy.Type.valueOf(type.uppercase())]?.mode == SystemSyncPolicy.Mode.ANDROID_ONLY
+    }
+
     fun resume() {
+        systemPage?.refresh()
         openingNativeScreen = false
     }
 
@@ -97,21 +115,30 @@ internal class WebSettingsActions(
         dialog = null
     }
 
+    fun leaveAndroidSettings() {
+        activity.taskReminderHidden = false
+    }
+
+    fun repairsEnabled(row: ExactAccountIdentity) = WebHome.choice(activity, row) == true &&
+        WebCalendar.get().enabledProfile(row)?.let { it.name == profile && it.state == WebCalendarProfileState.ACTIVE } == true
+
     fun run(
         row: ExactAccountIdentity,
         request: WebSettingsProtocol.Request,
+        androidSettings: Boolean,
         allowed: () -> Boolean,
         complete: (JSONObject?, WebSettingsProtocol.Error?) -> Unit,
     ) {
         fun done(success: Boolean = true) = complete(null, if (success) null else WebSettingsProtocol.Error.FAILED)
         fun unavailable() = complete(null, WebSettingsProtocol.Error.UNAVAILABLE)
-        fun confirmAction(title: Int, message: String, positiveLabel: Int, apply: () -> Unit) {
+        fun confirmAction(title: Int, message: String, positiveLabel: Int, content: View? = null, apply: () -> Unit) {
             if (dialog != null) {
                 unavailable()
                 return
             }
             dialog = MaterialAlertDialogBuilder(activity)
                 .setTitle(title)
+                .apply { if (content != null) setView(content) }
                 .setMessage(message)
                 .setPositiveButton(positiveLabel) { _, _ ->
                     if (allowed()) apply()
@@ -126,7 +153,7 @@ internal class WebSettingsActions(
         fun confirm(title: Int, message: String, apply: () -> Boolean) =
             confirmAction(title, message, android.R.string.ok) { done(runCatching(apply).getOrDefault(false)) }
 
-        if (!allowed()) return
+        if (!allowed()) return unavailable()
         if (openingNativeScreen) {
             unavailable()
             return
@@ -141,13 +168,114 @@ internal class WebSettingsActions(
 
         try {
             val prefs = AppPreferences(activity)
+            val policy = SystemSyncPolicy(activity)
+            fun sync() = checkNotNull(policy.read(account, row.creationId))
+            fun canReset() = !sync().readable && policy.hasUnreadableModes(account, row.creationId)
+            fun canEnable() = sync().let { it.readable && masterPaused(account, it) }
+            fun showReminder() = sync().let { it.readable && taskReminder(it, prefs) }
             when (request.operation) {
+                WebSettingsProtocol.Operation.resetSyncModes -> {
+                    if (!canReset()) return unavailable()
+                    confirm(R.string.web_home_reset_sync_modes,
+                        activity.getString(R.string.web_settings_account_scope, row.name) + "\n\n" +
+                            activity.getString(R.string.web_home_reset_sync_modes_message)) {
+                        canReset() && allowed() &&
+                            policy.resetUnreadable(account, row.creationId) == SystemSyncPolicy.Result.APPLIED && sync().readable
+                    }
+                }
+                WebSettingsProtocol.Operation.enableMasterSync -> {
+                    if (!canEnable()) return unavailable()
+                    confirm(R.string.dashboard_enable_sync, scope) {
+                        if (!canEnable() || !allowed()) return@confirm false
+                        AccountActivity.enableMasterSync()
+                        ContentResolver.getMasterSyncAutomatically()
+                    }
+                }
+                WebSettingsProtocol.Operation.installTasksOrg, WebSettingsProtocol.Operation.installOpenTasks -> {
+                    val target = if (request.operation == WebSettingsProtocol.Operation.installTasksOrg)
+                        AccountActivity.tasksOrgPackage else AccountActivity.openTasksPackage
+                    val state = sync()
+                    if (!state.readable || !state.types.getValue(SystemSyncPolicy.Type.TASKS).mode.allowsAndroid ||
+                        packageInstalled(activity, target)) return unavailable()
+                    val intent = AccountActivity.taskInstallIntent(activity, target)
+                    done(allowed() && open(intent))
+                }
+                WebSettingsProtocol.Operation.hideTaskReminder -> {
+                    if (!showReminder()) return unavailable()
+                    val content = activity.layoutInflater.inflate(R.layout.dialog_task_reminder_dismiss, null)
+                    val remember = content.findViewById<CheckBox>(R.id.task_reminder_dont_show_again)
+                    confirmAction(R.string.dashboard_task_reminder_dismiss_title,
+                        activity.getString(R.string.dashboard_task_reminder_dismiss_text),
+                        R.string.dashboard_task_reminder_hide, content) {
+                        val hidden = runCatching {
+                            showReminder() && allowed() &&
+                                (!remember.isChecked || storeBoolean(prefs, AppPreferences.KEY_HIDE_TASK_APP_REMINDER, true))
+                        }.getOrDefault(false)
+                        if (hidden) activity.taskReminderHidden = true
+                        done(hidden)
+                    }
+                }
+                WebSettingsProtocol.Operation.openBatterySettings -> {
+                    if (!batteryRestricted(sync())) return unavailable()
+                    done(allowed() && (open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) || open(appDetails())))
+                }
+                WebSettingsProtocol.Operation.readTransfers,
+                WebSettingsProtocol.Operation.importCollection,
+                WebSettingsProtocol.Operation.exportData -> {
+                    if (loadingTransfers) return unavailable()
+                    loadingTransfers = true
+                    activity.lifecycleScope.launch {
+                        val listing = withContext(Dispatchers.IO) {
+                            runCatching { WebTransfers(activity.applicationContext, row, profile) }.getOrNull()
+                        }
+                        loadingTransfers = false
+                        if (!allowed()) return@launch
+                        if (listing == null || openingNativeScreen || !listing.current()) return@launch unavailable()
+                        if (request.operation == WebSettingsProtocol.Operation.readTransfers) {
+                            complete(listing.page(request.integer("offset").toInt()), null)
+                            return@launch
+                        }
+                        val type = request.string("type")
+                        val uid = request.args["uid"] as? String
+                        val launched = runCatching {
+                            if (request.operation == WebSettingsProtocol.Operation.importCollection)
+                                open(listing.importIntent(type, requireNotNull(uid)))
+                            else activity.pickExport(listing.exportIntent(type, uid),
+                                WebAppActivity.ExportState.Pending(row, profile, type, uid))
+                        }.getOrDefault(false)
+                        if (launched) openingNativeScreen = true
+                        done(launched)
+                    }
+                }
                 WebSettingsProtocol.Operation.readPresentation -> {
-                    val types = checkNotNull(SystemSyncPolicy(activity).read(account, row.creationId)).types
+                    val types = sync().types
                     complete(JSONObject().apply {
                         types.forEach { (type, state) -> put(type.name.lowercase(), state.mode.visible) }
                         put("notesEditor", notesEditor(row))
+                        put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
                     }, null)
+                }
+                WebSettingsProtocol.Operation.readSystemSync -> {
+                    val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
+                    complete(page.snapshot(request), null)
+                }
+                WebSettingsProtocol.Operation.syncSystemType -> {
+                    val type = SystemSyncPolicy.Type.valueOf(request.string("type").uppercase())
+                    val requested = requestSystemSync(activity, account, row.creationId, type)
+                    if (requested) systemPage?.refresh()
+                    done(requested)
+                }
+                WebSettingsProtocol.Operation.openSystemApp -> {
+                    val destination = when (request.string("type")) {
+                        "calendar" -> R.string.dashboard_calendar_destination
+                        "contacts" -> R.string.dashboard_contacts_destination
+                        "tasks" -> R.string.dashboard_tasks_destination
+                        else -> return unavailable()
+                    }
+                    val intent = AccountActivity.dashboardOpenIntent(activity, destination)
+                    if (intent == null) return unavailable()
+                    openingNativeScreen = AccountActivity.launchSystemApp(intent) { activity.startActivity(it) }
+                    done(openingNativeScreen)
                 }
                 WebSettingsProtocol.Operation.readDeviceSettings -> complete(deviceSnapshot(prefs), null)
                 WebSettingsProtocol.Operation.readAccountSettings -> {
@@ -159,10 +287,14 @@ internal class WebSettingsActions(
                             }.getOrDefault(true)
                         }
                         if (allowed()) {
-                            val snapshot = runCatching { accountSnapshot(row, account, hasUnsyncedNotes) }.getOrNull()
+                            val snapshot = runCatching { accountSnapshot(row, account, hasUnsyncedNotes, androidSettings) }.getOrNull()
                             if (snapshot == null) done(false) else complete(snapshot, null)
                         }
                     }
+                }
+                WebSettingsProtocol.Operation.refreshAfterInvitation -> {
+                    requestSync(activity, account, forceCollectionRefresh = true, userInitiated = false)
+                    done()
                 }
                 WebSettingsProtocol.Operation.openSyncOverview ->
                     done(open(AccountActivity.newIntent(activity, account, row.creationId)))
@@ -263,6 +395,7 @@ internal class WebSettingsActions(
                     }
                 }
                 WebSettingsProtocol.Operation.setSystemSync -> {
+                    if (androidSettings && repairsEnabled(row) && !sync().readable) return unavailable()
                     val type = SystemSyncPolicy.Type.entries.single { it.name.lowercase() == request.string("type") }
                     val mode = SystemSyncPolicy.Mode.entries.single { it.wireName() == request.string("mode") }
                     val service = when (type) {
@@ -278,7 +411,6 @@ internal class WebSettingsActions(
                     }
                     confirm(service, activity.getString(R.string.web_settings_account_scope, row.name) +
                         "\n\n" + activity.getString(explanation)) {
-                        val policy = SystemSyncPolicy(activity)
                         when (policy.setMode(account, row.creationId, type, mode)) {
                             SystemSyncPolicy.Result.APPLIED -> true
                             SystemSyncPolicy.Result.WAITING -> {
@@ -348,6 +480,17 @@ internal class WebSettingsActions(
                         if (allowed()) complete(null, error)
                     }
                 }
+                WebSettingsProtocol.Operation.setConnectedCalendarsEnabled -> {
+                    if (!activity.matchesBoundRow(row)) return unavailable()
+                    if (!HostedCalendarSync.setEnabled(manager, account, row.creationId, request.enabled)) return done(false)
+                    activity.lifecycleScope.launch {
+                        val applied = withContext(Dispatchers.IO) {
+                            runCatching { HostedCalendarSync.onPreferenceChanged(activity, account, row.creationId) }
+                                .isSuccess
+                        }
+                        if (allowed()) done(applied)
+                    }
+                }
                 WebSettingsProtocol.Operation.setWidgetsEnabled -> {
                     confirm(R.string.settings_widgets_enabled,
                         activity.getString(R.string.web_settings_account_scope, row.name) + "\n\n" +
@@ -360,15 +503,21 @@ internal class WebSettingsActions(
                 }
                 WebSettingsProtocol.Operation.openIntegrationPermissions -> {
                     val type = request.string("type")
-                    val target = integration(type)
+                    fun eligible(): Integration? {
+                        val state = sync()
+                        val service = state.types.getValue(SystemSyncPolicy.Type.valueOf(type.uppercase()))
+                        if (!state.readable || !service.mode.allowsAndroid || !service.providerAvailable) return null
+                        return integration(type)
+                    }
+                    val target = eligible()
                     if (target == null) unavailable()
                     else confirm(target.title, activity.getString(R.string.web_settings_integration_permissions, row.name)) {
-                        target == integration(type) && openPermissions(target)
+                        target == eligible() && allowed() && openPermissions(target)
                     }
                 }
                 WebSettingsProtocol.Operation.setSyncInterval -> {
                     val seconds = request.integer("seconds")
-                    val policy = SystemSyncPolicy(activity)
+                    if (androidSettings && repairsEnabled(row) && !sync().readable) return unavailable()
                     if (policy.hasManagedModes(account)) {
                         activity.lifecycleScope.launch {
                             if (!allowed()) return@launch
@@ -564,7 +713,7 @@ internal class WebSettingsActions(
         .put("logToFile", prefs.logToFile)
         .put("verboseLogging", prefs.verboseLogging)
 
-    private fun accountSnapshot(row: ExactAccountIdentity, account: Account, hasUnsyncedNotes: Boolean): JSONObject {
+    private fun accountSnapshot(row: ExactAccountIdentity, account: Account, hasUnsyncedNotes: Boolean, androidSettings: Boolean): JSONObject {
         val records = checkNotNull(WebCalendar.get().records())
         val settings = AccountSettings(activity, account)
         val integrations = integrations()
@@ -596,18 +745,59 @@ internal class WebSettingsActions(
             .put("activeConsent", active)
             .put("hasEarlierWebData", records.any { it.state == WebCalendarProfileState.KEPT && it.sameAccount(row) })
             .put("notesEditor", notesEditor(row))
+            .put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
             .put("notesEnabled", AccountSettings.notesEnabled(manager, account))
             .put("notesAutomaticNetwork", notes.automatic.wire())
             .put("notesSyncNowNetwork", notes.syncNow.wire())
             .put("widgetsEnabled", AccountSettings.widgetsEnabled(manager, account))
             .put("calendarWidgetsAvailable", states.getJSONObject("calendar").getString("availability") == "ready")
             .put("integrations", states)
+            .apply {
+                if (androidSettings && active && repairsEnabled(row)) {
+                    check(sync.readable || policy.hasUnreadableModes(account, row.creationId))
+                    put("repairs", syncRepairs(account, sync))
+                }
+            }
             .put("syncInterval", interval?.takeIf { it in WebSettingsProtocol.intervals } ?: AccountSettings.SYNC_INTERVAL_MANUALLY)
             .put("syncWifiOnly", settings.syncWifiOnly)
             .put("hasLegacyWifiNetwork", settings.syncWifiOnlySSID != null)
             .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())
             .put("hasUnsyncedNotes", hasUnsyncedNotes)
             .put("canRemoveAccount", active && records.any { it.owner == row && it.live })
+    }
+
+    // Manual schedules need no device-wide change, even when master sync is off.
+    private fun masterPaused(account: Account, sync: SystemSyncPolicy.Snapshot) =
+        sync.interval > 0 && !ContentResolver.getMasterSyncAutomatically() && sync.types.any { (type, state) ->
+            state.manual && integration(type.name.lowercase())?.let {
+                ContentResolver.getSyncAutomatically(account, it.authority)
+            } == true
+        }
+
+    private fun batteryRestricted(sync: SystemSyncPolicy.Snapshot) =
+        sync.readable && sync.types.values.any { it.automatic } && SchedulingDiagnostics.batteryRestricted(activity)
+
+    private fun taskReminder(sync: SystemSyncPolicy.Snapshot, prefs: AppPreferences): Boolean {
+        val tasks = sync.types.getValue(SystemSyncPolicy.Type.TASKS)
+        return tasks.mode.allowsAndroid && !tasks.providerAvailable && !activity.taskReminderHidden && !prefs.hideTaskAppReminder
+    }
+
+    private fun syncRepairs(account: Account, sync: SystemSyncPolicy.Snapshot): JSONObject {
+        val tasks = sync.types.getValue(SystemSyncPolicy.Type.TASKS)
+        val androidTasks = sync.readable && tasks.mode.allowsAndroid
+        val provider = when (TaskProviderHandling.wantedForSyncPolicy(activity)) {
+            TaskProvider.ProviderName.TasksOrg -> "tasksOrg"
+            TaskProvider.ProviderName.OpenTasks -> "openTasks"
+            else -> "none"
+        }
+        return JSONObject()
+            .put("unreadable", !sync.readable)
+            .put("masterPaused", sync.readable && masterPaused(account, sync))
+            .put("batteryRestricted", batteryRestricted(sync))
+            .put("taskProvider", provider)
+            .put("installTasksOrg", androidTasks && !packageInstalled(activity, AccountActivity.tasksOrgPackage))
+            .put("installOpenTasks", androidTasks && !packageInstalled(activity, AccountActivity.openTasksPackage))
+            .put("taskReminder", androidTasks && taskReminder(sync, AppPreferences(activity)))
     }
 
     private fun ContactsWriterBlock.birthdaysError(): WebSettingsProtocol.Error = when (this) {

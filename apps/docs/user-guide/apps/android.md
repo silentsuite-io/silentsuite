@@ -134,8 +134,10 @@ Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**.
 
 - **In this app and sync to Android** keeps the tab and syncs to your Android apps.
-- **Only sync to Android** hides the tab. Pending web changes wait until
-  you show it again.
+- **Only sync to Android** shows sync status and collections in the tab.
+  From there you can sync just that type, check permissions or open the
+  Android app. The sync interval applies to all synced types. Pending web
+  changes wait until you switch back to a mode that includes the web app.
 - **Only in this app** stops syncing that type to Android. Existing Android
   copies stay on the device and stop updating. For Calendar, Android stops
   scheduling new reminders and removes that account’s widget data. Reminders

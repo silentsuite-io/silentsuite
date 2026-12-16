@@ -11,13 +11,13 @@ import {
   countryLabel,
   outlinePolygons,
   placeContacts,
-  type CityRow,
   type CountryData,
   type OutlineData,
 } from '@/app/lib/contacts-map/resolve'
 import type { ContactsMapView, MapPin } from '@/app/components/contacts-map-engine'
+import { loadCityData } from '@/app/lib/contacts-map/cities'
 
-// Experimental contacts map (#50). The place data and the map library are bundled with the app and loaded as
+// Contacts map (#50). The place data and the map library are bundled with the app and loaded as
 // same-origin chunks; addresses are matched here in the browser and never sent anywhere.
 
 type Load<T> = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; data: T }
@@ -40,7 +40,6 @@ function useBundledData<T>(load: (() => Promise<T>) | null): Load<T> {
 // Named chunks: the service worker leaves them out of its install-time cache and keeps them after first use
 // (CONTACTS_MAP_DATA_CHUNK in pwa-runtime-caching.js).
 const loadCountries = () => import(/* webpackChunkName: "contacts-map-countries" */ '@/app/lib/contacts-map/data/countries.json').then((m) => m.default as unknown as CountryData)
-const loadCities = () => import(/* webpackChunkName: "contacts-map-cities" */ '@/app/lib/contacts-map/data/cities.json').then((m) => m.default.cities as unknown as CityRow[])
 const loadOutlines = () => import(/* webpackChunkName: "contacts-map-outlines" */ '@/app/lib/contacts-map/data/outlines.json').then((m) => outlinePolygons(m.default as unknown as OutlineData))
 const loadEngine = () => import(/* webpackChunkName: "contacts-map-engine" */ '@/app/components/contacts-map-engine')
 
@@ -58,7 +57,7 @@ export function ContactsMap({
   const { resolvedTheme } = useTheme()
   const dark = resolvedTheme === 'dark'
   const countries = useBundledData(loadCountries)
-  const cities = useBundledData(showCities ? loadCities : null)
+  const cities = useBundledData(loadCityData)
   const outlines = useBundledData(loadOutlines)
   const engine = useBundledData(loadEngine)
 
@@ -67,13 +66,13 @@ export function ContactsMap({
     const languages = typeof navigator === 'undefined' ? [] : navigator.languages ?? []
     return buildCountryIndex(countries.data.countries, [locale, ...languages])
   }, [countries, locale])
-  const cityRows = showCities && cities.state === 'ready' ? cities.data : null
+  const cityRows = showCities && cities.state === 'ready' ? cities.data.rows : null
   const cityIndex = useMemo(() => (cityRows ? buildCityIndex(cityRows) : null), [cityRows])
 
   const pins = useMemo<MapPin[] | null>(() => {
-    if (!countryIndex || countries.state !== 'ready' || (showCities && !cityIndex)) return null
+    if (!countryIndex || countries.state !== 'ready' || cities.state === 'loading' || (showCities && !cityIndex)) return null
     const entries = new Map(countries.data.countries.map((entry) => [entry.code, entry]))
-    return placeContacts(contacts, countryIndex, cityIndex).map(({ contact: index, country, city }) => {
+    return placeContacts(contacts, countryIndex, cityIndex, cities.state === 'ready' ? cities.data.countries : undefined).map(({ contact: index, country, city }) => {
       const contact = contacts[index]!
       const entry = entries.get(country)!
       const countryName = countryLabel(entry, locale)
@@ -90,7 +89,7 @@ export function ContactsMap({
         photo: isEmbeddedPhoto(contact.photoUrl) ? contact.photoUrl : null,
       }
     })
-  }, [contacts, countryIndex, cityIndex, cityRows, countries, showCities, locale])
+  }, [contacts, cities, countryIndex, cityIndex, cityRows, countries, showCities, locale])
 
   // The map is created once per mount; later changes go through the view.
   const container = useRef<HTMLDivElement>(null)

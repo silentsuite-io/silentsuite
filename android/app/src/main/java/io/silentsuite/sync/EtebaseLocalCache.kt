@@ -42,6 +42,8 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
      */
     private val keyPins = CollectionKeyPins(File(File(context.noBackupFilesDir, KEY_PINS), sha256Hex(username)))
 
+    internal val hostedDraftsDirectory get() = File(pendingCreatesDir, "hosted-calendar-drafts")
+
     internal fun replicaDirectory(server: String, generation: String?): File {
         val directory = File(pendingCreatesDir, "linked/" + sha256Hex(server + "\u0000" + generation.orEmpty()))
         check(directory.mkdirs() || directory.isDirectory)

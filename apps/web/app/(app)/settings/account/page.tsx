@@ -14,6 +14,7 @@ import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import type { DayBoundaryHour, DefaultReminder } from '@silentsuite/core'
 import { ChangeLoginEmail } from '@/app/(app)/settings/account/change-login-email'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { ContactsMapSetting } from './contacts-map-setting'
 import { LanguageSetting } from './language-setting'
 import { BirthdaysSetting } from './birthdays-setting'
 
@@ -333,6 +334,7 @@ export default function AccountPage() {
             </div>
           </section>
 
+          <ContactsMapSetting />
           {!isAndroidBundle && <section className="rounded-lg border border-[rgb(var(--border))] p-4">
             <BirthdaysSetting />
           </section>}
