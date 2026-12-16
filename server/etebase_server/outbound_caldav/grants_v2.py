@@ -172,14 +172,19 @@ def _require_current(scope, now):
     return deadline
 
 
-def stamp(grant, scope, now):
+def stamp(grant, scope, now, *, provider_refresh=False):
     if not grant.active or service.blocked_by_journal(grant):
         raise stale()
-    grant.valid_until = _require_current(scope, now)
-    tokens, grant.published_token = tokens_for(scope)
-    if not grant.published_token:
+    deadline = _require_current(scope, now)
+    tokens, token = tokens_for(scope)
+    if not token:
         raise stale()
-    grant.published_stokens, grant.published_hosted = _maps(scope, tokens)
+    # Compare the exact native snapshot being stamped, without a second token read.
+    native_tokens, hosted = _maps(scope, tokens)
+    if provider_refresh and native_tokens != grant.published_stokens:
+        raise stale()
+    grant.valid_until, grant.published_token = deadline, token
+    grant.published_stokens, grant.published_hosted = native_tokens, hosted
     grant.published_at = now
     grant.save(update_fields=["published_at", "published_token", "published_stokens", "published_hosted", "valid_until"])
 
@@ -478,6 +483,12 @@ def invalidate_source(source, *, purge=False):
         grants.delete()
         return
     for grant in grants:
+        if source.state == "uncertain":
+            # Suspend every dependent grant until a complete poll. Keep the
+            # original publication so native invalidation can still revoke it.
+            _cancel(grant)
+            Grant.objects.filter(pk=grant.pk).update(valid_until=None, generation=F("generation") + 1)
+            continue
         stale_covering(grant)
         _cancel(grant)
         Grant.objects.filter(pk=grant.pk).update(

@@ -39,7 +39,8 @@ def test_poll_uses_first_page_for_reservation_fence(auth, monkeypatch):
         assert Source.objects.get(pk=current.pk).revision == current.revision
         observed.append(("reconcile", current.revision, started_at))
 
-    def refresh(current, now):
+    def refresh(current, now, *, complete_poll):
+        assert complete_poll is True
         assert connection.in_atomic_block
         observed.append(("refresh", current.revision, now))
 

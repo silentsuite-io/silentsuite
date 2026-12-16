@@ -301,7 +301,7 @@ def _poll(ticket, profile, previous):
             profile.pop("pollFirst", None)
             due = _next(source, profile, 270 + secrets.randbelow(61))
             dav_v2_store.reconcile_source(source, started_at)
-            dav_v2.refresh_source(source, now)
+            dav_v2.refresh_source(source, now, complete_poll=True)
             if Operation.objects.filter(source=source, phase="queued").exists():
                 due = timezone.now()
         else:

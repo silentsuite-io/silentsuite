@@ -134,17 +134,17 @@ def confirm(grant, scope, work_id, payload, now):
     return result
 
 
-def refresh_source(source, now):
+def refresh_source(source, now, *, complete_poll=False):
     """Only carry an approved projection forward while native inputs are unchanged."""
     for grant in Grant.objects.filter(grantsource__hosted_source=source, active=True, contract_version=2):
-        if not grant.published_token or Journal.objects.filter(grant=grant).exists():
+        if not grant.published_at or not grant.published_token or Journal.objects.filter(grant=grant).exists():
+            continue
+        # A single operation's read-back cannot restore suspended membership.
+        if grant.valid_until is None and not complete_poll:
             continue
         try:
             scope = service.resolve_scope(grant)
-            tokens, _ = grants_v2.tokens_for(scope)
-            native = {scope.keys[i][1]: tokens[i][1] for i in _native(scope)}
-            if native == grant.published_stokens:
-                grants_v2.stamp(grant, scope, now)
+            grants_v2.stamp(grant, scope, now, provider_refresh=True)
         except ShareError:
             continue
 

@@ -439,8 +439,6 @@ def _path_id(grant_id, href):
 
 def reconcile_source(source, started_at):
     """Only complete polls begun after read-back can retire an uncertain slot."""
-    from .control import stale_covering
-
     now = timezone.now()
     current = {
         row.pk: row for row in Resource.objects.filter(source=source, removed_at=None)
@@ -470,7 +468,8 @@ def reconcile_source(source, started_at):
             # recipient but preserve both opaque intervals through their end.
             pending.update(revision=None, fence=None)
         if not row or row.version != mapping.provider_version or mapping.booking_end + timedelta(days=1) <= now:
-            stale_covering(grant, include_self=True)
+            # Hosted busy time comes from the just-published provider rows.
+            # Retiring a recipient alias changes no native projection.
             held.filter(uncertain=False).delete()
             mapping.delete()
 
