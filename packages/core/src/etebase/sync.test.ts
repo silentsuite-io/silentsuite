@@ -81,6 +81,35 @@ describe('SyncEngine', () => {
     vi.useRealTimers();
   });
 
+  it('delivers an edit just after a completed poll on the next default tick while both clients stay open', async () => {
+    const sender = createMockAccount();
+    const receiver = createMockAccount();
+    const engine = new SyncEngine({ serverUrl: 'https://etebase.example.com' });
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'col-1');
+    const changed = vi.fn();
+    engine.onChange(changed);
+    sender.mockItemManager.batch.mockImplementation(async items => {
+      receiver.mockItemManager.list.mockResolvedValue(createMockListResponse(items, 'stoken-2'));
+    });
+    try {
+      // @ts-expect-error - partial SDK fixture
+      await engine.start(receiver.account);
+      await vi.advanceTimersByTimeAsync(1);
+      await sender.mockItemManager.batch([createMockItem('edit')]);
+      const acknowledged = Date.now();
+      await vi.advanceTimersByTimeAsync(29_998);
+      expect(changed).not.toHaveBeenCalled();
+      expect(receiver.mockItemManager.list).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(changed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        itemUids: ['edit'], timestamp: acknowledged + 29_999,
+      }));
+      expect(receiver.mockItemManager.list).toHaveBeenCalledTimes(2);
+    } finally {
+      engine.stop();
+    }
+  });
+
   // ── Construction ──
 
   it('records terminal poll outcomes once and hands the inner result to the manual refresh', async () => {

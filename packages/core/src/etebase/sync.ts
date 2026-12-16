@@ -122,6 +122,7 @@ export class SyncEngine {
   private activeReads = 0;
   private readonly waitingReads: (() => void)[] = [];
   private activePoll?: Promise<PollResult>;
+  private lastPollAt = -Infinity;
   private reconnectAttempt = 0;
   private isDestroyed = false;
   private paused = false;
@@ -142,6 +143,7 @@ export class SyncEngine {
    */
   async start(account: Etebase.Account, onInitialResult?: (success: boolean) => void): Promise<void> {
     this.account = account;
+    this.lastPollAt = -Infinity;
     // A deferred first read has no settled poll to restore. Keep manual sync available.
     this.settledStatus = 'synced';
     this.isDestroyed = false;
@@ -248,6 +250,21 @@ export class SyncEngine {
     await this.runSyncCycle(onRefreshResult ?? this.onPollResult);
   }
 
+  /** Decide freshness at return time. A read already underway may miss a later edit. */
+  async waitForStalePoll(): Promise<boolean> {
+    if (this.isDestroyed || this.paused || !this.account ||
+        Date.now() - this.lastPollAt < this.options.pollIntervalMs) return false;
+    const poll = this.activePoll;
+    if (poll && await poll.catch(() => false) === false) return false;
+    return this.canCatchUp();
+  }
+
+  /** Recheck after waiting for other work. Leave failures to the retry timer. */
+  canCatchUp(): boolean {
+    return !this.isDestroyed && !this.paused && !this.activePoll && !this.reconnectAttempt &&
+      (this.consumer?.active?.() ?? true);
+  }
+
   private async runSyncCycle(observer?: (success: boolean) => void, scheduled = false): Promise<PollResult> {
     if (!this.account || this.isDestroyed || this.paused) return 'deferred';
     this.setStatus('syncing');
@@ -257,6 +274,7 @@ export class SyncEngine {
       if (!this.isDestroyed && !this.paused) {
         if (success === 'deferred') this.setStatus(this.settledStatus, true);
         else {
+          this.lastPollAt = Date.now();
           // Retaining complete local coverage does not make a failed poll fresh.
           this.setStatus(!success && this.consumer?.accepted ? 'error' : 'synced');
           this.reconnectAttempt = 0;
