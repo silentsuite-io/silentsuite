@@ -6,7 +6,7 @@ import time
 from django.core.management.base import BaseCommand, CommandError
 
 
-def _run(deadline, maintenance):
+def _run(deadline, maintenance, renew, generation):
     # Spawned processes must initialize Django before importing hosted models.
     import django
 
@@ -14,23 +14,34 @@ def _run(deadline, maintenance):
     from django.db import close_old_connections
     from django.db.models.functions import Now
 
-    from ... import config, worker
+    from ... import config, renewal, worker
     from ...models import DeploymentGate
 
+    gate = DeploymentGate.objects.filter(pk=1, enabled=True, generation=generation)
     next_tick = 0
     while multiprocessing.parent_process().is_alive():
         deadline.value = time.monotonic() + 50
         try:
             close_old_connections()
+            # A missing heartbeat on first launch doesn't invalidate this group.
+            if not gate.exists():
+                return
+            if renew:
+                # A provider step can outlast the entire renewal window. This
+                # child never polls providers or extends their heartbeat.
+                started = time.monotonic()
+                busy = renewal.run_once(generation)
+                time.sleep(max(0, started + 0.1 - time.monotonic()) if busy else 1)
+                continue
             if time.monotonic() >= next_tick:
                 if not config.configured():
                     return
                 if maintenance:
-                    worker.cleanup()
-                if not DeploymentGate.objects.filter(pk=1, enabled=True).update(heartbeat=Now()):
+                    worker.cleanup(generation)
+                if not gate.update(heartbeat=Now()):
                     return
                 next_tick = time.monotonic() + 30
-            ticket = worker.claim()
+            ticket = worker.claim(generation)
             if ticket is None:
                 time.sleep(1)
             else:
@@ -41,27 +52,32 @@ def _run(deadline, maintenance):
 
 
 class Command(BaseCommand):
-    help = "Run the isolated hosted calendar worker, or fence admission and queued jobs with --rollback."
+    help = "Run the isolated hosted calendar worker or manage its admission gate."
     requires_system_checks = []
 
     def add_arguments(self, parser):
-        parser.add_argument("--rollback", action="store_true", help="Stop admission and fence all existing work.")
+        from ... import operator
+
+        operator.add_arguments(parser)
 
     def handle(self, *args, **options):
-        from ... import config, worker
+        from django.db import DatabaseError, close_old_connections
+
+        from ... import config, operator, renewal
         from ...models import DeploymentGate
 
-        if options["rollback"]:
-            worker.rollback()
-            self.stdout.write("Hosted calendar admission disabled.")
+        if operator.handle_command(options, self.stdout):
             return
-        if not config.configured() or not DeploymentGate.objects.filter(pk=1, enabled=True).exists():
+        gate = DeploymentGate.objects.filter(pk=1, enabled=True)
+        generation = gate.values_list("generation", flat=True).first()
+        if generation is None or not config.configured():
             raise CommandError("Hosted calendar worker is disabled.")
         context = multiprocessing.get_context("spawn")
         children = {}
+        count = 5 if renewal.configured() else 4
         try:
             while True:
-                for index in range(4):
+                for index in range(count):
                     if index in children:
                         process, deadline = children[index]
                         if process.is_alive() and deadline.value > time.monotonic():
@@ -73,8 +89,15 @@ class Command(BaseCommand):
                         process.join()
                         if process.exitcode == 0:
                             return
+                    try:
+                        close_old_connections()
+                        if not gate.filter(generation=generation).exists():
+                            return
+                    except DatabaseError:
+                        # Keep supervising the other children during an outage.
+                        continue
                     deadline = context.Value("d", time.monotonic() + 50, lock=False)
-                    process = context.Process(target=_run, args=(deadline, index == 0))
+                    process = context.Process(target=_run, args=(deadline, index == 0, index == 4, generation))
                     process.start()
                     children[index] = process, deadline
                 time.sleep(0.25)

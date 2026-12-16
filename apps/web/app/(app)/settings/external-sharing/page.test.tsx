@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => ({
 // Approvals are encrypted collection items; the page reads them through this module, and create and
 // revoke through the owner control keep them in step.
 const approval = vi.hoisted(() => ({
-  loaded: new Map(),
+  loaded: new Map(), saveV2: vi.fn(), deleteV2: vi.fn(), verifyV2: vi.fn(),
   load: vi.fn<(context: object) => Promise<Map<never, never>>>(),
   state: vi.fn<(grant: { id: string }, approvals: unknown) => 'approved' | 'needs_confirmation' | 'mismatch'>(),
   write: vi.fn<(grant: { id: string }, context: object) => Promise<void>>(),
@@ -29,6 +29,7 @@ const approval = vi.hoisted(() => ({
 }))
 vi.mock('@/app/lib/outbound-caldav/approval', () => ({
   ExistingApprovalError: class extends Error {},
+  saveApprovalV2: approval.saveV2, deleteApprovalV2: approval.deleteV2, verifyApprovalV2: approval.verifyV2,
   loadApprovals: approval.load, grantApprovalState: approval.state,
   writeGrantApproval: approval.write, deleteGrantApproval: approval.remove, isGrantApproved: approval.approved,
 }))
@@ -84,6 +85,9 @@ function renderSettings() {
 beforeEach(() => {
   localStorage.clear()
   fixture.reconcile.mockReset()
+  approval.saveV2.mockReset()
+  approval.deleteV2.mockReset()
+  approval.verifyV2.mockReset()
   approval.state.mockReset().mockReturnValue('approved')
   approval.write.mockReset().mockResolvedValue(undefined)
   approval.remove.mockReset().mockResolvedValue(undefined)
@@ -130,7 +134,7 @@ it('makes no automatic request while disabled in a read-only session, then lists
   fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
   await screen.findByText('No shares.')
   expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
-    ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
+    ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
   ])
   expect(approval.remove).toHaveBeenCalledWith('share-1', expect.objectContaining({ account: fixture.account }))
 })
@@ -204,7 +208,7 @@ it('fences account switches while capability is in flight', async () => {
   await act(async () => finish(Response.json({ enabled: true, kinds: ['events'], availabilityOnly: true })))
   expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
   // The new account is not opted in, so only its passive scheduling-share check runs, on a fresh request.
-  expect(send.mock.calls.map(([url]) => String(url).split('/outbound-caldav')[1])).toEqual(['/capability?kinds=1&availability=1', '/grants?kinds=1&availability=1'])
+  expect(send.mock.calls.map(([url]) => String(url).split('/outbound-caldav')[1])).toEqual(['/capability?kinds=1&availability=1&grantsV2=1', '/grants?kinds=1&availability=1'])
   expect(send.mock.calls[1]![1]?.signal?.aborted).toBe(false)
   expect(screen.getByRole('switch', { name: toggleName })).not.toBeChecked()
 })
@@ -647,7 +651,7 @@ it('asks the owner to confirm a share without an approval, then shows its normal
   expect(approval.write).toHaveBeenCalledWith(expect.objectContaining({ id: 'share-1', sources: mixedGrant.sources }),
     expect.objectContaining({ account: fixture.account }))
   // Approvals are read again after the confirmation.
-  expect(approval.load).toHaveBeenCalledTimes(2)
+  await waitFor(() => expect(approval.load).toHaveBeenCalledTimes(2))
   expect(screen.queryByRole('button', { name: 'Confirm share for Claude agent' })).not.toBeInTheDocument()
   expect(screen.queryByText('Confirm that this share may include:')).not.toBeInTheDocument()
   await waitFor(() => expect(send.mock.calls.length).toBeGreaterThan(lists))
@@ -1312,4 +1316,91 @@ it('polls waiting shares every five seconds until pickup and clears the review a
     expect(paths.filter((path) => path === '/pairings')).toHaveLength(2)
     expect(approval.remove).not.toHaveBeenCalled()
   } finally { vi.useRealTimers() }
+})
+
+
+it.each(['accepted', 'widened', 'failed approval'])('requires the exact connected calendar scope before activation (%s)', async (result) => {
+  const id = 'b243d2b8-2bf3-4f30-9ec8-294203523838'
+  const uid = '19e6cb58-8112-46bb-8d72-724ca1ea3331'
+  const selection = {
+    mode: 'scheduler', accessLevel: 'read_only', label: 'Free time', zone: 'UTC', durable: true, destination: null,
+    sources: [{ origin: 'hosted', uid, epoch: 3 }, { origin: 'native', uid: 'owned', epoch: null }],
+  }
+  const pending = {
+    ...selection, id, contractVersion: 2, generation: 0, active: false, phase: 'pending', sourceToken: 'combined',
+    tokens: [{ origin: 'hosted', uid, token: '3:1' }, { origin: 'native', uid: 'owned', token: 'base' }],
+    proposedSources: null, pending: 0,
+  }
+  const steps: string[] = []
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path === '/api/v1/hosted-caldav/sources') return Response.json({ enabled: true, sources: [{
+      sourceId: uid, epoch: 3, revision: 1, label: 'Work', stale: false, state: 'active', validUntil: null,
+      lastSuccess: new Date().toISOString(), nextPoll: null, pending: 0, atCapacity: false, rights: ['read'], capabilities: ['read'],
+    }] })
+    if (path.endsWith('/capability')) return Response.json({ enabled: true, grantsV2: true, kinds: ['events'] })
+    if (path.endsWith('/sources')) return Response.json({ sourceUids: ['owned'] })
+    if (path.endsWith('/grants-v2') && init?.method === 'POST') {
+      steps.push('create')
+      return Response.json({ grant: result === 'widened' ? { ...pending, mode: 'full' } : pending,
+        username: 'test-user', password: 'synthetic', url: 'https://native.fixture.invalid/outbound-caldav-v2/' }, { status: 201 })
+    }
+    if (path.endsWith('/activate')) {
+      steps.push('activate')
+      return Response.json({ grant: { ...pending, generation: 1, active: true, phase: 'stale' } })
+    }
+    return Response.json({ grants: [] })
+  })
+  approval.saveV2.mockImplementation(async () => {
+    steps.push('approval')
+    if (result === 'failed approval') throw new Error('incomplete')
+  })
+  vi.stubGlobal('fetch', send)
+  useEtebaseStore.setState({ account: { ...fixture.account, authToken: 'x'.repeat(40) } } as never)
+  localStorage.setItem(preference, 'on')
+  localStorage.setItem('silentsuite-connected-caldav-v1:fingerprint-a', 'on')
+  renderSettings()
+  fireEvent.click(await screen.findByRole('button', { name: 'Share connected or always-on calendars' }))
+  const remote = await screen.findByRole('checkbox', { name: 'Work · Connected' })
+  expect(remote).not.toBeChecked()
+  fireEvent.click(remote)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Personal calendar · SilentSuite' }))
+  expect(screen.queryByLabelText('Bookings go to')).toBeNull()
+  fireEvent.change(screen.getByLabelText('Timezone for events without a timezone'), { target: { value: 'UTC' } })
+  fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: selection.label } })
+  fireEvent.click(screen.getByRole('checkbox', { name: /I confirm/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create calendar share' }))
+  if (result === 'accepted') {
+    await screen.findByLabelText('Password')
+    expect(steps).toEqual(['create', 'approval', 'activate'])
+    expect(JSON.parse(approval.saveV2.mock.calls[0]![1])).toMatchObject({ v: 2, grantId: id, ...selection })
+    const requests = send.mock.calls.filter(([url]) => String(url).includes('/grants-v2'))
+    expect(requests.every(([url]) => !new URL(String(url)).search)).toBe(true)
+  } else {
+    await screen.findByText(/Could not verify this share/)
+    expect(steps).toEqual(result === 'widened' ? ['create'] : ['create', 'approval'])
+    expect(screen.queryByLabelText('Password')).toBeNull()
+  }
+})
+
+
+it('requires explicit discard when removing a blocked calendar share with changes after opt-out', async () => {
+  const id = 'cfed0667-3aed-4b30-879f-7c0e0b59b280'
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path.endsWith('/capability')) return Response.json({ enabled: true, manageGrantsV2: true, kinds: ['events'] })
+    if (path.endsWith('/grants-v2')) return Response.json({ grants: [{ id, contractVersion: 2, phase: 'blocked', pending: 2 }] })
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+    return Response.json({ grants: [] })
+  })
+  vi.stubGlobal('fetch', send)
+  renderSettings()
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('discards 2 unresolved changes')
+  expect(send.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Discard changes and revoke' }))
+  await waitFor(() => expect(approval.deleteV2).toHaveBeenCalledWith(id, expect.anything()))
+  expect(send.mock.calls.find(([, init]) => init?.method === 'DELETE')?.[0]).toBe(
+    'https://native.fixture.invalid/api/v1/outbound-caldav/grants-v2/' + id + '?discard=1')
 })

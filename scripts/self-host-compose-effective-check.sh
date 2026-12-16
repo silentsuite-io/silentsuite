@@ -65,6 +65,28 @@ echo "== Rendering the effective configuration =="
 (
   cd "$WORKDIR"
   docker compose -f docker-compose.yml -f docker-compose.override.yml config --format json > effective.json
+
+  # Render the separate source example with disabled, synthetic settings only.
+  unset COMPOSE_PROFILES
+  export ETEBASE_HOSTED_CALDAV_ENABLED=false
+  export ETEBASE_HOSTED_CALDAV_SAFE_INGRESS=false
+  export ETEBASE_HOSTED_CALDAV_ISOLATED_EGRESS=false
+  export ETEBASE_HOSTED_CALDAV_ORIGIN=https://api.invalid
+  export ETEBASE_HOSTED_CALDAV_WEB_ORIGIN=https://web.invalid
+  export ETEBASE_HOSTED_CALDAV_DEPLOYMENT=synthetic
+  export CALENDAR_KEYRING_FILE="$WORKDIR/keyring.json"
+  export CALENDAR_WORKER_SECRET_FILE="$WORKDIR/worker-only"
+  example=(docker compose -f docker-compose.yml -f docker-compose.override.yml
+    -f "$ROOT/examples/connected-calendars/compose.yaml")
+  "${example[@]}" config --services > selected.txt
+  "${example[@]}" --profile connected-calendars config --format json > calendar.json
+  for setting in ETEBASE_HOSTED_CALDAV_ENABLED ETEBASE_HOSTED_CALDAV_SAFE_INGRESS \
+      ETEBASE_HOSTED_CALDAV_ISOLATED_EGRESS SILENTSUITE_SERVER_IMAGE; do
+    if env "$setting=" "${example[@]}" --profile connected-calendars config >/dev/null 2>&1; then
+      echo "ERROR: connected calendar example accepted empty $setting" >&2
+      exit 1
+    fi
+  done
 )
 
 PLACEHOLDER_IMAGE="$PLACEHOLDER_IMAGE" PROXY_NETWORK="$PROXY_NETWORK" \
@@ -73,6 +95,7 @@ PLACEHOLDER_IMAGE="$PLACEHOLDER_IMAGE" PROXY_NETWORK="$PROXY_NETWORK" \
 import json
 import os
 import sys
+from pathlib import Path
 
 effective = json.load(open(sys.argv[1], encoding="utf-8"))
 failures = []
@@ -142,6 +165,54 @@ published = [
     for port in server.get("ports", [])
 ]
 check(published == [("127.0.0.1", "3735", "3735")], f"server port publication changed: {published}")
+
+directory = Path(sys.argv[1]).parent
+check(set((directory / "selected.txt").read_text().splitlines()) == {"server", "postgres"},
+      "worker selected without the connected-calendars profile")
+example = json.loads((directory / "calendar.json").read_text())["services"]
+check(set(example) == {"server", "postgres", "calendar-worker"}, "unexpected example services")
+api, worker = example["server"], example["calendar-worker"]
+check(example["postgres"] == postgres, "example changed PostgreSQL")
+check(api["image"] == worker["image"] == os.environ["PLACEHOLDER_IMAGE"], "example changed the verified image")
+check(worker.get("profiles") == ["connected-calendars"], "missing explicit worker profile")
+check(worker.get("command") == ["python", "manage.py", "hosted_caldav_worker"] and not worker.get("entrypoint"),
+      "worker must bypass normal API startup")
+check(worker.get("user") == "101:102" and worker.get("restart") == "no", "worker identity or restart changed")
+check(worker.get("read_only") and worker.get("cap_drop") == ["ALL"]
+      and worker.get("security_opt") == ["no-new-privileges:true"], "worker isolation changed")
+check(not any(worker.get(k) for k in ("privileged", "cap_add", "devices", "ports", "secrets", "configs",
+                                      "volumes_from", "network_mode", "pid", "ipc")),
+      "worker has unexpected privileges or bindings")
+check(set(worker["networks"]) == {"silentsuite"}, "worker joined unexpected network")
+check({k: v["condition"] for k, v in worker["depends_on"].items()} ==
+      {"server": "service_healthy", "postgres": "service_healthy"}, "worker startup dependencies changed")
+check(worker.get("tmpfs") == ["/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777"], "unexpected worker scratch")
+keyring = "/run/connected-calendars/keyring.json"
+ini = "/etc/etebase-server/etebase-server.ini"
+calendar_env = {
+    "ETEBASE_HOSTED_CALDAV_ENABLED": "false",
+    "ETEBASE_HOSTED_CALDAV_SAFE_INGRESS": "false",
+    "ETEBASE_HOSTED_CALDAV_ISOLATED_EGRESS": "false",
+    "ETEBASE_HOSTED_CALDAV_ORIGIN": "https://api.invalid",
+    "ETEBASE_HOSTED_CALDAV_WEB_ORIGIN": "https://web.invalid",
+    "ETEBASE_HOSTED_CALDAV_DEPLOYMENT": "synthetic",
+    "ETEBASE_HOSTED_CALDAV_KEYRING": keyring,
+}
+check(worker["environment"] == calendar_env, "worker inherited extra settings or lost required configuration")
+check(api["environment"] == server["environment"] | calendar_env, "unexpected merged API settings")
+mounts = {keyring: "keyring.json", ini: "etebase-server.ini", "/data/secret.txt": "worker-only"}
+check(len(worker["volumes"]) == len(mounts) and {v["target"] for v in worker["volumes"]} == set(mounts),
+      "worker must mount only its own secret, the keyring and the INI")
+for service, targets in ((worker, mounts), (api, (ini, keyring))):
+    for target in targets:
+        entries = [v for v in service["volumes"] if v["target"] == target]
+        check(len(entries) == 1 and entries[0]["type"] == "bind" and entries[0].get("read_only")
+              and entries[0]["source"] == str(directory / mounts[target]), f"unsafe mount at {target}")
+check({v["target"]: v for v in api["volumes"] if v["target"] != keyring}
+      == {v["target"]: v for v in server["volumes"]}, "API storage changed beyond the shared keyring")
+check({k: v for k, v in api.items() if k not in ("environment", "volumes")}
+      == {k: v for k, v in server.items() if k not in ("environment", "volumes")},
+      "example changed other API settings")
 
 if failures:
     for failure in failures:

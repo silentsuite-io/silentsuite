@@ -261,3 +261,70 @@ class PairPrepare(PairDecision):
 class PairFinish(StrictInput):
     requestId: PairingId
     grantId: PairingId
+
+
+class DestinationV2(StrictInput):
+    origin: Literal["native", "hosted"]
+    uid: NativeId
+
+    @model_validator(mode="after")
+    def check_origin(self):
+        if self.origin == "hosted" and not re.fullmatch(UUID4, self.uid):
+            raise ValueError("invalid source")
+        return self
+
+
+class SourceV2(DestinationV2):
+    epoch: Annotated[int, Field(ge=1, le=2**53 - 1)] | None
+
+    @model_validator(mode="after")
+    def check_epoch(self):
+        if (self.origin == "hosted") != (self.epoch is not None):
+            raise ValueError("invalid epoch")
+        return self
+
+
+SourcesV2 = Annotated[list[SourceV2], Field(min_length=1, max_length=MAX_FULL_SOURCES)]
+
+
+class ScopeV2(StrictInput):
+    sources: SourcesV2
+    mode: Literal["full", "scheduler"]
+    accessLevel: AccessLevel
+    zone: Annotated[str, Field(min_length=1, max_length=100)]
+    destination: DestinationV2 | None
+    durable: bool
+
+    @model_validator(mode="after")
+    def validate_scope(self):
+        CreateGrant.validate_zone(self.zone)
+        selected = {(s.origin, s.uid) for s in self.sources}
+        writable = self.mode == "scheduler" and self.accessLevel == "read_write"
+        if not self.durable or len(selected) != len(self.sources) or writable != bool(self.destination):
+            raise ValueError("invalid scope")
+        if self.destination and (self.destination.origin, self.destination.uid) not in selected:
+            raise ValueError("invalid destination")
+        return self
+
+
+class CreateV2(ScopeV2):
+    label: Annotated[str, Field(min_length=1, max_length=100)]
+
+    @field_validator("label")
+    @classmethod
+    def validate_label(cls, value):
+        return CreateGrant.validate_label(value)
+
+
+class ApprovalV2(ScopeV2):
+    generation: Generation
+    proposedSources: SourcesV2
+    approved: bool
+
+
+class PublishV2(RevisionGuard):
+    projection: dict
+
+
+class ConfirmV2(RevisionGuard):
+    result: dict

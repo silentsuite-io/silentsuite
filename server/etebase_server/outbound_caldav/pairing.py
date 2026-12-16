@@ -182,7 +182,7 @@ def prepare(owner, body):
 def finish(owner, body):
     with transaction.atomic():
         row = Pairing.objects.select_for_update(of=("self",)).filter(
-            pk=body.requestId, grant_id=body.grantId, grant__owner=owner
+            pk=body.requestId, grant_id=body.grantId, grant__contract_version=1, grant__owner=owner
         ).first()
         if not row or row.expires_at <= timezone.now():
             raise missing()
@@ -192,7 +192,7 @@ def finish(owner, body):
 
 def waiting(owner_id):
     control.maintain_reservations()
-    rows = Pairing.objects.filter(grant__owner_id=owner_id, expires_at__gt=timezone.now()).order_by("expires_at")
+    rows = Pairing.objects.filter(grant__contract_version=1, grant__owner_id=owner_id, expires_at__gt=timezone.now()).order_by("expires_at")
     return {"pairings": [
         {"grantId": str(grant_id), "label": label, "state": state, "expiresAt": utc_string(expiry)}
         for grant_id, label, state, expiry in rows.values_list(
@@ -210,6 +210,8 @@ def poll(body, origin):
     # acquiring the stoken lock, and sample the deadline after any wait.
     with transaction.atomic():
         row = verified(Pairing.objects.select_for_update(), "poll", body.pollSecret)
+        if row and row.grant_id and not Grant.objects.filter(pk=row.grant_id, contract_version=1).exists():
+            raise gone()
         now = timezone.now()
         if not row or row.expires_at <= now:
             raise gone()
@@ -228,10 +230,9 @@ def poll(body, origin):
 
 def redeem(hint, secret, origin):
     with native.stoken_write_transaction():
-        owner_id = Grant.objects.filter(pk=hint.grant_id).values_list("owner_id", flat=True).first()
+        owner_id = Grant.objects.filter(pk=hint.grant_id, contract_version=1).values_list("owner_id", flat=True).first()
         if owner_id is None:
             raise gone()
-        active = control.User.objects.select_for_update().filter(pk=owner_id, is_active=True).exists()
         try:
             _, grant = lock_source_and_grant(hint.grant_id, owner_id=owner_id)
         except ShareError:
@@ -241,7 +242,7 @@ def redeem(hint, secret, origin):
         if not row:
             raise gone()
         tokens, token = grant_tokens(grant)
-        if not active or not token or row.expires_at <= timezone.now():
+        if not grant.owner.is_active or not token or row.expires_at <= timezone.now():
             grant.delete()
         else:
             password = issue_secret()

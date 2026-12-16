@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { verifyUpstream } from './upstream.mjs';
 
-const [repository, sourceDirectory, origin] = process.argv.slice(2);
+const [repository, sourceDirectory, origin, version = 'v1'] = process.argv.slice(2);
 if (!/^https:\/\/127\.0\.0\.1:[0-9]+$/.test(origin ?? '')) {
   throw new Error('The fixture requires a TLS loopback origin');
 }
@@ -36,6 +36,9 @@ try {
       '@silentsuite/core': resolve(repository, 'packages/core/src/index.ts'),
       'fixture:adapter': join(sourceDirectory, 'packages/app-store/caldavcalendar/lib/CalendarService.ts'),
       'fixture:crypto': join(upstreamLib, 'crypto.ts'),
+      'fixture:approval': resolve(repository, 'apps/web/app/lib/outbound-caldav/approval.ts'),
+      'fixture:grants-v2': resolve(repository, 'apps/web/app/lib/outbound-caldav/grants-v2.ts'),
+      'fixture:publish-v2': resolve(repository, 'apps/web/app/lib/outbound-caldav/publish-v2.ts'),
       'fixture:publisher': resolve(repository, 'apps/web/app/lib/outbound-caldav/publisher.ts'),
       'fixture:control': resolve(repository, 'apps/web/app/lib/outbound-caldav/control.ts'),
       'fixture:approving-control': resolve(repository, 'apps/web/app/lib/outbound-caldav/approving-control.ts'),
@@ -61,7 +64,7 @@ try {
   const key = randomBytes(16).toString('hex');
   process.env.CALENDSO_ENCRYPTION_KEY = key;
   const { run } = modules(compiled);
-  await run(origin, key);
+  await run(origin, key, version);
 } finally {
   await rm(directory, { recursive: true, force: true });
 }

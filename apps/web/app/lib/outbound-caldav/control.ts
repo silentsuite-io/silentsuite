@@ -1,3 +1,4 @@
+import { calendarControl } from './grants-v2'
 import { z } from 'zod'
 import { verifiedNativeOrigin } from '../native-origin'
 import {
@@ -219,9 +220,10 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
     const timer = setTimeout(abort, 8_000)
     try {
       // Pairing and source discovery keep their original, strict query shape.
-      const query = !legacyScheduler && (path === '/capability' || path === '/grants' || path.startsWith('/grants/'))
-        ? 'kinds=1&availability=1' : 'kinds=1'
-      const response = await send(`${origin}${API}${path}?${query}`, {
+      const query = path === '/capability' ? '?kinds=1&availability=1&grantsV2=1'
+        : path.startsWith('/grants-v2') ? ''
+        : !legacyScheduler && (path === '/grants' || path.startsWith('/grants/')) ? '?kinds=1&availability=1' : '?kinds=1'
+      const response = await send(`${origin}${API}${path}${query}`, {
         method, signal: request.signal,
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
         headers: { Authorization: `Token ${token}`, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
@@ -261,8 +263,9 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
   }
 
   return {
+    calendars: calendarControl(request),
     async capability() {
-      return request('/capability', 'GET', z.object({ enabled: z.literal(true), agentPairing: z.boolean().optional(), availabilityOnly: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
+      return request('/capability', 'GET', z.object({ enabled: z.literal(true), agentPairing: z.boolean().optional(), availabilityOnly: z.boolean().optional(), grantsV2: z.boolean().optional(), manageGrantsV2: z.boolean().optional(), kinds: z.array(kind).max(SOURCE_KINDS.length).optional() }))
     },
     async lookupPairing(userCode: string) {
       const code = pairingCode(userCode)

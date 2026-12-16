@@ -3,7 +3,7 @@
 External sharing gives another app, a service or an AI agent access to calendars, task lists, address books or notebooks you pick. The recipient signs in with its own username and password and reads the collections over CalDAV, CardDAV or WebDAV. Choose **Availability only** to show someone when you’re busy without sharing event details. Choose **Scheduling access** if they also need to add bookings. External sharing is experimental and off by default.
 
 ::: warning Shared collections are not end-to-end encrypted
-SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. With Availability only, the server can read your combined busy times. With Scheduling access, it can also read bookings. The server also stores the recipient label and the time zone you enter. Collections you don't share stay end-to-end encrypted.
+SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. With Availability only, the server can read your combined busy times. With Scheduling access, it can also read bookings. The server also stores the recipient label and the time zone you enter. Your other native SilentSuite collections stay end-to-end encrypted. A connected calendar already gives the server access to event details, even if the recipient can see only busy times.
 
 [Revoking a share](#stop-sharing) deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
 :::
@@ -13,9 +13,22 @@ SilentSuite keeps a readable copy of each shared collection on its servers so th
 1. In the web app, open **Settings → Experimental** and turn on **External sharing**. The setting applies to this account in this browser.
 2. Open **Settings → Sharing → Share**. Choose **SilentSuite user** for an end-to-end encrypted invitation, **Calendar app** for a CalDAV login, or **AI agent** to review a pairing code. The agent option appears on servers that support pairing.
 
-To review existing logins, choose **Manage external shares** beside **Share**. Giving an app a login lets it access your SilentSuite collections. Connecting a calendar from another provider is a separate step, described in the [Bridge guide](https://github.com/silentsuite-io/silentsuite/blob/main/bridge/README.md#connect-a-work-calendar-through-caldav).
+To review existing logins, choose **Manage external shares** beside **Share**. Giving an app a login lets it access your SilentSuite collections. To bring in a calendar from another provider, see [Connected calendars](./connected-calendars.md). Existing Bridge connections stay separate.
 
 Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
+
+## Share connected calendars
+
+This option requires a server that supports calendar shares after sign-out. It is off by default.
+
+1. Choose **Calendar app → Share connected or always-on calendars**.
+2. Select **Availability only** for a scheduling service that only checks for conflicts. Tick the calendars you want to combine. The recipient sees busy times without event names, descriptions or participants. Use **Scheduling access** only if you also want it to create bookings. Select one writable destination for those bookings.
+3. Enter a recipient label and check the time zone, selected calendars and permissions. Confirm and select **Create calendar share**.
+4. Copy the CalDAV address, username and one-time password to the recipient. Try an event with a distinctive test title. Check that the time is blocked and the title is absent in the receiving calendar.
+
+The server refreshes connected calendars after sign-out. Changes to encrypted SilentSuite calendars need a signed-in web client. If the server can’t verify availability, it can block time or temporarily refuse the entire share. A temporary service error doesn’t mean the password changed. Keep the existing login and retry later. Reconfirm access after reconnecting a source. Revoke a login separately from disconnecting a calendar.
+
+For a connected booking destination, the provider receives a plain booking event. SilentSuite keeps the submitted booking details, including addresses, for the scheduling service until cancellation, revocation or a day after a verified booking ends. A pending change may need reconciliation. Revoking access cannot recall changes already sent or copies already downloaded.
 
 ## Stop Sharing
 

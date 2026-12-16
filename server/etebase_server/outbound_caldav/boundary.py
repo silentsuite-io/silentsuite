@@ -4,13 +4,13 @@ from django.db import DatabaseError
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse, Response
 
-from .config import DAV_BASE, enabled_origin, pairing_web_origin
+from .config import DAV_BASE, DAV_V2_BASE, enabled_origin, pairing_web_origin, v2_enabled
 
 
 class ShareBoundary:
     def __init__(self, app, owner_prefix):
         self.app = app
-        self.roots = (owner_prefix, DAV_BASE.rstrip("/"), "/.well-known/caldav", "/.well-known/carddav")
+        self.roots = (owner_prefix, DAV_BASE.rstrip("/"), DAV_V2_BASE.rstrip("/"), "/.well-known/caldav", "/.well-known/carddav")
 
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
@@ -24,6 +24,18 @@ class ShareBoundary:
         if (path == self.roots[0] or path.startswith(self.roots[0] + "/")) and path.endswith("/"):
             await self._error(scope, receive, send, 404)
             return
+        v2_owner = self.roots[0] + "/grants-v2"
+        dav = path == DAV_V2_BASE.rstrip("/") or path.startswith(DAV_V2_BASE)
+        if dav or path == v2_owner or path.startswith(v2_owner + "/"):
+            raw = scope.get("raw_path", path.encode())
+            management = (path == v2_owner and scope["method"] == "GET") or (
+                path.startswith(v2_owner + "/") and scope["method"] == "DELETE"
+            )
+            if (raw != path.encode() or "//" in path or any(part in (".", "..") for part in path.split("/"))
+                    or (dav and (path == DAV_V2_BASE.rstrip("/") or scope.get("query_string")))
+                    or (not v2_enabled() and not management and not (not dav and scope["method"] == "OPTIONS"))):
+                await self._error(scope, receive, send, 404)
+                return
         host = Headers(scope=scope).getlist("host")
         if len(host) != 1 or host[0].lower() != urlsplit(origin).netloc.lower():
             await self._error(scope, receive, send, 404)

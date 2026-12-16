@@ -3,6 +3,7 @@ import json
 import re
 from typing import Literal
 
+from django.conf import settings
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -15,10 +16,13 @@ from etebase_server.fastapi.dependencies import authenticate_token
 from etebase_server.fastapi.mfa_service import client_ip
 from etebase_server.fastapi.request_limits import bounded_request
 from etebase_server.fastapi.utils import PERMISSIONS_READ, PERMISSIONS_READWRITE
+from etebase_server.hosted_caldav import access
+from etebase_server.hosted_caldav.models import Source
 
-from . import config, control, pairing, schema
+from . import config, control, grants_v2, pairing, schema
+from .models import GrantSource
 from .schema import BusyAdd, BusyPublication, Commit, CreateGrant, FullPublication, Reject, Unavailable
-from .service import ShareError, clean_database, invalid, missing, uid
+from .service import ShareError, clean_database, grant_reference, invalid, missing, uid
 
 TOKEN = re.compile(r"Token [A-Za-z0-9]{40}")
 NO_STORE = {"Cache-Control": "no-store"}
@@ -110,12 +114,41 @@ def dispatch(operation, *args, **kwargs):
     return operation(*args, **kwargs)
 
 
+def refresh_v2(owner_id, *, creation=None, grant_id=None):
+    # This unlocked preflight decides only whether to contact Billing. The
+    # operation must still resolve the authoritative scope and lease under lock.
+    if settings.ETEBASE_SIGNUP_MODE != "hosted-pass" or not config.v2_enabled():
+        return
+    if creation is not None:
+        hosted = [uid(row.uid) for row in creation.sources if row.origin == "hosted"]
+        if not hosted:
+            return
+        native = [row.uid for row in creation.sources if row.origin == "native"]
+        if (Source.objects.filter(owner_id=owner_id, pk__in=hosted).count() != len(hosted)
+                or grants_v2._native(owner_id).filter(uid__in=native).count() != len(native)):
+            raise missing()
+    elif not GrantSource.objects.filter(
+        grant_id=grant_id, grant__owner_id=owner_id, grant__contract_version=2, hosted_source__owner_id=owner_id,
+    ).exists():
+        return
+    access.refresh(owner_id)
+
+
 @clean_database
 def dispatch_body(operation, schema, raw, owner_id, *ids, **features):
+    v2 = operation in (grants_v2.create, grants_v2.approve, grants_v2.publish, grants_v2.confirm)
+    if ids and not grant_reference(ids[0], owner_id=owner_id, version=2 if v2 else 1):
+        raise missing()
     value = load_body(raw)
     if schema is None:
         schema = FullPublication if isinstance(value, dict) and "full" in value else BusyPublication
-    return operation(owner_id, *ids, schema.model_validate(value), **features)
+    body = schema.model_validate(value)
+    if v2:
+        if ids:
+            refresh_v2(owner_id, grant_id=ids[0])
+        else:
+            refresh_v2(owner_id, creation=body)
+    return operation(owner_id, *ids, body, **features)
 
 
 def response(data, status=200):
@@ -134,11 +167,13 @@ def grant_features(request: Request, kinds: Literal["1"] | None = None, availabi
 
 
 @router.get("/capability", dependencies=READ)
-def capability(features=Depends(grant_features)):
+def capability(request: Request, features=Depends(grant_features)):
     result = {"enabled": True}
     if features["kinds"]:
         if features["availability"]:
             result["availabilityOnly"] = True
+            if request.query_params.getlist("grantsV2") == ["1"]:
+                result["grantsV2" if config.v2_enabled() else "manageGrantsV2"] = True
         result["kinds"] = list(config.ITEM_BYTES)
         if config.pairing_web_origin():
             result["agentPairing"] = True
@@ -299,3 +334,57 @@ async def finish_pairing(request: Request, owner=Depends(pairing_owner)):
 @router.get("/pairings", dependencies=READ)
 def list_pairings(owner=Depends(pairing_owner)):
     return response(dispatch(pairing.waiting, owner.pk))
+
+
+@router.get("/grants-v2", dependencies=READ)
+def list_v2(owner=Depends(owner_user)):
+    return response(dispatch(grants_v2.list_grants, owner.pk))
+
+
+@router.post("/grants-v2", dependencies=WRITE)
+async def create_v2(request: Request, owner=Depends(owner_user)):
+    raw = await read_body(request, 4096)
+    return response(await run_in_threadpool(dispatch_body, grants_v2.create, schema.CreateV2, raw, owner.pk), 201)
+
+
+@router.get("/grants-v2/{grant_id}/state", dependencies=READ)
+@clean_database
+def state_v2(grant_id: str, owner=Depends(owner_user)):
+    grant_id = uid(grant_id)
+    refresh_v2(owner.pk, grant_id=grant_id)
+    return response(grants_v2.state(owner.pk, grant_id))
+
+
+@router.post("/grants-v2/{grant_id}/activate", dependencies=WRITE)
+@router.post("/grants-v2/{grant_id}/reconfirm", dependencies=WRITE)
+async def approve_v2(request: Request, grant_id: str, owner=Depends(owner_user)):
+    raw = await read_body(request, 8192)
+    return response(await run_in_threadpool(
+        dispatch_body, grants_v2.approve, schema.ApprovalV2, raw, owner.pk, uid(grant_id),
+        reconfirm=request.url.path.endswith("/reconfirm"),
+    ))
+
+
+@router.post("/grants-v2/{grant_id}/publish", dependencies=WRITE)
+async def publish_v2(request: Request, grant_id: str, owner=Depends(owner_user)):
+    raw = await read_body(request)
+    return response(await run_in_threadpool(
+        dispatch_body, grants_v2.publish, schema.PublishV2, raw, owner.pk, uid(grant_id)
+    ))
+
+
+@router.post("/grants-v2/{grant_id}/work/{work_id}/confirm", dependencies=WRITE)
+async def confirm_v2(request: Request, grant_id: str, work_id: str, owner=Depends(owner_user)):
+    raw = await read_body(request)
+    return response(await run_in_threadpool(
+        dispatch_body, grants_v2.confirm, schema.ConfirmV2, raw, owner.pk, uid(grant_id), uid(work_id)
+    ))
+
+
+@router.delete("/grants-v2/{grant_id}", dependencies=WRITE)
+def revoke_v2(request: Request, grant_id: str, owner=Depends(owner_user)):
+    discard = request.query_params.getlist("discard")
+    if discard not in ([], ["1"]):
+        raise invalid()
+    dispatch(grants_v2.revoke, owner.pk, uid(grant_id), discard=bool(discard))
+    return Response(status_code=204, headers=NO_STORE)

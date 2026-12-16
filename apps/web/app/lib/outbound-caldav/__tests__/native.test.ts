@@ -6,9 +6,11 @@ import {
   deserializeContact, deserializeTask, setCollectionKeyPinStore,
 } from '@silentsuite/core'
 import {
-  APPROVALS_COLLECTION_TYPE, approvalContent, deleteGrantApproval, grantApprovalState, loadApprovals, writeGrantApproval,
+  saveApprovalV2, verifyApprovalV2, deleteApprovalV2, APPROVALS_COLLECTION_TYPE, approvalContent, deleteGrantApproval, grantApprovalState, loadApprovals, writeGrantApproval,
   type ApprovalGrant,
 } from '../approval'
+import { approvalV2, type CalendarGrant } from '../grants-v2'
+import { publishCalendarGrant } from '../publish-v2'
 import { nativeSource, readSource, type SourceItem } from '../native'
 import { calendarUID } from '../resource'
 import { byteLength, MAX_SNAPSHOT_BYTES, SOURCE_FORMAT, type SourceKind } from '../kinds'
@@ -1113,4 +1115,71 @@ describe('owner approvals', () => {
     expect(grantApprovalState(grant, approvals)).toBe('needs_confirmation')
     expect(grantApprovalState({ ...grant, id: 'kept-grant' }, approvals)).toBe('approved')
   })
+})
+
+
+it('separates encrypted v2 approvals and publishes only the native subset with an exact owner and scope match', async () => {
+  const { collection, items, context } = native
+  const owner = { origin, userId: 'owner', fingerprint: 'fingerprint' }
+  const id = 'c0d9933d-af94-47d2-b335-f2cc1f5a7530'
+  const uid = '437fa163-8c43-485f-916b-f506804c0332'
+  const g: CalendarGrant = {
+    id, contractVersion: 2, label: 'Calendar app', mode: 'full', zone: 'UTC', accessLevel: 'read_only',
+    sources: [{ origin: 'hosted', uid, epoch: 2 }, { origin: 'native', uid: collection.uid, epoch: null }],
+    destination: null, durable: true, active: true, generation: 1, phase: 'stale', sourceToken: 'combined',
+    tokens: [{ origin: 'hosted', uid, token: '2:3' }, { origin: 'native', uid: collection.uid, token: sourceToken }],
+    pending: 0, proposedSources: null,
+  }
+  const approved = approvalV2(owner, g)
+  await native.approve({ ...view(collection.uid, 'full').grant, id })
+  await saveApprovalV2(id, approved, context, 'create')
+  expect((await loadApprovals(context)).get(id)).toHaveLength(1)
+  await expect(saveApprovalV2(id, approved, context, 'create')).rejects.toThrow()
+  for (const change of [{ zone: 'Europe/Berlin' }, { accessLevel: 'read_write' as const }, { sources: [...g.sources].reverse() }]) {
+    await expect(verifyApprovalV2(id, approvalV2(owner, { ...g, ...change }), context)).rejects.toThrow()
+  }
+  const read = vi.spyOn(items, 'list').mockResolvedValue({ data: [collection.item, saved(await items.create({ mtime: 1 }, oldICS))], done: true, stoken: 'cursor' })
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url) => Response.json(path(url).endsWith('/state')
+    ? { grant: g, work: [], full: [] } : { grant: g }))
+  const publisher = { ...publisherContext(send), owner }
+  await expect(publishCalendarGrant({ ...publisher, owner: { ...owner, userId: 'other' } }, g)).rejects.toThrow()
+  expect(read).not.toHaveBeenCalled()
+  await publishCalendarGrant(publisher, g)
+  expect(path(send.mock.calls[2]![0])).toBe('/grants-v2/' + id + '/publish')
+  const body = JSON.parse(String(send.mock.calls[2]![1]!.body))
+  expect(body.projection.full).toHaveLength(1)
+  expect(body.projection.full[0].sourceUid).toBe(collection.uid)
+  await deleteApprovalV2(id, context)
+  await expect(verifyApprovalV2(id, approved, context)).rejects.toThrow()
+  expect((await loadApprovals(context)).get(id)).toHaveLength(1)
+})
+
+
+it('confirms native v2 proposals only with an exact encrypted base and preserves mismatches as conflicts', async () => {
+  const { collection, items, context } = native
+  const owner = { origin, userId: 'owner', fingerprint: 'fingerprint' }
+  const id = '06c5b423-1ec7-4955-832a-1e1dc77b9181'
+  const g: CalendarGrant = {
+    id, contractVersion: 2, label: 'Calendar app', mode: 'full', zone: 'UTC', accessLevel: 'read_write',
+    sources: [{ origin: 'native', uid: collection.uid, epoch: null }],
+    destination: null, durable: true, active: true, generation: 1, phase: 'fresh', sourceToken,
+    tokens: [{ origin: 'native', uid: collection.uid, token: sourceToken }], pending: 1, proposedSources: null,
+  }
+  const existing = saved(await items.create({ mtime: 1 }, oldICS))
+  vi.spyOn(items, 'list').mockResolvedValue({ data: [collection.item, existing], done: true, stoken: 'cursor' })
+  await saveApprovalV2(id, approvalV2(owner, g), context, 'create')
+  const binding = { sourceUid: collection.uid, nativeUid: existing.uid, nativeEtag: existing.etag, href: 'meeting.ics' }
+  const work = { ...binding, id: '3c87a126-92d4-44a7-ac93-524fe7e2725a', kind: 'replace', ics: newICS, conflict: false }
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+    if (path(url).endsWith('/state')) return Response.json({ grant: g, work: [work], full: [binding] })
+    const { result } = JSON.parse(String(init?.body))
+    return Response.json(result.conflict ? { conflict: true } : { nativeUid: existing.uid, nativeEtag: result.item.content.uid })
+  })
+  const publisher = { ...publisherContext(send), owner }
+  await publishCalendarGrant(publisher, g)
+  expect(JSON.parse(String(send.mock.calls[1]![1]!.body)).result.item).toMatchObject({ uid: existing.uid, etag: existing.etag })
+  work.nativeEtag = 'stale-revision'
+  await publishCalendarGrant(publisher, g)
+  expect(JSON.parse(String(send.mock.calls[3]![1]!.body)).result).toEqual({ conflict: true })
+  expect(send.mock.calls.every(([url]) => path(url).startsWith('/grants-v2/') && !path(url).endsWith('/publish'))).toBe(true)
 })

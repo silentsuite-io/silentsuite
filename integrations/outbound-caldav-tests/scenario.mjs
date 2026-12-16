@@ -1,3 +1,4 @@
+import { exerciseHosted } from './caldiy-plumbing/hosted.mjs';
 import { randomUUID } from 'node:crypto';
 
 import * as Etebase from 'etebase';
@@ -106,8 +107,8 @@ function spans(intervals) {
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 }
 
-export async function run(origin, key) {
-  const midnight = Math.floor(Date.now() / day) * day + 2 * day;
+export async function run(origin, key, version) {
+  const midnight = version === 'v2' ? Date.parse(process.env.CALDAV_CONNECTOR_DAY) : Math.floor(Date.now() / day) * day + 2 * day;
   const time = (hours) => new Date(midnight + hours * hour).toISOString();
   const accountName = `dav-interop-${randomUUID()}@fixture.invalid`;
   const password = randomUUID();
@@ -199,6 +200,30 @@ export async function run(origin, key) {
     return objects;
   };
 
+  const event = (uid, start, destination) => ({
+    uid,
+    type: 'caldav_calendar',
+    startTime: time(start),
+    endTime: time(start + 0.5),
+    title: 'Synthetic DAV booking',
+    calendarDescription: 'Synthetic booking detail',
+    organizer: { email: 'organizer@fixture.invalid', name: 'Synthetic Owner', timeZone: 'UTC' },
+    attendees: [{ email: 'attendee@fixture.invalid', name: 'Synthetic Attendee' }],
+    ...(destination ? { destinationCalendar: [{ externalId: destination.externalId, credentialId }] } : {}),
+  });
+  const bookingUid = () => `booking-${randomUUID()}`;
+
+  if (version === 'v2') {
+    return exerciseHosted({
+      origin, owner, context, accountName, selected, control, makeGrant, publish, connect, findCalendars,
+      event, bookingUid, credentialId, time, at, sameSpans, check, caseRun, outcome, maskedBusy, eventComponent,
+      verifyNative: async () => {
+        const { rows } = await readCalendar(reader, selected.uid);
+        check(rows.length === 1 && rows[0].ics === sourceEvent, 'Hosted booking changed a native event');
+      },
+    });
+  }
+
   await caseRun('full share serves the native web event and preserves its source', async () => {
     const full = await control.create({
       sourceUid: selected.uid, mode: 'full', label: 'Synthetic full recipient', zone: 'UTC',
@@ -267,18 +292,6 @@ export async function run(origin, key) {
     check((await maskedBusy(adapter, grant, busy)).length === 1, 'Expected one DAV Busy object');
   });
 
-  const event = (uid, start, destination) => ({
-    uid,
-    type: 'caldav_calendar',
-    startTime: time(start),
-    endTime: time(start + 0.5),
-    title: 'Synthetic DAV booking',
-    calendarDescription: 'Synthetic booking detail',
-    organizer: { email: 'organizer@fixture.invalid', name: 'Synthetic Owner', timeZone: 'UTC' },
-    attendees: [{ email: 'attendee@fixture.invalid', name: 'Synthetic Attendee' }],
-    ...(destination ? { destinationCalendar: [{ externalId: destination.externalId, credentialId }] } : {}),
-  });
-  const bookingUid = () => `booking-${randomUUID()}`;
   const uid = bookingUid();
   const grantId = grant.grant.id;
 

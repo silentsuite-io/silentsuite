@@ -42,6 +42,8 @@ Open the change under the calendar name to check its status.
 
 Turning off the device switch clears local copies. Signing out ends the local session. **Server sync continues** in both cases. Check pending edits before clearing local data or pausing. Pausing cancels changes that the server hasn’t sent yet. Changes already sent can still take effect.
 
+If hosted access expires or a payment is being retried, sync pauses. The server keeps the login and calendar copies until you disconnect or your account is removed. Once access returns, sync normally resumes within an hour. You can still disconnect during the pause.
+
 Under **Manage CalDAV connections**, choose the action for the affected calendar.
 
 | What you see or want | What to do |
