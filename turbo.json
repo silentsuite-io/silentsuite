@@ -17,6 +17,10 @@
     "test": {
       "dependsOn": ["^build"]
     },
+    "@silentsuite/core#test": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/android/app/src/androidTest/assets/web-session.json"]
+    },
     "type-check": {
       "dependsOn": ["^build"]
     }

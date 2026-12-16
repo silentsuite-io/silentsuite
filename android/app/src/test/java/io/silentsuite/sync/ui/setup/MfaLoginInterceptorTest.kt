@@ -62,6 +62,8 @@ class MfaLoginInterceptorTest {
     @Volatile private var now = 0L
     private val timeouts = mutableListOf<Long>()
 
+    private val canonical = CanonicalLogin()
+
     private fun login(vararg answers: MfaCode?): Pair<Response, MfaLoginInterceptor> =
         loginWith(*answers.map { answer -> { answer } }.toTypedArray())
 
@@ -73,11 +75,33 @@ class MfaLoginInterceptorTest {
             timeouts += timeout
             queue.removeFirst()()
         }, { now })
-        val client = OkHttpClient.Builder().addInterceptor(mfa).build()
+        val client = OkHttpClient.Builder().addInterceptor(canonical).addInterceptor(mfa).build()
         val request = Request.Builder().url(server.url("/api/v1/authentication/login/"))
             .header("Accept", "application/msgpack")
-            .post(byteArrayOf(0x80.toByte()).toRequestBody("application/msgpack".toMediaType())).build()
+            .post(pack("username" to "renamed").toRequestBody("application/msgpack".toMediaType())).build()
         return client.newCall(request).execute() to mfa
+    }
+
+    @Test fun `canonical username comes from the successful response including after MFA`() {
+        val body = MessagePack.newDefaultBufferPacker().apply {
+            packMapHeader(1)
+            packString("user")
+            packMapHeader(1)
+            packString("username")
+            packString("Renamed")
+        }.toByteArray()
+        for (challenge in listOf(false, true)) {
+            if (challenge) server.enqueue(msgpack(401, mfaRequired))
+            server.enqueue(msgpack(200, body))
+            login(MfaCode("totp", "123456")).first.use { assertArrayEquals(body, it.body!!.bytes()) }
+            assertEquals("Renamed", canonical.username)
+            assertEquals("renamed", unpackStrings(server.takeRequest().body.readByteArray())["username"])
+            if (challenge) server.takeRequest()
+            server.enqueue(msgpack(200, loginOut))
+            login().first.close()
+            server.takeRequest()
+            assertNull(canonical.username)
+        }
     }
 
     @Test fun `mfa_required asks for a code and returns the verify response as the login response`() {

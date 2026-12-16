@@ -426,6 +426,56 @@
     "confirmUnknown": "Alle Änderungen, die nur auf diesem Gerät sind, werden beim Abmelden gelöscht. Sie können nicht wiederhergestellt werden.",
     "deleteAndLogOut": "Löschen und abmelden"
   },
+  "SystemSync": {
+    "title": {
+      "calendar": "Kalendersynchronisierung",
+      "tasks": "Aufgabensynchronisierung",
+      "contacts": "Kontaktsynchronisierung"
+    },
+    "open": {
+      "calendar": "Kalender-App öffnen",
+      "tasks": "Aufgaben-App öffnen",
+      "contacts": "Kontakte-App öffnen"
+    },
+    "collections": {
+      "calendar": "Kalender",
+      "tasks": "Aufgabenlisten",
+      "contacts": "Adressbücher"
+    },
+    "syncNow": "Jetzt synchronisieren",
+    "permissions": "Berechtigungen prüfen",
+    "lastSuccess": "Zuletzt erfolgreich synchronisiert · {time}",
+    "allTypes": "Alle synchronisierten Datentypen",
+    "noApp": "Keine passende App konnte geöffnet werden.",
+    "loadFailed": "Synchronisierungsdaten nicht verfügbar.",
+    "empty": "Noch keine Sammlungen.",
+    "untitled": "Ohne Titel",
+    "readOnly": "Schreibgeschützt",
+    "removed": "Zugriff entzogen",
+    "more": "Mehr anzeigen",
+    "status": {
+      "CHECKING": "Status wird geprüft…",
+      "SYNCING": "Synchronisierung läuft…",
+      "SETTLING": "Synchronisierung wird abgeschlossen…",
+      "QUEUED": "Synchronisierung vorgemerkt",
+      "REQUESTED": "Synchronisierung angefordert",
+      "NEVER_SYNCED": "Noch nicht synchronisiert",
+      "SYNCED": "Synchronisiert",
+      "INTERRUPTED": "Synchronisierung unterbrochen",
+      "NETWORK": "Verbindung prüfen",
+      "AUTHENTICATION": "Zum Synchronisieren erneut anmelden",
+      "CONFIGURATION": "Synchronisierungseinstellungen prüfen",
+      "PROVIDER": "Kein Zugriff auf die System-App",
+      "STORAGE": "Kein Zugriff auf den Gerätespeicher",
+      "PARENT_REFRESH": "Adressbücher konnten nicht aktualisiert werden",
+      "CHILD_REMOVED": "Ein Adressbuch wurde entfernt",
+      "UNKNOWN": "Synchronisierung fehlgeschlagen",
+      "SYNC_PAUSED": "Automatische Synchronisierung auf dem Gerät ist aus",
+      "PERMISSION_NEEDED": "Berechtigung erforderlich",
+      "TASK_APP_NEEDED": "Kompatible Aufgaben-App installieren",
+      "SETUP_NEEDED": "Einrichtung erforderlich"
+    }
+  },
   "AndroidTransfers": {
     "title": "Import und Export",
     "show": "Synchronisierte Daten anzeigen",
@@ -491,7 +541,7 @@
     "reviewPermission": "Prüfen",
     "modeHelp": "So funktioniert die Synchronisierung",
     "allInterval": "Intervall für alle Typen",
-    "integrationVisibility": "Wähle die kombinierte Option, um den Tab anzuzeigen und mit Android zu synchronisieren. Wenn du nur mit Android synchronisierst, wird der Tab ausgeblendet. Ausstehende Änderungen aus der Web-App warten, bis du ihn wieder einblendest.",
+    "integrationVisibility": "„Nur mit Android synchronisieren“ zeigt den Sync-Status statt des Editors. Ausstehende Webänderungen warten, bis du zurückwechselst.",
     "integrationCopies": "Wenn du nur diese App wählst, bleiben vorhandene Kopien in Android-Apps erhalten und werden nicht mehr aktualisiert. Android plant keine neuen Kalendererinnerungen und entfernt dieses Konto aus den Widget-Daten. Bereits geplante Erinnerungen können weiterhin erscheinen.",
     "syncInterval": "Synchronisierungsintervall",
     "manual": "Manuell",

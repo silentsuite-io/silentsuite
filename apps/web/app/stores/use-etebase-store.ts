@@ -2585,7 +2585,10 @@ async function queueOfflineUpdate(
         return false
       }
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
-      await enqueue({ type: 'update', collectionType: type, collectionUid, itemUid }, offlineQueueGuard)
+      await enqueue({
+        type: 'update', collectionType: type, collectionUid, itemUid,
+        ...(type === 'calendar' && options.admissionRevision ? { expectedEtag: options.admissionRevision } : {}),
+      }, offlineQueueGuard)
     } else {
       await enqueue({ type: 'update', collectionType: type, collectionUid, content, itemUid }, offlineQueueGuard)
     }
@@ -2751,16 +2754,25 @@ async function hydrateListStores(
           : unreadableIds.includes(uid) ? 'unknown' as const : 'none' as const
   )
 
-  if (!only || only === 'calendar') calendarListStore.useCalendarListStore.getState().replaceCalendarsFromRemote(
-    collections.calendar.map((collection, index) => ({
+  if (!only || only === 'calendar') {
+    const calendars = collections.calendar.map((collection, index) => ({
       id: collection.uid,
       name: getCollectionName(collection, index === 0 ? 'Personal' : `Calendar ${index + 1}`),
-      color: getCollectionColor(collection) || calendarListStore.DEFAULT_CALENDAR_COLORS[index % calendarListStore.DEFAULT_CALENDAR_COLORS.length],
+      color: getCollectionColor(collection) || '',
       visible: true,
       accessLevel: getCollectionAccessLevel(collection),
       birthdayMarker: birthdayMarkerOf(collection.uid),
-    })),
-  )
+    }))
+    // Assign in stable UID order without changing the displayed server order.
+    const palette = calendarListStore.DEFAULT_CALENDAR_COLORS
+    const used = new Set(calendars.map(c => c.color.toLowerCase()))
+    const unused = palette.filter(color => !used.has(color))
+    const missing = calendars.filter(c => !c.color).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+    missing.forEach((calendar, index) => {
+      calendar.color = unused[index] ?? palette[(index - unused.length) % palette.length]
+    })
+    calendarListStore.useCalendarListStore.getState().replaceCalendarsFromRemote(calendars)
+  }
   if (!only || only === 'tasks') taskListStore.useTaskListStore.getState().replaceListsFromRemote(
     collections.tasks.map((collection, index) => ({
       id: collection.uid,
@@ -5035,13 +5047,21 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
 
     const update = async (collection: any, item: any, content: string, meta?: ItemMeta) => {
-      if (!resumed) return core.updateItem(account, collection, item, content, meta, ...beforeDispatch)
+      if (!resumed && !entry.expectedEtag) return core.updateItem(account, collection, item, content, meta, ...beforeDispatch)
       const revision = entry.expectedEtag ?? core.savedRevisionOf(item)
       if (!revision) throw new ReplayNotConfirmedError('Missing replay revision')
       const result = await core.updateItemIfUnchanged(account, collection, item, content, meta, {
         etagOverride: revision, beforeDispatch: () => assertOfflineQueueAccountGuard(guard, get()),
       })
-      if (result.kind === 'conflict') throw new ReplayNotConfirmedError('Replay item changed')
+      if (result.kind === 'conflict') {
+        // Retrying the same event revision cannot resolve a competing edit.
+        // Leave the encrypted edit available for Retry or Discard in the sync banner.
+        if (entry.type === 'update' && entry.collectionType === 'calendar') {
+          assertOfflineQueueAccountGuard(guard, get())
+          await checkpoint({ status: 'failed' })
+        }
+        throw new ReplayNotConfirmedError('Replay item changed')
+      }
       publishConfirmedReplayItem(result.item, item.uid, collection.uid)
     }
     const drop = async (collection: any, item: any) => {
@@ -5077,7 +5097,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           assertOfflineQueueAccountGuard(guard, get())
           const cachedItems = await cacheGetItemsByType(entry.collectionType)
           assertOfflineQueueAccountGuard(guard, get())
-          content = cachedItems.find((cached) => cached.itemUid === entry.itemUid)?.content
+          content = cachedItems.find((cached) => cached.itemUid === entry.itemUid && cached.collectionUid === entry.collectionUid)?.content
           if (entry.collectionType === 'notes' && typeof content === 'string') {
             // Notes cache an envelope carrying the title/mtime alongside the body.
             const note = core.deserializeNote(content, entry.itemUid)
@@ -5702,9 +5722,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const core = await import('@silentsuite/core')
       assertCurrentAccountEpoch(accountEpoch)
       // The SDK changes its argument before dispatch. Keep the saved cache
-      // behind a bundled task edit intact if that edit is refused.
+      // intact for a refused bundled task edit or a discarded calendar update.
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-      const source = get().offlineReplayBlocked !== undefined || (isAndroidBundle && (type === 'tasks' || type === 'notes'))
+      const source = get().offlineReplayBlocked !== undefined || (type === 'calendar' && options?.persistEncryptedOfflineContent)
+        || (isAndroidBundle && (type === 'tasks' || type === 'notes'))
         ? item._clone() : item
       const updated = await core.updateItem(account, collection, source, content, options?.meta,
         ...(isAndroidBundle && type === 'notes' ? [() => assertOfflineQueueAccountGuard(offlineQueueGuard, get())] as const : []))
@@ -5732,7 +5753,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
       if (isOfflineError(err)) {
-        return queueOfflineUpdate(type, itemUid, collection.uid, content, options?.meta ?? itemMetaOf(item), options, offlineQueueGuard, accountEpoch, get)
+        // The SDK mutates the working copy before sending. Replay at its saved
+        // revision so a later server edit cannot be overwritten on reconnect.
+        const queued = type === 'calendar' ? { ...options, admissionRevision: item.encryptedItem?.lastEtag } : options
+        return queueOfflineUpdate(type, itemUid, collection.uid, content, options?.meta ?? itemMetaOf(item), queued, offlineQueueGuard, accountEpoch, get)
       } else {
         console.error(`[etebase-store] Failed to update ${type} item`, getSafeErrorDetails(err))
         if (!options?.suppressErrorToast) {

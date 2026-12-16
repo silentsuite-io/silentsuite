@@ -9,10 +9,11 @@ import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { classifyEndedHistory, parseAccountNotice, type AccountNotice, type EndedHistory } from '@/app/lib/account-notice'
 import { logger } from '@/app/lib/logger'
+import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
 import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, readTabSession } from '@/app/lib/session-scope'
+import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, readTabSession } from '@/app/lib/session-scope'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
 import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
 import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChanges, refreshKeptChanges, reportNotKept, type KeepingAccount } from '@/app/lib/kept-changes'
@@ -1164,7 +1165,7 @@ function destroyEtebaseFor(owner: AccountBoundaryOwner, etebase: typeof EtebaseS
 
 /** Resolves false when `current` reports another operation now owns the boundary. */
 async function resetInMemoryAccountState(
-  reason: 'login' | 'logout' | 'invalid-hosted-auth',
+  reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth',
   current: () => boolean = () => true,
   owner: AccountBoundaryOwner = { epoch: 0, etebaseDestroyed: false },
 ): Promise<boolean> {
@@ -1209,6 +1210,7 @@ async function resetInMemoryAccountState(
     destroyEtebaseFor(owner, etebase)
     // Store subscribers run synchronously and may re-enter account setup, so
     // ownership is rechecked after every reset that can notify listeners.
+    const resetPreference = (reset: () => void) => reason === 'restore' ? resetCalendarPreferencesInMemory(reset) : reset()
     const resets = [
       () => useCalendarStore.setState({
         events: [],
@@ -1223,10 +1225,10 @@ async function resetInMemoryAccountState(
       () => useNoteStore.setState({ notes: [], syncStatus: 'synced' }),
       // Note obligations and editor registrations hold callbacks over draft text (#744).
       () => resetNoteLifecycle(),
-      () => useCalendarListStore.setState({
+      () => resetPreference(() => useCalendarListStore.setState({
         calendars: [{ id: 'default', name: 'Personal', color: '#10b981', visible: true }],
         defaultCalendarId: 'default',
-      }),
+      })),
       () => useTaskListStore.setState({
         lists: [{ id: 'default', name: 'My Tasks', color: '#3b82f6', visible: true }],
         activeListId: 'all',
@@ -1240,10 +1242,16 @@ async function resetInMemoryAccountState(
         activeListId: 'all',
       }),
       () => useLabelSuggestionsStore.getState().reset(),
-      () => useLabelColorStore.setState({ colors: {} }),
+      () => resetPreference(() => useLabelColorStore.setState({ colors: {} })),
       () => usePreferencesSyncStore.getState().destroy(),
       () => usePreferencesStore.getState().resetSyncedPreferences(),
     ]
+    if (reason === 'restore') {
+      resets.push(
+        () => { void useCalendarListStore.persist?.rehydrate() },
+        () => { void useLabelColorStore.persist?.rehydrate() },
+      )
+    }
     for (const reset of resets) {
       if (!current()) return false
       reset()
@@ -3266,7 +3274,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // A Log out (here or in another tab) after this point opens no 2FA code step for this unlock.
     const mfaAttempt = captureMfaAttempt()
     const boundary = captureSessionBoundary()
-    const current = () => get().user === unlockingUser && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
+    const scope = sessionScopeVersion()
+    // Billing can refresh the same account while the password is being checked.
+    const current = () => {
+      const user = get().user
+      const sameOwner = user === unlockingUser || (hostedOwner && user?.id === unlockingUser.id
+        && user.email === currentEmail && (user.etebasePrincipal ?? null) === principal
+        && user.rememberDevice === unlockingUser.rememberDevice)
+      return sameOwner && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
+    }
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
       const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl, mfaAttempt)
@@ -3287,7 +3303,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       // The account changed while signing in (logout, another account): this
       // session belongs to nobody here any more.
-      if (!current()) {
+      if (!current() || sessionScopeVersion() !== scope) {
         set({ isLoading: false })
         return
       }
@@ -3419,7 +3435,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     try {
-      const res = await fetch(`${BILLING_API_URL}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      const { response: res, revoked } = await refreshHostedSession(current)
       if (!current()) return false
       // Only treat the session as invalid on explicit auth failures. A 5xx
       // response or network blip would otherwise log out e.g. an unverified
@@ -3431,7 +3447,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut(epoch)) return false
-        await endSessionKeepingChanges('refresh auth failure', signedOut, epoch, pageText)
+        await endSessionKeepingChanges('refresh auth failure', signedOut, epoch, pageText, !revoked)
         return false
       }
       if (!res.ok) {
@@ -3467,7 +3483,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const owner: AccountBoundaryOwner = { epoch, etebaseDestroyed: false }
         const owned = () => generation() && get().user === originalUser && getAccountEpoch() === owner.epoch
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
-        if (!(await resetInMemoryAccountState('login', owned, owner)) || !owned()) return false
+        if (!(await resetInMemoryAccountState('restore', owned, owner)) || !owned()) return false
       }
       syncAdminCookie(isAdmin, rememberDevice)
       markHostedValidation(data.id, rememberDevice)
@@ -3546,12 +3562,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Each request below, and the body read that follows it, has its own deadline.
     let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
-      let res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-        signal: deadline.signal,
-      })
+      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal)
 
       // Three total requests; only this exact transient problem retries.
       for (let attempt = 1; ; attempt += 1) {
@@ -3587,12 +3598,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
           // Do not capture or replay a Cookie header. The browser attaches
           // whichever cookies it currently owns when each request starts.
-          res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-            signal: deadline.signal,
-          })
+          ;({ response: res, revoked } = await refreshHostedSession(current, deadline.signal))
         } catch {
           if (!current()) return
           set({ isLoading: false, error: AUTH_REFRESH_RETRY_MESSAGE })
@@ -3631,7 +3637,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current()) return
         const isAdmin = data.isAdmin === true
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
-        if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('login', current, owner)) || !current())) return
+        if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('restore', current, owner)) || !current())) return
         syncAdminCookie(isAdmin, rememberDevice)
         markHostedValidation(data.id, rememberDevice)
         set({
@@ -3654,7 +3660,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut()) return
-        await endSessionKeepingChanges('restore auth failure', signedOut, owner.epoch)
+        await endSessionKeepingChanges('restore auth failure', signedOut, owner.epoch, [], !revoked)
       } else if (res.status === 429) {
         syncAdminCookie(false)
         if (isAndroidBundle && androidBoundAccount() !== null) {
@@ -3816,7 +3822,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       // Sequential: the refresh is validated before the subscription is read, and state is
       // applied only if BOTH succeed.
-      const refreshRes = await fetch(`${BILLING_API_URL}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' }, signal: deadline.signal })
+      const { response: refreshRes, revoked } = await refreshHostedSession(current, deadline.signal)
       if (!current()) return false
       if (refreshRes.status === 401 || refreshRes.status === 403 || (refreshRes.status >= 400 && refreshRes.status < 500 && refreshRes.status !== 429)) {
         const pageText = await readPageTextAtSessionEnd()
@@ -3824,7 +3830,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         if (!signedOut()) return false
-        await endSessionKeepingChanges('retry auth failure', signedOut, owner.epoch, pageText)
+        await endSessionKeepingChanges('retry auth failure', signedOut, owner.epoch, pageText, !revoked)
         return false
       }
       if (!refreshRes.ok) return false
@@ -3874,8 +3880,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // `owner` and checks request ownership at every checkpoint, so a newer read stops it
       // before any teardown; recheck after resuming, since microtasks queued by the reset run first.
       const ownedLatest = () => current() && latest()
-      if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('login', ownedLatest, owner)) || !ownedLatest())) return false
       settleSessionMaterial(rememberDevice ? { kind: 'device', owner: refreshData.id } : retryUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: refreshData.id })
+      if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('restore', ownedLatest, owner)) || !ownedLatest())) return false
       if (rememberDevice) await dropForeignStoredSession(refreshData.id, ownedLatest)
       else await dropDurableMaterialAfterConfirmedTabOnly(ownedLatest)
       if (!ownedLatest()) return false

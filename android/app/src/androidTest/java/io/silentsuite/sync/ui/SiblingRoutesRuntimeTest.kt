@@ -498,6 +498,25 @@ class SiblingRoutesRuntimeTest {
 
     @Test
     fun importCompletionShowsResultAndReturnsToCallerForExactCollection() {
+        // File imports catch storage errors per entry. Sync also needs the specific row failure.
+        val accepted = mutableListOf<String>()
+        for (text in listOf("x".repeat(550_000), "next")) {
+            val row = android.content.ContentValues().apply { put("description", text) }
+            try {
+                at.bitfire.ical4android.checkProviderRow(row)
+                accepted.add("event:$text")
+            } catch (e: at.bitfire.ical4android.CalendarStorageException) {
+                assertTrue(e is at.bitfire.ical4android.ProviderRowTooLargeException)
+            }
+            try {
+                at.bitfire.vcard4android.checkProviderRow(row)
+                accepted.add("contact:$text")
+            } catch (e: at.bitfire.vcard4android.ContactsStorageException) {
+                assertTrue(e is at.bitfire.vcard4android.ProviderRowTooLargeException)
+            }
+        }
+        assertEquals(listOf("event:next", "contact:next"), accepted)
+
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val manager = AccountManager.get(context)
         val account = addAccount(manager, "import-complete", "import-complete-generation")
@@ -2963,6 +2982,36 @@ class SiblingRoutesRuntimeTest {
         f.fake.requests.clear()
         assertEquals(success, f.sync(recreated))
         assertEquals(emptyList<String>(), f.itemListRequests())
+
+        f.fake.itemPageSize = 1
+        val oversized = nativeVcard("big", "Big").replace("END:VCARD", "NOTE:" + "x".repeat(550_000) + "\r\nEND:VCARD")
+        f.upload(listOf("group" to nativeGroupVcard("group", "Group", listOf("big", "later")),
+            "big" to oversized) + people("later"))
+        f.recache()
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.sync(recreated))
+        assertTrue("later page was applied", "later" in f.liveUids(recreated))
+        assertFalse("no partial contact", "big" in f.liveUids(recreated))
+        assertEquals(null, f.cachedEtag("big"))
+        val group = f.groupId(recreated, "group")
+        assertTrue(f.pendingMembers(group) != null)
+        f.changeRemote("big", nativeVcard("big", "Fixed"))
+        assertEquals(success, f.sync(recreated))
+        assertEquals(setOf("big", "later"), f.members(recreated, group))
+        assertEquals(f.serverEtag("big"), f.cachedEtag("big"))
+
+        val row = f.rawId(recreated, "big")
+        val previous = f.cachedEtag("big")
+        f.changeRemote("big", oversized)
+        f.recache()
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.sync(recreated))
+        f.addPhone(row, "5551234")
+        f.fake.requests.clear()
+        assertEquals(SyncManager.ProviderOutcome.FAILURE, f.sync(recreated))
+        assertTrue(f.itemUploadRequests().isEmpty())
+        assertEquals(previous, f.cachedEtag("big"))
+        assertTrue(f.dirty(row))
+        assertEquals(listOf("5551234"), f.phones(row))
+        assertEquals(oversized, f.serverContent("big"))
     }
 
     @Test

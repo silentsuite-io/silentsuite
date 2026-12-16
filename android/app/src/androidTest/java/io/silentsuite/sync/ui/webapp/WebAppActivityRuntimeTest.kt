@@ -1399,6 +1399,9 @@ class WebAppActivityRuntimeTest {
             }
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readDeviceSettings").getString("error"))
+            assertEquals("unavailable", settingsCommand(scenario, "readSystemSync",
+                """{"type":"calendar","offset":0,"revision":0}""").getString("error"))
+            assertEquals("unavailable", settingsCommand(scenario, "syncSystemType", """{"type":"calendar"}""").getString("error"))
             postSettings(scenario, "openSyncOverview", "{}")
             finishExactOverview(account)
             val finished = AtomicReference<(() -> Unit)?>()
@@ -1455,6 +1458,12 @@ class WebAppActivityRuntimeTest {
             assertEquals("invalid", settingsCommand(scenario, "setNotesEnabled", """{"enabled":"true"}""").getString("error"))
             assertEquals("invalid", settingsCommand(scenario, "setNotesEnabled", """{"enabled":true,"account":"sibling"}""").getString("error"))
             assertEquals("invalid", settingsCommand(scenario, "openArbitraryIntent").getString("error"))
+            val page = """{"type":"calendar","offset":0,"revision":0}"""
+            assertEquals("invalid", settingsCommand(scenario, "readSystemSync",
+                """{"type":"notes","offset":0,"revision":0}""").getString("error"))
+            assertEquals("invalid", settingsCommand(scenario, "readSystemSync",
+                """{"type":"calendar","offset":-1,"revision":0}""").getString("error"))
+            assertEquals("unavailable", settingsCommand(scenario, "readSystemSync", page).getString("error"))
             assertSystemSyncModeReadback(scenario, account, sibling)
             assertTrue(settingsCommand(scenario, "readBirthdaysState").getJSONObject("result").isNull("enabled"))
             assertEquals("failed", settingsCommand(scenario, "setBirthdaysEnabled", """{"enabled":true}""").getString("error"))
@@ -1468,6 +1477,31 @@ class WebAppActivityRuntimeTest {
                 url(scenario)?.takeIf { it == "$ORIGIN/calendar/" }
             }
             assertFalse(settingsCommand(scenario, "readPresentation").getJSONObject("result").getBoolean("calendar"))
+            assertEquals("unavailable", settingsCommand(scenario, "syncSystemType", """{"type":"contacts"}""").getString("error"))
+            assertEquals("unavailable", settingsCommand(scenario, "openSystemApp", """{"type":"tasks"}""").getString("error"))
+            withHomeFixture(load = {
+                AccountActivity.AccountInfo().apply {
+                    caldav = homeService(CollectionInfo.Type.CALENDAR).apply {
+                        val sample = requireNotNull(infos).single()
+                        infos = List(5) { sample.copy(uid = "hidden-$it", displayName = "Calendar $it") }
+                    }
+                    carddav = homeService(CollectionInfo.Type.ADDRESS_BOOK)
+                }
+            }) {
+                val snapshot = await("the Calendar snapshot") {
+                    settingsCommand(scenario, "readSystemSync", page).getJSONObject("result")
+                        .takeIf { it.optInt("total") == 5 }
+                }
+                assertEquals("calendar", snapshot.getString("type"))
+                assertTrue(snapshot.getLong("lastSuccessAt") > 0)
+                assertFalse(snapshot.toString().contains("hidden-"))
+                assertEquals(4, snapshot.getJSONArray("collections").length())
+                val next = JSONObject(page).put("offset", 4).put("revision", snapshot.getLong("revision"))
+                val more = settingsCommand(scenario, "readSystemSync", next.toString()).getJSONObject("result")
+                if (more.getInt("revision") == snapshot.getInt("revision")) {
+                    assertEquals("Calendar 4", more.getJSONArray("collections").getJSONObject(0).getString("name"))
+                } else assertEquals(0, more.getInt("offset"))
+            }
             assertEquals("unavailable", settingsCommand(scenario, "setNotesEnabled", """{"enabled":false}""").getString("error"))
             assertTrue(AccountSettings.notesEnabled(manager, account))
         }

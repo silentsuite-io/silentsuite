@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { SyncEngine, SyncPageDeferred } from './sync.js';
 import type { SyncStatus, SyncChangeEvent, SyncEngineOptions } from './types.js';
-import { COLLECTION_TYPE_CALENDAR } from './constants.js';
+import { COLLECTION_TYPE_CALENDAR, COLLECTION_TYPE_TASKS } from './constants.js';
 
 // ── Mock Etebase SDK ──
 
@@ -121,6 +121,86 @@ describe('SyncEngine', () => {
     observeStage.mockClear();
     await engine.syncNow();
     expect(observeStage.mock.calls.every(([, , succeeded, , error]) => succeeded && error === undefined)).toBe(true);
+    engine.stop();
+  });
+
+  it('limits requests across ordinary reads and a larger staged group', async () => {
+    const { account, mockCollectionManager, mockItemManager } = createMockAccount();
+    let active = 0;
+    let peak = 0;
+    async function read<T>(result: T): Promise<T> {
+      peak = Math.max(peak, ++active);
+      await Promise.resolve();
+      active--;
+      return result;
+    }
+    mockCollectionManager.fetch.mockImplementation((uid: string) => read({ uid, stoken: 'metadata' }));
+    mockItemManager.list.mockImplementation(() => read(createMockListResponse([])));
+    const applied = vi.fn();
+    const engine = new SyncEngine(defaultOptions(), undefined, {
+      begin: () => async () => ({ check: vi.fn(), publish: vi.fn() }),
+      needsDomainSnapshot: type => type === COLLECTION_TYPE_CALENDAR,
+      domainSnapshotApplied: applied,
+    });
+    for (let i = 0; i < 12; i++) {
+      engine.trackCollection(i < 7 ? COLLECTION_TYPE_CALENDAR : COLLECTION_TYPE_TASKS, String(i));
+    }
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    expect(peak).toBe(4);
+    expect(mockItemManager.list).toHaveBeenCalledTimes(12);
+    expect(applied).toHaveBeenCalledWith(COLLECTION_TYPE_CALENDAR);
+    engine.stop();
+  });
+
+  it('uses a fresh metadata match only for scheduled deltas and still reports empty pages', async () => {
+    const { account, mockCollectionManager, mockItemManager } = createMockAccount();
+    const collection = { uid: 'col-1', stoken: 'metadata' };
+    mockCollectionManager.fetch.mockResolvedValue(collection);
+    const accepted = vi.fn();
+    const observeStage = vi.fn();
+    const engine = new SyncEngine(defaultOptions(), undefined, {
+      begin: () => async () => ({ check: vi.fn(), publish: vi.fn() }),
+      accepted, observeStage, owns: () => true,
+    });
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, collection.uid);
+    engine.setStoken(collection.uid, 'metadata');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    accepted.mockClear();
+    observeStage.mockClear();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mockCollectionManager.fetch).toHaveBeenCalledTimes(2);
+    expect(mockItemManager.list).toHaveBeenCalledTimes(1);
+    expect(accepted).toHaveBeenCalledWith(COLLECTION_TYPE_CALENDAR, [{
+      collection, items: [], previous: 'stoken-1', next: 'stoken-1', done: true, snapshot: false,
+    }], false);
+    expect(observeStage.mock.calls.map(([, stage, ok]) => [stage, ok])).toEqual([['download', true], ['apply', true]]);
+    collection.stoken = 'changed';
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(mockItemManager.list).toHaveBeenCalledTimes(2);
+    await engine.syncNow();
+    expect(mockItemManager.list).toHaveBeenCalledTimes(3);
+    await engine.refreshSnapshots();
+    expect(mockItemManager.list).toHaveBeenCalledTimes(4);
+    expect(mockItemManager.list).toHaveBeenLastCalledWith({ stoken: undefined });
+    engine.stop();
+  });
+
+  it('retries incomplete lists and keeps listing when metadata has no token', async () => {
+    const { account, mockCollectionManager, mockItemManager } = createMockAccount();
+    mockCollectionManager.fetch.mockResolvedValue({ uid: 'col-1', stoken: 'metadata' });
+    mockItemManager.list.mockResolvedValueOnce(createMockListResponse([], 'partial', false))
+      .mockRejectedValueOnce(new Error('offline'));
+    const engine = new SyncEngine(defaultOptions());
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'col-1');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mockItemManager.list).toHaveBeenCalledTimes(3);
+    mockCollectionManager.fetch.mockResolvedValue({ uid: 'col-1', stoken: null });
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(mockItemManager.list).toHaveBeenCalledTimes(5);
     engine.stop();
   });
 

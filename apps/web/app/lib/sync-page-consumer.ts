@@ -1,7 +1,7 @@
 import type { OfflineResume } from './offline-resume'
 import type { SyncPageConsumer } from '@silentsuite/core'
 import type * as Core from '@silentsuite/core'
-import { getAll as getQueuedMutations } from './offline-queue'
+import { getAll as getQueuedMutations, type OfflineQueueAccountGuard } from './offline-queue'
 import { captureOfflineQueueAccountGuard } from './offline-queue-account'
 import { assertCurrentAccountEpoch, isCurrentAccountEpoch } from './account-epoch'
 import { androidDomainVisible, captureAndroidNotesAccess } from './android-presentation'
@@ -98,6 +98,30 @@ function domainProjection(core: typeof Core, domain: Domain, collectionUid: stri
     store.syncFromRemote(patchRows(store.contacts, changed, removed))
     requestBirthdayReconcile(epoch)
   })
+}
+
+// Polls advance the cursor and update the SDK cache even while the queue
+// owns the visible row. An empty next delta won't repeat the skipped event.
+export async function restoreReleasedEvent(uid: string, collectionUid: string, guard: OfflineQueueAccountGuard) {
+  const state = useEtebaseStore.getState()
+  const shown = () => useCalendarStore.getState().events.find(event => event.id === uid)
+  const row = shown()
+  if (!row || row.calendarId !== collectionUid || !state.account ||
+      !isCurrentAccountEpoch(guard.accountEpoch) || state.accountFingerprint !== guard.accountFingerprint) return
+  const item = state.itemCache.get(uid)
+  if (item && state.itemCollectionMap.get(uid) !== collectionUid) return
+  const core = await import('@silentsuite/core')
+  const projection = domainProjection(core, 'calendar', collectionUid, guard.accountEpoch)
+  if (item && !item.isDeleted) {
+    const content = await item.getContent()
+    projection.parse(item, typeof content === 'string' ? content : new TextDecoder().decode(content))
+  }
+  const queued = await getQueuedMutations(guard)
+  const live = useEtebaseStore.getState()
+  if (!isCurrentAccountEpoch(guard.accountEpoch) || live.account !== state.account ||
+      live.accountFingerprint !== guard.accountFingerprint || live.itemCache.get(uid) !== item || shown() !== row ||
+      queued.some(entry => entry.collectionType === 'calendar' && entry.itemUid === uid)) return
+  projection.publish(new Set([uid]))
 }
 
 export function createWebPageConsumer(core: typeof Core, account: unknown, epoch: number, active = () => true, session?: { offline?: OfflineResume }): SyncPageConsumer {

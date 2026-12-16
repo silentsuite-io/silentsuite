@@ -72,7 +72,7 @@ export interface ConfirmedRemoteMutation {
   onAcknowledged?: () => void
 }
 
-export type ReplayCheckpoint = (progress: Pick<QueueEntry, 'replayPhase' | 'confirmedTargetUid'>) => Promise<void>
+export type ReplayCheckpoint = (progress: Pick<QueueEntry, 'replayPhase' | 'confirmedTargetUid'> & { status?: 'failed' }) => Promise<void>
 
 /** The remote mutation was not attempted or could not be affirmatively confirmed. */
 export class ReplayNotConfirmedError extends Error {
@@ -880,7 +880,8 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
   assertGuard(guard)
   const db = await openDB()
   assertGuard(guard)
-  return new Promise((resolve, reject) => {
+  let released: QueueEntry | undefined
+  await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
     const abort = failOnStorageError(tx, reject)
@@ -890,7 +891,10 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
         try {
           assertGuard(guard)
           const entry = lookup.result as QueueEntry | undefined
-          if (entry?.accountFingerprint === guard.accountFingerprint) store.delete(id)
+          if (entry?.accountFingerprint === guard.accountFingerprint) {
+            released = entry
+            store.delete(id)
+          }
           queueCommitGuard(store, tx, guard)
         } catch (err) { abort(err) }
       }
@@ -903,6 +907,11 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
       resolve()
     }
   })
+  if (guard && released?.type === 'update' && released.collectionType === 'calendar' &&
+      released.itemUid && released.collectionUid) {
+    const { restoreReleasedEvent } = await import('./sync-page-consumer')
+    await restoreReleasedEvent(released.itemUid, released.collectionUid, guard)
+  }
 }
 
 /**

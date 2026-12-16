@@ -2781,6 +2781,30 @@ describe('useAuthStore', () => {
         init?.method === 'DELETE')).toBe(false)
     }
 
+    function revokedResponse() {
+      return new Response(JSON.stringify({ type: 'https://api.silentsuite.io/errors/session-revoked', status: 401 }), { status: 401 })
+    }
+
+    it('checks the latest cookie before accepting a delayed revocation', async () => {
+      startWarm()
+      vi.mocked(fetch).mockResolvedValueOnce(revokedResponse()).mockResolvedValueOnce(success())
+      await useAuthStore.getState().restoreSession()
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(vi.mocked(fetch).mock.calls[0][1]?.keepalive).toBe(true)
+      expect(useAuthStore.getState().isAuthenticated).toBe(true)
+      expectNoAccountCleanup()
+    })
+
+    it('removes remembered session material on confirmed revocation without deleting another session', async () => {
+      startWarm()
+      secureStore.etebase_session = 'wrapped'
+      vi.mocked(fetch).mockResolvedValueOnce(revokedResponse()).mockResolvedValueOnce(revokedResponse())
+      await useAuthStore.getState().restoreSession()
+      expect(useAuthStore.getState().isAuthenticated).toBe(false)
+      expect(secureStore.etebase_session).toBeUndefined()
+      expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+    })
+
     it('retries with browser-managed current cookies and clears the retry error on success', async () => {
       startWarm()
       useAuthStore.setState({ error: 'an earlier retry failure' })

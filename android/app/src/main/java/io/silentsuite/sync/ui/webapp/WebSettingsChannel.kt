@@ -161,9 +161,15 @@ internal class WebSettingsChannel(
         runCatching { WebViewCompat.removeWebMessageListener(view, WebSettingsProtocol.BRIDGE) }
     }
 
+    fun systemSyncChanged() {
+        val document = committed ?: return
+        if (admitted(document) && path(view.url) !in settingsPaths)
+            view.evaluateJavascript("window.dispatchEvent(new Event('systemsyncchange'))", null)
+    }
+
     private fun refresh() {
         val document = committed ?: return
-        if (admitted(document, settingsOnly = false))
+        if (admitted(document))
             view.evaluateJavascript("window.dispatchEvent(new Event('focus'))", null)
     }
 
@@ -171,50 +177,47 @@ internal class WebSettingsChannel(
         if (closed) return
         val (id, request) = raw?.let(WebSettingsProtocol::decode) ?: return
         val document = committed
-        val settingsOnly = request?.operation?.settingsOnly ?: true
+        val route = path(view.url)
         if (document != null && loads.get() == document.load && isShippedPage(view.url, protectedPaths) && !currentRow()) {
             send(reply, id, error = Error.STALE)
             return
         }
-        if (document == null || !admitted(document, settingsOnly)) {
+        if (document == null || route == null || !admitted(document)) {
             send(reply, id, error = Error.UNAVAILABLE)
             return
         }
+        val settings = route in settingsPaths
         if (request == null) {
-            send(reply, id, error = Error.INVALID)
+            send(reply, id, error = if (settings) Error.INVALID else Error.UNAVAILABLE)
             return
         }
-        if (request.operation == Operation.refreshAfterInvitation && path(view.url) != "/settings/sharing/") {
+        if (!request.allowedOn(route, settings)) {
             send(reply, id, error = Error.UNAVAILABLE)
             return
         }
-        if (request.operation.transfer && path(view.url) != "/settings/android/") {
-            send(reply, id, error = Error.UNAVAILABLE)
-            return
-        }
-        val androidSettings = path(view.url) == "/settings/android/"
-        if (request.operation.syncRepair && (!androidSettings || !actions.repairsEnabled(row))) {
-            send(reply, id, error = Error.UNAVAILABLE)
-            return
-        }
-        val pinRoute = request.operation.transfer || request.operation.syncRepair || request.operation == Operation.beginNotesHandoff ||
-            request.operation == Operation.openIntegrationPermissions || request.operation == Operation.readAccountSettings
-        val pinnedPath = if (pinRoute) path(view.url) else null
-        val pinnedRevision = routeRevision
-        val allowed = {
-            admitted(document, settingsOnly) &&
-                (pinnedPath == null || (pinnedPath == path(view.url) && pinnedRevision == routeRevision)) &&
-                (!request.operation.syncRepair || actions.repairsEnabled(row))
-        }
-        actions.run(row, request, androidSettings, allowed) { result, error ->
-            if (allowed()) send(reply, id, result, error)
+        // A permission confirmation must not survive a change of tab, mode or account.
+        val systemType = if (settings) null else request.args["type"] as? String
+        val androidSettings = route == "/settings/android/"
+        val pinned = systemType != null || request.operation.transfer || request.operation.syncRepair ||
+            request.operation == Operation.beginNotesHandoff || request.operation == Operation.openIntegrationPermissions ||
+            request.operation == Operation.readAccountSettings
+        val revision = routeRevision
+        fun sameRoute() = admitted(document) &&
+            (!pinned || (route == path(view.url) && revision == routeRevision)) &&
+            (!settings || path(view.url) in settingsPaths)
+        fun sameMode() = (systemType == null || actions.systemOnly(row, systemType)) &&
+            (!request.operation.syncRepair || actions.repairsEnabled(row))
+        actions.run(row, request, androidSettings, { sameRoute() && sameMode() }) { result, error ->
+            if (sameRoute()) {
+                if (sameMode()) send(reply, id, result, error)
+                else send(reply, id, error = Error.UNAVAILABLE)
+            }
         }
     }
 
-    private fun admitted(document: Proof, settingsOnly: Boolean): Boolean {
+    private fun admitted(document: Proof): Boolean {
         if (closed || !resumed || committed !== document || loads.get() != document.load) return false
-        val allowedPaths = if (settingsOnly) settingsPaths else protectedPaths
-        return isShippedPage(view.url, allowedPaths) && currentRow()
+        return isShippedPage(view.url, protectedPaths) && currentRow()
     }
 
     private fun isShippedPage(url: String?, paths: Set<String>): Boolean {

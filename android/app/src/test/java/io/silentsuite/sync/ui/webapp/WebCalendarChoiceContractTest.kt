@@ -9,9 +9,22 @@ import org.w3c.dom.Element
 
 class WebCalendarChoiceContractTest {
     @Test
-    fun onlyPresentationAndSyncOverviewAreAvailableOutsideSettings() {
-        val operations = WebSettingsProtocol.Operation.values().filterNot { it.settingsOnly }.map { it.name }
-        assertEquals(setOf("readPresentation", "openSyncOverview"), operations.toSet())
+    fun systemCommandsRequireTheMatchingTypeRoute() {
+        val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp")
+        val transfers = setOf("readTransfers", "importCollection", "exportData")
+        for (op in WebSettingsProtocol.Operation.entries) {
+            val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))
+            val global = op.name == "readPresentation" || op.name == "openSyncOverview"
+            assertEquals(global || op.name in commands || op.name == "openIntegrationPermissions",
+                request.allowedOn("/calendar/", settings = false))
+            assertEquals(global, request.allowedOn("/contacts/", settings = false))
+            assertEquals(global, request.allowedOn("/notes/", settings = false))
+            assertEquals(op.name !in commands && op.name !in transfers && !op.syncRepair && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+                request.allowedOn("/settings/", settings = true))
+            assertEquals(op.name !in commands && op.name !in transfers && !op.syncRepair, request.allowedOn("/settings/sharing/", settings = true))
+            assertEquals(op.name !in commands && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+                request.allowedOn("/settings/android/", settings = true))
+        }
     }
 
     @Test

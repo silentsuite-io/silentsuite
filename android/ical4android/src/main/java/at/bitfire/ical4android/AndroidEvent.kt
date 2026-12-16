@@ -611,8 +611,16 @@ abstract class AndroidEvent(
             }
 
         if (rebuild) {  // delete whole event and insert updated event
-            delete()
-            return add()
+            // Preflight the replacement together with the deletes before touching the old event.
+            val batch = BatchOperation(calendar.provider)
+            deleteExceptions(batch)
+            batch.enqueue(CpoBuilder.newDelete(eventSyncURI()))
+            id = null
+            val index = requireNotNull(addOrUpdateRows(batch))
+            batch.commit()
+            val uri = batch.getResult(index)?.uri ?: throw CalendarStorageException("Missing replacement event")
+            id = ContentUris.parseId(uri)
+            return uri
 
         } else {        // update event
             // remove associated rows which are added later again

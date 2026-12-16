@@ -123,3 +123,13 @@ def test_parallel_login_and_step_up_failures_stop_at_the_account_lockout(
     assert state.failed_attempts == allowed
     assert state.locked_until > timezone.now()
     assert MfaRateLimitEvent.objects.filter(user=user).count() == allowed
+
+
+def test_parallel_login_proofs_share_one_budget(auth_client, signing_key, monkeypatch):
+    monkeypatch.setattr(mfa_service, "LOGIN_PAIR_LIMIT", 2)
+    body = build_signed_response(username="parallel", challenge_bytes=bytes(64), signing_key=signing_key)
+
+    def send(client):
+        return msgpack_post(client, f"{AUTH_PREFIX}/login/", body)
+
+    assert run_together(auth_client, [send] * 6) == {"invalid_challenge": 2, "rate_limited": 4}

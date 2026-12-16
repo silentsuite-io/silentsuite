@@ -654,7 +654,7 @@ class NotesSyncBoundaryRuntimeTest {
         syncNow(account, generation)
         val kept = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
         assertEquals(PendingEntry.State.HELD, kept.state)
-        assertEquals(HeldReason.NOTEBOOK_DELETED, kept.held!!.reason)
+        assertEquals(HeldReason.DISCARD_REQUESTED, kept.held!!.reason)
         assertEquals("Tuesday", decryptThroughStoredCopy(store, kept).contentString)
     }
 
@@ -740,7 +740,7 @@ class NotesSyncBoundaryRuntimeTest {
         syncNow(account, generation)
         val kept = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
         assertEquals(PendingEntry.State.HELD, kept.state)
-        assertEquals(HeldReason.NOTEBOOK_DELETED, kept.held!!.reason)
+        assertEquals(HeldReason.DISCARD_REQUESTED, kept.held!!.reason)
         assertEquals("Tuesday", decryptThroughStoredCopy(store, kept).contentString)
     }
 
@@ -872,16 +872,34 @@ class NotesSyncBoundaryRuntimeTest {
                 assertFalse("the notebook is not deleted", server.collectionManager.fetch(uid).isDeleted)
                 assertEquals("no message in place of the dialog", emptyList<String>(), posted)
 
+                fun verifyPaused() {
+                    val stub = NotesSyncCoordinator.runnerOverride
+                    NotesSyncCoordinator.runnerOverride = null
+                    val before = fake.requests.size
+                    try {
+                        syncNow(account, generation)
+                        assertFalse(fake.requests.drop(before).any { it.startsWith("POST ") && upload.containsMatchIn(it) })
+                        val kept = pending(account, generation).read(note.uid) as PendingNotesStore.Read.Present
+                        assertEquals(HeldReason.DISCARD_REQUESTED, kept.entry.held?.reason)
+                    } finally {
+                        NotesSyncCoordinator.runnerOverride = stub
+                    }
+                }
+                verifyPaused()
+                unshown.delete()
+                itemManager(uid).batch(arrayOf(unshown))
+
                 // 2. The same, but the edit screen is closed with Back while the check reads the notebook's notes, which
                 // destroys it. The sync is asked for again as before, and a message says why in place of the dialog.
                 runningSync(NotesSyncPolicy.Trigger.MANUAL)
-                val listingAgain = fake.hold("GET", Regex("collection/${Regex.escape(uid)}/item/"))
+                val listingAgain = fake.hold("POST", upload)
                 deleteUpToTheDiscard()
                 press(discard, DialogInterface.BUTTON_POSITIVE)
                 listingAgain.awaitArrival()
                 assertFalse("the delete canceled the sync", NotesSyncCoordinator.isActive(identity))
                 scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
                 waitUntil("the edit screen to close") { showing(ViewCollectionFragment::class.java) }
+                fake.touchItems(uid)
                 listingAgain.release()
                 waitUntil("the canceled sync to be asked for again") { runs.size == 4 }
                 runs[3].let {
@@ -890,7 +908,7 @@ class NotesSyncBoundaryRuntimeTest {
                     assertFalse("no new listing, as the refusal was caught: $it", it.forceRefresh)
                 }
                 val title = context.getString(R.string.notes_notebook_not_deleted_title)
-                val reason = context.getString(R.string.notes_notebook_not_deleted_unshown)
+                val reason = context.getString(R.string.notes_notebook_not_deleted_changed)
                 waitUntil("the refusal's message") { posted.isNotEmpty() }
                 assertEquals("the kept text first, then the title and the reason, once",
                     listOf(context.getString(R.string.notes_notebook_refused_kept_short), title, reason),
@@ -900,8 +918,7 @@ class NotesSyncBoundaryRuntimeTest {
 
                 // 3. An automatic sync runs when the next delete starts. The server takes the deletion, but its answer is
                 // lost.
-                unshown.delete()
-                itemManager(uid).batch(arrayOf(unshown))
+                verifyPaused()
                 runningSync(NotesSyncPolicy.Trigger.SAVE)
                 fake.loseAnswer("POST", upload)
                 deleteUpToTheDiscard()
@@ -1020,7 +1037,7 @@ class NotesSyncBoundaryRuntimeTest {
         val store = pending(account, generation)
         val kept = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
         assertEquals(PendingEntry.State.HELD, kept.state)
-        assertEquals(HeldReason.NOTEBOOK_DELETED, kept.held!!.reason)
+        assertEquals(HeldReason.DISCARD_REQUESTED, kept.held!!.reason)
         assertEquals("Tuesday", decryptThroughStoredCopy(store, kept).contentString)
     }
 

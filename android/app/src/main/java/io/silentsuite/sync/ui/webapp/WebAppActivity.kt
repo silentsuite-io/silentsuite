@@ -485,6 +485,10 @@ class WebAppActivity : BaseActivity() {
     internal fun hasBundledNotes(): Boolean =
         WebCalendar.get().bundle()?.file("/notes/")?.contentType == "text/html"
 
+    internal fun systemSyncChanged() {
+        settingsChannel?.systemSyncChanged()
+    }
+
     internal fun isInternalView() = isInternalEntry && !isFinishing && !isDestroyed
 
     internal fun matchesBoundRow(row: ExactAccountIdentity) =

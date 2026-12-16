@@ -426,6 +426,56 @@
     "confirmUnknown": "Tutte le modifiche presenti solo su questo dispositivo verranno eliminate quando esci. Non potranno essere recuperate.",
     "deleteAndLogOut": "Elimina ed esci"
   },
+  "SystemSync": {
+    "title": {
+      "calendar": "Sincronizzazione del calendario",
+      "tasks": "Sincronizzazione delle attività",
+      "contacts": "Sincronizzazione dei contatti"
+    },
+    "open": {
+      "calendar": "Apri app calendario",
+      "tasks": "Apri app attività",
+      "contacts": "Apri app contatti"
+    },
+    "collections": {
+      "calendar": "Calendari",
+      "tasks": "Elenchi di attività",
+      "contacts": "Rubriche"
+    },
+    "syncNow": "Sincronizza ora",
+    "permissions": "Controlla autorizzazioni",
+    "lastSuccess": "Ultima sincronizzazione riuscita · {time}",
+    "allTypes": "Tutti i tipi sincronizzati",
+    "noApp": "Impossibile aprire un’app compatibile.",
+    "loadFailed": "Dati di sincronizzazione non disponibili.",
+    "empty": "Ancora nessuna raccolta.",
+    "untitled": "Senza titolo",
+    "readOnly": "Sola lettura",
+    "removed": "Accesso revocato",
+    "more": "Mostra altro",
+    "status": {
+      "CHECKING": "Verifica in corso…",
+      "SYNCING": "Sincronizzazione in corso…",
+      "SETTLING": "Completamento in corso…",
+      "QUEUED": "Sincronizzazione in coda",
+      "REQUESTED": "Sincronizzazione richiesta",
+      "NEVER_SYNCED": "Non ancora sincronizzato",
+      "SYNCED": "Sincronizzazione riuscita",
+      "INTERRUPTED": "Sincronizzazione interrotta",
+      "NETWORK": "Controlla la connessione",
+      "AUTHENTICATION": "Accedi di nuovo per sincronizzare",
+      "CONFIGURATION": "Controlla le impostazioni di sincronizzazione",
+      "PROVIDER": "Impossibile accedere all’app di sistema",
+      "STORAGE": "Impossibile accedere alla memoria del dispositivo",
+      "PARENT_REFRESH": "Impossibile aggiornare le rubriche",
+      "CHILD_REMOVED": "Una rubrica è stata rimossa",
+      "UNKNOWN": "Sincronizzazione non riuscita",
+      "SYNC_PAUSED": "Sincronizzazione automatica del dispositivo disattivata",
+      "PERMISSION_NEEDED": "Autorizzazione necessaria",
+      "TASK_APP_NEEDED": "Installa un’app per le attività compatibile",
+      "SETUP_NEEDED": "Configurazione necessaria"
+    }
+  },
   "AndroidTransfers": {
     "title": "Importazione ed esportazione",
     "show": "Mostra dati sincronizzati",
@@ -491,7 +541,7 @@
     "reviewPermission": "Verifica",
     "modeHelp": "Come funziona la sincronizzazione",
     "allInterval": "Intervallo per tutti i tipi sincronizzati",
-    "integrationVisibility": "Scegli entrambe le opzioni per mantenere la scheda visibile e sincronizzare con Android. Se scegli solo Android, la scheda viene nascosta e le modifiche in sospeso nell’app web restano in attesa finché non la mostri di nuovo.",
+    "integrationVisibility": "“Sincronizza solo con Android” mostra lo stato della sincronizzazione al posto dell’editor. Le modifiche web in sospeso attendono il ripristino della modalità precedente.",
     "integrationCopies": "Se scegli solo questa app, le copie esistenti rimangono in Android e non vengono più aggiornate. Per il calendario, Android smette di programmare nuovi promemoria e rimuove questo account dai dati dei widget. I promemoria già programmati possono ancora comparire.",
     "syncInterval": "Intervallo di sincronizzazione",
     "manual": "Manualmente",

@@ -3,7 +3,7 @@
 // runs in node like the web744 suites; navigator.onLine keeps the browser's online default.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _setEncryptedQueuePersistenceAvailableForTests, enqueue, getAll, getPendingCount, replay } from '@/app/lib/offline-queue'
+import { _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
 import {
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
@@ -1492,6 +1492,58 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     afterEach(() => {
       EtebaseRequest.default = originalRequest
       Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
+    })
+
+    it.each(['normal', 'copy', 'conflict', 'copy-conflict'])('encrypts an existing event edit offline and syncs it on reconnect (%s)', async mode => {
+      const { core, opened, source, list, sourceItem, manager } = await setupSeries()
+      const retireOfflineBase = vi.fn()
+      const conflict = mode.endsWith('conflict')
+      const copy = mode.startsWith('copy')
+      if (copy) useEtebaseStore.setState({ offlineReplayBlocked: false, retireOfflineBase })
+      coreMock.listItems.mockImplementation(core.listItems)
+      const title = 'Private offline edit'
+      const request = EtebaseRequest.default
+      coreMock.updateItem.mockImplementation(core.updateItem)
+      online = false
+      EtebaseRequest.default = async () => { throw offlineError() }
+      await useCalendarStore.getState().updateEvent(opened.id, { title })
+
+      expect(await getAll(queueGuard())).toMatchObject([
+        { type: 'update', collectionType: 'calendar', itemUid: opened.id, collectionUid: source.uid, expectedEtag: opened.revision },
+      ])
+      expect(JSON.stringify(await getAll(queueGuard()))).not.toContain(title)
+      expect(JSON.stringify(await readRawCacheItems())).not.toContain(title)
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+
+      EtebaseRequest.default = request
+      online = true
+      if (conflict) {
+        const newer = sourceItem._clone()
+        await newer.setContent(core.serializeCalendarEvent({ ...opened, title: 'Remote edit' }))
+        await manager.batch([newer])
+      }
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getPendingCount(queueGuard())).toBe(0)
+      if (conflict) {
+        // Keep the edit available until the user chooses Discard in the sync banner.
+        expect(await getFailedCount(queueGuard())).toBe(1)
+        await retryFailed(queueGuard())
+        expect(await getPendingCount(queueGuard())).toBe(1)
+        await useSyncStore.getState().replayOfflineQueue()
+        expect(await getFailedCount(queueGuard())).toBe(1)
+        await clearFailed(queueGuard())
+      }
+      expect(await getAll(queueGuard())).toHaveLength(0)
+      expect(retireOfflineBase).toHaveBeenCalledTimes(copy && !conflict ? 1 : 0)
+      // No poll yet. Discard must still remove the offline text from the view.
+      const saved = useEtebaseStore.getState().itemCache.get(opened.id)
+      expect(useCalendarStore.getState().events).toMatchObject([{
+        id: opened.id, title: conflict ? opened.title : title, revision: saved.etag,
+      }])
+      const events = await list(source)
+      expect(events).toHaveLength(1)
+      expect(events[0].uid).toBe(opened.id)
+      expect(new TextDecoder().decode(await events[0].getContent())).toContain('SUMMARY:' + (conflict ? 'Remote edit' : title))
     })
 
     it.each(['offline', 'queued-delete'] as const)('leaves both the series and the queue alone when %s', async (reason) => {

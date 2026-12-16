@@ -137,7 +137,12 @@
     <string name="dashboard_detail_settling">Android schließt die letzten Arbeiten ab.</string>
     <string name="dashboard_detail_interrupted">Android hat die letzte Anfrage nicht abgeschlossen.</string>
     <string name="dashboard_detail_network">SilentSuite versucht es erneut, sobald eine Verbindung besteht.</string>
-    <string name="dashboard_detail_authentication">Dieses Konto konnte sich nicht authentifizieren. Öffne die Kontoeinstellungen oder melde dich ab und wieder an.</string>
+    <string name="dashboard_detail_authentication">Öffne die Kontoeinstellungen und wähle „Erneut anmelden“.</string>
+    <string name="sign_in_again">Erneut anmelden</string>
+    <string name="sign_in_again_summary">Deine lokalen Änderungen bleiben erhalten, wenn du dieses Konto wieder verbindest.</string>
+    <string name="sign_in_again_progress">Konto wird überprüft…</string>
+    <string name="sign_in_again_success">Du bist wieder angemeldet.</string>
+    <string name="sign_in_again_failed">Das Konto konnte nicht verbunden werden. Prüfe, ob du dasselbe Konto verwendet hast.</string>
     <string name="dashboard_detail_configuration">Die Android-Synchronisierung ist für diesen Dienst unvollständig eingerichtet.</string>
     <string name="dashboard_detail_provider">Der Anbieter für %1$s konnte nicht synchronisieren.</string>
     <string name="dashboard_detail_permission">Erlaube auf diesem Gerät den Zugriff auf %1$s.</string>
@@ -769,6 +774,7 @@
     <string name="notes_held_reason_repeated_conflict">Es gab erneut einen Konflikt mit einer neueren Kopie auf dem Server.</string>
     <string name="notes_held_reason_unreadable_metadata">Die Kopie auf dem Server hat Details, die diese App nicht aktualisieren kann, ohne sie zu ändern.</string>
     <string name="notes_held_reason_read_back_failed">Die zum Senden erstellte Notiz hat die Prüfung nicht bestanden und wurde daher nicht gesendet.</string>
+    <string name="notes_held_reason_discard_requested">Du wolltest diesen Text verwerfen. Die Synchronisierung ist pausiert. Wähle „Erneut versuchen“ zum Synchronisieren oder „Verwerfen“ zum Löschen.</string>
     <string name="notes_held_reason_not_built">Daraus konnte keine Notiz zum Senden erstellt werden.</string>
     <string name="notes_held_not_writable">Das zugehörige Notizbuch ist schreibgeschützt oder nicht mehr vorhanden, daher wird der Text von dort nicht synchronisiert. Verwerfen wird angeboten, sobald die nächste Synchronisierung ihn beiseitelegt.</string>
     <string name="notes_held_unavailable_title">Dieser Text kann gerade nicht angezeigt werden</string>
@@ -928,9 +934,10 @@
     <string name="notes_notebook_discard">Verwerfen</string>
     <string name="notes_notebook_keep">Behalten</string>
     <string name="notes_notebook_sync_asked">Notizen-Synchronisierung angefordert. Prüfe die Anzahl erneut, bevor du dieses Notizbuch löschst oder verlässt.</string>
-    <string name="notes_notebook_failed_kept">Dieser Versuch hat keinen nicht synchronisierten Notiztext gelöscht.</string>
-    <string name="notes_notebook_refused_kept">Dieser Versuch hat keinen nicht synchronisierten Notiztext gelöscht. Nicht synchronisierter Text bleibt auf diesem Gerät und wird wie gewohnt mit diesem Notizbuch synchronisiert.</string>
-    <string name="notes_notebook_refused_kept_short">Nicht synchronisierter Text wurde behalten.</string>
+    <string name="notes_notebook_hold_failed">Nicht alle Änderungen konnten pausiert werden. Prüfe „Nicht synchronisierter Text“ auf pausierte Änderungen.</string>
+    <string name="notes_notebook_failed_kept">Dieser Versuch hat keinen nicht synchronisierten Notiztext gelöscht. Prüfe pausierte Änderungen unter „Nicht synchronisierter Text“. Wähle „Erneut versuchen“ zum Synchronisieren oder „Verwerfen“ zum Löschen.</string>
+    <string name="notes_notebook_refused_kept">Dieser Versuch hat keinen nicht synchronisierten Notiztext gelöscht. Prüfe pausierte Änderungen unter „Nicht synchronisierter Text“. Wähle „Erneut versuchen“ zum Synchronisieren oder „Verwerfen“ zum Löschen.</string>
+    <string name="notes_notebook_refused_kept_short">Nicht synchronisierter Text wurde behalten. Prüfe „Nicht synchronisierter Text“ auf pausierte Änderungen.</string>
     <string name="notes_notebook_delete_confirm_unnamed">Dieses Notizbuch und alle seine Daten werden vom Server entfernt.</string>
     <string name="notes_notebook_not_deleted_title">Notizbuch nicht gelöscht</string>
     <string name="notes_notebook_not_deleted_unshown">Es enthält ein Element, das dieses Gerät nicht anzeigen kann. Löschen lässt sich nicht rückgängig machen, daher löscht die App kein Element, das sie dir nicht zeigen kann.</string>
@@ -1095,4 +1102,5 @@
     <string name="subscription_check_warning">Das Abo konnte nicht geprüft werden. Die Synchronisierung läuft weiter.</string>
     <string name="collection_save_error">Die Sammlung konnte nicht gespeichert werden.</string>
     <string name="collection_metadata_save_error">Die Metadaten der Sammlung konnten nicht sicher gespeichert werden.</string>
+    <string name="sync_items_pending">Ausstehende Einträge: %1$d. Die Synchronisierung versucht es erneut.</string>
 </resources>

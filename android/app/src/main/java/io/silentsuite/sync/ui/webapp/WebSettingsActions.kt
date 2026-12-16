@@ -39,6 +39,7 @@ import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
+import io.silentsuite.sync.syncadapter.requestSystemSync
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
 import io.silentsuite.sync.syncadapter.requestSync
@@ -97,7 +98,15 @@ internal class WebSettingsActions(
     private var openingNativeScreen = false
     private val requestedPermissions = mutableSetOf<String>()
 
+    private var systemPage: WebSystemSync? = null
+
+    fun systemOnly(row: ExactAccountIdentity, type: String): Boolean {
+        val state = SystemSyncPolicy(activity).read(Account(row.name, row.type), row.creationId) ?: return false
+        return state.readable && state.types[SystemSyncPolicy.Type.valueOf(type.uppercase())]?.mode == SystemSyncPolicy.Mode.ANDROID_ONLY
+    }
+
     fun resume() {
+        systemPage?.refresh()
         openingNativeScreen = false
     }
 
@@ -144,7 +153,7 @@ internal class WebSettingsActions(
         fun confirm(title: Int, message: String, apply: () -> Boolean) =
             confirmAction(title, message, android.R.string.ok) { done(runCatching(apply).getOrDefault(false)) }
 
-        if (!allowed()) return
+        if (!allowed()) return unavailable()
         if (openingNativeScreen) {
             unavailable()
             return
@@ -245,6 +254,28 @@ internal class WebSettingsActions(
                         put("notesEditor", notesEditor(row))
                         put("connectedCalendarsEnabled", HostedCalendarSync.enabled(manager, account, row.creationId))
                     }, null)
+                }
+                WebSettingsProtocol.Operation.readSystemSync -> {
+                    val page = systemPage ?: WebSystemSync(activity, row).also { systemPage = it }
+                    complete(page.snapshot(request), null)
+                }
+                WebSettingsProtocol.Operation.syncSystemType -> {
+                    val type = SystemSyncPolicy.Type.valueOf(request.string("type").uppercase())
+                    val requested = requestSystemSync(activity, account, row.creationId, type)
+                    if (requested) systemPage?.refresh()
+                    done(requested)
+                }
+                WebSettingsProtocol.Operation.openSystemApp -> {
+                    val destination = when (request.string("type")) {
+                        "calendar" -> R.string.dashboard_calendar_destination
+                        "contacts" -> R.string.dashboard_contacts_destination
+                        "tasks" -> R.string.dashboard_tasks_destination
+                        else -> return unavailable()
+                    }
+                    val intent = AccountActivity.dashboardOpenIntent(activity, destination)
+                    if (intent == null) return unavailable()
+                    openingNativeScreen = AccountActivity.launchSystemApp(intent) { activity.startActivity(it) }
+                    done(openingNativeScreen)
                 }
                 WebSettingsProtocol.Operation.readDeviceSettings -> complete(deviceSnapshot(prefs), null)
                 WebSettingsProtocol.Operation.readAccountSettings -> {

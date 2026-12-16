@@ -64,7 +64,7 @@ class PendingCodecTest {
         }
         // The names are what entry files hold, so none may change once a build has written one.
         assertEquals(listOf("READ_ONLY", "LOST_ACCESS", "NOTEBOOK_DELETED", "REJECTED", "REPEATED_CONFLICT",
-            "UNREADABLE_METADATA", "READ_BACK_FAILED", "NOT_BUILT"), HeldReason.values().map { it.name })
+            "UNREADABLE_METADATA", "READ_BACK_FAILED", "NOT_BUILT", "DISCARD_REQUESTED"), HeldReason.values().map { it.name })
     }
 
     @Test fun `a held reason this build does not know makes the entry unreadable, for the full read and for the header read`() {

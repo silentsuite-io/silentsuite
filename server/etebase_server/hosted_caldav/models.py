@@ -99,3 +99,13 @@ class RequestBudget(models.Model):
     owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
     requests = models.JSONField(default=list)
     discoveries = models.JSONField(default=list)
+
+
+class AccessLease(models.Model):
+    owner = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, primary_key=True)
+    deployment = models.CharField(max_length=64)
+    generation = models.PositiveBigIntegerField()
+    fence = models.PositiveBigIntegerField(default=0)
+    claim_until = models.DateTimeField(null=True)
+    granted = models.BooleanField(default=False)
+    valid_until = models.DateTimeField(null=True)

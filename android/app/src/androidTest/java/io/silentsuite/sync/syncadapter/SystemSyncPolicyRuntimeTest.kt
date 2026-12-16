@@ -68,6 +68,30 @@ class SystemSyncPolicyRuntimeTest {
         assertFalse(snapshot.types.getValue(Type.CALENDAR).manual)
         assertFalse(snapshot.types.getValue(Type.CONTACTS).mode.visible)
         assertTrue(snapshot.types.getValue(Type.CONTACTS).manual)
+
+        val store = SyncStatusStore(context)
+        val before = SyncStatusStore.Service.entries.associateWith { store.status(account, it).activeRequestId }
+        val dispatched = mutableListOf<String>()
+        val previousDispatch = requestSyncDispatchOverride
+        try {
+            requestSyncDispatchOverride = { owner, authority, extras ->
+                assertEquals(account, owner)
+                assertTrue(extras.getBoolean(ContentResolver.SYNC_EXTRAS_MANUAL))
+                val id = requireNotNull(syncRequestId(extras))
+                assertEquals(id, store.status(account, SyncStatusStore.Service.CONTACTS).activeRequestId)
+                dispatched.add(authority)
+            }
+            assertFalse(requestSystemSync(context, account, "stale", Type.CONTACTS))
+            assertFalse(requestSystemSync(context, account, generation, Type.CALENDAR))
+            assertFalse(requestSystemSync(context, account, generation, Type.TASKS))
+            assertTrue(requestSystemSync(context, account, generation, Type.CONTACTS))
+            assertEquals(listOf(App.addressBooksAuthority), dispatched)
+            before.filterKeys { it != SyncStatusStore.Service.CONTACTS }.forEach { (service, id) ->
+                assertEquals(id, store.status(account, service).activeRequestId)
+            }
+        } finally {
+            requestSyncDispatchOverride = previousDispatch
+        }
         assertEquals(0, ContentResolver.getIsSyncable(account, CalendarContract.AUTHORITY))
         assertFalse(ContentResolver.getSyncAutomatically(account, CalendarContract.AUTHORITY))
         assertTrue(ContentResolver.getPeriodicSyncs(account, CalendarContract.AUTHORITY).isEmpty())

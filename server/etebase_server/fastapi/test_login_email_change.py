@@ -651,8 +651,8 @@ def test_held_name_is_not_found_by_login_or_invitation_lookup(client, user_facto
         "/api/v1/invitation/outgoing/fetch_user_profile/", params={"username": "moved@example.com"}, headers=inviter_headers
     )
 
-    assert old_challenge.status_code == 401
-    assert decode_response(old_challenge)["code"] == "user_not_found"
+    assert old_challenge.status_code == 200
+    assert decode_response(old_challenge)["salt"] != decode_response(new_challenge)["salt"]
     assert new_challenge.status_code == 200
     assert old_profile.status_code == 404
     assert new_profile.status_code == 200
@@ -932,7 +932,7 @@ def test_wired_rename_keeps_sessions_data_and_invitations(client, user_factory, 
     assert login_user["username"] == "wired-new@example.com"
     assert bytes(login_user["encryptedContent"]) == b"\x33" * 64
     assert bytes(login_user["pubkey"]) == login_pubkey
-    assert login_challenge(client, "wired@example.com")[0].status_code == 401
+    assert login_challenge(client, "wired@example.com")[1]["salt"] != user_salt
 
     # An invitation sent before the rename is still accepted by the renamed account.
     accepted_invite = msgpack_post(
@@ -973,7 +973,8 @@ def test_deleting_the_holder_keeps_the_name_reserved_for_everyone(
     assert hold.user_id is None
     assert signup.status_code == 409
     assert_refused(renamed, "taken")
-    assert lookup.status_code == 401
+    assert lookup.status_code == 200
+    assert decode_response(lookup)["salt"] != user_salt
 
 
 def test_release_of_a_deleted_holders_name_also_needs_the_flag(client, user_factory, signing_key, login_pubkey, user_salt):

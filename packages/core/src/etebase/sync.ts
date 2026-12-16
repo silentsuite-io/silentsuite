@@ -89,6 +89,7 @@ type ObservedStage = 'download' | 'apply';
 type ObserveCollectionStage = (stage: ObservedStage, succeeded: boolean, error?: unknown) => void;
 
 interface TrackedCollection {
+  listedMetadataToken?: string;
   recover?: boolean;
   collectionType: CollectionType;
   collectionUid: string;
@@ -118,6 +119,8 @@ export class SyncEngine {
   private changeHandlers: Set<SyncEventHandler> = new Set();
   private statusHandlers: Set<StatusChangeHandler> = new Set();
   private stokenAdvanceHandlers: Set<StokenAdvanceHandler> = new Set();
+  private activeReads = 0;
+  private readonly waitingReads: (() => void)[] = [];
   private activePoll?: Promise<PollResult>;
   private reconnectAttempt = 0;
   private isDestroyed = false;
@@ -245,12 +248,12 @@ export class SyncEngine {
     await this.runSyncCycle(onRefreshResult ?? this.onPollResult);
   }
 
-  private async runSyncCycle(observer?: (success: boolean) => void): Promise<PollResult> {
+  private async runSyncCycle(observer?: (success: boolean) => void, scheduled = false): Promise<PollResult> {
     if (!this.account || this.isDestroyed || this.paused) return 'deferred';
     this.setStatus('syncing');
     let success: PollResult = false;
     try {
-      success = await this.syncAll();
+      success = await this.syncAll(scheduled);
       if (!this.isDestroyed && !this.paused) {
         if (success === 'deferred') this.setStatus(this.settledStatus, true);
         else {
@@ -363,9 +366,9 @@ export class SyncEngine {
 
   get appliesSnapshots(): boolean { return !!this.consumer?.owns; }
 
-  private syncAll(): Promise<PollResult> {
+  private syncAll(scheduled: boolean): Promise<PollResult> {
     if (!this.activePoll) {
-      this.activePoll = this.runCollections().finally(() => { this.activePoll = undefined; });
+      this.activePoll = this.runCollections(scheduled).finally(() => { this.activePoll = undefined; });
     }
     return this.activePoll;
   }
@@ -375,7 +378,7 @@ export class SyncEngine {
     try { this.consumer?.accepted?.(type, pages, group); } catch { /* Optional local copy. */ }
   }
 
-  private async runCollections(): Promise<PollResult> {
+  private async runCollections(scheduled: boolean): Promise<PollResult> {
     if (!this.account) return false;
     const collections = Array.from(this.trackedCollections.values());
     const startedAt = Date.now();
@@ -398,13 +401,13 @@ export class SyncEngine {
         group.push(tracked);
         groups.set(tracked.collectionType, group);
       } else {
-        jobs.push(this.readCollection(tracked, observe(tracked.collectionType)));
+        jobs.push(this.readCollection(tracked, observe(tracked.collectionType), scheduled));
       }
     }
     for (const [type, group] of groups) {
       jobs.push((async () => {
         const staged: StagedPage[] = [];
-        const results = await Promise.allSettled(group.map(t => this.readCollection(t, observe(type), staged)));
+        const results = await Promise.allSettled(group.map(t => this.readCollection(t, observe(type), false, staged)));
         const result = combinedResult(results);
         // A missing collection returns false. Other failures reject or defer and
         // still block the whole group, including any overlapping local edit.
@@ -449,14 +452,14 @@ export class SyncEngine {
     return outcome;
   }
 
-  private async readCollection(tracked: TrackedCollection, observe: ObserveCollectionStage, staged?: StagedPage[]): Promise<PollResult> {
+  private async readCollection(tracked: TrackedCollection, observe: ObserveCollectionStage, scheduled: boolean, staged?: StagedPage[]): Promise<PollResult> {
     if (!this.account) return false;
 
     const account = this.account;
     const current = () => !this.isDestroyed && (this.consumer?.active?.() ?? true) && this.account === account &&
       this.trackedCollections.get(tracked.collectionUid) === tracked;
     try {
-      return await this.readCollectionPages(account, tracked, current, observe, staged);
+      return await this.readCollectionPages(account, tracked, current, observe, scheduled, staged);
     } catch (error) {
       if (!(error instanceof SyncPageDeferred) && current()) {
         this.consumer?.collectionReadFailed?.(tracked.collectionType, tracked.collectionUid);
@@ -465,11 +468,27 @@ export class SyncEngine {
     }
   }
 
+  // Limit individual requests across all domains. A staged group must never
+  // hold a slot while waiting for sibling collections to finish.
+  private async read<T>(current: () => boolean, request: () => Promise<T>): Promise<T> {
+    if (this.activeReads < 4) this.activeReads++;
+    else await new Promise<void>(resolve => this.waitingReads.push(resolve));
+    try {
+      if (!current()) throw new SyncPageDeferred('Collection changed');
+      return await request();
+    } finally {
+      const next = this.waitingReads.shift();
+      if (next) next();
+      else this.activeReads--;
+    }
+  }
+
   private async readCollectionPages(
     account: Etebase.Account,
     tracked: TrackedCollection,
     current: () => boolean,
     observe: ObserveCollectionStage,
+    scheduled: boolean,
     staged?: StagedPage[],
   ): Promise<PollResult> {
     const begin = () => this.consumer?.begin(tracked.collectionType, tracked.collectionUid);
@@ -480,12 +499,14 @@ export class SyncEngine {
         else this.consumer?.collectionLive?.(tracked.collectionType, tracked.collectionUid);
       } catch { /* Reporting must not interrupt sync. */ }
     };
+    const previousMetadata = tracked.listedMetadataToken;
+    tracked.listedMetadataToken = undefined;
     let apply = begin();
     const collectionManager = account.getCollectionManager();
 
     let collection: Etebase.Collection;
     try {
-      collection = await collectionManager.fetch(tracked.collectionUid);
+      collection = await this.read(current, () => collectionManager.fetch(tracked.collectionUid));
     } catch (err) {
       if (!current()) return 'deferred';
       observe('download', false, err);
@@ -502,6 +523,10 @@ export class SyncEngine {
     reportRead(collection.isDeleted);
     if (collection.isDeleted && apply && this.consumer?.accepted) return false;
 
+    // Collection metadata includes membership changes, so its token need
+    // not equal the item cursor. Remember the pre-list token only on success.
+    const metadata = collection.isDeleted ? undefined : collection.stoken || undefined;
+    const unchanged = scheduled && metadata && metadata === previousMetadata && tracked.stoken && !tracked.recover;
     const itemManager = collectionManager.getItemManager(collection);
 
     // Stoken-not-found fallback: if the server has pruned the history that
@@ -518,9 +543,9 @@ export class SyncEngine {
       if (!current()) return 'deferred';
       let response: { data: Etebase.Item[]; stoken: string | null; done: boolean };
       try {
-        response = (await itemManager.list({
-          stoken: cursor ?? undefined,
-        })) as { data: Etebase.Item[]; stoken: string | null; done: boolean };
+        response = unchanged && !snapshot
+          ? { data: [], stoken: cursor, done: true }
+          : await this.read(current, () => itemManager.list({ stoken: cursor ?? undefined }));
       } catch (err) {
         if (!current()) return 'deferred';
         if (cursor !== null && !snapshot && this.isStokenStaleError(err)) {
@@ -577,6 +602,7 @@ export class SyncEngine {
                 acknowledge: () => {
                   if (!current()) throw new SyncPageDeferred('Collection changed');
                   this.advance(tracked, next);
+                  tracked.listedMetadataToken = metadata;
                   tracked.recover = false;
                 },
               });
@@ -630,6 +656,7 @@ export class SyncEngine {
 
       this.advance(tracked, next);
       done = response.done;
+      if (done) tracked.listedMetadataToken = metadata;
       if (!done && apply) apply = begin();
     }
     return true;
@@ -658,7 +685,7 @@ export class SyncEngine {
     if (this.isDestroyed || this.paused || this.pollTimer !== null) return;
     this.pollTimer = setTimeout(() => {
       this.pollTimer = null;
-      void this.syncNow();
+      void this.runSyncCycle(this.onPollResult, true);
     }, delay);
   }
 

@@ -34,6 +34,9 @@ export interface AndroidSettingsArgs {
   importCollection: { type: Integration; uid: string }
   exportData: { type: Integration; uid?: string } | { type: 'zip' }
   readPresentation: NoArgs
+  readSystemSync: { type: Integration; offset: number; revision: number }
+  syncSystemType: { type: Integration }
+  openSystemApp: { type: Integration }
   readDeviceSettings: NoArgs
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs
@@ -105,6 +108,25 @@ export const androidSettingsReadResults = {
   readPresentation: z.object({
     connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
+  }).strict(),
+  readSystemSync: z.object({
+    type: z.enum(integrationTypes),
+    label: z.enum([
+      'CHECKING', 'SYNCING', 'SETTLING', 'QUEUED', 'REQUESTED', 'NEVER_SYNCED', 'SYNCED',
+      'INTERRUPTED', 'NETWORK', 'AUTHENTICATION', 'CONFIGURATION', 'PROVIDER', 'STORAGE',
+      'PARENT_REFRESH', 'CHILD_REMOVED', 'UNKNOWN', 'SYNC_PAUSED', 'PERMISSION_NEEDED',
+      'TASK_APP_NEEDED', 'SETUP_NEEDED',
+    ]),
+    lastSuccessAt: z.number().int().positive().max(8640000000000000).nullable(),
+    interval: z.union([z.literal(-1), z.number().int().positive()]),
+    master: z.boolean(), automatic: z.boolean(), canSync: z.boolean(),
+    provider: z.boolean(), permissionRequired: z.boolean(),
+    collections: z.array(z.object({
+      name: z.string().max(240), readOnly: z.boolean(), removed: z.boolean(),
+    }).strict()).max(4),
+    total: z.number().int().nonnegative().nullable(),
+    offset: z.number().int().nonnegative(),
+    revision: z.number().int().nonnegative(),
   }).strict(),
   readDeviceSettings: z.object({
     appVersion: z.string().min(1),
