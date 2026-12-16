@@ -196,6 +196,35 @@ async function queueOfflineEdit() {
 
 const draftKeys = () => Object.keys(localStorage).filter(key => key.startsWith('ss-hosted-edit-v1:'))
 
+it.each([false, true])('holds the snapshot read-only and recovers the draft (workspace reopened: %s)', async reopen => {
+  await queueOfflineEdit()
+  const keys = draftKeys()
+  expect(keys).toHaveLength(1)
+  const original = send.getMockImplementation()!
+  send.mockClear().mockImplementation(async () => respond({ enabled: false, sources: [] }))
+  useSyncStore.setState({ isOnline: true })
+  await waitFor(() => expect(view().unavailable).toBe(true))
+  expect(view().calendars[0]).toMatchObject({ stale: true, accessLevel: 0, proposals: [{ phase: 'local' }] })
+  const event = view().events[0]!
+  expect(event).toMatchObject({ title: 'Workshop', linked: { update: false, delete: false } })
+  await expect(hostedEvents()!.save('create', event)).rejects.toThrow('Reopen the event')
+  expect(draftKeys()).toEqual(keys)
+
+  // On a fresh workspace the encrypted draft can predate every in-memory entry.
+  if (reopen) hostedEvents()!.clear()
+  await hostedEvents()!.refresh()
+  expect(view().unavailable).toBe(true)
+  expect(draftKeys()).toEqual(keys)
+  expect(send.mock.calls.every(([url]) => String(url).endsWith('/sources'))).toBe(true)
+  send.mockImplementation(async (url, init) => String(url).endsWith('/operations')
+    ? respond({ opId: writes()[0].opId, phase: 'queued', result: null }, 202) : original(url, init))
+  await hostedEvents()!.refresh()
+  expect(view().unavailable).toBe(false)
+  expect(view().calendars[0]).toMatchObject({ stale: false, accessLevel: 2, proposals: [{ phase: 'queued' }] })
+  expect(writes()).toHaveLength(1)
+  expect(writes()[0].changes[0].after).toBe('Offline workshop')
+})
+
 it('retains the complete snapshot and encrypted draft across two cursor conflicts', async () => {
   await queueOfflineEdit()
   const keys = draftKeys()

@@ -123,7 +123,14 @@ function controller(session: HostedSession) {
     try {
       const result = await listSources(scope)
       scope.assertCurrent()
-      const sources = result.enabled ? result.sources.filter(s => !expired(s)).map(workspaceSource) : []
+      if (!result.enabled) {
+        // Worker availability can lapse while access to every source is unchanged.
+        unavailable = true
+        for (const entry of entries.values()) entry.failed = true
+        publish()
+        return
+      }
+      const sources = result.sources.filter(s => !expired(s)).map(workspaceSource)
       const next = new Map<string, Entry>()
       for (const source of sources) {
         const id = calendarId(source)
@@ -132,7 +139,7 @@ function controller(session: HostedSession) {
       }
       entries.clear()
       for (const [id, entry] of next) entries.set(id, entry)
-      unavailable = !result.enabled
+      unavailable = false
       publish()
       purgeInaccessible()
       for (const [id, entry] of next) {
