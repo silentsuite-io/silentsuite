@@ -189,7 +189,30 @@ describe('SyncEngine', () => {
     engine.stop();
   });
 
-  it('holds no failing contacts read when every collection failed, leaving the reconnect backoff in charge', async () => {
+  it('backs off grouped contacts when every domain fails and resumes on the first eligible poll', async () => {
+    const { account, mockCollectionManager } = createMockAccount();
+    const fetch = mockCollectionManager.fetch.mockRejectedValue(new Error('offline'));
+    const reads = (uid: string) => fetch.mock.calls.filter(([id]) => id === uid).length;
+    const engine = new SyncEngine(defaultOptions({
+      pollIntervalMs: 30_000, readTimeoutsMs: { 'etebase.vcard': 30_000 },
+    }), undefined, { begin: () => undefined, needsDomainSnapshot: () => true });
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'cal');
+    engine.trackCollection('etebase.vcard', 'con');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    expect(reads('con')).toBe(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads('con')).toBe(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads('con')).toBe(2);
+    expect(reads('cal')).toBe(3);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(reads('con')).toBe(3);
+    expect(reads('cal')).toBe(4);
+    engine.stop();
+  });
+
+  it('holds no failing contacts read when every ungrouped collection failed, leaving the reconnect backoff in charge', async () => {
     const contactsFetch = vi.fn(() => Promise.reject(Object.assign(new Error('offline'), { name: 'NetworkError' })));
     const calendarFetch = vi.fn(() => Promise.reject(Object.assign(new Error('offline'), { name: 'NetworkError' })));
     const account = {

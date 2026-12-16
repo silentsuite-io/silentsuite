@@ -94,8 +94,6 @@ interface TrackedCollection {
   /** Consecutive failed reads, and the earliest time a scheduled poll reads again (readTimeoutsMs types only). */
   failures?: number;
   retryAt?: number;
-  /** This poll read the collection successfully. */
-  readOk?: boolean;
   collectionType: CollectionType;
   collectionUid: string;
   stoken: string | null;
@@ -408,12 +406,9 @@ export class SyncEngine {
       stages.set(stage, previous && !previous.succeeded ? previous : { succeeded, ...(!succeeded && { error }) });
       observations.set(type, stages);
     };
-    // A bounded collection that failed while a sibling synced waits out a growing
-    // delay on timer polls; manual syncs (Retry) read it at once. Siblings keep the
-    // normal cadence.
+    // Timer polls respect the delay for failed reads. Manual Retry bypasses it.
     const held = (tracked: TrackedCollection) =>
       scheduled && tracked.retryAt !== undefined && Date.now() < tracked.retryAt;
-    for (const tracked of collections) tracked.readOk = undefined;
     const groups = new Map<CollectionType, TrackedCollection[]>();
     const jobs: Promise<PollResult>[] = [];
     const replacing = new Set(this.consumer?.accepted
@@ -459,10 +454,6 @@ export class SyncEngine {
       })());
     }
     const results = await Promise.allSettled(jobs);
-    // Holds apply only after a mixed outcome. When nothing synced, handleSyncError's
-    // reconnect backoff (or the next poll) governs, so the two delays never stack.
-    if (!collections.some(t => t.readOk)) for (const tracked of collections) tracked.retryAt = undefined;
-
     const outcome = combinedResult(results);
     for (const [type, stages] of observations) {
       for (const [stage, { succeeded, error }] of stages) {
@@ -478,6 +469,9 @@ export class SyncEngine {
       }
     }
     if (results.length > 0 && results.every((result) => result.status === 'rejected' && !(result.reason instanceof SyncPageDeferred))) {
+      // Only a thrown poll enters reconnect backoff. A failed snapshot group
+      // returns false and still needs its per-collection delay on normal polls.
+      for (const tracked of collections) tracked.retryAt = undefined;
       throw new Error('Every tracked collection failed to sync');
     }
     // Activity logging counts an incomplete poll even when other collections succeeded.
@@ -493,7 +487,6 @@ export class SyncEngine {
     try {
       const result = await this.readCollectionPages(account, tracked, current, observe, scheduled, staged);
       if (result === true) {
-        tracked.readOk = true;
         tracked.failures = undefined;
         tracked.retryAt = undefined;
       }
