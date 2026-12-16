@@ -104,6 +104,8 @@ class Scope:
     def collections(self):
         if self.snapshot["mode"] == "scheduler":
             events = resource_kind("events")
+            if self.read_only:
+                return {"busy": (0, events)}
             return {"busy": (0, events), "bookings": (0, events)}
         kinds = self.snapshot.get("kinds", ["events"])
         return {

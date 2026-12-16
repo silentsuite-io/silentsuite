@@ -54,6 +54,7 @@ import { offlineGeneration } from '@/app/lib/offline-generation'
 import { secureGet } from '@/app/lib/secure-storage'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { logger } from '@/app/lib/logger'
 import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser'
@@ -4493,10 +4494,20 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       if (!isCurrentSharingBoundary(binding, get())) throw new AccountBoundaryChangedError()
       await core.acceptInvitation(account, binding.invitation, confirmedFromPubkey)
-      assertCurrentAccountEpoch(accountEpoch)
-      await get().reconcileCollections()
-      assertCurrentAccountEpoch(accountEpoch)
-      return true
+      if (!isCurrentSharingBoundary(binding, get())) return false
+      // The server already accepted the invitation. Neither refresh can undo it.
+      if (isAndroidBundle) {
+        const client = connectAndroidSettings()
+        void client?.request({ operation: 'refreshAfterInvitation', args: {} })
+          .catch(() => logger.warn('[etebase-store] Android collection refresh unavailable'))
+          .finally(() => client.close())
+        await get().reconcileCollections().catch(() => {
+          if (isCurrentSharingBoundary(binding, get())) showErrorToast(incompleteLoadMessage())
+        })
+      } else {
+        await get().reconcileCollections()
+      }
+      return isCurrentSharingBoundary(binding, get())
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return false
       console.error('[etebase-store] Failed to accept invitation', getSafeErrorDetails(err))

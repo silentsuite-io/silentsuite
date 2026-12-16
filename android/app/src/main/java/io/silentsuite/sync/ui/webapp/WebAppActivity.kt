@@ -33,6 +33,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContracts
@@ -43,7 +44,12 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
@@ -84,10 +90,56 @@ class WebAppActivity : BaseActivity() {
     private val isInternalEntry get() = intent.component?.className == WebAppActivity::class.java.name
     private val isHome get() = isInternalEntry && intent.getBooleanExtra(EXTRA_HOME, false)
     private val notificationPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission(), notificationRegistryForTesting ?: activityResultRegistry,
+        ActivityResultContracts.RequestPermission(), resultRegistryForTesting ?: activityResultRegistry,
     ) {
         permissionFlow?.onNotificationResult()?.let(::dispatchPermission)
     }
+    // Rotation retains the exact request. Process death discards it instead of replaying a picker result.
+    internal class ExportState : ViewModel() {
+        data class Pending(val row: ExactAccountIdentity, val profile: String, val type: String, val uid: String?)
+        var pending: Pending? = null
+        var writing = false
+    }
+
+    private val exportState by lazy { ViewModelProvider(this)[ExportState::class.java] }
+    private val exportPicker = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(), resultRegistryForTesting ?: activityResultRegistry,
+    ) { result ->
+        val state = exportState
+        val pending = state.pending ?: return@registerForActivityResult
+        state.pending = null
+        val uri = result.data?.data ?: return@registerForActivityResult
+        if (result.resultCode != RESULT_OK || uri.scheme != "content" || !matchesBoundRow(pending.row) ||
+            boundProfile != pending.profile) return@registerForActivityResult
+        state.writing = true
+        lifecycleScope.launch {
+            try {
+                val success = withContext(Dispatchers.IO) {
+                    runCatching {
+                        WebTransfers(applicationContext, pending.row, pending.profile)
+                            .export(pending.type, pending.uid, uri)
+                    }.getOrDefault(false)
+                }
+                if (matchesBoundRow(pending.row)) Toast.makeText(this@WebAppActivity,
+                    if (success) R.string.export_data_success else R.string.export_data_failed, Toast.LENGTH_LONG).show()
+            } finally {
+                state.writing = false
+            }
+        }
+    }
+
+    internal fun pickExport(intent: Intent, pending: ExportState.Pending): Boolean {
+        if (exportState.pending != null || exportState.writing || !matchesBoundRow(pending.row)) return false
+        exportState.pending = pending
+        return try {
+            exportPicker.launch(intent)
+            true
+        } catch (_: RuntimeException) {
+            exportState.pending = null
+            false
+        }
+    }
+
     private val accountsListener = OnAccountsUpdateListener { closeUnlessStillBound() }
 
     /** The web view on screen, or null while a message is shown instead. Read by tests only. */
@@ -486,7 +538,7 @@ class WebAppActivity : BaseActivity() {
             newIntent(context, account, creationId).putExtra(EXTRA_HOME, true)
 
         @Volatile
-        internal var notificationRegistryForTesting: ActivityResultRegistry? = null
+        internal var resultRegistryForTesting: ActivityResultRegistry? = null
             set(value) {
                 check(BuildConfig.DEBUG)
                 field = value
