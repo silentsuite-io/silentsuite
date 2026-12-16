@@ -149,6 +149,10 @@ internal class HostedEdits(
     // snapshot. An edit during the request must survive for the next sync.
     private fun restore(row: LocalEvent, target: String?, observed: String, snapshot: Map<String, HostedResource>,
                         reserved: MutableSet<String>, outcome: String?): String? {
+        // A rejected create has no provider copy to restore. Keep the device
+        // row and its reminder/other fields, including any outstanding intent.
+        if (target == null && outcome != null && !deleted(requireNotNull(row.id)))
+            return "$outcome, saved on device"
         if (target != null) reserved.add(target)
         val item = target?.let { snapshot[it] }
         val replacement = item?.let {

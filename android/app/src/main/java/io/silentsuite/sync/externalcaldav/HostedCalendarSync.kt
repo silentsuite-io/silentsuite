@@ -158,13 +158,26 @@ internal class HostedProjection(
                 guard.write(cache) { local.forEach { it.delete() } }
             throw failure
         }
-        val enabled = response.getBoolean("enabled")
+        // Service availability can lapse between worker heartbeats. Only the
+        // calendar metadata changes until the server can list the sources again.
+        if (!response.getBoolean("enabled")) {
+            guard.write(cache) {
+                for (calendar in local) {
+                    val label = calendar.displayName.orEmpty().substringBeforeLast(" (CalDAV")
+                    calendar.update(ContentValues().apply {
+                        put(Calendars.CALENDAR_DISPLAY_NAME, "$label (CalDAV, unavailable)")
+                        put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_READ)
+                    })
+                }
+            }
+            return ProviderOutcome.SKIPPED
+        }
         val sources = response.getJSONArray("sources")
         require(sources.length() <= 8)
         val active = mutableMapOf<String, HostedSource>()
         for (index in 0 until sources.length()) {
             val data = sources.getJSONObject(index)
-            if (!enabled || data.getString("state") !in setOf("active", "uncertain") || "read" !in data.rights()) continue
+            if (data.getString("state") !in setOf("active", "uncertain") || "read" !in data.rights()) continue
             if (!data.isNull("validUntil") && !Instant.parse(data.getString("validUntil")).isAfter(Instant.now())) continue
             val source = HostedSource(data)
             require(active.put("hosted:$binding:${source.id}", source) == null)

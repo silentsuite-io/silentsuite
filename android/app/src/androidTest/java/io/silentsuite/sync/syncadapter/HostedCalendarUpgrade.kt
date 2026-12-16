@@ -3,11 +3,13 @@ package io.silentsuite.sync.syncadapter
 
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
+import android.provider.CalendarContract.Reminders
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.externalcaldav.HostedDavApi
@@ -34,6 +36,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     val event = UUID.randomUUID().toString()
     val version = UUID.randomUUID().toString()
     var sources = listOf(first, second)
+    var enabled = true
     var stale = false
     var uncertain = false
     var receiptPhase = "applied"
@@ -50,7 +53,11 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     var updated = UUID.randomUUID().toString()
     var providerSummary = "Rescheduled"
     val api = HostedDavApi { path, body ->
-        val rights = JSONArray(if (stale || uncertain) listOf("read") else listOf("read", "update"))
+        if (!enabled) {
+            assertEquals("sources", path)
+            return@HostedDavApi JSONObject().put("enabled", false).put("sources", JSONArray())
+        }
+        val rights = JSONArray(if (stale || uncertain) listOf("read") else listOf("read", "create", "update"))
         when {
             path == "sources" -> JSONObject().put("enabled", true).put("sources", JSONArray().apply {
                 for (id in sources) put(JSONObject().put("sourceId", id).put("label", "Test")
@@ -139,6 +146,26 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertNull(submitted)
             assertEquals(original, master(first).id)
             assertTrue(calendar(first).hasPendingUpload(requireNotNull(original)))
+            val pendingBeforeOutage = requireNotNull(master(first).hostedProposal)
+            val secondId = master(second).id
+            enabled = false
+            repeat(2) {
+                assertEquals(SyncManager.ProviderOutcome.SKIPPED, projection.run())
+                assertEquals(original, master(first).id)
+                assertEquals("Rescheduled", master(first).event?.summary)
+                assertTrue(calendar(first).hasPendingUpload(requireNotNull(original)))
+                assertEquals(pendingBeforeOutage, master(first).hostedProposal)
+                assertEquals(secondId, master(second).id)
+                for (retained in calendars()) {
+                    assertEquals("Test (CalDAV, unavailable)", retained.displayName)
+                    requireNotNull(client.query(retained.calendarSyncURI(), arrayOf(Calendars.CALENDAR_ACCESS_LEVEL),
+                        null, null, null)).use { cursor ->
+                        assertTrue(cursor.moveToFirst())
+                        assertEquals(Calendars.CAL_ACCESS_READ, cursor.getInt(0))
+                    }
+                }
+            }
+            enabled = true
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
             val proposal = requireNotNull(submitted)
             assertEquals(version, proposal.getString("baseVersion"))
@@ -259,6 +286,34 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 val checks = statusChecks
                 assertRetired(submissions)
                 assertEquals(checks + 1, statusChecks)
+            }
+
+            // Calendar apps commonly attach a reminder to a new event. Preserve
+            // the entire local draft on each sync while that create is unsupported.
+            val resolver = context.contentResolver
+            val draftId = ContentUris.parseId(requireNotNull(resolver.insert(Events.CONTENT_URI, ContentValues().apply {
+                put(Events.CALENDAR_ID, calendar(first).id)
+                put(Events.TITLE, "Device reminder")
+                put(Events.DTSTART, 1_798_804_800_000L)
+                put(Events.DTEND, 1_798_808_400_000L)
+                put(Events.EVENT_TIMEZONE, "UTC")
+                put(Events.HAS_ALARM, 1)
+            })))
+            requireNotNull(resolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
+                put(Reminders.EVENT_ID, draftId)
+                put(Reminders.MINUTES, 10)
+                put(Reminders.METHOD, Reminders.METHOD_ALERT)
+            }))
+            val beforeCreate = submissions
+            repeat(2) {
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                val draft = calendar(first).findById(draftId)
+                assertEquals("Device reminder", draft.event?.summary)
+                assertTrue(draft.content.contains("BEGIN:VALARM"))
+                assertTrue(calendar(first).hasPendingUpload(draftId))
+                assertNull(draft.hostedProposal)
+                assertTrue(calendar(first).displayName.orEmpty().contains("unsupported, saved on device"))
+                assertEquals(beforeCreate, submissions)
             }
         } finally {
             assertTrue(HostedCalendarSync.setEnabled(manager, account, generation, false))
