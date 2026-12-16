@@ -3,7 +3,7 @@
 import time
 from concurrent.futures import ThreadPoolExecutor
 from queue import Queue
-from threading import Event
+from threading import Event, local
 from unittest.mock import patch
 
 import pytest
@@ -15,7 +15,7 @@ from etebase_server.fastapi import test_list_limits
 from etebase_server.fastapi.conftest import decode_response, msgpack_post
 from etebase_server.fastapi.exceptions import ValidationError
 from etebase_server.fastapi.routers import collection as routes
-from etebase_server.fastapi.test_list_limits import COLLECTION_PREFIX, _add_collection, _token, _uid
+from etebase_server.fastapi.test_list_limits import COLLECTION_PREFIX, _add_collection, _add_item, _token, _uid
 
 pytestmark = [pytest.mark.postgres_only, pytest.mark.django_db(transaction=True)]
 client = test_list_limits.client
@@ -184,3 +184,174 @@ def test_stoken_writer_rejects_nested_transaction():
     with transaction.atomic(), pytest.raises(RuntimeError, match="require an outermost transaction"):
         with models.stoken_write_transaction():
             pytest.fail("nested writer entered")
+
+
+def _batch(owner, collection, items):
+    routes.item_bulk_common(routes.ItemBatchIn(items=items), owner, None, collection.uid, False, BackgroundTasks())
+
+
+def _is_chunk_read(sql):
+    return sql.startswith("SELECT") and models.CollectionItemChunk._meta.db_table in sql
+
+
+def test_existing_chunk_reads_and_replay(user_factory, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    owner = user_factory("chunk-reuse")
+    collection = _add_collection(owner)
+    a, b = _uid("chunk"), _uid("chunk")
+    seed = _item(_uid("item"), _uid("rev"))
+    seed.content.chunks = [(a, b"first"), (b, b"second")]
+    _batch(owner, collection, [seed])
+
+    items = [_item(_uid("item"), _uid("rev")) for _ in range(20)]
+    for item in items:
+        item.content.chunks = [(b, None), (a, None), (b, None)]
+
+    reads = 0
+
+    def count_reads(execute, sql, params, many, context):
+        nonlocal reads
+        if _is_chunk_read(sql):
+            reads += 1
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(count_reads):
+        _batch(owner, collection, items)
+    assert reads == 60  # One lookup per reference, including duplicates.
+    reads = 0
+    with connection.execute_wrapper(count_reads):
+        _batch(owner, collection, items)
+    assert reads == 0
+    relations = models.RevisionChunkRelation.objects.filter(revision__item__collection=collection)
+    assert list(relations.values_list("chunk__uid", flat=True)) == [a, b] + [b, a, b] * 20
+
+
+def test_batch_first_use_and_stale_revision_rollback(user_factory, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+    owner = user_factory("chunk-order")
+    collection = _add_collection(owner)
+    chunk = _uid("chunk")
+    missing, supplied = [_item(_uid("item"), _uid("rev")) for _ in range(2)]
+    missing.content.chunks = [(chunk, None)]
+    supplied.content.chunks = [(chunk, b"original"), (chunk, b"ignored")]
+    with pytest.raises(ValidationError) as exc:
+        _batch(owner, collection, [missing, supplied])
+    assert [(error.field, error.code) for error in exc.value.errors] == [(missing.uid, "chunk_no_content")]
+    assert not collection.chunks.exists()
+    assert not collection.items.filter(uid__in=[missing.uid, supplied.uid]).exists()
+
+    _batch(owner, collection, [supplied, missing])
+    with collection.chunks.get(uid=chunk).chunkFile.open("rb") as stored:
+        assert stored.read() == b"original"
+    update = _item(supplied.uid, _uid("rev"), etag=supplied.content.uid)
+    stale = _item(missing.uid, _uid("rev"), etag=_uid("stale"))
+    stale.content.chunks = [(_uid("chunk"), None)]
+    with pytest.raises(ValidationError) as exc:
+        routes.item_bulk_common(
+            routes.ItemBatchIn(items=[update, stale]), owner, None, collection.uid, True, BackgroundTasks()
+        )
+    assert [(error.field, error.code) for error in exc.value.errors] == [(stale.uid, "wrong_etag")]
+    assert collection.items.get(uid=supplied.uid).etag == supplied.content.uid
+    assert not models.CollectionItemRevision.objects.filter(uid=update.content.uid).exists()
+
+
+def test_unrelated_save_during_import(user_factory, settings, tmp_path, monkeypatch, capsys):
+    """Report one synthetic overlap. Only query counts and ordering are deterministic."""
+    settings.MEDIA_ROOT = str(tmp_path)
+    importer = user_factory("importer")
+    editor = user_factory("editor", email="editor@example.com")
+    destination, calendar = _add_collection(importer), _add_collection(editor)
+    event = _add_item(calendar, _uid("item"))
+    items = [_item(_uid("item"), _uid("rev")) for _ in range(20)]
+    for item in items:
+        item.content.chunks = [(_uid("chunk"), b"import")]
+
+    # The two accounts may use the same chunk UID for different content.
+    shared_uid = items[0].content.chunks[0][0]
+    edit = _item(event.uid, _uid("rev"), etag=event.etag)
+    edit.content.chunks = [(shared_uid, b"edit")]
+    solo = _item(event.uid, _uid("rev"), etag=edit.content.uid)
+    solo.content.chunks = [(_uid("chunk"), b"solo")]
+
+    acquired, resume = Event(), Event()
+    storage = models.CollectionItemChunk._meta.get_field("chunkFile").storage
+    save = storage.save
+    worker = local()
+
+    def timed_save(*args, **kwargs):
+        start = time.perf_counter_ns()
+        result = save(*args, **kwargs)
+        worker.stats["storage_ns"] += time.perf_counter_ns() - start
+        worker.stats["files"] += 1
+        return result
+
+    monkeypatch.setattr(storage, "save", timed_save)
+
+    def measure(owner, collection, batch, *, pause=False, blocked=False):
+        db = connections["default"]
+        stats = worker.stats = dict(statements=0, chunk_reads=0, chunk_sql_ns=0, files=0, storage_ns=0)
+        commit = db.commit
+
+        def observe(execute, sql, params, many, context):
+            stats["statements"] += 1
+            if _is_chunk_read(sql):
+                stats["chunk_reads"] += 1
+                start = time.perf_counter_ns()
+                result = execute(sql, params, many, context)
+                stats["chunk_sql_ns"] += time.perf_counter_ns() - start
+                return result
+            if sql != "SELECT pg_advisory_xact_lock(%s, %s)":
+                return execute(sql, params, many, context)
+            start = time.perf_counter_ns()
+            result = execute(sql, params, many, context)
+            locked = time.perf_counter_ns()
+            stats["lock_wait_ns"] = locked - start
+            if blocked:
+                stats["wait_after_probe_ns"] = locked - resumed_at
+            if pause:
+                acquired.set()
+                assert resume.wait(2 * WAIT)
+            stats["start_ns"] = time.perf_counter_ns() if pause else locked
+            if pause:
+                stats["probe_ns"] = stats["start_ns"] - locked
+            return result
+
+        def finish():
+            commit()
+            stats["hold_ns"] = time.perf_counter_ns() - stats.pop("start_ns")
+
+        with db.execute_wrapper(observe), patch.object(db, "commit", finish):
+            started = time.perf_counter_ns()
+            _batch(owner, collection, batch)
+            stats["batch_ns"] = time.perf_counter_ns() - started - stats.get("probe_ns", 0)
+        assert stats["hold_ns"] >= stats["storage_ns"] > 0
+        assert stats["files"] == stats["chunk_reads"] == len(batch)
+        return stats
+
+    first_ready, second_ready = Queue(), Queue()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(_write, lambda: measure(importer, destination, items, pause=True), first_ready)
+        try:
+            first_pid = first_ready.get(timeout=WAIT)
+            assert acquired.wait(WAIT)
+            second = pool.submit(_write, lambda: measure(editor, calendar, [edit], blocked=True), second_ready)
+            second_pid = second_ready.get(timeout=WAIT)
+            assert _wait_for_second_writer(first_pid, second_pid, second)
+        finally:
+            resumed_at = time.perf_counter_ns()
+            resume.set()
+        imported = first.result(timeout=WAIT)
+        contended = second.result(timeout=WAIT)
+
+    standalone = measure(editor, calendar, [solo])
+    assert standalone["statements"] == contended["statements"]
+    assert calendar.items.get(uid=event.uid).etag == solo.content.uid
+    assert destination.chunks.count() == 20
+    for collection, expected in ((calendar, b"edit"), (destination, b"import")):
+        with collection.chunks.get(uid=shared_uid).chunkFile.open("rb") as stored:
+            assert stored.read() == expected
+
+    # Import hold and batch exclude the probe. For the blocked save, also report
+    # the part of the wait after both writers were ready.
+    with capsys.disabled():
+        print("batch import", imported, "blocked save", contended, "solo save", standalone)
