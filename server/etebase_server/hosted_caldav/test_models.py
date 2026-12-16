@@ -3,11 +3,13 @@ from uuid import uuid4
 
 import pytest
 from django.db import IntegrityError, transaction
+from django.db.models.functions import Now
 from django.utils import timezone
 
 from etebase_server.django.token_auth.models import AuthToken
 from etebase_server.myauth.models import get_typed_user_model
 
+from . import config
 from .keys import seal
 from .models import DeploymentGate, Discovery, Job, Operation, RequestBudget, Resource, Source
 
@@ -47,6 +49,20 @@ def test_gate_is_off_by_default_and_singleton():
     assert not gate.enabled and gate.generation == 0 and gate.heartbeat is None
     with pytest.raises(IntegrityError), transaction.atomic():
         DeploymentGate.objects.create(id=2)
+
+
+def test_worker_heartbeat_uses_database_clock(monkeypatch):
+    monkeypatch.setattr(config, "configured", lambda: True)
+    gate, _ = DeploymentGate.objects.get_or_create(pk=1)
+    gates = DeploymentGate.objects.filter(pk=gate.pk)
+    gates.update(enabled=True, heartbeat=Now())
+    skewed_clock = timezone.now() + timedelta(minutes=5)
+    monkeypatch.setattr(timezone, "now", lambda: skewed_clock)
+    assert config.enabled()
+    gates.update(heartbeat=Now() - timedelta(minutes=3))
+    assert not config.enabled()
+    gates.update(heartbeat=Now() + timedelta(minutes=3))
+    assert not config.enabled()
 
 
 def test_jobs_and_receipts_are_scoped(provision):

@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import connection
-from django.utils import timezone
+from django.db.models.functions import Now
 
 from etebase_server.fastapi.utils import PERMISSIONS_READ, PERMISSIONS_READWRITE
 from etebase_server.outbound_caldav.config import https_origin
@@ -36,9 +36,10 @@ def configured():
 
 
 def enabled():
-    now = timezone.now()
+    # The worker writes heartbeats using the database clock.
+    now = Now()
     return configured() and DeploymentGate.objects.filter(
-        pk=1, enabled=True, heartbeat__range=(now - timedelta(minutes=2), now)
+        pk=1, enabled=True, heartbeat__gte=now - timedelta(minutes=2), heartbeat__lte=now
     ).exists()
 
 
