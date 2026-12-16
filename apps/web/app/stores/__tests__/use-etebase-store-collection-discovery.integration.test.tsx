@@ -1,3 +1,4 @@
+import { typedCollection } from '@/app/stores/__tests__/discovery-sdk-fixture'
 import 'fake-indexeddb/auto'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
@@ -103,10 +104,25 @@ const collection = (uid: string, name = uid) => ({ uid, isDeleted: false, getMet
 const page = (data: any[]): ListPage => ({ data, stoken: 'end', done: true })
 const serverError = () => new Error('collection list 500')
 
+// Each SDK call returns one page across all requested types.
+function combinedList(read: (type: string, options?: { stoken?: string }) => Promise<ListPage>) {
+  return vi.fn(async (request: string | string[], options?: { stoken?: string }) => {
+    const types = Array.isArray(request) ? request : [request]
+    const pages = await Promise.all(types.map(async type => {
+      const result = await read(type, options)
+      return { ...result, data: result.data.map(entry =>
+        entry.encryptedCollection ? entry : typedCollection(entry, entry.getCollectionType?.() ?? type)) }
+    }))
+    const data = pages.flatMap(result => result.data)
+    const partial = pages.find(result => !result.done)
+    return partial ? { ...partial, data } : page(data)
+  })
+}
+
 /** Fake Etebase SDK account: only the collection manager surface core touches. */
 function fakeAccount(plan: ListPlan) {
   const known = new Map<string, any>()
-  const list = vi.fn(async (type: string, options?: { stoken?: string }) => {
+  const list = combinedList(async (type, options) => {
     const response = await plan[type](options)
     for (const entry of response.data) known.set(entry.uid, entry)
     return response
@@ -233,13 +249,15 @@ describe('useEtebaseStore collection discovery error state', () => {
 
   it('never lists or shows the External sharing approvals collection as a calendar, task list, address book or notebook', async () => {
     const approvals = 'silentsuite.sharing-approvals'
-    const { list } = fakeAccount({ ...existingPlan(), [approvals]: async () => page([collection('approvals-1', 'Sharing approvals')]) })
+    const { list, create, upload } = fakeAccount({ ...existingPlan(), [approvals]: async () => page([collection('approvals-1', 'Sharing approvals')]) })
 
     await useEtebaseStore.getState().initialize()
 
     const state = useEtebaseStore.getState()
     expect(state.isInitialized).toBe(true)
-    expect(new Set(list.mock.calls.map(([type]) => type))).toEqual(new Set([CALENDAR, TASKS, CONTACTS, NOTES]))
+    expect(create).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
+    expect(list.mock.calls).toEqual([[[CALENDAR, TASKS, CONTACTS, NOTES]]])
     expect(Object.values(state.collections).flat().map((listed: any) => listed.uid)).not.toContain('approvals-1')
   })
 
@@ -265,7 +283,7 @@ describe('useEtebaseStore collection discovery error state', () => {
     const state = useEtebaseStore.getState()
     expect(state.restoreBlocked).toBe(false)
     expect(state.isInitialized).toBe(true)
-    // All-or-nothing: a calendar listing that succeeded before the tasks page failed is not published.
+    // All-or-nothing: a failing combined request cannot publish any calendars.
     expect(state.collections.calendar).toEqual([])
     expect(create).not.toHaveBeenCalled()
     expect(upload).not.toHaveBeenCalled()
@@ -285,7 +303,22 @@ describe('useEtebaseStore collection discovery error state', () => {
     expect(toastMock.showErrorToast).not.toHaveBeenCalledWith(RESTORE_TOAST)
   })
 
-  it('creates no default collection when a later type fails mid-pagination after an empty listing', async () => {
+  it('does not publish a partial page or create defaults when the second combined request fails', async () => {
+    const { list, create, upload } = fakeAccount(existingPlan())
+    list.mockResolvedValueOnce({ data: [collection('calendar-1')], done: false, stoken: 'next' })
+      .mockRejectedValueOnce(serverError())
+
+    await useEtebaseStore.getState().initialize()
+
+    const types = [CALENDAR, TASKS, CONTACTS, NOTES]
+    expect(list.mock.calls).toEqual([[types], [types, { stoken: 'next' }]])
+    expect(useEtebaseStore.getState().collections.calendar).toEqual([])
+    expect(Object.values(visibleDomainState())).toEqual(VISIBLE.map(() => 'failed'))
+    expect(create).not.toHaveBeenCalled()
+    expect(upload).not.toHaveBeenCalled()
+  })
+
+  it('creates no default collection when the combined listing lacks a continuation cursor', async () => {
     const { create, upload } = fakeAccount({
       ...existingPlan(),
       [CALENDAR]: async () => page([]),
@@ -891,7 +924,7 @@ describe('a collection listing sent before a create and answered after it', () =
       server[uploaded.fakeType]!.push(uploaded)
     })
     const manager = {
-      list,
+      list: combinedList(list),
       create: vi.fn(async (type: string, meta: { name: string }) => (
         { ...collection(`${type}-new-${++created}`, meta.name), accessLevel: 2, fakeType: type })),
       upload,

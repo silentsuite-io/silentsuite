@@ -209,10 +209,10 @@ describe('collection integrity', () => {
   const received = (json: object) => Etebase.EncryptedCollection.deserialize({ accessLevel: 1, stoken: 's', ...json } as any);
   // A's main item sent with B's key.
   const mismatched = () => received({ ...sentA, collectionKey: sentB.collectionKey, collectionType: sentB.collectionType });
-  const server = (list: () => Etebase.EncryptedCollection[], fetch: () => Etebase.EncryptedCollection) => {
+  const server = (list: (filters: Uint8Array[]) => Etebase.EncryptedCollection[], fetch: () => Etebase.EncryptedCollection) => {
     const manager = new Etebase.CollectionManager({ _getCryptoManager: () => account, serverUrl: 'http://127.0.0.1:9/', authToken: 'x' } as any);
     (manager as any).onlineManager = {
-      list: async () => ({ data: list(), done: true, stoken: 'end' }),
+      list: async (filters: Uint8Array[]) => ({ data: list(filters), done: true, stoken: 'end' }),
       fetch: async () => fetch(),
     };
     return {
@@ -241,6 +241,73 @@ describe('collection integrity', () => {
     tombstone.delete(tombstone.getCryptoManager(account));
     tombstone.__markSaved();
     sentTombstone = tombstone.serialize();
+  });
+
+  async function typed(requested: string) {
+    const encrypted = await Etebase.EncryptedCollection.create(account, requested, {}, new Uint8Array());
+    encrypted.__markSaved();
+    return new Etebase.Collection(encrypted.getCryptoManager(account), encrypted);
+  }
+
+  it('groups a complete mixed listing after later replacements and removals', async () => {
+    const types = ['etebase.vevent', 'etebase.vtodo'];
+    const entries = await Promise.all(Array.from({ length: 50 }, (_, i) => typed(types[i % 2])));
+    const last = await typed(types[1]);
+    const updated = received(entries[1].encryptedCollection.serialize());
+    updated.setMeta(updated.getCryptoManager(account), { name: 'Updated' });
+    const replacement = new Etebase.Collection(updated.getCryptoManager(account), updated);
+    const list = vi.fn()
+      .mockResolvedValueOnce({ data: entries, done: false, stoken: 'next' })
+      .mockResolvedValueOnce({
+        data: [replacement, last],
+        removedMemberships: [{ uid: entries[2].uid }], done: true,
+      });
+    const sdk = server(() => [], () => received(sentA));
+    vi.spyOn(sdk.getCollectionManager(), 'list').mockImplementation(list);
+    const grouped = await listCollections(sdk, types);
+    expect(list.mock.calls).toEqual([[types], [types, { stoken: 'next' }]]);
+    const ids = (collections: Etebase.Collection[]) => collections.map(collection => collection.uid);
+    expect(ids(grouped.get('etebase.vevent')!)).toEqual(ids(entries.filter((_, i) => i !== 2 && i % 2 === 0)));
+    const tasks = grouped.get('etebase.vtodo')!;
+    expect(ids(tasks)).toEqual(ids([...entries.filter((_, i) => i % 2 === 1), last]));
+    expect(tasks[0].getMeta().name).toBe('Updated');
+  });
+
+  it('rejects unexpected typed results instead of reporting empty buckets', async () => {
+    const sdk = server(() => [received(sentA)], () => received(sentA));
+    await expect(listCollections(sdk, ['etebase.vevent']))
+      .rejects.toThrow('Unexpected collection type');
+  });
+
+  it('matches separate lists for typed and legacy memberships even when metadata supplies a type', async () => {
+    const types = ['etebase.vevent', 'etebase.vtodo', 'etebase.vcard', type];
+    const legacy = async (metadataType?: string) => {
+      const col = await Etebase.EncryptedCollection.create(account, type, { type: metadataType }, new Uint8Array());
+      col.__markSaved();
+      const wire = col.serialize();
+      // Legacy keys were wrapped without the membership type as associated data.
+      const key = account.decrypt(wire.collectionKey, wire.collectionType);
+      return received({ ...wire, collectionKey: account.encrypt(key), collectionType: null });
+    };
+    const preferences = await legacy('silentsuite.preferences');
+    expect(preferences.getCollectionType(account)).toBe('silentsuite.preferences');
+    expect(preferences.serialize().collectionType == null).toBe(true);
+    const shared = [preferences, await legacy(), await legacy(type),
+      await legacy('silentsuite.sharing-approvals'), await legacy('silentsuite.external.vevent.v1')];
+    const requests: string[][] = [];
+    const sdk = server(filters => {
+      const requested = filters.map(filter => account.colTypeFromUid(filter));
+      requests.push(requested);
+      return requested.includes(type) ? [...shared, received(sentA), received(sentTombstone)] : shared;
+    }, () => received(sentA));
+    const grouped = await listCollections(sdk, types);
+    expect(requests).toEqual([types]);
+    for (const requested of types) {
+      const expected = await listCollections(sdk, requested);
+      expect(expected).toHaveLength(requested === type ? 4 : 3);
+      expect(grouped.get(requested)?.map(c => c.uid)).toEqual(expected.map(c => c.uid));
+    }
+    expect(requests.slice(1)).toEqual(types.map(requested => [requested]));
   });
 
   it('lists and fetches collections whose main item verifies, and leaves genuine tombstones out of the list', async () => {

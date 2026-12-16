@@ -1,3 +1,4 @@
+import { typedCollection } from '@/app/stores/__tests__/discovery-sdk-fixture'
 import 'fake-indexeddb/auto'
 import { StrictMode, useLayoutEffect } from 'react'
 import { useContactStore } from '@/app/stores/use-contact-store'
@@ -160,9 +161,10 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
   }
   const itemsByCollection = new Map<string, any[]>([['tasks-1', [makeItem('task-1', SERVER_CONTENT)]]])
 
-  const list = vi.fn((type: string) => request(() => {
-    if (transport.discoveryFails && type === CALENDAR) throw new Error('Collection discovery unavailable')
-    return { data: collectionsByType[type] ?? [], stoken: 'end', done: true }
+  const list = vi.fn((requested: string | string[]) => request(() => {
+    if (transport.discoveryFails && [requested].flat().includes(CALENDAR)) throw new Error('Collection discovery unavailable')
+    return { data: [requested].flat().flatMap(type =>
+      (collectionsByType[type] ?? []).map(col => typedCollection(col, type))), stoken: 'end', done: true }
   }))
   const create = vi.fn(async (type: string) => collection(`created-${type}`))
   const upload = vi.fn((created: any) => request(() => { void created }))
@@ -313,7 +315,7 @@ describe('SyncProvider network initialization with a queued offline change (#748
       expect(useSyncStore.getState().lastSyncedAt).toBeNull()
       const failed = useEtebaseStore.getState()
       expect(coreMock.restoreSession).toHaveBeenCalledTimes(1)
-      expect(server.list).toHaveBeenCalledWith(CALENDAR)
+      expect(server.list).toHaveBeenCalledWith([CALENDAR, TASKS, CONTACTS, NOTES])
       expect(failed.account).toBeTruthy()
       expect(failed.accountFingerprint).toBe(TEST_FINGERPRINT)
       expect(failed.isInitialized).toBe(true)
@@ -762,9 +764,9 @@ describe('real engine and provider over an in-memory SDK server', () => {
     let revision = 0
     let pollStart = 0
     const bookCursors: (string | undefined)[] = []
-    const makeCollection = (uid: string) => ({uid, getMeta: () => ({name: uid})})
+    const makeCollection = (uid: string) => typedCollection({uid, getMeta: () => ({name: uid})}, uid)
     const manager = {
-      list: async (type: string) => ({data: types.includes(type) ? [makeCollection(type)] : [], done: true}),
+      list: async (request: string | string[]) => ({data: [request].flat().filter(type => types.includes(type)).map(makeCollection), done: true}),
       fetch: async (uid: string) => makeCollection(uid),
       getItemManager: (col: {uid: string}) => ({
         list: async ({stoken}: {stoken?: string}) => {

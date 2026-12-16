@@ -239,10 +239,10 @@ async function ensureCollectionsForAccount(
 
   // List every type before creating anything: a default is admitted only when
   // the whole discovery completed, never from a partial or failed listing.
+  const listed = await core.listCollections(account, COLLECTION_DEFINITIONS.map(([, type]) => type))
+  if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
   for (const [key, colType] of COLLECTION_DEFINITIONS) {
-    const existing = await core.listCollections(account, colType)
-    if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
-    collections[key] = existing
+    collections[key] = listed.get(colType)!
   }
 
   const desktopAuth = isDesktopBundle ? (await import('@/app/stores/use-auth-store')).useAuthStore : null
