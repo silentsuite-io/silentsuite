@@ -515,6 +515,47 @@ describe('useEtebaseStore collection discovery error state', () => {
     expect(events.map((event) => [event.type, event.status])).toEqual(VISIBLE.map((key) => [key, 'failed']))
   })
 
+  it('fails a never-settling address-book discovery without partial membership or defaults, then recovers on Retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    try {
+      let stall = true
+      let releaseLate!: (value: ListPage) => void
+      const { list, create } = fakeAccount({
+        ...existingPlan(),
+        [CONTACTS]: async () => {
+          if (!stall) return page([collection('contacts-1')])
+          return new Promise<ListPage>((resolve) => { releaseLate = resolve })
+        },
+      })
+      const startup = useEtebaseStore.getState().initialize()
+      await vi.waitFor(() => expect(list.mock.calls.some(([type]) => type === CONTACTS)).toBe(true))
+      await vi.advanceTimersByTimeAsync(CONTACTS_REQUEST_TIMEOUT_MS)
+      await startup
+
+      let state = useEtebaseStore.getState()
+      expect(VISIBLE.map((domain) => state.domainLoadState[domain])).toEqual(['failed', 'failed', 'failed', 'failed'])
+      expect(state.collections.contacts).toEqual([])
+      expect(create).not.toHaveBeenCalled()
+      expect(engineControl.instances).toHaveLength(0)
+
+      // The late page is ignored: no membership is admitted and nothing is created.
+      releaseLate(page([collection('late-book')]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useEtebaseStore.getState().collections.contacts).toEqual([])
+      expect(create).not.toHaveBeenCalled()
+
+      stall = false
+      await useEtebaseStore.getState().reconcileCollections()
+      state = useEtebaseStore.getState()
+      expect(state.collections.contacts.map((c: { uid: string }) => c.uid)).toEqual(['contacts-1'])
+      expect(create).not.toHaveBeenCalled()
+      expect(engineControl.instances).toHaveLength(1)
+      expect(engineControl.instances[0].trackCollection.mock.calls.map((call: unknown[]) => call[1])).toContain('contacts-1')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('starts the existing sync engine once when a retry discovers collections after a failed startup', async () => {
     let failTasks = true
     fakeAccount({

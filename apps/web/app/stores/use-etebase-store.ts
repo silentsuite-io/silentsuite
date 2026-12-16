@@ -240,7 +240,10 @@ async function ensureCollectionsForAccount(
   // List every type before creating anything: a default is admitted only when
   // the whole discovery completed, never from a partial or failed listing.
   for (const [key, colType] of COLLECTION_DEFINITIONS) {
-    const existing = await core.listCollections(account, colType)
+    // A stalled address-book page fails the whole discovery: no partial membership and no defaults.
+    const existing = key === 'contacts'
+      ? await core.listCollections(account, colType, { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS })
+      : await core.listCollections(account, colType)
     if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
     collections[key] = existing
   }

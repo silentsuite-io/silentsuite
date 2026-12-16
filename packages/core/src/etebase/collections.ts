@@ -3,6 +3,7 @@ import * as Etebase from 'etebase';
 import { admitCollections } from './collection-key-pins.js';
 import { EXTERNAL_CALDAV_TYPE } from './external-caldav-wire.js';
 import { COLLECTION_TYPE_SHARING_APPROVALS } from './constants.js';
+import { SyncReadTimeoutError } from './sync.js';
 
 import type { ItemMeta } from './types.js';
 
@@ -92,13 +93,31 @@ const MAX_COLLECTION_LIST_PAGES = 1000;
  * List all collections of a given type, following every server page.
  * Throws rather than returning a partial list if paging cannot complete, and
  * throws CollectionKeyPinError if any collection's key fails its pin.
+ * With `pageTimeoutMs`, a page that has not settled by then fails the whole listing
+ * (SyncReadTimeoutError); its late response is ignored and nothing is admitted.
  */
 export async function listCollections(
   account: Etebase.Account,
   collectionType: string,
+  options?: { pageTimeoutMs?: number },
 ): Promise<Etebase.Collection[]> {
   const collectionManager = account.getCollectionManager();
-  let response = await collectionManager.list(collectionType);
+  const listPage = async (stoken?: string) => {
+    const request = stoken === undefined
+      ? collectionManager.list(collectionType)
+      : collectionManager.list(collectionType, { stoken });
+    const timeoutMs = options?.pageTimeoutMs;
+    if (!timeoutMs) return request;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([request, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new SyncReadTimeoutError()), timeoutMs);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  let response = await listPage();
   // Later pages win so a tombstone replaces the live copy seen on an earlier page.
   const byUid = new Map<string, Etebase.Collection>();
   // Every collection the server returned, including tombstones and memberships
@@ -120,7 +139,7 @@ export async function listCollections(
       throw new Error('Collection list returned a repeated stoken');
     }
     seenStokens.add(stoken);
-    response = await collectionManager.list(collectionType, { stoken });
+    response = await listPage(stoken);
     seen.push(...response.data);
     for (const collection of response.data) byUid.set(collection.uid, collection);
     for (const removed of response.removedMemberships ?? []) byUid.delete(removed.uid);
