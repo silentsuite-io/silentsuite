@@ -274,7 +274,7 @@ describe('Android calendar session and offline deletions', () => {
     expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
     await initializeVault()
     expect(useEtebaseStore.getState().restoreBlocked).toBe(false)
-    expect(sdk.listCollections).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['etebase.vtodo']))
+    expect(sdk.listCollections).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['etebase.vtodo']), { pageTimeoutMs: 30_000 })
   })
 
   it.each([401, 403, 400])('preserves an offline deletion when restore returns %s and replays it after signing back in', async (status) => {
