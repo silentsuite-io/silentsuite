@@ -75,6 +75,12 @@ object SchedulingDiagnostics {
         return out.toString()
     }
 
+    internal fun batteryRestricted(context: Context): Boolean = runCatching {
+        val power = service<PowerManager>(context, Context.POWER_SERVICE)
+        service<ActivityManager>(context, Context.ACTIVITY_SERVICE)?.isBackgroundRestricted == true ||
+            (power != null && power.isPowerSaveMode && !power.isIgnoringBatteryOptimizations(context.packageName))
+    }.getOrDefault(false)
+
     private fun appendPlatform(out: StringBuilder, context: Context) {
         val power = service<PowerManager>(context, Context.POWER_SERVICE)
         val activity = service<ActivityManager>(context, Context.ACTIVITY_SERVICE)

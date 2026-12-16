@@ -35,12 +35,13 @@ internal object WebSettingsProtocol {
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
         readReminders(Shape.STATUS), setReminders(Shape.ENABLED), openExactAlarms, revokeReminders,
         beginReminders(Shape.START), stageReminder(Shape.ENTRY), commitReminders(Shape.COMMIT),
+        resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings,
         readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         refreshAfterInvitation, openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
         setNotesEnabled(Shape.ENABLED), setNotesAutomaticNetwork(Shape.NETWORK), setNotesSyncNowNetwork(Shape.NETWORK),
-        setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
+        setConnectedCalendarsEnabled(Shape.ENABLED), setBirthdaysEnabled(Shape.ENABLED), setWidgetsEnabled(Shape.ENABLED), setSystemSync(Shape.MODE),
         openIntegrationPermissions(Shape.TYPE), setSyncInterval(Shape.INTERVAL), setSyncWifiOnly(Shape.ENABLED),
         clearLegacyWifiNetwork, setPreferTasksOrg(Shape.ENABLED), openNotificationSettings,
         setChangeNotifications(Shape.ENABLED), setTheme(Shape.THEME), resetHints, recoverDeletedContacts,
@@ -48,6 +49,11 @@ internal object WebSettingsProtocol {
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
+
+        val syncRepair: Boolean get() = when (this) {
+            resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings -> true
+            else -> false
+        }
 
         val transfer: Boolean get() = this == readTransfers || this == importCollection || this == exportData
         val settingsOnly: Boolean get() = this !in setOf(readPresentation, openSyncOverview,

@@ -63,6 +63,10 @@ class SystemSyncUpgradeRuntimeTest {
         assertTrue(account in WidgetSettings.access(context).accounts)
         assertCalendarStillPresent()
 
+        // Exercise the new adapter against a real pre-upgrade account and provider.
+        checkHostedCalendarUpgrade(context, account, generation)
+        assertCalendarStillPresent()
+
         manager.setUserData(account, SystemSyncPolicy.KEY, "unreadable-fixture")
         assertFalse(requireNotNull(policy.read(account, generation)).readable)
         assertTrue(policy.begin(account, CalendarContract.AUTHORITY, Bundle()))

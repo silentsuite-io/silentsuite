@@ -8,3 +8,5 @@ uvicorn[standard]
 redis>=4.2.0rc1
 psycopg2-binary>=2.9
 tzdata
+defusedxml>=0.7.1
+vobject>=0.9.6,<0.9.11

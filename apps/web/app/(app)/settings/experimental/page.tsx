@@ -12,6 +12,7 @@ import { isValidPlanningDuration, PLANNING_DURATION_MAX, PLANNING_DURATION_MIN, 
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
 import { MfaExperimentSetting } from '@/app/(app)/settings/security/two-factor-section'
+import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 
 export default function ExperimentalSettingsPage() {
@@ -29,6 +30,7 @@ function ExperimentalSettings() {
       </div>
       {isAndroidBundle ? <AndroidSettingsControls experimental /> : <BrowserExperiments />}
       {!isIOSStore && <MfaExperimentSetting />}
+      {!isIOSStore && <ConnectedCalendarsSetting />}
       <CalendarViewsSetting />
       <PlanningSetting />
       {!isAndroidBundle && (

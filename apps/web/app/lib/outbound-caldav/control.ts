@@ -1,9 +1,12 @@
 import { z } from 'zod'
+import { verifiedNativeOrigin } from '../native-origin'
 import {
   byteLength, MAX_SNAPSHOT_BYTES, PublicationError, PUBLISH_FAILURES, SOURCE_FORMAT, SOURCE_KINDS, validHref,
   type PublishFailure, type SourceKind,
 } from './kinds'
 import type { EncryptedItemWire } from './wire'
+
+export { verifiedNativeOrigin }
 
 const API = '/api/v1/outbound-caldav'
 const MAX_CONTROL_BYTES = 4 * 1024 * 1024
@@ -163,18 +166,6 @@ export class ControlError extends Error {
   constructor(readonly status: number, readonly code?: PublishFailure) {
     super('External calendar sharing request failed')
   }
-}
-
-export function verifiedNativeOrigin(url: string): string | null {
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol === 'https:' && !parsed.username && !parsed.password && !parsed.search && !parsed.hash && parsed.pathname === '/') {
-      return parsed.origin
-    }
-  } catch {
-    // Invalid native endpoints are ineligible.
-  }
-  return null
 }
 
 function grantPath(id: string) {

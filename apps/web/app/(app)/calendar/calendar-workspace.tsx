@@ -20,7 +20,9 @@ import { AgendaView } from './components/AgendaView'
 import { EventDialog } from './components/EventDialog'
 import { FloatingAddButton } from './components/FloatingAddButton'
 import { useConnectedCalendars } from '@/app/stores/connected-calendars'
+import { useHostedEvents } from '@/app/stores/hosted-events'
 import { ConnectedCalendarStatus } from './components/ConnectedCalendarStatus'
+import { HostedCalendarStatus } from './components/HostedCalendarStatus'
 import { CalendarTimezoneNote } from './components/CalendarTimezoneNote'
 import { resolveUserTimezone } from '@/app/lib/tz'
 import { logCalendarPaintTiming } from '@/app/lib/sync-timing'
@@ -171,7 +173,9 @@ function CalendarPageBody() {
   const locale = useLocale()
   const canWrite = useAuthStore((s) => s.canWrite())
   const nativeEvents = useCalendarStore((s) => s.events)
-  const connected = useConnectedCalendars()
+  const bridge = useConnectedCalendars()
+  const hosted = useHostedEvents()
+  const connected = useMemo(() => ({ events: [...bridge.events, ...hosted.events], calendars: [...bridge.calendars, ...hosted.calendars] }), [bridge, hosted])
   // Keep the connected replica events while hiding retired Birthdays calendars and
   // non-generated events from an active Birthdays calendar.
   const events = useShownEventsOf(useMemo(() => [...nativeEvents, ...connected.events], [nativeEvents, connected.events]))
@@ -621,6 +625,7 @@ function CalendarPageBody() {
       </div>
 
       <ConnectedCalendarStatus />
+      <HostedCalendarStatus />
 
       {/* Content */}
       {isLoading ? (
