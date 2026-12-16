@@ -26,8 +26,7 @@ _silentsuite_xtrace_restore
 #=================================================
 ynh_script_progression "Fetching and verifying the SilentSuite images..."
 
-_silentsuite_fetch_images
-_silentsuite_promote_images
+_silentsuite_install_images
 _silentsuite_remove_old_images
 
 #=================================================

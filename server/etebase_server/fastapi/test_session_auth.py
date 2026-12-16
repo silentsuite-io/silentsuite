@@ -86,6 +86,17 @@ class TestSessionRefresh:
         assert token.generation == 0
         assert token.refresh_digest is None
 
+    @pytest.mark.parametrize("refreshable", [False, True])
+    def test_inactive_user_cannot_start_session(self, session_client, user_factory, signing_key, refreshable):
+        user = user_factory()
+        user.is_active = False
+        user.save(update_fields=["is_active"])
+        response = perform_login(session_client, username=user.username, signing_key=signing_key, refreshable=refreshable)
+
+        assert response.status_code == 401
+        assert decode_response(response)["detail"] == "User inactive or deleted."
+        assert not AuthToken.objects.filter(user=user).exists()
+
     def test_legacy_login_keeps_its_response_shape(self, session_client, user_factory, signing_key):
         user = user_factory()
         response = perform_login(session_client, username=user.username, signing_key=signing_key)

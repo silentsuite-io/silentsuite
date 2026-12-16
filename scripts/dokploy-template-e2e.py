@@ -13,6 +13,7 @@ TLS, and checks that plain HTTP only redirects. Standard library only; never pri
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import http.cookiejar
 import json
@@ -31,6 +32,8 @@ HOST = "silentsuite.ci.test"
 ORIGIN = f"https://{HOST}"
 APP_NAME = "silentsuite-ci"
 USERNAME = "ci_dokploy_user"
+# Reproduce the fixture salt across separate restart and restore probes.
+SIGNUP_SALT = hashlib.sha256(USERNAME.encode()).digest()
 SIGNUP = "/api/v1/authentication/signup/"
 MSGPACK = {"Content-Type": "application/msgpack", "Accept": "application/msgpack"}
 failures: list[str] = []
@@ -180,7 +183,7 @@ def msgpack(value) -> bytes:
 def signup_body():
     return msgpack({
         "user": {"username": USERNAME, "email": f"{USERNAME}@example.test"},
-        "salt": secrets.token_bytes(32), "loginPubkey": secrets.token_bytes(32),
+        "salt": SIGNUP_SALT, "loginPubkey": secrets.token_bytes(32),
         "pubkey": secrets.token_bytes(32), "encryptedContent": secrets.token_bytes(64),
     })
 
@@ -249,8 +252,8 @@ def probe(args):
     if grant:
         status, _, _ = tls_request(context, "POST", SIGNUP, signup_body(), {**MSGPACK, "X-SilentSuite-Registration-Token": grant})
         check("signup with the owner grant creates the account", status in (200, 201))
-    status, _, _ = tls_request(context, "POST", "/api/v1/authentication/login_challenge/", msgpack({"username": USERNAME}), MSGPACK)
-    check("login challenge for the new account over TLS", status == 200)
+    status, _, body = tls_request(context, "POST", "/api/v1/authentication/login_challenge/", msgpack({"username": USERNAME}), MSGPACK)
+    check("login challenge for the new account over TLS", status == 200 and msgpack("salt") + msgpack(SIGNUP_SALT) in body)
 
     for method, path in (("GET", "/"), ("GET", "/api/v1/authentication/is_etebase/"), ("POST", "/api/v1/owner/login/")):
         connection = http.client.HTTPConnection("127.0.0.1", 80, timeout=30)

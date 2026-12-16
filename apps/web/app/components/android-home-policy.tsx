@@ -2,9 +2,11 @@
 
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { usePathname, useRouter } from 'next/navigation'
+import { usePathname } from 'next/navigation'
+import { AndroidSystemSync } from './system-sync-page'
+import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, firstAndroidPage, publishAndroidNotesOwner, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesOwned, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
+import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, publishAndroidNotesOwner, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession } from '@/app/lib/android-bundle'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -71,6 +73,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       try {
         const presentation = await client.request({ operation: 'readPresentation', args: {} })
         if (!currentRead()) return
+        publishAndroidCalendars(presentation.connectedCalendarsEnabled ? readFingerprint : undefined)
         if (presentation.notesEditor === 'web') {
           setAndroidNotesUnverified(false)
           publishAndroidNotesOwner('web', readFingerprint, notesVersion)
@@ -83,6 +86,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
         setFailed(false)
       } catch {
         if (!currentRead()) return
+        publishAndroidCalendars()
         setFailed(true)
         try {
           if (await drainNotes()) publishAndroidNotesOwner('native', readFingerprint, notesVersion)
@@ -98,6 +102,7 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
     window.addEventListener('pageshow', refresh)
     return () => {
       active = false
+      publishAndroidCalendars()
       revokeNotes()
       client.close()
       window.removeEventListener('focus', refresh)
@@ -139,14 +144,9 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
 
 export function AndroidDomainRoute({ children }: { children: ReactNode }) {
   const visible = useAndroidPresentation()
-  const router = useRouter()
-  const notesOwned = useAndroidNotesOwned()
   const domain = androidPageDomain(usePathname())
-  const hidden = domain !== undefined && !visible[domain]
-
-  useEffect(() => {
-    if (hidden) router.replace(firstAndroidPage(visible, notesOwned))
-  }, [hidden, visible, notesOwned, router])
-
-  return hidden ? null : children
+  // Keep the tab, but never mount the web editor or grant its data store access in system mode.
+  return domain && !visible[domain]
+    ? <AndroidSystemSync key={`${getAccountEpoch()}-${domain}`} type={domain} />
+    : children
 }

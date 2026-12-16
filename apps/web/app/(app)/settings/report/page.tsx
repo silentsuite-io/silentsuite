@@ -1,6 +1,7 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Input } from '@silentsuite/ui'
 import { accessReportActivity, type ActivityOwner } from '@/app/lib/data-cache'
@@ -80,6 +81,14 @@ const fieldClass =
   'w-full rounded-md border border-[rgb(var(--border))] bg-transparent px-3 py-2 text-sm text-[rgb(var(--foreground))] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-teal-500'
 
 export default function ReportProblemPage() {
+  return <Suspense><ReportForm /></Suspense>
+}
+
+function ReportForm() {
+  const query = useSearchParams().toString()
+  const lastQuery = useRef<string | null>(null)
+  const summaryEdited = useRef(false)
+  const activityEdited = useRef(false)
   const t = useTranslations('SettingsReport')
   const [kind, setKind] = useState<ReportKind>('problem')
   const [summary, setSummary] = useState('')
@@ -122,21 +131,33 @@ export default function ReportProblemPage() {
     setDiagnostics(takeSnapshot())
     const params = new URLSearchParams(window.location.search)
     if (params.get('kind') === 'feature') chooseKind('feature')
-    const reason = params.get('reason')
-    if (reason === 'sync' || reason === 'domain') {
-      guided.current = true
-      failureSelection.current ??= takeReportSelection(reason)
-      if (reason === 'sync') setSummary(t('summarySync'))
-      else {
-        // The banner link names the failed lists; only known names are used.
-        const named = new URLSearchParams(window.location.search).get('domains')?.split(',') ?? []
-        const domains = ACTIVITY_DOMAINS.filter(domain => named.includes(domain))
-        setSummary(t('summaryDomain', { domain: domains.length === 1 ? domains[0]! : 'several' }))
-      }
-    }
-    // A locale change must not replace the user's edited summary.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    // A selection is single-use. Strict Mode and locale changes must not consume it twice.
+    if (lastQuery.current === query) return
+    lastQuery.current = query
+    const params = new URLSearchParams(query)
+    const reason = params.get('reason')
+    const linked = reason === 'sync' || reason === 'domain'
+    const selected = linked ? takeReportSelection(reason) : undefined
+    guided.current = linked && kind === 'problem'
+    failureSelection.current = selected
+    if (activity) {
+      const failure = linked ? snapshotReportFailure(selected, activity.owner, activity.clearedAt) : undefined
+      setActivity({ ...activity, failure })
+      if (!activityEdited.current) {
+        setIncludeActivity(guided.current && Boolean(failure || activity.history.length || activity.log.entries.length))
+      }
+      failureSelection.current = undefined
+    }
+    if (summaryEdited.current) return
+    const named = params.get('domains')?.split(',') ?? []
+    const domains = ACTIVITY_DOMAINS.filter(domain => named.includes(domain))
+    setSummary(reason === 'sync' ? t('summarySync') : reason === 'domain'
+      ? t('summaryDomain', { domain: domains.length === 1 ? domains[0]! : 'several' }) : '')
+  }, [query, activity, kind, t])
 
   useEffect(() => {
     if (loadedOwner.current?.isCurrent()) return
@@ -386,7 +407,7 @@ export default function ReportProblemPage() {
           <Input
             id="report-summary"
             value={summary}
-            onChange={(event) => setSummary(event.target.value)}
+            onChange={(event) => { summaryEdited.current = true; setSummary(event.target.value) }}
             aria-invalid={summaryError ? true : undefined}
             className="text-[rgb(var(--foreground))]"
           />
@@ -452,7 +473,7 @@ export default function ReportProblemPage() {
           <label className="flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" checked={includeActivity}
               disabled={!hasActivity || activityStatus === 'clearing'}
-              onChange={event => setIncludeActivity(event.target.checked)} />
+              onChange={event => { activityEdited.current = true; setIncludeActivity(event.target.checked) }} />
             {t('includeActivity', { count: activityCount })}
           </label>
           <p className="text-xs">{t('timestampHint')}</p>

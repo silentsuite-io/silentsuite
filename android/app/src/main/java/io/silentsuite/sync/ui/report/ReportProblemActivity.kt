@@ -131,6 +131,8 @@ class ReportProblemActivity : BaseActivity() {
                 showMessage(R.string.report_sync_clear_failed)
             }
         }
+        if (savedInstanceState == null && intent.getBooleanExtra(EXTRA_FEATURE, false))
+            kindGroup.check(R.id.report_kind_feature)
         refreshContext()
         listOf(summary, description, email).forEach { input ->
             input.doAfterTextChanged { updateSendAvailability() }
@@ -321,6 +323,9 @@ class ReportProblemActivity : BaseActivity() {
     }
 
     companion object {
+        private const val EXTRA_FEATURE = "report_feature"
+        internal fun newFeatureIntent(context: Context) = newIntent(context).putExtra(EXTRA_FEATURE, true)
+
         private const val EXTRA_OWNER = "report_sync_owner"
         private const val EXTRA_SERVICE = "report_sync_service"
         private const val EXTRA_EVENT = "report_sync_event"

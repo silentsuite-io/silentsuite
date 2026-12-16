@@ -53,7 +53,7 @@ object Constants {
 
     val PRODID_BASE = "-//SilentSuite//${BuildConfig.APPLICATION_ID}/${BuildConfig.VERSION_NAME}"
 
-    val DEFAULT_SYNC_INTERVAL = 4 * 3600  // 4 hours
+    val DEFAULT_SYNC_INTERVAL = 3600  // 1 hour
     val DEFAULT_RETRY_DELAY = 30L * 60  // 30 minutes
 
     const val KEY_ACCOUNT = "account"

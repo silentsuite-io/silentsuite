@@ -203,7 +203,7 @@ def lifecycle_installer(tmp_path, *, login, autostart, responder, fallback, prof
     source = source.replace(
         'case "$url" in\n',
         '''case "$url" in
-    http://localhost:*|http://127.0.0.1:*|https://\\[::1\\]:*)
+    http://*%eth0*|http://localhost:*|http://127.0.0.1:*|https://\\[::1\\]:*)
         printf '%s\\n' "$url" >> "$PROBE_LOG"
         [ "$url" = "$EXPECTED_PROBE_URL" ] || exit 22
         [ -f "$READY_FILE" ] || exit 7
@@ -293,17 +293,20 @@ def test_unix_installer_orders_login_and_one_observed_start(tmp_path, login, aut
     # The summary names a sign-in route only when login was skipped or failed,
     # and never promises a background service it did not observe.
     assert ("Sign in:" in result.stdout) == (login != "ok"), result.stdout
+    assert "on the dashboard" not in result.stdout
+    assert "37358" not in result.stdout
     assert "runs in the background" not in result.stdout
 
 
-@pytest.mark.parametrize("url", ["http://127.0.0.1:45123/.web/", "https://[::1]:45123/.web/"])
-def test_unix_installer_probes_and_displays_the_profile_dashboard(tmp_path, url):
+@pytest.mark.parametrize("url", ["http://127.0.0.1:45123/.web/", "https://[::1]:45123/.web/", "http://[fe80::1%eth0]:45123/.web/"])
+def test_unix_installer_probes_without_printing_the_profile_dashboard(tmp_path, url):
     result = lifecycle_installer(tmp_path, login="ok", autostart=True,
                                  responder=True, fallback=False, profile_url=url)
 
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "probes").read_text().splitlines() == [url]
-    assert f"Bridge dashboard is answering: {url}" in result.stdout
+    assert url not in result.stdout
+    assert "configured listener answered" in result.stdout
     assert "37358" not in result.stdout
 
 

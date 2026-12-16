@@ -2,7 +2,7 @@
 
 ## General
 
-New hosted billing is annual only: Early Adopter access is **€36 annually (€3 per month, billed annually)**, while future Standard access is **€48 annually (€4 per month, billed annually)**. Choose a **7-day no-card trial with no automatic charge** or a **30-day card-backed trial**. Billing displays the exact annual charge date and cancellation deadline; cancel before that deadline. Card and prepaid Bitcoin annual payments include a 30-day refund promise. Self-hosting remains free with every feature unlocked.
+New hosted billing is annual only: Early Adopter access is **€36 annually (€3 per month, billed annually)**, while future Standard access is **€48 annually (€4 per month, billed annually)**. Choose a **7-day no-card trial with no automatic charge** or a **30-day card-backed trial**. Billing displays the exact annual charge date and cancellation deadline; cancel before that deadline. Annual payments by card or prepaid with Bitcoin, Lightning, or Monero include a 30-day refund promise. Self-hosting remains free with every feature unlocked.
 
 ### What is SilentSuite?
 
@@ -55,7 +55,7 @@ It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desk
 
 ### Will offline edits sync when I reconnect?
 
-Yes. The web app works offline: encrypted changes queue while you are offline and sync when you reconnect. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them.
+It depends on the change. The web app queues some edits, such as marking a contact as a favorite, in encrypted storage and retries them when you reconnect. You cannot create a task offline. If the app reports that the save failed, try again when you are online. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them.
 
 For Notes in the web app, edits to a note that is already open queue this way and are sent when you reconnect, unless the note changed somewhere else in the meantime. On the hosted service with "Keep me signed in on this device" off, they can be lost if you close the tab before they are sent. Creating a note, moving one, saving one as a copy and deleting a notebook need a connection. See [Offline](./notes.md#offline) in the Notes guide.
 
@@ -83,5 +83,7 @@ A Linux server with Docker, 1 GB RAM minimum, a domain name, and a reverse proxy
 ### Can one account use both a self-hosted server and the hosted service?
 
 No. An account belongs to a single server, which you pick when you sign up. To move later, use the web app: on the old server, export each calendar, task list, and address book under **Settings → Export**, then import each file under **Settings → Import** on the new one.
+
+If you import your contacts and turn on **Birthdays** on the new server, skip the old Birthdays calendar file. SilentSuite generates those events from contacts, so importing the file too can give you duplicate birthdays.
 
 SilentSuite cannot import notes, so notes do not move this way. Before you leave the old server, export your notebooks as Markdown files under **Settings → Export** to keep a copy ([Notes](./notes.md#export)). To have a note on the new server, [turn on Notes](./notes.md#turn-on-notes) there, [create the note](./notes.md#create-a-note), type its title, and paste in the text that follows the header at the top of its file.

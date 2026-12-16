@@ -30,6 +30,7 @@ class BaseConfigurationFinder(
 
         val uri = credentials.uri ?: URI(Constants.etebaseServiceUrl)
 
+        val canonical = credentials.replacement?.let { CanonicalLogin() }
         var etebaseSession: String? = null
         HttpClient.Builder(context).build().use { httpClient ->
             // The SDK can flatten OkHttp exceptions into its own connection error.
@@ -43,6 +44,9 @@ class BaseConfigurationFinder(
                     LoginFailureMessagePolicy.clientCertificateAlert(error)?.let(tlsFailure::set)
                     throw error
                 }
+            }.apply {
+                // Outside MFA so the final verification response is visible as a successful login.
+                if (canonical != null) addInterceptor(canonical)
             }.addInterceptor(mfa).build()
             try {
                 val client = EtebaseClientCertificates.client(context, loginHttp, uri.toString())
@@ -57,7 +61,7 @@ class BaseConfigurationFinder(
 
         return Configuration(
                 uri,
-                credentials.userName,
+                if (canonical == null) credentials.userName else canonical.username.orEmpty(),
                 etebaseSession,
                 exception
         )
@@ -77,4 +81,23 @@ class BaseConfigurationFinder(
         }
     }
 
+}
+
+/** The SDK does not expose the username returned for an alias. Leave its response intact. */
+internal class CanonicalLogin : okhttp3.Interceptor {
+    @Volatile var username: String? = null
+        private set
+
+    override fun intercept(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+        val request = chain.request()
+        val response = chain.proceed(request)
+        if (request.method == "POST" && request.url.encodedPath.endsWith(MfaLoginInterceptor.LOGIN_PATH) &&
+            response.isSuccessful) {
+            val limit = 64L * 1024
+            val bytes = response.peekBody(limit + 1).bytes()
+            val user = if (bytes.size <= limit) MfaMsgpack.decodeMap(bytes)?.get("user") as? Map<*, *> else null
+            username = (user?.get("username") as? String)?.takeIf { it.isNotBlank() }
+        }
+        return response
+    }
 }

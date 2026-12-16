@@ -561,7 +561,7 @@ class ExternalSync:
                 if not self._finish_retirement(row, snap):
                     self.result.held += 1
                 continue
-            if info is None:
+            if info is None and not row.publish:
                 info = self._discover(snap)
             try:
                 self._reconcile(row, snap, info)
@@ -626,7 +626,6 @@ class ExternalSync:
             held.update(omitted & fences)
             omitted -= fences
             if inventory.authoritative:
-                # Recomputed from the rows every cycle, so a capped batch resumes next cycle.
                 removed |= omitted
             # A principal's view can shrink suddenly. Do not tombstone a batch
             # of missing members, even when individual GETs start returning 404.
@@ -646,7 +645,8 @@ class ExternalSync:
             row = by_href.get(href)
             if not row or (row.base and row.base["visibility"] == "deleted" and not row.attempt):
                 continue
-            if row.attempt or row.publish or probes >= 16:
+            # Only remote absence checks need a request budget.
+            if row.attempt or row.publish or (not inventory.authoritative and probes >= 16):
                 held.add(href)
                 continue
             probes += 1

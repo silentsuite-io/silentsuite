@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import countryData from '../data/countries.json'
 import cityData from '../data/cities.json'
 import {
+  buildCityCountries,
   buildCityIndex,
   buildCountryIndex,
   countryLabel,
@@ -94,6 +95,21 @@ describe('placeContacts', () => {
   const address = (country: string, city = '') => ({ country, city })
   const places = (contacts: Parameters<typeof placeContacts>[0], cities: Map<string, number> | null = cityIndex) =>
     placeContacts(contacts, countryIndex, cities).map(({ contact, country, city }) => [contact, country, cityName(city)])
+
+  it('infers a blank country only for a city in one country, respecting the city opt-in', () => {
+    const lookup = buildCityCountries(rows)
+    const contacts = [
+      { addresses: [address(' ', 'Berlín'), address('', 'Berlin')] },
+      { addresses: [address('', 'London')] },
+      { addresses: [address('Narnia', 'Berlin')] },
+      { addresses: [address('FR', 'Berlin')] },
+    ]
+    expect(placeContacts(contacts, countryIndex, null, lookup)).toEqual([
+      { contact: 0, country: 'DE', city: null },
+      { contact: 3, country: 'FR', city: null },
+    ])
+    expect(cityName(placeContacts(contacts, countryIndex, cityIndex, lookup)[0]!.city)).toBe('Berlin')
+  })
 
   it('places a contact once per matched city, and at the country for a country with no matched city', () => {
     expect(places([

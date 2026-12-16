@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { PLANNING_DURATION_MAX, PLANNING_DURATION_MIN } from '@/app/stores/use-experimental-store'
 import { defaultPlaceSlot, parsePlanDuration, placeSlotStart } from '../lib/plan-task'
@@ -42,7 +43,9 @@ export function PlaceTaskForm({ calendars, defaultCalendarId, defaultDuration, w
   const [date, setDate] = useState(initial.date)
   const [time, setTime] = useState(initial.time)
   const [durationText, setDurationText] = useState(String(defaultDuration))
-  const [calendarId, setCalendarId] = useState(defaultCalendarId)
+  const [selectedId, setCalendarId] = useState(defaultCalendarId)
+  const calendarId = calendars.some(calendar => calendar.id === selectedId) ? selectedId : defaultCalendarId
+  if (selectedId !== calendarId) setCalendarId(calendarId)
   const [durationChecked, setDurationChecked] = useState(false)
   const [slotError, setSlotError] = useState(false)
   const dateRef = useRef<HTMLInputElement>(null)
@@ -61,12 +64,15 @@ export function PlaceTaskForm({ calendars, defaultCalendarId, defaultDuration, w
       onSubmit={(e) => {
         e.preventDefault()
         const start = placeSlotStart(date, time, timeZone)
-        setSlotError(!start)
-        setDurationChecked(true)
         if (start && duration !== null) {
           onAdd(start, { calendarId, durationMinutes: duration })
           return
         }
+        // Commit aria-describedby before focus announces the field.
+        flushSync(() => {
+          setSlotError(!start)
+          setDurationChecked(true)
+        })
         // noValidate skips the browser's own focus move: take keyboard and screen-reader users to
         // the first invalid field, whose description names the problem.
         const firstInvalid = !start ? (/^\d{4}-\d{2}-\d{2}$/.test(date) ? timeRef : dateRef) : durationRef
@@ -95,7 +101,7 @@ export function PlaceTaskForm({ calendars, defaultCalendarId, defaultDuration, w
           required
           value={time}
           onChange={(e) => { setTime(e.target.value); setSlotError(false) }}
-          aria-invalid={slotError && !/^\d{2}:\d{2}$/.test(time)}
+          aria-invalid={slotError && /^\d{4}-\d{2}-\d{2}$/.test(date)}
           aria-describedby={slotError ? `${id}-slot-error` : undefined}
           className={fieldClass}
         />
@@ -123,7 +129,7 @@ export function PlaceTaskForm({ calendars, defaultCalendarId, defaultDuration, w
           {calendars.map((calendar) => <option key={calendar.id} value={calendar.id}>{calendar.name}</option>)}
         </select>
       </div>
-      {slotError && <p id={`${id}-slot-error`} className="text-xs text-red-400">{t('slotError')}</p>}
+      {slotError && <p id={`${id}-slot-error`} className="text-xs text-red-400">{t(date && time ? 'skippedTime' : 'slotError')}</p>}
       {durationError && <p id={`${id}-duration-error`} className="text-xs text-red-400">{t('durationError', { min: PLANNING_DURATION_MIN, max: PLANNING_DURATION_MAX })}</p>}
       <div className="flex items-center gap-2">
         <button

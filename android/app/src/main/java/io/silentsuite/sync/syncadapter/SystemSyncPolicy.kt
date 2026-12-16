@@ -200,6 +200,13 @@ internal class SystemSyncPolicy(
             apply(row, next, Type.entries.toSet())
         }
 
+    // A failed account read must never offer to erase sync choices.
+    internal fun hasUnreadableModes(account: Account, creationId: String): Boolean = synchronized(lock) {
+        val row = current(account, creationId) ?: return@synchronized false
+        val raw = manager.getUserData(account, KEY) ?: return@synchronized false
+        runCatching { decode(row, raw) }.isFailure
+    }
+
     /** Restore legacy behavior for corrupt metadata without changing any provider settings or copies. */
     fun resetUnreadable(account: Account, creationId: String): Result = mutate(account, creationId) { row ->
         val raw = manager.getUserData(account, KEY) ?: return@mutate Result.APPLIED

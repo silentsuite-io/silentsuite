@@ -9,18 +9,17 @@ from typing import Dict, Optional, Union
 
 import msgpack
 
+from .external_dav_parse import _MAX_DEPTH, _calendar_envelope, _require
 
 COLLECTION_TYPE = "silentsuite.external.vevent.v1"
 _MAX_HEADER = 2048
 _MAX_OPERATION = 96 * 1024
 _MAX_CREATE = 64 * 1024
 _MAX_RESOURCE = 1024 * 1024
-_MAX_DEPTH = 8
 _MAX_ENTRIES = 16
 _CAPABILITIES = ("read", "create", "update", "delete")
 _UID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
-_MARKER = re.compile(r"(BEGIN|END):([A-Z0-9-]+)", re.IGNORECASE | re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -35,11 +34,6 @@ class ReplicaRecord:
     kind: str
     meta: Dict
     body: Union[Dict, bytes]
-
-
-def _require(condition):
-    if not condition:
-        raise ValueError("Invalid external calendar wire data")
 
 
 def _fields(data, *keys):
@@ -131,50 +125,6 @@ def _temporal(data):
 def _generation(data, connection_id):
     _require(type(data["v"]) is int and data["v"] == 1 and data["connectionId"] == connection_id)
     _require(type(data["epoch"]) is int and 0 < data["epoch"] <= 0x7fff_ffff)
-
-
-def _calendar_envelope(raw, create_uid=None):
-    """Check component framing and leave content interpretation to the fidelity parser."""
-    root = "VCALENDAR" if create_uid is None else "VEVENT"
-    # A fold can split a UTF-8 character, so remove folds before decoding.
-    unfolded = re.sub(rb"\r?\n[ \t]", b"", raw)
-    lines = unfolded.decode("utf-8").replace("\r\n", "\n").split("\n")
-    if lines[-1] == "":
-        lines.pop()
-    stack = []
-    events = 0
-    completed = False
-    create_fields = set()
-    for line in lines:
-        _require(not completed and line and not re.search(r"[\x00-\x08\x0a-\x1f\x7f]", line))
-        marker = _MARKER.fullmatch(line)
-        if marker is None:
-            _require(stack and ":" in line and not re.match(r"(?:BEGIN|END)[:;]", line, re.I | re.ASCII))
-            if create_uid is not None and len(stack) == 1:
-                name = re.split(r"[;:]", line, maxsplit=1)[0].upper()
-                _require(name != "RECURRENCE-ID")
-                if name in ("UID", "DTSTART", "DTSTAMP"):
-                    _require(name not in create_fields and not line.endswith(":"))
-                    if name == "UID":
-                        _require(line[3] == ":" and line[4:] == create_uid)
-                    create_fields.add(name)
-            continue
-
-        direction, component = (value.upper() for value in marker.groups())
-        if direction == "BEGIN":
-            _require(len(stack) < _MAX_DEPTH)
-            if not stack:
-                _require(component == root)
-            elif len(stack) == 1 and root == "VCALENDAR":
-                _require(component in ("VEVENT", "VTIMEZONE"))
-                events += component == "VEVENT"
-            else:
-                _require(component not in ("VEVENT", "VCALENDAR", "VTIMEZONE", "VTODO", "VJOURNAL", "VFREEBUSY"))
-            stack.append(component)
-        else:
-            _require(stack and stack.pop() == component)
-            completed = not stack
-    _require(completed and (events > 0 if create_uid is None else len(create_fields) == 3))
 
 
 def _control(data):

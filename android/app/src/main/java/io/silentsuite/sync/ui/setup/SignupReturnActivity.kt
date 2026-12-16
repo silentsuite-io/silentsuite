@@ -45,7 +45,9 @@ class SignupReturnActivity : Activity() {
     }
 
     private fun route(): Boolean {
-        val token = intent.data?.getQueryParameter("continuation")
+        val token = intent.data?.takeIf {
+            it.isHierarchical && it.scheme == "silentsuite" && it.host == "signup-complete"
+        }?.getQueryParameter("continuation")
         when (val result: SignupRouteResult = LoginFlowOwnerRegistry.routeSignupToken(token)) {
                 is SignupRouteResult.Foreground -> {
                     val testExecutor = foregroundExecutorForTest

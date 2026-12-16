@@ -431,6 +431,14 @@ describe('pages of the signed-in app open offline from "app-shell"', () => {
     expect(matcher({ url: new URL(`https://app.silentsuite.io${pathname}`), sameOrigin: true, request: { mode: 'navigate', headers: new Headers() } })).toBe(true)
   })
 
+  // The fragment never reaches the worker. The static callback can come from the
+  // precache first, but no runtime cache should store its navigation.
+  it.each(['google', 'microsoft'])('excludes the bare %s callback from runtime caching', provider => {
+    const file = '/oauth/' + provider + '-callback.html'
+    expect(readFileSync(path.join(__dirname, 'public', file), 'utf8')).toBeTruthy()
+    expect(routeFor('https://app.silentsuite.io' + file, 'navigate')).toBe(others)
+  })
+
   it.each([
     '/login',
     '/login?reason=unlock',

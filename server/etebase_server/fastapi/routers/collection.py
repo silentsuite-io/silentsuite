@@ -312,7 +312,7 @@ def verify_collection_admin(
 def has_write_access(
     collection: models.Collection = Depends(get_collection), user: UserType = Depends(get_authenticated_user)
 ):
-    member = collection.members.get(user=user)
+    member = get_object_or_404(collection.members, user=user)
     if member.accessLevel == models.AccessLevels.READ_ONLY:
         raise PermissionDenied("no_write_access", "You need write access to write to this collection")
 
@@ -555,7 +555,8 @@ def item_bulk_common(
 
     queryset = get_collection_queryset(user)
     with models.stoken_write_transaction():
-        collection_object = queryset.select_for_update().get(uid=uid)
+        collection_object = get_object_or_404(queryset.select_for_update(), uid=uid)
+        has_write_access(collection_object, user)
 
         if stoken and stoken != collection_object.stoken:
             raise HttpError("stale_stoken", "Stoken is too old", status_code=status.HTTP_409_CONFLICT)
@@ -711,10 +712,19 @@ def item_batch(
 
 @sync_to_async
 @django_db_cleanup_decorator
-def chunk_save(chunk_uid: str, collection: models.Collection, content_file: ContentFile):
+def chunk_save(chunk_uid: str, collection: models.Collection, content_file: ContentFile, user: UserType):
     chunk_obj = models.CollectionItemChunk(uid=chunk_uid, collection=collection)
-    chunk_obj.chunkFile.save("IGNORED", content_file)
-    chunk_obj.save()
+    # Stage outside the lock. A duplicate upload may have a different storage name.
+    chunk_obj.chunkFile.save("IGNORED", content_file, save=False)
+    staged_name = chunk_obj.chunkFile.name
+    try:
+        with transaction.atomic():
+            locked = get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
+            has_write_access(locked, user)
+            chunk_obj.save()
+    except Exception:
+        chunk_obj.chunkFile.storage.delete(staged_name)
+        raise
     return chunk_obj
 
 
@@ -727,6 +737,7 @@ async def chunk_update(
     request: Request,
     chunk_uid: str,
     collection: models.Collection = Depends(get_collection),
+    user: UserType = Depends(get_authenticated_user),
 ):
     # IGNORED FOR NOW: col_it = get_object_or_404(col.items, uid=collection_item_uid)
     if isinstance(request, MsgpackRequest):
@@ -736,7 +747,7 @@ async def chunk_update(
 
     content_file = ContentFile(body)
     try:
-        await chunk_save(chunk_uid, collection, content_file)
+        await chunk_save(chunk_uid, collection, content_file, user)
     except IntegrityError:
         raise HttpError("chunk_exists", "Chunk already exists.", status_code=status.HTTP_409_CONFLICT)
 

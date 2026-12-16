@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'server/**'
+      - 'bridge/src/silentsuite_bridge/external_dav_parse.py'
+      - 'bridge/src/silentsuite_bridge/external_ical.py'
       - 'Dockerfile.server'
       - 'Dockerfile.web'
       - 'scripts/umbrel-candidate-*'
@@ -50,6 +52,8 @@ on:
     branches: [main]
     paths:
       - 'server/**'
+      - 'bridge/src/silentsuite_bridge/external_dav_parse.py'
+      - 'bridge/src/silentsuite_bridge/external_ical.py'
       - 'Dockerfile.server'
       - 'Dockerfile.web'
       - 'scripts/umbrel-candidate-*'
@@ -241,6 +245,12 @@ jobs:
           grep -Fx '**/secret.txt' .dockerignore
           grep -Fx '/secret.txt' server/.dockerignore
           grep -Fx '**/secret.txt' server/.dockerignore
+
+      - name: Verify shared CalDAV parser parity
+        run: |
+          for parser in external_dav_parse.py external_ical.py; do
+            cmp "bridge/src/silentsuite_bridge/$parser" "server/etebase_server/hosted_caldav/parsing/$parser"
+          done
 
       - name: Lint with ruff
         working-directory: server

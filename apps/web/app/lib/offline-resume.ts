@@ -8,10 +8,10 @@ type Account = Awaited<ReturnType<typeof restoreSession>>
 type Revision = string | null
 type Chain = { revision: Revision; pending: Promise<void>; stopped: boolean }
 
-export async function resumeOfflineCopy(account: Account, active: () => boolean) {
-  const access = await admitOfflineCopy()
+export async function resumeOfflineCopy(account: Account, active: () => boolean, enable = false) {
+  const access = await admitOfflineCopy(enable)
   if (!access || !active()) return
-  return new OfflineResume(account, { ...access, current: () => active() && access.current() })
+  return new OfflineResume(account, { ...access, current: () => active() && access.current() }, access.disable)
 }
 
 /** Each chain starts at a verified disk revision. Freeze the SDK bytes
@@ -23,7 +23,14 @@ export class OfflineResume {
   readonly members = new Map<string, Set<string>>()
   readonly covered = new Set<string>()
 
-  constructor(private account: Account, private access: OfflineAccess) {}
+  constructor(private account: Account, private access: OfflineAccess, readonly disable?: () => Promise<boolean>) {}
+
+  get generation() { return this.access.generation }
+  onSaved?: (domain: string, time: number | null) => void
+
+  async settled() {
+    await Promise.all([...this.chains.values()].map(chain => chain.pending))
+  }
 
   current = () => this.access.current()
 
@@ -37,6 +44,7 @@ export class OfflineResume {
     this.epochs.set(domain, this.coverageEpoch(domain) + 1)
     this.covered.delete(domain)
     this.members.delete(domain)
+    this.onSaved?.(domain, null)
   }
 
   allowed(domain: string) {
@@ -55,29 +63,45 @@ export class OfflineResume {
         if (!snapshot && revision && !attempt) continue
         if (snapshot) this.members.set(domain, new Set(snapshot.collections.map(c => c.collection.uid)))
         this.chains.set(domain, { revision, pending: Promise.resolve(), stopped: false })
+        if (snapshot) this.onSaved?.(domain, snapshot.syncedAt)
         return snapshot
       } catch { /* Leave an unreadable store alone and use normal discovery. */ }
     }
   }
 
   prepare(domain: string, pages: readonly AcceptedCollection[], expected?: string[]) {
+    if (!this.allowed(domain)) return
+    // Notes can first become eligible later in the session. A complete
+    // listing may fill an empty slot, never replace an unverified head.
+    if (expected && !this.chains.has(domain)) {
+      this.chains.set(domain, { revision: null, pending: Promise.resolve(), stopped: false })
+    }
     const chain = this.chains.get(domain)
-    if (!chain || chain.stopped || !this.allowed(domain)) return
+    if (!chain || chain.stopped) return
+    const epoch = this.coverageEpoch(domain)
+    const capturedAt = Date.now()
+    const failed = () => {
+      chain.stopped = true
+      this.onSaved?.(domain, null)
+    }
     try {
       const write = prepareOfflineSnapshot(this.access, this.account, domain, expected
         ? { kind: 'full', applied: true, pages, expectedCollectionUids: expected }
         : { kind: 'delta', applied: true, pages })
       return () => {
         chain.pending = chain.pending.then(async () => {
-          if (chain.stopped || !this.allowed(domain)) return
+          if (chain.stopped || !this.allowed(domain) || epoch !== this.coverageEpoch(domain)) return
           chain.revision = await write(chain.revision)
-        }).catch(() => { chain.stopped = true })
+          if (epoch === this.coverageEpoch(domain)) this.onSaved?.(domain, capturedAt)
+        }).catch(failed)
       }
-    } catch { chain.stopped = true }
+    } catch { failed() }
   }
 
   accepted(domain: string, pages: AcceptedSyncPage[], expected?: string[]) {
-    if (!this.allowed(domain)) return
+    // A poll already in progress when the switch changed can finish before
+    // the initial full listing. It has no baseline to advance.
+    if (!this.allowed(domain) || (!expected && !this.members.has(domain))) return
     if (expected) {
       this.members.set(domain, new Set(expected))
       this.covered.add(domain)

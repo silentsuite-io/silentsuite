@@ -97,6 +97,14 @@ internal class ReplicaJournal(file: File, private val manager: ItemManager, priv
         if (it.moveToFirst()) it.getString(0) else null
     }
 
+    // A detached draft is never in the write queue. The original provider row ID
+    // makes a retry after either database commits replace the same archived copy.
+    fun holdMoved(row: Long, target: String?, proposal: String, deletions: String) {
+        db.execSQL("""INSERT OR REPLACE INTO drafts(uid,rowId,eventUid,proposal,deletions,reason)
+            VALUES(?,NULL,?,?,?,?)""", arrayOf("moved-$row", target, seal(proposal), deletions,
+            if (localKey) LOCAL_DRAFT else "moved"))
+    }
+
     fun holdRemoved(row: Long, target: String?, proposal: String, deletions: String) {
         val existing = attachedDraftAt(row)
         val previous = existing?.let(::draft)

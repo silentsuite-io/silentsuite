@@ -81,6 +81,12 @@ def member_list(
     )
 
 
+def locked_member(instance: models.CollectionMember, user: UserType) -> models.CollectionMember:
+    collection = get_object_or_404(models.Collection.objects.select_for_update(), pk=instance.collection_id)
+    verify_collection_admin(collection, user)
+    return get_object_or_404(collection.members, pk=instance.pk)
+
+
 @member_router.delete(
     "/member/{username}/",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -88,8 +94,10 @@ def member_list(
 )
 def member_delete(
     obj: models.CollectionMember = Depends(get_member),
+    user: UserType = Depends(get_authenticated_user),
 ):
-    obj.revoke()
+    with models.stoken_write_transaction():
+        locked_member(obj, user).revoke_locked()
 
 
 @member_router.patch(
@@ -100,19 +108,15 @@ def member_delete(
 def member_patch(
     data: CollectionMemberModifyAccessLevelIn,
     instance: models.CollectionMember = Depends(get_member),
+    user: UserType = Depends(get_authenticated_user),
 ):
-    member_id = instance.pk
-    collection_id = instance.collection_id
     with models.stoken_write_transaction():
-        # Recheck the original membership under the same collection lock as removal and acceptance.
-        get_object_or_404(models.Collection.objects.select_for_update(), pk=collection_id)
-        members = default_queryset.filter(pk=member_id, collection_id=collection_id)
-        member = get_object_or_404(members)
+        member = locked_member(instance, user)
         if member.accessLevel == data.accessLevel:
             return
 
         stoken = models.Stoken.objects.create()
-        if not members.update(accessLevel=data.accessLevel, stoken=stoken):
+        if not default_queryset.filter(pk=member.pk).update(accessLevel=data.accessLevel, stoken=stoken):
             raise HttpError(
                 "does_not_exist",
                 "CollectionMember matching query does not exist.",

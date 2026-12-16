@@ -399,7 +399,7 @@ function PlainText({ content, onFormatAnyway }: { content: string; onFormatAnywa
         </div>
       )}
       <pre className="whitespace-pre-wrap break-words" data-note-preview="plain-text">
-        {content}
+        {content.replaceAll('\u0000', '\uFFFD')}
       </pre>
     </>
   )

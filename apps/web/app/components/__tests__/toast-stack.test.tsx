@@ -23,7 +23,7 @@ vi.mock('@/app/lib/use-android-overlay-back', () => ({ useAndroidOverlayBack: ()
 import { FloatingAddButton } from '@/app/(app)/calendar/components/FloatingAddButton'
 import { MobileCollectionSheet } from '../MobileCollectionSheet'
 import { OfflineToast } from '../OfflineToast'
-import { ToastContainer } from '../Toast'
+import { PageToast, ToastContainer } from '../Toast'
 
 const SAVED = 'Saved offline, will sync when connected'
 const enqueue = () => act(() => {
@@ -43,6 +43,14 @@ describe('toast stack', () => {
   afterEach(() => {
     useToastStore.setState({ toasts: [] })
     queue.listeners.clear()
+  })
+
+  it('keeps page actions in the stack only while their page is mounted', () => {
+    renderStack()
+    const page = renderWithIntl(<PageToast><button>Undo</button></PageToast>)
+    expect(stack()).toContainElement(screen.getByRole('button', { name: 'Undo' }))
+    page.unmount()
+    expect(stack()).not.toHaveTextContent('Undo')
   })
 
   it('holds the offline toast above the other toasts, in one column', () => {
@@ -95,12 +103,12 @@ describe('toast stack', () => {
     // jsdom evaluates neither the media query nor the layout: the rule and what it rests on are pinned.
     const button = screen.getByRole('button', { name: 'New event' })
     expect(button).toHaveAttribute('data-floating-add')
-    expect(button).toHaveClass('fixed', 'bottom-20', 'h-14', 'md:hidden')
+    expect(button).toHaveClass('fixed', 'bottom-[max(5rem,calc(var(--bottom-nav-height,0px)+1rem))]', 'h-14', 'md:hidden')
     const css = readFileSync(path.resolve(__dirname, '../../globals.css'), 'utf8')
     expect(css).toContain([
       '@media not all and (min-width: 768px) {',
       '  body:has([data-floating-add]) [data-toast-stack] {',
-      '    bottom: max(calc(5rem + 3.5rem + 0.5rem), calc(var(--bottom-nav-height, 0px) + 1rem));',
+      '    bottom: max(9rem, calc(var(--bottom-nav-height, 0px) + 5rem));',
     ].join('\n'))
   })
 })

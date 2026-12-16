@@ -230,7 +230,6 @@ describe('Planning view', () => {
     await waitFor(() => expect(plan.planTask).toHaveBeenCalledTimes(3))
     fireEvent.click(within(panel).getByRole('button', { name: 'Place Fourth task' }))
     await act(async () => { finish.third!(added('Third task', 'complete', 'C')) })
-    // The first status region is the note; the second is the armed hint.
     expect(within(panel).getAllByRole('status')[0]).toBeEmptyDOMElement()
     expect(within(panel).getByRole('button', { name: 'Cancel placing Fourth task' })).toBeInTheDocument()
     expect(useToastStore.getState().toasts).toEqual([expect.objectContaining({ message: `Third task: Added ${AT} to C. Task marked completed.` })])
@@ -333,6 +332,20 @@ describe('Placing a task from the keyboard', () => {
     fireEvent.click(within(panel).getByRole('button', { name: `Place ${title}` }))
     return panel
   }
+
+  it('falls back to the default when the selected calendar disappears', async () => {
+    const panel = await openForm()
+    expect(within(panel).getByText(/Press Escape to cancel/)).toBeVisible()
+    const field = within(panel).getByLabelText('Calendar')
+    fireEvent.change(field, { target: { value: 'cal-b' } })
+    act(() => useCalendarListStore.setState(s => ({ calendars: s.calendars.filter(c => c.id === 'cal-a') })))
+    expect(field).toHaveValue('cal-a')
+    fireEvent.click(within(panel).getByRole('button', { name: 'Add' }))
+    const selector = within(panel).getByRole('combobox', { name: 'Add events to' })
+    selector.focus()
+    await waitFor(() => expect(plan.planTask).toHaveBeenCalledWith('open', expect.any(Date), 'cal-a', 'label', 60))
+    expect(selector).toHaveFocus()
+  })
 
   it('opens a form prefilled from the week on screen and the sidebar defaults, and adds one block with its own calendar and length', async () => {
     const panel = await openForm()

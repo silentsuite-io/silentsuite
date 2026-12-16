@@ -39,9 +39,6 @@ class ItemRevisionsListFragment : ListFragment(), AdapterView.OnItemClickListene
     private val revisionsModel: RevisionsViewModel by viewModels()
     private var state: Parcelable? = null
 
-    private lateinit var cachedCollection: CachedCollection
-    private lateinit var cachedItem: CachedItem
-
     private var emptyTextView: TextView? = null
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
@@ -59,8 +56,10 @@ class ItemRevisionsListFragment : ListFragment(), AdapterView.OnItemClickListene
 
         var restored = false
 
-        revisionsModel.loadRevisions(model.value!!, cachedCollection, cachedItem)
-        revisionsModel.observe(this) {
+        val screen = requireParentFragment() as CollectionItemFragment
+        val cachedCollection = screen.cachedCollection
+        revisionsModel.loadRevisions(model.value!!, cachedCollection, screen.cachedItem)
+        revisionsModel.observe(viewLifecycleOwner) {
             val entries = it.sortedByDescending { item ->
                 item.meta.mtime ?: 0
             }
@@ -127,15 +126,6 @@ class ItemRevisionsListFragment : ListFragment(), AdapterView.OnItemClickListene
              */
 
             return v
-        }
-    }
-
-    companion object {
-        fun newInstance(cachedCollection: CachedCollection, cachedItem: CachedItem): ItemRevisionsListFragment {
-            val ret = ItemRevisionsListFragment()
-            ret.cachedCollection = cachedCollection
-            ret.cachedItem = cachedItem
-            return ret
         }
     }
 }

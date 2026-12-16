@@ -195,7 +195,7 @@ describe('ContactImport categories normalization', () => {
       'TEL;WORK:444', 'TEL;HOME:555', 'TEL;CELL:666', 'TEL;X-Desk:777',
       'PHOTO;ENCODING=BASE64;JPEG:/9j/', ' 2Q==', '', 'END:VCARD',
       'BEGIN:VCARD', 'VERSION:2.1', 'N:Example;Contact;;;', 'FN:Contact Example',
-      'TEL;CELL:888', 'END:VCARD',
+      'TEL;CELL:888', 'PHOTO;VALUE=URI:icons/me', 'END:VCARD',
     ].join('\r\n')
     fireEvent.change(container.querySelector('input[type="file"]')!, {
       target: { files: [new File([source], 'synthetic-legacy-samples.vcf', { type: 'text/vcard' })] },
@@ -211,6 +211,7 @@ describe('ContactImport categories normalization', () => {
     expect(payload[0]!.addresses[0]).toMatchObject({ type: 'home', street: '100 Test St\nExample City' })
     expect(payload[1]!.phones).toEqual([{ type: 'work', value: '444' }, { type: 'home', value: '555' }, { type: 'cell', value: '666' }, { type: 'Desk', value: '777' }])
     expect(payload[1]!.photoUrl).toBe('data:image/jpeg;base64,/9j/2Q==')
+    expect(payload[2]).toMatchObject({ photoUrl: 'icons/me', photoIsUri: true })
     expect(payload[2]!.phones).toEqual([{ type: 'cell', value: '888' }])
     for (const [index, contact] of payload.entries()) {
       // The real store supplies empty arrays for fields omitted from NewContact.

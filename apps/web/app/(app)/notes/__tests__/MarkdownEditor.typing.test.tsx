@@ -15,6 +15,9 @@ let actEnvironment: boolean | undefined
 let commits = 0
 let pageText = ''
 
+const rangeMethods = ['getClientRects', 'getBoundingClientRect'] as const
+const originals = Object.getOwnPropertyDescriptors(Range.prototype)
+
 beforeAll(() => {
   // jsdom performs no layout; CodeMirror measures text through these ranges.
   const rect = { x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect
@@ -23,6 +26,10 @@ beforeAll(() => {
   actEnvironment = env.IS_REACT_ACT_ENVIRONMENT
 })
 afterAll(() => {
+  for (const method of rangeMethods) {
+    if (originals[method]) Object.defineProperty(Range.prototype, method, originals[method])
+    else Reflect.deleteProperty(Range.prototype, method)
+  }
   env.IS_REACT_ACT_ENVIRONMENT = actEnvironment
 })
 beforeEach(() => {

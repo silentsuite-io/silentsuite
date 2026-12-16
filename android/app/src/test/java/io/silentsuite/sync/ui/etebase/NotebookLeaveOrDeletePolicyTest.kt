@@ -91,6 +91,16 @@ class NotebookLeaveOrDeletePolicyTest {
             discard = { calls += "discard"; discard(it) })
     }
 
+    @Test fun `a failed hold stops before cancellation or removal and warns about paused edits`() {
+        for (failure in listOf(IOException(), PendingNotesStore.Cleared(), IllegalArgumentException())) {
+            val ended = NotebookLeaveOrDelete.remove(two, validate = { true }, count = { throw failure },
+                running = { error("checked sync") }, cancel = { error("cancelled sync") },
+                server = { error("called server") }, discard = { error("discarded text") })
+            assertEquals(Ended.HoldFailed, ended)
+            assertEquals(After.Say(R.string.notes_notebook_hold_failed), policy.after(ended, askedAgain = false))
+        }
+    }
+
     @Test fun `the server call comes first, the account is checked again, and only then is anything discarded`() {
         val run = Run(two)
         assertEquals(Ended.Removed(NotebookDiscard.Done(2, 0)), run.remove(two))

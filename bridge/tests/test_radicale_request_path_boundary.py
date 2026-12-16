@@ -233,3 +233,10 @@ def test_same_account_alias_requires_canonicalization_at_wsgi_boundary(tmp_path,
     status, _body = _request(app, f"/principals/{USER}/")
 
     assert status == "403 Forbidden"
+
+
+@pytest.mark.parametrize("length", ["0 ", "\t0 \t"])
+def test_internal_server_accepts_padded_length(tmp_path, monkeypatch, length):
+    app = _application(tmp_path, monkeypatch)
+    app._internal_server = True
+    assert _request(app, "/", CONTENT_LENGTH=length) == _request(app, "/")

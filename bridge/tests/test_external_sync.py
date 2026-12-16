@@ -351,6 +351,27 @@ def test_lossy_provider_normalization_preserves_provider_copy_and_conflicts(rig)
     assert len(provider.writes) == 1
 
 
+def test_disconnect_recovers_staged_import_after_provider_access_expires(rig, monkeypatch):
+    engine, provider, replica = rig
+    provider.seed()
+
+    def interrupt(*args, **kwargs):
+        raise ConnectionError()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "_publish", interrupt)
+        with pytest.raises(ConnectionError):
+            engine.cycle()
+
+    def denied():
+        raise ProviderError("denied")
+
+    monkeypatch.setattr(provider, "discover", denied)
+    assert _restart(engine).drain()
+    assert [event.body for event in _events(replica)] == [EDITABLE]
+    assert not provider.writes
+
+
 def test_controlled_drain_preserves_an_undispatched_delete(rig):
     engine, provider, replica = rig
     event = _import(engine, provider, replica)
