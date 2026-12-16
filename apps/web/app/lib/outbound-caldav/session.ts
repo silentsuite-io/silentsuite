@@ -1,17 +1,17 @@
 'use client'
 
-import { useMemo, useSyncExternalStore } from 'react'
+import { useSyncExternalStore } from 'react'
 import { create } from 'zustand'
-import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { holdsSession, openCalendarScope, type CalendarSession as Session } from '../calendar-session'
 import { getAll } from '@/app/lib/offline-queue'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { approvingControl } from './approving-control'
-import { verifiedNativeOrigin, type GrantSource } from './control'
+import type { GrantSource } from './control'
 import { SOURCE_FORMAT } from './kinds'
 import type { PublisherStatus } from './poll'
-import type { NativeAccount } from './wire'
+
+export { useCalendarSession as useOutboundSession, useHydratedNativeAccount } from '../calendar-session'
 
 const PREFERENCE_PREFIX = 'silentsuite-external-calendar-sharing-v1:'
 const preferenceListeners = new Set<() => void>()
@@ -41,29 +41,6 @@ export function setSharingPreference(session: Session, enabled: boolean) {
   for (const change of preferenceListeners) change()
 }
 
-interface Session {
-  account: NativeAccount
-  fingerprint: string
-  epoch: number
-  origin: string
-  userId: string
-}
-
-export function useHydratedNativeAccount() {
-  return useEtebaseStore((s) => s.isInitialized && !s.restoreBlocked ? s.account as NativeAccount | null : null)
-}
-
-export function useOutboundSession() {
-  const account = useHydratedNativeAccount()
-  const fingerprint = useEtebaseStore((s) => s.accountFingerprint)
-  const user = useAuthStore((s) => s.isAuthenticated ? s.user?.id : null)
-  const epoch = getAccountEpoch()
-  const origin = typeof window !== 'undefined' && window.isSecureContext && account && verifiedNativeOrigin(account.serverUrl)
-  return useMemo((): Session | null => account && fingerprint && origin && user
-    ? { account, fingerprint, epoch, origin, userId: user }
-    : null, [account, fingerprint, epoch, origin, user])
-}
-
 export function useExternalSharingEnabled(session: Session | null) {
   return useSyncExternalStore(subscribePreference, () => !!session && optedIn(session.fingerprint), () => false)
 }
@@ -75,37 +52,22 @@ export function useCanShare(enabled: boolean) {
   return canWrite && online
 }
 
-function holdsSession({ epoch, account, fingerprint, origin, userId }: Session) {
-  const auth = useAuthStore.getState()
-  const native = useEtebaseStore.getState()
-  return window.isSecureContext && isCurrentAccountEpoch(epoch) && native.account === account && native.accountFingerprint === fingerprint
-    && native.isInitialized && !native.restoreBlocked && auth.isAuthenticated && auth.user?.id === userId
-    && verifiedNativeOrigin(account.serverUrl) === origin
-}
-
 // 'passive' keeps existing scheduling shares current in every signed-in session that can write,
 // without the per-browser opt-in that the sharing controls and full-access publishing need.
 type Permission = 'manual' | 'enabled' | 'write' | 'passive'
 
 export function openOwnerScope(session: Session, permission: Permission) {
   const { account, fingerprint, epoch } = session
-  const controller = new AbortController()
-  const allowed = () => holdsSession(session) && !!account.authToken && navigator.onLine
-    && useSyncStore.getState().isOnline && (permission === 'manual' || permission === 'passive' || optedIn(fingerprint))
-    && ((permission !== 'write' && permission !== 'passive') || useAuthStore.getState().canWrite())
-  const check = () => { if (!allowed()) controller.abort() }
-  const assertCurrent = () => {
-    check()
-    if (controller.signal.aborted) throw new DOMException('Calendar sharing session ended', 'AbortError')
-  }
-  const unsubscribe = [useEtebaseStore.subscribe(check), useAuthStore.subscribe(check), useSyncStore.subscribe(check), subscribePreference(check)]
-  window.addEventListener('offline', check)
-  check()
+  const scope = openCalendarScope(session, {
+    write: permission === 'write' || permission === 'passive',
+    enabled: () => permission === 'manual' || permission === 'passive' || optedIn(fingerprint),
+    subscribe: subscribePreference,
+  })
+  const { signal, assertCurrent } = scope
   return {
+    ...scope,
     account,
-    signal: controller.signal,
-    control: approvingControl({ account, signal: controller.signal, assertCurrent }),
-    assertCurrent,
+    control: approvingControl({ account, signal, assertCurrent }),
     async assertSourcesIdle(sources: readonly GrantSource[]) {
       assertCurrent()
       const queue = await getAll({ accountEpoch: epoch, accountFingerprint: fingerprint })
@@ -114,11 +76,6 @@ export function openOwnerScope(session: Session, permission: Permission) {
         && (!entry.collectionUid || entry.collectionUid === uid || entry.targetCollectionUid === uid)))) {
         throw new Error('Pending collection changes')
       }
-    },
-    close() {
-      controller.abort()
-      for (const remove of unsubscribe) remove()
-      window.removeEventListener('offline', check)
     },
   }
 }

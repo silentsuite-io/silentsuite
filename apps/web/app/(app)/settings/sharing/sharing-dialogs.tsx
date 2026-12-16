@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useTranslations } from 'next-intl'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
@@ -77,6 +78,7 @@ export function FingerprintConfirmDialog({
   onCancel: () => void
   children: ReactNode
 }) {
+  const t = useTranslations('SettingsInvitations')
   const titleId = useId()
   const descriptionId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -133,7 +135,7 @@ export function FingerprintConfirmDialog({
             disabled={submitting}
             className="max-md:min-h-[44px] rounded-lg border border-[rgb(var(--border))] px-3 py-2 text-xs font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] disabled:opacity-50"
           >
-            Cancel
+            {t('cancel')}
           </button>
           <button
             type="button"

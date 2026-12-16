@@ -24,10 +24,14 @@ type SyncInterval = typeof syncIntervals[number]
 type NoArgs = Record<string, never>
 
 export interface AndroidSettingsArgs {
+  readTransfers: { offset: number }
+  importCollection: { type: Integration; uid: string }
+  exportData: { type: Integration; uid?: string } | { type: 'zip' }
   readPresentation: NoArgs
   readDeviceSettings: NoArgs
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs
+  refreshAfterInvitation: NoArgs
   openSyncOverview: NoArgs
   openAccountPicker: NoArgs
   addAccount: NoArgs
@@ -37,6 +41,7 @@ export interface AndroidSettingsArgs {
   syncNativeNotesForHandoff: NoArgs
   beginNotesHandoff: { owner: 'native' | 'web' }
   settleWebNotesHandoff: { attemptId: string; result: 'clean' | 'blocked' }
+  setConnectedCalendarsEnabled: { enabled: boolean }
   setNotesEnabled: { enabled: boolean }
   setNotesAutomaticNetwork: { policy: NotesNetwork }
   setNotesSyncNowNetwork: { policy: NotesNetwork }
@@ -83,7 +88,16 @@ const integration = z.object({
 }).strict()
 
 export const androidSettingsReadResults = {
+  readTransfers: z.object({
+    ready: z.array(z.enum(integrationTypes)).max(3),
+    collections: z.array(z.object({
+      type: z.enum(integrationTypes), uid: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+      name: z.string().max(96), writable: z.boolean(),
+    }).strict()).max(6),
+    more: z.boolean(),
+  }).strict(),
   readPresentation: z.object({
+    connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
   }).strict(),
   readDeviceSettings: z.object({
@@ -109,6 +123,7 @@ export const androidSettingsReadResults = {
     activeConsent: z.boolean(),
     hasEarlierWebData: z.boolean(),
     notesEditor,
+    connectedCalendarsEnabled: z.boolean().optional(),
     notesEnabled: z.boolean(),
     notesAutomaticNetwork: z.enum(notesNetworkPolicies),
     notesSyncNowNetwork: z.enum(notesNetworkPolicies),

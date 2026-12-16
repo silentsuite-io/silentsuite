@@ -44,6 +44,7 @@ import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { canWriteCollection, defaultWritableListId } from '@/app/lib/collection-access'
+import { CountrySuggestion } from '@/app/components/CountrySuggestion'
 import { ContactsMap } from '@/app/components/ContactsMap'
 import { getInitials, isEmbeddedPhoto, nameColor } from '@/app/lib/contact-avatar'
 import { useContactsMapMode } from '@/app/hooks/use-contacts-map-mode'
@@ -579,8 +580,15 @@ function ContactForm({
                   </button>
                 </div>
                 <input value={a.street} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, street: e.target.value }; setAddresses(next) }} placeholder={ct('street')} className={INPUT_CLASS} />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input value={a.city} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, city: e.target.value }; setAddresses(next) }} placeholder={ct('city')} className={INPUT_CLASS} />
+                <div className="grid grid-cols-2 items-start gap-1.5">
+                  <div>
+                    <input value={a.city} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, city: e.target.value }; setAddresses(next) }} placeholder={ct('city')} className={INPUT_CLASS} />
+                    {!a.country?.trim() && <CountrySuggestion city={a.city} onSelect={(country) => {
+                      const next = [...addresses]
+                      next[i] = { ...a, country }
+                      setAddresses(next)
+                    }} />}
+                  </div>
                   <input value={a.state} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, state: e.target.value }; setAddresses(next) }} placeholder={ct('state')} className={INPUT_CLASS} />
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -798,12 +806,14 @@ function EditableField({
   placeholder,
   type = 'text',
   multiline = false,
+  suggestCountry,
 }: {
   value: string
   onChange: (v: string) => void
   placeholder: string
   type?: string
   multiline?: boolean
+  suggestCountry?: (city: string, country: string) => void
 }) {
   const [localValue, setLocalValue] = useState(value)
   const didMount = useRef(false)
@@ -831,7 +841,7 @@ function EditableField({
     )
   }
 
-  return (
+  const input = (
     <input
       type={type}
       value={localValue}
@@ -840,6 +850,13 @@ function EditableField({
       placeholder={placeholder}
       className={INPUT_CLASS}
     />
+  )
+  if (!suggestCountry) return input
+  return (
+    <div>
+      {input}
+      <CountrySuggestion city={localValue} onSelect={(country) => suggestCountry(localValue, country)} />
+    </div>
   )
 }
 
@@ -1428,8 +1445,17 @@ function ContactDetail({
                 )}
               </div>
               <EditableField value={a.street} onChange={(v) => handleAddressUpdate(i, 'street', v)} placeholder={ct('street')} />
-              <div className="grid grid-cols-2 gap-1.5">
-                <EditableField value={a.city} onChange={(v) => handleAddressUpdate(i, 'city', v)} placeholder={ct('city')} />
+              <div className="grid grid-cols-2 items-start gap-1.5">
+                <EditableField
+                  value={a.city}
+                  onChange={(v) => handleAddressUpdate(i, 'city', v)}
+                  placeholder={ct('city')}
+                  suggestCountry={a.country?.trim() ? undefined : (city, country) => {
+                    const addresses = [...contact.addresses]
+                    addresses[i] = { ...a, city, country }
+                    updateContact(contact.id, { addresses })
+                  }}
+                />
                 <EditableField value={a.state} onChange={(v) => handleAddressUpdate(i, 'state', v)} placeholder={ct('state')} />
               </div>
               <div className="grid grid-cols-2 gap-1.5">

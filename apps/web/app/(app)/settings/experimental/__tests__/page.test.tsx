@@ -1,11 +1,16 @@
+import { ContactsMapSetting } from '../../account/contacts-map-setting'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as mfa from '@/app/lib/mfa'
 import ExperimentalSettingsPage from '../page'
 import { BottomNav } from '@/app/components/bottom-nav'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+
+const ios = vi.hoisted(() => ({ isIOSStore: false }))
+vi.mock('@/app/lib/ios-store', async (original) => ({ ...await original<typeof import('@/app/lib/ios-store')>(), get isIOSStore() { return ios.isIOSStore } }))
 
 const calls = vi.hoisted(() => ({
   ios: false,
@@ -37,6 +42,8 @@ function renderSettings() {
 beforeEach(() => {
   calls.ios = false
   vi.restoreAllMocks()
+  ios.isIOSStore = false
+  useEtebaseStore.setState({ account: {} as NonNullable<ReturnType<typeof useEtebaseStore.getState>['account']> })
   localStorage.clear()
   useExperimentalStore.setState({ hydrated: false, notesAccounts: [], planningAccounts: [], planningDispositions: {}, planningDurations: {}, contactsMapModes: {} })
   calls.reconcile.mockReset()
@@ -65,6 +72,37 @@ it.each([false, true])('offers native app lock only on iOS (iOS = %s)', (ios) =>
   } else {
     expect(link).toBeNull()
   }
+})
+
+describe('Experimental 2FA', () => {
+  beforeEach(() => {
+    useEtebaseStore.setState({ account: { authToken: 'test', serverUrl: 'https://server.test' } as NonNullable<ReturnType<typeof useEtebaseStore.getState>['account']> })
+    vi.spyOn(mfa, 'fetchMfaStatus').mockResolvedValue({ enabled: false, methods: [], recoveryCodesRemaining: 0, enrollmentAvailable: true })
+  })
+
+  it('keeps setup and one-time codes together and clears them on account switch', async () => {
+    vi.spyOn(mfa, 'startMfaEnrollment').mockResolvedValue({ ok: true, enrollment: { secret: 'JBSWY3DPEHPK3PXP', provisioningUri: 'otpauth://totp/test', enrollmentToken: 'test' } })
+    vi.spyOn(mfa, 'confirmMfaEnrollment').mockResolvedValue({ ok: true, codes: ['AAAA-BBBB'] })
+    renderSettings()
+    const toggle = await screen.findByRole('switch', { name: /Two-factor authentication/ })
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
+    const field = await screen.findByLabelText(/6-digit code/)
+    expect(toggle).not.toBeInTheDocument()
+    fireEvent.change(field, { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('AAAA-BBBB')).toBeVisible()
+    expect(screen.queryByRole('switch', { name: /Two-factor authentication/ })).not.toBeInTheDocument()
+    await act(async () => useEtebaseStore.setState({ accountFingerprint: 'account-b' }))
+    expect(screen.queryByText('AAAA-BBBB')).not.toBeInTheDocument()
+  })
+
+  it('omits the experiment on iOS store builds', () => {
+    ios.isIOSStore = true
+    renderSettings()
+    expect(mfa.fetchMfaStatus).not.toHaveBeenCalled()
+  })
 })
 
 describe('Experimental Notes opt-in', () => {
@@ -210,9 +248,14 @@ describe('Experimental planning view', () => {
   })
 })
 
-describe('Experimental contacts map', () => {
+it('leaves the contacts map out of Experimental', () => {
+  renderSettings()
+  expect(screen.queryByRole('switch', { name: 'Contacts map' })).not.toBeInTheDocument()
+})
+
+describe('Account contacts map', () => {
   it('is off by default, shows Show cities only while on, and turning it off clears cities', async () => {
-    renderSettings()
+    renderWithIntl(<ContactsMapSetting />)
     const map = screen.getByRole('switch', { name: 'Contacts map' })
     expect(map).not.toBeChecked()
     expect(screen.queryByRole('switch', { name: 'Show cities' })).not.toBeInTheDocument()
@@ -231,7 +274,7 @@ describe('Experimental contacts map', () => {
   })
 
   it('reports a failed save and keeps the previous choice', async () => {
-    renderSettings()
+    renderWithIntl(<ContactsMapSetting />)
     const map = screen.getByRole('switch', { name: 'Contacts map' })
     await waitFor(() => expect(map).toBeEnabled())
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
@@ -242,7 +285,7 @@ describe('Experimental contacts map', () => {
 
   it('shows only the current account choice', async () => {
     useExperimentalStore.setState({ hydrated: true, contactsMapModes: { 'account-b': 'cities' } })
-    renderSettings()
+    renderWithIntl(<ContactsMapSetting />)
     expect(screen.getByRole('switch', { name: 'Contacts map' })).not.toBeChecked()
     act(() => { useEtebaseStore.setState({ accountFingerprint: 'account-b' }) })
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Show cities' })).toBeChecked())

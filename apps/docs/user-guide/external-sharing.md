@@ -1,9 +1,9 @@
 # External Sharing (Experimental)
 
-External sharing gives another app, a service or an AI agent access to calendars, task lists, address books or notebooks you pick. The recipient signs in with its own username and password and reads the collections over CalDAV, CardDAV or WebDAV. A Scheduling share is different: it lets a booking service see when you are busy and add bookings, without seeing your events. It is experimental and off by default.
+External sharing gives another app, a service or an AI agent access to calendars, task lists, address books or notebooks you pick. The recipient signs in with its own username and password and reads the collections over CalDAV, CardDAV or WebDAV. Choose **Availability only** to show someone when you’re busy without sharing event details. Choose **Scheduling access** if they also need to add bookings. External sharing is experimental and off by default.
 
 ::: warning Shared collections are not end-to-end encrypted
-SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. A Scheduling share keeps your combined busy times and bookings readable instead. The server also stores the recipient label and the time zone you enter. Collections you don't share stay end-to-end encrypted.
+SilentSuite keeps a readable copy of each shared collection on its servers so the other app can reach it. For calendars, both Full access and Read only include every event detail as iCalendar (`.ics`) data. With Availability only, the server can read your combined busy times. With Scheduling access, it can also read bookings. The server also stores the recipient label and the time zone you enter. Collections you don't share stay end-to-end encrypted.
 
 [Revoking a share](#stop-sharing) deletes the readable copy and the login, so the recipient loses access from then on. Copies the recipient already downloaded stay with them.
 :::
@@ -11,23 +11,26 @@ SilentSuite keeps a readable copy of each shared collection on its servers so th
 ## Turn It On
 
 1. In the web app, open **Settings → Experimental** and turn on **External sharing**. The setting applies to this account in this browser.
-2. Open the External sharing page from that setting to create and manage shares.
+2. Open **Settings → Sharing → Share**. Choose **SilentSuite user** for an end-to-end encrypted invitation, **Calendar app** for a CalDAV login, or **AI agent** to review a pairing code. The agent option appears on servers that support pairing.
+
+To review existing logins, choose **Manage external shares** beside **Share**. Giving an app a login lets it access your SilentSuite collections. Connecting a calendar from another provider is a separate step, described in the [Bridge guide](https://github.com/silentsuite-io/silentsuite/blob/main/bridge/README.md#connect-a-work-calendar-through-caldav).
 
 Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
 
 ## Stop Sharing
 
-Turning off **External sharing** stops this browser from updating Full access and Read only shares. Every signed-in browser that can make changes keeps Scheduling shares current. Existing shares stay active.
+Turning off **External sharing** stops this browser from updating Full access and Read only shares. Signed-in browsers with write access keep Scheduling and Availability only shares current. Existing shares stay active.
 
 Under **Settings → Experimental → External sharing**, open **Manage existing shares** and select **List shares**. Choose **Revoke** next to the recipient, then confirm with **Revoke access**. Repeat for each share you want to stop.
 
 ## Create a Share
 
-Choose the **Access** first. The rest of the form depends on it:
+Select **CalDAV app** if you see the choice between an app and an agent. Then choose **Access**.
 
 - **Full access**: the recipient can read, add, change and delete items.
 - **Read only**: the recipient can see everything in these collections but can't add, change or delete anything. The server refuses any write.
-- **Scheduling access**: for booking services. See [Scheduling Shares](#scheduling-shares).
+- **Availability only** shows [combined busy times](#availability-only) and blocks all changes.
+- **Scheduling access** lets a [booking service](#scheduling-shares) see busy times and manage bookings.
 
 For **Full access** or **Read only**:
 
@@ -70,6 +73,17 @@ Agenda
 ```
 
 A note keeps its file name when you rename it. When an app writes a note, SilentSuite takes the title from `title` and saves everything after the closing `---` as the note text. `modified` is ignored; the time of the save replaces it. The header may contain only `title` and `modified`, each at most once. Any other field, a comment or an indented line makes the write fail with `422 Unprocessable Entity`, and nothing is saved. A note that doesn't start with a `---` header is saved exactly as sent. A new note without a `title` is named after its file name. File names for new notes may use letters, digits, `.`, `_`, `~` and `-`, must end in `.md`, and can be up to 128 characters long.
+
+## Availability Only
+
+1. Choose **Availability only** under **Access**. You’ll see this option when your server supports it.
+2. Select up to eight calendars under **Calendars that count as busy**.
+3. Enter a **Recipient label** and the **Timezone for events without a timezone**.
+4. Review the calendars and warning, tick the confirmation box and choose **Create share**. Copy the login and CalDAV address before you close the page.
+
+The recipient sees one read-only calendar, **Busy**. It combines overlapping times across the calendars you selected. Event titles, locations and attendees stay hidden. There’s no Bookings calendar. If you want to share full event details without allowing changes, use **Read only**.
+
+After calendar changes, **Out of date** means every slot appears busy until a current, signed-in web app with write access updates the share. Keep a web tab open for this. The Bridge, Android sync and older web apps can’t refresh these shares. Older web apps also leave them out of the list, even while the login still works. Use the current web app to [revoke access](#stop-sharing).
 
 ## Scheduling Shares
 
@@ -119,7 +133,7 @@ Shared content can also contain instructions aimed at the agent. Text written by
 
 ### Pair an Agent
 
-Pairing is experimental and unreleased. It needs a server with pairing enabled and a web app that shows **Approve an agent**. If either is missing, you can still [create a share manually](#create-a-share) and put the separate DAV login in the agent's secret store. Keep passwords out of chats, command arguments, URLs and logs.
+Pairing is experimental. A remote AI provider may receive the data your agent reads. Running the model locally still leaves a readable copy on the SilentSuite server. It needs a server with pairing enabled and a web app that shows **Approve an agent**. If either is missing, you can still [create a share manually](#create-a-share) and put the separate DAV login in the agent's secret store. Keep passwords out of chats, command arguments, URLs and logs.
 
 1. Start a request on the agent's machine. Use a separate operating system account that can't read your own Bridge files. With a [Bridge build that supports pairing](./apps/dav-bridge.md#request-access-as-an-agent), run the following command and leave it running.
 
@@ -128,7 +142,7 @@ Pairing is experimental and unreleased. It needs a server with pairing enabled a
    ```
 
 2. Have the agent pass you only the settings address, the separate code and the deadline over a trusted channel. You have ten minutes, including the time it takes the agent to collect the login.
-3. Sign in to your usual SilentSuite web app and check the account and address. [Turn on External sharing](#turn-it-on), open **Settings → External sharing → Approve an agent** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
+3. Sign in to your usual SilentSuite web app and check the account and address. [Turn on External sharing](#turn-it-on), open **Settings → Sharing → Share → AI agent** and type the code yourself. Choose **Review request**. Opening the address alone does nothing. Only enter a code for a request you just started. Anyone can choose the agent name. If you already entered an unexpected code, choose **Deny**.
 4. Review the request, choose your own share label and select up to eight collections. Start with **Read only**. You can choose **Full access** only if the agent requested it with `--access read_write`. Even then you can grant less. The agent can't choose collections, request Scheduling access or manage your account.
 5. Check the selection and warnings, tick the confirmation box and choose **Approve agent**. Choose **Cancel pairing** to stop a waiting share before pickup. An unclaimed request expires automatically.
 

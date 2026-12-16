@@ -15,7 +15,7 @@ trap 'rm -rf "$scratch"' EXIT
 # Keep the offline runtime checkout free of .git and local configuration files.
 prepared="$scratch/build/prepared"
 mkdir -p "$scratch/repo" "$scratch/tls" "$prepared"
-git archive "$candidate" server packages/core apps/web/app/lib/outbound-caldav "$fixture" patches/etebase@0.43.1.patch \
+git archive "$candidate" server packages/core apps/web/app/lib/native-origin.ts apps/web/app/lib/outbound-caldav "$fixture" patches/etebase@0.43.1.patch \
   | tar -xf - -C "$scratch/repo"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
   -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' \

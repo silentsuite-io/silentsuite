@@ -38,7 +38,7 @@ To sync across multiple devices, sign in with the same account on each device. Y
 
 ## 5. Confirm Sync Works
 
-Create an event on one device and sync it. On the other device, start a manual sync or wait for the next scheduled sync. Android defaults to four hours and the Bridge to 15 minutes. If the event still doesn't appear:
+Create an event on one device and sync it. On the other device, start a manual sync or wait for the next scheduled sync. Android defaults to one hour and the Bridge to 15 minutes. If the event still doesn't appear:
 
 - Check that both devices are signed in to the **same** account.
 - Check that both devices report a successful sync in their status indicator.
