@@ -64,9 +64,14 @@ function scenario(name, verify, test = name) {
   } catch (error) {
     // Keep typed fixture inputs and raw test reports out of the workflow log.
     if (existsSync(result)) {
-      const report = execFileSync('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', result])
-      for (const failure of JSON.parse(report).testFailures) {
-        console.error(name, 'failed at', failure.fileName, failure.lineNumber)
+      const out = result + '-failure-attachments'
+      run('xcrun', 'xcresulttool', 'export', 'attachments', '--path', result, '--output-path', out)
+      const manifest = JSON.parse(readFileSync(join(out, 'manifest.json')))
+      for (const { attachments } of manifest) {
+        for (const attachment of attachments) {
+          const stage = /^RecoveryStage-([A-Za-z]+)(?:[_.]|$)/.exec(attachment.suggestedHumanReadableName)
+          if (stage) console.error('Recovery failed during', stage[1])
+        }
       }
     }
     throw error

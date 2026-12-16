@@ -101,29 +101,53 @@ final class SignIn: XCTestCase {
         XCTAssertFalse(web.buttons["New event"].exists)
     }
 
+    private var recoveryStage: String?
+
+    override func record(_ issue: XCTIssue) {
+        if let stage = recoveryStage {
+            let marker = XCTAttachment(string: "")
+            marker.name = "RecoveryStage-" + stage
+            marker.lifetime = .keepAlways
+            add(marker)
+        }
+        super.record(issue)
+    }
+
     func testRecovery() throws {
+        recoveryStage = "login"
         try login("hosted")
+        recoveryStage = "calendar"
         calendar()
+        recoveryStage = "settings"
         follow("Settings")
+        recoveryStage = "experimental"
         follow("Experimental")
         let toggle = web.switches["Keep an offline copy on this device"]
+        recoveryStage = "offlineSwitch"
         ready(toggle)
         toggle.tap()
+        recoveryStage = "offlineReady"
         ready(web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Offline copy ready.'")).firstMatch)
         app.terminate()
         app.launchArguments = ["-offline"]
         app.launch()
+        recoveryStage = "offlineLaunch"
         ready(web.links["Settings"])
         let create = web.buttons.matching(identifier: "New event").firstMatch
+        recoveryStage = "offlineReadOnly"
         XCTAssertFalse(create.exists && create.isEnabled)
         app.terminate()
         app.launchArguments = ["-simulateTermination"]
         app.launch()
+        recoveryStage = "onlineLaunch"
         calendar()
+        recoveryStage = "contactsNavigation"
         follow("Contacts")
         ready(web.staticTexts.matching(identifier: "Contacts").firstMatch)
+        recoveryStage = "resume"
         XCUIDevice.shared.press(.home)
         app.activate()
+        recoveryStage = "recoveryMarker"
         ready(web.staticTexts["Recovered page"])
         ready(web.staticTexts.matching(identifier: "Contacts").firstMatch)
     }
