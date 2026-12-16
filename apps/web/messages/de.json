@@ -504,7 +504,7 @@
     "logToFile": "In Datei protokollieren",
     "verboseLogging": "Ausführliche Protokollierung",
     "schedulingDiagnostics": "Diagnose der Synchronisierungsplanung",
-    "debugInfo": "Debug-Infos kopieren",
+    "debugInfo": "Debug-Infos ansehen und kopieren",
     "experimentalFeatures": "Experimentelle Funktionen",
     "thisDevice": "Dieses Gerät",
     "title": "Android-Einstellungen",
@@ -517,6 +517,7 @@
     "offline": "Wenn du die Web-App offline öffnest, zeigt sie erst Einträge an, wenn du wieder online bist. Zum Erstellen und Bearbeiten von Einträgen brauchst du eine Verbindung. Offline gespeicherte Löschungen werden gesendet, sobald du wieder online bist und die Web-App geöffnet ist."
   },
   "SettingsInvitations": {
+    "sharedCollection": "Geteilte Sammlung",
     "incoming": "Einladung für dich",
     "incomingMany": "Einladungen für dich ({count})",
     "sent": "Gesendete Einladungen",

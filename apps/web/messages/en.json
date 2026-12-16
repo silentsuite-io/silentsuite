@@ -517,6 +517,7 @@
     "offline": "Opening the web app offline shows no items until you reconnect. Creating and editing need a connection. Deletions saved offline are sent when you’re back online with the web app open."
   },
   "SettingsInvitations": {
+    "sharedCollection": "Shared collection",
     "incoming": "Invitation for you",
     "incomingMany": "Invitations for you ({count})",
     "sent": "Invitations you sent",

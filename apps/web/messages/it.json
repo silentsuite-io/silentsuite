@@ -504,7 +504,7 @@
     "logToFile": "Salva i log in un file",
     "verboseLogging": "Log dettagliati",
     "schedulingDiagnostics": "Diagnostica della pianificazione",
-    "debugInfo": "Copia dati di debug",
+    "debugInfo": "Visualizza e copia dati di debug",
     "experimentalFeatures": "Funzionalità sperimentali",
     "thisDevice": "Questo dispositivo",
     "title": "Impostazioni Android",
@@ -517,6 +517,7 @@
     "offline": "Se apri l’app web offline, gli elementi saranno visibili quando torni online. Per creare o modificare elementi serve una connessione. Le eliminazioni salvate offline vengono inviate quando torni online con l’app web aperta."
   },
   "SettingsInvitations": {
+    "sharedCollection": "Raccolta condivisa",
     "incoming": "Invito per te",
     "incomingMany": "Inviti per te ({count})",
     "sent": "Inviti inviati",

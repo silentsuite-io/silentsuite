@@ -5,9 +5,8 @@ import { sendReminderSchedule } from '@/app/lib/reminder-schedule'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { NOTIFICATION_LOOKAHEAD_MS, NOTIFICATION_MAX_FUTURE_MS, MS_PER_MINUTE } from '@/app/lib/constants'
-import { resolveTimeZone, parseICalDurationSeconds } from '@silentsuite/core'
-import type { CalendarEvent } from '@silentsuite/core'
-import { expandEventsForRange } from '@/app/(app)/calendar/lib/calendar-grid-events'
+import { reminderOccurrences, checkOverdue } from '@silentsuite/core'
+import type { CalendarEvent, ReminderOccurrence } from '@silentsuite/core'
 
 interface NotificationContextValue {
   permission: NotificationPermission | 'unsupported'
@@ -68,82 +67,22 @@ function playNotificationSound(): void {
 
 const REMINDER_REFRESH_MS = 60 * MS_PER_MINUTE
 
-type AlarmOccurrence = { start: Date; end: Date; instance: Date; title: string }
-
-interface Reminder {
-  id: string
+interface Reminder extends ReminderOccurrence {
   event: CalendarEvent
-  alarmIndex: number
-  occurrence: AlarmOccurrence
-  triggerAt: number
   title: string
   body: string
 }
 
 type PendingReminder = { reminder: Reminder; handle: ReturnType<typeof setTimeout> }
 
-function alarmTiming(event: CalendarEvent, index: number) {
-  const alarm = event.alarms[index]
-  if (!alarm || alarm.action.toUpperCase() !== 'DISPLAY' || event.status?.toUpperCase() === 'CANCELLED') return null
-  const param = (key: string) => alarm.triggerParams?.[key]?.replace(/^"(.*)"$/, '$1').toUpperCase()
-  if (param('VALUE') === 'DATE-TIME') {
-    const match = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(alarm.trigger)
-    if (!match) return null
-    const absoluteAt = Date.UTC(+match[1]!, +match[2]! - 1, +match[3]!, +match[4]!, +match[5]!, +match[6]!)
-    if (new Date(absoluteAt).toISOString().replace(/[-:]/g, '').replace('.000', '') !== alarm.trigger) return null
-    return { trigger: alarm.trigger, absoluteAt, relatedEnd: false, offset: 0 }
-  }
-  if (event.timezone && !resolveTimeZone(event.timezone)) return null
-  const seconds = parseICalDurationSeconds(alarm.trigger)
-  if (seconds === null) return null
-  return { trigger: alarm.trigger, absoluteAt: undefined, relatedEnd: param('RELATED') === 'END', offset: seconds * 1000 }
-}
-
-function singleOccurrence(event: CalendarEvent): AlarmOccurrence {
-  return { start: event.startDate, end: event.endDate, instance: event.startDate, title: event.title }
-}
-
-function expandAlarmOccurrences(event: CalendarEvent, range: { start: Date; end: Date }, overrideRange = range): AlarmOccurrence[] {
-  return expandEventsForRange([event], range, overrideRange).map((occurrence) => ({
-    start: occurrence.startDate, end: occurrence.endDate, title: occurrence.title, instance: occurrence.instanceDate,
-  }))
-}
-
-function makeReminder(event: CalendarEvent, alarmIndex: number, timing: NonNullable<ReturnType<typeof alarmTiming>>, occurrence: AlarmOccurrence): Reminder {
-  const { absoluteAt, offset, relatedEnd, trigger } = timing
-  const { start, end, instance, title } = occurrence
-  const triggerAt = absoluteAt ?? (relatedEnd ? end : start).getTime() + offset
-  // A moved occurrence keeps its recurrence identity, even if it lands on another slot.
-  const id = absoluteAt !== undefined
-    ? `${event.id}_absolute_${alarmIndex}_${trigger}`
-    : `${event.id}_${instance.getTime()}_${trigger}${relatedEnd ? `_end_${alarmIndex}` : alarmIndex ? `_${alarmIndex}` : ''}`
+function notification(event: CalendarEvent, reminder: ReminderOccurrence): Reminder {
+  const { absoluteAt, offset, relatedEnd, occurrence: { start, title } } = reminder
   const time = formatNotificationTime(absoluteAt !== undefined ? new Date(absoluteAt) : start)
   return {
-    id, event, alarmIndex, occurrence, triggerAt,
+    ...reminder, event,
     title: offset < 0 && !relatedEnd ? `Event in ${formatTimeLabel(-offset)}` : title,
     body: `${title} · ${time}`,
   }
-}
-
-/** Resolve a still-pending alarm from the slot it was scheduled for, even outside the forward window. */
-function checkOverdue(previous: Reminder, event: CalendarEvent): Reminder | null {
-  if (event === previous.event) return previous
-  const timing = alarmTiming(event, previous.alarmIndex)
-  if (!timing) return null
-  let occurrence = singleOccurrence(event)
-  if (timing.absoluteAt === undefined && event.recurrenceRule) {
-    const { start, end, instance } = previous.occurrence
-    try {
-      const slot = expandAlarmOccurrences(event, { start, end })
-        .find((candidate) => candidate.instance.getTime() === instance.getTime())
-      if (!slot) return null
-      occurrence = slot
-    } catch {
-      return null
-    }
-  }
-  const current = makeReminder(event, previous.alarmIndex, timing, occurrence)
-  return current.id === previous.id && current.triggerAt === previous.triggerAt ? current : null
 }
 
 function matchesNotification(a: Reminder, b: Reminder): boolean {
@@ -196,40 +135,12 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
     for (const event of eventsRef.current) {
       currentEvents.set(event.id, event)
-      for (let index = 0; index < (event.alarms?.length ?? 0); index++) {
-        const timing = alarmTiming(event, index)
-        if (!timing) continue
-        let occurrences = [singleOccurrence(event)]
-        if (timing.absoluteAt === undefined && event.recurrenceRule) {
-          // End anchors can belong to starts before the window. The margin covers nominal
-          // durations that change across an offset transition.
-          const length = timing.relatedEnd ? event.endDate.getTime() - event.startDate.getTime() : 0
-          const margin = timing.relatedEnd ? 2 * NOTIFICATION_LOOKAHEAD_MS : 0
-          const start = new Date(now - timing.offset - length - margin)
-          const end = new Date(now + NOTIFICATION_MAX_FUTURE_MS - timing.offset - length + margin)
-          if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) continue
-          try {
-            // Overrides have their own duration. Match their actual end against the alarm
-            // window without expanding the whole series across its potentially long duration.
-            const overrideRange = timing.relatedEnd ? {
-              start: new Date(now - timing.offset),
-              end: new Date(now + NOTIFICATION_MAX_FUTURE_MS - timing.offset),
-            } : undefined
-            occurrences = expandAlarmOccurrences(event, { start, end }, overrideRange)
-          } catch {
-            // Keep the base occurrence when the series cannot be expanded.
-          }
-        }
-        for (const occurrence of occurrences) {
-          const reminder = makeReminder(event, index, timing, occurrence)
-          const { id, triggerAt } = reminder
-          if (triggerAt > now && triggerAt < now + NOTIFICATION_LOOKAHEAD_MS) desired.set(id, reminder)
-          if (triggerAt > now && triggerAt < now + NOTIFICATION_MAX_FUTURE_MS) {
-            const handle = handles.current.get(id) ?? crypto.randomUUID()
-            nextHandles.set(id, handle)
-            swAlarmData.push({ id: handle, title: occurrence.title, triggerAt })
-          }
-        }
+      for (const reminder of reminderOccurrences(event, now, now + NOTIFICATION_MAX_FUTURE_MS)) {
+        const { id, triggerAt, occurrence } = reminder
+        if (triggerAt < now + NOTIFICATION_LOOKAHEAD_MS) desired.set(id, notification(event, reminder))
+        const handle = handles.current.get(id) ?? crypto.randomUUID()
+        nextHandles.set(id, handle)
+        swAlarmData.push({ id: handle, title: occurrence.title, triggerAt })
       }
     }
 
@@ -239,8 +150,11 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     for (const [id, entry] of timers) {
       if (entry.reminder.triggerAt <= now && !desired.has(id)) {
         const event = currentEvents.get(entry.reminder.event.id)
-        const current = event && checkOverdue(entry.reminder, event)
-        if (current) desired.set(id, current)
+        if (event === entry.reminder.event) desired.set(id, entry.reminder)
+        else if (event) {
+          const current = checkOverdue(entry.reminder, event)
+          if (current) desired.set(id, notification(event, current))
+        }
       }
       const current = desired.get(id)
       if (current && matchesNotification(entry.reminder, current)) {
