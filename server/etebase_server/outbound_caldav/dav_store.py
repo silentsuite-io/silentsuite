@@ -16,6 +16,7 @@ from .service import (
     COMMITTED,
     PENDING,
     ShareError,
+    UncertainSource,
     booking_allowed,
     booking_etag,
     clean_database,
@@ -26,11 +27,13 @@ from .service import (
     grant_sources,
     grant_tokens,
     held_bookings,
+    item_pending,
     live_sources,
     lock_source_and_grant,
     merge_busy,
     native_revision,
     password_verifier,
+    pending_usage,
     purge_bookings,
     served_busy,
     source_specs,
@@ -39,14 +42,29 @@ from .service import (
 )
 
 
+class AccessUnavailable(Exception):
+    """A verified DAV request must retry after a temporary access or provider failure."""
+
+    def __init__(self, grant_id=None):
+        super().__init__()
+        self.grant_id = grant_id
+
+
+def retryable_access(error: ShareError) -> bool:
+    # A provider may already have accepted the write when read-back becomes uncertain.
+    return error.code == "access_unavailable" or isinstance(error, UncertainSource)
+
+
 @clean_database
-def authenticate(username, password):
+def authenticate(username, password, *, version=1):
+    if version not in (1, 2) or (version == 2 and not config.v2_enabled()):
+        return None
     if not config.enabled_origin() or not isinstance(username, str) or not isinstance(password, str):
         return None
     if len(username) != 43 or len(password) != 43 or not username.isascii() or not password.isascii():
         return None
     grant = (
-        Grant.objects.filter(username=username, pairing__isnull=True)
+        Grant.objects.filter(contract_version=version, username=username, pairing__isnull=True)
         .only("salt", "verifier", "owner_id", "source_id").first()
     )
     # Do the same digest and comparison even for a missing principal.
@@ -54,6 +72,15 @@ def authenticate(username, password):
     verifier = bytes(grant.verifier) if grant else bytes(32)
     if not hmac.compare_digest(password_verifier(salt, password), verifier) or grant is None:
         return None
+    if version == 2:
+        try:
+            with transaction.atomic():
+                _, active = lock_source_and_grant(grant.pk, version=2)
+                return str(grant.pk) if active else None
+        except ShareError as error:
+            if retryable_access(error):
+                raise AccessUnavailable(str(grant.pk)) from None
+            return None
     if live_sources(grant.owner_id).filter(pk=grant.source_id).exists():
         return str(grant.pk)
     return None
@@ -64,17 +91,17 @@ def snapshot(grantId):
     if not config.enabled_origin():
         return None
     grant_id = grant_uuid(grantId)
-    grant = Grant.objects.select_related("source").filter(pk=grant_id).first()
+    grant = Grant.objects.select_related("source").filter(pk=grant_id, contract_version=1).first()
     if grant is None:
         return None
     if grant.mode == "full":
         return full_snapshot(grant)
 
     with transaction.atomic():
-        grant = Grant.objects.select_for_update().filter(pk=grant_id).first()
-        if grant is None:
+        try:
+            source, grant = lock_source_and_grant(grant_id)
+        except ShareError:
             return None
-        source = live_sources(grant.owner_id).filter(pk=grant.source_id).first()
         if source is None:
             return None
         now = timezone.now()
@@ -103,6 +130,8 @@ def snapshot(grantId):
 
 
 def full_snapshot(grant):
+    if grant.contract_version != 1:
+        return None
     _, token = grant_tokens(grant)
     is_fresh = fresh(grant, token, timezone.now())
     groups = {}
@@ -114,7 +143,7 @@ def full_snapshot(grant):
         # A concurrent publication, intent commit or native edit can race the
         # unlocked read. Recheck both guards after materializing the bytes.
         _, token = grant_tokens(grant)
-        current = Grant.objects.filter(pk=grant.pk, generation=grant.generation).exists()
+        current = Grant.objects.filter(pk=grant.pk, contract_version=1, generation=grant.generation).exists()
         is_fresh = current and fresh(grant, token, timezone.now())
         if is_fresh:
             for row in rows:
@@ -142,7 +171,7 @@ def outcome(intent):
 
 
 def replay(history, fingerprint, source, resource, now, scheduler=False):
-    matches = history.filter(status__in=COMMITTED, retain_until__gt=now)
+    matches = history.filter(grant__contract_version=1, status__in=COMMITTED, retain_until__gt=now)
     receipt = matches.filter(fingerprint=fingerprint).order_by("-finished_at", "-pk").first()
     if receipt is None:
         return None
@@ -382,6 +411,8 @@ def _stage(grant_id, collection, href, method, object_uid, ics, if_match, if_non
                 return {"status": 412}
             if method == "PUT" and object_uid != resource.uid:
                 return {"status": 409}
+            if item_pending(grant.owner_id, source.uid, resource.native_uid):
+                return {"status": 409}
             revision = native_revision(source, resource.native_uid)
             if revision is None or revision.deleted or revision.uid != resource.native_etag:
                 grant.conflicted = True
@@ -405,7 +436,7 @@ def _stage(grant_id, collection, href, method, object_uid, ics, if_match, if_non
         local = active.filter(grant=grant).aggregate(count=Count("pk"), size=Sum("size"))
         if (
             active.count() >= config.MAX_PENDING
-            or active.filter(grant__owner_id=grant.owner_id).count() >= config.MAX_PENDING_PER_OWNER
+            or pending_usage(grant.owner_id)[0] >= config.MAX_PENDING_PER_OWNER
             or local["count"] >= config.MAX_PENDING_PER_GRANT
             or (local["size"] or 0) + size > config.MAX_PENDING_BYTES_PER_GRANT
             or intents.filter(retain_until__gt=now).count() >= config.MAX_RECEIPTS_PER_GRANT
@@ -448,7 +479,7 @@ def stage(grantId, collection, href, method, uid, ics, ifMatch, ifNoneMatch, *, 
 
 
 def _scoped_intent(grant_id, intent_id):
-    grant = Grant.objects.filter(pk=grant_id).only("owner_id", "source_id").first()
+    grant = Grant.objects.filter(pk=grant_id, contract_version=1).only("owner_id", "source_id").first()
     if grant is None or not live_sources(grant.owner_id).filter(pk=grant.source_id).exists():
         return None
     return Intent.objects.filter(pk=intent_id, grant=grant).defer("ics", "uid", "href").first()

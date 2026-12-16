@@ -1,0 +1,61 @@
+# Source example only. Read README.md before combining with self-host/docker-compose.yml.
+# External ingress and egress controls are mandatory. The profile is off by default.
+# Never use managed upgrades while enabled. Before any update, backup or restore,
+# run hosted_caldav_worker --rollback, then stop and remove every worker.
+# Isolate restored databases and roll back again before reconnecting any service.
+# Permanently block old worker networks and credentials. Nonempty recovery is unsupported.
+x-calendar-environment: &calendar-environment
+  ETEBASE_HOSTED_CALDAV_ENABLED: ${ETEBASE_HOSTED_CALDAV_ENABLED:?Explicit choice required}
+  ETEBASE_HOSTED_CALDAV_SAFE_INGRESS: ${ETEBASE_HOSTED_CALDAV_SAFE_INGRESS:?Verify ingress first}
+  ETEBASE_HOSTED_CALDAV_ISOLATED_EGRESS: ${ETEBASE_HOSTED_CALDAV_ISOLATED_EGRESS:?Verify egress first}
+  ETEBASE_HOSTED_CALDAV_ORIGIN: ${ETEBASE_HOSTED_CALDAV_ORIGIN:?Exact HTTPS API origin required}
+  ETEBASE_HOSTED_CALDAV_WEB_ORIGIN: ${ETEBASE_HOSTED_CALDAV_WEB_ORIGIN:?Exact HTTPS web origin required}
+  ETEBASE_HOSTED_CALDAV_DEPLOYMENT: ${ETEBASE_HOSTED_CALDAV_DEPLOYMENT:?Stable deployment identity required}
+  ETEBASE_HOSTED_CALDAV_KEYRING: /run/connected-calendars/keyring.json
+
+x-calendar-keyring: &calendar-keyring
+  type: bind
+  source: ${CALENDAR_KEYRING_FILE:?Absolute path to the dedicated keyring required}
+  target: /run/connected-calendars/keyring.json
+  read_only: true
+  bind:
+    create_host_path: false
+
+services:
+  server:
+    environment: *calendar-environment
+    volumes:
+      - *calendar-keyring
+
+  calendar-worker:
+    profiles: [connected-calendars]
+    image: ${SILENTSUITE_SERVER_IMAGE:?Same verified server image digest required}
+    command: ["python", "manage.py", "hosted_caldav_worker"]
+    user: "101:102"
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      server:
+        condition: service_healthy
+    networks: [silentsuite]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    environment: *calendar-environment
+    volumes:
+      - *calendar-keyring
+      - type: bind
+        source: ./etebase-server.ini
+        target: /etc/etebase-server/etebase-server.ini
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CALENDAR_WORKER_SECRET_FILE:?Absolute path to the separate worker Django secret required}
+        target: /data/secret.txt
+        read_only: true
+        bind:
+          create_host_path: false

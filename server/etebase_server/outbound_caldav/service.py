@@ -3,13 +3,15 @@ import hashlib
 import json
 import secrets
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import timedelta
 from functools import wraps
 from uuid import UUID
 
 from django.db import connections, transaction
-from django.db.models import Exists, F, Max, OuterRef, Q, Subquery, Value
+from django.db.models import Count, Exists, F, Max, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, Greatest
+from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
 from etebase_server.django import models as native
@@ -17,7 +19,7 @@ from etebase_server.fastapi.db_hack import django_db_cleanup
 
 from . import config
 from .kinds import collection_name, resource_kind
-from .models import Grant, Intent, Pairing, Resource
+from .models import Grant, GrantSource, Intent, Journal, Pairing, Reservation, Resource
 from .schema import utc_instant, utc_string
 
 PENDING = 102
@@ -30,6 +32,13 @@ class ShareError(Exception):
         self.status = status
         self.code = code
         self.retry = retry
+
+
+class UncertainSource(ShareError):
+    """A stale scope whose provider can recover without a new login."""
+
+    def __init__(self):
+        super().__init__(409, "stale")
 
 
 def missing():
@@ -115,38 +124,127 @@ def live_sources(owner_id):
     )
 
 
-def grant_reference(grant_id, *, owner_id=None):
-    query = Grant.objects.filter(pk=grant_id)
+def grant_reference(grant_id, *, owner_id=None, version=1):
+    query = Grant.objects.filter(pk=grant_id, contract_version=version)
     if owner_id is not None:
         query = query.filter(owner_id=owner_id)
-    return query.values("source_id", "owner_id", "busy_source_uids", "extra_sources").first()
+    return query.values("source_id", "hosted_source_id", "owner_id", "busy_source_uids", "extra_sources").first()
 
 
-def lock_source_and_grant(grant_id, *, owner_id=None):
-    reference = grant_reference(grant_id, owner_id=owner_id)
+def lock_owner(owner_id):
+    from django.contrib.auth import get_user_model
+
+    from etebase_server.hosted_caldav.models import DeploymentGate
+
+    db = connections["default"]
+    if db.vendor == "postgresql":
+        table = db.ops.quote_name(DeploymentGate._meta.db_table)
+        with db.cursor() as cursor:
+            cursor.execute(f"SELECT id FROM {table} WHERE id = 1 FOR SHARE")
+    owner = get_user_model().objects.select_for_update().filter(pk=owner_id).first()
+    if owner is None:
+        raise missing()
+    return owner
+
+
+def lock_grants(owner_id, *, native_uids=(), hosted_ids=()):
+    """Resolve the bounded owner set after locking its admission point, never target first."""
+    from etebase_server.hosted_caldav.models import Source
+
+    owner = lock_owner(owner_id)
+    grants = Grant.objects.filter(owner_id=owner_id)
+    bindings = GrantSource.objects.filter(grant__owner_id=owner_id)
+    native_ids = set(grants.values_list("source_id", flat=True))
+    native_ids.update(bindings.values_list("native_source_id", flat=True))
+    hosted = set(bindings.values_list("hosted_source_id", flat=True)) | set(hosted_ids)
+    uids = set(native_uids)
+    for busy, extra in grants.filter(contract_version=1).values_list("busy_source_uids", "extra_sources"):
+        uids.update(busy)
+        uids.update(row["uid"] for row in extra)
+    list(Source.objects.select_for_update().filter(owner_id=owner_id, pk__in=hosted).order_by("pk"))
+    list(native.Collection.objects.select_for_update().filter(
+        Q(pk__in=native_ids) | Q(uid__in=uids), owner_id=owner_id
+    ).order_by("pk"))
+    locked = list(grants.select_for_update().order_by("pk"))
+    list(bindings.select_for_update(of=("self",)).order_by("pk"))
+    # The operation may be an ordinary v1 request after v2 admission closed.
+    expired = Reservation.objects.filter(owner_id=owner_id, mapping__isnull=True, end__lte=timezone.now())
+    if expired.exists():
+        expired.delete()
+    return owner, locked
+
+
+def lock_source_and_grant(grant_id, *, owner_id=None, version=1):
+    reference = grant_reference(grant_id, owner_id=owner_id, version=version)
     if reference is None:
         raise missing()
-    # Caller holds the native stoken lock when writing native or publication
-    # state. A DAV stage takes only its admission lock before locking the source.
-    # Native writes lock their collection row, so locking every covered source
-    # (in key order, before the grant) settles them for a booking decision.
-    rows = list(
-        live_sources(reference["owner_id"])
-        .select_for_update(of=("self",))
-        .filter(Q(pk=reference["source_id"]) | Q(uid__in=[
-            *reference["busy_source_uids"], *(source["uid"] for source in reference["extra_sources"])
-        ]))
-        .order_by("pk")
-    )
-    source = next((row for row in rows if row.pk == reference["source_id"]), None)
-    grant = (
-        Grant.objects.select_for_update()
-        .filter(pk=grant_id, source_id=reference["source_id"], owner_id=reference["owner_id"])
-        .first()
-    )
+    owner, grants = lock_grants(reference["owner_id"])
+    grant = next((g for g in grants if g.pk == uid(grant_id) and g.contract_version == version), None)
     if grant is None:
         raise missing()
-    return source, grant
+    if version == 2:
+        if not owner.is_active or not grant.active or not config.v2_enabled():
+            raise missing()
+        return resolve_scope(grant).sources[0], grant
+    return live_sources(owner.pk).filter(pk=grant.source_id).first(), grant
+
+
+@dataclass(frozen=True)
+class Scope:
+    keys: tuple
+    destination: tuple | None
+    sources: tuple
+
+
+def resolve_scope(grant, *, proposing=False):
+    if grant.contract_version == 2:
+        from .grants_v2 import validated_scope
+
+        return validated_scope(grant, proposing=proposing)
+    if grant.contract_version != 1:
+        raise missing()
+    sources = grant_sources(grant)
+    keys = tuple(("native", value) for value, _ in sources)
+    destination = keys[0] if grant.mode == "scheduler" and grant.access_level == "read_write" else None
+    return Scope(keys, destination, tuple(source for _, source in sources))
+
+
+def blocked_by_journal(grant):
+    if grant.mode != "scheduler":
+        return False
+    # A full proposal may change an event time even though the encrypted
+    # collection has not advanced yet. No scheduler may republish over it.
+    pending = Journal.objects.filter(grant__owner_id=grant.owner_id, grant__mode="full")
+    if not pending.exists():
+        return False
+    selected = set(resolve_scope(grant).keys)
+    for entry in pending.select_related("grant"):
+        try:
+            scope = resolve_scope(entry.grant)
+            if scope.keys[entry.source_index] in selected:
+                return True
+        except (ShareError, IndexError):
+            return True
+    return False
+
+
+def pending_usage(owner_id):
+    queries = (
+        Intent.objects.filter(grant__owner_id=owner_id, status=PENDING, expires_at__gt=timezone.now()),
+        Journal.objects.filter(grant__owner_id=owner_id),
+    )
+    counts = [query.aggregate(n=Count("pk"), size=Sum("size")) for query in queries]
+    return sum(row["n"] for row in counts), sum(row["size"] or 0 for row in counts)
+
+
+def item_pending(owner_id, collection_uid, native_uid):
+    if Journal.objects.filter(grant__owner_id=owner_id, item_digest=digest(collection_uid, native_uid)).exists():
+        return True
+    intents = Intent.objects.filter(
+        grant__owner_id=owner_id, grant__contract_version=1, native_uid=native_uid,
+        status=PENDING, expires_at__gt=timezone.now(),
+    ).select_related("grant__source")
+    return any(source_specs(row.grant)[row.source_index][0] == collection_uid for row in intents)
 
 
 def current_token(source) -> str | None:
@@ -186,6 +284,8 @@ def native_revision(source, native_uid):
 
 
 def source_specs(grant):
+    if grant.contract_version != 1:
+        return [(value, "events") for _, value in resolve_scope(grant).keys]
     return [
         (grant.source.uid, grant.source_kind),
         *((source["uid"], source["kind"]) for source in grant.extra_sources),
@@ -198,6 +298,8 @@ def needs_kinds(grant):
 
 
 def supports_grant(grant, kinds, availability):
+    if grant.contract_version != 1:
+        return False
     # Older kinds-aware clients reject the entire list on an unknown scheduler access level.
     if grant.mode == "scheduler" and grant.access_level == "read_only":
         return kinds and availability
@@ -213,6 +315,9 @@ def require_kinds(grant, kinds, *, availability=False, revoke=False):
 
 def grant_sources(grant):
     """The grant's sources, destination first, each live collection or None."""
+    if grant.contract_version != 1:
+        scope = resolve_scope(grant)
+        return [(key[1], source) for key, source in zip(scope.keys, scope.sources, strict=True)]
     uids = [source_uid for source_uid, _ in source_specs(grant)]
     live = {source.uid: source for source in live_sources(grant.owner_id).filter(uid__in=uids)}
     return [(source_uid, live.get(source_uid)) for source_uid in uids]
@@ -231,12 +336,22 @@ def composite_token(tokens):
 
 
 def grant_tokens(grant):
+    if grant.contract_version != 1:
+        from .grants_v2 import tokens_for
+
+        return tokens_for(resolve_scope(grant))
     tokens = [(source_uid, current_token(source)) for source_uid, source in grant_sources(grant)]
     return tokens, composite_token(tokens)
 
 
 def fresh(grant, token, now):
+    if grant.contract_version != 1:
+        from .grants_v2 import is_fresh
+
+        return is_fresh(grant, token, now)
     if grant.mode == "scheduler":
+        if blocked_by_journal(grant):
+            return False
         # No lease: the publication holds until a covered calendar changes. Served
         # busy time also includes every server-held booking (served_busy), so no
         # owner app needs to be online to keep it correct.
@@ -401,12 +516,15 @@ def copy_changes(rows):
 
 def held_bookings(owner_id, source_uids, now, exclude=None):
     """Live server-held bookings of any of the owner's scheduler shares landing in these calendars."""
+    keys = {("native", value) if isinstance(value, str) else tuple(value) for value in source_uids}
+    native_uids = [value for origin, value in keys if origin == "native"]
     rows = list(
         Resource.objects.filter(
             grant__owner_id=owner_id,
+            grant__contract_version=1,
             grant__mode="scheduler",
             grant__access_level="read_write",
-            grant__source__uid__in=source_uids,
+            grant__source__uid__in=native_uids,
             cancelled=False,
             booking_start__isnull=False,
             booking_end__gt=now,
@@ -418,15 +536,38 @@ def held_bookings(owner_id, source_uids, now, exclude=None):
     # A copy the owner edited or deleted leaves the union: the owner's calendar is
     # then the source of busy time. Any other booking stays busy, even if its copy
     # was refused, so a refused copy cannot reopen an accepted slot.
-    return [(start, end) for pk, _, _, _, _, start, end in rows if pk not in changed]
+    intervals = [(start, end) for pk, _, _, _, _, start, end in rows if pk not in changed]
+    holds = Reservation.objects.filter(owner_id=owner_id, end__gt=now)
+    if exclude is not None:
+        holds = holds.exclude(mapping_id=exclude)
+    for hold in holds:
+        if not isinstance(hold.scope, list) or not hold.scope or any(
+            not isinstance(key, list) or len(key) != 2 or key[0] not in ("native", "hosted")
+            or not isinstance(key[1], str) for key in hold.scope
+        ):
+            raise ShareError(503, "unavailable", retry=1)
+        if keys.intersection(map(tuple, hold.scope)):
+            intervals.append((hold.start, hold.end))
+    return intervals
 
 
 def served_busy(grant, source_uids, now):
-    return merge_busy(grant, grant.busy, held_bookings(grant.owner_id, source_uids, now), now)
+    if grant.contract_version == 2:
+        from .dav_v2 import merged_busy
+
+        source_uids = resolve_scope(grant).keys
+        published = merged_busy(grant, now)
+    else:
+        published = grant.busy
+    return merge_busy(grant, published, held_bookings(grant.owner_id, source_uids, now), now)
 
 
 def purge_bookings(grant, now):
     """Lazily drop readable booking copies that are no longer needed. Caller holds the grant lock."""
+    if grant.contract_version == 2:
+        from .grants_v2 import purge_ended
+
+        return purge_ended(grant, now)
     if grant.mode != "scheduler" or grant.access_level == "read_only":
         return
     rows = Resource.objects.filter(grant=grant)

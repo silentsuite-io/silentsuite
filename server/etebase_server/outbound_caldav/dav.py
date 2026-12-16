@@ -23,15 +23,16 @@ from starlette.responses import Response
 
 from etebase_server.fastapi.request_limits import bounded_request, json_invalid_length, json_too_large
 
-from . import dav_store, rate_limit
+from . import config, dav_store, dav_v2_store, rate_limit
 from .dav_ical import UnsupportedTimeFilter, expand_booking, ical_utc, matches_time, overlaps
+from .dav_store import AccessUnavailable
 from .dav_xml import (
-    A,
     ADDRESS_REPORTS,
-    C,
-    D,
     MAX_XML_BYTES,
     REPORTS,
+    A,
+    C,
+    D,
     DavError,
     Properties,
     Report,
@@ -39,8 +40,8 @@ from .dav_xml import (
     missing_response,
     multistatus,
     parse_report,
-    propfind_properties,
     property_value,
+    propfind_properties,
     resource_response,
 )
 from .kinds import VCARD_VERSIONS, ResourceKind, card_identity, collection_name, resource_kind
@@ -92,13 +93,18 @@ class Resource:
 class Scope:
     grant_id: str | UUID
     snapshot: dict
+    base: str = BASE
+
+    @property
+    def store(self):
+        return dav_store if self.base == BASE else dav_v2_store
 
     @property
     def principal(self):
-        return f"{BASE}principals/{self.grant_id}/"
+        return f"{self.base}principals/{self.grant_id}/"
 
     def home(self, name):
-        return f"{BASE}{name}/{self.grant_id}/"
+        return f"{self.base}{name}/{self.grant_id}/"
 
     @cached_property
     def collections(self):
@@ -184,7 +190,7 @@ def _basic_auth(request: Request) -> tuple[str, str] | None:
 
 
 def _target(scope: Scope, path: str) -> Target:
-    if path == BASE:
+    if path == scope.base:
         return Target(path, "base")
     if path == scope.principal:
         return Target(path, "principal")
@@ -279,7 +285,7 @@ async def _write(request: Request, scope: Scope, target: Target) -> Response:
         wall_deadline = datetime.now(UTC) + timedelta(seconds=WAIT_SECONDS)
         deadline = time.monotonic() + WAIT_SECONDS
         result = await run_in_threadpool(
-            dav_store.stage,
+            scope.store.stage,
             scope.grant_id,
             target.collection,
             target.name,
@@ -297,11 +303,11 @@ async def _write(request: Request, scope: Scope, target: Target) -> Response:
             await asyncio.sleep(min(POLL_SECONDS, remaining))
             if time.monotonic() >= deadline:
                 break
-            result = await run_in_threadpool(dav_store.result, scope.grant_id, intent_id)
+            result = await run_in_threadpool(scope.store.result, scope.grant_id, intent_id)
             if result["status"] != 102:
                 return _http_write_result(result)
         # Reconcile with the durable receipt even if the request's local clock ran out.
-        result = await run_in_threadpool(dav_store.result, scope.grant_id, intent_id, expire=True)
+        result = await run_in_threadpool(scope.store.result, scope.grant_id, intent_id, expire=True)
         return _http_write_result(result)
     finally:
         WAITERS.release()
@@ -460,7 +466,7 @@ def _propfind(
     return multistatus(rows())
 
 
-def _canonical_href(value: str) -> str:
+def _canonical_href(value: str, base=BASE) -> str:
     if not value.isascii() or any(ch.isspace() for ch in value) or any(ch in value for ch in "%?#\\"):
         raise DavError(400)
     try:
@@ -470,7 +476,7 @@ def _canonical_href(value: str) -> str:
             if parts.scheme != "https" or parts.netloc.lower() != origin.netloc.lower():
                 raise DavError(400)
         path = parts.path
-        if not path.startswith(BASE) or not re.fullmatch(r"/[A-Za-z0-9/._~-]+", path):
+        if not path.startswith(base) or not re.fullmatch(r"/[A-Za-z0-9/._~-]+", path):
             raise DavError(400)
         if any(segment in ("", ".", "..") for segment in path[1:].split("/")):
             raise DavError(400)
@@ -492,7 +498,7 @@ def _expanded_resource(resource: Resource, target: Target, snapshot: dict, props
 
 
 def _multiget_rows(scope: Scope, target: Target, report: Report, members: dict[str, Resource], fresh: bool):
-    paths = dict.fromkeys(_canonical_href(href) for href in report.hrefs)
+    paths = dict.fromkeys(_canonical_href(href, scope.base) for href in report.hrefs)
     if target.is_object and list(paths) != [target.href]:
         raise DavError(400)
     if target.collection == "busy" and not fresh:
@@ -595,6 +601,31 @@ def _read_object(request: Request, resource: Resource) -> Response:
     return Response(data if request.method == "GET" else b"", headers=headers, media_type=resource.representation.media_type)
 
 
+async def _limit(grant_id):
+    admitted = await rate_limit.take(grant_id)
+    if admitted is None:
+        raise DavError(503)
+    if not admitted:
+        return Response(status_code=429, headers={"Retry-After": "1"})
+    return None
+
+
+async def _authenticate(request, store):
+    credentials = _basic_auth(request)
+    if not credentials:
+        return None, None
+    try:
+        grant_id = await run_in_threadpool(store.authenticate, *credentials)
+    except AccessUnavailable as error:
+        # Charge verified credentials even when their hosted lease has lapsed.
+        if limited := await _limit(error.grant_id):
+            return None, limited
+        raise
+    if grant_id is not None:
+        return grant_id, await _limit(grant_id)
+    return None, None
+
+
 async def _dispatch(request: Request) -> Response:
     path = request.scope["path"]
     raw_path = request.scope.get("raw_path")
@@ -604,18 +635,29 @@ async def _dispatch(request: Request) -> Response:
         raise DavError(404)
     if path in (WELL_KNOWN, WELL_KNOWN_CARD):
         if request.method in ("GET", "HEAD", "OPTIONS", "PROPFIND"):
-            return Response(status_code=307, headers={"Location": BASE})
+            # Some clients probe the well-known URL even with an explicit DAV
+            # address. Only a verified calendar credential may select v2 here.
+            destination = BASE
+            if path == WELL_KNOWN and config.v2_enabled():
+                verified, limited = await _authenticate(request, dav_v2_store)
+                if limited:
+                    return limited
+                if verified:
+                    destination = config.DAV_V2_BASE
+            return Response(status_code=307, headers={"Location": destination})
         return Response(status_code=405, headers={"Allow": "GET, HEAD, OPTIONS, PROPFIND"})
 
-    credentials = _basic_auth(request)
-    grant_id = await run_in_threadpool(dav_store.authenticate, *credentials) if credentials else None
+    v2 = path.startswith(config.DAV_V2_BASE) or path == config.DAV_V2_BASE.rstrip("/")
+    if v2 and not config.v2_enabled():
+        raise DavError(404)
+    base = config.DAV_V2_BASE if v2 else BASE
+    store = dav_v2_store if v2 else dav_store
+    grant_id, limited = await _authenticate(request, store)
+    if limited:
+        return limited
     if grant_id is None:
-        return Response(status_code=401, headers=CHALLENGE)
-    admitted = await rate_limit.take(grant_id)
-    if admitted is None:
-        raise DavError(503)
-    if not admitted:
-        return Response(status_code=429, headers={"Retry-After": "1"})
+        challenge = {"WWW-Authenticate": 'Basic realm="SilentSuite CalDAV v2"'} if v2 else CHALLENGE
+        return Response(status_code=401, headers=challenge)
     # Finish any client-controlled body read before checking freshness and
     # taking a copy. A slow XML upload must not extend an old read decision.
     method = request.method
@@ -635,16 +677,16 @@ async def _dispatch(request: Request) -> Response:
                 report = await run_in_threadpool(parse_report, body)
         except DavError as error:
             xml_error = error
-    snapshot = await run_in_threadpool(dav_store.snapshot, grant_id)
+    snapshot = await run_in_threadpool(store.snapshot, grant_id)
     if snapshot is None:
         raise DavError(404)
-    scope = Scope(grant_id, snapshot)
+    scope = Scope(grant_id, snapshot, base)
     if scope.read_only and method in (*WRITE_METHODS, "MKCOL") and (
-        path in (BASE, BASE.rstrip("/"), scope.principal)
+        path in (base, base.rstrip("/"), scope.principal)
         or any(path.startswith(scope.home(home)) for home in scope.homes)
     ):
         raise DavError(403, D + "need-privileges")
-    target = _target(scope, BASE if path == BASE.rstrip("/") else path)
+    target = _target(scope, base if path == base.rstrip("/") else path)
     homes = (target.representation.home,) if target.representation else (target.home,) if target.home else scope.homes
     features = ["1"]
     if "calendars" in homes:
@@ -662,7 +704,7 @@ async def _dispatch(request: Request) -> Response:
             if not stale_full:
                 raise
             return Response(status_code=503, headers=RETRY)
-    if stale_full:
+    if stale_full or (v2 and target.collection == "bookings" and not snapshot["fresh"]):
         return Response(status_code=503, headers=RETRY)
     if method not in target.methods:
         return Response(status_code=405, headers={"Allow": ", ".join(target.methods)})
@@ -685,6 +727,8 @@ async def _dispatch(request: Request) -> Response:
 
 @router.api_route(WELL_KNOWN, methods=ROUTED_METHODS, include_in_schema=False)
 @router.api_route(WELL_KNOWN_CARD, methods=ROUTED_METHODS, include_in_schema=False)
+@router.api_route(config.DAV_V2_BASE.rstrip("/"), methods=ROUTED_METHODS, include_in_schema=False)
+@router.api_route(config.DAV_V2_BASE + "{path_info:path}", methods=ROUTED_METHODS, include_in_schema=False)
 @router.api_route(BASE.rstrip("/"), methods=ROUTED_METHODS, include_in_schema=False)
 @router.api_route(BASE + "{path_info:path}", methods=ROUTED_METHODS, include_in_schema=False)
 async def dav(request: Request) -> Response:
@@ -692,13 +736,17 @@ async def dav(request: Request) -> Response:
         response = await _dispatch(request)
     except DavError as error:
         response = error_response(error)
+    except AccessUnavailable:
+        response = Response(status_code=503, headers={"Retry-After": "60"})
+    except dav_v2_store.Unavailable:
+        response = Response(status_code=503)
     for header, value in DAV_HEADERS.items():
         response.headers[header] = value
     if request.scope["path"] == WELL_KNOWN_CARD:
         response.headers["DAV"] = "1, addressbook"
     elif hasattr(request.state, "outbound_dav_features"):
         response.headers["DAV"] = request.state.outbound_dav_features
-    if response.status_code == 503:
+    if response.status_code == 503 and "Retry-After" not in response.headers:
         response.headers.update(RETRY)
     if request.method == "HEAD":
         response.body = b""

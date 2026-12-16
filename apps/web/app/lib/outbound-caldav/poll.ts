@@ -1,3 +1,5 @@
+import type { ListedGrant } from './grants-v2'
+import { publishCalendarGrant } from './publish-v2'
 import { ControlError, type Grant } from './control'
 import type { SourceKind } from './kinds'
 import { enforceApproval, hasLiveWork, nextWork, processWork, refreshSnapshot, refusedGrants, type PublisherContext } from './publisher'
@@ -19,6 +21,9 @@ export interface PublisherStatus {
   kinds?: readonly SourceKind[]
   agentPairing?: boolean
   availabilityOnly?: boolean
+  grantsV2?: boolean
+  manageGrantsV2?: boolean
+  calendarGrants?: ListedGrant[]
 }
 
 // What the owner's approval covers; a share is checked again when this changes.
@@ -50,6 +55,33 @@ export function startPolling(
   let kinds: readonly SourceKind[] | undefined
   let agentPairing: boolean | undefined
   let availabilityOnly: boolean | undefined
+  let grantsV2 = false
+  let manageGrantsV2 = false
+  let calendarGrants: ListedGrant[] | undefined
+  let nextCalendarRead = 0
+  let publishingCalendars = false
+  async function calendars() {
+    if (publishingCalendars || Date.now() < nextCalendarRead) return
+    publishingCalendars = true
+    try {
+      const listed = await control.calendars.list()
+      assertCurrent()
+      calendarGrants = listed
+      if (!grantsV2) return
+      for (const grant of listed) {
+        if (stopped || signal.aborted) return
+        if ('sources' in grant && (grant.pending || grant.phase === 'stale')) {
+          // A blocked calendar must never interrupt the lease renewal of unrelated shares.
+          await publishCalendarGrant(context, grant).catch(() => undefined)
+        }
+      }
+    } catch {
+      calendarGrants = undefined
+    } finally {
+      nextCalendarRead = Date.now() + 10_000
+      publishingCalendars = false
+    }
+  }
   let listing = false
   let enabled = passive
   let stopped = false
@@ -125,12 +157,15 @@ export function startPolling(
         kinds = capability.kinds
         agentPairing = capability.agentPairing
         availabilityOnly = capability.availabilityOnly
+        grantsV2 = !!capability.grantsV2
+        manageGrantsV2 = !!capability.manageGrantsV2
         enabled = true
       }
       const listed = await control.list()
       assertCurrent()
       grants = listed
-      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly })
+      if (grantsV2 || manageGrantsV2) void calendars()
+      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants })
       const current = new Set(grants.map((grant) => grant.id))
       for (const known of [latestAttempt, checked, latestCheck]) for (const id of known.keys()) if (!current.has(id)) known.delete(id)
       const kept = passive ? grants.filter((grant) => grant.mode === 'scheduler') : grants
@@ -148,7 +183,7 @@ export function startPolling(
         stop()
       } else {
         // Keep known refusals with the cached grants, so a refused share never reads as published.
-        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly })
+        update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants })
       }
     } finally {
       listing = false

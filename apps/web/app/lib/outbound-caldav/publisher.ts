@@ -7,6 +7,7 @@ import { serializeNativeItem, type NativeAccount, type NativeItemManager } from 
 
 export interface PublisherContext {
   account: NativeAccount
+  owner?: { origin: string; userId: string; fingerprint: string }
   control: OwnerControl
   assertCurrent: AssertCurrent
   assertSourcesIdle: (sources: readonly GrantSource[]) => Promise<void>
@@ -71,7 +72,7 @@ export async function enforceApproval(context: CopyContext, grant: Grant): Promi
 }
 
 /** Read each source from scratch at the native token reported for that collection. */
-async function scan(context: CopyContext, sources: readonly GrantSource[], shareWideLimit = false, growing?: string) {
+export async function scan(context: CopyContext, sources: readonly GrantSource[], shareWideLimit = false, growing?: string) {
   const { assertCurrent, account } = context
   assertCurrent()
   await context.assertSourcesIdle(sources)

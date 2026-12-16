@@ -1,5 +1,6 @@
 """Opt-in Cal.diy interop across the real TLS, owner, DAV and native SDK routes."""
 
+import hashlib
 import os
 import socket
 import subprocess
@@ -17,7 +18,8 @@ _REPOSITORY = Path(__file__).resolve().parents[3]
     os.environ.get("ETEBASE_RUN_CALDAV_CONNECTOR") != "1",
     reason="requires the isolated outbound CalDAV interop job",
 )
-def test_pinned_caldiy_scheduler(transactional_db, settings):
+@pytest.mark.parametrize("version", ["v1", "v2"])
+def test_pinned_caldiy_scheduler(transactional_db, settings, monkeypatch, version):
     import uvicorn
 
     from etebase_server.fastapi.main import create_application
@@ -27,27 +29,50 @@ def test_pinned_caldiy_scheduler(transactional_db, settings):
     private_key = Path(os.environ["CALDAV_CONNECTOR_KEY"])
 
     writes = Counter()
+    accepted, fetched = [], []
+    root = "outbound-caldav-v2" if version == "v2" else "outbound-caldav"
 
     def observe_writes(app):
         async def traced_app(scope, receive, send):
             method = scope.get("method")
             parts = scope.get("path", "").split("/")
-            if method not in ("PUT", "DELETE") or len(parts) != 6 or parts[1:3] != ["outbound-caldav", "calendars"]:
+            if (len(parts) != 6 or parts[1:3] != [root, "calendars"]
+                    or method not in ("PUT", "DELETE", "GET")):
                 await app(scope, receive, send)
                 return
 
             collection = parts[4] if parts[4] in ("full", "busy", "bookings") else "unexpected"
 
+            captured = hashlib.sha256()
+
+            async def read():
+                request = await receive()
+                captured.update(request.get("body", b""))
+                return request
+
+            status = etag = None
+
             async def trace(send_message):
+                nonlocal status, etag
                 if send_message["type"] == "http.response.start":
+                    status = send_message["status"]
+                    etag = dict(send_message["headers"]).get(b"etag")
                     header_names = {name.lower() for name, _ in scope["headers"]}
                     conditional = "match" if b"if-match" in header_names else (
                         "none-match" if b"if-none-match" in header_names else "missing"
                     )
-                    writes[(method, collection, conditional, send_message["status"])] += 1
+                    if method != "GET":
+                        writes[(method, collection, conditional, status)] += 1
+                elif method == "GET":
+                    captured.update(send_message.get("body", b""))
                 await send(send_message)
 
-            await app(scope, receive, trace)
+            await app(scope, read, trace)
+            if version == "v2" and collection == "bookings":
+                if method == "PUT" and status in (201, 204):
+                    accepted.append((captured.digest(), etag))
+                if method == "GET" and status == 200:
+                    fetched.append((captured.digest(), etag))
 
         return traced_app
 
@@ -60,6 +85,12 @@ def test_pinned_caldiy_scheduler(transactional_db, settings):
         settings.ETEBASE_OUTBOUND_CALDAV_SAFE_INGRESS = True
         settings.ETEBASE_OUTBOUND_CALDAV_ORIGIN = origin
 
+        extra = {}
+        if version == "v2":
+            from .connector_hosted_fixture import install_provider
+
+            provider = install_provider(settings, monkeypatch, origin)
+            extra["CALDAV_CONNECTOR_DAY"] = provider.day.isoformat()
         app = observe_writes(create_application())
         server = uvicorn.Server(
             uvicorn.Config(
@@ -88,6 +119,7 @@ def test_pinned_caldiy_scheduler(transactional_db, settings):
                     str(_REPOSITORY),
                     str(prepared / "caldiy"),
                     origin,
+                    version,
                 ],
                 check=False,
                 timeout=110,
@@ -95,6 +127,7 @@ def test_pinned_caldiy_scheduler(transactional_db, settings):
                     "PATH": os.environ["PATH"],
                     "NODE_EXTRA_CA_CERTS": str(certificate),
                     "TZ": "UTC",
+                    **extra,
                 },
             )
             assert result.returncode == 0, "Pinned Cal.diy scenario failed"
@@ -103,8 +136,17 @@ def test_pinned_caldiy_scheduler(transactional_db, settings):
             thread.join(timeout=8)
             assert not thread.is_alive(), "Loopback TLS server failed to stop"
 
-    # Record only methods, collection kinds, conditional header presence and statuses.
+    # Compare request and response fingerprints locally. Never log the payloads.
     # An adapter return value can conceal failed or entirely absent writes.
+    if version == "v2":
+        assert writes["PUT", "bookings", "none-match", 201] == 2
+        assert writes["PUT", "bookings", "none-match", 409] == 4
+        assert writes["PUT", "bookings", "match", 204] == 1
+        assert writes["DELETE", "bookings", "match", 204] == 1
+        assert writes["DELETE", "bookings", "match", 412] == 1
+        assert len(accepted) == 3 and all(etag and (body, etag) in fetched for body, etag in accepted)
+        provider.verify()
+        return
     assert writes == {
         ("PUT", "bookings", "none-match", 201): 4,
         ("PUT", "bookings", "match", 204): 2,

@@ -66,3 +66,10 @@ def pairing_web_origin() -> str | None:
     ):
         return None
     return web
+
+
+DAV_V2_BASE = "/outbound-caldav-v2/"
+
+
+def v2_enabled():
+    return bool(enabled_origin() and getattr(settings, "ETEBASE_OUTBOUND_CALDAV_GRANTS_V2_ENABLED", False) is True)

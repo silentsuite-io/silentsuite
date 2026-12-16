@@ -38,7 +38,7 @@ BASE = "/api/v1/outbound-caldav"
 ORIGIN = "https://calendar.test"
 EVENT_NAME = "synthetic-pencil.ics"
 EVENT_UID = "synthetic-pencil"
-LATEST = ("outbound_caldav", "0004_agent_pairing")
+LATEST = ("hosted_caldav", "0003_renewal")
 User = get_typed_user_model()
 
 
@@ -491,7 +491,7 @@ def test_native_delete_reactivation_and_revocation(sharing, owner):
 def test_fresh_migration_matches_models():
     for table in (Grant, Intent, Resource):
         assert table._meta.db_table in connection.introspection.table_names()
-    call_command("makemigrations", "outbound_caldav", check=True, dry_run=True, verbosity=0)
+    call_command("makemigrations", "outbound_caldav", check=True, dry_run=True, verbosity=1)
 
 
 @pytest.mark.parametrize(

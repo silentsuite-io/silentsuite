@@ -21,6 +21,7 @@ from .service import (
     COMMITTED,
     PENDING,
     ShareError,
+    blocked_by_journal,
     bytes_and_etag,
     check_guard,
     composite_token,
@@ -36,6 +37,7 @@ from .service import (
     invalid,
     issue_secret,
     live_sources,
+    lock_grants,
     lock_source_and_grant,
     merge_busy,
     missing,
@@ -44,6 +46,7 @@ from .service import (
     password_verifier,
     purge_bookings,
     require_kinds,
+    resolve_scope,
     source_specs,
     stale,
     supersede_work,
@@ -102,7 +105,8 @@ def create_locked(owner_id, request, *, kinds, availability=False, password=None
         or len(extras) + 1 > config.MAX_SCHEDULER_SOURCES
     ) or len(set(source_uids)) != len(source_uids):
         raise invalid()
-    if not User.objects.select_for_update().filter(pk=owner_id, is_active=True).exists():
+    owner, _ = lock_grants(owner_id, native_uids=source_uids)
+    if not owner.is_active:
         raise missing()
     prune_reservations(owner_id)
     rows = {
@@ -140,7 +144,7 @@ def create_locked(owner_id, request, *, kinds, availability=False, password=None
 def prune_reservations(owner_id=None):
     # Recheck the relation *inside* the stoken transaction. A previous list
     # of candidates may include a grant that has since been redeemed.
-    expired = Grant.objects.filter(pairing__expires_at__lte=timezone.now())
+    expired = Grant.objects.filter(contract_version=1, pairing__expires_at__lte=timezone.now())
     if owner_id is not None:
         expired = expired.filter(owner_id=owner_id)
     ids = list(expired.order_by("pairing__expires_at").values_list("pk", flat=True)[:64])
@@ -149,7 +153,7 @@ def prune_reservations(owner_id=None):
 
 
 def maintain_reservations():
-    if Pairing.objects.filter(grant__isnull=False, expires_at__lte=timezone.now()).exists():
+    if Pairing.objects.filter(grant__contract_version=1, expires_at__lte=timezone.now()).exists():
         with native.stoken_write_transaction():
             prune_reservations()
 
@@ -158,7 +162,7 @@ def list_grants(owner_id, *, kinds=False, availability=False):
     results = []
     maintain_reservations()
     grants = (
-        Grant.objects.filter(owner_id=owner_id, pairing__isnull=True)
+        Grant.objects.filter(owner_id=owner_id, contract_version=1, pairing__isnull=True)
         .select_related("source").defer("busy").order_by("id")
     )
     for grant in grants[: config.MAX_GRANTS]:
@@ -167,21 +171,35 @@ def list_grants(owner_id, *, kinds=False, availability=False):
     return {"grants": results}
 
 
-def stale_covering(grant, *, include_self=False):
-    """Make the owner's fresh scheduler shares covering this grant's destination stale.
+def _coverage(grant):
+    try:
+        return set(resolve_scope(grant).keys)
+    except ShareError:
+        # Revocation must still invalidate siblings after loss of a source
+        # or its key. Unknown scope can never justify retaining freshness.
+        return None
 
-    Used when a copied booking's held row stops covering time that the owner's
-    calendar still holds. Those shares serve all-busy until an owner app
-    republishes from the calendar. Caller holds the stoken lock.
-    """
-    destination = grant.source.uid
-    for other in covering_grants(grant, destination)[0 if include_self else 1 :]:
-        if other.published_token:
-            other.published_token = ""
-            other.published_stokens = {}
-            other.generation += 1
+
+def stale_covering(grant, *, include_self=False):
+    keys = _coverage(grant)
+    if grant.contract_version == 1 and grant.mode == "scheduler":
+        keys = {("native", grant.source.uid)}
+    others = Grant.objects.filter(owner_id=grant.owner_id, mode="scheduler").order_by("pk")
+    if not include_self:
+        others = others.exclude(pk=grant.pk)
+    for other in others:
+        if not other.published_token:
+            continue
+        covered = _coverage(other)
+        if keys is not None and covered is not None and keys.isdisjoint(covered):
+            continue
+        other.published_token = ""
+        other.published_stokens = {}
+        other.published_hosted = {}
+        other.generation += 1
+        if other.contract_version == 1:
             supersede_work(other, timezone.now())
-            other.save(update_fields=["published_token", "published_stokens", "generation"])
+        other.save(update_fields=["published_token", "published_stokens", "published_hosted", "generation"])
 
 
 def revoke(owner_id, grant_id, *, kinds=False):
@@ -213,9 +231,7 @@ def pending(grant, token, now):
 
 def state(owner_id, grant_id, *, kinds=False, availability=False):
     with transaction.atomic():
-        grant = Grant.objects.select_for_update().filter(pk=grant_id, owner_id=owner_id).first()
-        if grant is None:
-            raise missing()
+        _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         require_kinds(grant, kinds, availability=availability)
         now = timezone.now()
         purge_bookings(grant, now)
@@ -410,7 +426,7 @@ def replace_full(source, grant, index, entries, skipped, now):
 
 
 def publish(owner_id, grant_id, request, *, kinds=False, availability=False):
-    candidate = Grant.objects.filter(pk=grant_id, owner_id=owner_id).select_related("source").first()
+    candidate = Grant.objects.filter(pk=grant_id, owner_id=owner_id, contract_version=1).select_related("source").first()
     if candidate is None:
         raise missing()
     require_kinds(candidate, kinds, availability=availability)
@@ -436,7 +452,7 @@ def publish(owner_id, grant_id, request, *, kinds=False, availability=False):
         token = composite_token(tokens)
         check_guard(grant, token, request)
         now = timezone.now()
-        if pending(grant, token, now).exists():
+        if pending(grant, token, now).exists() or blocked_by_journal(grant):
             raise ShareError(409, "work_pending")
         if grant.mode == "full":
             for index, (_, source) in enumerate(sources):
@@ -675,16 +691,9 @@ async def notify(notification):
 
 
 def covering_grants(grant, destination_uid):
-    """The owner's scheduler grants whose calendars include the destination, locked in key order."""
-    others = (
-        Grant.objects.select_for_update()
-        .filter(owner_id=grant.owner_id, mode="scheduler")
-        .exclude(pk=grant.pk)
-        .order_by("pk")
-    )
-    return [grant] + [
-        other for other in others if destination_uid == other.source.uid or destination_uid in other.busy_source_uids
-    ]
+    """Caller holds all owner grants in PK order. Only carry validated scheduler scopes."""
+    others = Grant.objects.filter(owner_id=grant.owner_id, mode="scheduler").exclude(pk=grant.pk).order_by("pk")
+    return [grant] + [other for other in others if ("native", destination_uid) in (_coverage(other) or ())]
 
 
 def commit_copy(source, grant, work_id, request, item, fingerprint):
@@ -749,6 +758,11 @@ def commit_copy(source, grant, work_id, request, item, fingerprint):
     for other, was_fresh in covering:
         if was_fresh:
             other_tokens, other.published_token = grant_tokens(other)
+            if other.contract_version == 2:
+                from .grants_v2 import stamp
+
+                stamp(other, resolve_scope(other), now)
+                continue
             other.published_stokens = dict(other_tokens)
             other.save(update_fields=["published_token", "published_stokens"])
     grant.generation += 1
@@ -771,6 +785,8 @@ def busy_add(owner_id, grant_id, request, *, kinds=False, availability=False):
         tokens = [(source_uid, current_token(source)) for source_uid, source in sources]
         token = composite_token(tokens)
         check_guard(grant, token, request)
+        if blocked_by_journal(grant):
+            raise ShareError(409, "work_pending")
         published = grant.published_stokens
         if not grant.published_token or set(published) != {source_uid for source_uid, _ in sources}:
             raise stale()

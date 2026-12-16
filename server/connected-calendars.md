@@ -2,7 +2,7 @@
 
 Connected calendars let the server sync selected provider calendars while the owner is offline. See the [user guide](../apps/docs/user-guide/connected-calendars.md) for consent, setup and recovery. This is separate from the local Bridge and outbound DAV sharing. No existing calendar, credential or Bridge binding moves automatically.
 
-**Off by default.** The initial migration creates a disabled database gate. This tree has no management command to open it. Starting a worker, applying migrations or setting environment flags alone cannot enable sync. Leave the feature disabled without a reviewed deployment procedure, isolated worker and current user disclosures.
+**Off by default.** The initial migration creates a disabled database gate. An operator can open it only for an empty connected-calendar installation. Starting a worker, applying migrations or setting environment flags alone cannot enable sync. Leave the feature disabled without a reviewed deployment procedure, isolated worker and current user disclosures.
 
 ## Before offering the feature
 
@@ -18,7 +18,13 @@ In `hosted-pass` mode the API and worker send only the authenticated account's n
 
 Before activation, count entitled accounts with missing principal bindings in aggregate only. Affected owners should sign in again on the web to establish the binding. Never substitute a username. Check recovery and account removal with test accounts.
 
-Access lasts at most 60 seconds from the start of the check. A denial pauses sync and defers the next scheduled attempt for an hour. Temporary failures retry after a minute. Users can still list and disconnect sources. During payment retry the server retains credentials and snapshots until disconnection or account removal, subject to normal expiry. Keep recipient sharing disabled until the worker can renew access independently of provider polls and those checks have passed load and isolation tests.
+Access lasts at most 60 seconds from the start of the check. A denial pauses sync and defers the next scheduled attempt for an hour. Temporary failures retry after a minute. Users can still list and disconnect sources. During payment retry the server retains credentials and snapshots until disconnection or account removal, subject to normal expiry. Keep recipient sharing disabled until renewal has passed load and isolation tests.
+
+### Access for calendar shares
+
+With hosted calendar shares enabled, a separate child renews access for owners of active shares independently of provider polls. Provider requests can outlast the 20-second renewal window. The renewal process runs under the same supervisor and never advances the provider poll schedule. Recipients cannot trigger a lookup. If access lapses, a valid login gets HTTP 503 with a 60-second retry interval for the entire share, including calendars that still have current copies. On explicit denial, the service continues checking hourly while the share remains eligible. After renewal it can take up to an hour for availability to return. Owners can still list and revoke shares.
+
+Before activation, test simultaneous expiries with all four provider processes busy for over 20 seconds. Repeat with three-second access responses, then an outage and recovery. Each owner normally needs one check every 40 seconds. At the four-second request limit, even five simultaneous renewals exhaust the 20-second window before database overhead. Across a 40-second period fewer than ten such checks fit. Include ordinary sign-ins, API usage, other workers and edge limits in the test. Record a supported owner count from measured results and stay below it. Monitor the count of overdue renewals and the age of the oldest overdue check without collecting identities. Investigate before that age reaches 20 seconds. A heartbeat alone cannot detect this backlog.
 
 ### Configuration checks
 
@@ -52,12 +58,22 @@ For rotation, use a different destination each time.
 
 1. Run `python manage.py hosted_caldav_keygen READERS_FILE --extend CURRENT_FILE`. Distribute the extended ring to all readers and writers. It still writes with the old version.
 2. After every process can read the new version, run `python manage.py hosted_caldav_keygen WRITERS_FILE --extend READERS_FILE --activate VERSION`, substituting the new numeric key version. Switch every replica to this ring and drain older writers.
-3. Run `python manage.py hosted_caldav_rotate --batch-size 16`. It re-encrypts sources, discoveries, resources and operations in committed batches and checks for remaining old versions. The allowed batch size is 1–100.
+3. Run `python manage.py hosted_caldav_rotate --batch-size 16`. It re-encrypts sources, discoveries, resources, operations and the encrypted sharing records (bindings, mappings, receipts and pending changes) in committed batches and checks for remaining old versions. The allowed batch size is 1–100.
 4. On interruption or failed verification, keep all readers, correct the key or writer mismatch and rerun. Keep every key needed by retained backups. Rotation does not open the deployment gate.
+
+## Initial commissioning
+
+The [source example](../examples/connected-calendars/README.md) is for a manually orchestrated stack. Managed installers, updates and appliance packages do not support it. Use a separate worker-only Django secret. Never mount the API's Django secret or its data volume into the worker. Before commissioning, verify the same immutable server image on both processes, run migrations, test key recovery, and prove that the network, access, capacity and disclosure requirements above are satisfied. If any check is missing, leave the gate closed.
+
+1. Keep all workers stopped. Run `python manage.py hosted_caldav_worker --status`. Check the gate state, heartbeat freshness and generation against the intended database.
+2. Only on the authorized deployment, use `python manage.py hosted_caldav_worker --enable-generation N` with the exact disabled generation you checked. This requires a cleared heartbeat and no connected sources, discoveries, events, jobs or operations. Existing native calendars can remain. A mismatch stops the command. Investigate it before doing anything else.
+3. Enabling advances the generation. The API cannot admit sync until a separately started worker checks in. Verify the fresh heartbeat, then sync an isolated test calendar before offering the feature.
+
+Each worker starts with a fixed generation. A rollback invalidates that generation. An access lookup already in progress may finish, but its result cannot renew access for a different generation.
 
 ## Worker and capacity
 
-On a commissioned deployment, the supervisor command is `python manage.py hosted_caldav_worker`. It requires valid configuration and an already enabled database gate. It supervises four child processes. Admission also requires a worker heartbeat within the last two minutes. A heartbeat alone does not establish that provider sync works.
+On a commissioned deployment, the supervisor command is `python manage.py hosted_caldav_worker`. It requires valid configuration and an already enabled database gate. It supervises four provider processes and a separate renewal process when hosted sharing is configured. Admission also requires a worker heartbeat within the last two minutes. A heartbeat alone does not establish that provider sync works.
 
 A successful poll normally schedules the next one in 270–330 seconds. Transient errors back off from 30 seconds to an hour, honoring longer provider retry delays. After ten minutes without a successful sync, or when membership is uncertain, the last available snapshot is read-only. Check aggregate heartbeat age, poll age, pending counts, conflicts and unknown outcomes.
 
@@ -86,4 +102,6 @@ The worker checks current access and requires strong version checks for replacem
 
 Run `python manage.py hosted_caldav_worker --rollback` against the deployment database before stopping the worker. This closes the database gate, clears its heartbeat, changes the generation and invalidates earlier work. It removes discoveries and disconnecting sources, denies queued writes and marks dispatched writes unknown. Other connections and their encrypted data remain. The command sends no provider requests and cannot recall an in-flight write.
 
-Verify the gate is closed and stop the supervisor. Retain the schema, deployment identity, keyring and protected management routes. Do not rely on heartbeat expiry or changing one replica's environment to stop other workers. Before any separately authorized restart, review uncertain changes and restore the prerequisites above. Previously active sources need a fresh sync before use.
+Verify the gate is closed. Stop and remove every worker before an update, backup or restore. Never run a managed upgrade with the worker or feature enabled. Keep the schema, deployment identity, keyring and protected management routes. Changing one replica's settings or waiting for the heartbeat to expire leaves other workers running.
+
+Keep a restored database isolated. Permanently block former workers at the network and credential boundaries because a restore can reuse a generation. Run the rollback command against the isolated restore before reconnecting any service. A nonempty installation cannot be reopened with the initial commissioning command. It needs a separately reviewed recovery procedure that reconciles outstanding operations with the provider. Do not delete records to pass the empty-installation check.

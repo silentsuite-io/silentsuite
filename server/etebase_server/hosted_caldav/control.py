@@ -296,9 +296,10 @@ def _transition(action, source, profile, request, token, now, enabled):
         keys.seal(source, profile)
 
     Job.objects.filter(source=source).delete()
-    operations.filter(phase="queued").update(phase="denied", settled_at=now)
-    if action != "disconnect":
-        operations.filter(phase="dispatched").update(phase="unknown", settled_at=now)
+    from etebase_server.outbound_caldav.grants_v2 import fence_operations
+
+    # Never leave a recipient waiting on work the provider will not receive.
+    fence_operations(operations.filter(phase="queued") if action == "disconnect" else operations, now)
     source.epoch += 1
     source.revision += 1
     source.state_changed_at = now

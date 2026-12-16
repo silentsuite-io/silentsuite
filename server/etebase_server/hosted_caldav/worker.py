@@ -4,7 +4,7 @@ import secrets
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
 from django.conf import settings
@@ -13,6 +13,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.db.models.functions import Now
 from django.utils import timezone
+
+from etebase_server.outbound_caldav import config as sharing, dav_v2, dav_v2_store, grants_v2, service
+from etebase_server.outbound_caldav.models import DavReceipt, Reservation
 
 from . import access, config, control, keys, provider
 from .models import DeploymentGate, Discovery, Job, Operation, Resource, Source
@@ -50,10 +53,10 @@ class Claim:
 
 
 @transaction.atomic
-def claim():
+def claim(generation=None):
     if not config.enabled():
         return None
-    generation = DeploymentGate.objects.filter(pk=1, enabled=True).values_list("generation", flat=True).first()
+    generation = access.lock_generation(generation)
     if generation is None:
         return None
     # Claim only the job. Acquire account and source locks in the API's order in a separate transaction.
@@ -117,13 +120,30 @@ def guard(ticket):
     _require_access(owner)
 
 
+def _lock_scope(owner_id, source_ids):
+    owner, _ = service.lock_grants(owner_id, hosted_ids=source_ids)
+    # The owner lock excludes new rows. Lock existing children in stable order
+    # before the lease, including holds on overlapping native calendars.
+    for rows in (
+        Reservation.objects.filter(owner_id=owner_id),
+        Resource.objects.filter(source_id__in=source_ids),
+        Operation.objects.filter(source_id__in=source_ids, phase__in=("queued", "dispatched", "unknown")),
+    ):
+        list(rows.select_for_update().order_by("pk").values_list("pk", flat=True))
+    return owner
+
+
 @contextmanager
 def locked(ticket):
-    # Lock gate, owner (serializing lease changes), subject, job then operation.
     # A claim never retains its independent job lock while entering this order.
-    with transaction.atomic():
-        _check(config.enabled() and _gate(ticket).select_for_update().exists())
-        owner = _owner(ticket).select_for_update().first()
+    with service.stage_transaction() if ticket.source_id else transaction.atomic():
+        if ticket.source_id:
+            owner = _lock_scope(ticket.owner_id, [ticket.source_id])
+            _check(owner.is_active and _gate(ticket).exists())
+        else:
+            _check(_gate(ticket).select_for_update().exists())
+            owner = _owner(ticket).select_for_update().first()
+        _check(config.enabled())
         _require_access(owner)
         row = _subject(ticket).select_for_update(of=("self",)).first()
         _check(row and _lease(ticket).select_for_update().exists())
@@ -134,7 +154,9 @@ def locked(ticket):
             _check(_lease(ticket).exists())
 
 
+@transaction.atomic
 def _release(ticket, due):
+    _check(access.lock_generation(ticket.generation) is not None)
     _check(_lease(ticket).update(lease_id=None, lease_until=None, due_at=due) == 1)
 
 
@@ -237,11 +259,20 @@ def _retry(source, profile, error):
     return _next(source, profile, delay)
 
 
+def _continuing(stage, ticket):
+    return (stage.get("epoch") == ticket.epoch and stage.get("revision") == ticket.revision
+            and bool(stage.get("startedAt")))
+
+
 def _poll(ticket, profile, previous):
     progress = profile.pop("stage", None)
     stage = None
-    if progress and progress["epoch"] == ticket.epoch and progress["revision"] == ticket.revision:
+    # A paginated poll must predate a write if its first page predates the write.
+    # Older checkpoints have no timestamp and cannot prove that ordering.
+    started_at = timezone.now()
+    if progress and _continuing(progress, ticket):
         stage = progress["data"]
+        started_at = datetime.fromisoformat(progress["startedAt"])
     if not stage and profile.get("tokenEpoch") != ticket.epoch:
         profile.pop("token", None)
     # Amortize the sealed checkpoint across a bounded batch. Keep enough
@@ -257,21 +288,26 @@ def _poll(ticket, profile, previous):
             if error.code != "transient" or not stage:
                 raise
             with locked(ticket) as source:
-                profile["stage"] = {"epoch": ticket.epoch, "revision": ticket.revision, "data": stage}
+                profile["stage"] = {"epoch": ticket.epoch, "revision": ticket.revision, "startedAt": started_at.isoformat(), "data": stage}
                 return _retry(source, profile, error)
         if result["done"] or not result.get("pending") or time.monotonic() >= until:
             break
         stage, previous = result, []
     with locked(ticket) as source:
         if result["done"]:
-            _publish(source, profile, result, timezone.now())
+            now = timezone.now()
+            _publish(source, profile, result, now)
             profile.pop("failures", None)
             profile.pop("pollFirst", None)
             due = _next(source, profile, 270 + secrets.randbelow(61))
+            dav_v2_store.reconcile_source(source, started_at)
+            dav_v2.refresh_source(source, now, complete_poll=True)
             if Operation.objects.filter(source=source, phase="queued").exists():
                 due = timezone.now()
         else:
-            profile["stage"] = {"epoch": ticket.epoch, "revision": ticket.revision, "data": result}
+            profile["stage"] = {
+                "epoch": ticket.epoch, "revision": ticket.revision, "startedAt": started_at.isoformat(), "data": result,
+            }
             due = _next(source, profile, 0)
     return due
 
@@ -280,6 +316,7 @@ def _settle(operation, phase, data, result=None):
     operation.phase = phase
     operation.settled_at = timezone.now()
     _save(operation, {**data, "result": result})
+    dav_v2_store.settle(operation)
 
 
 def _base(source, profile, operation, proposal):
@@ -300,12 +337,40 @@ def _base(source, profile, operation, proposal):
     return base
 
 
+def _authorize(source, operation, data):
+    # The sealed origin survives deletion of a DAV receipt. A revoked recipient
+    # operation must never fall back to the owner's own authority.
+    if "davGrant" not in data:
+        return
+    receipt = DavReceipt.objects.select_related("grant").filter(
+        grant_id=data["davGrant"], operation=operation, status=service.PENDING,
+        grant__owner_id=source.owner_id, grant__contract_version=2,
+        grant__active=True, grant__access_level="read_write",
+    ).first()
+    if not receipt or not sharing.v2_enabled():
+        raise provider.ProviderError("denied")
+    grant = receipt.grant
+    try:
+        scope = service.resolve_scope(grant)
+        target = ("hosted", str(source.pk))
+        index = receipt.source_index
+        if (index >= len(scope.keys) or scope.keys[index] != target
+                or (grant.mode == "scheduler" and scope.destination != target)
+                or not service.fresh(grant, service.grant_tokens(grant)[1], timezone.now())):
+            raise provider.ProviderError("denied")
+    except service.ShareError as error:
+        if error.code == "access_unavailable":
+            raise AccessExpired from None
+        raise provider.ProviderError("denied") from None
+
+
 def _dispatch(ticket, profile, operation, data, base):
     proposal = data["proposal"]
     intent = provider.prepare(profile, proposal, base, guard=lambda: guard(ticket))
     with locked(ticket) as source:
         op = Operation.objects.select_for_update().get(pk=operation.pk, source=source)
         _check(op.phase == "queued" and _base(source, profile, op, proposal) == base)
+        _authorize(source, op, data)
         _check(intent["action"] == proposal["action"])
         if intent["ics"] is not None:
             current = _live(source)
@@ -321,6 +386,9 @@ def _dispatch(ticket, profile, operation, data, base):
     # This call is reachable only from the transaction that won queued -> dispatched.
     # A process killed here leaves a read-only reconciliation for the next worker.
     def before_send():
+        if "davGrant" in data:
+            with locked(ticket) as source:
+                _authorize(source, op, data)
         guard(ticket)
         _check(Source.objects.filter(
             pk=ticket.source_id, state="active", last_success__gt=Now() - timedelta(minutes=10),
@@ -362,9 +430,12 @@ def _reconcile(ticket, profile, operation, data):
             receipt["removed"] = True
         else:
             receipt["version"] = str(row.version)
-        _settle(op, "applied", data, receipt)
         profile.pop("stage", None)
-        return _next(source, profile, 0)
+        due = _next(source, profile, 0)
+        op.source = source
+        _settle(op, "applied", data, receipt)
+        dav_v2.refresh_source(source, now)
+        return due
 
 
 def _step(ticket):
@@ -392,6 +463,7 @@ def _step(ticket):
             data = keys.unseal(op)
             if op.phase == "queued":
                 try:
+                    _authorize(source, op, data)
                     base = _base(source, profile, op, data["proposal"])
                 except provider.ProviderError as error:
                     _settle(op, error.code, data)
@@ -399,8 +471,7 @@ def _step(ticket):
         else:
             # Once the provider has built its pending list it no longer reads previous members.
             stage = profile.get("stage", {})
-            continuing = (stage.get("epoch") == ticket.epoch and stage.get("revision") == ticket.revision
-                          and "pending" in stage["data"])
+            continuing = _continuing(stage, ticket) and "pending" in stage["data"]
             previous = [] if continuing else [entry for _, entry in _live(source).values()]
     if not op:
         return _poll(ticket, profile, previous)
@@ -412,13 +483,16 @@ def _step(ticket):
                 raise
             with locked(ticket) as source:
                 current = Operation.objects.select_for_update().get(pk=op.pk, source=source)
+                _check(current.phase in ("queued", "dispatched"))
+                current.source = source
                 _settle(current, error.code, data)
                 return timezone.now()
     try:
         return _reconcile(ticket, profile, op, data)
     except provider.ProviderError as error:
         # A denial while reading back says nothing about whether the earlier write landed.
-        if error.code in ("denied", "unsupported"):
+        # Divergence after a DAV write is not a definite precondition failure.
+        if error.code in ("denied", "unsupported") or ("davGrant" in data and error.code == "conflict"):
             error = provider.ProviderError("unknown", error.retry_after)
         return _failure(ticket, error, recovering=op.pk)
 
@@ -437,8 +511,7 @@ def _failure(ticket, error, *, recovering=None):
         profile = keys.unseal(source)
         operations = Operation.objects.filter(source=source, epoch=source.epoch)
         if error.code == "unauthorized":
-            operations.filter(phase="queued").update(phase="denied", settled_at=now)
-            operations.filter(phase="dispatched").update(phase="unknown", settled_at=now)
+            grants_v2.fence_operations(operations, now)
             source.state = "unauthorized"
             source.epoch += 1
             source.revision += 1
@@ -466,7 +539,7 @@ def process(ticket):
     try:
         if settings.ETEBASE_SIGNUP_MODE == "hosted-pass":
             _check(_gate(ticket).exists() and _lease(ticket).exists())
-            decision = access.refresh(ticket.owner_id)
+            decision = access.refresh(ticket.owner_id, generation=ticket.generation)
             if decision != "allowed":
                 delay = timedelta(hours=1) if decision == "denied" else timedelta(minutes=1)
                 _release(ticket, Now() + delay)
@@ -487,15 +560,28 @@ def process(ticket):
         return
 
 
-@transaction.atomic
-def cleanup():
-    """Local maintenance also runs when admission is stopped. Keep unresolved writes intact."""
+def _maintenance_sources(query):
+    owners = query.order_by("owner_id").values_list("owner_id", flat=True).distinct()
+    for owner_id in list(owners):
+        service.lock_owner(owner_id)
+        ids = list(query.filter(owner_id=owner_id).values_list("pk", flat=True))
+        _lock_scope(owner_id, ids)
+        yield from query.filter(owner_id=owner_id, pk__in=ids).defer("ciphertext").order_by("pk")
+
+
+@service.stage_transaction()
+def cleanup(generation=None):
+    """Maintenance can run before the first heartbeat. Keep unresolved writes intact."""
+    if access.lock_generation(generation) is None:
+        return
     now = timezone.now()
     cutoff = now - RETENTION
     Discovery.objects.filter(Q(expires_at__lte=now) | Q(token__expiry__lte=now)).delete()
-    Source.objects.filter(
+    expired_sources = Source.objects.filter(
         Q(valid_until__lte=now) | Q(state="disconnecting", state_changed_at__lte=now - DRAIN)
-    ).delete()
+    )
+    for source in _maintenance_sources(expired_sources):
+        source.delete()
     unresolved = Operation.objects.filter(phase__in=("unknown", "dispatched"), resource_id__isnull=False)
     expired = Resource.objects.filter(removed_at__lte=cutoff).exclude(pk__in=unresolved.values("resource_id"))
     for source in Source.objects.select_for_update(skip_locked=True).filter(
@@ -519,7 +605,7 @@ def cleanup():
         _save(op, {"digest": data["digest"], "result": data["result"]})
 
 
-@transaction.atomic
+@service.stage_transaction()
 def rollback():
     """Fence all admissions before stopping workers. No provider requests or remote deletes."""
     gate = DeploymentGate.objects.select_for_update().get(pk=1)
@@ -534,7 +620,8 @@ def rollback():
     gate.save()
     now = timezone.now()
     Discovery.objects.all().delete()
-    for source in Source.objects.select_for_update().defer("ciphertext").order_by("pk").iterator(chunk_size=32):
+    for source in _maintenance_sources(Source.objects.all()):
+        grants_v2.fence_operations(Operation.objects.filter(source=source), now)
         if source.state == "disconnecting":
             source.delete()
             continue
@@ -546,5 +633,3 @@ def rollback():
             source.state = "initializing"
             Job.objects.update_or_create(source=source, defaults={"due_at": now, "lease_id": None, "lease_until": None})
         source.save(update_fields=["epoch", "revision", "state_changed_at", "last_success", "next_poll", "state"])
-    Operation.objects.filter(phase="queued").update(phase="denied", settled_at=now)
-    Operation.objects.filter(phase="dispatched").update(phase="unknown", settled_at=now)

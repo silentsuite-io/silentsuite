@@ -109,3 +109,11 @@ class AccessLease(models.Model):
     claim_until = models.DateTimeField(null=True)
     granted = models.BooleanField(default=False)
     valid_until = models.DateTimeField(null=True)
+    renew_at = models.DateTimeField(null=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["renew_at", "owner"], condition=Q(renew_at__isnull=False), name="hosted_renew_due"
+            ),
+        ]

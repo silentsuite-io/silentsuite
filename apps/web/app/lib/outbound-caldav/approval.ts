@@ -79,7 +79,7 @@ async function readContent(items: NativeItemManager, item: NativeItem, assertCur
 }
 
 /** Every live approval item in every owned approvals collection. A partial listing throws. */
-async function readEntries(context: ApprovalContext, collections: readonly NativeCollection[]): Promise<Entry[]> {
+async function readEntries(context: ApprovalContext, collections: readonly NativeCollection[], exactName?: string): Promise<Entry[]> {
   const { account, assertCurrent } = context
   const manager = account.getCollectionManager()
   const entries: Entry[] = []
@@ -96,7 +96,7 @@ async function readEntries(context: ApprovalContext, collections: readonly Nativ
       for (const item of listed.data) {
         if (item.isDeleted || item.collectionUid !== collection.uid || !item.verify()) continue
         const grantId = item.getMeta().name
-        if (typeof grantId !== 'string' || !opaque.safeParse(grantId).success) continue
+        if (typeof grantId !== 'string' || (exactName ? grantId !== exactName : !opaque.safeParse(grantId).success)) continue
         entries.push({ items, item, grantId, content: await readContent(items, item, assertCurrent) })
       }
       if (listed.done === true) break
@@ -150,10 +150,34 @@ export class ExistingApprovalError extends Error {}
 
 /** Approve the grant's current sources, mode and access, creating the approvals collection when needed. */
 export async function writeGrantApproval(grant: ApprovalGrant, context: ApprovalContext, mode: 'create' | 'replace' = 'replace'): Promise<void> {
+  await writeApprovalRecord(grant.id, approvalContent(grant), context, mode)
+}
+
+// A colon is outside the v1 grant ID alphabet, so even identical IDs cannot share an approval.
+function approvalNameV2(id: string) {
+  return 'v2:' + opaque.parse(id)
+}
+
+export async function verifyApprovalV2(id: string, content: string, context: ApprovalContext) {
+  const entries = await readEntries(context, await ownedCollections(context), approvalNameV2(id))
+  context.assertCurrent()
+  if (!entries.length || entries.some((entry) => entry.content !== content)) throw new Error('Unverified sharing approval')
+}
+
+export async function saveApprovalV2(id: string, content: string, context: ApprovalContext, mode: 'create' | 'replace') {
+  if (new TextEncoder().encode(content).byteLength > MAX_APPROVAL_BYTES) throw new Error('Invalid sharing approval')
+  await writeApprovalRecord(approvalNameV2(id), content, context, mode)
+  await verifyApprovalV2(id, content, context)
+}
+
+export async function deleteApprovalV2(id: string, context: ApprovalContext) {
+  await removeApproval(approvalNameV2(id), context)
+}
+
+async function writeApprovalRecord(name: string, content: string, context: ApprovalContext, mode: 'create' | 'replace') {
   const { account, assertCurrent } = context
-  const content = approvalContent(grant)
   const collections = await ownedCollections(context)
-  const existing = (await readEntries(context, collections)).filter((entry) => entry.grantId === grant.id)
+  const existing = await readEntries(context, collections, name)
   const mtime = Date.now()
   if (existing.length) {
     // Pairing can only add a new grant. Even a malformed existing item reserves its ID.
@@ -174,7 +198,7 @@ export async function writeGrantApproval(grant: ApprovalGrant, context: Approval
   const collection = collections[0] ?? await createCollection(account, APPROVALS_COLLECTION_TYPE, { name: APPROVALS_NAME }, assertCurrent)
   assertCurrent()
   const items = account.getCollectionManager().getItemManager(collection)
-  const item = await items.create({ name: grant.id, mtime }, content)
+  const item = await items.create({ name, mtime }, content)
   assertCurrent()
   await items.batch([item])
   assertCurrent()
@@ -182,8 +206,12 @@ export async function writeGrantApproval(grant: ApprovalGrant, context: Approval
 
 /** Remove a grant's approvals. A leftover approval for a revoked grant approves nothing. */
 export async function deleteGrantApproval(grantId: string, context: ApprovalContext): Promise<void> {
+  await removeApproval(opaque.parse(grantId), context)
+}
+
+async function removeApproval(name: string, context: ApprovalContext) {
   const { assertCurrent } = context
-  const existing = (await readEntries(context, await ownedCollections(context))).filter((entry) => entry.grantId === grantId)
+  const existing = await readEntries(context, await ownedCollections(context), name)
   for (const { item } of existing) item.delete()
   for (const [items, removed] of byManager(existing)) {
     assertCurrent()
