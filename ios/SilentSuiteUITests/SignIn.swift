@@ -101,6 +101,18 @@ final class SignIn: XCTestCase {
         XCTAssertFalse(web.buttons["New event"].exists)
     }
 
+    private func enableSwitch(_ name: String) {
+        let toggle = web.switches.matching(identifier: name).firstMatch
+        ready(toggle)
+        XCTAssertTrue(toggle.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        // WebKit can combine the label and checkbox into one accessibility frame.
+        // Tap the label on the left of the row instead of the gap between them.
+        let row = (toggle.frame.midY - web.frame.minY) / web.frame.height
+        web.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: row)).tap()
+        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 45), .completed)
+    }
+
     private var recoveryStage: String?
 
     override func record(_ issue: XCTIssue) {
@@ -122,10 +134,8 @@ final class SignIn: XCTestCase {
         follow("Settings")
         recoveryStage = "experimental"
         follow("Experimental")
-        let toggle = web.switches["Keep an offline copy on this device"]
         recoveryStage = "offlineSwitch"
-        ready(toggle)
-        toggle.tap()
+        enableSwitch("Keep an offline copy on this device")
         recoveryStage = "offlineReady"
         ready(web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Offline copy ready.'")).firstMatch)
         app.terminate()
@@ -168,13 +178,7 @@ final class SignIn: XCTestCase {
         shot("AppLock")
         app.buttons["Done"].tap()
         web.swipeDown()
-        let notes = web.switches.matching(identifier: "Enable Notes").firstMatch
-        ready(notes)
-        XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
-        // WebKit can combine the label and checkbox into one accessibility frame.
-        // Tap the label on the left of the row instead of the gap between them.
-        let row = (notes.frame.midY - web.frame.minY) / web.frame.height
-        web.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: row)).tap()
+        enableSwitch("Enable Notes")
         let open = web.links.matching(identifier: "Open Notes").firstMatch
         let enabled = open.waitForExistence(timeout: 30)
         shot("Experimental")
