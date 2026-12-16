@@ -8,14 +8,8 @@ import { getAccountEpoch } from '@/app/lib/account-epoch'
 import ContactImport from '@/app/components/import/ContactImport'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
-// Byte-level regression for exported .vcf files. The serializer emits vCard
-// 3.0, whose charset is not implied by the format, so a downloaded file has no
-// in-band signal that it is UTF-8. These tests read the actual Blob bytes the
-// page hands to the browser (and real JSZip archive bytes) rather than
-// inspecting intermediate strings.
-
-const BOM = [0xef, 0xbb, 0xbf]
-
+// Read the downloaded Blob and ZIP bytes directly. A text decoder can hide
+// the leading byte order mark that makes Apple Contacts reject the file.
 const mockData = vi.hoisted(() => ({
   contacts: [] as Record<string, unknown>[],
   events: [] as Record<string, unknown>[],
@@ -190,7 +184,7 @@ describe('contacts .vcf export bytes', () => {
     vi.restoreAllMocks()
   })
 
-  it('writes a UTF-8 BOM followed by CRLF-terminated UTF-8 card bytes', async () => {
+  it('starts with BEGIN:VCARD and writes CRLF-terminated UTF-8', async () => {
     mockData.contacts = [contact('1', 'Zoë Ångström', 'Zoë', 'Ångström')]
     renderWithIntl(<ExportPage />)
     fireEvent.click(screen.getByText(/Export Contacts/))
@@ -199,10 +193,10 @@ describe('contacts .vcf export bytes', () => {
     expect(blob.type).toBe('text/vcard')
     const bytes = Array.from(await readBlobBytes(blob))
     const card = toVCard(mockData.contacts[0] as never)
-    expect(bytes).toEqual([...BOM, ...utf8(`${card}\r\n`)])
+    expect(bytes).toEqual(utf8(`${card}\r\n`))
   })
 
-  it('writes the same BOM-prefixed, CRLF-terminated bytes into the ZIP contacts entry', async () => {
+  it('writes the same UTF-8 bytes into the ZIP contacts entry', async () => {
     mockData.contacts = [contact('1', 'Zoë Ångström', 'Zoë', 'Ångström')]
     realmSafeZipFiles()
     renderWithIntl(<ExportPage />)
@@ -212,23 +206,21 @@ describe('contacts .vcf export bytes', () => {
     const zip = await JSZip.loadAsync(await readBlobBytes(downloadedBlob()))
     const vcf = Array.from(await zip.file('silentsuite-contacts.vcf')!.async('uint8array'))
     const card = toVCard(mockData.contacts[0] as never)
-    expect(vcf).toEqual([...BOM, ...utf8(`${card}\r\n`)])
+    expect(vcf).toEqual(utf8(`${card}\r\n`))
 
     // Calendar/task entries keep their existing encoding (no BOM added).
     const ics = await zip.file('silentsuite-calendar.ics')!.async('uint8array')
     expect(Array.from(ics.slice(0, 3))).toEqual(utf8('BEG'))
   })
 
-  it('writes one leading BOM and CRLF-terminates every card for multiple international contacts', async () => {
+  it('starts with the first card and CRLF-terminates every international contact', async () => {
     mockData.contacts = INTERNATIONAL
     renderWithIntl(<ExportPage />)
     fireEvent.click(screen.getByText(/Export Contacts/))
 
     const bytes = await readBlobBytes(downloadedBlob())
     const cards = INTERNATIONAL.map((c) => toVCard(c as never))
-    expect(Array.from(bytes)).toEqual([...BOM, ...utf8(cards.map((card) => `${card}\r\n`).join(''))])
-    // The BOM appears exactly once, at the start of the file.
-    expect(countBoms(bytes)).toBe(1)
+    expect(Array.from(bytes)).toEqual(utf8(cards.map((card) => `${card}\r\n`).join('')))
     // The long Greek name is folded by the serializer; folds stay CRLF+space.
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
     expect(text).toContain('\r\n ')
@@ -243,7 +235,7 @@ describe('contacts .vcf export bytes', () => {
     }
   })
 
-  it('writes an empty ZIP contacts entry (no BOM-only file) when there are no contacts', async () => {
+  it('writes an empty ZIP contacts entry when there are no contacts', async () => {
     mockData.contacts = []
     mockData.events = [EVENT]
     realmSafeZipFiles()
@@ -340,11 +332,3 @@ describe('contacts .vcf export bytes', () => {
     ])
   })
 })
-
-function countBoms(bytes: Uint8Array): number {
-  let count = 0
-  for (let i = 0; i + 2 < bytes.length; i++) {
-    if (bytes[i] === 0xef && bytes[i + 1] === 0xbb && bytes[i + 2] === 0xbf) count++
-  }
-  return count
-}
