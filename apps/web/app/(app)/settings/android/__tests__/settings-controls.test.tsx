@@ -96,6 +96,65 @@ describe('Android Settings', () => {
     expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeDisabled()
   })
 
+  function installTransfers(ready: AndroidSettingsResult<'readTransfers'>['ready']) {
+    const bridge = new FakeBridge(command => {
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, useWebHome: true }
+          : command.operation === 'readTransfers' ? {
+            ready, more: !command.args.offset,
+            collections: command.args.offset
+              ? [{ type: 'calendar', name: 'Birthdays', uid: 'cal2', writable: false }]
+              : [{ type: 'calendar', name: 'Family', uid: 'cal1', writable: true }],
+          } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings()
+    return bridge
+  }
+
+  it('keeps transfers out of settings with the experimental home disabled', async () => {
+    installBirthdays(() => ({ enabled: false, blockedBy: null }))
+    renderSettings()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove Android account' })).toBeEnabled())
+    expect(screen.queryByText('Import and export')).toBeNull()
+  })
+
+  it('withholds partial ZIPs and limits read-only collections to export', async () => {
+    const bridge = installTransfers(['calendar'])
+    fireEvent.click(await screen.findByRole('button', { name: 'Show synced data' }))
+    expect(await screen.findByText('ZIP unavailable. Missing Android sync for Contacts, Tasks.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: /ZIP/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByText('Birthdays · Calendar')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+    expect(bridge.commands.at(-1)).toMatchObject({ operation: 'readTransfers', args: { offset: 6 } })
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(await screen.findByText('Family · Calendar')).toBeVisible()
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(screen.queryByText('Family · Calendar')).toBeNull()
+  })
+
+  it.each([
+    ['Import', 'importCollection', { type: 'calendar', uid: 'cal1' }],
+    ['Export', 'exportData', { type: 'calendar', uid: 'cal1' }],
+    ['Contacts (VCF)', 'exportData', { type: 'contacts' }],
+    ['Tasks (ICS)', 'exportData', { type: 'tasks' }],
+    ['Calendars, tasks and contacts (ZIP)', 'exportData', { type: 'zip' }],
+  ] as const)('opens %s once with only the native selection', async (label, operation, args) => {
+    const bridge = installTransfers(['calendar', 'tasks', 'contacts'])
+    fireEvent.click(await screen.findByRole('button', { name: 'Show synced data' }))
+    const button = await screen.findByRole('button', { name: label })
+    await act(async () => {
+      fireEvent.click(button)
+      fireEvent.click(button)
+    })
+    const launches = bridge.commands.filter(command => command.operation === operation)
+    expect(launches).toHaveLength(1)
+    expect(launches[0].args).toEqual(args)
+    expect(screen.queryByText('Family · Calendar')).toBeNull()
+  })
+
   it.each([
     ['Report a problem', 'reportProblem'],
     ['Feature request', 'requestFeature'],

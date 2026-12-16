@@ -13,6 +13,7 @@ import {
   isAmbiguousMfaError,
   normalizeTotp,
   readMfaExperiment,
+  writeMfaExperiment,
   regenerateRecoveryCodes,
   startMfaEnrollment,
   type MfaEnrollment,
@@ -76,11 +77,9 @@ export function useMfaStatus(): MfaStatusState {
   return { status: state.status, check: state.check, reload }
 }
 
-/** The Experimental switch, read once after mount (it lives in this browser's storage). */
-export function useMfaExperiment(): boolean {
-  const [enabled, setEnabled] = useState(false)
-  useEffect(() => setEnabled(readMfaExperiment()), [])
-  return enabled
+export function MfaExperimentSetting() {
+  const mfa = useMfaStatus()
+  return <TwoFactorSection {...mfa} />
 }
 
 const LOW_CODES = 2
@@ -98,7 +97,8 @@ type View =
 export function TwoFactorSection({ status, check = 'known', reload }: { status: MfaStatus | null; check?: MfaStatusCheck; reload: MfaStatusState['reload'] }) {
   const t = useTranslations('TwoFactor')
   const errorText = useMfaErrorText()
-  const experiment = useMfaExperiment()
+  const [experiment, setExperiment] = useState(false)
+  useEffect(() => setExperiment(readMfaExperiment()), [])
   const [view, setView] = useState<View>({ kind: 'idle' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<MfaError | null>(null)
@@ -114,10 +114,9 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
     if (noRecoveryCodes && method === 'recovery') { setMethod('totp'); setCode('') }
   }, [noRecoveryCodes, method])
 
-  // 2FA that is already on always shows, so it can be turned off from any browser.
-  // The Android bundle shows the status only: turning 2FA on and off is on the web.
+  // Enrolled accounts always need access to management, even on a new device.
   const known = check === 'known'
-  if (known && (!status || (!status.enabled && (isAndroidBundle || !experiment)))) return null
+  if (known && !status) return null
   const actions = !isAndroidBundle
 
   const reset = (next: View) => {
@@ -234,15 +233,19 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
   const buttonClass = 'max-md:min-h-[44px]'
 
   return (
-    <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4" aria-labelledby="two-factor-title">
+    <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4" aria-label={t('title')}>
       <div className="flex items-start justify-between gap-4">
-        <h2 id="two-factor-title" className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
+        {!status.enabled && view.kind === 'idle' ? (
+          <ExperimentSwitch enabled={experiment} onChange={setExperiment} disabled={busy} />
+        ) : (
+          <h2 id="two-factor-title" className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
+        )}
         {status.enabled && <span className="text-xs font-medium text-[rgb(var(--success-text))]">{t('on')}</span>}
       </div>
 
-      {view.kind === 'idle' && !status.enabled && (
+      {view.kind === 'idle' && !status.enabled && experiment && (
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <p className="text-xs text-[rgb(var(--muted))]">{t('offHint')}</p>
+          <p className="text-xs text-[rgb(var(--muted))]">{isAndroidBundle ? t('androidHint') : status.enrollmentAvailable ? t('offHint') : t('unavailableHint')}</p>
           {actions && status.enrollmentAvailable && (
             <Button type="button" size="sm" className={buttonClass} disabled={busy} onClick={() => { void turnOn() }}>{t('turnOn')}</Button>
           )}
@@ -268,7 +271,7 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
         </div>
       )}
 
-      {view.kind === 'idle' && errorLine}
+      {view.kind === 'idle' && (status.enabled || experiment) && errorLine}
 
       {view.kind === 'enroll' && (
         <form className="space-y-3" onSubmit={(event) => confirmEnrollment(event, view.enrollment)}>
@@ -349,24 +352,20 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
   )
 }
 
-/** Settings › Experimental: shows the 2FA card under Security in this browser. Off by default. */
-export function MfaExperimentSetting() {
+function ExperimentSwitch({ enabled, onChange, disabled }: { enabled: boolean; onChange: (enabled: boolean) => void; disabled: boolean }) {
   const t = useTranslations('TwoFactor')
-  const [enabled, setEnabled] = useState(false)
   const [error, setError] = useState(false)
-  useEffect(() => setEnabled(readMfaExperiment()), [])
-  const toggle = async () => {
-    const { writeMfaExperiment } = await import('@/app/lib/mfa')
+  const toggle = () => {
     try {
       writeMfaExperiment(!enabled)
-      setEnabled(!enabled)
+      onChange(!enabled)
       setError(false)
     } catch {
       setError(true)
     }
   }
   return (
-    <div className="space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
+    <div className="w-full space-y-3">
       <div className="flex items-center justify-between gap-4">
         <label htmlFor="enable-2fa-settings" className="font-medium text-[rgb(var(--foreground))]">{t('expTitle')}</label>
         <input
@@ -374,7 +373,8 @@ export function MfaExperimentSetting() {
           type="checkbox"
           role="switch"
           checked={enabled}
-          onChange={() => { void toggle() }}
+          disabled={disabled}
+          onChange={toggle}
           aria-describedby="2fa-experiment-description"
           className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
         />

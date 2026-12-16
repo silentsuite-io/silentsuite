@@ -41,7 +41,7 @@
     "signup": "Sign up"
   },
   "Experiments": {
-    "map": "Adds a map to Contacts that shows your contacts, with their photo or initials, in the country of their address. Only the country and city of an address are used, and they are matched in your browser against map data that comes with the app, so nothing is sent anywhere. This choice is saved for this account in this browser, not synced to other devices.",
+    "map": "Show contacts by country. A city alone works when it matches just one country in the offline map. Matching happens in your browser. This setting applies to this account on this browser only.",
     "cities": "Shows contacts at their city instead, when it matches a place in the map data exactly. Turning the map off turns this off too.",
     "planning": "Adds a tasks sidebar to the calendar on larger screens. Open it next to the calendar and drag a task into a time slot in the week view to add it as an event. These choices are saved for this account in this browser, not synced to other devices.",
     "mapTitle": "Contacts map",
@@ -411,6 +411,19 @@
     "confirmUnknown": "Any changes that are only on this device will be deleted when you log out. They cannot be recovered.",
     "deleteAndLogOut": "Delete and log out"
   },
+  "AndroidTransfers": {
+    "title": "Import and export",
+    "show": "Show synced data",
+    "warning": "Exports contain readable copies of the last Android sync.",
+    "exportType": "{type} ({format})",
+    "zip": "Calendars, tasks and contacts (ZIP)",
+    "missing": "ZIP unavailable. Missing Android sync for {types}.",
+    "unnamed": "Unnamed collection",
+    "import": "Import",
+    "export": "Export",
+    "previous": "Previous",
+    "next": "Next"
+  },
   "AndroidSettings": {
     "controls": "Android controls",
     "experimentalControls": "Experimental Android controls",
@@ -502,6 +515,30 @@
     "settingsLoadFailed": "Android settings are unavailable. Try again or open the Android sync overview.",
     "retry": "Retry",
     "offline": "Opening the web app offline shows no items until you reconnect. Creating and editing need a connection. Deletions saved offline are sent when you’re back online with the web app open."
+  },
+  "SettingsInvitations": {
+    "incoming": "Invitation for you",
+    "incomingMany": "Invitations for you ({count})",
+    "sent": "Invitations you sent",
+    "unknownSender": "Unknown sender",
+    "unknownRecipient": "Unknown recipient",
+    "admin": "Admin",
+    "readOnly": "Read-only",
+    "readWrite": "Read/write",
+    "unknownAccess": "Unknown access",
+    "missingKey": "Sender key unavailable",
+    "decline": "Decline",
+    "review": "Review",
+    "refresh": "Refresh",
+    "cancel": "Cancel",
+    "cancelFor": "Cancel invite for {recipient} to {collection}",
+    "cancelled": "Cancelled the invite for {recipient} to {collection}.",
+    "declined": "Declined the invitation from {sender}.",
+    "verify": "Verify sender fingerprint",
+    "confirm": "Fingerprint matches, accept",
+    "verifyHint": "The sender name is supplied by the server and is not verified. Ask the sender to read you the account fingerprint from Settings → Security in person or on a call. Accept only if every character matches.",
+    "failed": "The invitation was not accepted. Refresh and compare the fingerprint again before retrying.",
+    "accepted": "Invitation accepted. Shared collections are refreshing now."
   },
   "SettingsNavigation": {
     "experimentalDescription": "Try optional features that are still being developed.",
@@ -1181,6 +1218,7 @@
     "city": "City",
     "state": "State",
     "postalCode": "Postal code",
+    "addCountry": "Add {country}",
     "country": "Country",
     "addAddress": "+ Add address",
     "work": "Work",
@@ -1237,7 +1275,9 @@
   "TwoFactor": {
     "title": "Two-factor authentication",
     "expTitle": "Two-factor authentication (2FA)",
-    "expHint": "Show 2FA settings under Security.",
+    "expHint": "Show settings for authenticator apps.",
+    "androidHint": "Set up 2FA in the web app under Settings → Experimental.",
+    "unavailableHint": "This server isn’t accepting new 2FA setups.",
     "offHint": "Ask for a code from an authenticator app when you sign in on a new device.",
     "turnOn": "Turn on",
     "turnOff": "Turn off",

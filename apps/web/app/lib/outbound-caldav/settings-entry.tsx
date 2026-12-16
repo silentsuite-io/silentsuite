@@ -1,18 +1,29 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
+import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { verifiedNativeOrigin } from './control'
-import { setSharingPreference, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
+import { setSharingPreference, useCanShare, useExternalSharingEnabled, useHydratedNativeAccount, useOutboundSession, useOutboundStatus } from './session'
 
-export function ExternalSharingLink() {
+const manageButton = 'max-md:min-h-[44px] inline-flex items-center rounded-lg border border-[rgb(var(--border))] px-3 py-1.5 text-xs font-medium text-[rgb(var(--primary-text))] hover:bg-[rgb(var(--surface))]'
+
+export type ExternalShareOptions = { pairing: boolean; protocols: string }
+
+export function ExternalSharingLink({ children }: { children?: (options?: ExternalShareOptions) => ReactNode }) {
   const session = useOutboundSession()
   const enabled = useExternalSharingEnabled(session)
   const status = useOutboundStatus(session)
-  if (!enabled || status?.availability !== 'ready') return null
-  return <Link className="text-sm text-[rgb(var(--primary-text))] underline" href="/settings/external-sharing">
-    Share with an external app or agent
-  </Link>
+  const canShare = useCanShare(enabled)
+  const notesEnabled = useNotesEnabled()
+  if (!enabled || status?.availability !== 'ready') return children?.() ?? null
+  const protocols = ['CalDAV']
+  if (status.kinds?.includes('contacts')) protocols.push('CardDAV')
+  if (notesEnabled && status.kinds?.includes('notes')) protocols.push('WebDAV')
+  return <>
+    {children?.(canShare ? { pairing: !!status.agentPairing && !!status.kinds, protocols: protocols.join(' / ') } : undefined)}
+    <Link className={manageButton} href="/settings/external-sharing">Manage external shares</Link>
+  </>
 }
 
 export function ExternalSharingSetting() {
@@ -49,7 +60,7 @@ function SharingPreference({ checked, toggle, failed }: { checked: boolean; togg
         Turning it off pauses updates from this browser. You can revoke each share below.
       </p>
       {failed && <p role="alert" className="text-sm">Could not save this setting in your browser.</p>}
-      {toggle && <Link className="text-sm text-[rgb(var(--primary-text))] underline" href="/settings/external-sharing">
+      {toggle && <Link className={manageButton} href="/settings/external-sharing">
         Manage existing shares
       </Link>}
     </div>

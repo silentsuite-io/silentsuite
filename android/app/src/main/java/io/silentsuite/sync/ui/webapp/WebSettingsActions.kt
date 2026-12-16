@@ -37,6 +37,7 @@ import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWrite
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy.ContactsWriterBlock
+import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.AboutActivity
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
@@ -86,6 +87,7 @@ internal class WebSettingsActions(
 
     private val manager get() = AccountManager.get(activity)
     private var dialog: AlertDialog? = null
+    private var loadingTransfers = false
     private var openingNativeScreen = false
     private val requestedPermissions = mutableSetOf<String>()
 
@@ -143,6 +145,34 @@ internal class WebSettingsActions(
         try {
             val prefs = AppPreferences(activity)
             when (request.operation) {
+                WebSettingsProtocol.Operation.readTransfers,
+                WebSettingsProtocol.Operation.importCollection,
+                WebSettingsProtocol.Operation.exportData -> {
+                    if (loadingTransfers) return unavailable()
+                    loadingTransfers = true
+                    activity.lifecycleScope.launch {
+                        val listing = withContext(Dispatchers.IO) {
+                            runCatching { WebTransfers(activity.applicationContext, row, profile) }.getOrNull()
+                        }
+                        loadingTransfers = false
+                        if (!allowed()) return@launch
+                        if (listing == null || openingNativeScreen || !listing.current()) return@launch unavailable()
+                        if (request.operation == WebSettingsProtocol.Operation.readTransfers) {
+                            complete(listing.page(request.integer("offset").toInt()), null)
+                            return@launch
+                        }
+                        val type = request.string("type")
+                        val uid = request.args["uid"] as? String
+                        val launched = runCatching {
+                            if (request.operation == WebSettingsProtocol.Operation.importCollection)
+                                open(listing.importIntent(type, requireNotNull(uid)))
+                            else activity.pickExport(listing.exportIntent(type, uid),
+                                WebAppActivity.ExportState.Pending(row, profile, type, uid))
+                        }.getOrDefault(false)
+                        if (launched) openingNativeScreen = true
+                        done(launched)
+                    }
+                }
                 WebSettingsProtocol.Operation.readPresentation -> {
                     val types = checkNotNull(SystemSyncPolicy(activity).read(account, row.creationId)).types
                     complete(JSONObject().apply {
@@ -165,6 +195,10 @@ internal class WebSettingsActions(
                             if (snapshot == null) done(false) else complete(snapshot, null)
                         }
                     }
+                }
+                WebSettingsProtocol.Operation.refreshAfterInvitation -> {
+                    requestSync(activity, account, forceCollectionRefresh = true, userInitiated = false)
+                    done()
                 }
                 WebSettingsProtocol.Operation.openSyncOverview ->
                     done(open(AccountActivity.newIntent(activity, account, row.creationId)))

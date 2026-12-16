@@ -41,7 +41,7 @@
     "signup": "Registrieren"
   },
   "Experiments": {
-    "map": "Zeigt deine Kontakte mit Foto oder Initialen im Land ihrer Adresse auf einer Karte an. Der Browser gleicht nur Land und Stadt mit den Kartendaten der App ab. Dabei werden keine Daten gesendet. Diese Einstellung gilt nur für dieses Konto in diesem Browser.",
+    "map": "Zeige Kontakte nach Land an. Die Stadt allein reicht, wenn sie auf der Offline-Karte nur in einem Land vorkommt. Der Abgleich erfolgt im Browser. Diese Einstellung gilt nur für dieses Konto in diesem Browser.",
     "cities": "Zeigt Kontakte in ihrer Stadt an, wenn der Name genau mit den Kartendaten übereinstimmt. Wenn du die Karte ausschaltest, wird auch diese Option deaktiviert.",
     "planning": "Auf größeren Bildschirmen kannst du neben dem Kalender eine Aufgabenleiste öffnen. Ziehe eine Aufgabe in ein Zeitfenster der Wochenansicht, um einen Termin zu erstellen. Diese Einstellungen gelten nur für dieses Konto in diesem Browser.",
     "mapTitle": "Kontaktkarte",
@@ -411,6 +411,19 @@
     "confirmUnknown": "Alle Änderungen, die nur auf diesem Gerät sind, werden beim Abmelden gelöscht. Sie können nicht wiederhergestellt werden.",
     "deleteAndLogOut": "Löschen und abmelden"
   },
+  "AndroidTransfers": {
+    "title": "Import und Export",
+    "show": "Synchronisierte Daten anzeigen",
+    "warning": "Exportierte Dateien enthalten die Daten der letzten Android-Synchronisierung im Klartext.",
+    "exportType": "{type} ({format})",
+    "zip": "Kalender, Aufgaben und Kontakte (ZIP)",
+    "missing": "Kein ZIP verfügbar. Android-Synchronisierung fehlt für {types}.",
+    "unnamed": "Unbenannte Sammlung",
+    "import": "Importieren",
+    "export": "Exportieren",
+    "previous": "Zurück",
+    "next": "Weiter"
+  },
   "AndroidSettings": {
     "controls": "Android-Steuerung",
     "experimentalControls": "Experimentelle Android-Steuerung",
@@ -502,6 +515,30 @@
     "settingsLoadFailed": "Die Android-Einstellungen sind nicht verfügbar. Versuche es erneut oder öffne die Android-Synchronisierungsübersicht.",
     "retry": "Erneut versuchen",
     "offline": "Wenn du die Web-App offline öffnest, zeigt sie erst Einträge an, wenn du wieder online bist. Zum Erstellen und Bearbeiten von Einträgen brauchst du eine Verbindung. Offline gespeicherte Löschungen werden gesendet, sobald du wieder online bist und die Web-App geöffnet ist."
+  },
+  "SettingsInvitations": {
+    "incoming": "Einladung für dich",
+    "incomingMany": "Einladungen für dich ({count})",
+    "sent": "Gesendete Einladungen",
+    "unknownSender": "Unbekannter Absender",
+    "unknownRecipient": "Unbekannter Empfänger",
+    "admin": "Admin",
+    "readOnly": "Nur lesen",
+    "readWrite": "Lesen und schreiben",
+    "unknownAccess": "Zugriff unbekannt",
+    "missingKey": "Schlüssel des Absenders nicht verfügbar",
+    "decline": "Ablehnen",
+    "review": "Prüfen",
+    "refresh": "Aktualisieren",
+    "cancel": "Abbrechen",
+    "cancelFor": "Einladung für {recipient} zu {collection} zurückziehen",
+    "cancelled": "Einladung für {recipient} zu {collection} zurückgezogen.",
+    "declined": "Einladung von {sender} abgelehnt.",
+    "verify": "Fingerabdruck des Absenders prüfen",
+    "confirm": "Stimmt überein, annehmen",
+    "verifyHint": "Der Server liefert den Absendernamen. Er ist ungeprüft. Lass dir den Fingerabdruck unter Einstellungen → Sicherheit persönlich oder am Telefon vorlesen. Nimm die Einladung nur an, wenn alle Zeichen übereinstimmen.",
+    "failed": "Einladung nicht angenommen. Aktualisiere die Liste und prüfe den Fingerabdruck erneut.",
+    "accepted": "Einladung angenommen. Die geteilten Sammlungen werden aktualisiert."
   },
   "SettingsNavigation": {
     "experimentalDescription": "Probiere optionale Funktionen aus, die noch in Entwicklung sind.",
@@ -1181,6 +1218,7 @@
     "city": "Ort",
     "state": "Bundesland/Region",
     "postalCode": "Postleitzahl",
+    "addCountry": "{country} hinzufügen",
     "country": "Land",
     "addAddress": "+ Adresse hinzufügen",
     "work": "Arbeit",
@@ -1237,7 +1275,9 @@
   "TwoFactor": {
     "title": "Zwei-Faktor-Authentifizierung",
     "expTitle": "Zwei-Faktor-Authentifizierung (2FA)",
-    "expHint": "Zeigt die 2FA-Einstellungen unter Sicherheit.",
+    "expHint": "Einstellungen für Authenticator-Apps anzeigen.",
+    "androidHint": "Richte 2FA in der Web-App unter Einstellungen → Experimentell ein.",
+    "unavailableHint": "Auf diesem Server lässt sich 2FA derzeit nicht einrichten.",
     "offHint": "Beim Anmelden auf einem neuen Gerät wird ein Code aus einer Authenticator-App abgefragt.",
     "turnOn": "Aktivieren",
     "turnOff": "Deaktivieren",
