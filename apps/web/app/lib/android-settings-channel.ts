@@ -47,6 +47,7 @@ export interface AndroidSettingsArgs {
   syncNativeNotesForHandoff: NoArgs
   beginNotesHandoff: { owner: 'native' | 'web' }
   settleWebNotesHandoff: { attemptId: string; result: 'clean' | 'blocked' }
+  setConnectedCalendarsEnabled: { enabled: boolean }
   setNotesEnabled: { enabled: boolean }
   setNotesAutomaticNetwork: { policy: NotesNetwork }
   setNotesSyncNowNetwork: { policy: NotesNetwork }
@@ -102,6 +103,7 @@ export const androidSettingsReadResults = {
     more: z.boolean(),
   }).strict(),
   readPresentation: z.object({
+    connectedCalendarsEnabled: z.boolean().optional(),
     calendar: z.boolean(), tasks: z.boolean(), contacts: z.boolean(), notesEditor,
   }).strict(),
   readDeviceSettings: z.object({
@@ -127,6 +129,7 @@ export const androidSettingsReadResults = {
     activeConsent: z.boolean(),
     hasEarlierWebData: z.boolean(),
     notesEditor,
+    connectedCalendarsEnabled: z.boolean().optional(),
     notesEnabled: z.boolean(),
     notesAutomaticNetwork: z.enum(notesNetworkPolicies),
     notesSyncNowNetwork: z.enum(notesNetworkPolicies),

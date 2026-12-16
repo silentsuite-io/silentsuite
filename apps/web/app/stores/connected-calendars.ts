@@ -1,3 +1,4 @@
+import { saveHostedEvent } from './hosted-events'
 import { androidDomainVisible } from '@/app/lib/android-presentation'
 import { create } from 'zustand'
 import type { CalendarEvent, ReplicaEvent, ReplicaOperation, ReplicaSnapshot } from '@silentsuite/core'
@@ -194,6 +195,7 @@ export async function refreshConnectedCalendars() {
 }
 
 export async function saveConnectedEvent(action: 'create' | 'update' | 'delete', event: CalendarEvent, patch: Partial<CalendarEvent> = {}, slot?: Date) {
+  if (event.calendarId?.startsWith('caldav:hosted:')) return saveHostedEvent(action, event, patch, slot)
   const { account, guard, check } = boundary()
   const core = await import('@silentsuite/core')
   check()

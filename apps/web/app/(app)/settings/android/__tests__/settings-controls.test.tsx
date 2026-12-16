@@ -293,6 +293,25 @@ describe('Android Settings', () => {
     expect(bridge.commands[2].args).toEqual({})
   })
 
+  it('uses the bound Android calendar preference and verifies the updated snapshot', async () => {
+    let enabled = false
+    const bridge = new FakeBridge(command => {
+      if (command.operation === 'setConnectedCalendarsEnabled') enabled = command.args.enabled
+      const result = command.operation === 'readDeviceSettings' ? device
+        : command.operation === 'readAccountSettings' ? { ...account, connectedCalendarsEnabled: enabled }
+        : command.operation === 'readBirthdaysState' ? { enabled: false, blockedBy: null } : null
+      bridge.reply({ version: 1, id: command.id, ok: true, result })
+    })
+    install(bridge)
+    renderSettings(true)
+    const toggle = screen.getByRole('checkbox', { name: 'Connected calendars' })
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).toBeChecked())
+    expect(enabled).toBe(true)
+  })
+
   it('opens the Notes settings row without enabling the editor', () => {
     renderSettings(true)
     expect(screen.getByRole('group', { name: 'Notes' })).toHaveAttribute('id', 'notes')

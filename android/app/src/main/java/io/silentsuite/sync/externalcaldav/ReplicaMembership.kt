@@ -66,6 +66,11 @@ internal class ReplicaMembership(private val directory: File) : Closeable {
         buildList { while (it.moveToNext()) add(it.getString(0)) }
     }
 
+    fun archiveCollection(manager: CollectionManager, uid: String): Collection? =
+        db.rawQuery("SELECT envelope FROM links WHERE uid=?", arrayOf(uid)).use {
+            if (it.moveToFirst()) manager.cacheLoad(it.getBlob(0)) else null
+        }
+
     fun recoveryCollection(manager: CollectionManager, uid: String): Collection? =
         db.rawQuery("SELECT envelope FROM links WHERE uid=? AND removed!=0", arrayOf(uid)).use {
             if (it.moveToFirst()) manager.cacheLoad(it.getBlob(0)) else null

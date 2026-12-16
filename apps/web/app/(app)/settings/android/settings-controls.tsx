@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { Button, Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
+import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import {
@@ -169,6 +170,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
     const client = clientRef.current
     if (!client || !snapshot || changing.current) return
     if (command.operation === 'setBirthdaysEnabled' && (birthdays?.enabled == null || birthdays.blockedBy !== null)) return
+    if (command.operation === 'setConnectedCalendarsEnabled' && !command.args.enabled) publishAndroidCalendars()
     changing.current = true
     readSequence.current++
     setBusy(true)
@@ -228,6 +230,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
         if (command.operation === 'setBirthdaysEnabled' && stillCurrent())
           setBirthdays({ enabled: command.args.enabled, blockedBy: null })
         await updateSnapshot()
+        if (command.operation === 'setConnectedCalendarsEnabled' && stillCurrent()) window.dispatchEvent(new Event('focus'))
       }
     } catch (failure) {
       if (!stillCurrent()) return
@@ -301,6 +304,12 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
             <SettingsGroup title={t('androidHome')}>
               <Toggle label={t('useWebHome')} checked={account?.useWebHome} onChange={enabled => void run({ operation: 'setUseWebHome', args: { enabled } })} />
               {action(t('reviewWebAppData'), { operation: 'reviewWebAppData', args: {} }, !!account && !account.activeConsent && !account.hasEarlierWebData)}
+            </SettingsGroup>
+            <SettingsGroup title="CalDAV" id="connected-calendars">
+              <Toggle label="Connected calendars" checked={account?.connectedCalendarsEnabled}
+                disabled={account?.connectedCalendarsEnabled === undefined}
+                onChange={enabled => void run({ operation: 'setConnectedCalendarsEnabled', args: { enabled } })} />
+              <p className="text-sm">Calendar system sync also copies these calendars to Android. Turning this off clears local copies. Server sync continues until you pause or disconnect.</p>
             </SettingsGroup>
             <SettingsGroup title={navigation('notes')} id="notes">
               {checkingNotes && <p role="status">{notes('checking')}</p>}
