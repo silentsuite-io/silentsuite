@@ -24,6 +24,7 @@ import io.silentsuite.sync.resource.*
 import io.silentsuite.sync.syncadapter.ContactsSyncManager
 import io.silentsuite.sync.ui.Refreshable
 import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
+import io.silentsuite.sync.ui.webapp.WebTransfers
 import io.silentsuite.sync.ui.importlocal.ResultFragment.ImportResult
 import io.silentsuite.sync.utils.ProgressDialogHelper
 import io.silentsuite.sync.utils.TaskProviderHandling
@@ -169,7 +170,7 @@ class ImportFragment : DialogFragment() {
                         try {
                             inputStream = requireActivity().contentResolver.openInputStream(uri)
 
-                            Thread(ImportEntriesLoader()).start()
+                            Thread(ImportEntriesLoader(requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE))).start()
                         } catch (e: Exception) {
                             activeProcessWork = false
                             Logger.log.severe("File select error: ${e.javaClass.name}")
@@ -212,7 +213,7 @@ class ImportFragment : DialogFragment() {
         it.failureMessage = context?.getString(messageResId) ?: fallbackMessage
     }
 
-    private inner class ImportEntriesLoader : Runnable {
+    private inner class ImportEntriesLoader(private val profile: String?) : Runnable {
         private fun finishParsingFile(length: Int) {
             if (activity == null) {
                 return
@@ -265,6 +266,7 @@ class ImportFragment : DialogFragment() {
                 )
 
                 try {
+                    val current = WebTransfers.importGuard(context, identity, profile)
                     if (enumType == CollectionInfo.Type.CALENDAR) {
                         val events = Event.eventsFromReader(importReader, null)
 
@@ -278,7 +280,7 @@ class ImportFragment : DialogFragment() {
 
                         finishParsingFile(events.size)
 
-                        if (!identity.validate(context))
+                        if (!current())
                             return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
                         val provider = context.contentResolver.acquireContentProviderClient(CalendarContract.CONTENT_URI)
                         if (provider == null) {
@@ -305,7 +307,7 @@ class ImportFragment : DialogFragment() {
                             }
 
                             for (event in events) {
-                                if (!identity.validate(context))
+                                if (!current())
                                     return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
                                 try {
                                     var localEvent = localCalendar.findByUid(event.uid!!)
@@ -339,7 +341,7 @@ class ImportFragment : DialogFragment() {
 
                         finishParsingFile(tasks.size)
 
-                        if (!identity.validate(context))
+                        if (!current())
                             return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
                         val providerName = TaskProviderHandling.getWantedTaskSyncProvider(context)
                         if (providerName == null) {
@@ -368,7 +370,7 @@ class ImportFragment : DialogFragment() {
                             }
 
                             for (task in tasks) {
-                                if (!identity.validate(context))
+                                if (!current())
                                     return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
                                 try {
                                     var localTask = localTaskList.findByUid(task.uid!!)
@@ -406,7 +408,7 @@ class ImportFragment : DialogFragment() {
 
                         finishParsingFile(contacts.size)
 
-                        if (!identity.validate(context))
+                        if (!current())
                             return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
                         val provider = context.contentResolver.acquireContentProviderClient(ContactsContract.RawContacts.CONTENT_URI)
                         if (provider == null) {
@@ -422,7 +424,7 @@ class ImportFragment : DialogFragment() {
                             }
 
                             for (contact in contacts.filter { contact -> !contact.group }) {
-                                if (!identity.validate(context))
+                                if (!current())
                                     return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
                                 try {
                                     var localContact = localAddressBook.findByUid(contact.uid!!) as LocalContact?
@@ -452,7 +454,7 @@ class ImportFragment : DialogFragment() {
                             }
 
                             for (contact in contacts.filter { contact -> contact.group }) {
-                                if (!identity.validate(context))
+                                if (!current())
                                     return safeFailureResult(R.string.import_dialog_failed_generic, "The account route is no longer valid.")
                                 try {
                                     val memberIds = contact.members.mapNotNull { memberUid ->

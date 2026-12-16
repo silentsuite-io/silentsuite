@@ -21,6 +21,7 @@ internal object WebSettingsProtocol {
     // Android's JsonReader also accepts some non-JSON tokens in strict mode. Restrict its
     // inputs to JSON punctuation, strings, booleans and whole numbers used by this protocol.
     private val wireToken = Regex("""[ \t\r\n]+|[{}:,]|"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"|true|false|-?(?:0(?![0-9])|[1-9][0-9]*)""")
+    val transferUid = Regex("[A-Za-z0-9_-]{1,128}")
     val intervals = setOf(-1L, 900L, 1800L, 3600L, 7200L, 14400L, 86400L)
 
     enum class Error(val wire: String) {
@@ -28,10 +29,11 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY }
+    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, PAGE, IMPORT, EXPORT }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
+        readTransfers(Shape.PAGE), importCollection(Shape.IMPORT), exportData(Shape.EXPORT),
         readPresentation, readDeviceSettings, readAccountSettings, readBirthdaysState,
         refreshAfterInvitation, openSyncOverview, openAccountPicker, addAccount, openSubscription, setUseWebHome(Shape.ENABLED),
         reviewWebAppData, syncNativeNotesForHandoff, beginNotesHandoff(Shape.OWNER), settleWebNotesHandoff(Shape.HANDOFF),
@@ -45,11 +47,18 @@ internal object WebSettingsProtocol {
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
         openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
 
+        val transfer: Boolean get() = this == readTransfers || this == importCollection || this == exportData
         val settingsOnly: Boolean get() = this != readPresentation && this != openSyncOverview
 
         fun accepts(args: Map<String, Any>): Boolean {
             val type = args["type"] == "calendar" || args["type"] == "contacts" || args["type"] == "tasks"
             return when (shape) {
+                Shape.PAGE -> args.keys == setOf("offset") && (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true
+                Shape.IMPORT, Shape.EXPORT -> {
+                    val uid = args["uid"] as? String
+                    (type && args.keys == setOf("type", "uid") && uid != null && transferUid.matches(uid)) ||
+                        (shape == Shape.EXPORT && args.keys == setOf("type") && (type || args["type"] == "zip"))
+                }
                 Shape.EMPTY -> args.isEmpty()
                 Shape.ENABLED -> args.keys == setOf("enabled") && args["enabled"] is Boolean
                 Shape.OWNER -> args.keys == setOf("owner") && (args["owner"] == "native" || args["owner"] == "web")

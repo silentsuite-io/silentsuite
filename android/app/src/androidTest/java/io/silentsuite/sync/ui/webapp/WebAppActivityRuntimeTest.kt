@@ -41,7 +41,9 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
@@ -61,6 +63,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
+import at.bitfire.ical4android.TaskProvider
 import com.google.android.material.navigation.NavigationView
 import com.etebase.client.Client
 import com.etebase.client.ItemMetadata
@@ -68,9 +71,12 @@ import com.etebase.client.User
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.billing.BillingManager
+import io.silentsuite.sync.birthdays.BirthdayCalendar
+import io.silentsuite.sync.dataexport.AndroidDataExporter
 import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.notes.FakeEtebaseServer
 import io.silentsuite.sync.notes.NotesSyncCoordinator
@@ -88,6 +94,7 @@ import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.ui.RecoveryAddressBook
 import io.silentsuite.sync.ui.UnsyncedNotesDialogFragment
 import io.silentsuite.sync.ui.UnsyncedNotesSignOutPolicy
+import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.SettingsCategory
 import io.silentsuite.sync.ui.setup.AccountCreationRegistry
@@ -115,6 +122,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -123,6 +131,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipFile
 
 /**
  * The debug web screen on the device's real WebView, showing a small fixture
@@ -496,6 +505,7 @@ class WebAppActivityRuntimeTest {
                 fun pressDialog(button: Int) = onView(withText(button)).inRoot(isDialog()).perform(click())
 
                 snapshot(scenario, useHome = false, canRecover = false)
+                assertEquals("unavailable", settingsCommand(scenario, "readTransfers", """{"offset":0}""").getString("error"))
                 val cancelOn = request(true)
                 pressDialog(android.R.string.cancel)
                 assertEquals("cancelled", awaitSettingsReply(scenario, cancelOn).getString("error"))
@@ -508,6 +518,11 @@ class WebAppActivityRuntimeTest {
                 assertEquals(true, WebHome.choice(context, row))
                 snapshot(scenario, useHome = true, canRecover = true)
 
+                // The fixture has no completed native sync. A handcrafted ZIP request must not open a picker.
+                val transfers = settingsCommand(scenario, "readTransfers", """{"offset":0}""").getJSONObject("result")
+                assertEquals(0, transfers.getJSONArray("ready").length())
+                assertEquals(0, transfers.getJSONArray("collections").length())
+                assertEquals("failed", settingsCommand(scenario, "exportData", """{"type":"zip"}""").getString("error"))
                 val cancelOff = request(false)
                 pressDialog(android.R.string.cancel)
                 assertEquals("cancelled", awaitSettingsReply(scenario, cancelOff).getString("error"))
@@ -530,6 +545,258 @@ class WebAppActivityRuntimeTest {
                 loadSettings(reopened)
                 snapshot(reopened, useHome = false, canRecover = true)
             }
+        }
+    }
+
+    private class ExportRegistry : ActivityResultRegistry() {
+        private var code: Int? = null
+        var launches = 0
+
+        override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I,
+                                     options: ActivityOptionsCompat?) {
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, (input as Intent).action)
+            code = requestCode
+            launches++
+        }
+
+        fun answer(result: Int, uri: Uri) {
+            assertTrue(dispatchResult(checkNotNull(code), result, Intent().setData(uri)))
+        }
+    }
+
+    @Test
+    fun settingsChannelRestrictsTransfersToSyncedDataAndConsumesPickerResultsOnce() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        withHomeFixture { syncedTransferCapabilities() }
+    }
+
+    private fun syncedTransferCapabilities() {
+        val account = addHostedAccount("channel-transfer")
+        val row = identity(account)
+        assertTrue(onMain { WebHome.setChoice(context, row, true) })
+        val profile = checkNotNull(WebCalendar.get().ownProfile(row)).name
+        val fake = FakeEtebaseServer(HOSTED_SERVER)
+        val client = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
+        val server = com.etebase.client.Account.signup(
+            client, User("transfer", "transfer@example.invalid"), "stand-in-server-only")
+        val collections = server.collectionManager
+        val cache = EtebaseLocalCache.getInstance(context, account.name)
+        fun seed(type: String, marker: String, vararg contents: String): String {
+            val collection = collections.create(type, ItemMetadata().apply { name = "Fixture" }, marker)
+            collections.upload(collection)
+            val items = collections.getItemManager(collection)
+            synchronized(cache) {
+                cache.collectionSet(collections, collection)
+                for (content in contents) {
+                    cache.itemSet(items, collection.uid, items.create(ItemMetadata().apply { mtime = 2000L }, content))
+                }
+                cache.collectionSaveStoken(collection.uid, "synced")
+            }
+            return collection.uid
+        }
+
+        val registry = ExportRegistry()
+        val previousPermission = SystemSyncPolicy.permissionGrantedForTesting
+        val previousProvider = TaskProviderHandling.wantedProviderResolver
+        val previousInterceptor = HttpClient.testInterceptor
+        val provider = TaskProvider.TASK_PROVIDERS.first()
+        val authorities = listOf(CalendarContract.AUTHORITY, App.addressBooksAuthority, provider.authority)
+        val status = SyncStatusStore(context)
+        val directory = File(context.cacheDir, "debug-info").apply { mkdirs() }
+        val destination = File.createTempFile("transfer", ".tmp", directory)
+        val untouched = File.createTempFile("untouched", ".tmp", directory)
+        try {
+            WebAppActivity.resultRegistryForTesting = registry
+            HttpClient.testInterceptor = fake
+            AccountSettings(context, account).apply {
+                username("transfer")
+                etebaseSession = server.save(null)
+            }
+            val birthday = BirthdayCalendar.BirthdayEvent(BirthdayCalendar.eventUid("book", "person"), "Alice", 1, 2)
+            val birthdays = seed(Constants.ETEBASE_TYPE_CALENDAR,
+                """{"type":"silentsuite.birthdays","v":1,"state":"active"}""", BirthdayCalendar.eventIcs(birthday),
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:unrelated\r\nEND:VEVENT\r\nEND:VCALENDAR")
+            val book = seed(Constants.ETEBASE_TYPE_ADDRESS_BOOK, "",
+                "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Fixture Contact\r\nEND:VCARD")
+            val tasks = seed(Constants.ETEBASE_TYPE_TASKS, "",
+                "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:fixture-task\r\nEND:VTODO\r\nEND:VCALENDAR")
+            TaskProviderHandling.wantedProviderResolver = { provider }
+            authorities.forEach { ContentResolver.setIsSyncable(account, it, 1) }
+            assertTrue(status.recordSuccess(account, SyncStatusStore.Service.CALENDAR))
+            assertTrue(status.recordSuccess(account, SyncStatusStore.Service.TASKS))
+            val now = System.currentTimeMillis()
+            val owner = status.identity(account, row.creationId)
+            val child = status.childIdentity(account, "fixture-child")
+            assertTrue(status.beginAttempt(account, SyncStatusStore.Service.CONTACTS, "transfer", now, null))
+            assertTrue(status.attachContactsChildren(owner, "transfer", setOf(child), now) is SyncStatusStore.ContactsStart.Started)
+            status.recordContactsChild(owner, "transfer", child, SyncStatusStore.ChildResult.SUCCESS)
+
+            fun listing() = WebTransfers(context, row, profile)
+            SystemSyncPolicy.permissionGrantedForTesting = { false }
+            assertEquals(0, listing().page(0).getJSONArray("ready").length())
+            SystemSyncPolicy.permissionGrantedForTesting = { true }
+            TaskProviderHandling.wantedProviderResolver = { null }
+            val partial = listing()
+            assertEquals(2, partial.page(0).getJSONArray("ready").length())
+            assertTrue(runCatching { partial.exportIntent("zip", null) }.isFailure)
+            TaskProviderHandling.wantedProviderResolver = { provider }
+
+            val identity = CollectionLifecycleIdentity.existing(account, row.creationId, tasks, Constants.ETEBASE_TYPE_TASKS)
+            val beforeDowngrade = WebTransfers.importGuard(context, identity, profile)
+            assertTrue(beforeDowngrade())
+            fake.setAccessLevel(tasks, 0L)
+            val readOnly = collections.fetch(tasks)
+            synchronized(cache) { cache.collectionSet(collections, readOnly) }
+            assertFalse(beforeDowngrade())
+            assertTrue(runCatching { WebTransfers.importGuard(context, identity, profile) }.isFailure)
+
+            val uri = transferUri(destination)
+            val transfers = listing()
+            assertTrue(transfers.export("contacts", book, uri))
+            val vcf = destination.readText()
+            assertTrue(vcf.startsWith("BEGIN:VCARD") && vcf.contains("FN:Fixture Contact"))
+            assertTrue(transfers.export("zip", null, uri))
+            ZipFile(destination).use { zip ->
+                assertEquals(listOf("calendar.ics", "contacts.vcf", "tasks.ics"),
+                    zip.entries().asSequence().map { it.name }.sorted().toList())
+                fun entry(name: String) = zip.getInputStream(zip.getEntry(name)).bufferedReader().use { it.readText() }
+                assertBirthdayExport(entry("calendar.ics"), birthday.uid)
+                assertTrue(entry("tasks.ics").contains("UID:fixture-task"))
+                assertTrue(entry("contacts.vcf").contains("FN:Fixture Contact"))
+            }
+            destination.writeText("before")
+            untouched.writeText("before")
+            launch(account).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                loadSettings(scenario)
+                evaluate(scenario, "history.replaceState(null, '', '/settings/experimental/'); true")
+                awaitSettings(scenario)
+                fun read() = settingsCommand(scenario, "readTransfers", """{"offset":0}""")
+                assertEquals("unavailable", read().getString("error"))
+                evaluate(scenario, "history.replaceState(null, '', '/settings/android/'); true")
+                assertEquals(3, read().getJSONObject("result").getJSONArray("ready").length())
+                for ((type, uid) in listOf("calendar" to birthdays, "tasks" to tasks)) {
+                    assertEquals("failed", settingsCommand(scenario, "importCollection",
+                        """{"type":"$type","uid":"$uid"}""").getString("error"))
+                }
+                checkExportPicker(scenario, registry, birthdays, birthday.uid, destination, untouched, row, profile, book)
+            }
+        } finally {
+            WebAppActivity.resultRegistryForTesting = null
+            TaskProviderHandling.wantedProviderResolver = previousProvider
+            SystemSyncPolicy.permissionGrantedForTesting = previousPermission
+            HttpClient.testInterceptor = previousInterceptor
+            fake.releaseAll()
+            destination.delete()
+            untouched.delete()
+            authorities.forEach { ContentResolver.setIsSyncable(account, it, 0) }
+            status.clear(account)
+            EtebaseLocalCache.clearUserCache(context, account.name)
+        }
+    }
+
+    private fun transferUri(file: File) =
+        FileProvider.getUriForFile(context, context.getString(R.string.authority_log_provider), file)
+
+    private fun assertBirthdayExport(ics: String, uid: String) {
+        assertTrue(ics.startsWith("BEGIN:VCALENDAR"))
+        assertTrue(ics.contains("UID:$uid"))
+        assertFalse(ics.contains("unrelated"))
+    }
+
+    private fun checkExportPicker(
+        scenario: ActivityScenario<WebAppActivity>, registry: ExportRegistry, birthdays: String, event: String,
+        destination: File, untouched: File, row: ExactAccountIdentity, profile: String, book: String,
+    ) {
+        val account = Account(row.name, row.type)
+        val uri = transferUri(destination)
+        val other = transferUri(untouched)
+        fun pick() {
+            assertTrue(settingsCommand(scenario, "exportData",
+                """{"type":"calendar","uid":"$birthdays"}""").getBoolean("ok"))
+        }
+        fun state(activity: WebAppActivity) = ViewModelProvider(activity)[WebAppActivity.ExportState::class.java]
+        fun awaitIdle() {
+            await("the picker result to finish") {
+                var idle = false
+                scenario.onActivity { idle = state(it).run { pending == null && !writing } }
+                true.takeIf { idle }
+            }
+        }
+        fun resume() {
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            awaitSettings(scenario)
+        }
+
+        pick()
+        scenario.onActivity {
+            registry.answer(Activity.RESULT_CANCELED, uri)
+            assertNull(state(it).pending)
+            assertFalse(state(it).writing)
+        }
+        assertEquals("before", destination.readText())
+        resume()
+
+        pick()
+        scenario.recreate()
+        awaitPage(scenario, SETTINGS_TITLE)
+        awaitSettings(scenario)
+        assertEquals(2, registry.launches)
+        scenario.onActivity {
+            registry.answer(Activity.RESULT_OK, uri)
+            assertNull(state(it).pending)
+            assertTrue(state(it).writing)
+        }
+        awaitIdle()
+        assertBirthdayExport(destination.readText(), event)
+        scenario.onActivity { registry.answer(Activity.RESULT_OK, other) }
+        // A duplicate result can be queued until the next start.
+        scenario.moveToState(Lifecycle.State.CREATED)
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        awaitSettings(scenario)
+        awaitIdle()
+        assertEquals("before", untouched.readText())
+
+        pick()
+        scenario.onActivity {
+            try {
+                assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, "replacement"))
+                registry.answer(Activity.RESULT_OK, other)
+                assertNull(state(it).pending)
+                assertFalse(state(it).writing)
+            } finally {
+                check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, row.creationId))
+            }
+        }
+        assertEquals("before", untouched.readText())
+        resume()
+
+        val identity = CollectionLifecycleIdentity.existing(account, row.creationId, book, Constants.ETEBASE_TYPE_ADDRESS_BOOK)
+        val guard = WebTransfers.importGuard(context, identity, profile)
+        assertTrue(guard())
+        val key = AccountSettings.KEY_WEB_CALENDAR_ENABLED
+        val consent = checkNotNull(manager.getUserData(account, key))
+        val cache = EtebaseLocalCache.getInstance(context, account.name)
+        pick()
+        try {
+            scenario.onActivity { activity ->
+                // Hold the listing lock until consent changes, after dispatch but before the worker can write.
+                synchronized(cache) {
+                    registry.answer(Activity.RESULT_OK, other)
+                    assertTrue(state(activity).writing)
+                    assertTrue(AccountSettings.writeVerified(manager, account, key, null))
+                }
+            }
+            awaitIdle()
+            assertEquals("before", untouched.readText())
+            assertFalse(guard())
+            assertTrue(runCatching { WebTransfers.importGuard(context, identity, profile) }.isFailure)
+            assertFalse(AndroidDataExporter.finalizePublishedExport(true,
+                { AndroidDataExporter.clearExportDestination(context, uri) }, guard))
+            assertEquals(0L, destination.length())
+        } finally {
+            check(AccountSettings.writeVerified(manager, account, key, consent))
         }
     }
 
@@ -624,7 +891,7 @@ class WebAppActivityRuntimeTest {
         test: (List<Pair<Activity, List<String>>>) -> Unit,
     ) {
         val requests = CopyOnWriteArrayList<Pair<Activity, List<String>>>()
-        WebAppActivity.notificationRegistryForTesting = registry
+        WebAppActivity.resultRegistryForTesting = registry
         WebAppActivity.notificationDueForTesting = true
         SystemSyncPolicy.permissionGrantedForTesting = { false }
         PermissionsActivity.accountPermissionRequestForTesting = { activity, permissions -> requests.add(activity to permissions) }
@@ -634,7 +901,7 @@ class WebAppActivityRuntimeTest {
             PermissionsActivity.accountPermissionRequestForTesting = null
             SystemSyncPolicy.permissionGrantedForTesting = null
             WebAppActivity.notificationDueForTesting = null
-            WebAppActivity.notificationRegistryForTesting = null
+            WebAppActivity.resultRegistryForTesting = null
         }
     }
 
@@ -1027,6 +1294,23 @@ class WebAppActivityRuntimeTest {
             }
             awaitSettings(scenario)
             val id = UUID.randomUUID().toString()
+            fun accepts(operation: String, args: String) =
+                WebSettingsProtocol.decode(settingsMessage(id, operation, args))?.second != null
+            assertTrue(accepts("readTransfers", """{"offset":0}"""))
+            assertFalse(accepts("readTransfers", """{"offset":-1}"""))
+            assertTrue(accepts("importCollection", """{"type":"contacts","uid":"book_1"}"""))
+            assertFalse(accepts("importCollection", """{"type":"calendar"}"""))
+            assertFalse(accepts("importCollection", """{"type":"tasks","uid":"../file"}"""))
+            assertFalse(accepts("exportData", """{"type":"notes","uid":"notebook"}"""))
+            assertFalse(accepts("exportData", """{"type":"zip","uid":"book_1"}"""))
+            assertFalse(accepts("exportData", """{"type":"zip","uri":"other"}"""))
+            assertTrue(accepts("exportData", """{"type":"zip"}"""))
+            val synced = SyncStatusStore.Status(lastSuccessAt = 1L, lastTerminalResult = SyncStatusStore.TerminalResult.SUCCESS)
+            assertTrue(WebTransfers.complete(synced))
+            assertFalse(WebTransfers.complete(synced.copy(activeAttemptId = "sync")))
+            assertFalse(WebTransfers.complete(synced.copy(latestGenerationIncomplete = true)))
+            assertFalse(WebTransfers.complete(synced.copy(structuralStorageFailure = true)))
+            assertFalse(WebTransfers.complete(synced.copy(lastTerminalResult = SyncStatusStore.TerminalResult.FAILURE)))
             val duplicate = settingsMessage(id, "setNotesEnabled", """{"enabled":true,"enabled":false}""")
             assertNull(WebSettingsProtocol.decode(duplicate))
             assertEquals("unavailable", settingsCommand(scenario, "refreshAfterInvitation").getString("error"))

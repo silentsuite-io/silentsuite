@@ -10,6 +10,8 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.birthdays.BirthdayCalendar
+import io.silentsuite.sync.birthdays.BirthdayCollections
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import java.io.File
 import java.io.IOException
@@ -74,6 +76,7 @@ object AndroidDataExporter {
         collectionType: String,
         itemContents: List<String>,
         destination: Uri,
+        canPublish: (() -> Boolean)? = null,
     ): Boolean {
         require(creationId.isNotBlank()) { "Creation ID must be nonblank" }
         fun exactGenerationStillCurrent() = ExactAccountRouting.validate(
@@ -89,7 +92,7 @@ object AndroidDataExporter {
             else -> itemContents.filter { it.isNotBlank() }.joinToString("\r\n")
         }
         if (!exactGenerationStillCurrent()) return false
-        return stageAndCommit(context, destination, ::exactGenerationStillCurrent) { outputStream ->
+        return stageAndCommit(context, destination, ::exactGenerationStillCurrent, canPublish) { outputStream ->
             if (!exactGenerationStillCurrent()) return@stageAndCommit false
             OutputStreamWriter(outputStream, StandardCharsets.UTF_8).use { writer ->
                 if (!exactGenerationStillCurrent()) return@stageAndCommit false
@@ -99,12 +102,15 @@ object AndroidDataExporter {
         }
     }
 
+    // Web Settings exports only the calendars and birthday entries visible in the synced copy.
+    // The existing dashboard keeps its original full-cache export.
     fun writeExport(
         context: Context,
         account: Account,
         creationId: String,
         kind: AndroidExportKind,
         destination: Uri,
+        canPublish: (() -> Boolean)? = null,
     ): Boolean {
         require(creationId.isNotBlank()) { "Creation ID must be nonblank" }
         fun exactGenerationStillCurrent() = ExactAccountRouting.validate(
@@ -124,13 +130,13 @@ object AndroidDataExporter {
             if (!exactGenerationStillCurrent()) return@synchronized null
             when (kind) {
                 AndroidExportKind.CALENDAR -> calendarData(cache, collectionManager,
-                    Constants.ETEBASE_TYPE_CALENDAR, ::exactGenerationStillCurrent)
+                    Constants.ETEBASE_TYPE_CALENDAR, ::exactGenerationStillCurrent, presentedOnly = canPublish != null)
                 AndroidExportKind.TASKS -> calendarData(cache, collectionManager,
                     Constants.ETEBASE_TYPE_TASKS, ::exactGenerationStillCurrent)
                 AndroidExportKind.CONTACTS -> contactData(cache, collectionManager, ::exactGenerationStillCurrent)
                 AndroidExportKind.EVERYTHING -> {
                     val calendar = calendarData(cache, collectionManager,
-                        Constants.ETEBASE_TYPE_CALENDAR, ::exactGenerationStillCurrent)
+                        Constants.ETEBASE_TYPE_CALENDAR, ::exactGenerationStillCurrent, presentedOnly = canPublish != null)
                         ?: return@synchronized null
                     val tasks = calendarData(cache, collectionManager,
                         Constants.ETEBASE_TYPE_TASKS, ::exactGenerationStillCurrent)
@@ -143,7 +149,7 @@ object AndroidDataExporter {
         }
         if (exportData == null || !exactGenerationStillCurrent()) return false
 
-        return stageAndCommit(context, destination, ::exactGenerationStillCurrent) { outputStream ->
+        return stageAndCommit(context, destination, ::exactGenerationStillCurrent, canPublish) { outputStream ->
             if (kind == AndroidExportKind.EVERYTHING) {
                 val zipData = exportData as ExportData
                 if (!exactGenerationStillCurrent()) return@stageAndCommit false
@@ -170,13 +176,14 @@ object AndroidDataExporter {
         context: Context,
         destination: Uri,
         exactGenerationStillCurrent: () -> Boolean,
+        canPublish: (() -> Boolean)?,
         writeStage: (OutputStream) -> Boolean,
     ): Boolean {
         if (!exactGenerationStillCurrent()) return false
         val stagedFile = File.createTempFile("silentsuite-export-", ".tmp", context.cacheDir)
         try {
             val staged = stagedFile.outputStream().use(writeStage)
-            if (!staged || !exactGenerationStillCurrent()) return false
+            if (!staged || !exactGenerationStillCurrent() || canPublish?.invoke() == false) return false
             return commitStagedExport(
                 stagedFile = stagedFile,
                 openDestination = {
@@ -287,6 +294,7 @@ object AndroidDataExporter {
         collectionManager: com.etebase.client.CollectionManager,
         type: String,
         exactGenerationStillCurrent: () -> Boolean,
+        presentedOnly: Boolean = false,
     ): String? {
         if (!exactGenerationStillCurrent()) return null
         // Filtering by type before decoding keeps a collection of another type (for example a
@@ -298,7 +306,12 @@ object AndroidDataExporter {
             if (!exactGenerationStillCurrent()) return null
             val itemManager = collectionManager.getItemManager(collection.col)
             if (!exactGenerationStillCurrent()) return null
-            contents += cache.itemList(itemManager, collection.col.uid).map { it.content }
+            val items = cache.itemList(itemManager, collection.col.uid).map { it.content }
+            if (presentedOnly) {
+                val marker = BirthdayCalendar.markerState(collection.col.content)
+                if (marker != BirthdayCalendar.MarkerState.RETIRED)
+                    contents += BirthdayCollections.presentedItems(marker, items) { it }
+            } else contents += items
             if (!exactGenerationStillCurrent()) return null
         }
         return calendarData(contents)
