@@ -8,7 +8,7 @@ import { calendarId, expired, operation, readable, snapshot, stale, type Snapsho
 import { forget, held, persist, purge, reconcile, restore, type Proposal } from '../lib/hosted-events/proposals'
 import { useAuthStore } from './use-auth-store'
 
-type Entry = { source: HostedSource; data?: Snapshot; proposals: Proposal[]; failed?: boolean }
+type Entry = { source: HostedSource; data?: Snapshot; proposals: Proposal[]; keepDrafts: boolean; failed?: boolean }
 type Calendar = CalendarList & { source: HostedSource; stale: boolean; proposals: Proposal[] }
 type EventView = CalendarEvent & { revision: string; linked: { update: boolean; delete: boolean; scheduled: boolean; participants: string[] } }
 const empty = { calendars: [] as Calendar[], events: [] as EventView[], unavailable: false }
@@ -53,9 +53,8 @@ function controller(session: HostedSession) {
   const active = () => current === instance && isCurrentAccountEpoch(session.epoch) && androidDomainVisible('calendar')
 
   function purgeInaccessible() {
-    const keep = [...entries.values()].map(entry => entry.source)
-      .filter(s => readable(s) || s.state === 'paused' || s.state === 'initializing')
-    purge(session, keep.map(draftPrefix))
+    const keep = [...entries.values()].filter(entry => entry.keepDrafts)
+    purge(session, keep.map(entry => draftPrefix(entry.source)))
   }
 
   function publish() {
@@ -123,25 +122,28 @@ function controller(session: HostedSession) {
     try {
       const result = await listSources(scope)
       scope.assertCurrent()
-      if (!result.enabled) {
-        // Worker availability can lapse while access to every source is unchanged.
-        unavailable = true
-        for (const entry of entries.values()) entry.failed = true
-        publish()
-        return
-      }
-      const sources = result.sources.filter(s => !expired(s)).map(workspaceSource)
       const next = new Map<string, Entry>()
-      for (const source of sources) {
-        const id = calendarId(source)
+      for (const listed of result.sources) {
+        if (expired(listed) || listed.state === 'expired') continue
+        const id = calendarId(listed)
         const old = entries.get(id)
-        next.set(id, { ...(readable(source) ? old : undefined), source, proposals: readable(source) && old ? old.proposals : [] })
+        // Disabled listings still give authoritative membership and expiry, but omit profile rights and labels.
+        const listedForRead = listed.state === 'active' || listed.state === 'uncertain'
+        const retainSnapshot = !result.enabled && listedForRead && old && readable(old.source)
+        const source = workspaceSource(retainSnapshot
+          ? { ...listed, label: old.source.label, rights: ['read'], stale: true }
+          : listed)
+        const previous = readable(source) ? old : undefined
+        next.set(id, { ...previous, source, proposals: previous?.proposals ?? [], failed: !result.enabled || previous?.failed,
+          keepDrafts: readable(source) || source.state === 'paused' || source.state === 'initializing' ||
+            (!result.enabled && listedForRead) })
       }
       entries.clear()
       for (const [id, entry] of next) entries.set(id, entry)
-      unavailable = false
+      unavailable = !result.enabled
       publish()
       purgeInaccessible()
+      if (!result.enabled) return
       for (const [id, entry] of next) {
         if (!readable(entry.source)) continue
         try { await load(scope, id, entry) } catch (error) {
@@ -175,14 +177,21 @@ function controller(session: HostedSession) {
     }
   }
 
-  function clear() {
+  function clear(sourceId?: string) {
     read?.close()
     write?.close()
     read = write = undefined
     again = false
     clearTimeout(timer)
-    entries.clear()
-    useHostedEvents.setState(empty)
+    if (sourceId) {
+      for (const [id, entry] of entries) {
+        if (entry.source.sourceId === sourceId) entries.delete(id)
+      }
+      publish()
+    } else {
+      entries.clear()
+      useHostedEvents.setState(empty)
+    }
   }
 
   async function save(action: 'create' | 'update' | 'delete', event: CalendarEvent, patch?: Partial<CalendarEvent>, slot?: Date) {

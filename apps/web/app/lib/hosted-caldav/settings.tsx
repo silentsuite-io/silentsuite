@@ -108,7 +108,7 @@ function Connections({ session, enabled }: { session: HostedSession; enabled: bo
           await scope.post(path, body, transition)
         }
         setStatus(undefined)
-        notifyHostedChanges()
+        notifyHostedChanges(source.sourceId)
       }
       const result = await listSources(scope)
       scope.assertCurrent()

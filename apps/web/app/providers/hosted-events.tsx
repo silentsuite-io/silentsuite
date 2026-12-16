@@ -25,8 +25,8 @@ export function HostedEvents() {
     admitted.current = session.fingerprint
     const owner = startHostedEvents(session)
     const refresh = () => { void owner.refresh() }
-    const unsubscribe = subscribeHostedChanges(() => {
-      owner.clear()
+    const unsubscribe = subscribeHostedChanges(sourceId => {
+      owner.clear(sourceId)
       refresh()
     })
     const sync = useSyncStore.subscribe((next, old) => {

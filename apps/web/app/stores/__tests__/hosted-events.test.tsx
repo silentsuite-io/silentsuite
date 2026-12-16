@@ -6,9 +6,9 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import CalendarWorkspace from '@/app/(app)/calendar/calendar-workspace'
 import { ensureEncryptedEnvelope } from '@/app/lib/data-cache'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
-import { HostedError, listSources, openHostedScope, setHostedEnabled, type HostedSession, type HostedSource } from '@/app/lib/hosted-caldav/client'
+import { HostedError, listSources, notifyHostedChanges, openHostedScope, setHostedEnabled, type HostedSession, type HostedSource } from '@/app/lib/hosted-caldav/client'
 import { HostedEvents } from '@/app/providers/hosted-events'
-import { hostedEvents, resetHostedEvents, useHostedEvents } from '../hosted-events'
+import { hostedEvents, resetHostedEvents, startHostedEvents, useHostedEvents } from '../hosted-events'
 import { useAuthStore } from '../use-auth-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useSyncStore } from '../use-sync-store'
@@ -196,12 +196,16 @@ async function queueOfflineEdit() {
 
 const draftKeys = () => Object.keys(localStorage).filter(key => key.startsWith('ss-hosted-edit-v1:'))
 
+function disabledListing(s: HostedSource) {
+  return { ...s, rights: [], capabilities: [], label: null }
+}
+
 it.each([false, true])('holds the snapshot read-only and recovers the draft (workspace reopened: %s)', async reopen => {
   await queueOfflineEdit()
   const keys = draftKeys()
   expect(keys).toHaveLength(1)
   const original = send.getMockImplementation()!
-  send.mockClear().mockImplementation(async () => respond({ enabled: false, sources: [] }))
+  send.mockClear().mockImplementation(async () => respond({ enabled: false, sources: [disabledListing(source)] }))
   useSyncStore.setState({ isOnline: true })
   await waitFor(() => expect(view().unavailable).toBe(true))
   expect(view().calendars[0]).toMatchObject({ stale: true, accessLevel: 0, proposals: [{ phase: 'local' }] })
@@ -211,9 +215,12 @@ it.each([false, true])('holds the snapshot read-only and recovers the draft (wor
   expect(draftKeys()).toEqual(keys)
 
   // On a fresh workspace the encrypted draft can predate every in-memory entry.
-  if (reopen) hostedEvents()!.clear()
-  await hostedEvents()!.refresh()
-  expect(view().unavailable).toBe(true)
+  if (reopen) {
+    startHostedEvents(session)
+    await waitFor(() => expect(view().unavailable).toBe(true))
+  } else {
+    await hostedEvents()!.refresh()
+  }
   expect(draftKeys()).toEqual(keys)
   expect(send.mock.calls.every(([url]) => String(url).endsWith('/sources'))).toBe(true)
   send.mockImplementation(async (url, init) => String(url).endsWith('/operations')
@@ -223,6 +230,46 @@ it.each([false, true])('holds the snapshot read-only and recovers the draft (wor
   expect(view().calendars[0]).toMatchObject({ stale: false, accessLevel: 2, proposals: [{ phase: 'queued' }] })
   expect(writes()).toHaveLength(1)
   expect(writes()[0].changes[0].after).toBe('Offline workshop')
+})
+
+it.each(['disconnect', 'disconnect after restart', 'expiry'])('prunes only the affected calendar and draft on %s during an outage', async loss => {
+  const other = { ...source, sourceId: crypto.randomUUID(), label: 'Other' }
+  let sources = [source, other]
+  let enabled = true
+  const original = send.getMockImplementation()!
+  send.mockImplementation(async (url, init) => String(url).endsWith('/sources')
+    ? respond({ enabled, sources: enabled ? sources : sources.map(disabledListing) }) : original(url, init))
+  await open()
+  await waitFor(() => expect(view().events).toHaveLength(2))
+  useSyncStore.setState({ isOnline: false })
+  for (const event of view().events) {
+    await useCalendarStore.getState().updateEvent(event.id, { title: 'Offline workshop' }, event)
+  }
+  expect(draftKeys()).toHaveLength(2)
+  enabled = false
+  useSyncStore.setState({ isOnline: true })
+  await waitFor(() => expect(view().unavailable).toBe(true))
+  expect(view().events).toHaveLength(2)
+
+  if (loss === 'disconnect') {
+    sources = [source]
+    // Settings broadcasts the changed source after a successful disconnect.
+    act(() => notifyHostedChanges(other.sourceId))
+  } else if (loss === 'disconnect after restart') {
+    sources = [source]
+    startHostedEvents(session)
+  } else {
+    other.validUntil = new Date(Date.now() - 1).toISOString()
+    await hostedEvents()!.refresh()
+  }
+  await waitFor(() => expect(draftKeys()).toHaveLength(1))
+  expect(draftKeys()[0]).toContain(source.sourceId)
+  expect(view().calendars.map(c => c.source.sourceId)).toEqual([source.sourceId])
+  if (loss !== 'disconnect after restart') {
+    expect(view().events).toHaveLength(1)
+    expect(view().calendars[0]).toMatchObject({ name: 'Work', stale: true, accessLevel: 0, proposals: [{ phase: 'local' }] })
+  }
+  expect(writes()).toEqual([])
 })
 
 it('retains the complete snapshot and encrypted draft across two cursor conflicts', async () => {

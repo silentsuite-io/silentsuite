@@ -51,20 +51,21 @@ function changeChannel() {
   try { return new BroadcastChannel(CHANGED) } catch { return null }
 }
 
-export function subscribeHostedChanges(change: () => void) {
+export function subscribeHostedChanges(change: (sourceId?: string) => void) {
   const channel = changeChannel()
-  if (channel) channel.onmessage = change
-  window.addEventListener(CHANGED, change)
+  const local = (event: Event) => change((event as CustomEvent<string>).detail)
+  if (channel) channel.onmessage = event => change(event.data)
+  window.addEventListener(CHANGED, local)
   return () => {
     channel?.close()
-    window.removeEventListener(CHANGED, change)
+    window.removeEventListener(CHANGED, local)
   }
 }
 
-export function notifyHostedChanges() {
-  window.dispatchEvent(new Event(CHANGED))
+export function notifyHostedChanges(sourceId?: string) {
+  window.dispatchEvent(new CustomEvent(CHANGED, { detail: sourceId }))
   const channel = changeChannel()
-  channel?.postMessage(null)
+  channel?.postMessage(sourceId ?? null)
   channel?.close()
 }
 
