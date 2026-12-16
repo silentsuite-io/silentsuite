@@ -16,6 +16,7 @@ from .service import (
     COMMITTED,
     PENDING,
     ShareError,
+    UncertainSource,
     booking_allowed,
     booking_etag,
     clean_database,
@@ -72,7 +73,7 @@ def authenticate(username, password, *, version=1):
                 _, active = lock_source_and_grant(grant.pk, version=2)
                 return str(grant.pk) if active else None
         except ShareError as error:
-            if error.code == "access_unavailable":
+            if error.code == "access_unavailable" or isinstance(error, UncertainSource):
                 raise AccessUnavailable(str(grant.pk)) from None
             return None
     if live_sources(grant.owner_id).filter(pk=grant.source_id).exists():

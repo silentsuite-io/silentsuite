@@ -34,6 +34,13 @@ class ShareError(Exception):
         self.retry = retry
 
 
+class UncertainSource(ShareError):
+    """A stale scope whose provider can recover without a new login."""
+
+    def __init__(self):
+        super().__init__(409, "stale")
+
+
 def missing():
     return ShareError(404, "not_found")
 

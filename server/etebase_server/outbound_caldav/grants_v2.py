@@ -129,6 +129,8 @@ def validated_scope(grant, *, proposing=False):
             if (source.owner_id != grant.owner_id or not row.expected_epoch
                     or source.epoch < row.expected_epoch or not proposing and source.epoch != row.expected_epoch):
                 raise stale()
+            if source.state == "uncertain" and (source.valid_until is None or source.valid_until > now):
+                raise service.UncertainSource()
             if unseal(row) != _identity(source, _write(grant, index), now):
                 raise stale()
             ordered.append(("hosted", str(source.pk)))
