@@ -1209,6 +1209,7 @@ describe('session end without Log out (#1267)', () => {
     expect(leftover?.rev).toBe(before.rev)
 
     expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, before)).toBe('blocked')
+    expect(await storedEnvelopeKeys()).toBe(0)
     // That record is unchanged: no text from after the end goes where nothing counts it or deletes it.
     expect((await getAll()).find((record) => record.id === before.id)).toEqual(leftover)
     expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
@@ -1257,6 +1258,25 @@ describe('session end without Log out (#1267)', () => {
     // The control: this tab's key goes back once the record is there, so the record was all that was missing.
     expect(await sealQueuePayload('synthetic payload', `${fingerprint}|notes|note-1`, getAccountEpoch(), { putKeyBack: async () => true })).not.toBeNull()
     expect(await storedEnvelopeKeys()).toBe(1)
+  })
+
+  it('Delete now leaves a draft edited after the sign-in notice counted it', async () => {
+    await signInWithPendingChange()
+    await anotherTabEndedTheSession()
+    const base = { title: 'Synthetic', content: 'saved text', revision: 'rev-1' }
+    const draft = { title: 'Synthetic', content: TYPED }
+    const first = await writeHeldNoteRecord('note-1', 'notebook-1', draft, base, undefined, undefined)
+    if (!first || first === 'blocked') throw new Error('expected a stored draft')
+    await refreshKeptChanges()
+    const shown = useKeptChangesStore.getState().summary!
+    expect(shown.storedAfterEnd?.count).toBe(1)
+    const next = await writeHeldNoteRecord('note-1', 'notebook-1', { ...draft, content: TYPED + ' more' }, base, undefined, first)
+    expect(next).toEqual({ id: first.id, rev: first.rev + 1 })
+    expect(await deleteKeptChangesNow(shown.ids)).toBe(1)
+    expect(await getNoteTextQueuedAfterSessionEnd()).toMatchObject([next])
+    await refreshKeptChanges()
+    expect(await deleteKeptChangesNow(useKeptChangesStore.getState().summary!.ids)).toBe(1)
+    expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
   })
 
   it('note text a second tab stored after another tab ended the session is counted on the sign-in page once that tab is closed, and Delete now deletes it', async () => {

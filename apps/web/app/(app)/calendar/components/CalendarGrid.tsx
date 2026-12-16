@@ -1,5 +1,6 @@
 'use client'
 
+import { PageToast } from '@/app/components/Toast'
 import { useEffect, useInsertionEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { useNextCalendarApp, ScheduleXCalendar } from '@schedule-x/react'
 import {
@@ -14,6 +15,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useCalendarStore, type CalendarView } from '@/app/stores/use-calendar-store'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
 import { useConnectedCalendars } from '@/app/stores/connected-calendars'
+import { useHostedEvents } from '@/app/stores/hosted-events'
 import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { isManagedBirthdayCalendar } from '@/app/lib/birthday-calendar/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -293,11 +295,12 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
 
   const calendars = useShownCalendars()
   const connectedCalendars = useConnectedCalendars(s => s.calendars)
+  const hostedCalendars = useHostedEvents(s => s.calendars)
   const calendarColors = useMemo(() => {
     const map = new Map<string, string>()
-    for (const cal of [...calendars, ...connectedCalendars]) map.set(cal.id, cal.color)
+    for (const cal of [...calendars, ...connectedCalendars, ...hostedCalendars]) map.set(cal.id, cal.color)
     return map
-  }, [calendars, connectedCalendars])
+  }, [calendars, connectedCalendars, hostedCalendars])
 
   const [eventsPlugin] = useState(() => createEventsServicePlugin())
   // Draws the "now" line in today's column, in the calendar's configured timezone.
@@ -1833,32 +1836,34 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
       </div>
       {/* Phase 2B: Undo toast — OUTSIDE the calendar wrapper to avoid pointer-events-none during drag */}
       {undoToast && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 rounded-lg bg-[rgb(var(--foreground))] px-4 py-3 text-sm text-[rgb(var(--background))] shadow-xl animate-in slide-in-from-bottom-2">
-          <span>{t('eventMoved')}</span>
-          <button
-            onClick={() => {
-              void updateEvent(undoToast.eventId, {
-                startDate: undoToast.originalStart,
-                endDate: undoToast.originalEnd,
-              })
-              setUndoToast(null)
-              if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
-            }}
-            className="font-medium text-emerald-300 hover:text-emerald-200 dark:text-emerald-800 dark:hover:text-emerald-900 transition-colors"
-          >
-            {t('undo')}
-          </button>
-          <button
-            onClick={() => {
-              setUndoToast(null)
-              if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
-            }}
-            className="ml-1 text-[rgb(var(--background))]/60 hover:text-[rgb(var(--background))] transition-colors"
-            aria-label={t('dismiss')}
-          >
-            &times;
-          </button>
-        </div>
+        <PageToast>
+          <div className="pointer-events-auto self-center flex items-center gap-3 rounded-lg bg-[rgb(var(--foreground))] px-4 py-3 text-sm text-[rgb(var(--background))] shadow-xl animate-in slide-in-from-bottom-2">
+            <span>{t('eventMoved')}</span>
+            <button
+              onClick={() => {
+                void updateEvent(undoToast.eventId, {
+                  startDate: undoToast.originalStart,
+                  endDate: undoToast.originalEnd,
+                })
+                setUndoToast(null)
+                if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
+              }}
+              className="font-medium text-emerald-300 hover:text-emerald-200 dark:text-emerald-800 dark:hover:text-emerald-900 transition-colors"
+            >
+              {t('undo')}
+            </button>
+            <button
+              onClick={() => {
+                setUndoToast(null)
+                if (undoTimerRef.current) clearTimeout(undoTimerRef.current)
+              }}
+              className="ml-1 text-[rgb(var(--background))]/60 hover:text-[rgb(var(--background))] transition-colors"
+              aria-label={t('dismiss')}
+            >
+              &times;
+            </button>
+          </div>
+        </PageToast>
       )}
     </>
   )

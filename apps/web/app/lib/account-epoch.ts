@@ -49,6 +49,7 @@ export function writeLogoutGeneration(): string | null | undefined {
 /** Start a local sign-out even if this browser cannot record it for a restart. */
 export function beginPendingSignOut(): PendingSignOut {
   const id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const previous = readLogoutGeneration()
   let marked = false
   try {
     localStorage.setItem(pendingKey(id), '1')
@@ -60,6 +61,10 @@ export function beginPendingSignOut(): PendingSignOut {
     try { localStorage.setItem(LOGOUT_GENERATION_KEY, id) } catch { /* verified below */ }
   }
   const generation = readLogoutGeneration()
+  // Only a published replacement makes the earlier pending marker obsolete.
+  if (generation === id && previous && previous !== id) {
+    try { localStorage.removeItem(pendingKey(previous)) } catch { /* ignored by restore */ }
+  }
   localSignOutVersion += 1
   localSignOut = { id, generation, shared: marked && generation === id }
   return localSignOut

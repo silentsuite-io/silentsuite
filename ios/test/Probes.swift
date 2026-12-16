@@ -4,10 +4,25 @@ import WebKit
 
 @MainActor
 func installProbes(_ controller: WKUserContentController) {
+    if ProcessInfo.processInfo.arguments.contains("-offline") {
+        let outage = """
+        const originalFetch = window.fetch
+        window.fetch = (...args) => String(args[0]?.url ?? args[0]).startsWith("https:")
+          ? Promise.reject(new TypeError("Offline fixture")) : originalFetch(...args)
+        Object.defineProperty(navigator, "onLine", {get: () => false})
+        """
+        controller.addUserScript(WKUserScript(source: outage, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        return
+    }
     let probe: String
     if ProcessInfo.processInfo.arguments.contains("-checkOrigin") {
         probe = """
         if (!isSecureContext || !crypto.subtle) return result("Insecure context")
+        const handlers = window.webkit.messageHandlers
+        if (!window.silentSuiteInstallationId) return result("Missing installation")
+        if (!await handlers.reminders.postMessage("clear")) return result("Reminder bridge unavailable")
+        const invalid = await handlers.reminders.postMessage([{ time: 1e15, title: "Test" }]).then(() => true, () => false)
+        if (invalid || await handlers.shareContact.postMessage({})) return result("Invalid message accepted")
         await WebAssembly.compile(new Uint8Array([0,97,115,109,1,0,0,0]))
         const blocked = new Promise(resolve => document.addEventListener("securitypolicyviolation", e => {
           if (e.blockedURI === "inline" && e.effectiveDirective.startsWith("script-src")) resolve()

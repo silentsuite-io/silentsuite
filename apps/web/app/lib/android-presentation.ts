@@ -21,6 +21,19 @@ let notesUnverified = false
 let settlingWebNotes = false
 let notesOwner: { epoch: number; readFingerprint: () => string | null } | null = null
 
+// Only a committed web home receives the native binding. Never persist it in
+// the profile it protects or expose it in the general presentation snapshot.
+let offlineOwner: { epoch: number; binding: string; fingerprint: () => string | null } | null = null
+
+export function publishAndroidOfflineBinding(binding: string | undefined, fingerprint: () => string | null) {
+  offlineOwner = binding ? { epoch: getAccountEpoch(), binding, fingerprint } : null
+}
+
+export function androidOfflineBinding(fingerprint: string) {
+  return offlineOwner && isCurrentAccountEpoch(offlineOwner.epoch) && offlineOwner.fingerprint() === fingerprint
+    ? offlineOwner.binding : null
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
@@ -68,11 +81,6 @@ function androidNotesFingerprint() {
   return notesOwner && isCurrentAccountEpoch(notesOwner.epoch) ? notesOwner.readFingerprint() : null
 }
 
-export function useAndroidNotesOwned() {
-  return useSyncExternalStore(subscribe, () => isAndroidBundle && !!notesOwner &&
-    isCurrentAccountEpoch(notesOwner.epoch), () => false)
-}
-
 export function useAndroidNotesVisible() {
   return useSyncExternalStore(subscribe, () => isAndroidBundle && !!androidNotesFingerprint(), () => false)
 }
@@ -117,11 +125,6 @@ export function useAndroidPresentation() {
 
 export function androidPageDomain(pathname: string): WebDomain | undefined {
   return domains.find(domain => pathname === '/' + domain || pathname.startsWith('/' + domain + '/'))
-}
-
-export function firstAndroidPage(visible: Presentation, notesVisible = false) {
-  const first = domains.find(domain => visible[domain])
-  return first ? `/${first}/` : notesVisible ? '/notes/' : '/settings/'
 }
 
 export function androidDomainVisible(type: string): boolean {

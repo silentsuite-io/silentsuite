@@ -103,21 +103,20 @@ internal object ReplicaChanges {
 
     // Event.write generates a VEVENT timestamp and a calendar PRODID containing the
     // CalendarProvider mutator packages. The provider clears those packages with DIRTY.
-    fun sameDeviceSnapshot(a: String, b: String): Boolean {
-        fun stable(text: String): List<String> {
-            val components = ArrayDeque<String>()
-            return unfold(text).lineSequence().map { line ->
-                if (line.startsWith("BEGIN:")) components.addLast(line.substringAfter(':'))
-                if (line.startsWith("END:")) components.removeLastOrNull()
-                when {
-                    components.size == 1 && components.last() == "VCALENDAR" && line.startsWith("PRODID:") -> "PRODID:"
-                    components.lastOrNull() == "VEVENT" && line.startsWith("DTSTAMP:") -> "DTSTAMP:"
-                    else -> line
-                }
-            }.toList()
-        }
-        return stable(a) == stable(b)
+    fun stableSnapshot(text: String): List<String> {
+        val components = ArrayDeque<String>()
+        return unfold(text).lineSequence().map { line ->
+            if (line.startsWith("BEGIN:")) components.addLast(line.substringAfter(':'))
+            if (line.startsWith("END:")) components.removeLastOrNull()
+            when {
+                components.size == 1 && components.last() == "VCALENDAR" && line.startsWith("PRODID:") -> "PRODID:"
+                components.lastOrNull() == "VEVENT" && line.startsWith("DTSTAMP:") -> "DTSTAMP:"
+                else -> line
+            }
+        }.toList()
     }
+
+    fun sameDeviceSnapshot(a: String, b: String) = stableSnapshot(a) == stableSnapshot(b)
 
     fun sameProjection(a: String, b: String): Boolean {
         fun comparable(text: String) = parts(text).associate { it.key to (it.values to it.other) }

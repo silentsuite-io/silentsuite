@@ -156,7 +156,7 @@ silentsuite-bridge --reset-dav-password your@email.com
 If you start Bridge from a downloaded file instead of an installed `silentsuite-bridge`
 command, add `--reset-dav-password your@email.com` to that same file's name.
 
-Signing in again after migration keeps the current DAV password.
+Re-authenticating an existing account keeps its generated DAV password. After **Log out** or **Remove**, adding the account again generates a new DAV password. Update each connected app.
 
 You can always find these URLs on the dashboard at `http://localhost:37358/`.
 
@@ -351,7 +351,7 @@ The setting only affects shares you've created or confirmed in the web app; it d
 
 ### Request Access as an Agent
 
-The experimental `agent pair` command is unreleased. Check for `agent pair` in `silentsuite-bridge --help` before using it. Pairing also needs a server with pairing enabled and a web app that supports approval.
+Bridge v0.5.26-beta includes the experimental `agent pair` command. Check for `agent pair` in `silentsuite-bridge --help` before using it. Pairing also needs a server with pairing enabled and a web app that supports approval.
 
 Run this on the agent's machine under its own operating system account, away from the owner's Bridge profile and keys.
 

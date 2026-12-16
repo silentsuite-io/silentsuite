@@ -58,6 +58,7 @@ describe('MobileCollectionSheet notebook confirmation', () => {
     const confirmation = await screen.findByRole('dialog', { name: 'Delete notebook?' })
     const sheet = screen.getByRole('dialog', { name: 'Collections' })
     expect(sheet.contains(confirmation)).toBe(true)
+    expect(sheet).toHaveClass('has-[[role=dialog]]:z-[70]')
     return { confirmation, sheet }
   }
 

@@ -47,7 +47,7 @@ class SyncNowContractTest {
         val request = File(main, "syncadapter/RequestSync.kt").readText().replace("\r\n", "\n")
         assertTrue("every other caller makes a full request", request.contains("    notesOnly: Boolean = false,\n"))
         assertEquals("a Notes-only request has no adapter to record or dispatch", 1,
-            request.split("val authorities = if (notesOnly) linkedMapOf<String, SyncStatusStore.Service>() else linkedMapOf(").size - 1)
+            request.split("val authorities = if (notesOnly) linkedMapOf<String, SyncStatusStore.Service>() else systemAuthorities(context)").size - 1)
         assertEquals("the flag is the parameter and that one use, so the Notes part does not depend on it", 2,
             request.split("notesOnly").size - 1)
 

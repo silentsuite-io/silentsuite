@@ -29,7 +29,7 @@ You provide your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) to
 
 | Service | Image | Role |
 |---------|-------|------|
-| **SilentSuite Server** | `ghcr.io/silent-suite/silentsuite-server`, pinned to the immutable OCI index digest of the release you installed | Sync server (Etebase protocol). All data is E2E encrypted. |
+| **SilentSuite Server** | The repository in `server-image.json`, pinned to the immutable OCI index digest of the release you installed | Sync server (Etebase protocol). All data is E2E encrypted. |
 | **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Database for encrypted sync data and user accounts. Existing installations keep the digest in their installed Compose file. |
 
 ## Prerequisites
@@ -91,7 +91,7 @@ what the manifest records.
 
 `docker-compose.yml` contains no *server* image digest. It reads
 `SILENTSUITE_SERVER_IMAGE` from `.env`, which the installer writes as
-`ghcr.io/silent-suite/silentsuite-server@sha256:<index digest>` only after every
+`<imageRepository>@<indexDigest>` only after every
 check above has passed. A mutable `:version` tag is used to *find* a release,
 never to decide what runs.
 
@@ -231,10 +231,12 @@ install, the first account, backup and restore, and updates.
    cp .env.example .env
    ```
 
-4. **Pin the server image.** Read `indexDigest` out of the bundled
-   `server-image.json` and put it in `.env`:
-   ```bash
-   SILENTSUITE_SERVER_IMAGE=ghcr.io/silent-suite/silentsuite-server@sha256:<indexDigest>
+4. **Pin the server image.** In the verified bundle, read `imageRepository` and
+   `indexDigest` from `server-image.json`. Join the two values with `@`. The
+   digest already includes `sha256:`. Set the following in both your shell
+   and `.env`, replacing the placeholders with those exact values.
+   ```text
+   SILENTSUITE_SERVER_IMAGE=<imageRepository>@<indexDigest>
    ```
    Compose has no default for this value and will refuse to start without it.
    Then confirm the registry really serves that image, for your architecture,
@@ -672,9 +674,9 @@ docker compose up -d --force-recreate server
 - Check that `DATABASE_PASSWORD` in `.env` matches the original value (after first run, change the password inside PostgreSQL; recreating the database volume would destroy every account and sync row)
 
 ### Server won't start: SILENTSUITE_SERVER_IMAGE is not set
-Compose refuses to start without a verified image digest. Copy `indexDigest`
-from `server-image.json` in your install directory into `.env` as
-`SILENTSUITE_SERVER_IMAGE=ghcr.io/silent-suite/silentsuite-server@sha256:...`,
+Compose refuses to start without a verified image digest. Use both fields
+from the verified `server-image.json` in your install directory to set
+`SILENTSUITE_SERVER_IMAGE=<imageRepository>@<indexDigest>` in `.env`,
 or re-install into a fresh directory from a published release.
 
 ### Stopping the stack

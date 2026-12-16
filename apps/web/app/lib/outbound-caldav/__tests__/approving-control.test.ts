@@ -100,7 +100,9 @@ it('binds the reviewed code to prepare and writes only the selected approval bef
     id, mode: 'full', accessLevel: 'read_only', sources: [{ ...share.sources[0], token: null }],
   })
   for (const [url, options] of send.mock.calls) {
-    expect(String(url)).toMatch(/^https:\/\/native.fixture.invalid\/api\/v1\/outbound-caldav\/[a-z/]+\?kinds=1$/)
+    const request = new URL(String(url))
+    expect(request.origin).toBe('https://native.fixture.invalid')
+    expect(request.search).toBe(request.pathname.endsWith('/grants') ? '?kinds=1&availability=1' : '?kinds=1')
     expect(options).toMatchObject({ cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
       headers: { Authorization: 'Token synthetic' } })
   }

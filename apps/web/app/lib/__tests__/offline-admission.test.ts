@@ -284,3 +284,13 @@ it('keeps the name fence while a lost generation is blocked and rejects a differ
   expect(await secureGet(REPLICA_KEY)).toBeNull()
   expect(offlineGeneration()).toBe('rebuild:' + first.generation)
 })
+
+it('keeps foreign calendar preferences out of the encrypted copy and binds edits on disable', async () => {
+  const key = 'silentsuite-calendar-lists'
+  localStorage.setItem(key, JSON.stringify({ owner: 'other', state: { calendars: [] }, version: 1 }))
+  const access = (await admitOfflineCopy(true))!
+  expect(names.getItem(key)).toBeNull()
+  names.setItem(key, JSON.stringify({ state: { calendars: [] }, version: 1 }))
+  expect(await access.disable()).toBe(true)
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ owner, state: { calendars: [] } })
+})

@@ -63,6 +63,21 @@ class ReportProblemRuntimeTest {
         }
     }
 
+    private fun featureEntryStartsWithoutDiagnosticsAndRespectsChangesOnRecreation() {
+        val intent = ReportProblemActivity.newFeatureIntent(instrumentation.targetContext)
+        ActivityScenario.launch<ReportProblemActivity>(intent).use { scenario ->
+            scenario.onActivity {
+                assertTrue(it.findViewById<RadioButton>(R.id.report_kind_feature).isChecked)
+                assertFalse(it.findViewById<CheckBox>(R.id.report_include_diagnostics).isChecked)
+                it.findViewById<RadioButton>(R.id.report_kind_problem).performClick()
+            }
+            scenario.recreate()
+            scenario.onActivity {
+                assertTrue(it.findViewById<RadioButton>(R.id.report_kind_problem).isChecked)
+            }
+        }
+    }
+
     @Test
     fun restoredFormLosesContextWhenAndroidRemovesTheSelectedGeneration() {
         val context = instrumentation.targetContext
@@ -105,6 +120,7 @@ class ReportProblemRuntimeTest {
     @Test
     fun openingEditingTogglingBackgroundingAndCancellingSendNothing() {
         ReportProblemViewModel.transportForTest = { sent += it; true }
+        featureEntryStartsWithoutDiagnosticsAndRespectsChangesOnRecreation()
         val scenario = launch()
         scenario.onActivity { activity ->
             fill(activity)

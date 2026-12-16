@@ -640,3 +640,167 @@ it('rejects a stale first fill after replay, and cancels an erase when the sessi
     vi.unstubAllGlobals()
   }
 })
+
+// SS_MEASURE_OFFLINE=1 selects the 5,000-item fixture. SDK cache bytes approximate
+// payload size, excluding HTTP framing. Only the opt-in measurement prints totals.
+it('fills on opt-in, resumes unchanged, refills after replay and removes only the offline copy', async () => {
+  const measure = process.env.SS_MEASURE_OFFLINE === '1'
+  const { JSDOM } = await import('jsdom')
+  const dom = new JSDOM('', { url: 'https://app.example.invalid/' })
+  for (const name of ['window', 'document', 'localStorage', 'sessionStorage', 'Event', 'location'] as const) {
+    vi.stubGlobal(name, dom.window[name])
+  }
+  const { account, manager, access: { profile } } = f
+  const { useEtebaseStore: store } = await import('../../stores/use-etebase-store')
+  const { useAuthStore } = await import('../../stores/use-auth-store')
+  const { useExperimentalStore } = await import('../../stores/use-experimental-store')
+  const { establishLogoutGeneration, getAccountEpoch } = await import('../account-epoch')
+  const { secureSet, secureClear, secureGet, REPLICA_KEY } = await import('../secure-storage')
+  const { enqueue, getAll, clearAll } = await import('../offline-queue')
+  const core = await import('@silentsuite/core')
+  const types = ['etebase.vevent', 'etebase.vtodo', 'etebase.vcard', domain]
+  const counts = measure ? [2501, 999, 1000, 500] : [3, 2, 1, 1]
+  const originals = manager.getItemManager.bind(manager)
+  const collections = await Promise.all(types.map(type => f.create(type)))
+  const rows = new Map<string, any[]>()
+  const sizes = new Map<string, number>()
+  for (const [index, owner] of collections.entries()) {
+    const items = originals(owner)
+    const group = []
+    sizes.set(owner.uid, manager.cacheSave(owner, { saveContent: true }).length)
+    for (let i = 0; i < counts[index]!; i++) {
+      const fields = [
+        ['VCALENDAR', 'BEGIN:VEVENT', 'UID:e' + i, 'DTSTART:20260601T120000Z', 'SUMMARY:Meeting', 'END:VEVENT'],
+        ['VCALENDAR', 'BEGIN:VTODO', 'UID:t' + i, 'SUMMARY:Task', 'END:VTODO'],
+        ['VCARD', 'VERSION:3.0', 'FN:Contact ' + i],
+      ][index]
+      const text = fields ? ['BEGIN:' + fields[0], ...fields.slice(1), 'END:' + fields[0]].join('\r\n') : 'Note'
+      const size = 2048 + (index === 2 && i % 10 === 0 ? 32768 : 0)
+      const item = await items.create({ name: i + '.md', mtime: 123 }, text.padEnd(size))
+      item.encryptedItem.__markSaved()
+      sizes.set(item.uid, items.cacheSave(item, { saveContent: true }).length)
+      group.push(item)
+    }
+    rows.set(owner.uid, group)
+  }
+
+  let requests = 0, bytes = 0, bodies = 0, started = 0
+  let offline = false
+  let first: object | undefined
+  const sample = () => ({ requests, bytes, bodies, ms: Math.round(performance.now() - started) })
+  const begin = () => { requests = bytes = bodies = 0; started = performance.now(); first = undefined }
+  const report = (stage: string) => { if (measure) console.info(stage, { first, total: sample() }) }
+  const record = (data: any[], items = false) => {
+    requests++
+    if (offline) throw new TypeError('offline')
+    if (items) bodies += data.length
+    for (const row of data) bytes += sizes.get(row.uid)!
+  }
+  vi.spyOn(account, 'getCollectionManager').mockReturnValue(manager)
+  vi.spyOn(manager, 'list').mockImplementation(async (type: string) => {
+    const data = [collections[types.indexOf(type)]]
+    record(data)
+    return { data, done: true }
+  })
+  vi.spyOn(manager, 'fetch').mockImplementation(async (uid: string) => {
+    const owner = collections.find(c => c.uid === uid)
+    record([owner])
+    return owner
+  })
+  vi.spyOn(manager, 'getItemManager').mockImplementation((owner: any) => {
+    const items = originals(owner)
+    items.list = async ({ stoken, limit = 50 }: { stoken?: string; limit?: number }) => {
+      const group = rows.get(owner.uid)!
+      const start = Number(stoken ?? 0)
+      const data = group.slice(start, start + limit)
+      record(data, true)
+      return { data, stoken: String(start + data.length), done: start + data.length === group.length }
+    }
+    return items
+  })
+  const open = () => store.getState().initialize({
+    onEngineReady: () => {},
+    onDomainLoaded: async event => {
+      if (event.status !== 'loaded') return false
+      const shown = await store.getState().fetchAllItems(event.type, getAccountEpoch(), true)
+      if (shown.length) first ??= sample()
+      return true
+    },
+  })
+  try {
+    localStorage.setItem('silentsuite-server-url', account.serverUrl)
+    await secureSet('etebase_session', await account.save(), {
+      persist: true, identity: { id: 1, loginVersion: 1, username: account.user.username },
+    })
+    vi.spyOn(core, 'restoreSession').mockResolvedValue(account)
+    establishLogoutGeneration(null)
+    useAuthStore.setState({ user: { id: 'self-hosted' } as any, isAuthenticated: true })
+    useExperimentalStore.setState({ hydrated: true, notesAccounts: [profile] })
+    begin()
+    await open()
+    report('cold')
+    expect(store.getState().offlineCopy).toBeNull()
+    const before = [...store.getState().itemCache.keys()].sort()
+    expect(before.length).toBe(counts.reduce((sum, n) => sum + n))
+    begin()
+    expect(await store.getState().setOfflineCopy(true)).toBe(true)
+    report('fill')
+    const copy = store.getState().offlineCopy!
+    expect(types.every(type => !!copy.saved[type])).toBe(true)
+    if (measure) {
+      const db = await new Promise<IDBDatabase>(resolve => {
+        const request = indexedDB.open(offlineDatabase(copy.generation))
+        request.onsuccess = () => resolve(request.result)
+      })
+      const all = db.transaction('records').objectStore('records').getAll()
+      await new Promise<void>(resolve => { all.onsuccess = () => resolve() })
+      db.close()
+      console.info('sealed bytes', all.result.reduce((sum, entry) => sum + ((entry.sealed ?? entry).ct?.byteLength ?? 0), 0))
+    }
+    for (offline of [true, false]) {
+      store.getState().destroy()
+      begin()
+      await open()
+      report(offline ? 'offline' : 'unchanged')
+      expect(first).toMatchObject({ requests: 0 })
+      expect(bodies).toBe(0)
+      expect([...store.getState().itemCache.keys()].sort()).toEqual(before)
+    }
+    const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: profile }
+    const live = store.getState()
+    const owner = collections[3]
+    const notes = originals(owner)
+    const added = await notes.create({ name: 'new.md', mtime: 456 }, 'New text')
+    added.encryptedItem.__markSaved()
+    sizes.set(added.uid, notes.cacheSave(added, { saveContent: true }).length)
+    rows.get(owner.uid)!.push(added)
+    begin()
+    await live.syncEngine.syncNow()
+    report('one note added')
+    expect(bodies).toBe(1)
+    const afterDelta = [...store.getState().itemCache.values()].map(item => item.uid + item.etag).sort()
+    begin()
+    await live.retireOfflineBase('calendar', guard)
+    await live.syncEngine.syncNow()
+    await vi.waitFor(() => expect(store.getState().offlineCopy?.saved[types[0]!]).toBeTruthy(), { timeout: 60000 })
+    report('calendar refill')
+    expect(bodies).toBe(counts[0])
+    await enqueue({ type: 'delete', collectionType: 'tasks', collectionUid: collections[1].uid, itemUid: 'queued' }, guard)
+    expect(await live.setOfflineCopy(false)).toBe(true)
+    expect(store.getState().offlineCopy).toBeNull()
+    expect(await secureGet(REPLICA_KEY)).toBeNull()
+    expect((await indexedDB.databases()).some(db => db.name === offlineDatabase(copy.generation))).toBe(false)
+    expect(await getAll(guard)).toMatchObject([{ itemUid: 'queued' }])
+    store.getState().destroy()
+    begin()
+    await open()
+    expect([...store.getState().itemCache.values()].map(item => item.uid + item.etag).sort()).toEqual(afterDelta)
+    expect(await getAll()).toMatchObject([{ itemUid: 'queued' }])
+  } finally {
+    store.getState().destroy()
+    await clearAll()
+    await secureClear()
+    vi.unstubAllGlobals()
+    dom.window.close()
+  }
+}, process.env.SS_MEASURE_OFFLINE === '1' ? 240000 : 15000)

@@ -117,7 +117,7 @@ function SignupSuccessInner() {
     return (
       <div className="max-w-md mx-auto flex flex-col items-center justify-center py-12">
         {checkoutReturn}
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary))] border-t-transparent" />
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
         <p className="mt-4 text-sm text-[rgb(var(--muted))]">Completing setup...</p>
       </div>
     )
@@ -224,7 +224,7 @@ export default function SignupSuccessPage() {
       <Suspense
         fallback={
           <div className="max-w-md mx-auto flex flex-col items-center justify-center py-12">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary))] border-t-transparent" />
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
             <p className="mt-4 text-sm text-[rgb(var(--muted))]">Loading...</p>
           </div>
         }

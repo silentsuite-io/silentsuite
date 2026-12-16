@@ -33,6 +33,16 @@ describe('etebase SDK patch packaging contract', () => {
     }
   });
 
+  it('rejects redirects and HTML in every transport build', () => {
+    const sdkRoot = resolve(dirname(createRequire(import.meta.url).resolve('etebase')), '../..');
+    for (const file of ['lib/Request.js', 'lib-cjs/Request.js', 'umd/Etebase.js']) {
+      const source = readFileSync(resolve(sdkRoot, 'dist', file), 'utf8');
+      expect(source, file).toContain('.responseURL');
+      expect(source, file).toMatch(/redirect: ?"error"/);
+      expect(source, file).toContain('xhtml');
+    }
+  });
+
   it('patches every shipped SDK build with signLoginEmailChange', () => {
     const sdkRoot = resolve(dirname(createRequire(import.meta.url).resolve('etebase')), '../..');
     for (const build of ['dist/lib/Etebase.js', 'dist/lib-cjs/Etebase.js', 'dist/umd/Etebase.js']) {

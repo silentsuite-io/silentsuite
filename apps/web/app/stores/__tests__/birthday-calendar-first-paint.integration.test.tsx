@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto'
+import { setSessionScope } from '@/app/lib/session-scope'
 import { act, render } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -103,7 +104,8 @@ const server = () => [
 ]
 
 async function paintSavedListThenRestore(savedList: { state: unknown; version: number }) {
-  sessionStorage.setItem(LIST_KEY, JSON.stringify(savedList))
+  setSessionScope('device', 'calendar-owner')
+  localStorage.setItem(LIST_KEY, JSON.stringify({ ...savedList, owner: 'calendar-owner' }))
   await useCalendarListStore.persist.rehydrate()
   render(<Probe />)
   const firstPaint = paints[0]
@@ -149,7 +151,7 @@ describe('Birthdays calendar on the first paint after a page load', () => {
     expect(paints.flat().filter((row) => row.includes('bday'))).toEqual([])
     expect(paints.at(-1)).toEqual(['Personal:cal-1', 'Birthdays:cal-named'])
     // The marker read is saved with the list for the next page load; nothing was written.
-    const next = JSON.parse(sessionStorage.getItem(LIST_KEY)!)
+    const next = JSON.parse(localStorage.getItem(LIST_KEY)!)
     expect(next.version).toBe(1)
     expect(Object.fromEntries(next.state.calendars.map((c: { id: string; birthdayMarker: string }) => [c.id, c.birthdayMarker])))
       .toEqual({ 'cal-1': 'none', 'bday-old': 'retired', 'bday-1': 'retired', 'cal-named': 'none' })
@@ -193,7 +195,7 @@ describe('Birthdays calendar on the first paint after a page load', () => {
 
     // Shown this session (unreadable is never treated as Birthdays), saved as not yet known.
     expect(paints.at(-1)).toEqual(['Personal:cal-1', 'Mystery:cal-x'])
-    const next = JSON.parse(sessionStorage.getItem(LIST_KEY)!)
+    const next = JSON.parse(localStorage.getItem(LIST_KEY)!)
     expect(Object.fromEntries(next.state.calendars.map((c: { id: string; birthdayMarker: string }) => [c.id, c.birthdayMarker])))
       .toEqual({ 'cal-1': 'none', 'cal-x': 'unknown' })
   })

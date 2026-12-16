@@ -4,11 +4,14 @@ import itertools
 from unittest.mock import patch
 
 import pytest
+from asgiref.sync import async_to_sync
 from django.core.files.base import ContentFile
-from fastapi import status
+from django.db import IntegrityError
+from fastapi import BackgroundTasks, status
 
 from etebase_server.django import models
-from etebase_server.fastapi.exceptions import HttpError
+from etebase_server.fastapi.exceptions import HttpError, PermissionDenied
+from etebase_server.fastapi.routers import collection as routes
 from etebase_server.fastapi.routers.collection import collection_list_common
 from etebase_server.fastapi.routers.invitation import (
     CollectionInvitationAcceptIn,
@@ -114,7 +117,7 @@ class TestInvitationLifecycle:
         if removal == "revoke":
             member.revoke()
         elif removal == "member_delete":
-            member_delete(obj=member)
+            member_delete(obj=member, user=owner)
         else:
             member_leave(user=recipient, collection=col)
         assert not models.CollectionMember.objects.filter(user=recipient, collection=col).exists()
@@ -154,6 +157,7 @@ class TestInvitationLifecycle:
         owner = user_factory(username="test_user_role_removed_owner", email="role-removed-owner@example.com")
         recipient = user_factory(username="test_user_role_removed_member", email="role-removed-member@example.com")
         collection = _make_collection(owner)
+        _add_member(owner, collection)
         original = _add_member(recipient, collection, access_level=models.AccessLevels.READ_WRITE)
         members = collection.members.filter(user=recipient)
         removed = collection.removed_members.filter(user=recipient)
@@ -164,7 +168,7 @@ class TestInvitationLifecycle:
 
         with patch.object(original, "save", side_effect=AssertionError("Attempted to save a removed membership")):
             with pytest.raises(HttpError) as rejected:
-                member_patch(data, instance=original)
+                member_patch(data, instance=original, user=owner)
 
         assert rejected.value.status_code == status.HTTP_404_NOT_FOUND
         assert not members.exists()
@@ -195,7 +199,7 @@ class TestInvitationLifecycle:
 
         with patch.object(original, "save", side_effect=AssertionError("Attempted to save a removed membership")):
             with pytest.raises(HttpError) as rejected:
-                member_patch(data, instance=original)
+                member_patch(data, instance=original, user=owner)
 
         assert rejected.value.status_code == status.HTTP_404_NOT_FOUND
         assert members.values_list("pk", "accessLevel", "stoken_id").get() == (
@@ -210,11 +214,12 @@ class TestInvitationLifecycle:
         owner = user_factory(username="test_user_role_edit_owner", email="role-edit-owner@example.com")
         recipient = user_factory(username="test_user_role_edit_member", email="role-edit-member@example.com")
         collection = _make_collection(owner)
+        _add_member(owner, collection)
         member = _add_member(recipient, collection, access_level=models.AccessLevels.READ_ONLY)
         tokens = set(models.Stoken.objects.values_list("pk", flat=True))
         data = CollectionMemberModifyAccessLevelIn(accessLevel=models.AccessLevels.READ_WRITE)
 
-        assert member_patch(data, instance=member) is None
+        assert member_patch(data, instance=member, user=owner) is None
 
         member.refresh_from_db()
         assert member.accessLevel == models.AccessLevels.READ_WRITE
@@ -225,12 +230,13 @@ class TestInvitationLifecycle:
         owner = user_factory(username="test_user_role_noop_owner", email="role-noop-owner@example.com")
         recipient = user_factory(username="test_user_role_noop_member", email="role-noop-member@example.com")
         collection = _make_collection(owner)
+        _add_member(owner, collection)
         member = _add_member(recipient, collection, access_level=models.AccessLevels.READ_WRITE)
         old_token_id = member.stoken_id
         tokens = set(models.Stoken.objects.values_list("pk", flat=True))
         data = CollectionMemberModifyAccessLevelIn(accessLevel=models.AccessLevels.READ_WRITE)
 
-        assert member_patch(data, instance=member) is None
+        assert member_patch(data, instance=member, user=owner) is None
 
         member.refresh_from_db()
         assert member.accessLevel == models.AccessLevels.READ_WRITE
@@ -351,3 +357,61 @@ class TestInvitationLifecycle:
         assert excinfo.value.code == "already_member"
         assert models.CollectionInvitation.objects.filter(pk=invitation.pk).exists()
         assert models.CollectionMember.objects.filter(collection=collection, user=invited).count() == 1
+
+    def test_demoted_admin_cannot_change_members_or_invite(self, user_factory):
+        from etebase_server.fastapi.routers.member import member_delete
+
+        owner = user_factory(username="test_user_admin")
+        target = user_factory(username="test_user_target")
+        recipient = user_factory(username="test_user_invitee")
+        collection = _make_collection(owner)
+        actor = _add_member(owner, collection)
+        member = _add_member(target, collection)
+        routes.verify_collection_admin(collection, owner)
+        collection.members.filter(pk=actor.pk).update(accessLevel=models.AccessLevels.READ_WRITE)
+        with pytest.raises(PermissionDenied):
+            member_patch(CollectionMemberModifyAccessLevelIn(accessLevel=models.AccessLevels.READ_ONLY), member, owner)
+        with pytest.raises(PermissionDenied):
+            member_delete(member, owner)
+        member.refresh_from_db()
+        assert member.accessLevel == models.AccessLevels.ADMIN
+
+        data = CollectionInvitationIn(
+            uid=_uid("invite"), version=1, accessLevel=models.AccessLevels.READ_ONLY,
+            username=recipient.username, collection=collection.uid, signedEncryptionKey=b"signed-key",
+        )
+        with patch("etebase_server.fastapi.routers.invitation.is_collection_admin", return_value=True):
+            with pytest.raises(PermissionDenied):
+                outgoing_create(data, type("Request", (), {"path_params": {}})(), owner)
+        assert not models.CollectionInvitation.objects.filter(user=recipient).exists()
+
+    @pytest.mark.parametrize("validate_etag", [True, False])
+    def test_demoted_writer_cannot_submit_items(self, user_factory, validate_etag):
+        writer = user_factory(username="test_user_writer")
+        collection = _make_collection(writer)
+        actor = _add_member(writer, collection, access_level=models.AccessLevels.READ_WRITE)
+        routes.has_write_access(collection, writer)
+        collection.members.filter(pk=actor.pk).update(accessLevel=models.AccessLevels.READ_ONLY)
+        with pytest.raises(PermissionDenied):
+            routes.item_bulk_common(routes.ItemBatchIn(items=[]), writer, None, collection.uid,
+                                    validate_etag, BackgroundTasks())
+
+    def test_chunk_cleanup_preserves_original(self, user_factory, settings, tmp_path):
+        settings.MEDIA_ROOT = str(tmp_path)
+        writer = user_factory(username="test_user_chunk_writer")
+        collection = _make_collection(writer)
+        actor = _add_member(writer, collection, access_level=models.AccessLevels.READ_WRITE)
+        save = async_to_sync(routes.chunk_save)
+        uid = _uid("chunk")
+        save(uid, collection, ContentFile(b"original"), writer)
+        files = {path for path in tmp_path.rglob("*") if path.is_file()}
+        assert files
+        with pytest.raises(IntegrityError):
+            save(uid, collection, ContentFile(b"duplicate"), writer)
+        collection.members.filter(pk=actor.pk).update(accessLevel=models.AccessLevels.READ_ONLY)
+        with pytest.raises(PermissionDenied):
+            save(_uid("other"), collection, ContentFile(b"denied"), writer)
+        assert {path for path in tmp_path.rglob("*") if path.is_file()} == files
+        with patch.object(routes, "sendfile", side_effect=lambda path: open(path, "rb")):
+            with routes.chunk_download(uid, collection) as downloaded:
+                assert downloaded.read() == b"original"

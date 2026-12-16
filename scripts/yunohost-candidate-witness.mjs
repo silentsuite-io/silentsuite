@@ -31,7 +31,12 @@ const coreRequire = createRequire(join(repoRoot, 'packages/core/package.json'))
 // Make redirects plain non-2xx responses, so a write only succeeds if the server took it.
 const sdkRequire = createRequire(coreRequire.resolve('etebase/package.json'))
 const realFetch = sdkRequire('node-fetch')
-const strictFetch = (url, options = {}) => realFetch(url, { ...options, redirect: 'manual' })
+let portalCookie
+const strictFetch = (url, options = {}) => {
+  const headers = { ...options.headers }
+  if (portalCookie && new URL(url).origin === ORIGIN) headers.Cookie = portalCookie
+  return realFetch(url, { ...options, headers, redirect: 'manual' })
+}
 Object.assign(strictFetch, realFetch, { default: strictFetch })
 sdkRequire.cache[sdkRequire.resolve('node-fetch')].exports = strictFetch
 const Etebase = coreRequire('etebase')
@@ -85,8 +90,8 @@ function writeState(file, state) {
   chmodSync(file, 0o600)
 }
 
-async function adminCookie() {
-  const body = new URLSearchParams({ credentials: `${process.env.ADMIN_USER}:${process.env.ADMIN_PASS}` }).toString()
+async function portalLogin(user, password) {
+  const body = new URLSearchParams({ credentials: `${user}:${password}` }).toString()
   const res = await https('POST', '/yunohost/portalapi/login', { 'Content-Type': 'application/x-www-form-urlencoded' }, body)
   const cookies = (res.headers['set-cookie'] ?? []).map((value) => value.split(';')[0])
   if (res.status !== 200 || !res.body.toString().includes('Logged in') || cookies.length === 0) throw new Error('portal')
@@ -105,7 +110,7 @@ async function create(file) {
   await Etebase.ready
   const username = `ci-witness-${randomBytes(4).toString('hex')}`
   const password = randomBytes(24).toString('base64url')
-  const cookie = await step('portal login as admin', adminCookie)
+  const cookie = await step('portal login as admin', () => portalLogin(process.env.ADMIN_USER, process.env.ADMIN_PASS))
   const grant = await step('owner login issues a grant', () => ownerGrant(cookie, username))
   const account = await step('SDK signup with the owner grant', () =>
     Etebase.Account.signup({ username, email: `${username}@example.test` }, password, SERVER_URL, { registrationToken: grant }))
@@ -223,6 +228,9 @@ const commands = { create: 0, verify: 0, 'write-loop': 2, 'verify-acks': 1 }
 if (!(command in commands) || flag !== '--state' || !file || rest.length !== commands[command]) {
   console.error('usage: yunohost-candidate-witness.mjs create|verify --state FILE | write-loop --state FILE ACKS STOP | verify-acks --state FILE ACKS')
   process.exit(2)
+}
+if (process.env.WITH_USER_SSO === '1') {
+  portalCookie = await step('portal login as ordinary user', () => portalLogin(process.env.USER_NAME, process.env.USER_PASS))
 }
 if (command === 'create') await create(file)
 else if (command === 'verify') await verify(file)

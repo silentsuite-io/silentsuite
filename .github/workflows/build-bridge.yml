@@ -164,7 +164,7 @@ jobs:
             # The external host store (marker: its source module) adds
             # cryptography, which has no Intel wheel either, so the lock leaves it
             # out here. The helper builds its hash-pinned sdist the same way (own
-            # throwaway venv, --locked, the pinned Rust above, static Homebrew
+            # throwaway venv, --locked, the pinned Rust above, static hash-pinned
             # OpenSSL) and installs only that wheel. cffi, keyring and defusedxml
             # come from the lock; pip check below proves nothing is missing.
             # Without the store module this lane installs exactly as before.

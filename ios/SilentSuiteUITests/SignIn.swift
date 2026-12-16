@@ -101,6 +101,67 @@ final class SignIn: XCTestCase {
         XCTAssertFalse(web.buttons["New event"].exists)
     }
 
+    private func enableSwitch(_ name: String) {
+        let toggle = web.switches.matching(identifier: name).firstMatch
+        ready(toggle)
+        XCTAssertTrue(toggle.wait(for: \.isEnabled, toEqual: true, timeout: 30))
+        // WebKit can combine the label and checkbox into one accessibility frame.
+        // Tap the label on the left of the row instead of the gap between them.
+        let row = (toggle.frame.midY - web.frame.minY) / web.frame.height
+        web.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: row)).tap()
+        let checked = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
+        XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 45), .completed)
+    }
+
+    private var recoveryStage: String?
+
+    override func record(_ issue: XCTIssue) {
+        if let stage = recoveryStage {
+            let marker = XCTAttachment(string: "")
+            marker.name = "RecoveryStage-" + stage
+            marker.lifetime = .keepAlways
+            add(marker)
+        }
+        super.record(issue)
+    }
+
+    func testRecovery() throws {
+        recoveryStage = "login"
+        try login("hosted")
+        recoveryStage = "calendar"
+        calendar()
+        recoveryStage = "settings"
+        follow("Settings")
+        recoveryStage = "experimental"
+        follow("Experimental")
+        recoveryStage = "offlineSwitch"
+        enableSwitch("Keep an offline copy on this device")
+        recoveryStage = "offlineReady"
+        ready(web.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Offline copy ready.'")).firstMatch)
+        app.terminate()
+        app.launchArguments = ["-offline"]
+        app.launch()
+        recoveryStage = "offlineLaunch"
+        ready(web.links["Settings"])
+        let create = web.buttons.matching(identifier: "New event").firstMatch
+        recoveryStage = "offlineReadOnly"
+        XCTAssertFalse(create.exists && create.isEnabled)
+        app.terminate()
+        app.launchArguments = ["-simulateTermination"]
+        app.launch()
+        recoveryStage = "onlineLaunch"
+        calendar()
+        recoveryStage = "contactsNavigation"
+        follow("Contacts")
+        ready(web.staticTexts.matching(identifier: "Contacts").firstMatch)
+        recoveryStage = "resume"
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        recoveryStage = "recoveryMarker"
+        ready(web.staticTexts["Recovered page"])
+        ready(web.staticTexts.matching(identifier: "Contacts").firstMatch)
+    }
+
     func testViews() throws {
         try login("hosted")
         calendar()
@@ -112,13 +173,12 @@ final class SignIn: XCTestCase {
         XCTAssertFalse(web.links.matching(NSPredicate(format: "label BEGINSWITH 'Subscription'")).firstMatch.exists)
         XCTAssertFalse(web.links["Notes"].exists)
         follow("Experimental")
-        let notes = web.switches.matching(identifier: "Enable Notes").firstMatch
-        ready(notes)
-        XCTAssertTrue(notes.wait(for: \.isEnabled, toEqual: true, timeout: 30))
-        // WebKit can combine the label and checkbox into one accessibility frame.
-        // Tap the label on the left of the row instead of the gap between them.
-        let row = (notes.frame.midY - web.frame.minY) / web.frame.height
-        web.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: row)).tap()
+        follow("App lock")
+        ready(app.buttons["Turn on app lock"])
+        shot("AppLock")
+        app.buttons["Done"].tap()
+        web.swipeDown()
+        enableSwitch("Enable Notes")
         let open = web.links.matching(identifier: "Open Notes").firstMatch
         let enabled = open.waitForExistence(timeout: 30)
         shot("Experimental")
@@ -130,6 +190,11 @@ final class SignIn: XCTestCase {
         follow("Security")
         follow("Delete my account")
         ready(web.staticTexts["Security handoff verified"])
+        app.terminate()
+        app.launchArguments = ["-appLockEnabled", "YES"]
+        app.launch()
+        ready(app.buttons["Unlock"])
+        XCTAssertFalse(web.exists)
     }
 
     private func expectLogin() {
@@ -143,6 +208,13 @@ final class SignIn: XCTestCase {
         app.launch()
         expectLogin()
         shot("Login")
+        let email = web.textFields.firstMatch
+        email.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+        XCTAssertTrue(email.isHittable)
+        XCTAssertLessThanOrEqual(email.frame.maxY, keyboard.frame.minY)
+        shot("Keyboard")
     }
 
     func testTemporary() throws {

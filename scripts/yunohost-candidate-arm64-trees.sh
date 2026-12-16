@@ -20,8 +20,7 @@ source "$pkg/scripts/_common.sh"
 
 id -u "$app" >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$app"
 mkdir -p "$install_dir" "$data_dir"
-_silentsuite_fetch_images
-_silentsuite_promote_images
+_silentsuite_install_images
 _silentsuite_remove_old_images
 printf '[global]\nsecret_file = /data/secret.txt\n' > "$install_dir/etebase-server.ini"
 : > "$install_dir/server.env"

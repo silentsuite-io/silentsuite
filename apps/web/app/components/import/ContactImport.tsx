@@ -1,5 +1,6 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
@@ -310,6 +311,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
         birthdayIsText: contact.bdayIsText === true,
         photoUrl: contact.photo ?? null,
         photoSourceLine: contact.photoSourceLine,
+        photoIsUri: contact.photoIsUri,
         categories: normalizeLabels(contact.categories ?? []),
         favorite: contact.favorite === true,
         unknownProperties: contact.unknownProperties,
@@ -375,7 +377,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
           {heading}
         </h2>
       )}
-      <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
+      {!isIOSStore && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
         {PLATFORM_INSTRUCTIONS.map((platform) => (
           <div key={platform.name}>
             <button
@@ -397,7 +399,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
             )}
           </div>
         ))}
-      </div>
+      </div>}
 
       <ImportListSelector
         lists={contactLists}
@@ -409,9 +411,9 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
 
       <FileDropZone accept=".vcf" onFiles={handleFiles} disabled={busy} />
 
-      <GoogleImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Google') }} onLoaded={(loaded) => { if (providerIsCurrent('Google')) handleProviderLoaded('Google', loaded) }} onError={(message) => { if (providerIsCurrent('Google')) setError(message) }} />
+      {!isIOSStore && <GoogleImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Google') }} onLoaded={(loaded) => { if (providerIsCurrent('Google')) handleProviderLoaded('Google', loaded) }} onError={(message) => { if (providerIsCurrent('Google')) setError(message) }} />}
 
-      <MicrosoftImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Microsoft') }} onLoaded={(loaded) => { if (providerIsCurrent('Microsoft')) handleProviderLoaded('Microsoft', loaded) }} onError={(message) => { if (providerIsCurrent('Microsoft')) setError(message) }} />
+      {!isIOSStore && <MicrosoftImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Microsoft') }} onLoaded={(loaded) => { if (providerIsCurrent('Microsoft')) handleProviderLoaded('Microsoft', loaded) }} onError={(message) => { if (providerIsCurrent('Microsoft')) setError(message) }} />}
 
       {runningImport && !isImporting && (
         // Reopened while an import started earlier is still running: show it instead of an idle form.

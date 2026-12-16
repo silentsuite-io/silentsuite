@@ -158,7 +158,13 @@ class BirthdayGenerationFenceRuntimeTest {
             val replacement = checkNotNull(currentRow(name, type)) { "the replacement row is listed" }
             assertEquals("the replacement row carries its generation from creation", newGeneration,
                 manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
+            // The always-syncable adapter can still be initializing a newly added row.
+            // Keep this wait well inside the held request's 60 s lifetime.
+            waitUntil("address books to initialize for the replacement", timeoutMillis = 10_000) {
+                ContentResolver.getIsSyncable(replacement, App.addressBooksAuthority) >= 0
+            }
             for (authority in adapterAuthorities) ContentResolver.setIsSyncable(replacement, authority, 0)
+            val afterDisable = ContentResolver.getIsSyncable(replacement, App.addressBooksAuthority)
             val new = store.identity(replacement, newGeneration)
             assertEquals("the replacement's status identity is its generation's", new, store.identity(replacement))
             assertNotEquals("the two generations have distinct status identities", old, new)
@@ -173,6 +179,7 @@ class BirthdayGenerationFenceRuntimeTest {
             assertTrue("nothing was written into the calendar before the release",
                 fake.requests.none { it.substringBefore('?') == transactionPath })
             assertEquals("no upload before the release", depsAtRelease, fake.uploadDeps.size)
+            val beforeRelease = ContentResolver.getIsSyncable(replacement, App.addressBooksAuthority)
             hold.release()
             waitUntil("the original generation's parent run to close its attempt", diagnostics = { statusDiagnostics(old) }) {
                 store.status(old, SyncStatusStore.Service.CONTACTS).activeAttemptId == null
@@ -187,8 +194,7 @@ class BirthdayGenerationFenceRuntimeTest {
                 manager.getUserData(replacementNow, AccountSettings.KEY_CREATION_ID))
             assertEquals("the replacement's contacts status is untouched", SyncStatusStore.Status(),
                 store.status(new, SyncStatusStore.Service.CONTACTS))
-            assertEquals("the replacement stays unsyncable for address books", 0,
-                ContentResolver.getIsSyncable(replacementNow, App.addressBooksAuthority))
+            val afterRun = ContentResolver.getIsSyncable(replacementNow, App.addressBooksAuthority)
 
             val itemMgr = colMgr.getItemManager(colMgr.fetch(calendar.uid))
             assertFalse("GENERATION_FENCE: nothing is written after the generation was replaced",
@@ -203,6 +209,8 @@ class BirthdayGenerationFenceRuntimeTest {
             assertEquals("the calendar root did not move", rootBefore, after.etag)
             assertEquals("the active marker is kept", MARKER_ACTIVE, String(after.content, Charsets.UTF_8))
             assertEquals("no collection is created or removed", collections, fake.collectionUids())
+            assertEquals("the replacement stays unsyncable for address books " +
+                "[afterDisable=$afterDisable beforeRelease=$beforeRelease]", 0, afterRun)
         } catch (t: Throwable) {
             primary = t
         }

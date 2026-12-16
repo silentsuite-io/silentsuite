@@ -63,4 +63,4 @@ To run the SilentSuite Bridge automatically on Windows startup, see the [DAV bri
 
 ### Password rejected
 
-Use your **Bridge DAV password**. Verify it works by opening `http://localhost:37358/` in your browser.
+Use your **Bridge DAV password**. Older setups still use your SilentSuite account password until you sign in to Bridge again or reset the DAV password. Test the connection in your DAV client.

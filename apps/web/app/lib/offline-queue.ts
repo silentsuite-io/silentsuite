@@ -72,7 +72,7 @@ export interface ConfirmedRemoteMutation {
   onAcknowledged?: () => void
 }
 
-export type ReplayCheckpoint = (progress: Pick<QueueEntry, 'replayPhase' | 'confirmedTargetUid'>) => Promise<void>
+export type ReplayCheckpoint = (progress: Pick<QueueEntry, 'replayPhase' | 'confirmedTargetUid'> & { status?: 'failed' }) => Promise<void>
 
 /** The remote mutation was not attempted or could not be affirmatively confirmed. */
 export class ReplayNotConfirmedError extends Error {
@@ -303,10 +303,23 @@ export async function deleteNoteTextQueuedAfterSessionEnd(which: (record: QueueE
  * Whether this account's session ended on this device and no session of it has started since (#1267).
  * The held note-text writer asks it before it puts the envelope key back (data-cache sealQueuePayload).
  */
-export async function hasSessionEnded(accountFingerprint: string): Promise<boolean> {
+export async function hasSessionEnded(accountFingerprint: string, restoringKey = false): Promise<boolean> {
   const db = await openDB()
   return new Promise((resolve, reject) => {
-    const request = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME).getKey(sessionEndedId(accountFingerprint))
+    const store = db.transaction(STORE_NAME, 'readonly').objectStore(STORE_NAME)
+    if (restoringKey) {
+      // Restoring the shared key would also unlock sealed records left by a failed session cleanup.
+      const all = store.getAll()
+      all.onerror = () => reject(all.error)
+      all.onsuccess = () => {
+        const records = all.result as QueueEntry[]
+        const ended = records.some(record => record.id === sessionEndedId(accountFingerprint))
+        const counted = new Set(noteTextQueuedAfterSessionEnd(records))
+        resolve(ended && !records.some(record => record.accountFingerprint === accountFingerprint && record.sealed && !counted.has(record)))
+      }
+      return
+    }
+    const request = store.getKey(sessionEndedId(accountFingerprint))
     request.onsuccess = () => resolve(request.result !== undefined)
     request.onerror = () => reject(request.error)
   })
@@ -624,6 +637,8 @@ function isOutstandingFor(
     && (entry.itemUid === key.itemUid || entry.tempId === key.itemUid)
 }
 
+class QueueReadAbort extends DOMException {}
+
 /**
  * Every queue record that is outstanding custody for one item in this account
  * (#744): sealed records, legacy entries, and pending or failed work.
@@ -633,7 +648,11 @@ export async function readOutstanding(
   guard: OfflineQueueAccountGuard,
 ): Promise<QueueEntry[]> {
   if (!guard) throw new AccountBoundaryChangedError()
-  const entries = await getAll(guard)
+  const entries = await getAll(guard).catch(error => {
+    // At this boundary an abort is a local read failure, never a cancelled fetch.
+    if (error?.name === 'AbortError') throw new QueueReadAbort('Queue read interrupted', 'AbortError')
+    throw error
+  })
   assertGuard(guard)
   return entries.filter((entry) => isOutstandingFor(entry, key, guard))
 }
@@ -836,6 +855,14 @@ export async function dismissLegacy(id: string, guard: OfflineQueueAccountGuard)
   })
 }
 
+export function queueCounts(entries: QueueEntry[]) {
+  return {
+    pendingQueueCount: entries.filter(isReplayEligible).length,
+    failedQueueCount: entries.filter(isOrdinaryFailed).length,
+    heldQueueCount: entries.filter(entry => (entry.sealed && entry.held) || isLegacyEntry(entry)).length,
+  }
+}
+
 /** Held sealed custody and legacy entries (#744): kept on this device until the user acts. */
 export async function getHeldCount(guard: OfflineQueueAccountGuard): Promise<number> {
   const entries = await getAll(guard)
@@ -853,7 +880,8 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
   assertGuard(guard)
   const db = await openDB()
   assertGuard(guard)
-  return new Promise((resolve, reject) => {
+  let released: QueueEntry | undefined
+  await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite')
     const store = tx.objectStore(STORE_NAME)
     const abort = failOnStorageError(tx, reject)
@@ -863,7 +891,10 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
         try {
           assertGuard(guard)
           const entry = lookup.result as QueueEntry | undefined
-          if (entry?.accountFingerprint === guard.accountFingerprint) store.delete(id)
+          if (entry?.accountFingerprint === guard.accountFingerprint) {
+            released = entry
+            store.delete(id)
+          }
           queueCommitGuard(store, tx, guard)
         } catch (err) { abort(err) }
       }
@@ -876,6 +907,11 @@ export async function remove(id: string, guard?: OfflineQueueAccountGuard): Prom
       resolve()
     }
   })
+  if (guard && released?.type === 'update' && released.collectionType === 'calendar' &&
+      released.itemUid && released.collectionUid) {
+    const { restoreReleasedEvent } = await import('./sync-page-consumer')
+    await restoreReleasedEvent(released.itemUid, released.collectionUid, guard)
+  }
 }
 
 /**
@@ -1399,7 +1435,7 @@ export async function replay(
         results.push({ entry, success: false, error: err instanceof Error ? err.message : String(err) })
         continue
       }
-      if (isStorageError(err)) {
+      if (err instanceof QueueReadAbort || isStorageError(err)) {
         // This device's storage failed before the server confirmed anything: not a refusal by the
         // server, so no retry is counted, and the rest waits for storage that works.
         results.push({ entry, success: false, error: err instanceof Error ? err.message : String(err) })

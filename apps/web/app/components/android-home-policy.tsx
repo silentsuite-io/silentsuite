@@ -1,10 +1,13 @@
 'use client'
 
 import { useTranslations } from 'next-intl'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { usePathname, useRouter } from 'next/navigation'
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { usePathname } from 'next/navigation'
+import { AndroidOfflineAccount } from './protected-route'
+import { AndroidSystemSync } from './system-sync-page'
+import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, firstAndroidPage, publishAndroidNotesOwner, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesOwned, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
+import { androidNotesPresentationVersion, androidPageDomain, androidPresentationRevision, changeAndroidIntegration, publishAndroidNotesOwner, publishAndroidOfflineBinding, publishAndroidPresentation, setAndroidNotesUnverified, useAndroidNotesVisible, useAndroidPresentation } from '@/app/lib/android-presentation'
 import { allowsAndroidQueueReplay, androidBoundAccount, checkAndroidSession } from '@/app/lib/android-bundle'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -16,6 +19,7 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 
 export function AndroidHomePolicy({ children }: { children: ReactNode }) {
   const t = useTranslations('AndroidSettings')
+  const offline = useContext(AndroidOfflineAccount)
   const [ready, setReady] = useState(false)
   const [retry, setRetry] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -37,7 +41,8 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       const { isAuthenticated, user } = useAuthStore.getState()
       const state = useEtebaseStore.getState()
       if (profileChanged || !isCurrentAccountEpoch(accountEpoch) || !isAuthenticated || !boundAccount ||
-          androidBoundAccount() !== boundAccount || checkAndroidSession(user?.email, boundAccount) !== 'allowed' ||
+          androidBoundAccount() !== boundAccount || checkAndroidSession(user?.email || offline?.email, boundAccount) !== 'allowed' ||
+          (offline && (!offline.sessionCurrent() || (state.accountFingerprint && state.accountFingerprint !== offline.fingerprint))) ||
           (admittedFingerprint !== null && state.accountFingerprint !== admittedFingerprint)) {
         profileChanged = true
         return null
@@ -49,7 +54,9 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
     const revokeNotes = () => publishAndroidNotesOwner('native', readFingerprint)
     if (!client) {
       // The debug asset-only entry intentionally has no native channel.
+      publishAndroidOfflineBinding(undefined, readFingerprint)
       revokeNotes()
+      if (offline) { setReady(false); setFailed(true); return }
       publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
       setReady(true)
       return
@@ -71,6 +78,15 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
       try {
         const presentation = await client.request({ operation: 'readPresentation', args: {} })
         if (!currentRead()) return
+        if (offline && (!offline.current() || presentation.offlineBinding !== offline.binding)) {
+          publishAndroidOfflineBinding(undefined, readFingerprint)
+          publishAndroidCalendars()
+          revokeNotes()
+          setReady(false)
+          setFailed(true)
+          return
+        }
+        publishAndroidCalendars(presentation.connectedCalendarsEnabled ? readFingerprint : undefined)
         if (presentation.notesEditor === 'web') {
           setAndroidNotesUnverified(false)
           publishAndroidNotesOwner('web', readFingerprint, notesVersion)
@@ -78,11 +94,14 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
           publishAndroidNotesOwner(presentation.notesEditor, readFingerprint, notesVersion)
         }
         if (!currentRead()) return
+        publishAndroidOfflineBinding(presentation.offlineBinding, readFingerprint)
         publishAndroidPresentation(presentation, revision)
         setReady(true)
         setFailed(false)
       } catch {
         if (!currentRead()) return
+        publishAndroidOfflineBinding(undefined, readFingerprint)
+        publishAndroidCalendars()
         setFailed(true)
         try {
           if (await drainNotes()) publishAndroidNotesOwner('native', readFingerprint, notesVersion)
@@ -98,13 +117,15 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
     window.addEventListener('pageshow', refresh)
     return () => {
       active = false
+      publishAndroidOfflineBinding(undefined, readFingerprint)
+      publishAndroidCalendars()
       revokeNotes()
       client.close()
       window.removeEventListener('focus', refresh)
       window.removeEventListener('pagehide', pauseNotes)
       window.removeEventListener('pageshow', refresh)
     }
-  }, [retry, accountEpoch])
+  }, [retry, accountEpoch, offline])
 
   useEffect(() => {
     if (!ready) return
@@ -139,14 +160,9 @@ export function AndroidHomePolicy({ children }: { children: ReactNode }) {
 
 export function AndroidDomainRoute({ children }: { children: ReactNode }) {
   const visible = useAndroidPresentation()
-  const router = useRouter()
-  const notesOwned = useAndroidNotesOwned()
   const domain = androidPageDomain(usePathname())
-  const hidden = domain !== undefined && !visible[domain]
-
-  useEffect(() => {
-    if (hidden) router.replace(firstAndroidPage(visible, notesOwned))
-  }, [hidden, visible, notesOwned, router])
-
-  return hidden ? null : children
+  // Keep the tab, but never mount the web editor or grant its data store access in system mode.
+  return domain && !visible[domain]
+    ? <AndroidSystemSync key={`${getAccountEpoch()}-${domain}`} type={domain} />
+    : children
 }

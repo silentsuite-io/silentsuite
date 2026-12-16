@@ -1,7 +1,7 @@
 import { isIOSStore } from './ios-store'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { parseAccountNotice, type AccountNotice } from '@/app/lib/account-notice'
-import { fetchWhoami } from '@/app/lib/sync-session-identity'
+import { checkWhoami } from '@/app/lib/sync-session-identity'
 import type { SessionIdentity } from '@/app/lib/session-scope'
 
 const ADMISSION_KEY = 'silentsuite-desktop-admission'
@@ -78,16 +78,24 @@ function requestSignal(signal: AbortSignal): AbortSignal {
   return AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
 }
 
-export async function verifyDesktopPrincipal(server: string, savedSession: string, signal: AbortSignal): Promise<DesktopPrincipal | null> {
+export function checkDesktopIdentity(server: string, token: string, signal: AbortSignal) {
+  return checkWhoami(server, token, { credentials: 'omit', redirect: 'error', signal: requestSignal(signal) })
+}
+
+export async function verifyDesktopPrincipal(
+  server: string, savedSession: string, signal: AbortSignal,
+  fallback?: (fingerprint: string, username: string) => Promise<SessionIdentity | null>,
+): Promise<DesktopPrincipal | 'refused' | null> {
   const core = await import('@silentsuite/core')
   const account = await core.restoreSession(server, savedSession)
   // The SDK restores the URL embedded in the session, regardless of its argument.
   if (!account.authToken || desktopServerBase(account.serverUrl) !== server) return null
 
-  const identity = await fetchWhoami(server, account.authToken, {
-    credentials: 'omit', redirect: 'error', signal: requestSignal(signal),
-  })
   const fingerprint = core.getAccountFingerprint(account)
+  const result = await checkDesktopIdentity(server, account.authToken, signal)
+  if (signal.aborted || result === 'invalid') return null
+  if (result === 'refused') return result
+  const identity = result === 'unavailable' ? await fallback?.(fingerprint, account.user?.username) : result
   return identity && fingerprint ? { server, savedSession, token: account.authToken, identity, fingerprint } : null
 }
 
@@ -96,7 +104,7 @@ const hostedAccessValues = new Set(['entitled', 'trial_ended', 'unknown'])
 
 export type DesktopSubscription =
   | { kind: 'complete'; status: string; hostedAccess: 'entitled' | 'trial_ended' | 'unknown' | null; readOnly: boolean; notice: AccountNotice | null }
-  | { kind: 'unfinished' | 'unavailable' | 'refused' | 'serverUnreachable' | 'superseded' }
+  | { kind: 'unfinished' | 'unavailable' | 'refused' | 'serverUnreachable' | 'transportFailure' | 'superseded' }
   | { kind: 'rateLimited'; retryAt: number }
 
 function retryAt(response: Response): number {
@@ -124,18 +132,26 @@ function waitForFreshProof(signal: AbortSignal): Promise<void> {
 }
 
 async function issueStatusProof({ server, token }: DesktopPrincipal, signal: AbortSignal): Promise<string | DesktopSubscription> {
+  let response: Response
   try {
-    const response = await fetch(`${server}/api/v1/billing/status-proof/`, {
+    response = await fetch(`${server}/api/v1/billing/status-proof/`, {
       method: 'POST', credentials: 'omit', redirect: 'error',
       headers: { Authorization: `Token ${token}` },
       signal: requestSignal(signal),
     })
-    if (response.status === 429) return { kind: 'rateLimited', retryAt: retryAt(response) }
-    if (!response.ok) return { kind: 'serverUnreachable' }
+  } catch (error) {
+    if (signal.aborted) return { kind: 'superseded' }
+    if (error instanceof DOMException && error.name === 'AbortError') return { kind: 'serverUnreachable' }
+    return { kind: isIOSStore ? 'transportFailure' : 'serverUnreachable' }
+  }
+  if (isIOSStore && (response.status === 401 || response.status === 403)) return { kind: 'refused' }
+  if (response.status === 429) return { kind: 'rateLimited', retryAt: retryAt(response) }
+  if (!response.ok) return { kind: 'serverUnreachable' }
+  try {
     const data = await response.json() as { statusProof?: unknown } | null
     if (typeof data?.statusProof === 'string' && data.statusProof) return data.statusProof
   } catch {
-    // A renderer network error cannot identify why the sync server is unreachable.
+    // A malformed response is not a transport failure.
   }
   return { kind: 'serverUnreachable' }
 }

@@ -240,6 +240,19 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     view.unmount()
   })
 
+  it('schedules an end alarm for a shortened override of a long series', async () => {
+    vi.setSystemTime(new Date('2026-05-05T08:00:00Z'))
+    state.events = [deserializeCalendarEvent(['BEGIN:VCALENDAR', 'VERSION:2.0',
+      'BEGIN:VEVENT', 'UID:long', 'DTSTART:20260501T090000Z', 'DTEND:20260521T090000Z',
+      'RRULE:FREQ=MONTHLY;COUNT=2', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT15M', 'END:VALARM', 'END:VEVENT',
+      'BEGIN:VEVENT', 'UID:long', 'RECURRENCE-ID:20260501T090000Z', 'DTSTART:20260505T090000Z', 'DTEND:20260505T100000Z',
+      'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))]
+    const view = render(<NotificationProvider>{null}</NotificationProvider>)
+    await flushAsync()
+    expect(scheduleMessages().at(-1)?.map(a => a.triggerAt)).toContain(ms('2026-05-05T09:45:00Z'))
+    view.unmount()
+  })
+
   it('follows a moved occurrence and skips a cancelled one', async () => {
     vi.setSystemTime(new Date('2026-03-09T12:00:00Z'))
     state.events = [deserializeCalendarEvent(['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other Client//EN',

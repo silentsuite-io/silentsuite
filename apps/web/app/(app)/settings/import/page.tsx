@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback } from 'react'
+import { PageToast } from '@/app/components/Toast'
 import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
 import CalendarImport from '@/app/components/import/CalendarImport'
 import TaskImport from '@/app/components/import/TaskImport'
@@ -247,16 +248,16 @@ export default function ImportPage() {
       </section>
 
       {/* Toast notifications */}
-      <div className="fixed bottom-4 right-4 z-50 space-y-2">
+      {toasts.length > 0 && <PageToast>
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className="animate-in slide-in-from-bottom-2 rounded-lg bg-success-700 px-4 py-3 text-sm font-medium text-white shadow-lg"
+            className="self-end max-sm:self-stretch animate-in slide-in-from-bottom-2 rounded-lg bg-success-700 px-4 py-3 text-sm font-medium text-white shadow-lg"
           >
             {toast.message}
           </div>
         ))}
-      </div>
+      </PageToast>}
     </div>
   )
 }

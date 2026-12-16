@@ -32,7 +32,7 @@ Links between notes come after 1.0 and will need their own rule.
 
 ## Images
 
-Never loaded and never an image element. Where an image stands, a placeholder shows its alt text. The URL is not shown and is never requested, so a note cannot tell a remote host that it was opened.
+Formatted Markdown shows a placeholder with the alt text and hides the image URL. The plain text fallback shows the source, including the URL. Neither view loads the image.
 
 ## Raw HTML
 
@@ -56,7 +56,7 @@ Not interpreted in 1.0. A leading `---` block is ordinary Markdown: a thematic b
   - A table has its delimiter row's number of columns in every row, and every line after the delimiter row up to a blank line or another block is a row, so its cells are columns times rows while the note grows only with their sum.
   - The count uses the padded width, not the cells written, and includes the header row.
   - 10,000 cells is 100 rows of 100 columns or 500 rows of 20.
-- **Characters:** U+0000 never reaches the output (CommonMark replaces it with U+FFFD). Lone surrogates must not crash a client.
+- **Characters:** CommonMark replaces U+0000 with U+FFFD in formatted Markdown. The web plain text fallback makes the same replacement and otherwise shows the source as typed. Lone surrogates must not crash a client.
 
 ### How the web client keeps to these limits
 
@@ -66,7 +66,7 @@ The web bounds the parser's cost with a worker, a time budget and two structural
 - **When the 250 ms counts.** It counts from the moment the worker is asked, after the worker has loaded. Loading has its own 5 second limit.
 - **What the budget allows.** In a Chromium run of the built app, the worker parsed 50 KB of dense mixed Markdown in 126 to 195 ms and 100 KB in 258 to 391 ms, so the budget allows something between 50 and 100 KB of such text on that machine.
 - **Plain text fallback.** A slower or larger body, a parse that throws, and a browser or policy that does not allow the worker all show the body as plain text, with a one-line notice above it.
-- **Format anyway.** When the body was too slow or too large, or no working worker was available (the browser or a policy does not allow one, or it failed to load), the notice has a Format anyway button. 
+- **Format anyway.** When the body was too slow or too large, or no working worker was available (the browser or a policy does not allow one, or it failed to load), the notice has a Format anyway button.
   - It parses that body on the page, with a line saying the tab may stop responding while it does.
   - A body whose worker parse threw gets no button.
 - **Guards on a forced parse.** The forced parse keeps every structural guard: the nesting guard runs first, the cell budget runs in the plugin, and a parse that throws shows plain text. After that the button is not offered again for that body.
@@ -91,7 +91,7 @@ The web bounds the parser's cost with a worker, a time budget and two structural
   - The worker answers `ok: false` and the page shows the body as plain text, with the one-line notice and no Format anyway button.
   - If the worker ran out of time first and the reader chooses Format anyway, the page's own parse stops at the same count and shows plain text.
 
-### Parser cost without these limits
+### Parser cost measurements
 
 The parser's time grows faster than linearly with the number of list items and with the nesting depth, so a smaller body can be worse than a large mixed one. That is the parser's cost, not the profile's. The times are from Node unless the row says otherwise.
 
@@ -170,7 +170,7 @@ Each case has:
 |---|---|
 | `blocks` | The top-level blocks in order: `heading:1` to `heading:6`, `paragraph`, `list:bullet`, `list:ordered`, `list:task`, `table:RxC` (the header row counts in R), `code`, `quote`, `rule`, and `html` for a raw HTML block shown as literal text. Omitted when a client may degrade. |
 | `links` | Every live link, in order, as `{text, href}`. The text is the visible text without image placeholders. A case with `[]` proves that nothing became live. |
-| `images` | The alt text of each image placeholder, in order (`""` for none). Its length is the number of images. No image URL may appear anywhere in the output. |
+| `images` | The alt text of each image placeholder, in order (`""` for none). Its length is the number of images. No image URL may appear in the formatted output. |
 | `text` | Substrings that must appear in the visible text. |
 | `textAbsent` | Substrings that must not appear in the visible text. |
 | `absent` | Substrings that must not appear in any link target, image URL or attribute the renderer produces. They may still appear as visible text. |
@@ -178,7 +178,7 @@ Each case has:
 | `hardBreaks` | The number of hard line breaks. |
 | `tasks` | `checked` or `unchecked` for each task item, in document order. |
 
-A client also holds every case to these rules without listing them: no element that can load a resource or run script, no event or style attribute, and every live link opens in a new tab with `rel="noopener noreferrer"`.
+A client also holds every case to these rules without listing them: no element that can load a resource or run script, no event or style attribute. Live links open outside the app. Android shows the full address for confirmation before handing it to the system. The web opens links in a new tab with `rel="noopener noreferrer"`.
 
 ## Changing the profile
 
@@ -204,4 +204,4 @@ The marker will be a number in the item metadata. A note without it is in the fo
    - So the code that reads the marker and opens such a note read-only is in a release of every SilentSuite client before any client writes a marker, and the proposal (rule 3) says what an older client's edit and conflict copy do to a note in the new format.
 3. **Format changes go to etebase-docs first.** Each one starts as a pull request to the [Etebase notes type spec](https://github.com/etesync/etebase-docs/blob/master/docs/type-specs/notes.md), so EteSync Notes and other Etebase clients can learn it. No SilentSuite client writes a new format before that proposal is open, and the SilentSuite pull request links it.
 
-The first format change brings that reader to both clients, with a shared test vector: a note with a newer marker, which each client must open read-only.
+The first format change brings that marker check to both clients, with a shared test vector: a note with a newer marker, which each client must open read-only.

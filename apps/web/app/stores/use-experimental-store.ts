@@ -45,9 +45,21 @@ interface ExperimentalState {
   setContactsMapMode: (accountFingerprint: string, mode: ContactsMapMode) => void
 }
 
-function readAccounts(key: string): string[] {
+// Hydration can fall back to defaults. A failed read before a write must
+// abort the write, or it would erase the choices for other accounts.
+function readStored(key: string, writing: boolean) {
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(key) ?? 'null')
+    return localStorage.getItem(key)
+  } catch (error) {
+    if (writing) throw error
+    return null
+  }
+}
+
+function readAccounts(key: string, writing = false): string[] {
+  const raw = readStored(key, writing)
+  try {
+    const stored: unknown = JSON.parse(raw ?? 'null')
     if (Array.isArray(stored) && stored.every((value) => typeof value === 'string' && value.length > 0)) {
       return [...new Set(stored)]
     }
@@ -57,10 +69,11 @@ function readAccounts(key: string): string[] {
   return []
 }
 
-function readDispositions(): Record<string, PlanningDisposition> {
+function readDispositions(writing = false): Record<string, PlanningDisposition> {
   const result: Record<string, PlanningDisposition> = {}
+  const raw = readStored(PLANNING_DISPOSITION_STORAGE_KEY, writing)
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(PLANNING_DISPOSITION_STORAGE_KEY) ?? 'null')
+    const stored: unknown = JSON.parse(raw ?? 'null')
     if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
       for (const [account, value] of Object.entries(stored)) {
         // Anything unrecognised falls back to the non-destructive default.
@@ -73,10 +86,11 @@ function readDispositions(): Record<string, PlanningDisposition> {
   return result
 }
 
-function readDurations(): Record<string, number> {
+function readDurations(writing = false): Record<string, number> {
   const result: Record<string, number> = {}
+  const raw = readStored(PLANNING_DURATION_STORAGE_KEY, writing)
   try {
-    const stored: unknown = JSON.parse(localStorage.getItem(PLANNING_DURATION_STORAGE_KEY) ?? 'null')
+    const stored: unknown = JSON.parse(raw ?? 'null')
     if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
       for (const [account, value] of Object.entries(stored)) {
         if (account && isValidPlanningDuration(value)) result[account] = value
@@ -143,6 +157,10 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
     // Another tab's contacts map change reaches this one for that account only, so a revoked city choice
     // is not kept in an open view.
     window.addEventListener('storage', (event) => {
+      if (event.key === null || event.key === STORAGE_KEY) set({ notesAccounts: readAccounts(STORAGE_KEY) })
+      if (event.key === null || event.key === PLANNING_STORAGE_KEY) set({ planningAccounts: readAccounts(PLANNING_STORAGE_KEY) })
+      if (event.key === null || event.key === PLANNING_DISPOSITION_STORAGE_KEY) set({ planningDispositions: readDispositions() })
+      if (event.key === null || event.key === PLANNING_DURATION_STORAGE_KEY) set({ planningDurations: readDurations() })
       if (event.key === null) set({ contactsMapModes: readContactsMapModes() })
       else if (event.key.startsWith(CONTACTS_MAP_KEY_PREFIX) && event.key.length > CONTACTS_MAP_KEY_PREFIX.length) {
         const account = event.key.slice(CONTACTS_MAP_KEY_PREFIX.length)
@@ -159,26 +177,26 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
   },
   setNotesEnabled: (accountFingerprint, enabled) => {
     if (!accountFingerprint || !get().hydrated) return
-    const notesAccounts = updateAccounts(get().notesAccounts, accountFingerprint, enabled)
+    const notesAccounts = updateAccounts(readAccounts(STORAGE_KEY, true), accountFingerprint, enabled)
     // Persist first: a storage failure is reported by Settings, not a false success.
     localStorage.setItem(STORAGE_KEY, JSON.stringify(notesAccounts))
     set({ notesAccounts })
   },
   setPlanningEnabled: (accountFingerprint, enabled) => {
     if (!accountFingerprint || !get().hydrated) return
-    const planningAccounts = updateAccounts(get().planningAccounts, accountFingerprint, enabled)
+    const planningAccounts = updateAccounts(readAccounts(PLANNING_STORAGE_KEY, true), accountFingerprint, enabled)
     localStorage.setItem(PLANNING_STORAGE_KEY, JSON.stringify(planningAccounts))
     set({ planningAccounts })
   },
   setPlanningDisposition: (accountFingerprint, disposition) => {
     if (!accountFingerprint || !get().hydrated || !PLANNING_DISPOSITIONS.includes(disposition)) return
-    const planningDispositions = { ...get().planningDispositions, [accountFingerprint]: disposition }
+    const planningDispositions = { ...readDispositions(true), [accountFingerprint]: disposition }
     localStorage.setItem(PLANNING_DISPOSITION_STORAGE_KEY, JSON.stringify(planningDispositions))
     set({ planningDispositions })
   },
   setPlanningDuration: (accountFingerprint, minutes) => {
     if (!accountFingerprint || !get().hydrated || !isValidPlanningDuration(minutes)) return
-    const planningDurations = { ...get().planningDurations, [accountFingerprint]: minutes }
+    const planningDurations = { ...readDurations(true), [accountFingerprint]: minutes }
     localStorage.setItem(PLANNING_DURATION_STORAGE_KEY, JSON.stringify(planningDurations))
     set({ planningDurations })
   },

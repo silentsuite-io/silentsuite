@@ -250,15 +250,22 @@ class Contact {
                     is Anniversary -> c.anniversary = checkVCard3PartialDate(prop)
 
                     is Related -> StringUtils.trimToNull(prop.text)?.let { c.relations += prop }
-                    is Photo ->
-                        c.photo = prop.data ?: prop.url?.let { url ->
+                    is Photo -> {
+                        val bytes = prop.data ?: prop.url?.let { url ->
                             if (url.startsWith("data:", ignoreCase = true))
                                 decodeEmbeddedPhoto(url)
-                            else downloader?.let {
-                                Constants.log.info("Downloading photo")  // not the URL: it comes from the contact
-                                it.download(url, "image/*")
+                            else {
+                                val downloaded = downloader?.let {
+                                    Constants.log.info("Downloading photo")  // not the URL: it comes from the contact
+                                    it.download(url, "image/*")
+                                }
+                                // Retain the link across unrelated edits when no image was fetched.
+                                if (downloaded == null) remove = false
+                                downloaded
                             }
                         }
+                        if (bytes != null) c.photo = bytes
+                    }
 
                     // remove binary properties because of potential OutOfMemory / TransactionTooLarge exceptions
                     is Logo, is Sound -> { /* remove = true */ }
@@ -594,7 +601,10 @@ class Contact {
         relations.forEach { vCard.addRelated(it) }
 
         // PHOTO
-        photo?.let { vCard.addPhoto(Photo(photo, ImageType.JPEG)) }
+        photo?.let {
+            vCard.photos.clear()
+            vCard.addPhoto(Photo(it, ImageType.JPEG))
+        }
 
         // REV
         vCard.revision = Revision.now()

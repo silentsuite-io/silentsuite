@@ -196,6 +196,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return keep
     }
 
+    override fun hasLocalChange(item: Item): Boolean =
+        localCollection!!.findByFilename(item.uid)?.id?.let { localCalendar().hasPendingUpload(it) } == true
+
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
@@ -205,17 +208,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         }
 
         if (!item.isDeleted) {
+            if (canReuse(item) && !birthdaysActive && local != null && local.eTag == item.etag) return
             val inputReader = StringReader(String(item.content))
-
-            val events = Event.eventsFromReader(inputReader)
-            if (events.size == 0) {
-                Logger.log.warning("Received VCard without data, ignoring")
-                return
-            } else if (events.size > 1) {
-                Logger.log.warning("Received multiple VCALs, using first one")
-            }
-
-            val event = events[0]
+            val event = decodeRemoteItem { Event.eventsFromReader(inputReader) }
             if (birthdaysActive && !BirthdayCalendar.isGeneratedUid(event.uid)) {
                 // Only generated birthdays are shown in the active Birthdays calendar; the item stays on the server.
                 if (local != null) {

@@ -27,7 +27,7 @@ SilentSuite self-hosting runs two containers on a single Docker network. You pro
 
 | Service | Image | Role |
 |---|---|---|
-| **SilentSuite Server** | `ghcr.io/silent-suite/silentsuite-server` (pinned per release by digest) | Sync server built on the Etebase protocol. Handles encrypted data sync, user authentication, and the admin panel. |
+| **SilentSuite Server** | The `imageRepository` in `server-image.json` (pinned per release by digest) | Sync server built on the Etebase protocol. Handles encrypted data sync, user authentication, and the admin panel. |
 | **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Database. Stores encrypted sync data and user accounts. Existing installations keep their installed digest. Only accessible within the Docker network. |
 
 The Compose file references no mutable image tag. The repository Compose file pins PostgreSQL 16.16-alpine to
