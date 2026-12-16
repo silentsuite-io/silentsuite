@@ -552,6 +552,64 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
             assertTrue(calendars().isEmpty())
             assertFalse(archived.hasDrafts(first))
+
+            fun checkIndependentWithdrawals() {
+                sources = List(3) { UUID.randomUUID().toString() }
+                transition("active")
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                // Use provider enumeration order so the independent cleanup follows the affected calendar.
+                val (destination, peer, origin) = calendars().map { requireNotNull(it.name).substringAfterLast(':') }
+                val moved = requireNotNull(master(origin).id)
+                val destinationId = calendar(destination).id
+                val before = submissions
+                assertEquals(1, client.update(calendar(origin).eventsSyncURI(), ContentValues().apply {
+                    put(Events.CALENDAR_ID, destinationId)
+                    put(Events.DIRTY, 1)
+                }, "${Events._ID}=?", arrayOf(moved.toString())))
+                requireNotNull(client.query(calendar(destination).eventsSyncURI(), arrayOf(Events.SYNC_DATA8),
+                    "${Events._ID}=? AND ${Events.CALENDAR_ID}=?", arrayOf(moved.toString(), destinationId.toString()), null)).use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("linked-v1:${calendar(origin).name}", it.getString(0))
+                }
+                fun rowCount(key: String) = requireNotNull(client.query(calendar(key).eventsSyncURI(), arrayOf(Events._ID),
+                    "${Events.CALENDAR_ID}=?", arrayOf(calendar(key).id.toString()), null)).use { it.count }
+
+                assertEquals(2, rowCount(destination))
+                assertEquals(1, rowCount(peer))
+                transition("paused")
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertEquals(0, rowCount(destination))
+                assertEquals(0, rowCount(peer))
+                assertFalse(archived.hasDrafts(destination))
+
+                transition("active")
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertNotNull(master(origin).id)
+                // Block one encrypted capture with a regular file at that source's draft directory.
+                val blocked = calendars().first().let { requireNotNull(it.name).substringAfterLast(':') }
+                val removed = calendars().last().let { requireNotNull(it.name).substringAfterLast(':') }
+                val dirty = requireNotNull(master(blocked).id)
+                assertEquals(1, client.update(calendar(blocked).eventsSyncURI(), ContentValues().apply {
+                    put(Events.TITLE, "Keep through withdrawal retry")
+                    put(Events.DIRTY, 1)
+                }, "${Events._ID}=?", arrayOf(dirty.toString())))
+                val obstruction = folder.resolve(blocked)
+                assertTrue(obstruction.createNewFile())
+                try {
+                    sources = sources - removed
+                    transition("paused")
+                    assertEquals(SyncManager.ProviderOutcome.FAILURE, projection.run())
+                    assertTrue(calendars().none { it.name == "hosted:$binding:$removed" })
+                    assertEquals("Keep through withdrawal retry", calendar(blocked).findById(dirty).event?.summary)
+                } finally {
+                    assertTrue(obstruction.delete())
+                }
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertEquals(0, rowCount(blocked))
+                assertTrue(archived.hasDrafts(blocked))
+                assertEquals(before, submissions)
+            }
+            checkIndependentWithdrawals()
         } finally {
             assertTrue(HostedCalendarSync.setEnabled(manager, account, generation, false))
             HostedCalendarSync.onPreferenceChanged(context, account, generation)
