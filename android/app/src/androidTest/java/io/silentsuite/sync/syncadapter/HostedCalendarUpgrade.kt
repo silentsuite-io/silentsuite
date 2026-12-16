@@ -10,7 +10,12 @@ import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Reminders
+import com.etebase.client.Client
+import com.etebase.client.User
 import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.notes.FakeEtebaseServer
+import io.silentsuite.sync.externalcaldav.HostedDrafts
+import okhttp3.OkHttpClient
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.externalcaldav.HostedDavApi
 import io.silentsuite.sync.externalcaldav.HostedDavFailure
@@ -37,6 +42,8 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     val event = UUID.randomUUID().toString()
     val version = UUID.randomUUID().toString()
     var sources = listOf(first, second, expiring)
+    var lifecycle = "active"
+    var pauseExpiring = false
     var enabled = true
     var stale = false
     var uncertain = false
@@ -60,17 +67,20 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
         if (!enabled) {
             assertEquals("sources", path)
             return@HostedDavApi JSONObject().put("enabled", false).put("sources", JSONArray().apply {
-                for (id in sources) put(JSONObject().put("sourceId", id).put("state", "active")
+                for (id in sources) put(JSONObject().put("sourceId", id).put("epoch", epoch).put("state", lifecycle)
                     .put("validUntil", if (id == expiring) "2000-01-01T00:00:00Z" else JSONObject.NULL)
                     .put("rights", JSONArray()).put("label", JSONObject.NULL))
             })
         }
-        val rights = JSONArray(if (stale || uncertain) listOf("read") else listOf("read", "create", "update"))
+        if (lifecycle != "active") assertEquals("sources", path)
+        val rights = JSONArray(if (lifecycle != "active") emptyList() else if (stale || uncertain) listOf("read") else listOf("read", "create", "update"))
         when {
             path == "sources" -> JSONObject().put("enabled", true).put("sources", JSONArray().apply {
-                for (id in sources) put(JSONObject().put("sourceId", id).put("label", "Test")
-                    .put("epoch", epoch).put("revision", revision).put("state", if (uncertain) "uncertain" else "active")
-                    .put("stale", stale || uncertain).put("rights", rights))
+                for (id in sources) put(JSONObject().put("sourceId", id).put("label", if (lifecycle == "unavailable") JSONObject.NULL else "Test")
+                    .put("epoch", if (id == expiring && pauseExpiring) epoch + 1 else epoch).put("revision", revision)
+                    .put("state", if (id == expiring && pauseExpiring) "paused" else if (uncertain) "uncertain" else lifecycle)
+                    .put("stale", stale || uncertain || lifecycle != "active" || (id == expiring && pauseExpiring))
+                    .put("rights", if (id == expiring && pauseExpiring) JSONArray() else rights))
             })
             path.endsWith("/changes") -> {
                 pages++
@@ -126,10 +136,15 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     val cache = EtebaseLocalCache.getInstance(context, account.name)
     val client = checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.CONTENT_URI))
     client.use {
-        val projection = HostedProjection(account, client, binding, cache, guard, api)
+        val fake = FakeEtebaseServer()
+        val sdkClient = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
+        val sdk = com.etebase.client.Account.signup(sdkClient, User("draft-fixture", "draft@example.invalid"), "fixture-password")
+        fun archive() = HostedDrafts(cache.hostedDraftsDirectory, binding, sdk.collectionManager)
+        fun newProjection() = HostedProjection(account, client, binding, cache, guard, api, archive())
+        var projection = newProjection()
         fun calendars() = HostedCalendarSync.calendars(account, client)
         fun calendar(key: String) = calendars().single { it.name == "hosted:$binding:$key" }
-        fun master(key: String) = calendar(key).linkedMasters().single()
+        fun master(key: String) = calendar(key).linkedMasters().single { it.fileName == event }
         try {
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
             assertEquals(3, calendars().size)
@@ -137,6 +152,13 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertNotEquals(original, master(second).id)
             assertEquals("Lunch", master(second).event?.summary)
             assertEquals("Lunch", master(first).event?.summary)
+            assertEquals(1, client.update(calendar(expiring).eventsSyncURI(), ContentValues().apply {
+                put(Events.TITLE, "Expires while paused")
+                put(Events.DIRTY, 1)
+            }, "${Events._ID}=?", arrayOf(master(expiring).id.toString())))
+            pauseExpiring = true
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertTrue(archive().hasDrafts(expiring))
             stale = true
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
             assertEquals(original, master(first).id)
@@ -167,6 +189,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 assertTrue(calendar(first).hasPendingUpload(requireNotNull(original)))
                 assertEquals(pendingBeforeOutage, master(first).hostedProposal)
                 assertEquals(listOf(calendar(first).id), calendars().map { it.id })
+                assertFalse(archive().hasDrafts(expiring))
                 for (retained in calendars()) {
                     assertEquals("Test (CalDAV, unavailable)", retained.displayName)
                     requireNotNull(client.query(retained.calendarSyncURI(), arrayOf(Calendars.CALENDAR_ACCESS_LEVEL),
@@ -239,13 +262,18 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 revision++
                 providerSummary = "Provider update $revision"
             }
-            fun assertRetired(expectedSubmissions: Int, status: String = "conflict") {
+            fun assertRetired(expectedSubmissions: Int, status: String = "conflict", heldEdit: String? = null) {
                 assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
                 assertEquals(providerSummary, master(first).event?.summary)
                 assertEquals(updated, master(first).eTag)
                 assertTrue(calendar(first).displayName.orEmpty().contains(status))
                 assertNull(master(first).hostedProposal)
                 assertFalse(calendar(first).hasPendingUpload(requireNotNull(master(first).id)))
+                if (heldEdit != null) {
+                    val draft = calendar(first).linkedMasters().single { it.hostedDraftTarget == event }
+                    assertEquals(heldEdit, draft.event?.summary)
+                    draft.delete()
+                }
                 val checks = statusChecks
                 advanceProvider()
                 assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
@@ -262,7 +290,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertRetired(submissions, "unsupported")
             changeDevice("Before reconnect")
             epoch++
-            assertRetired(submissions)
+            assertRetired(submissions, "update held", "Before reconnect")
 
             // Refusals without receipts must never be resubmitted.
             submitted = null
@@ -296,7 +324,8 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 stale = false
                 if (reconnect) epoch++ else changeDevice("New edit")
                 val checks = statusChecks
-                assertRetired(submissions)
+                if (reconnect) assertRetired(submissions, "update held", "Lost response")
+                else assertRetired(submissions)
                 assertEquals(checks + 1, statusChecks)
             }
 
@@ -420,6 +449,109 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             assertEquals("Edited after unknown outcome", calendar(first).findById(draftId).event?.summary)
             assertTrue(calendar(first).displayName.orEmpty().contains("check provider"))
             assertWritableGrant()
+
+            // Exercise the server lifecycle with a pending provider update and a device-only draft.
+            requireNotNull(resolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
+                put(Reminders.EVENT_ID, draftId)
+                put(Reminders.MINUTES, 25)
+                put(Reminders.METHOD, Reminders.METHOD_ALERT)
+            }))
+            val remoteRow = requireNotNull(calendar(first).findByFilename(event)?.id)
+            submitted = null
+            receiptPhase = "denied"
+            assertEquals(1, resolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, remoteRow),
+                ContentValues().apply { put(Events.TITLE, "Unsent update") }, null, null))
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            val beforePause = submissions
+            val checksBeforePause = statusChecks
+            val oldIntent = requireNotNull(calendar(first).findById(remoteRow).hostedProposal)
+            val archived = archive()
+            // Interrupt after the encrypted save and claim, before deleting the original row.
+            calendar(first).update(ContentValues().apply { put(Calendars.CAL_SYNC6, "suspending") })
+            archived.capture(calendar(first), first, calendar(first).findById(remoteRow), "$epoch:$revision")
+            calendar(first).claimLinkedChanges(remoteRow)
+            assertFalse(HostedDrafts(cache.hostedDraftsDirectory, UUID.randomUUID(), sdk.collectionManager).hasDrafts(first))
+            assertTrue(runCatching {
+                HostedDrafts(cache.hostedDraftsDirectory, UUID.randomUUID(), sdk.collectionManager)
+                    .capture(calendar(first), first, calendar(first).findById(remoteRow), "$epoch:$revision")
+            }.isFailure)
+            val otherServer = FakeEtebaseServer()
+            val otherClient = Client.create(OkHttpClient.Builder().addInterceptor(otherServer).build(), otherServer.baseUrl)
+            val otherManager = com.etebase.client.Account.signup(otherClient,
+                User("other-draft-fixture", "other@example.invalid"), "other-fixture-password").collectionManager
+            val folder = cache.hostedDraftsDirectory.resolve(binding.toString())
+            assertTrue(runCatching {
+                val otherKey = otherManager.getItemManager(otherManager.cacheLoad(folder.resolve("key").readBytes()))
+                otherKey.cacheLoad(folder.resolve("$first/$remoteRow").readBytes()).contentString
+            }.isFailure)
+            assertEquals(1, resolver.update(ContentUris.withAppendedId(Events.CONTENT_URI, remoteRow),
+                ContentValues().apply { put(Events.TITLE, "Edit during handoff") }, null, null))
+            projection = newProjection()
+            fun assertWithdrawn() {
+                requireNotNull(resolver.query(Events.CONTENT_URI, arrayOf(Events._ID), "${Events.CALENDAR_ID}=?",
+                    arrayOf(calendar(first).id.toString()), null)).use { assertEquals(0, it.count) }
+                assertTrue(archived.hasDrafts(first))
+                assertEquals(beforePause, submissions)
+            }
+            fun transition(state: String) {
+                lifecycle = state
+                epoch++
+                revision++
+            }
+            transition("paused")
+            repeat(2) {
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertWithdrawn()
+            }
+            transition("initializing")
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertWithdrawn()
+            lifecycle = "active"
+            revision++
+            failNextPage = true
+            assertEquals(SyncManager.ProviderOutcome.FAILURE, projection.run())
+            assertWithdrawn()
+            assertEquals(checksBeforePause + 1, statusChecks)
+            failNextPage = false
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertEquals(checksBeforePause + 2, statusChecks)
+            assertEquals(JSONObject(oldIntent).getString("opId"), requireNotNull(submitted).getString("opId"))
+            fun assertRecovered() {
+                val rows = calendar(first).linkedMasters()
+                assertEquals(providerSummary, rows.single { it.fileName == event }.event?.summary)
+                assertEquals("Edit during handoff", rows.single { it.hostedDraftTarget == event }.event?.summary)
+                val localDraft = rows.single { it.fileName == null && it.hostedDraftTarget == null }
+                assertEquals("Edited after unknown outcome", localDraft.event?.summary)
+                assertTrue(localDraft.content.contains("BEGIN:VALARM"))
+                assertEquals(beforePause, submissions)
+                assertFalse(archived.hasDrafts(first))
+            }
+            assertRecovered()
+            // Provider 401 leaves the source listed, but blocks all content until reauthorization.
+            transition("unauthorized")
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertWithdrawn()
+            lifecycle = "unavailable"
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertWithdrawn()
+            transition("initializing")
+            enabled = false
+            assertEquals(SyncManager.ProviderOutcome.SKIPPED, projection.run())
+            assertWithdrawn()
+            enabled = true
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertWithdrawn()
+            lifecycle = "active"
+            revision++
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertRecovered()
+            transition("unauthorized")
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertWithdrawn()
+            sources = emptyList() // Confirmed read loss removes the server source.
+            assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            assertTrue(calendars().isEmpty())
+            assertFalse(archived.hasDrafts(first))
         } finally {
             assertTrue(HostedCalendarSync.setEnabled(manager, account, generation, false))
             HostedCalendarSync.onPreferenceChanged(context, account, generation)

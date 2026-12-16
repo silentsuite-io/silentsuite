@@ -20,6 +20,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.clearPendingUploads
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalEvent
 import io.silentsuite.sync.syncadapter.SchedulingControlHttp
@@ -62,15 +63,17 @@ internal object HostedCalendarSync {
 
     fun onPreferenceChanged(context: Context, account: Account, generation: String) {
         val manager = AccountManager.get(context)
-        if (!permitted(context)) return
         if (!enabled(manager, account, generation)) {
             val guard = SyncRunGuard(context, account, generation) { !enabled(manager, account, generation) }
+            val cache = EtebaseLocalCache.getInstance(context, account.name)
+            guard.write(cache) { clearPendingUploads(cache.hostedDraftsDirectory) }
+            if (!permitted(context)) return
             context.contentResolver.acquireContentProviderClient(CalendarContract.CONTENT_URI)?.use { provider ->
                 guard.write(EtebaseLocalCache.getInstance(context, account.name)) {
                     calendars(account, provider).forEach { it.delete() }
                 }
             }
-        } else {
+        } else if (permitted(context)) {
             val extras = Bundle()
             SystemSyncPolicy(context).dispatch(account, CalendarContract.AUTHORITY, extras, false) {
                 ContentResolver.requestSync(account, CalendarContract.AUTHORITY, extras)
@@ -107,7 +110,10 @@ internal object HostedCalendarSync {
         if (preference == null) {
             if (!permitted(context)) return ProviderOutcome.SKIPPED
             // A previous opt-out may have happened while calendar access was denied.
-            guard.write(cache) { calendars(account, provider).forEach { it.delete() } }
+            guard.write(cache) {
+                clearPendingUploads(cache.hostedDraftsDirectory)
+                calendars(account, provider).forEach { it.delete() }
+            }
             return ProviderOutcome.SKIPPED
         }
         val state = SystemSyncPolicy(context).read(account, generation) ?: return ProviderOutcome.SKIPPED
@@ -130,7 +136,8 @@ internal object HostedCalendarSync {
             // for accounts with no native calendars and never persist the captured token.
             sdk.collectionManager.list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
             val api = HostedDavHttp(http.okHttpClient, origin, requireNotNull(capture.tokenFor(origin)))
-            return HostedProjection(account, provider, binding, cache, current, api).run()
+            return HostedProjection(account, provider, binding, cache, current, api,
+                HostedDrafts(cache.hostedDraftsDirectory, binding, sdk.collectionManager)).run()
         }
     }
 }
@@ -142,6 +149,7 @@ internal class HostedProjection(
     private val cache: EtebaseLocalCache,
     private val guard: SyncRunGuard,
     private val remote: HostedDavApi,
+    private val drafts: HostedDrafts,
 ) {
     private val api = HostedDavApi { path, body ->
         guard.check()
@@ -151,47 +159,11 @@ internal class HostedProjection(
     fun run(): ProviderOutcome {
         val all = HostedCalendarSync.calendars(account, provider)
         val (local, previous) = all.partition { it.name?.startsWith("hosted:$binding:") == true }
-        guard.write(cache) { previous.forEach { it.delete() } }
-        val response = try {
-            api.post("sources", JSONObject())
-        } catch (failure: HostedDavFailure) {
-            if (failure.code == 401 || failure.code == 403)
-                guard.write(cache) { local.forEach { it.delete() } }
-            throw failure
-        }
-        val enabled = response.getBoolean("enabled")
-        val sources = response.getJSONArray("sources")
-        require(sources.length() <= 8)
-        val retained = mutableSetOf<String>()
-        val active = mutableMapOf<String, HostedSource>()
-        for (index in 0 until sources.length()) {
-            val data = sources.getJSONObject(index)
-            val state = data.getString("state")
-            if (!data.isNull("validUntil") && !Instant.parse(data.getString("validUntil")).isAfter(Instant.now())) continue
-            if (!enabled) {
-                // Disabled listings omit labels and rights, but still report membership and expiry.
-                if (state in setOf("active", "uncertain", "initializing"))
-                    retained.add("hosted:$binding:${data.hostedId("sourceId")}")
-                continue
-            }
-            if (state !in setOf("active", "uncertain") || "read" !in data.rights()) continue
-            val source = HostedSource(data)
-            require(active.put("hosted:$binding:${source.id}", source) == null)
-        }
-        // Remove confirmed losses before fetching any other source. Staleness
-        // alone still carries a read right and must not reset event IDs.
         guard.write(cache) {
-            for (calendar in local) {
-                if (calendar.name.orEmpty() in retained) {
-                    val label = calendar.displayName.orEmpty().substringBeforeLast(" (CalDAV")
-                    calendar.update(ContentValues().apply {
-                        put(Calendars.CALENDAR_DISPLAY_NAME, "$label (CalDAV, unavailable)")
-                        put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_READ)
-                    })
-                } else if (calendar.name.orEmpty() !in active) calendar.delete()
-            }
+            drafts.clearOtherBindings()
+            previous.forEach { it.delete() }
         }
-        if (!enabled) return ProviderOutcome.SKIPPED
+        val active = membership(local) ?: return ProviderOutcome.SKIPPED
         var failed = false
         for ((name, source) in active) {
             val existing = local.singleOrNull { it.name == name }
@@ -199,11 +171,79 @@ internal class HostedProjection(
                 project(name, existing, source)
             } catch (failure: StaleSyncRunException) {
                 throw failure
+            } catch (failure: HostedDavFailure) {
+                if (failure.code == 409) {
+                    // A pause, 401 or reauthorization can fence a snapshot after the listing.
+                    // Enforce the new membership before leaving this sync cycle.
+                    membership(HostedCalendarSync.calendars(account, provider))
+                    return ProviderOutcome.FAILURE
+                }
+                failed = true
             } catch (_: Exception) {
                 failed = true
             }
         }
         return if (failed) ProviderOutcome.FAILURE else ProviderOutcome.SUCCESS
+    }
+
+    private fun membership(local: List<LocalCalendar>): Map<String, HostedSource>? {
+        val response = try {
+            api.post("sources", JSONObject())
+        } catch (failure: HostedDavFailure) {
+            if (failure.code == 401 || failure.code == 403)
+                guard.write(cache) {
+                    drafts.retain(emptySet())
+                    local.forEach { it.delete() }
+                }
+            throw failure
+        }
+        val enabled = response.getBoolean("enabled")
+        val sources = response.getJSONArray("sources")
+        require(sources.length() <= 8)
+        val suspended = mutableMapOf<String, JSONObject>()
+        val active = mutableMapOf<String, HostedSource>()
+        for (index in 0 until sources.length()) {
+            val data = sources.getJSONObject(index)
+            val state = data.getString("state")
+            if (!data.isNull("validUntil") && !Instant.parse(data.getString("validUntil")).isAfter(Instant.now())) continue
+            val name = "hosted:$binding:${data.hostedId("sourceId")}"
+            if (state in setOf("paused", "initializing", "unauthorized", "unavailable") ||
+                (!enabled && state in setOf("active", "uncertain"))) {
+                suspended[name] = data
+            } else if (enabled && state in setOf("active", "uncertain") && "read" in data.rights()) {
+                require(active.put(name, HostedSource(data)) == null)
+            }
+        }
+        guard.write(cache) {
+            drafts.retain((active.keys + suspended.keys).map { it.substringAfterLast(':') }.toSet())
+            for (calendar in local) {
+                val name = calendar.name.orEmpty()
+                val opaque = suspended[name]
+                if (opaque == null && name !in active) {
+                    calendar.delete()
+                    continue
+                }
+                val (stamp, phase) = requireNotNull(provider.query(calendar.calendarSyncURI(),
+                    arrayOf(Calendars.CAL_SYNC1, Calendars.CAL_SYNC6), null, null, null)).use {
+                    check(it.moveToFirst())
+                    it.getString(0) to it.getString(1)
+                }
+                val state = opaque?.getString("state")
+                // A redacted disabled listing can retain the readable snapshot only in its original grant.
+                val sameGrantOutage = !enabled && state in setOf("active", "uncertain") && phase == null &&
+                    stamp?.substringBefore(':') == opaque?.getLong("epoch")?.toString()
+                if (sameGrantOutage) {
+                    val label = calendar.displayName.orEmpty().substringBeforeLast(" (CalDAV")
+                    calendar.update(ContentValues().apply {
+                        put(Calendars.CALENDAR_DISPLAY_NAME, "$label (CalDAV, unavailable)")
+                        put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_READ)
+                    })
+                } else if (opaque != null || phase == "suspending") {
+                    drafts.withdraw(calendar, name.substringAfterLast(':'), stamp, state ?: "initializing")
+                }
+            }
+        }
+        return if (enabled) active else null
     }
 
     private fun project(name: String, existing: LocalCalendar?, source: HostedSource) {
@@ -216,6 +256,7 @@ internal class HostedProjection(
                 check(it.moveToFirst())
                 if (it.getInt(0) == 0) return
                 previousStamp = it.getString(1)
+                if (source.stale && previousStamp?.endsWith(":suspended") == true) return
             }
         }
         fun dirtyRows(calendar: LocalCalendar): List<LocalEvent> {
@@ -242,15 +283,34 @@ internal class HostedProjection(
                 put(Calendars.CALENDAR_ACCESS_LEVEL, Calendars.CAL_ACCESS_READ)
             })
         }
-        val dirty = existing?.let { dirtyRows(it) }.orEmpty()
-        val changed = previousStamp != stamp || dirty.isNotEmpty()
+        var dirty = existing?.let { dirtyRows(it) }.orEmpty()
+        // The device may miss pause and resume entirely. Protect edits to the old
+        // provider snapshot even when the first listing we see is already active.
+        if (previousGrant && existing != null && (source.stale || dirty.any { it.fileName != null })) {
+            guard.write(cache) { drafts.withdraw(existing, source.id, previousStamp, "initializing") }
+            if (source.stale) return
+            dirty = emptyList()
+        }
+        val recoveringDrafts = drafts.hasDrafts(source.id)
+        val receipts = if (recoveringDrafts && !source.stale) drafts.receipts(source, api) else emptyMap()
+        val changed = previousStamp != stamp || dirty.isNotEmpty() || recoveringDrafts
         val snapshot = try {
             if (changed) source.snapshot(api) else emptyMap()
         } catch (failure: HostedDavFailure) {
             // A missing operation receipt is not evidence that the source has gone away.
-            if (failure.code in setOf(401, 403, 404)) guard.write(cache) { existing?.delete() }
+            if (failure.code in setOf(401, 403, 404)) guard.write(cache) { drafts.clear(source.id); existing?.delete() }
             throw failure
         }
+        fun checkExpiry() {
+            if (source.expired()) {
+                guard.write(cache) {
+                    drafts.clear(source.id)
+                    HostedCalendarSync.calendars(account, provider).singleOrNull { it.name == name }?.delete()
+                }
+                throw HostedDavFailure(403)
+            }
+        }
+        checkExpiry()
         if (changed) {
             // Validate every incoming series before changing any provider row.
             snapshot.values.forEach { Event.eventsFromReader(StringReader(it.ics)).single() }
@@ -284,6 +344,11 @@ internal class HostedProjection(
         }
         if (changed) {
             for (row in calendar.linkedMasters()) {
+                val draftTarget = row.hostedDraftTarget
+                if (draftTarget != null && snapshot[draftTarget]?.rights?.contains("read") != true) {
+                    guard.write(cache) { row.delete() }
+                    continue
+                }
                 val id = row.fileName ?: continue
                 if (row.hostedProposal == null && id !in snapshot && !calendar.hasPendingUpload(requireNotNull(row.id)))
                     guard.write(cache) { calendar.replaceLinkedIfClean(row, null) }
@@ -299,6 +364,12 @@ internal class HostedProjection(
                 }
             }
         }
+        if (recoveringDrafts && !source.stale) {
+            drafts.restore(calendar, source, snapshot, receipts) { write ->
+                checkExpiry()
+                guard.write(cache, write)
+            }?.let { status = it }
+        }
         if (status.isEmpty()) {
             val heldDraft = calendar.queryEvents(
                 "${Events._SYNC_ID} IS NULL AND ${Events.SYNC_DATA4} LIKE 'held:%' AND ${Events.DELETED}=0",
@@ -308,11 +379,13 @@ internal class HostedProjection(
         // Never stamp an unresolved edit with a newer authorization.
         val held = previousGrant && dirtyRows(calendar).isNotEmpty()
         val allowEdits = writable && !held && status != "stale"
+        checkExpiry()
         guard.write(cache) {
             val values = ContentValues().apply {
                 put(Calendars.CALENDAR_DISPLAY_NAME, source.label + " (CalDAV" + if (status.isEmpty()) ")" else ", $status)")
                 put(Calendars.CALENDAR_ACCESS_LEVEL, if (allowEdits) Calendars.CAL_ACCESS_CONTRIBUTOR else Calendars.CAL_ACCESS_READ)
                 if (!held) put(Calendars.CAL_SYNC1, stamp)
+                putNull(Calendars.CAL_SYNC6)
             }
             if (previousGrant && !held) {
                 // A device write arriving after the final scan must keep the old

@@ -9,6 +9,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.time.Instant
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -82,6 +83,8 @@ internal class HostedSource(data: JSONObject) {
     val revision = data.getLong("revision")
     val stale = data.getString("state") == "uncertain" || data.getBoolean("stale")
     val rights = data.rights()
+    private val validUntil = if (data.isNull("validUntil")) null else Instant.parse(data.getString("validUntil"))
+    fun expired() = validUntil?.isAfter(Instant.now()) == false
     val label = data.getString("label")
     val path = "sources/$id"
 

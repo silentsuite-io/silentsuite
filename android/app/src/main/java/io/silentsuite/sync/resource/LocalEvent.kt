@@ -49,6 +49,24 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
     internal var hostedProposal: String? = null
         private set
 
+    internal var hostedDraftTarget: String? = null
+        private set
+    internal var hostedRecoveryId: String? = null
+        private set
+
+    internal fun addHostedDraft(marker: String, target: String?, reason: String, fingerprint: String) {
+        hostedRecoveryId = marker
+        hostedDraftTarget = target
+        hostedBase = "held:$reason:$fingerprint"
+        val batch = BatchOperation(calendar.provider, atomic = true)
+        addOrUpdateRows(batch)
+        // The user can delete the newly visible event before the private file is
+        // retired. Keep its acknowledgement in the same provider transaction.
+        batch.enqueue(BatchOperation.CpoBuilder.newUpdate(calendar.calendarSyncURI())
+            .withValue(CalendarContract.Calendars.CAL_SYNC7, marker))
+        batch.commit()
+    }
+
     var weAreOrganizer = true
 
     override val content: String
@@ -78,6 +96,8 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
         if ((calendar as? LocalCalendar)?.hosted == true) {
             hostedBase = baseInfo.getAsString(Events.SYNC_DATA4)
             hostedProposal = baseInfo.getAsString(Events.SYNC_DATA5)
+            hostedRecoveryId = baseInfo.getAsString(Events.SYNC_DATA6)
+            hostedDraftTarget = baseInfo.getAsString(Events.SYNC_DATA7)
         }
         fileName = baseInfo.getAsString(Events._SYNC_ID)
         eTag = baseInfo.getAsString(COLUMN_ETAG)
@@ -108,6 +128,11 @@ class LocalEvent : AndroidEvent, LocalResource<Event> {
                 .withValue(CalendarContract.Events.DIRTY, if (saveAsDirty) 1 else 0)
                 .withValue(CalendarContract.Events.DELETED, 0)
 
+        if (!buildException && hostedRecoveryId != null) {
+            builder.withValue(Events.SYNC_DATA4, hostedBase)
+                .withValue(Events.SYNC_DATA6, hostedRecoveryId)
+                .withValue(Events.SYNC_DATA7, hostedDraftTarget)
+        }
         if (buildException)
             builder.withValue(Events.ORIGINAL_SYNC_ID, fileName)
         else

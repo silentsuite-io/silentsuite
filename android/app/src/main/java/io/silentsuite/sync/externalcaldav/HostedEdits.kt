@@ -40,14 +40,18 @@ internal class HostedEdits(
     private fun deleted(id: Long) =
         calendar.queryEvents("${Events._ID}=? AND ${Events.DELETED}!=0", arrayOf(id.toString())).isNotEmpty()
 
-    private fun fingerprint(row: LocalEvent): String {
-        val id = requireNotNull(row.id)
-        val deleted = calendar.queryEvents(
-            "(${Events._ID}=? OR ${Events.ORIGINAL_ID}=?) AND ${Events.DELETED}!=0",
-            arrayOf(id.toString(), id.toString())).mapNotNull { it.id }.sorted()
-        val snapshot = deleted.joinToString(",") + "\n" + ReplicaChanges.stableSnapshot(row.content).joinToString("\n")
-        return MessageDigest.getInstance("SHA-256").digest(snapshot.toByteArray()).joinToString("") { "%02x".format(it) }
+    companion object {
+        fun fingerprint(calendar: LocalCalendar, row: LocalEvent): String {
+            val id = requireNotNull(row.id)
+            val deleted = calendar.queryEvents(
+                "(${Events._ID}=? OR ${Events.ORIGINAL_ID}=?) AND ${Events.DELETED}!=0",
+                arrayOf(id.toString(), id.toString())).mapNotNull { it.id }.sorted()
+            val snapshot = deleted.joinToString(",") + "\n" + ReplicaChanges.stableSnapshot(row.content).joinToString("\n")
+            return MessageDigest.getInstance("SHA-256").digest(snapshot.toByteArray()).joinToString("") { "%02x".format(it) }
+        }
     }
+
+    private fun fingerprint(row: LocalEvent) = fingerprint(calendar, row)
 
     // A create has no provider projection in SYNC_DATA4. Keep its local
     // fingerprint there so unchanged device-only data cannot become a new operation.
@@ -100,7 +104,7 @@ internal class HostedEdits(
         if (held != null && pending == null) {
             if (deleted(id)) return restore(row, null, observed, snapshot, reserved, null)
             val reason = held.removePrefix("held:").substringBefore(':')
-            if (reason == "check provider" || held.substringAfterLast(':') == observed)
+            if (row.hostedDraftTarget != null || reason == "check provider" || held.substringAfterLast(':') == observed)
                 return holdCreate(row, observed, reason)
         }
         if (pending != null) {
