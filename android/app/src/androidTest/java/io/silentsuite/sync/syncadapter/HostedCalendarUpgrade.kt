@@ -6,15 +6,22 @@ import android.accounts.AccountManager
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import android.provider.CalendarContract.Reminders
 import com.etebase.client.Client
+import com.etebase.client.ItemMetadata
 import com.etebase.client.User
+import io.silentsuite.sync.CachedCollection
 import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.notes.FakeEtebaseServer
+import io.silentsuite.sync.externalcaldav.ExternalCalDavWire
 import io.silentsuite.sync.externalcaldav.HostedDrafts
+import io.silentsuite.sync.externalcaldav.ReplicaJournal
+import io.silentsuite.sync.externalcaldav.ReplicaMembership
 import okhttp3.OkHttpClient
 import io.silentsuite.sync.externalcaldav.HostedCalendarSync
 import io.silentsuite.sync.externalcaldav.HostedDavApi
@@ -63,7 +70,9 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
     var applied = false
     var updated = UUID.randomUUID().toString()
     var providerSummary = "Rescheduled"
+    var recurringOrigin = false
     val api = HostedDavApi { path, body ->
+        if (path.endsWith("/operations")) submissions++
         if (!enabled) {
             assertEquals("sources", path)
             return@HostedDavApi JSONObject().put("enabled", false).put("sources", JSONArray().apply {
@@ -87,11 +96,16 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 onPage?.invoke()
                 check(!body.has("cursor")) // A second page fails before any partial snapshot is applied.
                 val summary = if (applied && path.contains(first)) providerSummary else "Lunch"
-                val ics = listOf(
+                val lines = listOf(
                     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Test//EN", "BEGIN:VEVENT", "UID:$event",
                     "DTSTAMP:20270101T110000Z", "DTSTART:20270101T120000Z", "DTEND:20270101T130000Z",
-                    "SUMMARY:$summary", "END:VEVENT", "END:VCALENDAR", "",
-                ).joinToString("\r\n")
+                    "SUMMARY:$summary",
+                ) + (if (recurringOrigin && path == "sources/$first/changes") listOf(
+                    "RRULE:FREQ=DAILY;COUNT=2", "END:VEVENT", "BEGIN:VEVENT", "UID:$event",
+                    "DTSTAMP:20270101T110000Z", "RECURRENCE-ID:20270102T120000Z",
+                    "DTSTART:20270102T123000Z", "DTEND:20270102T133000Z", "SUMMARY:Original occurrence",
+                ) else emptyList()) + listOf("END:VEVENT", "END:VCALENDAR", "")
+                val ics = lines.joinToString("\r\n")
                 JSONObject().put("targetRevision", revision).put("stale", stale || uncertain).put("reset", true)
                     .put("removals", JSONArray()).put("upserts", JSONArray().put(JSONObject()
                         .put("resourceId", event).put("version", if (summary == "Lunch") version else updated)
@@ -102,7 +116,6 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                     .put("nextCursor", if (failNextPage) "more" else JSONObject.NULL)
             }
             path == "sources/$first/operations" -> {
-                submissions++
                 lastSubmissionId = body.getString("opId")
                 refuse?.let {
                     if (staleOnRefusal) uncertain = true
@@ -139,12 +152,35 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
         val fake = FakeEtebaseServer()
         val sdkClient = Client.create(OkHttpClient.Builder().addInterceptor(fake).build(), fake.baseUrl)
         val sdk = com.etebase.client.Account.signup(sdkClient, User("draft-fixture", "draft@example.invalid"), "fixture-password")
-        fun archive() = HostedDrafts(cache.hostedDraftsDirectory, binding, sdk.collectionManager)
+        val replicaDirectory = cache.replicaDirectory(fake.baseUrl, generation)
+        fun archive(sourceBinding: UUID = binding) =
+            HostedDrafts(cache.hostedDraftsDirectory, sourceBinding, sdk.collectionManager, replicaDirectory)
         fun newProjection() = HostedProjection(account, client, binding, cache, guard, api, archive())
         var projection = newProjection()
         fun calendars() = HostedCalendarSync.calendars(account, client)
         fun calendar(key: String) = calendars().single { it.name == "hosted:$binding:$key" }
         fun master(key: String) = calendar(key).linkedMasters().single { it.fileName == event }
+        fun titles(calendar: LocalCalendar) = requireNotNull(client.query(calendar.eventsSyncURI(), arrayOf(Events.TITLE),
+            "${Events.CALENDAR_ID}=?", arrayOf(calendar.id.toString()), null)).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        }
+        fun insertWithReminder(calendar: LocalCalendar, title: String): Pair<Long, Uri> {
+            val resolver = context.contentResolver
+            val id = ContentUris.parseId(requireNotNull(resolver.insert(Events.CONTENT_URI, ContentValues().apply {
+                put(Events.CALENDAR_ID, calendar.id)
+                put(Events.TITLE, title)
+                put(Events.DTSTART, 1_798_804_800_000L)
+                put(Events.DTEND, 1_798_808_400_000L)
+                put(Events.EVENT_TIMEZONE, "UTC")
+                put(Events.HAS_ALARM, 1)
+            })))
+            val reminder = requireNotNull(resolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
+                put(Reminders.EVENT_ID, id)
+                put(Reminders.MINUTES, 10)
+                put(Reminders.METHOD, Reminders.METHOD_ALERT)
+            }))
+            return id to reminder
+        }
         try {
             assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
             assertEquals(3, calendars().size)
@@ -332,19 +368,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             // Calendar apps commonly attach a reminder to a new event. Preserve
             // the entire local draft on each sync while that create is unsupported.
             val resolver = context.contentResolver
-            val draftId = ContentUris.parseId(requireNotNull(resolver.insert(Events.CONTENT_URI, ContentValues().apply {
-                put(Events.CALENDAR_ID, calendar(first).id)
-                put(Events.TITLE, "Device reminder")
-                put(Events.DTSTART, 1_798_804_800_000L)
-                put(Events.DTEND, 1_798_808_400_000L)
-                put(Events.EVENT_TIMEZONE, "UTC")
-                put(Events.HAS_ALARM, 1)
-            })))
-            val reminder = requireNotNull(resolver.insert(Reminders.CONTENT_URI, ContentValues().apply {
-                put(Reminders.EVENT_ID, draftId)
-                put(Reminders.MINUTES, 10)
-                put(Reminders.METHOD, Reminders.METHOD_ALERT)
-            }))
+            val (draftId, reminder) = insertWithReminder(calendar(first), "Device reminder")
             val beforeCreate = submissions
             var heldPages = 0
             repeat(2) { iteration ->
@@ -470,9 +494,9 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
             calendar(first).update(ContentValues().apply { put(Calendars.CAL_SYNC6, "suspending") })
             archived.capture(calendar(first), first, calendar(first).findById(remoteRow), "$epoch:$revision")
             calendar(first).claimLinkedChanges(remoteRow)
-            assertFalse(HostedDrafts(cache.hostedDraftsDirectory, UUID.randomUUID(), sdk.collectionManager).hasDrafts(first))
+            assertFalse(archive(UUID.randomUUID()).hasDrafts(first))
             assertTrue(runCatching {
-                HostedDrafts(cache.hostedDraftsDirectory, UUID.randomUUID(), sdk.collectionManager)
+                archive(UUID.randomUUID())
                     .capture(calendar(first), first, calendar(first).findById(remoteRow), "$epoch:$revision")
             }.isFailure)
             val otherServer = FakeEtebaseServer()
@@ -564,7 +588,7 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 val before = submissions
                 assertEquals(1, client.update(calendar(origin).eventsSyncURI(), ContentValues().apply {
                     put(Events.CALENDAR_ID, destinationId)
-                    put(Events.DIRTY, 1)
+                    put(Events.DIRTY, 0)
                 }, "${Events._ID}=?", arrayOf(moved.toString())))
                 requireNotNull(client.query(calendar(destination).eventsSyncURI(), arrayOf(Events.SYNC_DATA8),
                     "${Events._ID}=? AND ${Events.CALENDAR_ID}=?", arrayOf(moved.toString(), destinationId.toString()), null)).use {
@@ -610,6 +634,169 @@ internal fun checkHostedCalendarUpgrade(context: Context, account: Account, gene
                 assertEquals(before, submissions)
             }
             checkIndependentWithdrawals()
+
+            fun checkMovedDraftRecovery(revokeBeforeRecovery: Boolean) {
+                sources = listOf(first, expiring)
+                pauseExpiring = false
+                transition("active")
+                providerSummary = "Origin provider event"
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                val origin = calendar(first)
+                val destination = calendar(expiring)
+                val before = submissions
+                val heldTitle = "Device-only appointment"
+                val editTitle = "Unsent origin correction"
+                val (local, _) = insertWithReminder(origin, heldTitle)
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                assertTrue(origin.findById(local).hostedBase.orEmpty().startsWith("held:"))
+                assertFalse(origin.hasPendingUpload(local))
+                val remote = master(first)
+                assertEquals(providerSummary, remote.event?.summary)
+                for (id in listOf(local, requireNotNull(remote.id))) {
+                    assertEquals(1, client.update(origin.eventsSyncURI(), ContentValues().apply {
+                        put(Events.CALENDAR_ID, destination.id)
+                        if (id == local) put(Events.DIRTY, 0) else {
+                            put(Events.TITLE, editTitle)
+                            put(Events.DIRTY, 1)
+                        }
+                    }, "${Events._ID}=?", arrayOf(id.toString())))
+                }
+                assertEquals(setOf("Lunch", heldTitle, editTitle), titles(destination).toSet())
+                // Only the destination changes state. The origin remains active at its existing epoch and revision.
+                pauseExpiring = true
+                failNextPage = revokeBeforeRecovery
+                val pagesBeforePause = pages
+                val expected = if (revokeBeforeRecovery) SyncManager.ProviderOutcome.FAILURE else SyncManager.ProviderOutcome.SUCCESS
+                assertEquals(expected, projection.run())
+                assertTrue(pages > pagesBeforePause)
+                assertTrue(titles(destination).isEmpty())
+                assertFalse(archived.hasDrafts(expiring))
+                failNextPage = false
+                if (revokeBeforeRecovery) {
+                    assertTrue(archived.hasDrafts(first))
+                    assertTrue(origin.linkedMasters().isEmpty())
+                } else {
+                    val rows = origin.linkedMasters()
+                    assertEquals(providerSummary, rows.single { it.fileName == event }.event?.summary)
+                    val heldCreate = rows.single { it.event?.summary == heldTitle }
+                    val heldUpdate = rows.single { it.event?.summary == editTitle }
+                    assertNull(heldCreate.hostedDraftTarget)
+                    assertTrue(heldCreate.content.contains("BEGIN:VALARM"))
+                    assertEquals(event, heldUpdate.hostedDraftTarget)
+                    for (draft in listOf(heldCreate, heldUpdate)) {
+                        assertNull(draft.fileName)
+                        assertTrue(draft.hostedBase.orEmpty().startsWith("held:"))
+                        assertNull(draft.hostedProposal)
+                        assertFalse(origin.hasPendingUpload(requireNotNull(draft.id)))
+                    }
+                    assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                }
+                // Restoring destination access cannot publish anything belonging to the revoked origin.
+                sources = listOf(expiring)
+                pauseExpiring = false
+                epoch += 2
+                revision++
+                repeat(2) {
+                    assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                    assertEquals(listOf(destination.id), calendars().map { it.id })
+                    assertEquals(listOf("Lunch"), titles(destination))
+                    assertFalse(archived.hasDrafts(first))
+                    assertEquals(before, submissions)
+                }
+                sources = emptyList()
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+            }
+            checkMovedDraftRecovery(revokeBeforeRecovery = false)
+            checkMovedDraftRecovery(revokeBeforeRecovery = true)
+
+            fun checkMovedReplicaAndOccurrence() {
+                sources = listOf(first, expiring)
+                transition("active")
+                recurringOrigin = true
+                pauseExpiring = false
+                assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                val origin = calendar(first)
+                val destination = calendar(expiring)
+                val before = submissions
+                val original = master(first)
+                val occurrence = requireNotNull(client.query(origin.eventsSyncURI(), arrayOf(Events._ID),
+                    "${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID}=?",
+                    arrayOf(origin.id.toString(), original.id.toString()), null)).use {
+                    assertEquals(1, it.count)
+                    assertTrue(it.moveToFirst())
+                    it.getLong(0)
+                }
+                val correction = "Edited second occurrence"
+                assertEquals(1, client.update(origin.eventsSyncURI(), ContentValues().apply {
+                    put(Events.CALENDAR_ID, destination.id)
+                    put(Events.TITLE, correction)
+                    put(Events.DIRTY, 1)
+                }, "${Events._ID}=?", arrayOf(occurrence.toString())))
+                assertEquals(original.id, master(first).id)
+
+                val collectionManager = sdk.collectionManager
+                val collection = collectionManager.create(ExternalCalDavWire.COLLECTION_TYPE, ItemMetadata().apply { name = "Replica" }, "")
+                ReplicaMembership(replicaDirectory).use { it.listed(collectionManager, collection) }
+                LocalCalendar.create(account, client, CachedCollection(collection, collection.meta, collection.collectionType))
+                val replica = requireNotNull(LocalCalendar.findByName(account, client, LocalCalendar.Factory, collection.uid))
+                try {
+                    val replicaTarget = collectionManager.getItemManager(collection).create(ItemMetadata(), "").uid
+                    val replicaRow = ContentUris.parseId(requireNotNull(client.insert(replica.eventsSyncURI(), ContentValues().apply {
+                        put(Events.CALENDAR_ID, replica.id)
+                        put(Events._SYNC_ID, replicaTarget)
+                        put(Events.UID_2445, "replica-event")
+                        put(Events.SYNC_DATA8, "linked-v1:${collection.uid}")
+                        put(Events.TITLE, "Replica original")
+                        put(Events.DTSTART, 1_798_804_800_000L)
+                        put(Events.DTEND, 1_798_808_400_000L)
+                        put(Events.EVENT_TIMEZONE, "UTC")
+                    })))
+                    val replicaEdit = "Unsent replica correction"
+                    assertEquals(1, client.update(replica.eventsSyncURI(), ContentValues().apply {
+                        put(Events.CALENDAR_ID, destination.id)
+                        put(Events.TITLE, replicaEdit)
+                        put(Events.DIRTY, 0)
+                    }, "${Events._ID}=?", arrayOf(replicaRow.toString())))
+                    assertEquals(setOf("Lunch", correction, replicaEdit), titles(destination).toSet())
+                    pauseExpiring = true
+                    assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                    assertTrue(titles(destination).isEmpty())
+                    assertFalse(archived.hasDrafts(expiring))
+                    val held = origin.linkedMasters().single { it.fileName == null && it.content.contains(correction) }
+                    assertEquals(event, held.hostedDraftTarget)
+                    assertTrue(held.hostedBase.orEmpty().startsWith("held:"))
+                    assertFalse(origin.hasPendingUpload(requireNotNull(held.id)))
+                    assertFalse(held.content.contains(replicaEdit))
+                    requireNotNull(client.query(origin.eventsSyncURI(), arrayOf(Events.DTSTART),
+                        "${Events.CALENDAR_ID}=? AND ${Events.TITLE}=?", arrayOf(origin.id.toString(), correction), null)).use {
+                        assertEquals(1, it.count)
+                        assertTrue(it.moveToFirst())
+                        assertEquals(java.time.Instant.parse("2027-01-02T12:30:00Z").toEpochMilli(), it.getLong(0))
+                    }
+                    assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+
+                    sources = listOf(expiring)
+                    pauseExpiring = false
+                    epoch += 2
+                    revision++
+                    assertEquals(SyncManager.ProviderOutcome.SUCCESS, projection.run())
+                    assertEquals(listOf("Lunch"), titles(destination))
+                    assertEquals(listOf(destination.id), calendars().map { it.id })
+                    assertFalse(archived.hasDrafts(first))
+                    ReplicaJournal(replicaDirectory.resolve("${collection.uid}.db"), collectionManager.getItemManager(collection)).use { journal ->
+                        val draft = requireNotNull(journal.draft(journal.keys("drafts").single()))
+                        assertNull(draft.row)
+                        assertEquals(replicaTarget, draft.target)
+                        assertTrue(draft.proposal.contains("SUMMARY:$replicaEdit"))
+                        assertFalse(draft.proposal.contains(correction))
+                        assertTrue(journal.keys("edits").isEmpty())
+                    }
+                    assertEquals(before, submissions)
+                } finally {
+                    replica.delete()
+                }
+            }
+            checkMovedReplicaAndOccurrence()
         } finally {
             assertTrue(HostedCalendarSync.setEnabled(manager, account, generation, false))
             HostedCalendarSync.onPreferenceChanged(context, account, generation)
