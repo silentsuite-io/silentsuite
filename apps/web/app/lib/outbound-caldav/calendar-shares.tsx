@@ -2,10 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { listSources, openHostedScope, useHostedEnabled } from '../hosted-caldav/client'
-import { deleteApprovalV2, saveApprovalV2, verifyApprovalV2 } from './approval'
 import { approvalV2, sameScope, sourceKey, type CalendarGrant, type CalendarSource, type CredentialsV2,
   type ListedGrant, type Selection } from './grants-v2'
-import { nativeSource } from './native'
 import { openOwnerScope, type useOutboundSession } from './session'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
@@ -41,6 +39,7 @@ async function choices(session: Session, scope: Scope, hosted: boolean) {
     } finally { read.close(); scope.signal.removeEventListener('abort', read.close) }
   }
   const eligible = new Set(await scope.control.sources())
+  const { nativeSource } = await import('./native')
   scope.assertCurrent()
   for (const { uid } of useEtebaseStore.getState().collections.calendar ?? []) {
     if (!eligible.has(uid)) continue
@@ -64,6 +63,8 @@ function resolve(input: Selection, calendars: Calendar[]) {
 async function activate(session: Session, scope: Scope, g: CalendarGrant) {
   const next = g.phase === 'pending' ? g.sources : g.proposedSources
   if (!next || !['pending', 'reconfirm'].includes(g.phase)) throw new Error('Invalid share')
+  const { saveApprovalV2, verifyApprovalV2 } = await import('./approval')
+  scope.assertCurrent()
   const expected = { ...g, sources: next }
   const content = approvalV2(session, expected)
   if (g.phase === 'reconfirm') {
@@ -272,6 +273,8 @@ export function CalendarShareList({ session, grants, canConfirm }: { session: Se
           scope.assertCurrent()
           setRemoved((ids) => [...ids, revoke.id])
           setRevoke(undefined)
+          const { deleteApprovalV2 } = await import('./approval')
+          scope.assertCurrent()
           await deleteApprovalV2(revoke.id, scope)
         })}>{revoke.pending ? 'Discard changes and revoke' : 'Revoke access'}</button>
       </div>
