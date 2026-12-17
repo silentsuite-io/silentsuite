@@ -1,5 +1,6 @@
 package io.silentsuite.sync.birthdays
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentResolver
@@ -197,7 +198,7 @@ internal object BirthdayMaintenance {
                 return
             }
             val gate = {
-                SystemSyncPolicy.runWanted() &&
+                HostedPlan.forId(creationId).free.value == null && SystemSyncPolicy.runWanted() &&
                     SystemSyncPolicy(context).allowsIntegration(row, SystemSyncPolicy.Type.CONTACTS) &&
                     ExactAccountRouting.validate(row, creationId, App.accountType, manager) != null &&
                     !Thread.currentThread().isInterrupted
@@ -278,7 +279,8 @@ internal object BirthdayMaintenance {
         return try {
             val manager = AccountManager.get(context)
             val gate = {
-                stillWanted() && SystemSyncPolicy.runWanted() &&
+                (!on || HostedPlan.forId(creationId).free.value == null) &&
+                    stillWanted() && SystemSyncPolicy.runWanted() &&
                     ExactAccountRouting.validate(main, creationId, App.accountType, manager) != null &&
                     !Thread.currentThread().isInterrupted
             }

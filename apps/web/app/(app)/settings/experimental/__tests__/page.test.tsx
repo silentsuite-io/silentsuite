@@ -313,3 +313,37 @@ it('keeps named views off by default, scoped to this account and removable', () 
   fireEvent.click(screen.getByRole('button', { name: 'Remove Sprint' }))
   expect(screen.queryByText('Sprint')).toBeNull()
 })
+
+it('offers live default calendar updates only in the browser, off by default per account', () => {
+  renderSettings()
+  const toggle = screen.getByRole('switch', { name: 'Live calendar updates' })
+  expect(toggle).not.toBeChecked()
+  expect(toggle).toHaveAccessibleDescription(/default calendar.*visible.*regular sync/i)
+  fireEvent.click(toggle)
+  expect(toggle).toBeChecked()
+  expect(screen.getByText("Using regular sync until live updates connect.")).toBeVisible()
+  act(() => useEtebaseStore.setState({ accountFingerprint: 'account-b' }))
+  expect(screen.getByRole('switch', { name: 'Live calendar updates' })).not.toBeChecked()
+  act(() => useEtebaseStore.setState({ accountFingerprint: 'account-a' }))
+  expect(screen.getByRole('switch', { name: 'Live calendar updates' })).toBeChecked()
+  act(() => {
+    localStorage.clear()
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+  })
+  expect(screen.getByRole('switch', { name: 'Live calendar updates' })).not.toBeChecked()
+})
+
+it('leaves live updates off if the browser cannot save the choice', () => {
+  renderSettings()
+  const toggle = screen.getByRole('switch', { name: 'Live calendar updates' })
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('blocked') })
+  fireEvent.click(toggle)
+  expect(toggle).not.toBeChecked()
+  expect(screen.getByText(/Could not save this setting/)).toBeVisible()
+})
+
+it('omits live calendar updates on iOS', () => {
+  calls.ios = true
+  renderSettings()
+  expect(screen.queryByRole('switch', { name: 'Live calendar updates' })).toBeNull()
+})

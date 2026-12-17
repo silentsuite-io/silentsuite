@@ -187,6 +187,106 @@ async function otherTabsWithNoteText(locks: LockManager): Promise<Set<string> | 
 }
 
 /**
+ * Changes to held note records (#1113 D1) told to the other tabs of this browser:
+ * a delete of a record (the banner's Discard, or a page's release of its text once
+ * saved, copied or typed back), a record write that stored a tab's text at a
+ * revision, and a removal of several for good (the queue cleared without keeping
+ * it, or changes kept at a session end deleted), which names none of them: each tab
+ * reads its own records again. A tab that counted its note text as kept in a record
+ * that is gone, or at a later revision, counts it as only in its page again (leave
+ * prompt, Log out count, the lock above). A page listens before it first reads or
+ * writes a held record and keeps one channel for its life, which it also posts on,
+ * so it never hears its own messages. Messages carry only the note ID, the record's
+ * queue ID and a revision number: no text, title or account data. Nothing is
+ * stored. Outside a page, or without BroadcastChannel, nothing is sent or heard:
+ * another tab then learns of the change when the user comes back to it.
+ */
+const HELD_RECORDS_CHANNEL = 'silentsuite-held-note-records'
+
+type HeldRecordChange =
+  | { type: 'held-record-discarded'; noteId: string; recordId: string }
+  | { type: 'held-record-written'; noteId: string; recordId: string; rev: number }
+  | { type: 'held-records-removed' }
+
+export interface HeldRecordListeners {
+  /** Another tab deleted the note's held record `recordId`. */
+  discarded: (noteId: string, recordId: string) => void
+  /** Another tab stored its text in the note's held record `recordId`, which is now at `rev`. */
+  written: (noteId: string, recordId: string, rev: number) => void
+  /** Another tab removed held records, or kept copies of them, for good. */
+  removed: () => void
+}
+
+let heldRecords: BroadcastChannel | null = null
+let heldRecordListeners: HeldRecordListeners | null = null
+
+function readChange(data: unknown): HeldRecordChange | null {
+  if (typeof data !== 'object' || data === null) return null
+  const message = data as Record<string, unknown>
+  const { type, noteId, recordId, rev } = message
+  if (type === 'held-records-removed') return { type }
+  if (typeof noteId !== 'string' || noteId.length === 0 || typeof recordId !== 'string' || recordId.length === 0) return null
+  if (type === 'held-record-discarded') return { type, noteId, recordId }
+  if (type === 'held-record-written' && typeof rev === 'number' && Number.isSafeInteger(rev) && rev > 0) {
+    return { type, noteId, recordId, rev }
+  }
+  return null
+}
+
+function heldRecordsChannel(): BroadcastChannel | null {
+  if (heldRecords) return heldRecords
+  if (typeof window === 'undefined' || typeof BroadcastChannel !== 'function') return null
+  try {
+    const channel = new BroadcastChannel(HELD_RECORDS_CHANNEL)
+    channel.onmessage = (event: MessageEvent) => {
+      const change = readChange(event.data)
+      if (!change || !heldRecordListeners) return
+      if (change.type === 'held-record-discarded') heldRecordListeners.discarded(change.noteId, change.recordId)
+      else if (change.type === 'held-record-written') heldRecordListeners.written(change.noteId, change.recordId, change.rev)
+      else heldRecordListeners.removed()
+    }
+    heldRecords = channel
+  } catch {
+    return null
+  }
+  return heldRecords
+}
+
+/** From now on, for the page's life, `listeners` hear the held note record changes other tabs make. */
+export function listenForHeldRecordChanges(listeners: HeldRecordListeners): void {
+  heldRecordListeners = listeners
+  heldRecordsChannel()
+}
+
+function postHeldRecordChange(change: HeldRecordChange): void {
+  const channel = heldRecordsChannel()
+  if (!channel) return
+  try {
+    channel.postMessage(change)
+  } catch {
+    // Not told: their leave prompt and Log out count go by the record they last wrote or opened.
+  }
+}
+
+/** Tells the other tabs of this browser that this page deleted the note's held record `recordId`. */
+export function postHeldRecordDiscarded(noteId: string, recordId: string): void {
+  postHeldRecordChange({ type: 'held-record-discarded', noteId, recordId })
+}
+
+/** Tells the other tabs of this browser that this page stored its text in the note's held record `recordId` at `rev`. */
+export function postHeldRecordWritten(noteId: string, recordId: string, rev: number): void {
+  postHeldRecordChange({ type: 'held-record-written', noteId, recordId, rev })
+}
+
+/**
+ * Tells the other tabs of this browser that held note records, or copies of them kept at a session
+ * end, were removed for good. Not for a session end that kept them: that text is still on the device.
+ */
+export function postHeldRecordsRemoved(): void {
+  postHeldRecordChange({ type: 'held-records-removed' })
+}
+
+/**
  * The notes that other tabs of this browser have text for only in their pages.
  * Asks each tab that holds a note-text lock and waits until all of them answer,
  * at most OTHER_TABS_ANSWER_MS, then lists the locks again. Null when a tab

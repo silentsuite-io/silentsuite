@@ -10,6 +10,7 @@
  * Hiding writes nothing. Unreadable content or no marker → shown. Store-internal sync
  * code keeps using the raw lists.
  */
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useMemo } from 'react'
 import { isGeneratedBirthdayUid } from '@silentsuite/core'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -39,9 +40,12 @@ function hiddenIdsFor(
   snapshot: BirthdayMarkerSnapshot | null,
   epoch: number,
   fingerprint: string | null,
+  free: boolean,
 ): readonly string[] {
   if (isBirthdayProjectionReady(snapshot, epoch, fingerprint)) {
-    const retired = selectRetiredBirthdayCalendarIds(snapshot, epoch, fingerprint)
+    const active = free ? selectManagedBirthdayCalendarIds(snapshot, epoch, fingerprint) : NO_BIRTHDAY_CALENDARS
+    const retiredIds = selectRetiredBirthdayCalendarIds(snapshot, epoch, fingerprint)
+    const retired = active.length ? [...retiredIds, ...active] : retiredIds
     // A calendar discovered after this marker read waits for its own read.
     const read = snapshot?.readIds
     if (!read || !discovered) return retired
@@ -72,6 +76,7 @@ export function hiddenCalendarIds(options?: { savedListOnly?: boolean }): readon
     useBirthdayMarkerStore.getState().snapshot,
     getAccountEpoch(),
     useEtebaseStore.getState().accountFingerprint,
+    useAuthStore.getState().hostedPlan === 'free',
   )
 }
 
@@ -87,9 +92,10 @@ export function useHiddenCalendarIds(): readonly string[] {
   const snapshot = useBirthdayMarkerStore((state) => state.snapshot)
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   const epoch = getAccountEpoch()
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   return useMemo(
-    () => hiddenIdsFor(calendars, discovered, snapshot, epoch, fingerprint),
-    [calendars, discovered, snapshot, epoch, fingerprint],
+    () => hiddenIdsFor(calendars, discovered, snapshot, epoch, fingerprint, free),
+    [calendars, discovered, snapshot, epoch, fingerprint, free],
   )
 }
 

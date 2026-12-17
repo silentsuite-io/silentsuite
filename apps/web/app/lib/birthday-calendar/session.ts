@@ -112,7 +112,7 @@ function gatesFor(origin: Origin): BirthdayGates {
   return {
     accountEpoch: origin.epoch,
     isCurrentEpoch: () => sameOrigin(origin),
-    canWrite: () => useAuthStore.getState().canWrite(),
+    canWrite: () => useAuthStore.getState().hostedPlan !== 'free' && useAuthStore.getState().canWrite(),
     isOnline: () => useSyncStore.getState().isOnline,
     hasSubtleCrypto,
   }
@@ -141,7 +141,7 @@ function readGatesFor(origin: Origin): BirthdayGates {
 }
 
 function ready(origin: Origin): boolean {
-  return sameOrigin(origin) && useAuthStore.getState().canWrite() && useSyncStore.getState().isOnline && hasSubtleCrypto()
+  return sameOrigin(origin) && useAuthStore.getState().hostedPlan !== 'free' && useAuthStore.getState().canWrite() && useSyncStore.getState().isOnline && hasSubtleCrypto()
 }
 
 /**

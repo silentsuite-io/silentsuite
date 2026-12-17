@@ -1,6 +1,8 @@
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import NotesPage from '../page'
 import { NotebookListPanel } from '@/app/components/NotebookListPanel'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
@@ -152,6 +154,42 @@ afterEach(() => {
 })
 
 describe('a notebook row "+" on the Notes page', () => {
+  it.each([
+    ['personal', 'row'], ['work', 'row'], ['personal', 'picker'], ['work', 'picker'],
+  ] as const)('checks the Free limit with %s selected via the %s', async (activeId, entry) => {
+    Object.assign(storeMock.authState, { hostedPlan: 'free' })
+    storeMock.noteState.notes = Array.from({ length: 10 }, (_, index) => note('owned-' + index))
+    useFreeSelection.setState({
+      epoch: getAccountEpoch(), usage: {
+        revision: 1, storagePercent: 32, ownedCollections: [PERSONAL.id],
+        incomingCollections: [WORK.id], editableCollections: [PERSONAL.id, WORK.id],
+      },
+    })
+    const view = renderApp([PERSONAL, WORK], activeId)
+    try {
+      expect(newNoteButton().disabled).toBe(activeId === PERSONAL.id)
+      expect(rowButton('Personal')).toBeDisabled()
+      expect(rowButton('Work')).toBeEnabled()
+      if (entry === 'picker') {
+        fireEvent.click(screen.getByRole('button', { name: /^Choose the notebook for a new note/ }))
+        const owned = screen.getByRole('option', { name: /Personal/ })
+        expect(owned).toHaveAttribute('aria-disabled', 'true')
+        expect(owned).toHaveTextContent('10-note limit reached')
+        fireEvent.click(owned)
+        fireEvent.keyDown(owned, { key: 'Enter' })
+        expect(storeMock.noteState.createNote).not.toHaveBeenCalled()
+        await act(async () => { fireEvent.click(screen.getByRole('option', { name: /Work/ })) })
+      } else {
+        await act(async () => { fireEvent.click(rowButton('Work')) })
+      }
+      expect(storeMock.noteState.createNote).toHaveBeenCalledExactlyOnceWith({ notebookId: WORK.id })
+    } finally {
+      view.unmount()
+      Object.assign(storeMock.authState, { hostedPlan: null })
+      useFreeSelection.setState(useFreeSelection.getInitialState())
+    }
+  })
+
   it('creates the note in that row\'s notebook and opens it, ready to type a title', async () => {
     renderApp()
 

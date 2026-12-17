@@ -5286,6 +5286,16 @@ class NotesSyncBoundaryRuntimeTest {
                 // Confirmed for the older text, the Discard deletes nothing, and the screen shows the newer text.
                 val rowsBefore = heldText(scenario)?.renderedRows
                 scenario.onActivity { held(it).discardDialog!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick() }
+                // A sync reload can show the newer row before the first discard finishes.
+                // The screen ignores a second tap while that action is running.
+                waitUntil("the original discard to finish and its dialog to close") {
+                    var ready = false
+                    scenario.onActivity { activity ->
+                        val screen = held(activity)
+                        ready = !screen.actionRunning && screen.discardConfirmation == null
+                    }
+                    ready
+                }
                 waitUntil("the Discard to answer") {
                     val rows = heldText(scenario)?.renderedRows
                     rows !== rowsBefore && (store.read(note.uid) == PendingNotesStore.Read.Missing || rows?.any { it.version == newer.version } == true)

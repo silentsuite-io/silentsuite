@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 
 const STORAGE_KEY = 'silentsuite-experimental-v1'
+const LIVE_CALENDAR_KEY = 'silentsuite-experimental-live-calendar-v1'
 const PLANNING_STORAGE_KEY = 'silentsuite-experimental-planning-v1'
 const PLANNING_DISPOSITION_STORAGE_KEY = 'silentsuite-experimental-planning-disposition-v1'
 
@@ -28,6 +29,9 @@ export function isValidPlanningDuration(minutes: unknown): minutes is number {
 interface ExperimentalState {
   hydrated: boolean
   /** Public-key fingerprints only: never email addresses, credentials or note content. */
+  liveCalendarAccounts: string[]
+  liveCalendarConnected: string | null
+  setLiveCalendarEnabled: (accountFingerprint: string, enabled: boolean) => void
   notesAccounts: string[]
   /** Public-key fingerprints only. */
   planningAccounts: string[]
@@ -140,6 +144,8 @@ function updateAccounts(current: string[], accountFingerprint: string, enabled: 
 export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
   hydrated: false,
   notesAccounts: [],
+  liveCalendarAccounts: [],
+  liveCalendarConnected: null,
   planningAccounts: [],
   planningDispositions: {},
   planningDurations: {},
@@ -148,6 +154,7 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
     if (get().hydrated || typeof window === 'undefined') return
     set({
       hydrated: true,
+      liveCalendarAccounts: readAccounts(LIVE_CALENDAR_KEY),
       notesAccounts: readAccounts(STORAGE_KEY),
       planningAccounts: readAccounts(PLANNING_STORAGE_KEY),
       planningDispositions: readDispositions(),
@@ -157,6 +164,7 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
     // Another tab's contacts map change reaches this one for that account only, so a revoked city choice
     // is not kept in an open view.
     window.addEventListener('storage', (event) => {
+      if (event.key === null || event.key === LIVE_CALENDAR_KEY) set({ liveCalendarAccounts: readAccounts(LIVE_CALENDAR_KEY) })
       if (event.key === null || event.key === STORAGE_KEY) set({ notesAccounts: readAccounts(STORAGE_KEY) })
       if (event.key === null || event.key === PLANNING_STORAGE_KEY) set({ planningAccounts: readAccounts(PLANNING_STORAGE_KEY) })
       if (event.key === null || event.key === PLANNING_DISPOSITION_STORAGE_KEY) set({ planningDispositions: readDispositions() })
@@ -174,6 +182,12 @@ export const useExperimentalStore = create<ExperimentalState>((set, get) => ({
         set({ contactsMapModes: withContactsMapMode(get().contactsMapModes, account, asContactsMapMode(stored)) })
       }
     })
+  },
+  setLiveCalendarEnabled: (fingerprint, enabled) => {
+    if (!fingerprint || !get().hydrated) return
+    const liveCalendarAccounts = updateAccounts(readAccounts(LIVE_CALENDAR_KEY, true), fingerprint, enabled)
+    localStorage.setItem(LIVE_CALENDAR_KEY, JSON.stringify(liveCalendarAccounts))
+    set({ liveCalendarAccounts })
   },
   setNotesEnabled: (accountFingerprint, enabled) => {
     if (!accountFingerprint || !get().hydrated) return

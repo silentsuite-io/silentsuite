@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.etebase
 
+import io.silentsuite.sync.HostedPlan
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -29,6 +30,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
+import io.silentsuite.sync.syncadapter.requestSync
 import kotlinx.coroutines.withContext
 import java.util.logging.Level
 
@@ -64,6 +67,9 @@ class ViewCollectionFragment : Fragment() {
         runtimeFixture(requireContext(), requireIdentity())?.let { fixture ->
             initFixtureUi(view, fixture)
             return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            HostedPlan.forId(requireIdentity().creationId).free.collect { activity?.invalidateOptionsMenu() }
         }
         collectionModel.observe(viewLifecycleOwner) {
             val identity = CollectionLifecycleIdentity.from(arguments)
@@ -194,7 +200,10 @@ class ViewCollectionFragment : Fragment() {
         // A Birthdays calendar (active or retired) offers no import and no edit or delete; an active one
         // no member management either (plan2 §4, plan3 §1).
         menu.findItem(R.id.on_edit)?.isVisible = calendar == LoadedCalendar.ORDINARY
-        menu.findItem(R.id.on_import)?.isVisible = !notebook && calendar == LoadedCalendar.ORDINARY
+        val identity = requireIdentity()
+        val paused = identity.collectionUid?.let { HostedPlan.forId(identity.creationId).free.value?.paused(it) } == true
+        menu.findItem(R.id.on_make_editable)?.isVisible = paused && calendar == LoadedCalendar.ORDINARY
+        menu.findItem(R.id.on_import)?.isVisible = !paused && !notebook && calendar == LoadedCalendar.ORDINARY
         menu.findItem(R.id.on_export)?.isVisible = !notebook
         menu.findItem(R.id.on_manage_members)?.isVisible = calendar == LoadedCalendar.ORDINARY || calendar == LoadedCalendar.RETIRED
     }
@@ -229,6 +238,41 @@ class ViewCollectionFragment : Fragment() {
         }
 
         when (item.itemId) {
+            R.id.on_make_editable -> {
+                val identity = requireIdentity()
+                if (identity.collectionUid != cachedCollection.col.uid || !identity.validate(requireContext())) return true
+                if (identity.collectionType == Constants.ETEBASE_TYPE_CALENDAR && loadedCalendar() != LoadedCalendar.ORDINARY)
+                    return true
+                val hosted = HostedPlan.forId(identity.creationId)
+                val revision = hosted.free.value?.takeIf { it.paused(cachedCollection.col.uid) }?.revision ?: return true
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.hosted_choose)
+                    .setMessage(R.string.hosted_confirm)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(R.string.hosted_choose) { _, _ ->
+                        val app = requireContext().applicationContext
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            val selected = withContext(Dispatchers.IO) {
+                                try {
+                                    hosted.select(app, identity, revision)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) { HostedPlan.Selection.FAILED }
+                            }
+                            if (!identity.validate(app)) return@launch
+                            val message = when (selected) {
+                                HostedPlan.Selection.CONFIRMED -> {
+                                    requestSync(app, identity.account, forceCollectionRefresh = true, userInitiated = true)
+                                    R.string.hosted_selected
+                                }
+                                HostedPlan.Selection.STALE -> R.string.hosted_stale
+                                HostedPlan.Selection.FAILED -> R.string.hosted_failed
+                            }
+                            Toast.makeText(app, message, Toast.LENGTH_LONG).show()
+                        }
+                    }.show()
+                return true
+            }
             R.id.on_edit -> {
                 // Never offered for a Birthdays calendar; refused here too, in case the menu was older.
                 if (cachedCollection.collectionType == Constants.ETEBASE_TYPE_CALENDAR &&

@@ -1,10 +1,11 @@
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import type { Note } from '@silentsuite/core'
 import { useNoteStore } from '../use-note-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useNotebookStore } from '../use-notebook-store'
 import { useAuthStore } from '../use-auth-store'
-import { AccountBoundaryChangedError, bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { AccountBoundaryChangedError, bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 vi.mock('@/app/stores/use-toast-store', () => toastMock)
@@ -102,6 +103,27 @@ describe('useNoteStore', () => {
   })
 
   describe('createNote', () => {
+    it('keeps excess notes readable, permits a local edit choice and restores access on Premium', async () => {
+      const createItem = vi.fn()
+      etebase({ createItem })
+      const notes = Array.from({ length: 11 }, (_, i) => ({ ...note('n' + i), revision: null }))
+      useNoteStore.setState({ notes })
+      useAuthStore.setState({ hostedPlan: 'free', subscriptionStatus: 'expired' })
+      onTestFinished(() => {
+        useAuthStore.setState({ hostedPlan: null })
+        useFreeSelection.setState(useFreeSelection.getInitialState())
+      })
+      const store = useNoteStore.getState()
+      await expect(store.createNote()).rejects.toThrow('10 notes')
+      expect(createItem).not.toHaveBeenCalled()
+      expect(notes.filter(store.canWriteNote)).toHaveLength(0)
+      useFreeSelection.setState({ epoch: getAccountEpoch(), notes: ['n9'] })
+      expect(notes.filter(store.canWriteNote).map(row => row.id)).toEqual(['n9'])
+      expect(useNoteStore.getState().notes).toHaveLength(11)
+      useAuthStore.setState({ hostedPlan: 'premium', subscriptionStatus: 'active' })
+      expect(notes.filter(store.canWriteNote)).toHaveLength(11)
+    })
+
     it('creates the Etebase item with the body as content and the title/mtime as item meta', async () => {
       const createItem = vi.fn(async () => 'remote-note')
       etebase({ createItem })

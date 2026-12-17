@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.notes
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.content.Context
 import android.os.Bundle
@@ -17,6 +18,8 @@ import androidx.fragment.app.commit
 import androidx.lifecycle.lifecycleScope
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import io.silentsuite.sync.R
+import io.silentsuite.sync.notes.FreeNotes
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
@@ -181,12 +184,27 @@ class NoteListFragment : Fragment(), NotesSyncCoordinator.Listener {
         unreadable = contents.unreadable
         loaded = true
         host()?.title = contents.notebook.name.ifBlank { getString(R.string.notes_untitled) }
+        val hosted = HostedPlan.forId(creationId)
+        val plan = hosted.free.value
+        val capped = contents.atNoteLimit
+        val over = capped && contents.writable && contents.notes.size > FreeNotes.MAX &&
+            !contents.discardUnfinished && contents.pending == null
+        val choose = over && hosted.notes.canChoose()
         val noEditing = noEditingText(requireContext(), NoteEditing.noEditing(contents.writable, contents.discardUnfinished))
+            ?: when {
+                choose -> getString(R.string.hosted_pick_notes)
+                over -> getString(R.string.hosted_choices_read_only)
+                capped -> getString(R.string.hosted_notes)
+                else -> null
+            }
         view.findViewById<TextView>(R.id.note_list_read_only).apply {
+            setOnClickListener(if (choose) View.OnClickListener { chooseNotes(contents.notes) } else null)
+            isClickable = choose
             text = noEditing
             visibility = if (noEditing == null) View.GONE else View.VISIBLE
         }
-        offersNewNote = NoteEditing.offersNewNote(NewNoteOffer(contents.writable, contents.discardUnfinished, contents.pending))
+        offersNewNote = !capped && (plan == null || notebookUid in plan.editable) &&
+            NoteEditing.offersNewNote(NewNoteOffer(contents.writable, contents.discardUnfinished, contents.pending))
         view.findViewById<View>(R.id.notes_new_note).visibility = if (offersNewNote) View.VISIBLE else View.GONE
         noteAdapter?.apply {
             setNotifyOnChange(false)
@@ -208,6 +226,55 @@ class NoteListFragment : Fragment(), NotesSyncCoordinator.Listener {
             visibility = if (contents.unreadable > 0) View.VISIBLE else View.GONE
         }
         renderEmptyState()
+    }
+
+    private fun chooseNotes(notes: List<NoteRow>) {
+        val app = requireContext().applicationContext
+        val choices = HostedPlan.forId(creationId).notes
+        viewLifecycleOwner.lifecycleScope.launch {
+            val snapshot = withContext(Dispatchers.IO) { choices.picker(app, account, creationId, notebookUid) }
+            if (host()?.exactAccountStillCurrent() != true || !isResumed) return@launch
+            if (snapshot == null || renderedNotes != notes) {
+                Toast.makeText(app, R.string.hosted_choice_failed, Toast.LENGTH_LONG).show()
+                reload()
+            } else showChoices(notes, snapshot)
+        }
+    }
+
+    private fun showChoices(notes: List<NoteRow>, snapshot: FreeNotes.Snapshot) {
+        val selected = FreeNotes.editable(notes.mapTo(HashSet()) { it.uid }, snapshot.choice).toMutableSet()
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.hosted_pick_title)
+            .setMultiChoiceItems(notes.map { it.title.ifBlank { getString(R.string.notes_untitled) } }.toTypedArray(),
+                BooleanArray(notes.size) { notes[it].uid in selected }) { _, index, checked ->
+                if (checked) selected.add(notes[index].uid) else selected.remove(notes[index].uid)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok, null).show()
+        dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            if (selected.size > FreeNotes.MAX) {
+                Toast.makeText(requireContext(), R.string.hosted_pick_title, Toast.LENGTH_LONG).show()
+            } else {
+                if (host()?.exactAccountStillCurrent() == true && renderedNotes == notes) {
+                    val app = requireContext().applicationContext
+                    val choices = HostedPlan.forId(creationId).notes
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val saved = withContext(Dispatchers.IO) {
+                            choices.picker(app, account, creationId, notebookUid, snapshot, selected.toSet())
+                        }
+                        if (host()?.exactAccountStillCurrent() != true) return@launch
+                        Toast.makeText(app, if (saved == null) R.string.hosted_choice_failed else R.string.hosted_selected,
+                            Toast.LENGTH_LONG).show()
+                        if (saved != null)
+                            NotesSyncCoordinator.request(app, account, creationId, NotesSyncPolicy.Trigger.SCREEN)
+                        reload()
+                    }
+                } else if (isAdded) {
+                    Toast.makeText(requireContext(), R.string.hosted_choice_failed, Toast.LENGTH_LONG).show()
+                }
+                dialog.dismiss()
+            }
+        }
     }
 
     private fun renderEmptyState() {

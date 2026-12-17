@@ -201,6 +201,16 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         if (isUid(colUid)) File(pendingCreatesDir, colUid).deleteRecursively()
     }
 
+    internal fun noteIds(itemMgr: ItemManager, colUid: String): Set<String> =
+        fsCache._unstable_itemList(itemMgr, colUid).filter {
+            !it.isDeleted && try {
+                it.meta.itemType.isNullOrEmpty()
+            } catch (_: EtebaseException) {
+                // A damaged record still occupies a slot. Keep other notes and drafts readable.
+                true
+            }
+        }.mapTo(HashSet()) { it.uid }
+
     fun itemList(itemMgr: ItemManager, colUid: String, withDeleted: Boolean = false): List<CachedItem> {
         return fsCache._unstable_itemList(itemMgr, colUid).filter {
             withDeleted || !it.isDeleted
@@ -341,7 +351,11 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
             settings: AccountSettings,
             sessionOverride: String? = null,
         ): Account {
-            val client = EtebaseClientCertificates.client(context, httpClient, settings.uri?.toString())
+            val url = settings.uri?.toString()
+            val generation = if (HostedPlan.hosted(url))
+                settings.accountManager.getUserData(settings.account, AccountSettings.KEY_CREATION_ID) else null
+            val http = if (generation.isNullOrBlank()) httpClient else HostedPlan.forId(generation).observe(httpClient)
+            val client = EtebaseClientCertificates.client(context, http, url)
             // On first login AccountManager.setUserData hasn't always landed by the time
             // the next activity reads it back, so accept an in-memory override from the
             // caller and fall back to the persisted value only if one wasn't supplied.

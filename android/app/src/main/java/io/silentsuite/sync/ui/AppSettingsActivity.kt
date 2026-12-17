@@ -7,6 +7,7 @@
  */
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ActivityNotFoundException
@@ -671,6 +672,12 @@ class AppSettingsActivity : BaseActivity() {
             // Revalidated before any work; a replaced account finishes the screen.
             val exact = exactSelectedAccount() ?: return
             val creationId = host.selectedCreationId ?: return
+            if (HostedPlan.forId(creationId).free.value != null) {
+                switch.isEnabled = false
+                switch.isChecked = false
+                switch.summary = getString(R.string.hosted_birthdays)
+                return
+            }
             val appContext = requireContext().applicationContext
             val manager = AccountManager.get(appContext)
             val stillWanted = { ExactAccountRouting.validate(exact, creationId, App.accountType, manager) != null }

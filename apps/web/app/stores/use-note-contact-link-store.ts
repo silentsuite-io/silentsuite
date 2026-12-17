@@ -83,9 +83,14 @@ function assertCurrent(origin: LinkSession): void {
   if (!isCurrent(origin) || !useSyncStore.getState().isOnline) throw new LinkUnavailable()
 }
 
+function canEditLinks() {
+  const account = useAuthStore.getState()
+  return account.hostedPlan !== 'free' && account.canWrite()
+}
+
 function assertWritable(origin: LinkSession): void {
   assertCurrent(origin)
-  if (!useAuthStore.getState().canWrite()) throw new LinkUnavailable()
+  if (!canEditLinks()) throw new LinkUnavailable()
 }
 
 function currentSession(): LinkSession | undefined {
@@ -219,7 +224,7 @@ function refresh(origin: LinkSession): Promise<void> {
   if (useNoteContactLinkStore.getState().status === 'idle') useNoteContactLinkStore.setState({ status: 'loading' })
   const work = enqueue(origin, async (transport) => {
     let pairs = await transport.read()
-    while (origin.moves.length > 0 && useAuthStore.getState().canWrite()) {
+    while (origin.moves.length > 0 && canEditLinks()) {
       assertWritable(origin)
       const move = origin.moves[0]!
       pairs = await transport.remapNote(move.source, move.destination)
@@ -340,7 +345,7 @@ export function startNoteContactLinkSession(): () => void {
       // while it is still checking unavailable endpoints.
       void origin.refresh.then(() => {
         if (origin.moves.includes(receipt) && useNoteContactLinkStore.getState().status === 'ready'
-          && useAuthStore.getState().canWrite()) void refresh(origin)
+          && canEditLinks()) void refresh(origin)
       })
     },
   })
@@ -414,7 +419,7 @@ export function useLinkableContacts(): readonly StoredContact[] {
 
 function useCanMutate(): boolean {
   const status = useNoteContactLinkStore((state) => state.status)
-  const canWrite = useAuthStore((state) => state.canWrite())
+  const canWrite = useAuthStore((state) => state.hostedPlan !== 'free' && state.canWrite())
   const online = useSyncStore((state) => state.isOnline)
   return status === 'ready' && canWrite && online && Boolean(currentSession())
 }

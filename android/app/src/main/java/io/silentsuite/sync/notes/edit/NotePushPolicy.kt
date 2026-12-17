@@ -217,6 +217,7 @@ internal object NotePushPolicy {
 
     fun classify(error: Throwable): FailureKind = when (error) {
         is InterruptedException, is InterruptedIOException, is StaleSyncRunException -> FailureKind.CANCELLED
+        is io.silentsuite.sync.notes.NoteLimitReached -> FailureKind.TRANSIENT
         is ConflictException -> FailureKind.CONFLICT
         is PermissionDeniedException -> FailureKind.READ_ONLY
         is NotFoundException -> if (error.message?.startsWith(REDIRECT_MESSAGE) == true) FailureKind.TRANSIENT else FailureKind.LOST_ACCESS

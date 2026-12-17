@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.notes
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
@@ -16,6 +17,7 @@ import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.InvalidAccountException
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.notes.FreeNotes
 import io.silentsuite.sync.notes.NotesNetwork
 import io.silentsuite.sync.notes.NotesNetworkPolicy
 import io.silentsuite.sync.notes.edit.HeldReason
@@ -106,6 +108,7 @@ data class NotebookContents(
     val writable: Boolean = false,
     /** A discard of the whole pending store has not finished ([PendingNotesStore.Snapshot.discardUnfinished]). */
     val discardUnfinished: Boolean = false,
+    val atNoteLimit: Boolean = false,
 )
 
 /**
@@ -289,15 +292,23 @@ internal object NotesLoader {
                     NoteRow(cached.item.uid, title, previewOf(cached.content), cached.meta.mtime)
                 }
             // Without the local changes, the cached notes show as they are, and the list says why.
-            val writable = isWritable(collection.col)
+            val plan = HostedPlan.forId(creationId).free.value
+            val writable = isWritable(collection.col) && plan?.paused(notebookUid) != true
             val read = (pending as? Pending.Read)?.value
                 ?: return@load NotebookContents(row, sortNotes(notes), unreadable.size, pending.unavailable(), writable)
             val source by lazy { notebookSource(colMgr, read.notebookCopy, collection.col, notebookUid) }
-            NotesOverlay.notebook(row, writable, notes, unreadable, read.snapshot.headers,
+            val capped = plan != null && notebookUid in plan.owned && try {
+                FreeNotes.atLimit(plan, cache, colMgr, read.snapshot.headers)
+            } catch (_: EtebaseException) {
+                // A sibling that cannot be counted must not hide this notebook or its drafts.
+                true
+            }
+            // A plan change restricts the editor, but must not hide an existing local draft.
+            NotesOverlay.notebook(row, isWritable(collection.col), notes, unreadable, read.snapshot.headers,
                 NotesOverlay.unreadableEntries(read.snapshot.unreadable, read.snapshot.headers),
                 confirmed = read.snapshot.discardConfirmed) { header ->
                 read.snapshot.entries[header.noteUid]?.let { decrypt(source, it, keepBody = false) }
-            }.copy(writable = writable, discardUnfinished = read.snapshot.discardUnfinished)
+            }.copy(writable = writable, discardUnfinished = read.snapshot.discardUnfinished, atNoteLimit = capped)
         }
     }
 
@@ -324,9 +335,12 @@ internal object NotesLoader {
                 null
             }
             // Without the local changes, the cached copy shows, and the viewer says why.
-            val writable = isWritable(collection.col)
+            val plan = HostedPlan.forId(creationId).free.value
+            val writable = isWritable(collection.col) && plan?.paused(notebookUid) != true &&
+                (plan == null || notebookUid !in plan.owned || cached == null ||
+                    noteUid in HostedPlan.forId(creationId).notes.editable(cache.noteIds(itemMgr, notebookUid)))
             val read = (pending as? Pending.Read)?.value ?: return@load cached?.copy(pending = pending.unavailable(), writable = writable)
-            NotesOverlay.note(noteUid, notebookUid, cached, read.observed.read, read.observed.sequence, writable,
+            NotesOverlay.note(noteUid, notebookUid, cached, read.observed.read, read.observed.sequence, isWritable(collection.col),
                 confirmed = read.observed.discardConfirmed) { entry ->
                 decrypt(notebookSource(colMgr, read.notebookCopy, collection.col, notebookUid), entry, keepBody = true)
             }?.copy(writable = writable, discardUnfinished = read.observed.discardUnfinished)
@@ -344,9 +358,13 @@ internal object NotesLoader {
             data.notebooks.firstOrNull { it.uid == notebookUid } ?: return NotesLoad.Failed
             return NotesLoad.Loaded(NewNoteOffer(writable = false, discardUnfinished = false, pending = null))
         }
-        return load(context, account, creationId, { store -> store.snapshot { false }.discardUnfinished }) { cache, colMgr, pending ->
+        return load(context, account, creationId, { store -> store.snapshot { false } }) { cache, colMgr, pending ->
             val collection = cache.collectionGet(colMgr, notebookUid)
-            NewNoteOffer(isWritable(collection.col), (pending as? Pending.Read)?.value ?: false, pending.unavailable())
+            val snapshot = (pending as? Pending.Read)?.value
+            val plan = HostedPlan.forId(creationId).free.value
+            val allowed = plan == null || (notebookUid in plan.editable &&
+                (notebookUid in plan.incoming || !FreeNotes.atLimit(plan, cache, colMgr, snapshot?.headers.orEmpty())))
+            NewNoteOffer(isWritable(collection.col) && allowed, snapshot?.discardUnfinished ?: false, pending.unavailable())
         }
     }
 

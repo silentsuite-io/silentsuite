@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from etebase import Account, Client, CollectionAccessLevel
 
-from . import config, etebase_transport
+from . import config, etebase_transport, hosted_plan
 from . import external_ical as ical
 from .external_caldav_wire import COLLECTION_TYPE, ReplicaHeader, ReplicaRecord, read_replica_header, read_replica_record
 from .external_caldav_write import header_bytes, json_bytes, record_bytes, source_key
@@ -58,6 +58,7 @@ def connect(account, username, server, store, provider, provider_username, passw
     For kind "ical", password is the full feed URL and provider_username is None.
     """
     require(kind in ("caldav", "ical"), "invalid_kind")
+    require(hosted_plan.read(account, server).allows_premium, "hosted_plan_required")
     with store.account_lock(server, username):
         require(current() is True, "session_changed")
         manager = account.get_collection_manager()
@@ -161,6 +162,8 @@ def _bound(account, scope, journal, current, *, detached=False):
 
 def run_scope(account, scope, store, *, current, action="sync", session_binding=None, resolve=None):
     """Run one host command under exclusive admission and connection locks."""
+    if action not in ("status", "pause", "disconnect"):
+        require(hosted_plan.read(account, scope.server).allows_premium, "hosted_plan_required")
     with store.account_lock(scope.server, scope.account), store.open(scope) as journal:
         profile = _profile(journal)
         require(current() is True, "session_changed")

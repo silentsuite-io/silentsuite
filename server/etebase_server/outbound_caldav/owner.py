@@ -12,6 +12,7 @@ from pydantic import ValidationError as InputError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
+from etebase_server.fastapi import hosted
 from etebase_server.fastapi.dependencies import authenticate_token
 from etebase_server.fastapi.mfa_service import client_ip
 from etebase_server.fastapi.request_limits import bounded_request
@@ -71,7 +72,16 @@ def owner_user(authorization: list[str] | None = Header(default=None)):
 # Run explicit Token validation before any configured native API permission
 # dependency, and share the cached FastAPI result in the handler.
 READ = [Depends(owner_user), *PERMISSIONS_READ]
-WRITE = [Depends(owner_user), *PERMISSIONS_READWRITE]
+
+
+@clean_database
+def publishing_owner(owner=Depends(owner_user)):
+    if hosted.plan(owner.pk) == "free":
+        raise ShareError(403, "hosted_limit")
+    return owner
+
+
+WRITE = [Depends(publishing_owner), *PERMISSIONS_READWRITE]
 
 
 def too_large(_limit):
@@ -314,7 +324,7 @@ async def lookup_pairing(request: Request, owner=Depends(pairing_owner)):
     return response(await decision(request, owner, pairing.lookup, schema.PairLookup))
 
 
-@router.post("/pairings/deny", dependencies=WRITE)
+@router.post("/pairings/deny", dependencies=[Depends(owner_user), *PERMISSIONS_READWRITE])
 async def deny_pairing(request: Request, owner=Depends(pairing_owner)):
     await decision(request, owner, pairing.deny, schema.PairDecision)
     return Response(status_code=204, headers=NO_STORE)
@@ -381,7 +391,7 @@ async def confirm_v2(request: Request, grant_id: str, work_id: str, owner=Depend
     ))
 
 
-@router.delete("/grants-v2/{grant_id}", dependencies=WRITE)
+@router.delete("/grants-v2/{grant_id}", dependencies=[Depends(owner_user), *PERMISSIONS_READWRITE])
 def revoke_v2(request: Request, grant_id: str, owner=Depends(owner_user)):
     discard = request.query_params.getlist("discard")
     if discard not in ([], ["1"]):

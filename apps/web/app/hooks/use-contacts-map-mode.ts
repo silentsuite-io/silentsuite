@@ -1,5 +1,6 @@
 'use client'
 
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEffect } from 'react'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { contactsMapModeFor, useExperimentalStore, type ContactsMapMode } from '@/app/stores/use-experimental-store'
@@ -11,5 +12,6 @@ export function useContactsMapMode(): ContactsMapMode {
   useEffect(() => {
     useExperimentalStore.getState().hydrate()
   }, [])
-  return mode
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  return free ? 'off' : mode
 }

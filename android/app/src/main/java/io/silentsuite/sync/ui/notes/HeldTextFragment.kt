@@ -54,7 +54,8 @@ class HeldTextFragment : Fragment(), NotesSyncCoordinator.Listener {
         private set
 
     /** Set while a Try again or a Discard runs, so a second tap starts nothing. */
-    private var actionRunning = false
+    internal var actionRunning = false
+        private set
 
     /** The rows as last rendered, null before the first load; observation point for runtime tests. */
     internal var renderedRows: List<HeldTextRow>? = null

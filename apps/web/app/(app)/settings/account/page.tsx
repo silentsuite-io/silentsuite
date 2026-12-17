@@ -1,5 +1,8 @@
 'use client'
 
+import { FreePlanDetails } from '@/app/components/free-plan'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { useTranslations } from 'next-intl'
 import { useEffect, useMemo, useState } from 'react'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -28,7 +31,7 @@ interface AccountDetails {
 
 export default function AccountPage() {
   const android = useTranslations('AndroidSettings')
-  const { user } = useAuthStore()
+  const { user, hostedPlan } = useAuthStore()
   const [account, setAccount] = useState<AccountDetails | null>(null)
   const [loading, setLoading] = useState(true)
   const [preferencesSyncStatus, setPreferencesSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'failed'>('idle')
@@ -95,7 +98,7 @@ export default function AccountPage() {
           : formatDate(d, dateFormat)
       })()
     : '—'
-  const status = isSelfHosted ? 'Self-Hosted' : (account?.provisioningStatus ?? (isAndroidBundle ? android('unavailable') : 'Free trial'))
+  const status = hostedPlan === 'free' ? 'Free' : isSelfHosted ? 'Self-Hosted' : (account?.provisioningStatus ?? (isAndroidBundle ? android('unavailable') : 'Free trial'))
 
   const syncPreferencesNow = async () => {
     setPreferencesSyncStatus('syncing')
@@ -109,6 +112,7 @@ export default function AccountPage() {
 
   return (
     <div className="space-y-6">
+      {hostedPlan === 'free' && (isAndroidBundle || isIOSStore || isDesktopBundle) && <FreePlanDetails />}
       {loading ? (
         <p className="text-sm text-[rgb(var(--muted))]">Loading account details...</p>
       ) : (

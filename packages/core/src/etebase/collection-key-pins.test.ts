@@ -111,6 +111,14 @@ describe('collection key pins', () => {
     expect(pinsOf(account).get(x.item.uid)).toBe(pinned);
   });
 
+  it('rejects duplicate and changed keys across a combined listing before pinning any record', async () => {
+    for (const batch of [[xUnderYKey, yTombstone], [x, xUnderYKey]]) {
+      const account = server(() => batch);
+      await expect(listCollections(account, [CALENDAR, NOTES])).rejects.toBeInstanceOf(CollectionKeyPinError);
+      expect(pinsOf(account).size).toBe(0);
+    }
+  });
+
   it('refuses a listing in which two collections share a key and pins nothing from it', async () => {
     const account = server(() => [xUnderYKey, y]);
     await expect(listCollections(account, NOTES)).rejects.toBeInstanceOf(CollectionKeyPinError);

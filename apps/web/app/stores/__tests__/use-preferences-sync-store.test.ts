@@ -1,8 +1,9 @@
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSyncedPreferences, serializePreferences } from '@silentsuite/core'
 import { useEtebaseStore } from '../use-etebase-store'
 import { usePreferencesStore } from '../use-preferences-store'
-import { usePreferencesSyncStore } from '../use-preferences-sync-store'
+import { saveNoteChoice, usePreferencesSyncStore } from '../use-preferences-sync-store'
 import { AccountBoundaryChangedError, bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 
 vi.mock('@/app/stores/use-toast-store', () => ({
@@ -74,6 +75,39 @@ describe('usePreferencesSyncStore', () => {
       status: 'unavailable',
       integrity: 'unavailable',
     })
+  })
+
+  it('persists note choices in an encrypted conditional transaction, reloads and refuses stale choices', async () => {
+    const epoch = getAccountEpoch()
+    const collection = { uid: 'prefs', accessLevel: 1, stoken: 'snapshot', item: {} }
+    const rows: { uid: string; content: string }[] = []
+    const item = { uid: 'selection', content: '', setContent(content: string) { this.content = content } }
+    const transaction = vi.fn(async () => { rows.push({ uid: item.uid, content: item.content }) })
+    const manager = {
+      getMemberManager: () => ({ list: async () => ({ done: true, data: [{ username: 'owner' }] }) }),
+      getItemManager: () => ({ create: async () => item, transaction }),
+    }
+    useEtebaseStore.setState({
+      account: { user: { username: 'owner' }, getCollectionManager: () => manager },
+      collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [collection] },
+      refreshCollection: vi.fn(async () => rows) as any,
+    })
+    useFreeSelection.setState({ epoch, usage: {
+      revision: 2, storagePercent: 32, ownedCollections: ['prefs'], editableCollections: ['prefs'], incomingCollections: [],
+    } })
+    try {
+      await usePreferencesSyncStore.getState().initialize()
+      expect(await saveNoteChoice(['n1', 'n2'])).toBe(true)
+      expect(transaction).toHaveBeenCalledWith([item], [collection.item], { stoken: 'snapshot' })
+      useFreeSelection.setState({ notes: null, noteRevision: undefined })
+      await usePreferencesSyncStore.getState().initialize(true)
+      expect(useFreeSelection.getState().notes).toEqual(['n1', 'n2'])
+      expect(await saveNoteChoice(['n3'], 'old')).toBe(false)
+      expect(transaction).toHaveBeenCalledTimes(1)
+      expect(useFreeSelection.getState().notes).toEqual(['n1', 'n2'])
+    } finally {
+      useFreeSelection.setState(useFreeSelection.getInitialState(), true)
+    }
   })
 
   it('initializes read-only when no remote preferences collection exists', async () => {

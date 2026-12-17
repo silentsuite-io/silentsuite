@@ -158,7 +158,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/consume')
       ? Response.json({ contractVersion: 2, emailOwnershipToken: signedEmailProof, expiresAt: '2099-01-01T00:00:00Z', referralDays: 0 })
-      : Response.json({ ...offer, referralDays: 0 })))
+      : String(input).endsWith('/auth/signup/free') ? Response.json({ available: false }) : Response.json({ ...offer, referralDays: 0 })))
     window.history.replaceState({}, '', `/signup?token=test-token&request_id=${requestId}`)
     render(<SignupPage />)
     expect(await screen.findByText(/Billing did not apply the invitation/)).toBeVisible()
@@ -257,6 +257,77 @@ describe('email-link seven-day no-card continuation', () => {
     const [replacement] = Object.keys(JSON.parse(localStorage.getItem('silentsuite-signup-email-proof')!))
     publish(replacement)
     expect(screen.getByText(/Email confirmed/)).toBeVisible()
+  })
+
+  it('continues to the existing trial options when older Billing returns 404 for Free discovery', async () => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'legacy@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      if (String(input).endsWith('/consume')) return Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      if (String(input).endsWith('/auth/signup/free')) return new Response('Not Found', { status: 404 })
+      return Response.json(offer)
+    }))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<SignupPage />)
+    fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
+    expect(screen.queryByRole('button', { name: 'Retry Free availability' })).not.toBeInTheDocument()
+    const next = screen.getByRole('button', { name: /continue to trial options/i })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    await screen.findByRole('heading', { name: /choose your free trial/i })
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+  })
+
+  it('shows a discovery outage and retries before offering the signed Premium path', async () => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'premium@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      if (String(input).endsWith('/consume')) return Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      if (String(input).endsWith('/auth/signup/free')) return ++attempts === 1 ? new Response('{}', { status: 503 }) : Response.json({ available: true })
+      return Response.json(offer)
+    }))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<SignupPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn’t check whether Free signup/)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Free availability' }))
+    await screen.findByRole('button', { name: 'Continue with Free' })
+    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
+    const premium = screen.getByRole('button', { name: 'View Premium options' })
+    await waitFor(() => expect(premium).toBeEnabled())
+    fireEvent.click(premium)
+    await screen.findByRole('heading', { name: /choose your free trial/i })
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+    expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+  })
+
+  it('creates Free with verified ownership after acknowledgement, without an offer or checkout', async () => {
+    const email = 'free@example.test'
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email, requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/consume')
+      ? Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      : Response.json({ available: String(input).endsWith('/auth/signup/free') })))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<StrictMode><SignupPage /></StrictMode>)
+    fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
+    const next = screen.getByRole('button', { name: 'Continue with Free' })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    const complete = await screen.findByRole('button', { name: /continue to your workspace/i })
+    expect(complete).toBeDisabled()
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /cannot recover my password/i }))
+    fireEvent.click(complete)
+    const authority = { kind: 'ownership', requestId, emailOwnershipToken: ownershipToken }
+    await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledWith(authority))
+    expect(authState.createEtebaseAccount).toHaveBeenCalledWith(email, 'ValidPass1', undefined, undefined, authority)
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('requires the password acknowledgement before no-card creation, then does not ask twice', async () => {
@@ -420,6 +491,7 @@ describe('email-link seven-day no-card continuation', () => {
     let deliver!: (response: Response) => void
     let replacement = ''
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response('{}', { status: 400 })
       if (String(input).endsWith('/retire')) return new Response('{"contractVersion":2}', { status: 202 })
       replacement = JSON.parse(String(init?.body)).requestId
@@ -996,6 +1068,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const requestedProvider = init?.body ? JSON.parse(String(init.body)).provider : undefined
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response(JSON.stringify({ ...benefit, contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' }))
       if (String(input).endsWith('/activate')) return new Response(JSON.stringify({ ...benefit, ...(referred && requestedProvider === 'stripe' ? { referralEntitlementEndsAt: '2099-10-10T12:00:00Z' } : {}), contractVersion: 2, checkoutIntentToken: checkoutToken, expiresAt: '2099-01-01T00:00:00Z', disclosure: selectedDisclosure ?? (requestedProvider === 'none' ? noCardDisclosure : requestedProvider === 'btcpay' ? { ...noCardDisclosure, kind: 'prepaid', firstChargeAmountMinor: 3600, trialEndsAt: null, prepaid: true, refundWindowDays: 30, periodEndRule: 'confirmation_plus_1_utc_calendar_year', entitlementEndsAt: null } : { ...noCardDisclosure, kind: 'card_trial', firstChargeAmountMinor: 3600, renewalAmountMinor: 3600, firstChargeAt: noCardDisclosure.trialEndsAt, cancelBy: noCardDisclosure.trialEndsAt, autoRenew: true, refundWindowDays: 30, periodEndRule: 'first_charge_plus_1_utc_calendar_year', renewalAt: '2099-09-10T12:00:00Z', entitlementEndsAt: '2099-09-10T12:00:00Z' }) }))
       return Response.json({ ...offer, ...benefit })
@@ -1374,6 +1447,7 @@ describe('email-link seven-day no-card continuation', () => {
       [requestId]: { email: 'retry@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
     }))
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' }))
       if (String(input).endsWith('/activate')) return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: '2099-01-01T00:00:00Z', disclosure: noCardDisclosure }))
       return new Response(JSON.stringify(offer))
@@ -1443,6 +1517,7 @@ describe('email-link seven-day no-card continuation', () => {
     let consumptions = 0
     let offers = 0
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) {
         consumptions += 1
         if (consumptions > 1) return new Response('{}', { status: 400 })
@@ -1475,6 +1550,7 @@ describe('email-link seven-day no-card continuation', () => {
     let consumptions = 0
     const requests: { email: string; requestId: string }[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) {
         consumptions += 1
         if (failure === 'lost-response') throw new TypeError('Network failed after commit')
@@ -1510,6 +1586,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     let resolveOffer!: (value: Response) => void
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response(JSON.stringify({
         contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z',
       }))
@@ -1517,7 +1594,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     const view = render(<SignupPage />)
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
     expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument()
     view.unmount()
     await act(async () => { resolveOffer(new Response(JSON.stringify(offer))) })
@@ -1533,6 +1610,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     let nextId = ''
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response('{}', { status: 400 })
       nextId = JSON.parse(String(init?.body)).requestId
       // The emailed link may arrive even though this response never does.
@@ -1560,6 +1638,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(offer))
       if (url.endsWith('/auth/offers/v2/activate')) {
         return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z'), disclosure: noCardDisclosure }))
@@ -1591,7 +1670,7 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledWith(signedCheckoutIntent))
     expect(authState.createEtebaseAccount).toHaveBeenCalledWith('customer@example.test', 'ValidPass1', undefined, undefined, { kind: 'intent', checkoutIntentToken: expect.any(String) })
     expect(window.location.search).toContain('return_to=silentsuite')
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledTimes(4)
     expect(localStorage.getItem('silentsuite-signup-email-proof') ?? '').not.toContain('ValidPass1')
   })
 
@@ -1607,6 +1686,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(offer))
       if (url.endsWith('/auth/offers/v2/activate')) {
         return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z'), disclosure: noCardDisclosure }))
@@ -1714,6 +1794,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(standardOffer))
       if (url.endsWith('/auth/offers/v2/activate')) {
         return new Response(JSON.stringify({
@@ -1798,6 +1879,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) {
         offerReads += 1
         return new Response(JSON.stringify(offerReads === 1 ? offer : standardOffer))
@@ -1870,6 +1952,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) {
         offerReads += 1
         return new Response(JSON.stringify(offerReads === 1 ? offer : standardOffer))
@@ -2168,7 +2251,8 @@ describe('email-link seven-day no-card continuation', () => {
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         if (url === consumeUrl) return consume(JSON.parse(String(init?.body)))
-        if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(offer))
+        if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
+      if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(offer))
         if (url.endsWith('/auth/signup-email-verifications/v2')) return new Response('{}', { status: 202 })
         return new Response('{}', { status: 404 })
       }))

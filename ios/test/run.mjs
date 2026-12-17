@@ -69,8 +69,8 @@ function scenario(name, verify, test = name) {
       const manifest = JSON.parse(readFileSync(join(out, 'manifest.json')))
       for (const { attachments } of manifest) {
         for (const attachment of attachments) {
-          const stage = /^RecoveryStage-([A-Za-z]+)(?:[_.]|$)/.exec(attachment.suggestedHumanReadableName)
-          if (stage) console.error('Recovery failed during', stage[1])
+          const stage = /^(Recovery|Hosted)Stage-([A-Za-z]+)(?:[_.]|$)/.exec(attachment.suggestedHumanReadableName)
+          if (stage && stage[1] === name) console.error(name, 'failed during', stage[2])
         }
       }
     }

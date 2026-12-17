@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.etebase
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.AccountManager
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
@@ -756,6 +757,27 @@ class EditCollectionFragment : Fragment() {
                     // Fetch the latest shared revision before merging, so a stale cache cannot overwrite
                     // metadata another client added since the last sync.
                     val creating = draft.needsCreate(isCreating, onScreen.uid)
+                    val hosted = HostedPlan.forId(identity.creationId)
+                    val plan = hosted.free.value
+                    var birthday: String? = null
+                    if (plan != null) {
+                        if (!creating && plan.paused(onScreen.uid))
+                            throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_paused))
+                        if (creating) {
+                            val local = model.value!!.etebaseLocalCache
+                            val owned = synchronized(local) {
+                                local.collections(colMgr, type = identity.collectionType)
+                                    .filter { it.uid in plan.owned && it.uid != onScreen.uid }
+                            }
+                            if (owned.isNotEmpty()) {
+                                val only = owned.singleOrNull()
+                                if (only == null || identity.collectionType != Constants.ETEBASE_TYPE_CALENDAR ||
+                                    BirthdayCollections.marker(only) == null)
+                                    throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_collection))
+                                birthday = only.uid.takeIf { it in plan.editable }
+                            }
+                        }
+                    }
                     val col = if (creating) {
                         colMgr.cacheLoad(colMgr.cacheSave(onScreen))
                     } else {
@@ -793,6 +815,17 @@ class EditCollectionFragment : Fragment() {
                         is NoteMetaCodec.Merge.NotAMap -> throw CollectionMetadataWriteException(
                             "Collection metadata is not a valid single MessagePack map (${merged.reason}). Nothing was uploaded."
                         )
+                    }
+                    // Release only a verified sole generated calendar, after validating the new draft.
+                    // A retry after a confirmed release skips this step and never deletes the calendar.
+                    if (birthday != null && plan != null) {
+                        val generated = CollectionLifecycleIdentity.existing(identity.account, identity.creationId,
+                            birthday, Constants.ETEBASE_TYPE_CALENDAR)
+                        when (hosted.select(applicationContext, generated, plan.revision, vacate = true)) {
+                            HostedPlan.Selection.STALE -> throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_stale))
+                            HostedPlan.Selection.FAILED -> throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_failed))
+                            HostedPlan.Selection.CONFIRMED -> Unit
+                        }
                     }
                     if (!uploadCollection(identity, applicationContext, col)) return@withContext null
                     if (!identity.validate(applicationContext)) return@withContext null
@@ -833,7 +866,9 @@ class EditCollectionFragment : Fragment() {
                 }
             } catch (e: EtebaseException) {
                 Logger.log.warning("Collection edit failed: ${e.javaClass.name}")
-                showCollectionSaveError(e.localizedMessage ?: applicationContext.getString(R.string.collection_save_error))
+                showCollectionSaveError(if (HostedPlan.forId(identity.creationId).limited.value)
+                    applicationContext.getString(R.string.hosted_limit)
+                else e.localizedMessage ?: applicationContext.getString(R.string.collection_save_error))
             } catch (e: java.io.IOException) {
                 Logger.log.warning("Collection storage failed: ${e.javaClass.name}")
                 showCollectionSaveError("Could not verify the collection key on this device. Try saving again.")

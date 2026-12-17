@@ -268,8 +268,18 @@ describe('SharingSettingsPage destinations', () => {
     vi.unstubAllGlobals()
     localStorage.removeItem(preference)
     useOutboundStatusStore.setState({ current: null })
-    useAuthStore.setState({ isAuthenticated: false, user: null })
+    useAuthStore.setState({ isAuthenticated: false, user: null, hostedPlan: null })
     useEtebaseStore.setState({ isInitialized: false })
+  })
+
+  it('keeps the existing shares destination after downgrading without offering a new share', async () => {
+    const status = setupDestinations()
+    status()
+    await screen.findByText('Nothing shared yet.')
+    expect(screen.getByRole('button', { name: 'Share' })).toBeVisible()
+    act(() => useAuthStore.setState({ hostedPlan: 'free' }))
+    expect(screen.queryByRole('button', { name: 'Share' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Manage existing shares' })).toHaveAttribute('href', '/settings/external-sharing')
   })
 
   it('offers supported destinations, restores focus and opens the native form', async () => {

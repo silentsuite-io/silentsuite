@@ -343,7 +343,9 @@ def render_launchd_plist(binary_args, log_dir: str) -> bytes:
         "Label": LAUNCHD_LABEL,
         "ProgramArguments": list(binary_args),
         "RunAtLoad": True,
-        "KeepAlive": {"NetworkState": True},
+        # NetworkState is obsolete. Retry crash signals without looping on
+        # configuration errors or undoing an intentional stop.
+        "KeepAlive": {"Crashed": True},
         # launchd paths are always POSIX; posixpath keeps rendering portable when
         # the plist is generated or tested on Windows.
         "StandardOutPath": posixpath.join(log_dir, "bridge.log"),

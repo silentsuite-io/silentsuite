@@ -1,0 +1,128 @@
+'use client'
+
+import { saveNoteChoice, usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
+import { useHiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
+import { useEffect, useState } from 'react'
+import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { loadUsage } from '@/app/lib/hosted-plan-api'
+import { cacheFreeChoices, editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useNoteStore } from '@/app/stores/use-note-store'
+import { useSyncStore } from '@/app/stores/use-sync-store'
+import { COLLECTION_LABELS, COLLECTION_TYPES, collectionName } from '@/app/(app)/settings/sharing/sharing-model'
+
+export function FreePlanSync() {
+  const plan = useAuthStore(s => s.hostedPlan)
+  const account = useEtebaseStore(s => s.account)
+  const fingerprint = useEtebaseStore(s => s.accountFingerprint)
+  const initialized = useEtebaseStore(s => s.isInitialized)
+  const selection = useFreeSelection()
+  useEffect(() => {
+    if (initialized && fingerprint && plan === 'free') {
+      void cacheFreeChoices(fingerprint, selection).catch(() => undefined)
+    }
+  }, [fingerprint, initialized, plan, selection])
+  // The sync engine replaces collection objects on every item refresh. Recheck
+  // the allowance only when the membership changes.
+  const membership = useEtebaseStore(s => Object.values(s.collections).flatMap(rows => rows.map(c => c.uid)).sort().join(','))
+  const online = useSyncStore(s => s.isOnline)
+  useEffect(() => {
+    if (!plan) {
+      useFreeSelection.setState({ epoch: -1, usage: null, notes: null, noteRevision: undefined })
+      return
+    }
+    if (plan !== 'free' || !online || !account) return
+    void loadUsage()
+    const refresh = () => { void loadUsage() }
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [plan, account, online, membership])
+  return null
+}
+
+export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
+  const selection = useFreeSelection()
+  const collections = useEtebaseStore(s => s.collections)
+  const notes = useNoteStore(s => s.notes)
+  const hidden = useHiddenCalendarIds()
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const usage = selection.epoch === getAccountEpoch() ? selection.usage : null
+  const selected = editableNotes(notes, selection)
+  const owned = ownNotes(notes, usage)
+  const saveNotes = async (ids: string[]) => {
+    const epoch = getAccountEpoch()
+    setBusy(true)
+    if (!collections.preferences.length) {
+      const prefs = usePreferencesSyncStore.getState()
+      const created = await prefs.pushNow({ suppressErrorToast: true }).catch(() => false)
+      if (!isCurrentAccountEpoch(epoch)) return
+      if (created) await loadUsage()
+    }
+    if (!isCurrentAccountEpoch(epoch)) return
+    const ok = await saveNoteChoice(ids, selection.noteRevision).catch(() => false)
+    if (!isCurrentAccountEpoch(epoch)) return
+    setFailed(!ok)
+    setBusy(false)
+  }
+  const choose = async (id?: string) => {
+    const epoch = getAccountEpoch()
+    setBusy(true)
+    const ok = await loadUsage(id)
+    if (!isCurrentAccountEpoch(epoch)) return
+    setFailed(!ok)
+    setBusy(false)
+  }
+  useEffect(() => { void loadUsage() }, [])
+  const groups = COLLECTION_TYPES.map(type => ({
+    name: COLLECTION_LABELS[type],
+    ids: collections[type].map(c => c.uid as string).filter(uid => usage?.ownedCollections.includes(uid) && !hidden.includes(uid)),
+  }))
+  groups.push({ name: 'Shared with you', ids: usage?.incomingCollections ?? [] })
+  const all = COLLECTION_TYPES.flatMap(type => collections[type])
+  const choices = groups.filter(group => group.ids.length > 1 || (group.ids.length === 1 && !usage?.editableCollections.includes(group.ids[0]!)))
+  return (
+    <div className="space-y-3 text-sm text-[rgb(var(--foreground))]">
+      <p>Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, and one encrypted collection shared with you.</p>
+      {!preview && (usage && usage.storagePercent !== null ? (
+        <div>
+          <p>{usage.storagePercent}% of your free storage is used.</p>
+          <div role="progressbar" aria-label="Free storage used" aria-valuenow={usage.storagePercent}
+            className="mt-2 h-2 overflow-hidden rounded-full bg-[rgb(var(--background))] ring-1 ring-[rgb(var(--border))]">
+            <div className="h-full rounded-full bg-[rgb(var(--primary-text))] text-[rgb(var(--background))]" style={{ width: usage.storagePercent + '%' }} />
+          </div>
+        </div>
+      ) : <button type="button" className="underline" disabled={busy} onClick={() => void choose()}>Check storage and collections</button>)}
+      {!preview && <p>Premium adds more collections and notes, sharing with others, DAV connections, the birthday calendar, contact maps and links between notes and contacts.</p>}
+      {choices.length > 0 && <p>Choose which collections to use on Free. Your other collections stay available to read and export. Extra incoming shares are paused.</p>}
+      {choices.map(group => (
+        <label key={group.name} className="block">
+          {group.name}
+          <select className="mt-1 block w-full rounded border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-2"
+            value={group.ids.find(id => usage?.editableCollections.includes(id)) ?? ''} disabled={busy}
+            onChange={event => void choose(event.target.value)}>
+            <option value="" disabled>Choose a collection</option>
+            {group.ids.map((id, i) => <option key={id} value={id}>{collectionName(all.find(c => c.uid === id), group.name + ' ' + (i + 1))}</option>)}
+          </select>
+        </label>
+      ))}
+      {failed && <p role="alert">Couldn’t confirm your choices. Check your connection and try again.</p>}
+      {usage && owned.filter(note => usage.editableCollections.includes(note.notebookId ?? '')).length > FREE_NOTES && (
+        <fieldset>
+          <legend>Choose up to 10 notes to edit on Free. The rest stay readable.</legend>
+          <div className="max-h-60 overflow-auto">
+            {owned.filter(note => usage.editableCollections.includes(note.notebookId ?? '')).map(note => (
+              <label key={note.id} className="flex min-h-11 items-center gap-2">
+                <input type="checkbox" checked={selected.includes(note.id)}
+                  disabled={busy || (!selected.includes(note.id) && selected.length >= FREE_NOTES)}
+                  onChange={event => void saveNotes(event.target.checked ? [...selected, note.id] : selected.filter(id => id !== note.id))} />
+                {note.title}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+    </div>
+  )
+}

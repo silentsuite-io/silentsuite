@@ -277,6 +277,7 @@ import { clearAll as clearCache, ensureEncryptedEnvelope, ensureFingerprint, get
 import { deleteKeptChanges, deleteKeptChangesNow, keepChanges, readKeptChangesSummary, refreshKeptChanges, reportNotKept, restoreKeptChanges, useKeptChangesStore, type KeepingAccount } from '@/app/lib/kept-changes'
 import { captureSignOutAccount, countLocalOnlyChanges } from '@/app/lib/local-only-changes'
 import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
+import * as otherTabs from '@/app/lib/note-text-in-other-tabs'
 import { getSessionScope, setSessionScope } from '@/app/lib/session-scope'
 
 const fixture = JSON.parse(readFileSync(resolve(__dirname, '../../../../../packages/core/fixtures/note-contact-link-root-v1.json'), 'utf8'))
@@ -1218,7 +1219,7 @@ describe('session end without Log out (#1267)', () => {
     expect(await deleteHeldNoteRecord(before)).toBe(true)
     const after = await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: TYPED }, base, undefined, undefined)
     if (!after || after === 'blocked') throw new Error('control: the text after the end was not stored')
-    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, after)).toEqual({ id: after.id, rev: after.rev + 1 })
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, after)).toEqual({ id: after.id, rev: after.rev + 1, payload: expect.any(String) })
     expect((await getNoteTextQueuedAfterSessionEnd()).map((record) => record.id)).toEqual([after.id])
     expect(requests).toEqual([])
   })
@@ -1232,7 +1233,7 @@ describe('session end without Log out (#1267)', () => {
     // The trigger: a same-account sign-in elsewhere reopens the queue just after this write sealed its text.
     hooks.afterSeal = async () => { await reopenAfterSessionEnd(fingerprint) }
 
-    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, stored)).toEqual({ id: stored.id, rev: stored.rev + 1 })
+    expect(await writeHeldNoteRecord('note-1', 'notebook-1', { title: 'Synthetic', content: `${TYPED} more` }, base, undefined, stored)).toEqual({ id: stored.id, rev: stored.rev + 1, payload: expect.any(String) })
     expect(hooks.afterSeal).toBeNull()
     expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
     expect((await getAll()).filter((record) => record.collectionType === 'notes').map((record) => record.id)).toEqual([stored.id])
@@ -1271,9 +1272,9 @@ describe('session end without Log out (#1267)', () => {
     const shown = useKeptChangesStore.getState().summary!
     expect(shown.storedAfterEnd?.count).toBe(1)
     const next = await writeHeldNoteRecord('note-1', 'notebook-1', { ...draft, content: TYPED + ' more' }, base, undefined, first)
-    expect(next).toEqual({ id: first.id, rev: first.rev + 1 })
+    expect(next).toEqual({ id: first.id, rev: first.rev + 1, payload: expect.any(String) })
     expect(await deleteKeptChangesNow(shown.ids)).toBe(1)
-    expect(await getNoteTextQueuedAfterSessionEnd()).toMatchObject([next])
+    expect(await getNoteTextQueuedAfterSessionEnd()).toMatchObject([{ id: first.id, rev: first.rev + 1 }])
     await refreshKeptChanges()
     expect(await deleteKeptChangesNow(useKeptChangesStore.getState().summary!.ids)).toBe(1)
     expect(await getNoteTextQueuedAfterSessionEnd()).toEqual([])
@@ -2652,6 +2653,29 @@ describe('session end without Log out (#1267)', () => {
     expect(await getAll()).toEqual([])
     expect(await readKeptChangesSummary()).toBeNull()
     expect(useKeptChangesStore.getState().notKept).toBe('changes')
+  })
+
+  it.each([
+    ['could not keep tells the other tabs of this browser to read their held note text again', true, 1],
+    ['kept tells them nothing', false, 0],
+  ])('a Billing rejection whose changes it %s', async (_name, failKeep, told) => {
+    const removed = vi.spyOn(otherTabs, 'postHeldRecordsRemoved')
+    try {
+      await signInWithPendingChange()
+      await openEditorWithPageOnlyText()
+      hooks.failKeep = failKeep
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+      expect(await useAuthStore.getState().refreshSession()).toBe(false)
+
+      // The text went to its held record, which the clear then removed with the rest of the queue.
+      expect(idbFaults.heldNotePuts).toBeGreaterThan(0)
+      expect(await getAll()).toEqual([])
+      expect((await readKeptChangesSummary())?.count ?? 0).toBe(failKeep ? 0 : 2)
+      expect(removed).toHaveBeenCalledTimes(told)
+    } finally {
+      removed.mockRestore()
+    }
   })
 
   it('a Billing rejection with changes queued and no key to seal them says they were deleted', async () => {

@@ -1,5 +1,7 @@
 'use client'
 
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -107,6 +109,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const availabilityLabels = {
     ready: t('ready'), waiting: t('waiting'), permissionRequired: t('permissionRequired'), unavailable: t('unavailable'),
   }
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   const tBirthdays = useTranslations('SettingsExperimental.BirthdaysContacts')
   const clientRef = useRef<AndroidSettingsClient | null>(null)
   const changing = useRef(false)
@@ -183,7 +186,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const run = async (command: AndroidSettingsCommand) => {
     const client = clientRef.current
     if (!client || !snapshot || changing.current) return
-    if (command.operation === 'setBirthdaysEnabled' && (birthdays?.enabled == null || birthdays.blockedBy !== null)) return
+    if (command.operation === 'setBirthdaysEnabled' && (free || birthdays?.enabled == null || birthdays.blockedBy !== null)) return
     if (command.operation === 'setConnectedCalendarsEnabled' && !command.args.enabled) publishAndroidCalendars()
     changing.current = true
     readSequence.current++
@@ -385,7 +388,8 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
               {blockedNotes === 'web' && <p role="alert">{notes('webBlocked')}</p>}
             </SettingsGroup>
             <SettingsGroup title={t('calendarExtras')}>
-              <Toggle label={t('birthdaysCalendar')} checked={birthdays?.enabled ?? undefined} disabled={birthdays?.enabled == null || birthdays.blockedBy !== null} describedBy={birthdays?.blockedBy ? 'birthdays-contacts-reason' : undefined} onChange={enabled => void run({ operation: 'setBirthdaysEnabled', args: { enabled } })} />
+              {free && <PremiumPrompt>The birthday calendar is available on Premium.</PremiumPrompt>}
+              <Toggle label={t('birthdaysCalendar')} checked={birthdays?.enabled ?? undefined} disabled={free || birthdays?.enabled == null || birthdays.blockedBy !== null} describedBy={birthdays?.blockedBy ? 'birthdays-contacts-reason' : undefined} onChange={enabled => void run({ operation: 'setBirthdaysEnabled', args: { enabled } })} />
               {birthdays?.blockedBy && (
                 <div className="text-sm">
                   <p id="birthdays-contacts-reason" role="status" className="text-[rgb(var(--muted))]">{tBirthdays(birthdays.blockedBy)}</p>

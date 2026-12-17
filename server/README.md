@@ -316,3 +316,43 @@ to work until revoked. Cancel waiting shares or let their ten-minute deadline
 pass and verify cleanup before re-enabling pairing or downgrading. Expiry
 blocks pickup immediately, but database cleanup runs on subsequent requests.
 Never run older workers or reverse the migration while staged shares remain.
+
+### Optional hosted limits
+
+Self-hosted servers leave both settings unset. To prepare a hosted rollout, run
+the Django migrations, roll out all sync writers with enforcement disabled, then
+run `python manage.py backfill_chunk_sizes`. This retryable job reads file lengths
+in batches of 500. Resolve any missing files and verify a clean rerun before
+enabling the checks.
+
+Pause registration and drain in-flight signups. Run
+`python manage.py snapshot_hosted_legacy` to count pre-existing sync accounts.
+Reconcile the approved inventory, then run the same command with
+`--apply-count N` using the confirmed total. It refuses to overwrite an existing
+snapshot. With both services on one PostgreSQL database, the provisioning role
+needs SELECT, INSERT and UPDATE on `public.django_etebase_hostedaccount`.
+Provision each verified principal and its legacy decision in the same Billing
+transaction. To enroll an existing account, lock its row, require legacy=true,
+and clear legacy and increment revision in that transaction. Never infer legacy
+from missing linkage or an unreachable service. Verify the restricted role and
+both enrollment paths before resuming registration.
+
+Set both `ETEBASE_HOSTED_PLAN_URL` (the private Billing
+endpoint ending in `/internal/hosted-access`) and `ETEBASE_HOSTED_PLAN_TOKEN`
+(the dedicated 64-character lowercase hex bearer credential). Use HTTPS or an
+isolated local network. Missing or invalid responses block protected operations.
+
+Free storage counts current encrypted metadata and distinct linked chunks of live
+owned collections. Historical revisions stay available. Unlinked uploads have
+a separate 25 MiB allowance and expire after 24 hours, reclaimed on the next
+upload or by `python manage.py cleanup_hosted_uploads` in bounded batches.
+Reservations expire after ten minutes. Staging allows up to 1024 files per
+owner and 128 MiB for Premium and legacy accounts. The shared pool allows
+4096 files and 1 GiB. Free uploads must leave at least a quarter of both
+capacities available for Premium and legacy uploads. Verify throughput and
+disk capacity before use.
+Actual disk use includes history and staging. Check disk headroom before
+enrollment. Paused shares and read-only collections keep their data and membership.
+To stop admissions, pause registration and keep both settings for enrolled
+users. Roll back only to a compatible service pair that honors existing grants.
+Leave the additive schema and account markers in place.

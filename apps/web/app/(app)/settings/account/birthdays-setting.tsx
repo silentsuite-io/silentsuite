@@ -1,5 +1,6 @@
 'use client'
 
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useEffect, useState } from 'react'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import {
@@ -16,6 +17,8 @@ import { useSyncStore } from '@/app/stores/use-sync-store'
 export function BirthdaysSetting() {
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
   // A new account starts from a fresh check; nothing from the previous one carries over.
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  if (free) return <PremiumPrompt>The birthday calendar is available on Premium.</PremiumPrompt>
   return <BirthdaysSwitch key={fingerprint ?? 'no-account'} fingerprint={fingerprint} />
 }
 

@@ -1,5 +1,6 @@
 'use client'
 
+import { currentUsage, FREE_NOTES, NOTE_CHOICE_PREFIX, parseNoteChoice, useFreeSelection } from '@/app/lib/hosted-plan'
 import { create } from 'zustand'
 import {
   deserializePreferences,
@@ -185,8 +186,9 @@ async function pushPreferencesOnce(epoch: number, toastOptions: PushOptions | un
     }
     return false
   }
-  const remoteItems = parseRemoteItems(rawRemoteItems)
-  if (rawRemoteItems.length > 0 && remoteItems.length === 0) {
+  const settings = rawRemoteItems.filter(item => !item.content.startsWith(NOTE_CHOICE_PREFIX))
+  const remoteItems = parseRemoteItems(settings)
+  if (settings.length > 0 && remoteItems.length === 0) {
     get().recordRemoteReadFailure(epoch, generation, remoteReadGeneration)
     return false
   }
@@ -195,7 +197,10 @@ async function pushPreferencesOnce(epoch: number, toastOptions: PushOptions | un
     ? mergeSyncedPreferences([mergedRemote, usePreferencesStore.getState().toSyncedPreferences()])
     : usePreferencesStore.getState().toSyncedPreferences()
   const content = serializePreferences(merged)
-  const canonical = chooseCanonical(remoteItems)
+  const target = writablePreferences()
+  if (currentUsage() && !target && useEtebaseStore.getState().collections.preferences.length) return false
+  const canonical = chooseCanonical(target ? remoteItems.filter(item =>
+    useEtebaseStore.getState().itemCollectionMap.get(item.uid) === target.uid) : remoteItems)
 
   if (canonical) {
     const canonicalContent = serializePreferences(canonical.preferences)
@@ -218,7 +223,7 @@ async function pushPreferencesOnce(epoch: number, toastOptions: PushOptions | un
   }
 
   if (desktopAuth && !desktopAuth.getState().canWrite()) return false
-  let collectionUid = useEtebaseStore.getState().collections.preferences[0]?.uid ?? null
+  let collectionUid = target?.uid ?? useEtebaseStore.getState().collections.preferences[0]?.uid ?? null
   if (!collectionUid) {
     try {
       collectionUid = await useEtebaseStore.getState().createCollection('preferences', PREFERENCES_COLLECTION_NAME, undefined, toastOptions)
@@ -313,8 +318,14 @@ export const usePreferencesSyncStore = create<PreferencesSyncState & Preferences
       }
       throw err
     }
-    const remoteItems = parseRemoteItems(items)
-    if (items.length > 0 && remoteItems.length === 0) {
+    const settings = items.filter(item => !item.content.startsWith(NOTE_CHOICE_PREFIX))
+    const remoteItems = parseRemoteItems(settings)
+    const choices = items.filter(item => item.content.startsWith(NOTE_CHOICE_PREFIX))
+    if (choices.length || !itemsFromRefresh) {
+      const choice = choices.length === 1 ? parseNoteChoice(choices[0]!.content) : null
+      useFreeSelection.setState({ epoch, usage: currentUsage(), notes: choice?.notes ?? null, noteRevision: choice?.noteRevision })
+    }
+    if (settings.length > 0 && remoteItems.length === 0) {
       assertCurrentRead(epoch, operationGeneration, remoteReadGeneration)
       set({ status: 'failed', integrity: 'failed' })
       return
@@ -389,3 +400,56 @@ export const usePreferencesSyncStore = create<PreferencesSyncState & Preferences
     })
   },
 }))
+
+function writablePreferences() {
+  const usage = currentUsage()
+  if (!usage) return null
+  const target = useEtebaseStore.getState().collections.preferences
+    .filter(c => usage.ownedCollections.includes(c.uid))
+    .sort((a, b) => a.uid < b.uid ? -1 : a.uid === b.uid ? 0 : 1)[0]
+  return target && usage.editableCollections.includes(target.uid) ? target : null
+}
+
+/** Choices use their own encrypted revision. Never enqueue a stale choice. */
+export async function saveNoteChoice(notes: string[], previous?: string): Promise<boolean> {
+  const epoch = getAccountEpoch()
+  const usage = currentUsage()
+  const prefs = usePreferencesSyncStore.getState()
+  if (!usage || notes.length > FREE_NOTES || !navigator.onLine || prefs.operationEpoch !== epoch || prefs.integrity !== 'valid') return false
+  const account = useEtebaseStore.getState().account
+  if (!account) return false
+  const current = () => isCurrentAccountEpoch(epoch) && useEtebaseStore.getState().account === account
+    && currentUsage()?.revision === usage.revision
+  const target = writablePreferences()
+  if (!target) return false
+  const rows = await readRemotePreferenceItems(epoch, prefs.operationGeneration)
+  if (!current()) return false
+  const etebase = useEtebaseStore.getState()
+  const collection = writablePreferences()
+  if (!collection || collection.uid !== target.uid || !collection.stoken || collection.accessLevel !== 1) return false
+  const choices = rows.filter(row => row.content.startsWith(NOTE_CHOICE_PREFIX))
+  if (choices.length > 1) return false
+  const row = choices[0]
+  const prior = row && parseNoteChoice(row.content)
+  if (prior?.noteRevision !== previous) {
+    if (prior) useFreeSelection.setState({ epoch, ...prior })
+    return false
+  }
+  if (row && etebase.itemCollectionMap.get(row.uid) !== collection.uid) return false
+  const manager = account.getCollectionManager()
+  const members = await manager.getMemberManager(collection).list({ limit: 2 })
+  if (!current() || !members.done || members.data.length !== 1 || members.data[0]?.username !== account.user.username) return false
+  const items = manager.getItemManager(collection)
+  const item = row ? etebase.itemCache.get(row.uid)?._clone() : await items.create({}, '')
+  if (!item) return false
+  const revision = crypto.randomUUID()
+  await item.setContent(NOTE_CHOICE_PREFIX + JSON.stringify({ notes, revision }))
+  if (!current()) return false
+  try {
+    await items.transaction([item], [collection.item], { stoken: collection.stoken })
+  } finally {
+    // Includes conflicts and lost acknowledgements. Publish only server-confirmed data.
+    if (current()) await prefs.loadFromRemote()
+  }
+  return current() && useFreeSelection.getState().noteRevision === revision
+}

@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.etebase
 
+import io.silentsuite.sync.HostedPlan
 import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -145,6 +146,10 @@ class InvitationsListFragment : ListFragment(), AdapterView.OnItemClickListener 
                 .setPositiveButton(R.string.invitations_accept) { _, _ ->
                     if (invitation.realInvitation() == null) {
                         completeFixtureAction(applicationContext, identity, invitation, RuntimeInvitationAction.ACCEPT)
+                        return@setPositiveButton
+                    }
+                    if (HostedPlan.forId(identity.creationId).free.value?.incoming?.isNotEmpty() == true) {
+                        Toast.makeText(applicationContext, R.string.hosted_incoming, Toast.LENGTH_LONG).show()
                         return@setPositiveButton
                     }
                     val accountHolder = model.value!!

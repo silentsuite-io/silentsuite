@@ -139,6 +139,7 @@ describe('signup Billing session boundary', () => {
     vi.mocked(fetch).mockImplementation(async (url) => {
       const pathname = new URL(String(url)).pathname
       if (pathname.endsWith('/consume')) return json({ contractVersion: 2, emailOwnershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      if (pathname === '/auth/signup/free') return json({ available: false })
       if (pathname.endsWith('/activate')) return json({ contractVersion: 2, checkoutIntentToken, expiresAt: '2099-01-01T00:00:00Z', disclosure })
       if (pathname.endsWith('/cancel')) return json({ contractVersion: 2, requestId, checkoutIntentJti: 'a2c4f872-01b7-4176-8325-522486b20cae', state: 'released' })
       if (pathname.endsWith('/offers/v2')) return json({ contractVersion: 2, requestId, offer: {
@@ -152,7 +153,7 @@ describe('signup Billing session boundary', () => {
     render(createElement(SignupPage))
     const passwordInput = await screen.findByLabelText(/^password$/i)
     expect(vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
-      '/auth/signup-email-verifications/v2/consume', '/auth/offers/v2',
+      '/auth/signup-email-verifications/v2/consume', '/auth/signup/free', '/auth/offers/v2',
     ])
     expect(useAuthStore.getState().pendingSignup?.email).toBe(email)
     expect(mocks.signup).not.toHaveBeenCalled()
@@ -457,6 +458,7 @@ it.each(['lost response', 'inline Bitcoin', 'storage failure'] as const)('retain
   vi.mocked(fetch).mockImplementation(async (url, init) => {
     const pathname = new URL(String(url)).pathname
     if (pathname.endsWith('/consume')) return json({ contractVersion: 2, emailOwnershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+    if (pathname === '/auth/signup/free') return json({ available: false })
     if (pathname.endsWith('/offers/v2')) return json({ contractVersion: 2, requestId, offer: {
       planId: 'early_annual', customerClass: 'early', billingInterval: 'annual', annualAmountMinor: 3600,
       monthlyEquivalentMinor: 300, currency: 'EUR', providers: ['stripe', 'btcpay'], offerRevision: 1,

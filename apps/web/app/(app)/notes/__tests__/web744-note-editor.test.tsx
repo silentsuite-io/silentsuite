@@ -82,7 +82,8 @@ import { OfflineToast } from '@/app/components/OfflineToast'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, remove, replay } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache, sealQueuePayload } from '@/app/lib/data-cache'
-import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { _resetDeletedNotebooksForTests, useEtebaseStore } from '@/app/stores/use-etebase-store'
 import {
   getMountedNoteEditor,
@@ -245,6 +246,8 @@ describe('#744 the rendered note editor saves only through its captured base', (
     EtebaseRequest.default = originalRequest
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
     useNoteStore.setState({ notes: [] })
+    useFreeSelection.setState(useFreeSelection.getInitialState())
+    useAuthStore.setState({ hostedPlan: null })
   })
 
   afterAll(() => {
@@ -1326,6 +1329,46 @@ describe('#744 the rendered note editor saves only through its captured base', (
         return response
       }
     }
+
+    it.each([[9, 9], [10, 10], [9, 10]])('Free conflict copy with %i local and %i server notes', async (local, remote) => {
+      const { account, collection, item } = await refusedDraft()
+      const manager = account.getCollectionManager().getItemManager(collection)
+      const extra = await Promise.all(Array.from({ length: remote - 2 }, (_, i) =>
+        manager.create({ name: 'Extra ' + i, mtime: 1 }, 'extra')))
+      await manager.transaction(extra)
+      const original = storedNote(item.uid)
+      act(() => {
+        useNoteStore.setState(({ notes }) => ({
+          notes: [...notes, ...extra.slice(0, local - 2).map(row => ({
+            ...original, id: row.uid, uid: row.uid, title: row.getMeta().name,
+          }))],
+        }))
+        useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+          revision: 1, storagePercent: 0, ownedCollections: [collection.uid],
+          editableCollections: [collection.uid], incomingCollections: [],
+        } })
+        useAuthStore.setState({ hostedPlan: 'free' })
+      })
+      const before = server.transactions.length
+      fireEvent.click(copyButton())
+      await settle()
+      if (remote === 10) {
+        expect(server.transactions).toHaveLength(before)
+        expect(ui().getByText(/Free includes 10 notes/)).toBeTruthy()
+        expect([titleBox().value, bodyBox().value]).toEqual([DRAFT_TITLE, BASE_BODY])
+        expect((await getAll(queueGuard())).map(record => record.itemUid)).toEqual([item.uid])
+        const last = extra[extra.length - 1]
+        last.delete()
+        await manager.transaction([last])
+        act(() => useNoteStore.setState(({ notes }) => ({ notes: notes.filter(note => note.id !== last.uid) })))
+        fireEvent.click(copyButton())
+        await settle()
+      }
+      expect(await serverCopies(account, collection)).toHaveLength(1)
+      expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+      expect([titleBox().value, bodyBox().value]).toEqual([COPY_TITLE, BASE_BODY])
+      await expect(useNoteStore.getState().createNote()).rejects.toThrow('10 notes')
+    })
 
     it('offers Save as a copy with the reason, and makes one conflicted copy in the notebook on a double click', async () => {
       const { account, collection, item } = await refusedDraft()

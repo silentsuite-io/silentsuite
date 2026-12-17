@@ -988,6 +988,7 @@ function ContactDetail({
   const ct = useTranslations('ContactsPage')
   const typeLabel = useTypeLabel()
   const favoriteLabel = useFavoriteLabel()
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   const notesEnabled = useNotesEnabled()
   // This detail owns its late results only while it is mounted for this contact.
   const mountedRef = useRef(true)
@@ -1300,7 +1301,7 @@ function ContactDetail({
               )}
             </DetailSection>
           )}
-          {notesEnabled && <ContactLinkedNotes contactId={contact.id} />}
+          {notesEnabled && !free && <ContactLinkedNotes contactId={contact.id} />}
           {contact.categories && contact.categories.length > 0 && (
             <DetailSection icon={<Tag className="h-4 w-4" />} title={t('sectionTitle')}>
               <LabelChips labels={contact.categories} />
@@ -1549,7 +1550,9 @@ function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const isLoading = initializing && contacts.length === 0
   // The total shows only once this account's loaded server contacts reached the store,
   // never while loading or after a failed load.
-  const contactCountKnown = useDomainSnapshotStore((s) => isSnapshotApplied(s.appliedEpoch, 'contacts'))
+  // An earlier applied snapshot does not make the count known once a later download failed.
+  const contactsFailed = useEtebaseStore((s) => s.domainLoadState.contacts === 'failed')
+  const contactCountKnown = useDomainSnapshotStore((s) => isSnapshotApplied(s.appliedEpoch, 'contacts')) && !contactsFailed
   const searchQuery = useContactStore((s) => s.searchQuery)
   const isOnline = useSyncStore((s) => s.isOnline)
   const contactLists = useContactListStore((s) => s.lists)

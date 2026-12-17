@@ -27,7 +27,7 @@ export function NotebookListPanel() {
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
   const updateCollectionMeta = useEtebaseStore((s) => s.updateCollectionMeta)
   const notes = useNoteStore((s) => s.notes)
-  const createInNotebook = useNotebookNewNoteStore((s) => s.createInNotebook)
+  const { createInNotebook, atLimitFor } = useNotebookNewNoteStore()
   const [isAdding, setIsAdding] = useState(false)
   const [newName, setNewName] = useState('')
   const [pendingDelete, setPendingDelete] = useState<Notebook | null>(null)
@@ -132,7 +132,7 @@ export function NotebookListPanel() {
             // 16px below md and on touch screens: iOS Safari zooms in on a focused field under 16px.
             renameInputClassName="max-md:text-base [@media(pointer:coarse)]:text-base"
             newItem={canWriteNotebook(list)
-              ? { label: t('newNoteInNotebook', { name: list.name }), disabled: !createInNotebook, onClick: () => createInNotebook?.(list.id) }
+              ? { label: t('newNoteInNotebook', { name: list.name }), disabled: !createInNotebook || !!atLimitFor?.(list.id), onClick: () => createInNotebook?.(list.id) }
               : null}
             onToggleVisibility={() => toggleVisibility(list.id)}
             onRename={(name) => handleRename(list.id, name)}

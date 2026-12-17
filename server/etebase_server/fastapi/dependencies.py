@@ -9,6 +9,7 @@ from etebase_server.django import models
 from etebase_server.django.token_auth.models import REFRESH_GRACE_PERIOD, AuthToken, get_default_expiry
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
+from . import hosted
 from .db_hack import django_db_cleanup_decorator
 from .exceptions import AuthenticationFailed
 from .utils import get_object_or_404
@@ -80,17 +81,24 @@ def get_authenticated_user(api_token: str = Depends(token_scheme)) -> UserType:
     return user
 
 
+@django_db_cleanup_decorator
 def get_collection_queryset(user: UserType = Depends(get_authenticated_user)) -> QuerySet:
     default_queryset: QuerySet = models.Collection.objects.all()
-    return default_queryset.filter(members__user=user)
+    return hosted.accessible(default_queryset.filter(members__user=user), user.pk)
 
 
 @django_db_cleanup_decorator
 def get_collection(
     collection_uid: str = Path(...),
-    queryset: QuerySet = Depends(get_collection_queryset),
+    user: UserType = Depends(get_authenticated_user),
 ) -> models.Collection:
-    return get_object_or_404(queryset, uid=collection_uid)
+    queryset = models.Collection.objects.filter(members__user=user)
+    collection = get_object_or_404(queryset, uid=collection_uid)
+    if collection.owner_id != user.pk and hosted.enabled():
+        hosted.require_sharing(collection.owner_id)
+        if hosted.plan(user.pk) == "free" and collection.uid not in hosted.incoming_choice(user.pk):
+            raise hosted.limited()
+    return collection
 
 
 def current_revision_prefetch(lookup: str) -> Prefetch:

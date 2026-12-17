@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import msgpack
 from etebase import CollectionAccessLevel, FetchOptions
 
-from . import birthdays, config, scheduler_busy, sharing_approvals
+from . import birthdays, config, hosted_plan, scheduler_busy, sharing_approvals
 from .local_cache import collection_keys_are_distinct, db, models
 from .outbound_projection import (
     EXTENSIONS,
@@ -257,6 +257,12 @@ class Publisher:
     def poll(self, session, assert_running, on_commit, *, request=scheduler_busy._request):
         assert_running()
         session._assert_session_current()
+        plan = hosted_plan.for_service(session)
+        if plan.unavailable:
+            return REFRESH_RETRY
+        if not plan.allows_premium:
+            self.status = (0, self.status[1])
+            return 60
         endpoint = scheduler_busy.session_endpoint(session.etebase)
 
         def check():

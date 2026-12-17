@@ -59,4 +59,32 @@ class PostLoginCollectionsTest {
         assertEquals(CollectionReconciliation.Result.Recovery, result)
         assertEquals(2, creates)
     }
+
+    @Test fun staleBirthdayReleaseDoesNotCreateOrRetry() {
+        var releases = 0
+        val result = CollectionReconciliation.reconcile(listOf("calendar"),
+            refresh = { listOf(CollectionEligibility.Collection("calendar", false, uid = "generated")) },
+            beforeCreate = { releases++; false },
+            createAndCache = { error("must not create a replacement") })
+        assertEquals(CollectionReconciliation.Result.Limited, result)
+        assertEquals(1, releases)
+    }
+
+    @Test fun releasedBirthdayAndLostCreateReplyDoNotDuplicateThePersonalCalendar() {
+        val remote = mutableListOf(CollectionEligibility.Collection("calendar", false, uid = "generated"))
+        var releases = 0
+        var creates = 0
+        val result = CollectionReconciliation.reconcile(listOf("calendar"),
+            refresh = { remote.toList() },
+            beforeCreate = { releases++; true },
+            createAndCache = {
+                creates++
+                remote += CollectionEligibility.Collection("calendar", true, uid = "personal")
+                throw java.io.IOException()
+            })
+        assertEquals(CollectionReconciliation.Result.Ready, result)
+        assertEquals(1, releases)
+        assertEquals(1, creates)
+        assertEquals(listOf("generated", "personal"), remote.map { it.uid })
+    }
 }

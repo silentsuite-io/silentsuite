@@ -65,6 +65,7 @@ import { PendingSyncBanner } from '../PendingSyncBanner'
 import { _resetForTests as resetOfflineQueue, casStub, insertIfNoOutstanding, removeItemMutations } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import * as otherTabs from '@/app/lib/note-text-in-other-tabs'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
@@ -323,6 +324,29 @@ describe('#744 the pending sync banner lists kept and legacy offline changes', (
     await settle()
     expect(await queueRecords()).toEqual([])
     expect(ui().queryByText(BASE_CHANGED_TEXT)).toBeNull()
+  })
+
+  it('tells the other tabs of this browser which note record its Discard deleted, and only after it did', async () => {
+    const posted = vi.spyOn(otherTabs, 'postHeldRecordDiscarded').mockImplementation(() => {})
+    try {
+      const { item, held } = await noteWithHeldEdit()
+      renderBanner()
+      await settle()
+
+      // A stale Discard deletes nothing and tells no one.
+      expect(await casStub(held.id, held.rev, { retryCount: 1 }, queueGuard())).toBe(true)
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+      expect(posted).not.toHaveBeenCalled()
+
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+
+      expect(await queueRecords()).toEqual([])
+      expect(posted.mock.calls).toEqual([[item.uid, held.id]])
+    } finally {
+      posted.mockRestore()
+    }
   })
 
   it('#744 ignores a held-row action after the account changed', async () => {

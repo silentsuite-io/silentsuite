@@ -19,6 +19,7 @@ class User(db.BaseModel):
     username = pw.CharField(unique=True, null=False)
     stoken = pw.CharField(null=True, default=None)
     server_identity = pw.CharField(null=True)
+    free_restrictions = pw.BlobField(null=True)
 
 
 class CollectionEntity(db.BaseModel):
