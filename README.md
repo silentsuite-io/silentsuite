@@ -6,34 +6,44 @@
 
 **Your day, private by design**
 
-Open-source, end-to-end encrypted sync for your calendar, tasks, contacts and notes.
+Keep your calendar, tasks, contacts and notes in sync with end-to-end encryption.
 
-**Free to [self-host](#self-host)** · [Start a free hosted trial](https://app.silentsuite.io/signup) · [Compare plans](https://silentsuite.io/#pricing)
+[**Try the hosted app**](https://app.silentsuite.io/signup) · [**Self-host for free**](#self-host) · [Documentation](https://docs.silentsuite.io)
 
-<a href="https://silentsuite.io"><img src="./.github/assets/readme-day.png" alt="A week in SilentSuite Calendar on a laptop alongside a list of Markdown notes on a phone" width="100%" /></a>
-
-[Web app](https://app.silentsuite.io) · [Android](https://docs.silentsuite.io/user-guide/apps/android) · [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) · [Latest release](https://github.com/silentsuite-io/silentsuite/releases/latest) · [Docs](https://docs.silentsuite.io)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/day-dark.png" />
+  <img src="./.github/assets/day-light.png" alt="SilentSuite showing the same week on a laptop and the daily agenda on a phone" width="100%" />
+</picture>
 
 </div>
 
-## Everything you need for the day
+SilentSuite is an open-source organizer for the web and Android. You can keep using familiar calendar and contacts apps, choose where your data lives and export a copy whenever you need it.
 
-<img src="./.github/assets/readme-tools.png" alt="A weekly calendar, a task list, a travel note and favorite contacts" width="100%" />
+## One account for your day
 
-- **Calendar** · Plan your week and share a calendar with family.
-- **Tasks** · Make a list on your laptop and check things off on Android.
-- **[Notes](https://docs.silentsuite.io/user-guide/notes)** · Write in Markdown and organize notes in notebooks. Enable experimental Notes on the web or Android.
-- **Contacts** · Keep your address book in sync with your phone.
+- **[Calendar](https://docs.silentsuite.io/user-guide/calendar)** — Check the week ahead, schedule recurring events and share a family calendar.
+- **[Tasks](https://docs.silentsuite.io/user-guide/tasks)** — Make a packing list on your laptop and check items off on your phone.
+- **[Contacts](https://docs.silentsuite.io/user-guide/contacts)** — Keep separate address books for work and home. Update a number once and sync it to Android.
+- **[Notes](https://docs.silentsuite.io/user-guide/notes)** — Write in Markdown, organize notes in notebooks and invite someone to a shared notebook.
 
-## Your devices hold the keys
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/notes-dark.png" />
+  <img src="./.github/assets/notes-light.png" alt="A weekend plan in the Notes editor, with a notebook list and formatted itinerary" width="100%" />
+</picture>
 
-Your device encrypts each record before it syncs. Your other devices decrypt it locally. The hosted service can see account and billing records, IP addresses, storage usage and sync timing.
+Notes is experimental on the web and Android. In the web app, wait for the first sync to finish, then open **Settings → Experimental → Enable Notes**.
 
-Use compatible Android apps or connect desktop clients through the local CalDAV/CardDAV Bridge. These apps can read the records you sync to them.
+## Get started
 
-Experimental [External sharing](https://docs.silentsuite.io/user-guide/external-sharing) creates a readable server copy of each collection you connect. Availability sharing exposes busy times. Scheduling also exposes bookings.
+Choose the [hosted service](https://silentsuite.io/#pricing) for a free trial, or [self-host](#self-host) for free. Both use the same open protocol.
 
-SilentSuite is in public beta and has not completed an independent security audit. [Read the security model](https://silentsuite.io/security) · [Report a vulnerability](./SECURITY.md)
+| Platform | How to connect |
+| --- | --- |
+| [Web](https://app.silentsuite.io) | Sign in from a browser. Import calendars and contacts from ICS and vCard files. |
+| [Android](https://docs.silentsuite.io/user-guide/apps/android) | Install from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android/) or a signed APK. Choose which calendars, address books and task lists to sync. |
+| [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) | Connect Thunderbird, Apple Calendar and other CalDAV or CardDAV clients through the local Bridge. |
+
+Find the signed Android APK, desktop downloads and checksums in the [latest release](https://github.com/silentsuite-io/silentsuite/releases/latest).
 
 ### Self-host
 
@@ -47,9 +57,21 @@ It verifies the release bundle and the server image, then writes `.env` (with th
 
 Next steps, including the reverse proxy: [Quick Start](https://docs.silentsuite.io/self-hosting/quick-start). Full guide: [Self-host SilentSuite](https://docs.silentsuite.io/self-hosting/)
 
+## What stays private
+
+Your device encrypts each record before uploading it. Your other devices use your keys to read it. By default, the sync server sees an encrypted record where you see a name, appointment or note.
+
+- **Hosted accounts.** The service can see account and billing records, IP addresses, storage usage and sync timing.
+- **Local apps.** The Bridge decrypts records on your computer. Android apps with permission can read the local copies you sync.
+- **[External sharing](https://docs.silentsuite.io/user-guide/external-sharing).** This experimental option creates a readable server copy of each collection you connect to an outside app. Availability sharing exposes busy times. Scheduling also exposes bookings.
+
+SilentSuite is in public beta and has not completed an independent security audit. Read the [security model](https://silentsuite.io/security) or [report a vulnerability privately](./SECURITY.md).
+
 ## Contribute
 
-[Good first issues](https://github.com/silentsuite-io/silentsuite/contribute) · [Contributing guide](./CONTRIBUTING.md) · [Translations](./TRANSLATING.md) · [Roadmap](./ROADMAP.md)
+Start with the [contributing guide](./CONTRIBUTING.md) and [good first issues](https://github.com/silentsuite-io/silentsuite/contribute). Testing a calendar client, improving a [translation](./TRANSLATING.md) or correcting a setup guide helps other people get started.
+
+Thanks to everyone who has contributed to SilentSuite and to the [Etebase](https://www.etebase.com/) and [EteSync](https://www.etesync.com/) projects it builds on.
 
 <a href="https://github.com/silentsuite-io/silentsuite/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=silentsuite-io/silentsuite" alt="GitHub contributors to SilentSuite" />
@@ -64,8 +86,6 @@ Next steps, including the reverse proxy: [Quick Start](https://docs.silentsuite.
     <img src="https://api.star-history.com/svg?repos=silentsuite-io/silentsuite&amp;type=Date" alt="SilentSuite GitHub stars over time" width="100%" />
   </picture>
 </a>
-
-Built on [Etebase](https://www.etebase.com/) and the open-source work of [EteSync](https://www.etesync.com/).
 
 ## License
 
