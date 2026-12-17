@@ -7,6 +7,7 @@ import {
   deleteHeldNoteRecord,
   hasOutstandingNoteCustody,
   hasWaitingNoteCustody,
+  heldNoteTextStillKept,
   isNotebookKnownDeleted,
   isOwnNoteCopyItem,
   loadNoteCopyItem,
@@ -36,7 +37,7 @@ import { endSessionOnSyncRefusal, isSyncSessionRefusal } from '@/app/lib/sync-se
 import { NoteNotCreatedError, type NoteNotCreatedReason } from '@/app/lib/note-not-created'
 import { androidDomainCanWrite, androidDomainVisible, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
-import { noteTextInPageChanged } from '@/app/lib/note-text-in-other-tabs'
+import { listenForHeldRecordChanges, noteTextInPageChanged, postHeldRecordDiscarded, postHeldRecordWritten } from '@/app/lib/note-text-in-other-tabs'
 import { onCountChange } from '@/app/lib/offline-queue'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canWriteNotebook, newNoteNotebook, useNotebookStore } from '@/app/stores/use-notebook-store'
@@ -168,8 +169,18 @@ const closingNoteSaves = new Map<string, number>()
 const noteCopyAttempts = new Map<string, { attempt: NoteCopyAttempt; accountEpoch: number }>()
 const noteCopiesInFlight = new Map<string, { running: Promise<NoteCopyResult>; accountEpoch: number }>()
 // The held note record (#1113 D1) this page wrote or reopened for a note's held text, at its revision.
-// `stored` is the text the record holds, or null when the record could not be updated and may hold older text.
-const heldNoteRecords = new Map<string, { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; accountEpoch: number }>()
+// `stored` is the text the record holds, or null when the record could not be updated and may hold older
+// text, or holds what another tab stored. `onServer` once the record is gone and the server holds that text.
+const heldNoteRecords = new Map<string, { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; onServer?: true; accountEpoch: number }>()
+// Held note records deleted by a Discard here or by another tab of this browser: record ID to note ID,
+// oldest first. A reopen or record write that read the record before the Discard never counts it as
+// holding the note's text afterwards. IDs only; queue record IDs are unique and never reused.
+const discardedHeldRecords = new Map<string, string>()
+// Held note records another tab of this browser stored its text in: record ID to the note and the
+// latest revision told, oldest first. A belief in such a record at an older revision, made before or
+// while the message came, no longer counts the record as holding this page's text.
+const writtenHeldRecords = new Map<string, { id: string; rev: number }>()
+const MAX_REMEMBERED_HELD_RECORDS = 64
 // Per note, the chain of writes that make its held record match its held text, in order.
 const heldRecordWrites = new Map<string, Promise<HeldTextDurability>>()
 // List rows for reopened held text, used when the note list loads without the note.
@@ -351,10 +362,11 @@ async function recacheOwnNoteItem(id: string, notebookId: string | undefined, st
 }
 
 /**
- * Where a note's held text is: in its sealed record; only in this page; or 'blocked',
- * when a record of it exists that this page could not update.
+ * Where a note's held text is: in its sealed record; only in this page; 'blocked',
+ * when a record of it exists that this page could not update; or 'other-tab', only
+ * in this page because the record holds what another tab of this browser stored.
  */
-type HeldTextDurability = 'stored' | 'page-only' | 'blocked'
+type HeldTextDurability = 'stored' | 'page-only' | 'blocked' | 'other-tab'
 
 type NoteText = { title: string; content: string }
 
@@ -362,7 +374,7 @@ const sameText = (a: NoteText, b: NoteText) => a.title === b.title && a.content 
 
 let unloadGuard: ((event: BeforeUnloadEvent) => void) | null = null
 
-function getHeldNoteRecord(id: string): { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null } | undefined {
+function getHeldNoteRecord(id: string): { ref: HeldNoteRecordRef; collectionUid: string; stored: NoteText | null; onServer?: true } | undefined {
   const entry = heldNoteRecords.get(id)
   if (!entry) return undefined
   if (!isCurrentAccountEpoch(entry.accountEpoch)) {
@@ -380,12 +392,14 @@ function getHeldNoteRecord(id: string): { ref: HeldNoteRecordRef; collectionUid:
  */
 async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<HeldTextDurability> {
   try {
+    listenForChangesInOtherTabs()
     if (!isCurrentAccountEpoch(accountEpoch)) return 'page-only'
     const held = getHeldNoteDraft(id)
     const known = getHeldNoteRecord(id)
     if (!held) {
       if (known) {
-        await deleteHeldNoteRecord(known.ref)
+        // A tab that reopened the record at this revision and counted it as holding its text is told it is gone.
+        if (await deleteHeldNoteRecord(known.ref)) postHeldRecordDiscarded(id, known.ref.id)
         if (heldNoteRecords.get(id)?.ref === known.ref) heldNoteRecords.delete(id)
       }
       return 'page-only'
@@ -399,18 +413,26 @@ async function writeHeldRecordNow(id: string, accountEpoch: number): Promise<Hel
     const reason = held.failed === 'changed' || held.failed === 'unproved' ? 'base-changed' : 'retry-exhausted'
     const ref = await writeHeldNoteRecord(id, collectionUid, held.draft, held.base, getNoteCopyAttempt(id)?.stored, known?.ref, reason)
     if (!isCurrentAccountEpoch(accountEpoch)) return 'page-only'
-    if (ref === 'blocked') {
-      // The record still exists and may hold older text or another copy: it stays known, so no copy
-      // goes out without it, and the text counts as only in this page.
+    if (ref === 'blocked' || ref === 'other-tab') {
+      // 'blocked': the record still exists and may hold older text or another copy: it stays known,
+      // so no copy goes out without it. 'other-tab': another tab stored its own text or copy there
+      // since, which this page never replaces or deletes; it stays known, so later writes leave it
+      // too, and once it is gone this page's text goes into a new record. Either way the text
+      // counts as only in this page (leave prompt, Log out).
       if (known && heldNoteRecords.get(id)?.ref === known.ref) heldNoteRecords.set(id, { ...known, stored: null, accountEpoch })
-      return 'blocked'
+      return ref
     }
-    if (!ref) {
+    // Nothing written, or a Discard deleted the record while this write ran.
+    if (!ref || heldRecordWasDiscarded(id, ref)) {
       if (known && heldNoteRecords.get(id)?.ref === known.ref) heldNoteRecords.delete(id)
       return 'page-only'
     }
-    heldNoteRecords.set(id, { ref, collectionUid, stored: held.draft, accountEpoch })
-    return 'stored'
+    // Other tabs that counted the record as holding their text, at an older revision, are told.
+    postHeldRecordWritten(id, ref.id, ref.rev)
+    // Another tab stored its text there at a later revision while this write ran.
+    const overtaken = heldRecordWrittenSince(id, ref)
+    heldNoteRecords.set(id, { ref, collectionUid, stored: overtaken ? null : held.draft, accountEpoch })
+    return overtaken ? 'other-tab' : 'stored'
   } catch (err) {
     if (isCurrentAccountEpoch(accountEpoch) && !(err instanceof AccountBoundaryChangedError)) {
       console.error('[note-store] Failed to store held note text', getSafeErrorDetails(err))
@@ -554,11 +576,140 @@ export function releaseHeldNoteDraft(id: string, only?: HeldNoteDraft): void {
 /**
  * The banner's Discard deleted a held note record (#1113 D1): the page no longer
  * counts it as holding the note's text, so text still held here counts as only in
- * this page again (leave prompt, Log out count).
+ * this page again (leave prompt, Log out count). The other tabs of this browser
+ * are told the note ID and record ID, and do the same.
  */
 export function heldNoteRecordDiscarded(id: string, recordId: string): void {
+  forgetDiscardedHeldRecord(id, recordId)
+  postHeldRecordDiscarded(id, recordId)
+}
+
+/** Keeps at most MAX_REMEMBERED_HELD_RECORDS entries, dropping the oldest. */
+function trimRemembered(remembered: Map<string, unknown>): void {
+  for (const oldest of remembered.keys()) {
+    if (remembered.size <= MAX_REMEMBERED_HELD_RECORDS) break
+    remembered.delete(oldest)
+  }
+}
+
+/** A Discard here, or another tab, deleted the note's held record `recordId`. */
+function forgetDiscardedHeldRecord(id: string, recordId: string): void {
+  discardedHeldRecords.delete(recordId)
+  discardedHeldRecords.set(recordId, id)
+  trimRemembered(discardedHeldRecords)
   if (heldNoteRecords.get(id)?.ref.id !== recordId) return
   heldNoteRecords.delete(id)
+  syncUnloadGuard()
+}
+
+function heldRecordWasDiscarded(id: string, ref: HeldNoteRecordRef): boolean {
+  return discardedHeldRecords.get(ref.id) === id
+}
+
+/** Another tab stored its text in the note's held record `recordId`, which is now at `rev`. */
+function heldRecordWrittenElsewhere(id: string, recordId: string, rev: number): void {
+  const told = writtenHeldRecords.get(recordId)
+  if (!told || told.id !== id || told.rev < rev) {
+    writtenHeldRecords.delete(recordId)
+    writtenHeldRecords.set(recordId, { id, rev })
+    trimRemembered(writtenHeldRecords)
+  }
+  const known = heldNoteRecords.get(id)
+  if (!known || known.ref.id !== recordId || known.ref.rev >= rev || known.stored === null) return
+  // The record keeps this page's ref, so this page's next write still finds it moved on and leaves it.
+  heldNoteRecords.set(id, { ...known, stored: null })
+  syncUnloadGuard()
+}
+
+/** Whether another tab stored its text in the record after `ref`'s revision. */
+function heldRecordWrittenSince(id: string, ref: HeldNoteRecordRef): boolean {
+  const told = writtenHeldRecords.get(ref.id)
+  return told !== undefined && told.id === id && told.rev > ref.rev
+}
+
+let listeningForReturn = false
+let returnCheck: Promise<unknown> | null = null
+// The signs of one return (the tab is visible, its window has the focus) come together: one check for them.
+const RETURN_SIGNS_MS = 250
+
+/**
+ * Hears other tabs' Discards and record writes for the page's life. Called before this
+ * page first reads or writes a held record, so a change that lands while a read or
+ * write runs is always heard. A page may still miss some: while it was in the
+ * back/forward cache, without BroadcastChannel, or when the other tab closed before it
+ * told. So it checks its records again when the user comes back to it.
+ */
+function listenForChangesInOtherTabs(): void {
+  listenForHeldRecordChanges({
+    discarded: forgetDiscardedHeldRecord,
+    written: heldRecordWrittenElsewhere,
+    removed: () => { void recheckHeldRecords() },
+  })
+  if (listeningForReturn || typeof window === 'undefined') return
+  listeningForReturn = true
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) void recheckHeldRecords()
+  })
+  // Two windows side by side are both visible: the focus is then the only sign.
+  window.addEventListener('focus', recheckOnReturn)
+  window.document.addEventListener('visibilitychange', () => {
+    if (window.document.visibilityState === 'visible') recheckOnReturn()
+  })
+}
+
+/** The user is back in this tab: one check, and none while no record is counted as holding this page's text. */
+function recheckOnReturn(): void {
+  if (returnCheck || ![...heldNoteRecords.values()].some((record) => record.stored !== null)) return
+  const signs = new Promise((resolve) => setTimeout(resolve, RETURN_SIGNS_MS))
+  returnCheck = Promise.all([recheckHeldRecords(), signs]).finally(() => { returnCheck = null })
+}
+
+type HeldRecordBelief = NonNullable<ReturnType<typeof heldNoteRecords.get>>
+
+/**
+ * When the user comes back, or after another tab removed held records for good: reads this
+ * page's records again. A record write or reopen running meanwhile may have read its record
+ * before the removal, so the records are read once more after it ends.
+ */
+async function recheckHeldRecords(): Promise<void> {
+  const running = [...heldRecordWrites.values(), ...(heldTextReopen?.running ? [heldTextReopen.running] : [])]
+  await readHeldRecordsAgain()
+  if (running.length === 0) return
+  await Promise.allSettled(running)
+  await readHeldRecordsAgain()
+}
+
+/**
+ * A record no longer counts as holding this page's text once neither it nor a copy a session
+ * end kept of it holds exactly that text. A read that fails counts the same way. A check that
+ * ends after the account changed does nothing.
+ */
+async function readHeldRecordsAgain(): Promise<void> {
+  const accountEpoch = getAccountEpoch()
+  for (const id of [...heldNoteRecords.keys()]) {
+    const known = getHeldNoteRecord(id)
+    if (!known || known.stored === null || known.onServer) continue
+    const kept = await heldNoteTextStillKept(id, known.ref).catch(() => false)
+    if (!isCurrentAccountEpoch(accountEpoch)) return
+    const entry = heldNoteRecords.get(id)
+    if (kept || entry?.ref !== known.ref) continue
+    const unkept = { ...entry, stored: null }
+    heldNoteRecords.set(id, unkept)
+    void clearIfOnServer(id, entry, unkept)
+  }
+  syncUnloadGuard()
+}
+
+/**
+ * The record may be gone because replay, here or in another tab, sent this text: one read of the
+ * server's copy tells. Until it does, and unless it holds exactly this text, the text counts as
+ * only in this page.
+ */
+async function clearIfOnServer(id: string, was: HeldRecordBelief, unkept: HeldRecordBelief): Promise<void> {
+  const read = await readLiveNote(id, was.collectionUid)
+  if (!isCurrentAccountEpoch(was.accountEpoch) || heldNoteRecords.get(id) !== unkept) return
+  if (read.kind !== 'note' || was.stored === null || !sameText(read, was.stored)) return
+  heldNoteRecords.set(id, { ...was, onServer: true })
   syncUnloadGuard()
 }
 
@@ -783,10 +934,12 @@ async function runNoteCopy(
     noteCopyAttempts.set(id, { attempt, accountEpoch })
     // The copy goes into the held text's record before it is sent (#1113 D1), so a lost
     // response and a reload still re-send this same item. Text kept in its record is
-    // never copied with an item the record does not hold.
+    // never copied with an item the record does not hold. Text whose record another tab
+    // has filled since is in no record, so it is copied from this page, as text that never
+    // had one: a retry here re-sends this same item, and no reload can reopen the text.
     const where = await storeHeldText(id)
     if (!isCurrentAccountEpoch(accountEpoch)) return { kind: 'stale' }
-    if (where === 'stored' ? !attempt.stored : hadRecord) return failed('unconfirmed')
+    if (where === 'stored' ? !attempt.stored : where !== 'other-tab' && hadRecord) return failed('unconfirmed')
     if (!notesAccess()) return { kind: 'stale' }
     // Counts as sent from here on, unless the upload reports that nothing it sent landed:
     // nothing left this page, or the server refused the copy.
@@ -968,6 +1121,8 @@ export function resetNoteLifecycle(): void {
   noteCopiesInFlight.clear()
   // The records stay on the device: sign-out deletes them only after its own count and confirmation.
   heldNoteRecords.clear()
+  discardedHeldRecords.clear()
+  writtenHeldRecords.clear()
   heldRecordWrites.clear()
   reopenedHeldRows.clear()
   ownNoteWrites.clear()
@@ -1008,7 +1163,12 @@ function adoptReopenedHeldNotes(records: ReopenedHeldNote[], accountEpoch: numbe
       },
       accountEpoch,
     })
-    heldNoteRecords.set(id, { ref: record.ref, collectionUid: record.collectionUid, stored: record.draft, accountEpoch })
+    // A record a Discard deleted after it was read is not kept, and one another tab stored its text
+    // in after it was read no longer holds this text: either way it is only in this page.
+    if (!heldRecordWasDiscarded(id, record.ref)) {
+      const stored = heldRecordWrittenSince(id, record.ref) ? null : record.draft
+      heldNoteRecords.set(id, { ref: record.ref, collectionUid: record.collectionUid, stored, accountEpoch })
+    }
     if (record.copy) {
       noteCopyAttempts.set(id, {
         attempt: {
@@ -1071,6 +1231,7 @@ export function reopenHeldNoteText(): Promise<void> {
     let gaveUp = false
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
+      listenForChangesInOtherTabs()
       const opening = openHeldNoteRecords()
       opening.catch(() => {})
       const timedOut = new Promise<'timed-out'>((resolve) => { timer = setTimeout(() => resolve('timed-out'), REOPEN_TIMEOUT_MS) })

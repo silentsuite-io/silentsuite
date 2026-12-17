@@ -5,7 +5,7 @@ import { useEffect, useRef } from 'react'
 import { recordActivity, recordSyncOutcome, recordWebHistoryFailure } from '@/app/lib/sync-activity'
 import * as Sentry from '@sentry/nextjs'
 import type { SyncStatus } from '@silentsuite/core'
-import { replayAfterEngineRecovery, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
+import { isFullRefreshPending, replayAfterEngineRecovery, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
 import { logger } from '@/app/lib/logger'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
 import { androidDomainVisible, captureAndroidNotesAccess } from '@/app/lib/android-presentation'
@@ -95,6 +95,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const etebaseIsInitialized = useEtebaseStore((s) => s.isInitialized)
   const notesEnabled = useNotesEnabled()
   const didInit = useRef(false)
+  const startupComplete = useRef(false)
   const engineWiring = useRef<{ disposed: boolean; dispose: () => void } | null>(null)
 
   // 1. Online/offline listeners (existing)
@@ -112,9 +113,39 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         if (isCurrentAccountEpoch(epoch)) return refreshConnectedCalendars()
       }).catch(() => undefined)
     }
+    let disposed = false
+    let waiting = false
+    let lastAttempt = -Infinity
+    async function onReturn(event: Event) {
+      if (!isAndroidBundle && isFullRefreshPending(epoch)) return
+      if (event.type === 'visibilitychange') discover()
+      const engine = useEtebaseStore.getState().syncEngine
+      if (isAndroidBundle || !startupComplete.current || waiting || !engine || Date.now() - lastAttempt < engine.options.pollIntervalMs) return
+      const current = () => !disposed && isCurrentAccountEpoch(epoch) &&
+        navigator.onLine && useSyncStore.getState().isOnline && !isFullRefreshPending(epoch) &&
+        document.visibilityState === 'visible' && !useContactStore.getState().fileImport &&
+        useEtebaseStore.getState().syncEngine === engine && !engine.isPaused()
+      if (!current()) return
+      const pollAtReturn = engine.pollGeneration
+      waiting = true
+      try {
+        if (await engine.waitForStalePoll() && current()) {
+          // Bound repeated focus events even if discovery fails before a poll.
+          lastAttempt = Date.now()
+          useSyncStore.getState().simulateSyncCycle('foreground', () => current() && engine.canCatchUp() && engine.pollGeneration === pollAtReturn)
+        }
+      } finally {
+        waiting = false
+      }
+    }
     discover()
-    document.addEventListener('visibilitychange', discover)
-    return () => document.removeEventListener('visibilitychange', discover)
+    document.addEventListener('visibilitychange', onReturn)
+    window.addEventListener('focus', onReturn)
+    return () => {
+      disposed = true
+      document.removeEventListener('visibilitychange', onReturn)
+      window.removeEventListener('focus', onReturn)
+    }
   }, [etebaseIsInitialized, accountFingerprint])
 
   useEffect(() => {
@@ -138,6 +169,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     let unsubStatus: (() => void) | null = null
     let unwatchEngine: (() => void) | null = null
     let discoveryRetryTimer: ReturnType<typeof setTimeout> | null = null
+    let discoveryFailures = 0
     let startupReplay: Promise<number> | undefined
     const recoveringDomains = new Map<VisibleDomain, Promise<void>>()
     let preferenceChangeReads = 0
@@ -239,6 +271,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         const replayed = await startupReplay
         assertCurrentAccountEpoch(accountEpoch)
 
+        startupComplete.current = true
         const initialized = useEtebaseStore.getState()
         if (initialized.syncEngine) {
           publishEngineStatus(initialized.syncEngine.getStatus())
@@ -480,7 +513,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
 
     function wireStatusHandler(): (() => void) | null {
-      return useEtebaseStore.getState().onStatusChange((status) => publishEngineStatus(status as SyncStatus))
+      return useEtebaseStore.getState().onStatusChange((status, restored?: boolean) => publishEngineStatus(status as SyncStatus, restored))
     }
 
     /**
@@ -506,13 +539,18 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
 
     function scheduleDiscoveryRetry() {
-      // With no engine there is no poll timer. Use the same cadence until
-      // discovery succeeds, letting browser reconnect and Retry act sooner.
+      // With no engine there is no poll timer or engine backoff. Each call
+      // follows a failed discovery (startup or the previous retry, even one
+      // that failed at once), so double the poll cadence up to the engine's
+      // 5-minute collection-retry cap until discovery succeeds. Retry and
+      // browser reconnect still act sooner; they bypass this timer.
+      discoveryFailures += 1
+      const delay = Math.min(30_000 * 2 ** (discoveryFailures - 1), 5 * 60_000)
       discoveryRetryTimer = setTimeout(() => {
         if (wiring.disposed || !isCurrentAccountEpoch(accountEpoch) || useEtebaseStore.getState().syncEngine) return
         useSyncStore.getState().simulateSyncCycle('background-recovery')
         scheduleDiscoveryRetry()
-      }, 30_000)
+      }, delay)
     }
 
     init()

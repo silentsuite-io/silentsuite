@@ -158,7 +158,7 @@ def test_launchd_plist_is_xml_safe_and_matches_self_update_restart_contract():
     assert payload["Label"] == "io.silentsuite.bridge" == autostart.LAUNCHD_LABEL
     assert payload["ProgramArguments"] == args
     assert payload["RunAtLoad"] is True
-    assert payload["KeepAlive"] == {"NetworkState": True}
+    assert payload["KeepAlive"] == {"Crashed": True}
     assert payload["StandardOutPath"] == f"{log_dir}/bridge.log"
     assert payload["StandardErrorPath"] == f"{log_dir}/bridge.error.log"
 

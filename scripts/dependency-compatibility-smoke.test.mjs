@@ -375,8 +375,7 @@ test('Next and its ESLint config stay on the patched compatible release', () => 
   assert.equal(web('@sentry/nextjs/package.json').version, '10.75.2')
 })
 
-// Vite (GHSA-587h-7wmj-h5pm / CVE-2026-112942, with GHSA-698v-4r3x-3vcv and
-// GHSA-r825-w8mm-5pxw): Vite ships launch-editor, so the patched lines are 6.4.5 (GHSA-8g5g-mxqh-grgj) and 8.1.6.
+// GHSA-p4f5-76q4-ffq7 requires Vite 6.4.6 for docs and 8.1.7 for web and core.
 // pnpm resolves Vite once per consumer peer context, so every real consumer is walked from
 // its installed directory, one hop at a time, instead of through a package exports map.
 function installedPackageDir(fromDir, name) {
@@ -405,7 +404,7 @@ function assertViteConsumers(consumers, expectedVite) {
   )
 }
 
-test('Vite 8 web and core consumers resolve the patched 8.1.6 release in every peer context', () => {
+test('Vite 8 web and core consumers resolve the patched 8.1.7 release in every peer context', () => {
   const web = resolve(import.meta.dirname, '..', 'apps/web')
   const core = resolve(import.meta.dirname, '..', 'packages/core')
   assertViteConsumers([
@@ -413,15 +412,15 @@ test('Vite 8 web and core consumers resolve the patched 8.1.6 release in every p
     ['apps/web > vitest', installedPackageDir(web, 'vitest'), '4.1.12'],
     ['packages/core > vitest', installedPackageDir(core, 'vitest'), '4.1.12'],
     ['apps/web > @vitejs/plugin-react', installedPackageDir(web, '@vitejs/plugin-react'), '6.0.2'],
-  ], '8.1.6')
+  ], '8.1.7')
 })
 
-test('Vite 6 docs consumers resolve the patched 6.4.5 release', () => {
+test('Vite 6 docs consumers resolve the patched 6.4.6 release', () => {
   const vitepress = installedPackageDir(resolve(import.meta.dirname, '..', 'apps/docs'), 'vitepress')
   assertViteConsumers([
     ['apps/docs > vitepress', vitepress, '1.6.4'],
     ['apps/docs > vitepress > @vitejs/plugin-vue', installedPackageDir(vitepress, '@vitejs/plugin-vue'), '5.2.4'],
-  ], '6.4.5')
+  ], '6.4.6')
 })
 
 test('Next resolves patched Sharp and transforms image data with patched libheif', async () => {
@@ -482,13 +481,13 @@ test('security overrides remain scoped to compatible vulnerable major lines', ()
   assert.equal(Object.hasOwn(manifest.pnpm.overrides, 'js-yaml'), false)
   assert.equal(Object.hasOwn(manifest.pnpm.overrides, 'nanoid@<3.3.18'), false)
   assert.equal(Object.hasOwn(manifest.pnpm.overrides, 'browserslist'), false)
-  assert.equal(manifest.pnpm.overrides['vitepress>vite'], '6.4.5')
+  assert.equal(manifest.pnpm.overrides['vitepress>vite'], '6.4.6')
   assert.equal(Object.hasOwn(manifest.pnpm.overrides, 'vite'), false)
   // Only the bounded same-major Vite 8 selector may exist; Vite is never forced across a major.
   const viteSelectors = Object.entries(manifest.pnpm.overrides).filter(([selector]) => /^vite(@|$)/.test(selector))
   assert.ok(
     viteSelectors.length === 0
-      || JSON.stringify(viteSelectors) === JSON.stringify([['vite@>=8.0.0 <8.1.6', '8.1.6']]),
+      || JSON.stringify(viteSelectors) === JSON.stringify([['vite@>=8.0.0 <8.1.7', '8.1.7']]),
     `unexpected Vite override selectors: ${JSON.stringify(viteSelectors)}`,
   )
 })

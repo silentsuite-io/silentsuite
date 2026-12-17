@@ -19,6 +19,12 @@ export interface SyncEngineOptions {
   pollIntervalMs?: number;
   maxReconnectDelayMs?: number;
   enableOfflineQueue?: boolean;
+  /**
+   * Per collection type (e.g. 'etebase.vcard'): fail a metadata or list request that has not
+   * settled after this many ms. A collection of such a type that fails while a sibling syncs is
+   * then read by timer polls only after a growing delay (manual syncs read it at once).
+   */
+  readTimeoutsMs?: Record<string, number>;
 }
 
 /**

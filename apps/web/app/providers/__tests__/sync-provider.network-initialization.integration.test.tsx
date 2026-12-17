@@ -1,3 +1,4 @@
+import { typedCollection } from '@/app/stores/__tests__/discovery-sdk-fixture'
 import 'fake-indexeddb/auto'
 import { StrictMode, useLayoutEffect } from 'react'
 import { useContactStore } from '@/app/stores/use-contact-store'
@@ -160,9 +161,10 @@ function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}
   }
   const itemsByCollection = new Map<string, any[]>([['tasks-1', [makeItem('task-1', SERVER_CONTENT)]]])
 
-  const list = vi.fn((type: string) => request(() => {
-    if (transport.discoveryFails && type === CALENDAR) throw new Error('Collection discovery unavailable')
-    return { data: collectionsByType[type] ?? [], stoken: 'end', done: true }
+  const list = vi.fn((requested: string | string[]) => request(() => {
+    if (transport.discoveryFails && [requested].flat().includes(CALENDAR)) throw new Error('Collection discovery unavailable')
+    return { data: [requested].flat().flatMap(type =>
+      (collectionsByType[type] ?? []).map(col => typedCollection(col, type))), stoken: 'end', done: true }
   }))
   const create = vi.fn(async (type: string) => collection(`created-${type}`))
   const upload = vi.fn((created: any) => request(() => { void created }))
@@ -313,7 +315,7 @@ describe('SyncProvider network initialization with a queued offline change (#748
       expect(useSyncStore.getState().lastSyncedAt).toBeNull()
       const failed = useEtebaseStore.getState()
       expect(coreMock.restoreSession).toHaveBeenCalledTimes(1)
-      expect(server.list).toHaveBeenCalledWith(CALENDAR)
+      expect(server.list).toHaveBeenCalledWith([CALENDAR, TASKS, CONTACTS, NOTES])
       expect(failed.account).toBeTruthy()
       expect(failed.accountFingerprint).toBe(TEST_FINGERPRINT)
       expect(failed.isInitialized).toBe(true)
@@ -434,6 +436,7 @@ describe('SyncProvider network initialization with a queued offline change (#748
     server.transport.discoveryFails = true
     await queuedEdit()
     const timeout = vi.spyOn(globalThis, 'setTimeout')
+    const cleared = vi.spyOn(globalThis, 'clearTimeout')
     const { unmount } = render(<StrictMode><SyncProvider><div /></SyncProvider></StrictMode>)
     try {
       await waitFor(() => expect(useSyncStore.getState()).toMatchObject({
@@ -441,15 +444,18 @@ describe('SyncProvider network initialization with a queued offline change (#748
       }))
       expect(useEtebaseStore.getState().syncEngine).toBeNull()
 
-      const scheduledRetry = () => {
-        const index = timeout.mock.calls.findLastIndex(([, ms]) => ms === 30_000)
+      // Discovery retries wait 30 s, then 60 s, then 120 s. Match the exact
+      // delay: the listing's own 30 s page timeout also schedules timers.
+      const retryTimers = (delay: number) => timeout.mock.calls.flatMap(([, ms], index) => ms === delay ? [index] : [])
+      const scheduledRetry = (delay: number) => {
+        const index = timeout.mock.calls.findLastIndex(([, ms]) => ms === delay)
         expect(index).toBeGreaterThanOrEqual(0)
         clearTimeout(timeout.mock.results[index]?.value)
         act(() => (timeout.mock.calls[index]?.[0] as () => void)())
       }
 
       server.list.mockClear()
-      scheduledRetry()
+      scheduledRetry(30_000)
       act(() => useSyncStore.getState().simulateSyncCycle())
       await waitFor(() => expect(server.list).toHaveBeenCalledTimes(1))
       await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('error'))
@@ -457,11 +463,17 @@ describe('SyncProvider network initialization with a queued offline change (#748
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()
 
       server.transport.discoveryFails = false
-      scheduledRetry()
+      // The 30 s retry failed too: exactly one 60 s retry is pending.
+      expect(retryTimers(60_000)).toHaveLength(1)
+      scheduledRetry(60_000)
       await waitFor(() => expect(useSyncStore.getState()).toMatchObject({
         syncStatus: 'synced', isOnline: true, partialLoad: false,
       }))
       expect(engineControl.instances).toHaveLength(1)
+      // The 60 s retry scheduled the next (120 s) one; recovery cleared it.
+      const next = retryTimers(120_000)
+      expect(next).toHaveLength(1)
+      expect(cleared).toHaveBeenCalledWith(timeout.mock.results[next[0]!]?.value)
       expect(useSyncStore.getState().lastSyncedAt).toBeInstanceOf(Date)
       expect(useTaskStore.getState().tasks.map((task) => [task.id, task.title])).toEqual([['task-1', 'Edited while offline']])
       expect(server.batch).toHaveBeenCalledTimes(1)
@@ -470,6 +482,7 @@ describe('SyncProvider network initialization with a queued offline change (#748
     } finally {
       unmount()
       timeout.mockRestore()
+      cleared.mockRestore()
     }
   })
 
@@ -762,9 +775,9 @@ describe('real engine and provider over an in-memory SDK server', () => {
     let revision = 0
     let pollStart = 0
     const bookCursors: (string | undefined)[] = []
-    const makeCollection = (uid: string) => ({uid, getMeta: () => ({name: uid})})
+    const makeCollection = (uid: string) => typedCollection({uid, getMeta: () => ({name: uid})}, uid)
     const manager = {
-      list: async (type: string) => ({data: types.includes(type) ? [makeCollection(type)] : [], done: true}),
+      list: async (request: string | string[]) => ({data: [request].flat().filter(type => types.includes(type)).map(makeCollection), done: true}),
       fetch: async (uid: string) => makeCollection(uid),
       getItemManager: (col: {uid: string}) => ({
         list: async ({stoken}: {stoken?: string}) => {

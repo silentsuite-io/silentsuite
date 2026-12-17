@@ -49,6 +49,7 @@ import {
   deleteNoteTextQueuedAfterSessionEnd,
   getNoteTextQueuedAfterSessionEnd,
 } from '@/app/lib/offline-queue'
+import { postHeldRecordsRemoved } from '@/app/lib/note-text-in-other-tabs'
 import {
   openQueuePayload,
   putKeptItems,
@@ -282,6 +283,16 @@ async function deleteWhere(which: (change: { id: string; accountFingerprint: str
     })
   })
   void refreshKeptChanges()
+  return deleted
+}
+
+/**
+ * Deletes kept changes that do not go back to the queue. A tab still open may count its note text as
+ * kept in one of them, under an ID only the account key reads, so the other tabs read their records again.
+ */
+async function deleteForGood(...args: Parameters<typeof deleteWhere>): Promise<number> {
+  const deleted = await deleteWhere(...args)
+  if (deleted > 0) postHeldRecordsRemoved()
   return deleted
 }
 
@@ -612,6 +623,17 @@ async function openKeptChange(manager: KeptChangeCollectionManager, stored: Stor
   }
 }
 
+/** The payload of the queue record `recordId` as a session end kept it; null when no kept change is that record. */
+export async function readKeptRecordPayload(account: KeepingAccount, accountFingerprint: string, recordId: string): Promise<string | null> {
+  const manager = account.getCollectionManager()
+  for (const stored of await readAll()) {
+    // Another account's does not open.
+    const change = await openKeptChange(manager, stored, accountFingerprint)
+    if (change?.record.id === recordId) return change.payload ?? null
+  }
+  return null
+}
+
 export interface RestoreResult {
   restored: number
   /** Kept changes of this account that did not open; they stay until they expire or are deleted. */
@@ -687,7 +709,7 @@ async function deleteNotReturnable(
 ): Promise<void> {
   const returnable = (change: { accountFingerprint: string; keptAt: number }) => change.accountFingerprint === accountFingerprint && change.keptAt + KEPT_CHANGES_MS > now
   if (all.every(returnable)) return
-  await clock.step(deleteWhere((change) => !change || !returnable(change), current))
+  await clock.step(deleteForGood((change) => !change || !returnable(change), current))
 }
 
 function isCurrent(accountEpoch: number): boolean {
@@ -991,7 +1013,7 @@ export async function dropReturnedKeptChange(keptId: string): Promise<void> {
 
 /** Deletes every kept change (Log out, Delete now), or only one account's. Resolves how many it deleted. */
 export async function deleteKeptChanges(current?: () => boolean, accountFingerprint?: string): Promise<number> {
-  return deleteWhere((change) => accountFingerprint === undefined || !change || change.accountFingerprint === accountFingerprint, current)
+  return deleteForGood((change) => accountFingerprint === undefined || !change || change.accountFingerprint === accountFingerprint, current)
 }
 
 /** Starts the id, in the sign-in page's list, of note text stored after a session end; kept change ids are hex. */
@@ -1020,7 +1042,7 @@ export async function deleteKeptChangesNow(ids: readonly string[], lockWaitMs = 
   const textIds = new Set(ids.filter((id) => id.startsWith(TEXT_STORED_AFTER_END)))
   const deleteAll = async () => {
     const count = (await clock.step(readAll())).filter((change) => keptIds.includes(change.id)).length
-    await clock.step(deleteWhere((change) => change !== null && keptIds.includes(change.id)))
+    await clock.step(deleteForGood((change) => change !== null && keptIds.includes(change.id)))
     if (textIds.size === 0) return count
     const text = await clock.step(deleteNoteTextQueuedAfterSessionEnd((record) => textIds.has(storedTextId(record))))
     if (text > 0) void refreshKeptChanges()
@@ -1034,7 +1056,7 @@ export async function deleteKeptChangesNow(ids: readonly string[], lockWaitMs = 
 /** Deletes kept changes older than 30 days, and note text stored after a session end 30 days ago; run at every start. */
 export async function deleteExpiredKeptChanges(now = Date.now()): Promise<void> {
   try {
-    await deleteWhere((change) => !change || change.keptAt + KEPT_CHANGES_MS <= now)
+    await deleteForGood((change) => !change || change.keptAt + KEPT_CHANGES_MS <= now)
   } catch (err) {
     logger.warn('[kept-changes] Expired changes could not be deleted', getSafeErrorDetails(err))
   }
@@ -1165,7 +1187,7 @@ async function discardHeld(accountFingerprint: string, which: 'unreadable' | 'ch
   if (!held || held.accountFingerprint !== accountFingerprint) return
   const ids = held.ids
   try {
-    await deleteWhere((change) => change !== null && change.accountFingerprint === accountFingerprint && ids.includes(change.id))
+    await deleteForGood((change) => change !== null && change.accountFingerprint === accountFingerprint && ids.includes(change.id))
   } finally {
     await refreshKeptChanges()
   }

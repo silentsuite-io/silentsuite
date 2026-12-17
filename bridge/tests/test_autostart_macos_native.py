@@ -217,6 +217,24 @@ def _persist_port(native):
     config.load_settings()
 
 
+def test_native_crash_restarts_child_without_reinstall(native):
+    native.use_child("first")
+    assert autostart.install_autostart() == 0
+    assert _wait_until(lambda: _read_marker(native.markers, "first") is not None, 15)
+    pid, parent = _read_marker(native.markers, "first")
+    assert parent == 1
+    assert _wait_until(lambda: _is_own_child(pid, native.token), 5)
+    os.kill(pid, signal.SIGABRT)
+
+    def restarted():
+        child = _read_marker(native.markers, "first")
+        return child and child[0] != pid and child[1] == 1 and _is_own_child(child[0], native.token)
+
+    # launchd throttles restarts of jobs that just launched.
+    assert _wait_until(restarted, 30), "launchd did not recover the crashed child"
+    assert autostart.remove_autostart() == 0
+
+
 def test_native_reinstall_recovers_stopped_job_with_changed_arguments_then_removes(native, capsys):
     _persist_port(native)
     native.use_child("first")

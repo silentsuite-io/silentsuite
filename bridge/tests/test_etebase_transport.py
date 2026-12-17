@@ -293,6 +293,29 @@ def test_certificate_probe_sends_no_http_to_server(tmp_path, monkeypatch):
             thread.join()
 
 
+@pytest.mark.parametrize("alert", [None, etebase_transport._CERT_REQUIRED])
+def test_sdk_error_without_transport_detail_needs_a_verified_alert(monkeypatch, alert):
+    from etebase import etebase_python
+
+    url = "https://server.example.invalid"
+    error = etebase_python.Error(f"error sending request for url ({url}/api/v1/authentication/login_challenge/)")
+
+    class Account:
+        @staticmethod
+        def login(*args):
+            raise error
+
+    monkeypatch.setattr(etebase_transport, "_probe_client_certificate", lambda server: alert)
+    expected = etebase_transport.ClientCertificateError if alert else etebase_python.Error
+    with pytest.raises(expected) as raised:
+        etebase_transport.login_session(Account, lambda *_: None, url, "alice@example.com", "secret")
+    if alert:
+        assert raised.value.__cause__ is error
+        assert str(raised.value) == alert
+    else:
+        assert raised.value is error
+
+
 def test_certificate_alert_does_not_confuse_server_trust_or_generic_handshake():
     reason = ssl.SSLError("test alert")
     reason.reason = "SSLV3_ALERT_BAD_CERTIFICATE"

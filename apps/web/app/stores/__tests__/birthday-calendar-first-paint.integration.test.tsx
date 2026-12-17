@@ -1,3 +1,4 @@
+import { typedCollection } from '@/app/stores/__tests__/discovery-sdk-fixture'
 import 'fake-indexeddb/auto'
 import { setSessionScope } from '@/app/lib/session-scope'
 import { act, render } from '@testing-library/react'
@@ -74,7 +75,8 @@ const collection = (uid: string, name: string, content = '') => ({
 function fakeAccount(calendars: ReturnType<typeof collection>[]) {
   const page = (data: unknown[]) => ({ data, stoken: 'end', done: true })
   const manager = {
-    list: vi.fn(async (type: string) => page(type === CALENDAR ? calendars : [collection(`${type}-1`, type)])),
+    list: vi.fn(async (request: string | string[]) => page([request].flat().flatMap(type =>
+      (type === CALENDAR ? calendars : [collection(`${type}-1`, type)]).map(col => typedCollection(col, type))))),
     create: vi.fn(),
     upload: vi.fn(),
     fetch: vi.fn(),

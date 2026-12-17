@@ -1,4 +1,4 @@
-"""The Bridge's outbound TLS context and its frozen-Linux CA fallback."""
+"""The Bridge's outbound TLS context and its packaged CA fallback."""
 
 import ssl
 import sys
@@ -152,13 +152,15 @@ def test_frozen_linux_with_a_hashed_default_ca_directory_is_unchanged(
     assert context.loaded == []
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin"])
 @pytest.mark.parametrize("variable", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
 @pytest.mark.parametrize("value", ["chosen", ""], ids=["path", "empty"])
 def test_an_explicit_ca_setting_is_respected(
-    frozen_linux, monkeypatch, tmp_path, variable, value
+    frozen_linux, monkeypatch, tmp_path, platform, variable, value
 ):
     """Any value, even an empty one, is the caller's choice of trust store."""
     context = frozen_linux(0)
+    monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setenv(variable, str(tmp_path / value) if value else "")
     bundle = tmp_path / "bundle.pem"
     bundle.write_text("x")
@@ -168,8 +170,19 @@ def test_an_explicit_ca_setting_is_respected(
     assert context.loaded == []
 
 
-@pytest.mark.parametrize("platform, frozen", [("linux", False), ("darwin", True), ("win32", True)])
-def test_fallback_only_applies_to_frozen_linux(monkeypatch, tmp_path, platform, frozen):
+@pytest.mark.parametrize("ca_count", [0, 1])
+def test_frozen_macos_uses_system_bundle_only_when_missing_roots(frozen_linux, monkeypatch, ca_count):
+    context = frozen_linux(ca_count)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(tls.os.path, "isfile", lambda path: True)
+
+    tls.https_context()
+
+    assert context.loaded == ([] if ca_count else ["/etc/ssl/cert.pem"])
+
+
+@pytest.mark.parametrize("platform, frozen", [("linux", False), ("darwin", False), ("win32", True)])
+def test_fallback_skips_source_installs_and_windows(monkeypatch, tmp_path, platform, frozen):
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(sys, "frozen", frozen, raising=False)
     context = _Context(0)

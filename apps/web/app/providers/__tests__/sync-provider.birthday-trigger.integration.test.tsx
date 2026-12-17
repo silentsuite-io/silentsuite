@@ -1,3 +1,4 @@
+import { typedCollection } from '@/app/stores/__tests__/discovery-sdk-fixture'
 import 'fake-indexeddb/auto'
 import { render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -88,7 +89,8 @@ function fakeServer(extraCalendars: any[] = []) {
   }
   const items = new Map<string, any[]>([['contacts-1', [makeItem('contact-1', VCARD)]]])
   const manager = {
-    list: vi.fn(async (type: string) => ({ data: collectionsByType[type] ?? [], stoken: 'end', done: true })),
+    list: vi.fn(async (request: string | string[]) => ({ data: [request].flat().flatMap(type =>
+      (collectionsByType[type] ?? []).map(col => typedCollection(col, type))), stoken: 'end', done: true })),
     create: vi.fn(),
     upload: vi.fn(),
     fetch: vi.fn(async (uid: string) => Object.values(collectionsByType).flat().find((entry) => entry.uid === uid)),
