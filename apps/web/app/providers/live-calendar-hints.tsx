@@ -24,7 +24,7 @@ function ordinaryDefault(state: ReturnType<typeof useCalendarListStore.getState>
   return calendar && (!calendar.birthdayMarker || calendar.birthdayMarker === 'none') && canWriteCollection(calendar) ? calendar.id : null
 }
 
-function admitted(state: ReturnType<typeof useEtebaseStore.getState>, uid: string | null) {
+function admitted(state: ReturnType<typeof useEtebaseStore.getState>, uid: string | null): SyncEngine | null {
   return !!uid && state.domainLoadState.calendar === 'loaded' &&
     state.collections.calendar.some(c => c.uid === uid) ? state.syncEngine : null
 }
