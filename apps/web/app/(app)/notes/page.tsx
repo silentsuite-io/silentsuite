@@ -58,6 +58,7 @@ import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { NotesEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import type { RefusedInput } from './MarkdownEditor'
+import { NewNoteButton } from './NewNoteButton'
 import { useWebKitStorageCap } from './webkit-storage'
 
 // The editor runs in the browser only. CodeMirror reads document.documentElement at load,
@@ -1251,11 +1252,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const canStartNote = canWrite && isOnline && !isLoading && !creating
   const canCreateNote = canStartNote && newNoteTarget !== undefined
   const offlineNoticeId = useId()
-  // Visible words for where New note puts a note, read out as the button's description.
-  // A note cannot be created without a subscription, so no target is promised then.
-  const newNoteTargetId = useId()
-  const newNoteTargetText = canWrite && newNoteTarget ? t('newNoteTarget', { name: newNoteTarget.name }) : null
-  const newNoteDescribedBy = [newNoteTargetText ? newNoteTargetId : null, canWrite && !isOnline ? offlineNoticeId : null].filter(Boolean).join(' ') || undefined
+  // The choices of the split button's list.
+  const writableNotebooks = useMemo(() => visibleNotebooks.filter(canWriteNotebook), [visibleNotebooks])
+  // The last place left when the control that held focus is gone or turned off.
+  const focusHeading = useCallback(() => headingRef.current?.focus(), [])
   // Offline is all that keeps New note off: the empty states then say so instead of inviting a note.
   const createNeedsConnection = !isOnline && canWrite && newNoteTarget !== undefined
   // The picker offers every shown writable notebook, plus the note's own so it always shows.
@@ -1280,7 +1280,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     if (notebookFilter !== 'all' && !visibleNotebooks.some((notebook) => notebook.id === notebookFilter)) setNotebookFilter('all')
   }, [notebookFilter, visibleNotebooks])
 
-  const handleCreate = useCallback(async (rowNotebookId?: string) => {
+  const handleCreate = useCallback(async (rowNotebookId?: string, fromList = false) => {
     const notebookId = rowNotebookId ?? newNoteTarget?.id
     if (!notebookId || !canStartNote || createInFlight.current) return
     createInFlight.current = true
@@ -1296,7 +1296,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       // keeps the focus and the sheet. A name field saves on blur, so the title taking focus would
       // save half a name, and closing the sheet fires no blur and drops the name or the question.
       // An empty field without focus is one whose notebook is still being created.
-      const panelInUse = rowNotebookId !== undefined && (
+      // A pick from the header's notebook list left the sidebar before it, so it takes the title.
+      const panelInUse = rowNotebookId !== undefined && !fromList && (
         document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
         || Array.from(document.querySelectorAll<HTMLInputElement>('[data-notebook-panel] input[type="text"]'))
           .some((field) => field.value !== '' || field === document.activeElement)
@@ -1491,9 +1492,10 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         )}
       </div>
 
-      {/* Wraps when a long notebook name under New note leaves no room beside the title. */}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <div className="flex items-center gap-3">
+      {/* The title gives way first, its label going under it; the buttons wrap only when even that
+          leaves no room. Spacing is tighter on phones, where Back and both parts share the row. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-2 md:gap-x-3">
+        <div className="flex flex-1 items-center gap-1 md:gap-3">
           {selectedNote && (
             <button
               type="button"
@@ -1522,7 +1524,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             </span>
           </h2>
         </div>
-        <div className="ml-auto flex max-w-full items-center gap-2">
+        <div className="ml-auto flex max-w-full items-center gap-1 md:gap-2">
           <button
             type="button"
             onClick={() => setCollectionSheetOpen(true)}
@@ -1545,33 +1547,21 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               <Folder className="h-5 w-5" />
             </button>
           )}
-          {/* The target sits under the button, not in its name: the name stays "New note", and the
-              button's description reads the notebook (and the offline notice) out. The long name is cut
-              visually; the title and the description keep all of it. */}
-          <div className="flex min-w-0 flex-col items-end gap-0.5">
-            <button
-              type="button"
-              ref={newNoteRef}
-              onClick={() => void handleCreate()}
-              disabled={!canCreateNote}
-              aria-describedby={newNoteDescribedBy}
-              title={!canWrite ? t('subscriptionRequired') : !isOnline ? t('newNoteOffline') : !newNoteTarget && !isLoading ? t('noWritableNotebook') : undefined}
-              className={`flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2 ${!canCreateNote ? 'cursor-not-allowed opacity-50' : 'hover:bg-emerald-800'}`}
-            >
-              <Plus className="h-4 w-4" />
-              {t('newNote')}
-            </button>
-            {newNoteTargetText && (
-              <span
-                id={newNoteTargetId}
-                data-testid="new-note-target"
-                title={newNoteTargetText}
-                className="max-w-[min(14rem,60vw)] truncate text-xs text-[rgb(var(--muted))]"
-              >
-                {newNoteTargetText}
-              </span>
-            )}
-          </div>
+          <NewNoteButton
+            mainRef={newNoteRef}
+            canCreate={canCreateNote}
+            loading={isLoading}
+            canWrite={canWrite}
+            isOnline={isOnline}
+            creating={creating}
+            target={newNoteTarget}
+            notebooks={writableNotebooks}
+            defaultId={activeListId}
+            offlineNoticeId={offlineNoticeId}
+            onCreate={() => void handleCreate()}
+            onCreateIn={(notebookId) => void handleCreate(notebookId, true)}
+            onFocusLost={focusHeading}
+          />
         </div>
       </div>
 

@@ -238,6 +238,34 @@ describe('ContactsPage mobile reachability', () => {
     expect(screen.queryByTestId('contact-total')).not.toBeInTheDocument()
   })
 
+  it('shows the load error and no "0 contacts" when a failed load follows an applied snapshot', () => {
+    useDomainSnapshotStore.getState().markApplied('contacts', getAccountEpoch())
+    useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
+    renderWithIntl(<ContactsPage />)
+    expect(screen.getByText(messages.CollectionLoad.contacts)).toBeInTheDocument()
+    expect(screen.queryByTestId('contact-total')).not.toBeInTheDocument()
+    expect(screen.queryByText(/0 contacts/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the last good contacts visible when a later download fails', () => {
+    useDomainSnapshotStore.getState().markApplied('contacts', getAccountEpoch())
+    useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [{ id: 'c', uid: 'c', displayName: 'Kept', name: { prefix: '', given: 'Kept', family: '', suffix: '' }, phones: [], emails: [], addresses: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null, listId: 'book', created_at: new Date(), updated_at: new Date() }]
+    renderWithIntl(<ContactsPage />)
+    expect(screen.getByText('Kept')).toBeInTheDocument()
+    expect(screen.queryByText(messages.CollectionLoad.contacts)).not.toBeInTheDocument()
+  })
+
+  it('keeps the healthy empty state for a loaded account without contacts', () => {
+    useDomainSnapshotStore.getState().markApplied('contacts', getAccountEpoch())
+    useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'loaded' } })
+    renderWithIntl(<ContactsPage />)
+    expect(screen.getByText(messages.ContactsWorkspace.emptyTitle)).toBeInTheDocument()
+    expect(screen.queryByText(messages.CollectionLoad.contacts)).not.toBeInTheDocument()
+    expect(screen.getByTestId('contact-total')).toHaveTextContent('0 contacts')
+  })
+
   it('offers a country for new and existing contacts without filling it silently', async () => {
     storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
     const address = { type: 'home', street: '1 Road', city: '', state: '', postalCode: '', country: '' }

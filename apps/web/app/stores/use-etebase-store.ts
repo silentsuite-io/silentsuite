@@ -5,7 +5,7 @@ import { resetHostedEvents } from './hosted-events'
 import { resetConnectedCalendars } from './connected-calendars'
 import { recordSyncOutcome, recordWebSyncStep } from '@/app/lib/sync-activity'
 import { endSessionOnSyncRefusal, isSyncSessionRefusal } from '@/app/lib/sync-session-refusal'
-import { KEPT_CHANGES_MS, type KeepingAccount } from '@/app/lib/kept-changes'
+import { KEPT_CHANGES_MS, readKeptRecordPayload, type KeepingAccount } from '@/app/lib/kept-changes'
 import type { ImportFacts } from '@/app/lib/import-report'
 import { create } from 'zustand'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
@@ -239,10 +239,14 @@ async function ensureCollectionsForAccount(
 
   // List every type before creating anything: a default is admitted only when
   // the whole discovery completed, never from a partial or failed listing.
+  // Address books share this listing, so a stalled page fails the whole
+  // discovery: no partial membership and no defaults.
+  const listed = await core.listCollections(
+    account, COLLECTION_DEFINITIONS.map(([, type]) => type), { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS },
+  )
+  if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
   for (const [key, colType] of COLLECTION_DEFINITIONS) {
-    const existing = await core.listCollections(account, colType)
-    if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
-    collections[key] = existing
+    collections[key] = listed.get(colType)!
   }
 
   const desktopAuth = isDesktopBundle ? (await import('@/app/stores/use-auth-store')).useAuthStore : null
@@ -327,6 +331,8 @@ async function startSyncEngine(
   const engine = new core.SyncEngine({
     serverUrl: isDesktopBundle ? account.serverUrl : serverUrl,
     pollIntervalMs: 30_000,
+    // Contacts metadata and list requests share the startup/refresh bound; a timeout fails the poll into its backoff.
+    readTimeoutsMs: { 'etebase.vcard': CONTACTS_REQUEST_TIMEOUT_MS },
   }, success => {
     recordSyncOutcome(accountEpoch, success ? 'success' : 'sync_failed')
     requestNoteContactLinkRefresh(accountEpoch)
@@ -399,6 +405,25 @@ export function nextItemPageStoken(maxPages = MAX_ITEM_LIST_PAGES) {
 }
 
 /**
+ * A contacts request that never settles would keep the domain loading forever at
+ * startup, or hold every later retry of a refresh. Each request is bounded on its
+ * own, so a large address book that keeps making progress is not cut off. A late
+ * response is ignored: nothing awaits it any more.
+ */
+export const CONTACTS_REQUEST_TIMEOUT_MS = 30_000
+
+export class DownloadStalledError extends Error {
+  constructor() {
+    super('Download stalled')
+    this.name = 'DownloadStalledError'
+  }
+}
+
+function boundDownloadRequest<T>(type: CollectionTypeKey, request: Promise<T>): Promise<T> {
+  return type === 'contacts' ? withRequestTimeout(request, CONTACTS_REQUEST_TIMEOUT_MS, new DownloadStalledError()) : request
+}
+
+/**
  * List every item for a single visible domain into the shared cache maps.
  * Paginates each concrete collection to completion and skips tombstones.
  * Returns privacy-safe aggregate counts only (no UIDs, no content).
@@ -430,7 +455,7 @@ async function loadInitialDomainItems(
     while (!done) {
       if (!notesAccess() || !androidDomainVisible(key)) return { itemCount, pageCount, seeds }
       // Double the server default on cold opens. Photo-heavy pages can be large at the 500-item cap.
-      const response = await core.listItems(account, collection, stoken, 100)
+      const response = await boundDownloadRequest(key, core.listItems(account, collection, stoken, 100))
       assertCurrentAccountEpoch(accountEpoch)
       if (!notesAccess()) return { itemCount, pageCount, seeds }
       pageCount += 1
@@ -762,18 +787,40 @@ async function isHeldRefusedTextRecord(
   guard: OfflineQueueAccountGuard,
   accountEpoch: number,
 ): Promise<boolean> {
-  const record = outstanding[0]
-  if (outstanding.length !== 1 || !record || record.type !== 'sealed-update' || !record.sealed) return false
-  if (!isHeldTextReason(record.held) || typeof record.rev !== 'number' || record.itemUid !== itemUid) return false
-  const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
-  if (opened.kind !== 'opened') return false
-  return parseSealedNotePayload(opened.plaintext)?.v === 2
+  return await openHeldRefusedTextRecord(outstanding, itemUid, guard, accountEpoch) !== null
 }
 
-/** A held note record this page wrote or reopened: the queue record's id at its revision. */
+/** The plaintext of a note's own held text record (isHeldRefusedTextRecord); null for anything else. */
+async function openHeldRefusedTextRecord(
+  outstanding: QueueEntry[],
+  itemUid: string,
+  guard: OfflineQueueAccountGuard,
+  accountEpoch: number,
+): Promise<string | null> {
+  const record = outstanding[0]
+  if (outstanding.length !== 1 || !record || record.type !== 'sealed-update' || !record.sealed) return null
+  if (!isHeldTextReason(record.held) || typeof record.rev !== 'number' || record.itemUid !== itemUid) return null
+  const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
+  if (opened.kind !== 'opened') return null
+  return parseSealedNotePayload(opened.plaintext)?.v === 2 ? opened.plaintext : null
+}
+
+/**
+ * The token a page compares a held record's payload by: the SHA-256 of its exact
+ * plaintext. In memory only, with the ref; never stored or sent.
+ */
+function heldRecordPayloadDigest(plaintext: string): Promise<string> {
+  return cacheSealedPayloadDigest(['held-note-record', plaintext])
+}
+
+/**
+ * A held note record this page wrote or reopened: the queue record's id at its revision,
+ * and the digest of the exact plaintext this page last sealed into it or opened from it.
+ */
 export interface HeldNoteRecordRef {
   id: string
   rev: number
+  payload: string
 }
 
 /** A refused note text reopened from its held record (#1113 D1). */
@@ -812,8 +859,10 @@ function base64ToBytes(text: string): Uint8Array {
  * revision and digest, and the prepared copy, all inside the AES-GCM payload bound
  * to `<fingerprint>|notes|<itemUid>`. Replay never sends it until the user retries
  * it, and no display record is written. Resolves the record now holding this text;
- * null when nothing was written and `known`, if given, is gone; 'blocked' when
- * `known` still exists but could not be updated, so it may hold older text or copy.
+ * null when nothing was written and `known`, if given, is gone; 'other-tab' when
+ * `known` now holds what another tab of this browser stored there, which is never
+ * replaced; 'blocked' when `known` still exists but could not be updated, so it may
+ * hold older text or copy.
  */
 export async function writeHeldNoteRecord(
   itemUid: string,
@@ -823,7 +872,7 @@ export async function writeHeldNoteRecord(
   copy: SealedNoteCopy | undefined,
   known: HeldNoteRecordRef | undefined,
   reason: HeldTextReason = 'base-changed',
-): Promise<HeldNoteRecordRef | null | 'blocked'> {
+): Promise<HeldNoteRecordRef | null | 'blocked' | 'other-tab'> {
   const accountEpoch = getAccountEpoch()
   const { account, accountFingerprint } = useEtebaseStore.getState()
   const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
@@ -850,11 +899,14 @@ export async function writeHeldNoteRecord(
     prior: [],
     ...(copy ? { copy } : {}),
   }
+  const plaintext = JSON.stringify(payload)
+  const written = await heldRecordPayloadDigest(plaintext)
+  assertGuard()
   // After this account's session ended here, the text is stored only while that end's record is still
   // there (insertIfNoOutstanding), so it counts with the kept changes and expires with them.
   const afterSessionEnd = await hasSessionEnded(guard.accountFingerprint)
   assertGuard()
-  const sealed = await cacheSealQueuePayload(JSON.stringify(payload), `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
+  const sealed = await cacheSealQueuePayload(plaintext, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch, { putKeyBack: () => hasSessionEnded(guard.accountFingerprint, true) })
   assertGuard()
   if (!sealed) return known && afterSessionEnd ? 'blocked' : null
   // In place, the text goes only into a record that counts after this account's session end, while
@@ -862,19 +914,33 @@ export async function writeHeldNoteRecord(
   if (known) {
     const updated = await casStub(known.id, known.rev, { sealed, held: reason }, guard, { newNoteText: true })
     assertGuard()
-    if (updated) return { id: known.id, rev: known.rev + 1 }
-    // The record moved on (the banner's Retry, replay holding it again): while it is still this
-    // note's held v2 record, it is updated at its current revision. A record that is gone gets a
-    // new one below; one that still exists in any other state blocks the write.
+    if (updated) return { id: known.id, rev: known.rev + 1, payload: written }
+    // The record moved on. The banner's Retry and replay holding it again change only how it is
+    // held, so a record of this note that still opens to exactly what this page last wrote or
+    // opened is updated at its current revision. One that opens to anything else was written by
+    // another tab of this browser since, with its own text or its own copy: it is never replaced
+    // ('other-tab'). A record that is gone gets a new one below; one that still exists in any
+    // other state, or cannot be compared, blocks the write.
     const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
     assertGuard()
     if (current) {
-      const ours = isHeldTextReason(current.held) && typeof current.rev === 'number'
-        && await isHeldRefusedTextRecord([current], itemUid, guard, accountEpoch)
+      const opened = isHeldTextReason(current.held) && typeof current.rev === 'number'
+        ? await openHeldRefusedTextRecord([current], itemUid, guard, accountEpoch)
+        : null
       assertGuard()
-      if (!ours || !await casStub(current.id, current.rev, { sealed, held: reason }, guard, { newNoteText: true })) return 'blocked'
+      if (opened === null) return 'blocked'
+      let holds: string
+      try {
+        holds = await heldRecordPayloadDigest(opened)
+      } catch {
+        return 'blocked'
+      }
       assertGuard()
-      return { id: current.id, rev: (current.rev as number) + 1 }
+      if (holds !== known.payload) return 'other-tab'
+      // A write landing since the read moves the revision on, so this update fails.
+      if (!await casStub(current.id, current.rev, { sealed, held: reason }, guard, { newNoteText: true })) return 'blocked'
+      assertGuard()
+      return { id: current.id, rev: (current.rev as number) + 1, payload: written }
     }
   }
   const inserted = await insertIfNoOutstanding(
@@ -892,7 +958,30 @@ export async function writeHeldNoteRecord(
     entry.sealed && typeof entry.rev === 'number'
     && entry.sealed.iv.length === sealed.iv.length && entry.sealed.iv.every((byte, i) => byte === sealed.iv[i])
   ))
-  return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev } : null
+  return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev, payload: written } : null
+}
+
+/**
+ * Whether this device still keeps exactly the text this page last wrote to a held note record or opened
+ * from it (#1113 D1): in the record, whose revision a Retry and replay move on too, or in the copy a
+ * session end kept of it (#1267). False when neither can be read in this account.
+ */
+export async function heldNoteTextStillKept(itemUid: string, known: HeldNoteRecordRef): Promise<boolean> {
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  const guard = captureOfflineQueueAccountGuard({ account, accountFingerprint }, 'notes')
+  if (!guard) return false
+  const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+  const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
+  assertGuard()
+  if (current?.rev === known.rev) return true
+  let plaintext: string | null = null
+  if (!current) plaintext = await readKeptRecordPayload(account as unknown as KeepingAccount, guard.accountFingerprint, known.id)
+  else if (current.sealed) {
+    const opened = await cacheOpenQueuePayload(current.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
+    if (opened.kind === 'opened') plaintext = opened.plaintext
+  }
+  assertGuard()
+  return plaintext !== null && await heldRecordPayloadDigest(plaintext) === known.payload
 }
 
 /** Deletes a held note record at its revision only (#1113 D1); false when it moved on or is gone. */
@@ -958,6 +1047,9 @@ export async function openHeldNoteRecords(): Promise<ReopenedHeldNote[] | 'not-r
     if (opened.kind !== 'opened') continue
     const payload = parseSealedNotePayload(opened.plaintext)
     if (payload?.v !== 2) continue
+    // Of the plaintext opened, which a reseal stores unchanged.
+    const digest = await heldRecordPayloadDigest(opened.plaintext)
+    assertGuard()
     let rev = entry.rev
     if (opened.resealed) {
       // Opened with the previous key only: store the identical plaintext under the current key.
@@ -966,7 +1058,7 @@ export async function openHeldNoteRecords(): Promise<ReopenedHeldNote[] | 'not-r
       rev += 1
     }
     reopened.push({
-      ref: { id: entry.id, rev },
+      ref: { id: entry.id, rev, payload: digest },
       itemUid: entry.itemUid,
       collectionUid: entry.collectionUid,
       draft: { title: payload.body.meta.name, content: payload.body.content },
@@ -6273,7 +6365,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       for (const collection of targetCollections) {
         if (!notesAccess() || !androidDomainVisible(type)) return []
         // Fetch fresh collection reference from server; its items are cached for later writes.
-        const freshCollection = await core.getCollection(account, collection.uid)
+        const freshCollection = await boundDownloadRequest(type, core.getCollection(account, collection.uid))
         assertCurrentAccountEpoch(accountEpoch)
         // A domain hidden during the fetch keeps its queued work and cached items, as in a reconcile.
         if (!notesAccess() || !androidDomainVisible(type)) return []
@@ -6295,7 +6387,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         const nextStoken = nextItemPageStoken()
         while (!done) {
           if (!notesAccess() || !androidDomainVisible(type)) return []
-          const response: { data: any[]; stoken: string | null; done: boolean } = await itemManager.list({ stoken })
+          const response: { data: any[]; stoken: string | null; done: boolean } = await boundDownloadRequest(type, itemManager.list({ stoken }))
           assertCurrentAccountEpoch(accountEpoch)
           if (!notesAccess()) return []
           for (const item of response.data) {

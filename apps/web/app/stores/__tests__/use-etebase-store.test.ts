@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 'vitest'
-import { openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
+import { CONTACTS_REQUEST_TIMEOUT_MS, openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
 import { useCalendarStore } from '../use-calendar-store'
 import { useCalendarListStore } from '../use-calendar-list-store'
 import { useTaskListStore } from '../use-task-list-store'
@@ -23,6 +23,10 @@ const offlineQueueMock = vi.hoisted(() => ({
     && (entry.collectionType === 'notes' || entry.collectionType === 'contacts')
   ),
 }))
+
+function discovery(read: (type: string) => unknown[]) {
+  return async (_account: unknown, types: string[]) => new Map(types.map(type => [type, read(type)]))
+}
 
 const coreMock = vi.hoisted(() => ({
   restoreSession: vi.fn(),
@@ -365,7 +369,7 @@ describe('useEtebaseStore.initialize restoreBlocked flag', () => {
     vi.mocked(secureGet).mockResolvedValue('raw-session')
     coreMock.restoreSession.mockResolvedValue({ id: 'account' })
     coreMock.getAccountFingerprint.mockReturnValue('fingerprint')
-    coreMock.listCollections.mockResolvedValue([])
+    coreMock.listCollections.mockImplementation(discovery(() => []))
     coreMock.createCollection.mockImplementation(async (_account, type) => mockCollection(type))
     coreMock.listItems.mockResolvedValue({ items: [], stoken: null, done: true })
     const track = vi.fn()
@@ -380,7 +384,7 @@ describe('useEtebaseStore.initialize restoreBlocked flag', () => {
     expect(useEtebaseStore.getState().domainLoadState.notes).toBe('loaded')
 
     coreMock.createCollection.mockClear()
-    coreMock.listCollections.mockImplementation(async (_account, type) => [mockCollection(type)])
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
     useEtebaseStore.setState({ isInitialized: false, account: null, syncEngine: null })
     await useEtebaseStore.getState().initialize()
     expect(coreMock.createCollection).not.toHaveBeenCalled()
@@ -394,7 +398,7 @@ describe('useEtebaseStore.initialize restoreBlocked flag', () => {
     vi.mocked(secureGet).mockResolvedValue('raw-session')
     coreMock.restoreSession.mockResolvedValue({ id: 'account' })
     coreMock.getAccountFingerprint.mockReturnValue('fingerprint')
-    coreMock.listCollections.mockImplementation(async (_account, type) => [mockCollection(type)])
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
     coreMock.listItems.mockResolvedValue({ items: [], stoken: null, done: true })
     const refresh = vi.fn()
     onTestFinished(bindNoteContactLinkSync({ refresh, reset: vi.fn(), moved: vi.fn() }))
@@ -478,7 +482,7 @@ describe('useEtebaseStore.initialize restoreBlocked flag', () => {
     vi.mocked(secureGet).mockResolvedValueOnce('raw-session')
     coreMock.restoreSession.mockResolvedValueOnce({ id: 'account' })
     coreMock.getAccountFingerprint.mockReturnValueOnce('fingerprint')
-    coreMock.listCollections.mockImplementation(async () => [mockCollection('col-1')])
+    coreMock.listCollections.mockImplementation(discovery(() => [mockCollection('col-1')]))
     coreMock.listItems
       .mockRejectedValueOnce(new Error('server 500 on listItems'))
       .mockResolvedValue({ items: [], stoken: null, done: true })
@@ -505,7 +509,7 @@ describe('useEtebaseStore.initialize restoreBlocked flag', () => {
     vi.mocked(secureGet).mockResolvedValueOnce('raw-session')
     coreMock.restoreSession.mockResolvedValueOnce({ id: 'account' })
     coreMock.getAccountFingerprint.mockReturnValueOnce('fingerprint')
-    coreMock.listCollections.mockImplementation(async () => [mockCollection('col-1')])
+    coreMock.listCollections.mockImplementation(discovery(() => [mockCollection('col-1')]))
     coreMock.listItems.mockResolvedValue({ items: [], stoken: null, done: true })
     coreMock.SyncEngine.mockImplementation(function (this: any) {
       this.trackCollection = vi.fn()
@@ -563,13 +567,13 @@ describe('useEtebaseStore.initialize incremental domain loading', () => {
     vi.mocked(secureGet).mockResolvedValueOnce('raw-session')
     coreMock.restoreSession.mockResolvedValueOnce({ id: 'account' })
     coreMock.getAccountFingerprint.mockReturnValueOnce('fingerprint')
-    coreMock.listCollections.mockImplementation(async (_account: unknown, colType: string) => {
+    coreMock.listCollections.mockImplementation(discovery(colType => {
       if (colType === 'etebase.vevent') return [mockCollection('cal-1')]
       if (colType === 'etebase.vtodo') return [mockCollection('task-1')]
       if (colType === 'etebase.vcard') return [mockCollection('contact-1')]
       if (colType === 'etebase.md.note') return [mockCollection('note-1')]
       return []
-    })
+    }))
     mockSuccessfulSyncEngine()
   }
 
@@ -850,13 +854,13 @@ describe('useEtebaseStore.initialize incremental domain loading', () => {
 
   it('does not create default collections when the account changes during listing', async () => {
     await primeSuccessfulRestore()
-    let releaseList!: (collections: unknown[]) => void
+    let releaseList!: (collections: Map<string, unknown[]>) => void
     coreMock.listCollections.mockImplementationOnce(() => new Promise((resolve) => { releaseList = resolve }))
 
     const initialize = useEtebaseStore.getState().initialize()
     await vi.waitFor(() => expect(coreMock.listCollections).toHaveBeenCalledTimes(1))
     bumpAccountEpoch()
-    releaseList([])
+    releaseList(new Map())
     await initialize
 
     expect(coreMock.createCollection).not.toHaveBeenCalled()
@@ -2127,6 +2131,44 @@ describe('useEtebaseStore.refreshCollection', () => {
     })
   })
 
+  it('fails a stalled contacts refresh after the request timeout and ignores its late result', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const kept = mockItem('kept', 'kept contact')
+    let release!: (page: { data: any[]; stoken: null; done: true }) => void
+    const list = vi.fn(() => new Promise<{ data: any[]; stoken: null; done: true }>((resolve) => { release = resolve }))
+    const account = {
+      getCollectionManager: () => ({
+        fetch: vi.fn(async (uid: string) => ({ uid })),
+        getItemManager: () => ({ list }),
+      }),
+    }
+    useEtebaseStore.setState({
+      account: account as any,
+      collections: { calendar: [], tasks: [], contacts: [{ uid: 'book' }] as any[], notes: [], preferences: [] },
+      itemCache: new Map([['kept', kept]]),
+      itemTypeMap: new Map([['kept', 'contacts']]),
+      itemCollectionMap: new Map([['kept', 'book']]),
+      isInitialized: true,
+      domainLoadState: loadedDomainLoadState(),
+      syncEngine: null,
+    })
+
+    const refresh = useEtebaseStore.getState().refreshCollection('contacts')
+    await vi.waitFor(() => expect(list).toHaveBeenCalled())
+    await vi.advanceTimersByTimeAsync(CONTACTS_REQUEST_TIMEOUT_MS)
+    await refresh
+
+    expect(useEtebaseStore.getState().domainLoadState.contacts).toBe('failed')
+    expect(useEtebaseStore.getState().itemCache.get('kept')).toBe(kept)
+
+    release({ data: [mockItem('late', 'late contact')], stoken: null, done: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useEtebaseStore.getState().domainLoadState.contacts).toBe('failed')
+    expect(useEtebaseStore.getState().itemCache.has('late')).toBe(false)
+    expect(useEtebaseStore.getState().itemCache.get('kept')).toBe(kept)
+  })
+
   it('refreshes one concrete collection without removing same-type items from others', async () => {
     const staleItem = mockItem('old-col-1', 'old calendar')
     const survivorItem = mockItem('keep-col-2', 'other calendar')
@@ -2571,7 +2613,7 @@ describe('useEtebaseStore item listing page cursor guard', () => {
     vi.mocked(secureGet).mockResolvedValue('raw-session')
     coreMock.restoreSession.mockResolvedValue({ id: 'account' })
     coreMock.getAccountFingerprint.mockReturnValue('fingerprint')
-    coreMock.listCollections.mockImplementation(async (_account, type) => [mockCollection(type)])
+    coreMock.listCollections.mockImplementation(discovery(type => [mockCollection(type)]))
     const page = stuckPage(stoken)
     coreMock.listItems.mockImplementation(async (_account: unknown, collection: { uid: string }) => (
       collection.uid === 'etebase.vevent' ? { items: [], ...(await page()) } : { items: [], stoken: null, done: true }
@@ -2676,13 +2718,13 @@ describe('useEtebaseStore.reconcileCollections', () => {
       untrackCollection: vi.fn(),
       setStoken: vi.fn(),
     }
-    coreMock.listCollections.mockImplementation(async (_account: unknown, collectionType: string) => {
+    coreMock.listCollections.mockImplementation(discovery(collectionType => {
       if (collectionType === 'etebase.vevent') return []
       if (collectionType === 'etebase.vtodo') return [taskCollection]
       if (collectionType === 'etebase.vcard') return [contactCollection]
       if (collectionType === 'etebase.md.note') return [noteCollection]
       return []
-    })
+    }))
     coreMock.createCollection.mockResolvedValue(replacementCalendar)
 
     useEtebaseStore.setState({
@@ -2724,13 +2766,13 @@ describe('useEtebaseStore.reconcileCollections', () => {
     const tasks = mockCollection('tasks-1')
     const contacts = mockCollection('contacts-1')
     const notes = mockCollection('notes-1')
-    coreMock.listCollections.mockImplementation(async (_account: unknown, collectionType: string) => {
+    coreMock.listCollections.mockImplementation(discovery(collectionType => {
       if (collectionType === 'etebase.vevent') return [newCalendar]
       if (collectionType === 'etebase.vtodo') return [tasks]
       if (collectionType === 'etebase.vcard') return [contacts]
       if (collectionType === 'etebase.md.note') return [notes]
       return []
-    })
+    }))
     const oldSyncEngine = { pause: vi.fn(), resume: vi.fn(), untrackCollection: vi.fn(), trackCollection: vi.fn() }
     useEtebaseStore.setState({
       account: { id: 'old' } as any,

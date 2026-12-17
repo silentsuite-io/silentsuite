@@ -363,9 +363,10 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved', 'replay dur
   let duringRefill: (() => Promise<void>) | undefined
   const original = manager.getItemManager.bind(manager)
   vi.spyOn(account, 'getCollectionManager').mockReturnValue(manager)
-  vi.spyOn(manager, 'list').mockImplementation(async (type: string) => {
-    if (offline && type === 'etebase.vcard') throw new TypeError('offline')
-    return { data: groups.get(type), done: true }
+  vi.spyOn(manager, 'list').mockImplementation(async (request: string | string[]) => {
+    const types = Array.isArray(request) ? request : [request]
+    if (offline && types.includes('etebase.vcard')) throw new TypeError('offline')
+    return { data: types.flatMap(type => groups.get(type) ?? []), done: true }
   })
   vi.spyOn(manager, 'fetch').mockImplementation(async (uid: string) => [...groups.values()].flat().find(c => c.uid === uid))
   vi.spyOn(manager, 'getItemManager').mockImplementation((owner: any) => {
@@ -697,8 +698,9 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
     for (const row of data) bytes += sizes.get(row.uid)!
   }
   vi.spyOn(account, 'getCollectionManager').mockReturnValue(manager)
-  vi.spyOn(manager, 'list').mockImplementation(async (type: string) => {
-    const data = [collections[types.indexOf(type)]]
+  const list = vi.spyOn(manager, 'list').mockImplementation(async (request: string | string[]) => {
+    const requested = Array.isArray(request) ? request : [request]
+    const data = collections.filter(collection => requested.includes(collection.getCollectionType()))
     record(data)
     return { data, done: true }
   })
@@ -739,6 +741,7 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
     begin()
     await open()
     report('cold')
+    expect(list.mock.calls).toEqual([[types]])
     expect(store.getState().offlineCopy).toBeNull()
     const before = [...store.getState().itemCache.keys()].sort()
     expect(before.length).toBe(counts.reduce((sum, n) => sum + n))

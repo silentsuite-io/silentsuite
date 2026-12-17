@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { SyncReadTimeoutError } from '@silentsuite/core'
+import { DownloadStalledError } from '@/app/stores/use-etebase-store'
 import {
   FAILURE_CAUSES,
   buildWebSyncContext,
@@ -36,6 +38,8 @@ describe('failureCause', () => {
     expect(failureCause(named('ConflictError'))).toBe('http_409')
     expect(failureCause(named('NetworkError'))).toBe('no_response')
     expect(failureCause(named('FileImportTimeoutError'))).toBe('timed_out')
+    expect(failureCause(new DownloadStalledError())).toBe('timed_out')
+    expect(failureCause(new SyncReadTimeoutError())).toBe('timed_out')
     expect(failureCause(named('IntegrityError'))).toBe('decrypt')
     expect(failureCause(named('MissingContentError'))).toBe('decrypt')
   })

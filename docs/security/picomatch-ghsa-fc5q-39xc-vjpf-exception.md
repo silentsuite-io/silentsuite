@@ -59,14 +59,14 @@ remain explicit. The table groups those paths by entry point; every listed suffi
 
 | Entry point and downstream paths | Role | Pattern source |
 | --- | --- | --- |
-| `apps/docs` dev dependency `vitepress@1.6.4`, directly or through `@vitejs/plugin-vue@5.2.4`, then `vite@6.4.5`, directly or through `fdir@6.5.0` / `tinyglobby@0.2.17` | Docs build and development server | VitePress/Vite build defaults, repository imports and configuration; the published docs are static output |
+| `apps/docs` dev dependency `vitepress@1.6.4`, directly or through `@vitejs/plugin-vue@5.2.4`, then `vite@6.4.6`, directly or through `fdir@6.5.0` / `tinyglobby@0.2.17` | Docs build and development server | VitePress/Vite build defaults, repository imports and configuration; the published docs are static output |
 | `apps/web` dependency `@ducanh2912/next-pwa@10.2.9` → `fast-glob@3.3.2` → `micromatch@4.0.8` | PWA asset discovery during the Next build | Plugin asset globs and options from `next.config.js` |
 | The same PWA entry → `workbox-build@7.1.1`, or `workbox-webpack-plugin@7.1.0` → `workbox-build@7.1.0` → Rollup Babel/replace/node-resolve plugins → `@rollup/pluginutils@3.1.0` or `5.3.0` | Service worker compilation | Rollup include/exclude filters supplied by Workbox's bundler; the matcher is a build dependency, not a Workbox runtime cache rule |
 | `apps/web` dependency `@sentry/nextjs@10.75.2` → `@rollup/plugin-commonjs@28.0.1`, directly or through `@rollup/pluginutils@5.3.0` / `fdir@6.5.0` | Webpack wrapping loader | CommonJS plugin options in Sentry's `config/loaders/wrappingLoader.js`; source modules are build inputs. The app also disables automatic server, middleware and app-directory wrapping |
 | `apps/web` dependency `next-intl@4.13.0` → `@parcel/watcher@2.5.6` | Development extraction watcher | `SourceFileWatcher` constructs ignore globs from its fixed ignored-directory list. The app passes only `./i18n/request.ts` to the Next plugin and does not enable experimental extraction |
 | `apps/web` dev dependency `eslint-config-next@15.5.29` → Next lint / TypeScript ESLint parser and utilities / import resolver chains → `fast-glob@3.3.1` → `micromatch@4.0.8`, or `tinyglobby@0.2.17` directly / through `fdir@6.5.0` | Lint and TypeScript project discovery | Repository lint/TypeScript configuration and package defaults |
 | `apps/web` dev dependency `tailwindcss@3.4.19`, directly or through `tailwindcss-animate@1.0.7` → `micromatch@4.0.8`, `fast-glob@3.3.3`, `chokidar@3.6.0` → `anymatch@3.1.3` / `readdirp@3.6.0`, or `sucrase@3.35.1` → `tinyglobby@0.2.17` / `fdir@6.5.0` | CSS scanning, watch mode and configuration compilation | Three literal content globs in `tailwind.config.ts`, watch filters and build defaults |
-| `apps/web` dev dependencies `vite@8.1.6`, `@vitejs/plugin-react@6.0.2`, `vitest@4.1.12`; `packages/core` dev dependency `vitest@4.1.12`; downstream Vite, `@vitest/mocker@4.1.12`, `tinyglobby@0.2.17` and `fdir@6.5.0` | Test discovery, transforms and local development | Repository Vitest include patterns, source import globs and tool defaults |
+| `apps/web` dev dependencies `vite@8.1.7`, `@vitejs/plugin-react@6.0.2`, `vitest@4.1.12`; `packages/core` dev dependency `vitest@4.1.12`; downstream Vite, `@vitest/mocker@4.1.12`, `tinyglobby@0.2.17` and `fdir@6.5.0` | Test discovery, transforms and local development | Repository Vitest include patterns, source import globs and tool defaults |
 
 The source review found no application import of picomatch, micromatch, fast-glob, tinyglobby or
 Parcel's watcher. It traced the production-declared PWA, Sentry and next-intl chains to build or
@@ -79,6 +79,10 @@ servers against hostile repository content is outside this exception's productio
 a changed version, a removed path, or an importer moving from development to runtime dependencies
 fails even if the registry still returns only its docs path. The audit invokes this check before
 accepting picomatch; its regression cases run in the existing dependency-security suite.
+
+The Vite 6.4.6 and 8.1.7 patch updates preserve all 78 paths after substituting the two
+version numbers. The lines referencing picomatch in the published JavaScript are unchanged
+from 6.4.5 and 8.1.6 respectively. The same tooling-only scope applies.
 
 ## Next's vendored matcher and the shipped image
 
