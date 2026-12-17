@@ -2,26 +2,17 @@
 
 <img src="./.github/assets/logo-shield.svg" alt="SilentSuite arrows mark" width="82" />
 
-# silentsuite.io
+# SilentSuite
 
-**Your calendar, tasks, and contacts. Private by design.**
+**Your day, private by design**
 
-Open-source, zero-knowledge sync. Plaintext stays off the server unless you use External sharing. Encryption keys stay on trusted devices.
+Sync your calendar, tasks, contacts and notes with end-to-end encryption by default.
 
 [![Release](https://img.shields.io/github/v/release/silentsuite-io/silentsuite?logo=github&label=release)](https://github.com/silentsuite-io/silentsuite/releases/latest)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-0A1018.svg)](./LICENSE)
 [![Stars](https://img.shields.io/github/stars/silentsuite-io/silentsuite?style=flat&logo=github)](https://github.com/silentsuite-io/silentsuite/stargazers)
 
-[Website](https://silentsuite.io) · [Web app](https://app.silentsuite.io) · [Documentation](https://docs.silentsuite.io) · [Latest release](https://github.com/silentsuite-io/silentsuite/releases/latest) · [Roadmap](./ROADMAP.md)
-
-</div>
-
-> [!NOTE]
-> SilentSuite has moved from the `silent-suite` personal account to the **silentsuite-io** organization: [github.com/silentsuite-io/silentsuite](https://github.com/silentsuite-io/silentsuite). Old links and clones redirect automatically.
-
-<div align="center">
-
-<br />
+[**Open the web app**](https://app.silentsuite.io) · [Android](https://docs.silentsuite.io/user-guide/apps/android) · [Desktop Bridge](https://docs.silentsuite.io/user-guide/apps/dav-bridge) · [Self-host](#self-host) · [Documentation](https://docs.silentsuite.io)
 
 <a href="https://silentsuite.io">
   <picture>
@@ -31,45 +22,28 @@ Open-source, zero-knowledge sync. Plaintext stays off the server unless you use 
   </picture>
 </a>
 
-<br />
-
-[**Get started for free**](https://app.silentsuite.io/signup) · [Get SilentSuite for Android](https://docs.silentsuite.io/user-guide/apps/android) · [Download the Bridge](https://github.com/silentsuite-io/silentsuite/releases/latest) · [Self-host](#self-host) · [Read the security model](https://silentsuite.io/security)
-
-7 days without a card, or 30 days with a card. No charge during the trial.
+[Website](https://silentsuite.io) · [Latest release](https://github.com/silentsuite-io/silentsuite/releases/latest) · [Security model](https://silentsuite.io/security) · [Contribute](#help-test-and-contribute)
 
 </div>
 
----
+## Use the apps you like
 
-## Private sync by default
+Plan a trip on your laptop. Check the departure time in your phone’s calendar, find your host in Contacts and tick off your packing list on the train.
 
-SilentSuite encrypts calendar events, contacts, tasks, and notes on your device before syncing them. The hosted server stores ciphertext and does not receive the keys needed to read record contents.
+| Where | What you can do |
+| --- | --- |
+| **Web** | Manage calendars, tasks and address books in your browser. Import existing data or export a copy. |
+| **Android** | Sync with compatible calendar, contacts and task apps. Apps with permission can read those local copies. |
+| **Desktop** | Connect Thunderbird, Apple Calendar and other CalDAV or CardDAV clients through the local Bridge. |
+| **[Notes](https://docs.silentsuite.io/user-guide/notes)** | Write Markdown notes on the web and Android. Notes is experimental and off by default. |
 
-[External sharing](https://docs.silentsuite.io/user-guide/external-sharing) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
+SilentSuite is in public beta. A native iOS app is planned. EteSync for iOS is incompatible with SilentSuite. Push notifications and OAuth-based Google or iCloud imports are also unavailable in this beta. See the [roadmap](./ROADMAP.md) for what’s next.
 
-| Surface | What works today |
-|---|---|
-| **Web** | Calendar, contact, and task management, plus experimental Markdown notes, in the hosted web app |
-| **Android** | Sync through Android's calendar, contacts, and task providers, plus experimental Markdown notes in the app |
-| **Desktop** | Local CalDAV/CardDAV Bridge for compatible calendar and address-book apps |
-| **Self-hosting** | Open-source server deployment on infrastructure you control |
-| **iOS** | Not supported yet. A native app is planned, but its scope and timing haven't been decided. EteSync for iOS is not a supported or working SilentSuite client |
+## Your devices hold the keys
 
-Built on the open [Etebase protocol](https://www.etebase.com/) and the EteSync open-source lineage.
+A train ticket and a reminder to pause deliveries can reveal when your home is empty. A note about a spare key can reveal how to get in.
 
-## Why these records deserve privacy
-
-Calendars expose where you will be. Contacts map your relationships. Tasks reveal what you plan to do next. Conventional sync providers may be able to read those records after they reach the server.
-
-SilentSuite takes a different approach:
-
-- **Zero-knowledge record storage:** calendar, contact, and task contents reach the server as ciphertext. External sharing adds a readable copy of the data you choose to share.
-- **Keys on trusted devices:** encryption and decryption happen client-side.
-- **Open source:** inspect the server, web app, Android adapter, Bridge, and self-hosting code.
-- **Practical exit paths:** export your data, use standard clients through the Bridge, or self-host.
-- **No advertising model:** paid hosting funds the service rather than private-data monetisation.
-
-## How it works
+Your device encrypts each record before uploading it. The sync server passes the encrypted copy to your other devices, which decrypt it locally.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/encryption-flow-dark.png" />
@@ -77,46 +51,31 @@ SilentSuite takes a different approach:
   <img src="./.github/assets/encryption-flow-light.png" alt="Readable calendar, task, and contact data is encrypted before reaching the server and decrypted on another trusted device" width="100%" />
 </picture>
 
-1. A trusted client derives and uses encryption keys locally.
-2. Calendar, contact, and task records are encrypted before upload.
-3. The sync server stores and distributes encrypted blobs.
-4. Another trusted client downloads and decrypts the records locally.
+**What the hosted service sees.** Account and billing records, IP addresses, storage usage and sync timing are visible to the service. By default, the contents of your events, tasks, contacts and notes stay encrypted.
 
-By default the local Bridge serves plaintext DAV only on `localhost`; you can opt in to a [private-network listener](https://docs.silentsuite.io/user-guide/apps/dav-bridge). It sends encrypted records upstream. Hosted operation still requires account, billing, storage-size, sync-timing, IP-level, and other operational metadata. Event titles, contact fields, task contents, notes, descriptions, locations, and reminders remain encrypted unless you share them through External sharing.
+**What changes when you share.** Inviting another SilentSuite user to a notebook keeps the notes end-to-end encrypted. Experimental [External sharing](https://docs.silentsuite.io/user-guide/external-sharing) gives the server a readable copy of each collection you connect to an outside app. Availability sharing exposes combined busy times. Scheduling also exposes bookings.
 
-Cryptographic building blocks include XChaCha20-Poly1305, Argon2id, libsodium, and the Etebase protocol.
+<details>
+<summary><strong>Protocol, Bridge and security limits</strong></summary>
 
-## Beta status
+SilentSuite builds on [Etebase](https://www.etebase.com/) and the open-source work of EteSync. Its cryptographic building blocks include XChaCha20-Poly1305, Argon2id and libsodium.
 
-See the [latest public beta release](https://github.com/silentsuite-io/silentsuite/releases/latest) for current Android and Bridge binaries, checksums, and release notes.
+The Bridge decrypts records on your computer. By default it serves plaintext DAV only on `localhost`. You can opt into a [private-network listener](https://docs.silentsuite.io/user-guide/apps/dav-bridge). Notes are unavailable through the Bridge.
 
-| Status | Details |
-|---|---|
-| **Available now** | Hosted web app, self-hosting, Google Play, F-Droid, Obtainium, Zapstore, signed Android APK, desktop Bridge binaries, import/export, and GitHub Releases |
-| **In progress** | Broader Android testing and more DAV compatibility reports |
-| **Not in this beta** | Native iOS app, push notifications, encrypted notes in the desktop Bridge, and OAuth-based Google/iCloud import |
+</details>
 
-The source is public for inspection, but SilentSuite has not yet completed an independent third-party security audit. See the [security page](https://silentsuite.io/security) for the threat model, limitations, and disclosure route.
+SilentSuite has not yet completed an independent third-party security audit. Read the [security model](https://silentsuite.io/security) and [disclosure policy](./SECURITY.md).
 
 ## Get started
 
 ### Hosted service
 
-[Create your account](https://app.silentsuite.io/signup) and choose either a 7-day no-card trial (no automatic charge) or a 30-day card-backed trial. New hosted billing is annual only: Early Adopter access is €36 annually (€3 per month, billed annually), and future Standard access is €48 annually (€4 per month, billed annually). The exact annual charge date and cancellation deadline appear in Billing; cancel before that deadline to avoid the charge. Annual payments by card or prepaid with Bitcoin, Lightning, or Monero include a 30-day refund promise. Self-hosting remains free with every feature unlocked.
+[Create an account](https://app.silentsuite.io/signup) to use SilentSuite’s hosted server. Check [current plans](https://silentsuite.io/#pricing) for pricing and billing terms. You can also [run your own server](#self-host) for free.
 
 ### Android and desktop Bridge
 
-Install SilentSuite for Android through [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android), Obtainium, Zapstore, or a
-signed APK. The [Android installation guide](https://docs.silentsuite.io/user-guide/apps/android)
-explains each channel and its update behavior.
-
-Featured on [PrivacyTools.io](https://privacytools.io/app/silentsuite) and [AlternativeTo](https://alternativeto.net/software/silentsuite/). Listed in [F-Droid](https://f-droid.org/packages/io.silentsuite.android/), [android-foss](https://github.com/offa/android-foss#-synchronisation), [Awesome Android Apps](https://github.com/fiedri/awesome-android-apps/blob/main/content/ALL_APPS.md) and [IzzyOnDroid's calendar and contact sync list](https://android.izzysoft.de/applists/category/named/office_calendar_sync?lang=en). Works with [Tasks.org](https://github.com/tasks/tasks/blob/main/CHANGELOG.md) and [KashCal](https://github.com/KashCal/KashCal#device-calendar).
-
-Download Bridge binaries and signed Android APKs with checksums from
-[GitHub Releases](https://github.com/silentsuite-io/silentsuite/releases/latest).
-
-- [Android setup](https://docs.silentsuite.io/user-guide/apps/android)
-- [DAV Bridge setup](https://docs.silentsuite.io/user-guide/apps/dav-bridge)
+- **Android** · [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android) · [F-Droid](https://f-droid.org/packages/io.silentsuite.android) · [Other installation options](https://docs.silentsuite.io/user-guide/apps/android), including Obtainium, Zapstore and the signed APK.
+- **Desktop** · [Download the Bridge](https://github.com/silentsuite-io/silentsuite/releases/latest) and follow the [setup guide](https://docs.silentsuite.io/user-guide/apps/dav-bridge).
 
 ### Self-host
 
@@ -154,6 +113,11 @@ Thanks to everyone helping build SilentSuite, from code and translations to test
 
 [Meet the code contributors](https://github.com/silentsuite-io/silentsuite/graphs/contributors) · [Find a way to contribute](./CONTRIBUTING.md)
 
+<details>
+<summary><strong>Community and integrations</strong></summary>
+
+Featured on [PrivacyTools.io](https://privacytools.io/app/silentsuite) and [AlternativeTo](https://alternativeto.net/software/silentsuite/). Listed in [F-Droid](https://f-droid.org/packages/io.silentsuite.android/), [android-foss](https://github.com/offa/android-foss#-synchronisation), [Awesome Android Apps](https://github.com/fiedri/awesome-android-apps/blob/main/content/ALL_APPS.md) and [IzzyOnDroid's calendar and contact sync list](https://android.izzysoft.de/applists/category/named/office_calendar_sync?lang=en). Works with [Tasks.org](https://github.com/tasks/tasks/blob/main/CHANGELOG.md) and [KashCal](https://github.com/KashCal/KashCal#device-calendar).
+
 ### Stargazers
 
 If SilentSuite is useful to you, a star helps others discover the project.
@@ -167,6 +131,8 @@ If SilentSuite is useful to you, a star helps others discover the project.
 </a>
 
 [See everyone who starred SilentSuite](https://github.com/silentsuite-io/silentsuite/stargazers)
+
+</details>
 
 ## Documentation
 
@@ -220,8 +186,5 @@ SilentSuite is a multi-license repository:
 
 [Third-party logo notices](./apps/docs/app-logo-notices.md)
 
-<div align="center">
-
-[**Star the repo to follow beta releases and app-store updates**](https://github.com/silentsuite-io/silentsuite/stargazers)
-
-</div>
+> [!NOTE]
+> SilentSuite has moved from the `silent-suite` personal account to the **silentsuite-io** organization: [github.com/silentsuite-io/silentsuite](https://github.com/silentsuite-io/silentsuite). Old links and clones redirect automatically.
