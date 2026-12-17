@@ -28,18 +28,12 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
   <img src="./.github/assets/tools-light.png" alt="Calendar with week and month views, tasks that sync to your phone, Markdown notes and favorite contacts" width="100%" />
 </picture>
 
-[Calendar](https://docs.silentsuite.io/user-guide/calendar) · [Tasks](https://docs.silentsuite.io/user-guide/tasks) · [Notes](https://docs.silentsuite.io/user-guide/notes) · [Contacts](https://docs.silentsuite.io/user-guide/contacts)
+### Features
 
-### Inside a notebook
-
-Keep a packing list or weekend itinerary in Markdown. Invite someone to a notebook to share the plans without sharing your other notes.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/notes-dark.png" />
-  <img src="./.github/assets/notes-light.png" alt="A weekend plan in the Notes editor, with a notebook list and formatted itinerary" width="100%" />
-</picture>
-
-Notes is experimental on the web and Android. In the web app, wait for the first sync to finish, then open **Settings → Experimental → Enable Notes**.
+- **Share a calendar or list.** Invite someone to your family calendar or shopping list while keeping your other collections private.
+- **Plan across time zones.** Set an event’s time zone and add a reminder before it starts.
+- **Search contacts offline.** Find someone by name, phone number, email or organization.
+- **Bring your own data.** Import calendars from ICS files and contacts from vCards.
 
 ## Get started
 
