@@ -4,7 +4,7 @@ import type { AnnualDisclosure, AnnualOffer, AnnualProvider, ReferralBenefit } f
  * Presentation-only helpers for the signed annual offer.  The public client
  * never substitutes a customer class, price, interval, or provider list.
  */
-export const upfrontGuarantee = '14-day money-back guarantee from your first payment.'
+export const upfrontGuarantee = '14-day money-back guarantee from your first payment. Email info@silentsuite.io for a full refund.'
 
 function guaranteeCopy(disclosure: AnnualDisclosure): string {
   if (disclosure.refundWindowDays !== 14) return ''

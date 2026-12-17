@@ -70,6 +70,8 @@ it.each([accountCard, accountBitcoin])('anchors the guarantee to the first payme
   for (const copy of [annualTermsCopy, compactAnnualPaymentCopy]) {
     const upfront = { ...disclosure, refundWindowDays: 14 as const }
     expect(copy(upfront)).toContain('14-day money-back guarantee from your first payment.')
+    expect(copy(upfront)).toContain('Email info@silentsuite.io for a full refund.')
+    expect(copy(disclosure)).not.toContain('info@silentsuite.io')
     expect(copy(upfront)).toContain('If you were promised 30 days, that guarantee still applies.')
     expect(copy({ ...upfront, periodEndRule: 'confirmation_plus_1_utc_calendar_year' })).not.toContain('If you were promised')
   }
