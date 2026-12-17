@@ -8,6 +8,7 @@ import {
   buildInPageCheckoutReturnedPayload,
   buildPlanSelectedPayload,
   buildSignupPageviewPayload,
+  CANONICAL_REFERRERS,
   buildSignupStepPayload,
   buildSubscriptionManagementEntryPayload,
   SIGNUP_STEPS,
@@ -61,6 +62,24 @@ function hostedEnv(commercial = 'true') {
 
 describe('app analytics relay', () => {
   afterEach(() => vi.unstubAllEnvs())
+
+  it.each(['', ...CANONICAL_REFERRERS])('relays only the fixed newsletter entry with referrer %s', async (referrer) => {
+    hostedEnv()
+    const url = 'https://app.silentsuite.io/signup?utm_source=selfhst'
+    const payload = buildSignupPageviewPayload(url + '&utm_medium=email&token=secret#private', '')
+    expect(payload.url).toBe(url)
+    const fetcher = upstream()
+    await relayAnalyticsEvent(relayRequest(referrer ? { ...payload, referrer } : payload), fetcher)
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).url).toBe(url)
+  })
+
+  it.each(['selfhst-extra', 'selfhst&utm_source=selfhst', 'other&utm_medium=email'])('keeps an untagged pageview for %s', async (source) => {
+    hostedEnv()
+    const url = 'https://app.silentsuite.io/signup'
+    const payload = buildSignupPageviewPayload(url + '?utm_source=' + source, '')
+    expect(payload.url).toBe(url)
+    expect((await relayAnalyticsEvent(relayRequest(payload), upstream())).status).toBe(202)
+  })
 
   it.each([
     ['pageview', buildSignupPageviewPayload('https://app.silentsuite.io/signup', 'https://github.com/x')],
@@ -116,6 +135,7 @@ describe('app analytics relay', () => {
     ['early step on a payment return page', buildSignupStepPayload('plan_shown', '/signup/success')],
     ['step on the cancel page', { ...buildSignupStepPayload('completed'), url: 'https://app.silentsuite.io/signup/cancel' }],
     ['url with query', { ...buildSignupStepPayload('completed'), url: 'https://app.silentsuite.io/signup?email=a@example.com' }],
+    ['forged campaign', { ...buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), url: 'https://app.silentsuite.io/signup?utm_source=selfhst&token=x' }],
     ['pageview props', { ...buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), props: { step: 'completed' } }],
     ['pageview on private route', { domain: 'app.silentsuite.io', name: 'pageview', url: 'https://app.silentsuite.io/calendar' }],
     ['raw referrer', { ...buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), referrer: 'https://github.com/org/repo?token=x' }],
