@@ -218,6 +218,58 @@ describe('SyncEngine', () => {
     engine.stop();
   });
 
+  it('keeps a held contacts retry and the single poll timer across a foreground return', async () => {
+    const meta = { getMeta: vi.fn().mockReturnValue({}), getContent: vi.fn().mockResolvedValue(new Uint8Array()) };
+    const contactsFetch = vi.fn<() => Promise<unknown>>(() => Promise.reject(Object.assign(new Error('offline'), { name: 'NetworkError' })));
+    const calendarFetch = vi.fn(async () => ({ uid: 'cal', stoken: 's', ...meta }));
+    const account = {
+      getCollectionManager: () => ({
+        fetch: (uid: string) => uid === 'cal' ? calendarFetch() : contactsFetch(),
+        getItemManager: () => ({ list: vi.fn().mockResolvedValue(createMockListResponse([])) }),
+      }),
+    };
+    const engine = new SyncEngine(defaultOptions({ pollIntervalMs: 30_000, readTimeoutsMs: { 'etebase.vcard': 30_000 } }));
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'cal');
+    engine.trackCollection('etebase.vcard', 'con');
+    const startedAt = Date.now();
+    try {
+      // @ts-expect-error - partial SDK fixture
+      await engine.start(account);
+      await vi.advanceTimersByTimeAsync(30_000);
+      // Two contacts failures beside a healthy calendar: the next contacts read waits until 90 s.
+      expect(contactsFetch).toHaveBeenCalledTimes(2);
+      expect(calendarFetch).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(1);
+
+      // The tab was hidden: wall time moves past the poll interval while the timer is throttled.
+      vi.setSystemTime(Date.now() + 31_000);
+      // Same gate as the provider's foreground return before simulateSyncCycle('foreground').
+      expect(await engine.waitForStalePoll()).toBe(true);
+      expect(engine.canCatchUp()).toBe(true);
+      await engine.syncOnReturn();
+
+      // At 61 s the contacts read is still held until 90 s.
+      expect(Date.now() - startedAt).toBe(61_000);
+      expect(calendarFetch).toHaveBeenCalledTimes(3);
+      const contactsAt61 = contactsFetch.mock.calls.length;
+      expect.soft(contactsFetch).toHaveBeenCalledTimes(2); // hold survives the foreground catch-up
+      expect(vi.getTimerCount()).toBe(1); // no second poll timer
+
+      // Returning replaces the timer. The next tick at 91 s is the
+      // first eligible poll at or after 90 s. Exactly one contacts read resumes there,
+      // so a hold that never lifts cannot pass.
+      const calendarBefore = calendarFetch.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(Date.now() - startedAt).toBe(91_000);
+      expect(contactsFetch.mock.calls.length).toBe(contactsAt61 + 1);
+      expect(contactsFetch).toHaveBeenCalledTimes(3);
+      expect(calendarFetch.mock.calls.length).toBe(calendarBefore + 1);
+      expect(vi.getTimerCount()).toBe(1);
+    } finally {
+      engine.stop();
+    }
+  });
+
   it('backs off grouped contacts when every domain fails and resumes on the first eligible poll', async () => {
     const { account, mockCollectionManager } = createMockAccount();
     const fetch = mockCollectionManager.fetch.mockRejectedValue(new Error('offline'));
