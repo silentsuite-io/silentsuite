@@ -111,15 +111,19 @@ def test_the_image_installs_only_checksum_pinned_alpine_packages_offline():
     expected_sources = [
         f"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/{apk_arch}/"
         f"{package}-{version}.apk /{target_arch}/{package}.apk"
-        for target_arch, apk_arch in (("amd64", "x86_64"), ("arm64", "aarch64"))
+        # Alpine publishes new package revisions separately for each architecture.
+        for target_arch, apk_arch, busybox, sqlite in (
+            ("amd64", "x86_64", "1.37.0-r34", "3.54.1-r1"),
+            ("arm64", "aarch64", "1.37.0-r32", "3.54.1-r0"),
+        )
         for package, version in (
-            ("busybox", "1.37.0-r32"),
-            ("busybox-binsh", "1.37.0-r32"),
-            ("ssl_client", "1.37.0-r32"),
+            ("busybox", busybox),
+            ("busybox-binsh", busybox),
+            ("ssl_client", busybox),
             ("libcrypto3", "3.5.10-r0"),
             ("libssl3", "3.5.10-r0"),
-            ("krb5-libs", "1.22.3-r0"),
-            ("sqlite-libs", "3.54.1-r0"),
+            ("krb5-libs", "1.22.4-r0"),
+            ("sqlite-libs", sqlite),
         )
     ]
     assert len(adds) == len(expected_sources)
