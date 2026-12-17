@@ -143,18 +143,18 @@ export function Header() {
         <h1 className="truncate text-sm font-semibold text-[rgb(var(--foreground))]">
           {title}
         </h1>
-      </div>
-
-      <div className="flex items-center gap-1">
-        {(!domain || presentation[domain]) && <SyncIndicator />}
         <span
           role="img"
           aria-label={chrome('e2eEncrypted')}
           title={chrome('e2eEncrypted')}
-          className="hidden [@container(min-width:38rem)]:flex px-1 text-success-500"
+          className="hidden [@container(min-width:38rem)]:flex shrink-0 text-success-500"
         >
           <Lock aria-hidden="true" className="h-4 w-4" />
         </span>
+      </div>
+
+      <div className="flex items-center gap-1">
+        {(!domain || presentation[domain]) && <SyncIndicator />}
         <ThemeToggle />
 
         {/* User menu */}

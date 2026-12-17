@@ -69,6 +69,7 @@ describe('Header route title', () => {
     expect(screen.getByText('long.address@example.test')).toHaveClass('hidden', '[@container(min-width:38rem)]:inline')
     expect(screen.queryByText(en.SharedChrome.e2eEncrypted)).toBeNull()
     const lock = screen.getByRole('img', { name: en.SharedChrome.e2eEncrypted })
+    expect(screen.getByRole('heading', { level: 1 }).nextElementSibling).toBe(lock)
     expect(lock).toHaveAttribute('title', en.SharedChrome.e2eEncrypted)
     expect(lock).toHaveClass('hidden', '[@container(min-width:38rem)]:flex')
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
