@@ -221,7 +221,8 @@ def test_auth_post_with_matching_origin_reaches_login():
     assert login.called
 
 
-def test_auth_post_shows_server_problem_instead_of_credentials_error():
+@patch("silentsuite_bridge.etebase_transport._probe_client_certificate", return_value=None)
+def test_auth_post_shows_server_problem_instead_of_credentials_error(probe):
     server, thread = _serve_one_auth_request()
     try:
         with patch(
@@ -241,6 +242,7 @@ def test_auth_post_shows_server_problem_instead_of_credentials_error():
         server.server_close()
         thread.join(timeout=5)
 
+    probe.assert_called_once_with("https://server.example.invalid")
     assert status == 401
     assert payload == {"success": False, "error": auth_browser.UNREACHABLE_MESSAGE}
     assert "server.example.invalid" not in payload["error"]

@@ -28,7 +28,7 @@ After SSL setup, this bridge profile serves every configured DAV listener (loopb
 ## Add Contacts Account
 
 1. In the dashboard, click **Copy** beside your account's **CalDAV/CardDAV URL**. It should look like `https://localhost:37358/you@example.com/`. Keep the port, account path and final slash.
-2. Open **System Settings > Internet Accounts > Add Account > Other > CardDAV Account**.
+2. Open **System Settings > Internet Accounts > Add Account**. If prompted for an email address, click **choose from a list**, scroll down and click **Add Other Account**. On older versions, choose **Other**. Select **CardDAV Account**.
 3. Choose **Manual** as the account type and fill in these fields.
 
    | Field | What to enter |
@@ -41,9 +41,9 @@ After SSL setup, this bridge profile serves every configured DAV listener (loopb
 
 ## Add Calendar Account
 
-Once Contacts syncs, go back to **System Settings > Internet Accounts > Add Account > Other**. Choose **CalDAV Account** and select **Manual**. Use the same full HTTPS DAV URL, account email and Bridge DAV password. Click **Sign In**.
+Repeat the steps above to open the list of account types. Choose **CalDAV Account** and select **Manual**. Use the same full HTTPS DAV URL, account email and Bridge DAV password. Click **Sign In**.
 
-Your SilentSuite calendars should appear in Calendar after the Bridge finishes syncing.
+Your SilentSuite calendars should appear in Calendar after the Bridge finishes syncing. To sync tasks, open the new CalDAV account in **Internet Accounts** and turn on **Reminders**.
 
 ## Running the Bridge at Login
 

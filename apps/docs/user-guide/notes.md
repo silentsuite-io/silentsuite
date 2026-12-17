@@ -56,7 +56,14 @@ To choose the notebook yourself, select the **+** on its row in the sidebar (**N
 - The default notebook and the notebook the list is narrowed to stay as they are. If the list is narrowed to another notebook, the new note opens but is not in the list until you select **All** or its notebook.
 - The button is turned off while you are offline, without an active subscription on the hosted service, while notes are still loading and while another note is being created.
 
-The words under the **New note** button, for example "in Personal Notes", name the notebook the next note goes to. They change when you narrow the list or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it shows the whole name, and a screen reader reads the whole name as the button's description. Nothing is shown there while the button is turned off for lack of a subscription, or when no notebook you can write to is shown. If that notebook is shared, other members can read the new note.
+**New note** has two parts. The left one creates a note in the notebook the right one names, for example "Personal Notes"; on a phone the right one shows that notebook as its color dot. The name changes when you narrow the list or set another default, and, while there is no default that is shown and can be written to, when you open a note. With **All** selected, no default and no note open, adding a writable notebook called Apples changes the destination from Trips to Apples because Apples comes first. A long name is cut short there; pointing at it while you are online shows the whole name, and a screen reader reads the whole name. If that notebook is shared, other members can read the new note.
+
+The right part opens a list of the notebooks you can write to (**New note in**), with a **Find a notebook** field. Choose one to create a single note there.
+
+- The default notebook and the notebook the list is narrowed to stay as they are. If the list is narrowed to another notebook, the new note opens but is not in the list until you select **All** or its notebook.
+- Hidden and read-only notebooks are not listed.
+- The right part is not shown when no notebook you can write to is shown, or without an active subscription on the hosted service.
+- Both parts are turned off while you are offline, while notes are still loading and while a note is being created. If the connection drops while the list is open, its notebooks are turned off and the list says why.
 
 ## Edit a Note
 
@@ -78,7 +85,7 @@ Images and other files cannot be added to a note yet. In these cases the note do
 
 Text files dropped on their own go in where you drop them. When you paste an image or a file that comes with text, such as its name or web address, the text goes in, as with any paste of text. Dragging an image from a web page works the same way in browsers that send its address as text, such as Firefox.
 
-Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. Notebook names in the sidebar, the notebook chips and the notebook menu are not marked this way.
+Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note** and the list it opens, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar, the notebook chips and the notebook menu are not marked this way.
 
 Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 
@@ -99,6 +106,10 @@ A label next to the editor shows **Unsaved changes**, **Saving…**, **Saved**, 
 ### Text That Was Not Saved
 
 Text that was not saved stays in this browser when you switch notes or leave Notes, and comes back when you open the note again. Text whose save was refused or failed is also kept, encrypted, in this browser's offline storage for your account, so it comes back after you reload the tab. It also comes back after you close the tab if you chose "Keep me signed in on this device" or use a self-hosted server. On the hosted service with that setting off (the default), opening SilentSuite in a new tab while you are online and no other tab is signed in to the same account signs you out and deletes the text. A tab the browser restores, or a duplicated tab, can keep the sign-in and the text (see [What a Signed-In Browser Keeps](./encryption-explained.md#what-a-signed-in-browser-keeps)). If the save was refused, you’ll see **Save as a copy**. If the save failed, SilentSuite tries again when you reopen the note. If you also tried to save a copy and the server didn’t confirm it, the copy may already exist. In that case, the editor waits for you to retry the copy. Reopened this way, the text counts as unsaved until it is saved or copied.
+
+When two SilentSuite tabs in this browser each have text for the same note that was not saved, this browser keeps the text of one tab only. The other tab keeps its text in that tab: closing or reloading it asks first in browsers that show that question (Safari on iPhone and iPad does not), **Log out** counts the note once, and **Save as a copy** still works there.
+
+In a browser without BroadcastChannel, such as Safari before 15.4, a tab learns only when you return to it that another tab stored its own text in place of that tab's, or discarded it. If you close the tab without returning to it, it does not ask.
 
 The key that encrypts this text is stored with it in this browser's profile, so while you are signed in, anyone who can use this browser profile, or who has a copy of its files, can read it. Logging out deletes it.
 
@@ -178,6 +189,7 @@ The sign-in page then says how many changes are kept and until when they can be 
 - **Signing in to another account**, or signing up, deletes them when that account opens in this browser, as does reloading a tab still signed in to another account. A sign-up left unfinished keeps them.
 - **A failed sign-in** keeps them.
 - **Delete now** deletes the changes it counted, after one confirmation, then says they were deleted. **Log out** deletes them too.
+  - Note text still open in another tab stays only in that tab, as [Text That Was Not Saved](#text-that-was-not-saved) describes, until that tab's own session ends, which keeps it again. The same is true when another account opening in this browser deletes the kept changes. In a browser without BroadcastChannel, that tab learns this only when you return to it.
   - Changes kept after it counted, for example when a session ends in another tab, stay kept, and the notice then shows them.
   - If a sign-in in another tab put them back first, to be sent, nothing is deleted, and the page says so.
 - They are deleted **30 days** after the session ended, the next time SilentSuite opens in this browser. Safari can delete them sooner: it deletes a website's storage after seven days of Safari use without a tap, click or key press on that website, unless on iPhone or iPad the website runs from the Home Screen.
@@ -216,6 +228,8 @@ In the web app, a save that conflicts is refused. The editor shows **Not saved**
 If **Save as a copy** finds that an earlier version of the copy already reached the server, your newer text goes onto the copy and is kept the same way until it is saved there. If the copy was changed somewhere else before this browser could confirm that your latest text reached it, **Save as a copy** says so and keeps your text, and the next **Save as a copy** makes a new copy.
 
 An edit made offline that conflicts is not sent when you reconnect. It stays in this browser, and a banner says it was not saved to the server because the note changed somewhere else after your edit, with **Retry** and **Discard** buttons. The same banner lists text whose save was refused online. If this browser cannot read its list of changes waiting to sync, for example because its storage failed, the banner says so and offers **Retry** instead of showing an empty list. If **Retry**, **Discard** or **Dismiss** does not finish while something is still listed, the banner says so, and what it lists is still on this device.
+
+**Discard** deletes that kept text from this browser. Text whose save was refused stays in any editor that still shows it, in this tab or another SilentSuite tab in this browser: closing that tab asks first in browsers that show that question, and **Log out** counts the note. In a browser without BroadcastChannel, another tab learns that the text is no longer kept only when you return to it.
 
 The Android app keeps both versions instead: the other version stays, and your text becomes a separate note whose title ends in "(conflicted copy)". See [Notes on Android](./apps/android.md#conflicts-and-unsynced-text).
 

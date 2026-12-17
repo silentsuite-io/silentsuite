@@ -450,7 +450,15 @@ def login_session(account_class, client_class, server_url, username, password, m
                 # The SDK's transport suffix varies with the OS/TLS backend.
                 # Only a verified alert from the fresh HTTPS connection is specific.
                 suffix = detail.rpartition("): ")[2].lower()
-                if any(marker in suffix for marker in ("channel closed", "tls", "eof", "connection reset")):
+                # etebase 0.32.1 can omit the cause entirely on a missing certificate.
+                no_cause = (
+                    detail.startswith("error sending request for url (")
+                    and detail.endswith(")")
+                    and "): " not in detail
+                )
+                if no_cause or any(
+                    marker in suffix for marker in ("channel closed", "tls", "eof", "connection reset")
+                ):
                     if alert := _probe_client_certificate(server_url):
                         raise ClientCertificateError(alert) from exc
             raise
