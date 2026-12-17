@@ -76,21 +76,27 @@ assert_original_bindings() {
 
 # Begin with the unchanged published archive and the installer it contains.
 archive="silentsuite-self-host-$PRIOR.tar.gz"
-"$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://github.com/silent-suite/silentsuite/releases/download/$PRIOR/$archive" -o "$FIXTURE_WORK/$archive"
-"$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://api.github.com/repos/silent-suite/silentsuite/releases/tags/$PRIOR" -o "$FIXTURE_WORK/prior-release.json"
+installer_path=$PATH
+if [ -n "${PRIOR_RELEASE:-}" ]; then
+  cp "$PRIOR_RELEASE/$archive" "$PRIOR_RELEASE/prior-release.json" "$FIXTURE_WORK/"
+  installer_path="$FIXTURE/prior-bin:$PATH"
+else
+  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://github.com/silent-suite/silentsuite/releases/download/$PRIOR/$archive" -o "$FIXTURE_WORK/$archive"
+  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://api.github.com/repos/silent-suite/silentsuite/releases/tags/$PRIOR" -o "$FIXTURE_WORK/prior-release.json"
+fi
 printf '75e423c08b9626ce420a9ec1f41480351899adefea6e69a88543fe18f73769e5  %s\n' "$FIXTURE_WORK/$archive" | sha256sum --check
 tar -xzf "$FIXTURE_WORK/$archive" -C "$FIXTURE_WORK"
 PUBLISHED="$FIXTURE_WORK/silentsuite-self-host-$PRIOR"
 "$FIXTURE_REAL_DOCKER" network create "$PROXY" >/dev/null
 export SILENTSUITE_DIR="$INSTALL" SILENTSUITE_DOMAIN=localhost SILENTSUITE_PROXY_NETWORK="$PROXY"
 setup_installer="shipped $PRIOR installer"
-if ! bash "$PUBLISHED/install.sh" --version "$PRIOR" > "$FIXTURE_WORK/install-log" 2> "$FIXTURE_WORK/install-error"; then
+if ! PATH="$installer_path" bash "$PUBLISHED/install.sh" --version "$PRIOR" > "$FIXTURE_WORK/install-log" 2> "$FIXTURE_WORK/install-error"; then
   # The legacy verifier can stop on the full release response with pipefail.
   # Its successor can install the same archive with the original config
   # generator and a fixed parser. The installed files are the prior release.
   grep -q 'Broken pipe' "$FIXTURE_WORK/install-error" || { cat "$FIXTURE_WORK/install-error" >&2; exit 1; }
   printf 'The published installer hit SIGPIPE on the live release response (%s bytes).\n' "$(wc -c < "$FIXTURE_WORK/prior-release.json")"
-  bash "$ROOT/self-host/install.sh" --version "$PRIOR" > "$FIXTURE_WORK/install-log"
+  PATH="$installer_path" bash "$ROOT/self-host/install.sh" --version "$PRIOR" > "$FIXTURE_WORK/install-log"
   setup_installer="candidate installer after the shipped installer hit SIGPIPE"
 fi
 unset SILENTSUITE_DIR SILENTSUITE_DOMAIN SILENTSUITE_PROXY_NETWORK
