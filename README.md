@@ -21,10 +21,18 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 
 ## One account for your day
 
-- **[Calendar](https://docs.silentsuite.io/user-guide/calendar)** — Check the week ahead, schedule recurring events and share a family calendar.
-- **[Tasks](https://docs.silentsuite.io/user-guide/tasks)** — Make a packing list on your laptop and check items off on your phone.
-- **[Contacts](https://docs.silentsuite.io/user-guide/contacts)** — Keep separate address books for work and home. Update a number once and sync it to Android.
-- **[Notes](https://docs.silentsuite.io/user-guide/notes)** — Write in Markdown, organize notes in notebooks and invite someone to a shared notebook.
+<picture>
+  <source media="(max-width: 720px) and (prefers-color-scheme: dark)" srcset="./.github/assets/tools-mobile-dark.png" />
+  <source media="(max-width: 720px)" srcset="./.github/assets/tools-mobile-light.png" />
+  <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/tools-dark.png" />
+  <img src="./.github/assets/tools-light.png" alt="Calendar with week and month views, tasks that sync to your phone, Markdown notes and favorite contacts" width="100%" />
+</picture>
+
+[Calendar](https://docs.silentsuite.io/user-guide/calendar) · [Tasks](https://docs.silentsuite.io/user-guide/tasks) · [Notes](https://docs.silentsuite.io/user-guide/notes) · [Contacts](https://docs.silentsuite.io/user-guide/contacts)
+
+### Inside a notebook
+
+Keep a packing list or weekend itinerary in Markdown. Invite someone to a notebook to share the plans without sharing your other notes.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./.github/assets/notes-dark.png" />
