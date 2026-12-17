@@ -147,10 +147,14 @@ export function Header() {
 
       <div className="flex items-center gap-1">
         {(!domain || presentation[domain]) && <SyncIndicator />}
-        <div className="hidden [@container(min-width:38rem)]:flex items-center gap-1 rounded-full bg-success-500/10 px-2 py-1">
-          <Lock className="h-3 w-3 text-success-500" />
-          <span className="text-[10px] font-medium text-success-500">{chrome('e2eEncrypted')}</span>
-        </div>
+        <span
+          role="img"
+          aria-label={chrome('e2eEncrypted')}
+          title={chrome('e2eEncrypted')}
+          className="hidden [@container(min-width:38rem)]:flex px-1 text-success-500"
+        >
+          <Lock aria-hidden="true" className="h-4 w-4" />
+        </span>
         <ThemeToggle />
 
         {/* User menu */}
