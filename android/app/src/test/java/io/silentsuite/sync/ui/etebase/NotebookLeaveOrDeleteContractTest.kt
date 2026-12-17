@@ -159,7 +159,11 @@ class NotebookLeaveOrDeleteContractTest {
         assertEquals("EditCollectionFragment.kt",
             mapOf(identity to 6, withScreen to 3, withApplication to 8, guard to 2, upload to 2),
             counts(edit, listOf(identity, withScreen, withApplication, guard, upload)))
-        assertEquals("CollectionMembersFragment.kt", mapOf(identity to 7, withScreen to 6, withApplication to 4),
+        // The eighth read scopes the sharing check to this account before the invitation dialog opens.
+        val invite = members.substringAfter("private fun addMemberClicked() {").substringBefore("View.inflate(")
+        assertTrue(invite.contains("val generation = $identity?.creationId ?: return"))
+        assertTrue(invite.contains("if (HostedPlan.forId(generation).free.value != null)"))
+        assertEquals("CollectionMembersFragment.kt", mapOf(identity to 8, withScreen to 6, withApplication to 4),
             counts(members, listOf(identity, withScreen, withApplication)))
     }
 

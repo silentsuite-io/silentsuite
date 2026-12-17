@@ -97,6 +97,19 @@ An initial anonymous `401 Unauthorized` followed by a successful authenticated r
 
 macOS may limit sync to recent events. Open **Calendar > Settings > Accounts**, select your DAV account, and check the sync range.
 
+### Contacts says it cannot verify your account name or password
+
+Try **Manual** with the full HTTPS address first. On macOS 27, **Advanced** can omit the port when it connects, even if you filled in **Port**. If you use Advanced, enter the port in both places. For example, for `https://localhost:37358/you@example.com/`, enter the following.
+
+| Field | Value |
+| --- | --- |
+| Server Address | `localhost:37358` |
+| Server Path | `/you@example.com/` |
+| Port | `37358` |
+| Use SSL | On |
+
+Use your own account path and the port shown by Bridge. Use the same username and Bridge DAV password as in Manual setup.
+
 ### Apple Internet Accounts still fails during principal discovery
 
 If setup stalls, note whether you tried CardDAV or CalDAV and which account type you selected. For that attempt, share only the `method`, `target`, `level` (Depth) and `status` fields from each `DAV request completed` line in order. For example, a redirect and a successful login challenge might look like this.

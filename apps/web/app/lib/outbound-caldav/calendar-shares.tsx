@@ -204,7 +204,7 @@ export function CalendarShareForm({ session, onBusy }: { session: Session; onBus
   </div>
 }
 
-export function CalendarShareList({ session, grants, canConfirm }: { session: Session; grants: ListedGrant[]; canConfirm: boolean }) {
+export function CalendarShareList({ session, grants, canConfirm, revokeOnly = false }: { session: Session; grants: ListedGrant[]; canConfirm: boolean; revokeOnly?: boolean }) {
   const hosted = useHostedEnabled(session)
   const [revoke, setRevoke] = useState<ListedGrant>()
   const [review, setReview] = useState<{ grant: CalendarGrant; calendars: Calendar[] }>()
@@ -219,7 +219,7 @@ export function CalendarShareList({ session, grants, canConfirm }: { session: Se
   }, [session, hosted, canConfirm])
   async function run(write: boolean, action: (scope: Scope) => Promise<void>) {
     if (pending.current) return
-    const scope = openOwnerScope(session, write ? 'write' : 'manual')
+    const scope = openOwnerScope(session, write ? 'write' : revokeOnly ? 'revoke' : 'manual')
     pending.current = scope
     setWorking(true)
     setMessage('')

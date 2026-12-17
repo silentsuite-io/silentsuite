@@ -411,6 +411,7 @@ jobs:
             tests/fixtures/self-host-backup/harness.sh \
             tests/fixtures/self-host-upgrade/harness.sh \
             tests/fixtures/self-host-upgrade/bin/docker \
+            tests/fixtures/self-host-upgrade/prior-bin/curl \
             tests/fixtures/self-host-upgrade/bin/curl \
             self-host/close-signups.sh \
             scripts/self-host-image-smoke.sh \
@@ -484,13 +485,37 @@ jobs:
       contents: read
 
     steps:
+      # Keep the read token out of the checkout, installer and Docker fixture.
+      - name: Fetch published upgrade inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/prior-release"
+          cd "$RUNNER_TEMP/prior-release"
+          repo=repos/silentsuite-io/silentsuite
+          tag=v0.5.23-beta
+          archive="silentsuite-self-host-$tag.tar.gz"
+          echo "Fetching release metadata for $tag"
+          # The published installer expects indented JSON.
+          gh api "$repo/releases/tags/$tag" |
+            jq -e --arg tag "$tag" 'select(.tag_name == $tag and .draft == false)' > prior-release.json
+          for asset in "$archive" "$archive.sha256" server-image.json; do
+            echo "Fetching $asset"
+            id=$(jq -er --arg name "$asset" '[.assets[] | select(.name == $name)] | select(length == 1) | .[0].id | numbers' prior-release.json)
+            gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$id" > "$asset"
+          done
+          echo "Fetching source commit comparison for $tag"
+          commit=$(jq -er '.sourceCommit | select(test("^[0-9a-f]{40}$"))' server-image.json)
+          gh api "$repo/compare/$commit...$tag" > comparison.json
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Exercise upgrades and the shipped recovery instructions
-        run: tests/fixtures/self-host-upgrade/harness.sh
+        run: PRIOR_RELEASE="$RUNNER_TEMP/prior-release" tests/fixtures/self-host-upgrade/harness.sh
 
   self-host-image:
     name: Self-Host Image (${{ matrix.platform }})

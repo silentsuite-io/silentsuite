@@ -139,7 +139,13 @@ function publish(core: Core, local: Proposal[], unavailable: boolean) {
 }
 
 /** Independent of native provisioning and domain caches, including the default calendar. */
+function canWriteConnected() {
+  const account = useAuthStore.getState()
+  return account.hostedPlan !== 'free' && account.canWrite()
+}
+
 export async function refreshConnectedCalendars() {
+  if (useAuthStore.getState().hostedPlan === 'free') return resetConnectedCalendars()
   if (!androidDomainVisible('calendar')) return
   const ticket = ++generation
   const owner = boundary()
@@ -185,7 +191,7 @@ export async function refreshConnectedCalendars() {
     return
   }
   check()
-  if (ticket !== generation) return
+  if (ticket !== generation || useAuthStore.getState().hostedPlan === 'free') return
   const engine = useEtebaseStore.getState().syncEngine
   for (const id of next.keys()) if (!snapshots.has(id)) engine?.trackCollection(core.EXTERNAL_CALDAV_TYPE, id.slice(7))
   for (const id of snapshots.keys()) if (!next.has(id)) engine?.untrackCollection(id.slice(7))
@@ -204,7 +210,7 @@ export async function saveConnectedEvent(action: 'create' | 'update' | 'delete',
   snapshotOwner.check()
   const snapshot = snapshots.get(calendarId)
   const base = opened.get(event)
-  if (!snapshot || !useAuthStore.getState().canWrite() || (action !== 'create' && (!base || base.epoch !== guard.accountEpoch ||
+  if (!snapshot || !canWriteConnected() || (action !== 'create' && (!base || base.epoch !== guard.accountEpoch ||
       base.snapshot.collection.uid !== snapshot.collection.uid || base.snapshot.header.connectionId !== snapshot.header.connectionId || base.snapshot.control.epoch !== snapshot.control.epoch ||
       base.snapshot.control.ownerHostId !== snapshot.control.ownerHostId))) throw new Error('Reopen the event before editing.')
   const current = useConnectedCalendars.getState().events.find(e => e.id === event.id)
@@ -224,7 +230,7 @@ export async function saveConnectedEvent(action: 'create' | 'update' | 'delete',
   try {
     inserted = !!sealed && await insertIfNoOutstanding({ ...entry, sealed }, guard, () => {
       check()
-      return snapshots.get(calendarId) === snapshot && useAuthStore.getState().canWrite()
+      return snapshots.get(calendarId) === snapshot && canWriteConnected()
     })
   } catch (err) {
     // Storage that did not take the draft (a full disk) is said in the dialog's words, not the browser's.
@@ -256,7 +262,7 @@ export async function replayConnectedIntent(entry: QueueEntry, guard: OfflineQue
   assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
   const core = await import('@silentsuite/core')
   check()
-  if (entry.accountFingerprint !== guard.accountFingerprint || entry.collectionType !== 'calendar' || !isConnectedId(entry.collectionUid) || !useAuthStore.getState().canWrite()) throw new ReplayNotConfirmedError('Calendar draft paused.')
+  if (entry.accountFingerprint !== guard.accountFingerprint || entry.collectionType !== 'calendar' || !isConnectedId(entry.collectionUid) || !canWriteConnected()) throw new ReplayNotConfirmedError('Calendar draft paused.')
   const collection = await core.getCollection(account, entry.collectionUid!.slice(7))
   check()
   const snapshot = await core.readReplicaCalendar(account, collection, check)
@@ -280,7 +286,7 @@ export async function replayConnectedIntent(entry: QueueEntry, guard: OfflineQue
     }
     if (disposition) await op.setContent(core.operationFrame({ ...body, state: disposition }))
     check()
-    if (!useAuthStore.getState().canWrite()) throw new ReplayNotConfirmedError('Calendar draft paused.')
+    if (!canWriteConnected()) throw new ReplayNotConfirmedError('Calendar draft paused.')
     const deps = [snapshot.collection.item, snapshot.controlItem]
     if (target) deps.push(target.item)
     // The collection stoken also covers membership changes since the audience check.
@@ -333,7 +339,7 @@ export async function resolveConnectedConflict(proposal: Proposal, apply: boolea
   }
   await entry.item.setContent(core.operationFrame({ ...proposal.body, state: 'discarded' }))
   check()
-  if (!useAuthStore.getState().canWrite()) throw new Error('Calendar is read-only.')
+  if (!canWriteConnected()) throw new Error('Calendar is read-only.')
   const stoken = current.collection.stoken
   if (!stoken) throw new Error('Refresh the connected calendar.')
   await current.manager.transaction(writes, deps, { stoken })

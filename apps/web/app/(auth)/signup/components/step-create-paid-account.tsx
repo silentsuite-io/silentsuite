@@ -76,15 +76,19 @@ export function StepCreatePaidAccount({
   continuation = 'payment-confirmed',
   initialData,
   accountReady = false,
+  free = false,
+  retryFree,
 }: {
   email: string
-  onNext: (data: PaidAccountFormData) => Promise<void>
+  onNext: (data: PaidAccountFormData, premium?: boolean) => Promise<void>
   initialError?: string | null
   initialData?: PaidAccountFormData
   /** Verified signup chooses a password once; the parent retains it only in memory. */
   continuation?: 'payment-confirmed' | 'payment-return' | 'verified-no-card'
   /** This browser already created the account: ask for its existing password and sign in. */
   accountReady?: boolean
+  free?: boolean | null
+  retryFree?: () => Promise<void>
 }) {
   const passwordOnly = continuation === 'verified-no-card' || accountReady
   const [submitError, setSubmitError] = useState<string | null>(initialError ?? null)
@@ -113,7 +117,8 @@ export function StepCreatePaidAccount({
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {continuation === 'verified-no-card'
-            ? <>Your email is verified. Choose a password, then select a trial or payment option for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>.</>
+            ? free !== false ? <>Your email is verified. Choose a password for {email}.</>
+              : <>Your email is verified. Choose a password, then select a trial or payment option for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>.</>
             : accountReady
             ? <>Your account is already created. Enter the password you chose for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span> to continue.</>
             : continuation === 'payment-return'
@@ -122,13 +127,16 @@ export function StepCreatePaidAccount({
         </p>
       </div>
 
-      <form onSubmit={handleSubmit(async (data) => {
+      <form onSubmit={handleSubmit(async (data, event) => {
         if (submittingRef.current) return
         submittingRef.current = true
         setSubmitError(null)
         setIsSubmitting(true)
         try {
-          await onNext(passwordOnly ? { ...data, confirmPassword: data.password } : data)
+          const values = passwordOnly ? { ...data, confirmPassword: data.password } : data
+          const submitter = (event?.nativeEvent as SubmitEvent | undefined)?.submitter
+          if (submitter?.getAttribute('value') === 'premium') await onNext(values, true)
+          else await onNext(values)
         } catch (err) {
           if (!isMfaLoginCancelled(err)) setSubmitError(err instanceof Error ? err.message : 'Could not create account. Please try again.')
         } finally {
@@ -194,9 +202,21 @@ export function StepCreatePaidAccount({
           </div>
         )}
 
-        <Button type="submit" disabled={!isValid || isSubmitting} className="w-full">
-          {isSubmitting ? (accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? 'Continue to trial options' : accountReady ? 'Sign in and continue' : 'Create account and continue'}
-        </Button>
+        {free === null && <div role="alert" className="space-y-2 text-sm">
+          <p>We couldn’t check whether Free signup is available. Try again or view Premium options.</p>
+          <Button type="button" className="w-full" disabled={isSubmitting} onClick={async () => {
+            if (submittingRef.current) return
+            submittingRef.current = true
+            setIsSubmitting(true)
+            try { await retryFree?.() } finally { submittingRef.current = false; setIsSubmitting(false) }
+          }}>Retry Free availability</Button>
+        </div>}
+        {free !== null && <Button type="submit" disabled={!isValid || isSubmitting} className="w-full">
+          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (free ? 'Continue with Free' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
+        </Button>}
+        {free !== false && <Button type="submit" value="premium" variant="outline" className="w-full" disabled={!isValid || isSubmitting}>
+          View Premium options
+        </Button>}
       </form>
     </div>
   )

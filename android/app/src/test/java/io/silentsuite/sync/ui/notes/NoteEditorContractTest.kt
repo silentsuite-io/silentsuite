@@ -264,7 +264,9 @@ class NoteEditorContractTest {
         // read answers that the note changed, and the screen loads it again.
         assertTrue(function("readMove").contains("DeleteAnswer.CHANGED -> MoveAnswer.CHANGED"))
         assertTrue(screen.contains("if (step.answer == NoteEditorViewModel.MoveAnswer.CHANGED) model.reload()"))
-        assertTrue(onIo.contains("if (!into.writable) return MoveAnswer.TARGET_GONE to null"))
+        assertTrue(function("moveTargets").contains("canMoveInto(it.col.uid)"))
+        val targetGuard = "if (!into.writable || !canMoveInto(target.uid)) return MoveAnswer.TARGET_GONE to null"
+        assertTrue(onIo.indexOf(targetGuard) in 0 until onIo.indexOf("into.itemMgr.create("))
         // The copy takes the item's text and raw metadata as they are, before the original is marked deleted: a move is
         // not an edit, and other clients' fields go across byte for byte.
         assertTrue(onIo.contains("val made = into.itemMgr.create(ItemMetadata(), content)"))

@@ -2127,6 +2127,24 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().isDegraded()).toBe(false)
     })
 
+    it('keeps only confirmed Free restrictions on a cold offline start, without extending admission', async () => {
+      const key = 'silentsuite-hosted-validation-session'
+      const validatedAt = Date.now() - 10_000
+      sessionStorage.setItem(key, JSON.stringify({ userId: 'user-1', rememberDevice: false, validatedAt }))
+      seedStore({ user: { id: 'user-1', email: '', isAdmin: false, planId: null } })
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'none', hostedPlan: 'free' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({ validatedAt, free: true })
+      seedStore({ user: null, subscriptionStatus: null, hostedPlan: null })
+      secureStore['etebase_session'] = 'fake-session-data'
+      vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      await useAuthStore.getState().restoreSession()
+      expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, subscriptionStatus: 'billing_unavailable', hostedPlan: 'free' })
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'active', hostedPlan: 'premium' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({ userId: 'user-1', rememberDevice: false, validatedAt })
+    })
+
     it('restoreSession enters degraded mode on network error with etebase session and validation marker', async () => {
       secureStore['etebase_session'] = 'fake-session-data'
       sessionStorage.setItem('silentsuite-hosted-validation-session', JSON.stringify({ userId: 'user-1', rememberDevice: false, validatedAt: Date.now() }))
@@ -2347,6 +2365,20 @@ describe('useAuthStore', () => {
     afterEach(() => {
       releaseLogoutGeneration()
       localStorage.removeItem(LOGOUT_GENERATION_KEY)
+    })
+
+    it('allows Free after expiry only on explicit billing evidence and retains it through a network failure', async () => {
+      seedStore({ user: { ...userU, planId: 'free' }, subscriptionStatus: 'expired', hostedPlan: null })
+      expect(useAuthStore.getState().canWrite()).toBe(false)
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'expired', hostedPlan: 'free' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().canWrite()).toBe(true)
+      vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().hostedPlan).toBe('free')
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'expired' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().canWrite()).toBe(false)
     })
 
     it('[RED] isReadOnly is true for trialing with hostedAccess trial_ended', () => {

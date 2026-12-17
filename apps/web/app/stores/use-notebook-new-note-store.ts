@@ -7,7 +7,8 @@ import { create } from 'zustand'
  * buttons off.
  */
 interface NotebookNewNoteState {
+  atLimitFor: ((notebookId: string) => boolean) | null
   createInNotebook: ((notebookId: string) => void) | null
 }
 
-export const useNotebookNewNoteStore = create<NotebookNewNoteState>()(() => ({ createInNotebook: null }))
+export const useNotebookNewNoteStore = create<NotebookNewNoteState>()(() => ({ createInNotebook: null, atLimitFor: null }))

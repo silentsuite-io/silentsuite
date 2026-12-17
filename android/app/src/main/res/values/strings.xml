@@ -1201,5 +1201,26 @@
     <string name="subscription_check_warning">Unable to verify subscription — sync continues</string>
     <string name="collection_save_error">The collection could not be saved.</string>
     <string name="collection_metadata_save_error">Collection metadata could not be saved safely.</string>
+
+    <!-- Hosted plan -->
+    <string name="hosted_free">Free</string>
+    <string name="hosted_stale">Your selection changed. Review it before choosing again.</string>
+    <string name="hosted_storage">Free · %1$d%% storage used</string>
+    <string name="hosted_limit">Plan limit reached · Check sync</string>
+    <string name="hosted_paused">Make this collection editable before saving changes.</string>
+    <string name="hosted_collection">Free includes one collection of each type.</string>
+    <string name="hosted_sharing">Sending invitations requires Premium.</string>
+    <string name="hosted_incoming">Free includes one shared collection from someone else.</string>
+    <string name="hosted_birthdays">The birthdays calendar requires Premium.</string>
+    <string name="hosted_notes">Free includes ten notes across your notebooks. Delete a note and sync to make room.</string>
+    <string name="hosted_choose">Make editable</string>
+    <string name="hosted_confirm">This replaces your current Free selection across devices. Changes to the previous selection will stop syncing. Sharing permissions still apply.</string>
+    <string name="hosted_selected">Selection updated</string>
+    <string name="hosted_failed">Could not confirm your selection. Sync and try again.</string>
+    <string name="hosted_pick_notes">Free includes ten editable notes. Tap to choose which ones you can edit across devices.</string>
+    <string name="hosted_pick_title">Choose up to ten notes</string>
+    <string name="hosted_choice_failed">Could not confirm your choices. Pull down to sync and review them before trying again.</string>
+    <string name="hosted_choices_read_only">Note choices are read-only. Pull down to sync. If still locked, choose your notes in the web app under Settings › Subscription, then sync again.</string>
+
     <string name="sync_items_pending">Items waiting to sync: %1$d. Sync will retry them.</string>
 </resources>

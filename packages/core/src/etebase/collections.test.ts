@@ -1,6 +1,7 @@
 import * as Etebase from 'etebase';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { setCollectionKeyPinStore } from './collection-key-pins.js';
+import { SyncReadTimeoutError } from './sync.js';
 import {
   createItem,
   deleteCollection,
@@ -30,6 +31,30 @@ describe('listCollections', () => {
     expect(collectionManager.list).toHaveBeenCalledTimes(1);
     expect(collectionManager.list).toHaveBeenCalledWith('etebase.vevent');
     expect(collections).toEqual([active, legacyActive]);
+  });
+
+  it('fails a listing whose page never settles within pageTimeoutMs and admits nothing', async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseLate!: (page: unknown) => void;
+      const collectionManager = {
+        list: vi.fn()
+          .mockResolvedValueOnce({ data: [{ uid: 'first' }], done: false, stoken: 'page-2' })
+          .mockReturnValueOnce(new Promise((resolve) => { releaseLate = resolve; })),
+      };
+      const account = { getCollectionManager: vi.fn().mockReturnValue(collectionManager) };
+      const listing = listCollections(account as any, 'etebase.vcard', { pageTimeoutMs: 30_000 });
+      const failed = expect(listing).rejects.toBeInstanceOf(SyncReadTimeoutError);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(collectionManager.list).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await failed;
+      releaseLate({ data: [{ uid: 'late' }], done: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(collectionManager.list).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('returns sharing approvals and External CalDAV replicas only to a listing of their own type', async () => {

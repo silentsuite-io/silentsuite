@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
 import { describe, it, expect, afterEach, beforeEach, onTestFinished, vi } from 'vitest'
-import { openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
+import { CONTACTS_REQUEST_TIMEOUT_MS, openHeldNoteRecords, useEtebaseStore } from '../use-etebase-store'
 import { useCalendarStore } from '../use-calendar-store'
 import { useCalendarListStore } from '../use-calendar-list-store'
 import { useTaskListStore } from '../use-task-list-store'
@@ -2129,6 +2129,44 @@ describe('useEtebaseStore.refreshCollection', () => {
       isInitialized: false,
       syncEngine: null,
     })
+  })
+
+  it('fails a stalled contacts refresh after the request timeout and ignores its late result', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    const kept = mockItem('kept', 'kept contact')
+    let release!: (page: { data: any[]; stoken: null; done: true }) => void
+    const list = vi.fn(() => new Promise<{ data: any[]; stoken: null; done: true }>((resolve) => { release = resolve }))
+    const account = {
+      getCollectionManager: () => ({
+        fetch: vi.fn(async (uid: string) => ({ uid })),
+        getItemManager: () => ({ list }),
+      }),
+    }
+    useEtebaseStore.setState({
+      account: account as any,
+      collections: { calendar: [], tasks: [], contacts: [{ uid: 'book' }] as any[], notes: [], preferences: [] },
+      itemCache: new Map([['kept', kept]]),
+      itemTypeMap: new Map([['kept', 'contacts']]),
+      itemCollectionMap: new Map([['kept', 'book']]),
+      isInitialized: true,
+      domainLoadState: loadedDomainLoadState(),
+      syncEngine: null,
+    })
+
+    const refresh = useEtebaseStore.getState().refreshCollection('contacts')
+    await vi.waitFor(() => expect(list).toHaveBeenCalled())
+    await vi.advanceTimersByTimeAsync(CONTACTS_REQUEST_TIMEOUT_MS)
+    await refresh
+
+    expect(useEtebaseStore.getState().domainLoadState.contacts).toBe('failed')
+    expect(useEtebaseStore.getState().itemCache.get('kept')).toBe(kept)
+
+    release({ data: [mockItem('late', 'late contact')], stoken: null, done: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useEtebaseStore.getState().domainLoadState.contacts).toBe('failed')
+    expect(useEtebaseStore.getState().itemCache.has('late')).toBe(false)
+    expect(useEtebaseStore.getState().itemCache.get('kept')).toBe(kept)
   })
 
   it('refreshes one concrete collection without removing same-type items from others', async () => {

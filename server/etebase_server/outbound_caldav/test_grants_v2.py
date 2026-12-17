@@ -94,6 +94,34 @@ def test_upgrade_preserves_legacy_lease_and_database_defaults(owner):
         Grant.objects.update(contract_version=2, expected_count=1)
 
 
+@pytest.mark.parametrize("revoke", [False, True])
+def test_free_pauses_mixed_shares_and_upgrade_respects_revocation(sharing, owner, hosted, monkeypatch, revoke):
+    from etebase_server.fastapi import hosted as plans
+
+    _, source, headers = owner
+    body = selection(source, hosted, destination=1)
+    issued = create(sharing, headers, body)
+    grant_id = issued["grant"]["id"]
+    credentials = issued["username"], issued["password"]
+    activate(sharing, headers, issued["grant"])
+    assert dav_store.authenticate(*credentials, version=2) == grant_id
+
+    monkeypatch.setattr(plans, "plan", lambda pk: "free")
+    assert dav_store.authenticate(*credentials, version=2) is None
+    listed = sharing.get(ROOT, headers=headers)
+    assert [grant["id"] for grant in listed.json()["grants"]] == [grant_id]
+    denied = sharing.post(ROOT, headers=headers, json=body)
+    assert denied.status_code == 403
+    assert denied.json()["code"] == "hosted_limit"
+    if revoke:
+        assert sharing.delete(f"{ROOT}/{grant_id}", headers=headers).status_code == 204
+
+    monkeypatch.setattr(plans, "plan", lambda pk: "premium")
+    remaining = sharing.get(ROOT, headers=headers).json()["grants"]
+    assert [grant["id"] for grant in remaining] == ([] if revoke else [grant_id])
+    assert dav_store.authenticate(*credentials, version=2) == (None if revoke else grant_id)
+
+
 @pytest.mark.parametrize("destination", [0, 1])
 def test_version_isolation_and_rollback(sharing, owner, hosted, settings, destination):
     _, source, headers = owner

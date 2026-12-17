@@ -72,25 +72,34 @@ final class SignIn: XCTestCase {
     }
 
     func testHosted() throws {
+        hostedStage = "login"
         try login("hosted")
+        hostedStage = "calendar"
         calendar()
         shot("Calendar")
+        hostedStage = "editor"
         web.buttons.matching(identifier: "New event").firstMatch.tap()
         let title = web.textFields.matching(identifier: "Event title").firstMatch
         ready(title)
         // The editor can open before the first sync has populated its writable calendars.
+        hostedStage = "writableCalendar"
         ready(web.buttons["Fixture calendar"])
+        hostedStage = "eventEntry"
         title.tap()
         title.typeText("Lunch")
         let done = web.buttons.matching(identifier: "Done").firstMatch
         XCTAssertTrue(done.wait(for: \.isEnabled, toEqual: true, timeout: 15))
         XCTAssertEqual(title.value as? String, "Lunch")
+        hostedStage = "saveEvent"
         title.typeText("\n")
         XCTAssertTrue(title.waitForNonExistence(timeout: 15))
+        hostedStage = "relaunch"
         app.terminate()
         app.launchArguments = ["-checkStorage"]
         app.launch()
+        hostedStage = "storage"
         verifyStorage()
+        hostedStage = "restoredCalendar"
         calendar()
     }
 
@@ -113,12 +122,13 @@ final class SignIn: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [checked], timeout: 45), .completed)
     }
 
+    private var hostedStage: String?
     private var recoveryStage: String?
 
     override func record(_ issue: XCTIssue) {
-        if let stage = recoveryStage {
+        if let stage = hostedStage ?? recoveryStage {
             let marker = XCTAttachment(string: "")
-            marker.name = "RecoveryStage-" + stage
+            marker.name = (hostedStage == nil ? "RecoveryStage-" : "HostedStage-") + stage
             marker.lifetime = .keepAlways
             add(marker)
         }

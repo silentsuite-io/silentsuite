@@ -18,6 +18,9 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.HostedPlan
+import io.silentsuite.sync.birthdays.BirthdayCollections
+import io.silentsuite.sync.ui.etebase.CollectionLifecycleIdentity
 import io.silentsuite.sync.ui.ActiveAccountManager
 import io.silentsuite.sync.ui.NotesRemovalNotice
 import io.silentsuite.sync.utils.AndroidCompat
@@ -395,10 +398,14 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
             checkpoint()
             val manager = etebase.collectionManager
             val required = Constants.COLLECTION_TYPES.toList()
+            val hosted = expectedCreationId?.let { HostedPlan.forId(it) }
+            var release: Pair<String, Long>? = null
             val reconciliation = CollectionReconciliation.reconcile(required,
                 refresh = {
                 checkpoint()
                 val byUid = linkedMapOf<String, CollectionEligibility.Collection>()
+                val generated = mutableSetOf<String>()
+                release = null
                 var stoken: String? = null
                 var done = false
                 var pages = 0
@@ -409,6 +416,11 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
                     val chunk = manager.list(Constants.COLLECTION_TYPES, FetchOptions().stoken(previousToken).limit(PAGE_SIZE))
                     synchronized(cache) { cache.admitCollections(manager, chunk.data.toList()) }
                     chunk.data.forEach {
+                        if (hosted?.free?.value != null && it.collectionType == Constants.ETEBASE_TYPE_CALENDAR) {
+                            generated.remove(it.uid)
+                            if (!it.isDeleted && it.verify() && BirthdayCollections.marker(it) != null)
+                                generated.add(it.uid)
+                        }
                         byUid[it.uid] = CollectionEligibility.Collection(
                             type = it.collectionType,
                             writable = it.accessLevel != CollectionAccessLevel.ReadOnly,
@@ -421,10 +433,37 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
                     if (!done && (stoken == null || stoken == previousToken))
                         throw IllegalStateException("Collection inventory token did not progress")
                 }
+                val plan = hosted?.free?.value
+                if (plan != null && generated.isNotEmpty()) {
+                    val calendars = byUid.values.filter { !it.removed && it.type == Constants.ETEBASE_TYPE_CALENDAR }
+                    val sole = plan.soleBirthday(calendars.mapTo(HashSet()) { it.uid }, generated)
+                    if (sole != null) {
+                        if (sole in plan.editable) release = sole to plan.revision
+                        // A shared calendar cannot replace the personal calendar we are about to create.
+                        calendars.forEach { byUid[it.uid] = it.copy(writable = false) }
+                    }
+                }
                 byUid.values.toList().also { inventory ->
                     qualifyingCollectionTypes = CollectionEligibility.qualifyingTypes(inventory, required.toSet())
                     integrationCollectionTypes = CollectionEligibility.activeTypes(inventory, required.toSet())
                     inventoryLoaded = true
+                }
+            }, beforeCreate = { type ->
+                val pending = release
+                if (type != Constants.ETEBASE_TYPE_CALENDAR || pending == null) true
+                else {
+                    checkpoint()
+                    val identity = CollectionLifecycleIdentity.existing(account, requireNotNull(expectedCreationId),
+                        pending.first, Constants.ETEBASE_TYPE_CALENDAR)
+                    try {
+                        hosted?.select(context, identity, pending.second, vacate = true) == HostedPlan.Selection.CONFIRMED
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // An unknown release result is not grounds for retrying or removing the account.
+                        checkpoint()
+                        false
+                    }
                 }
             }, createAndCache = { type ->
                 checkpoint()
@@ -434,7 +473,12 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
                 }
                 val created = manager.create(type, metadata, "")
                 checkpoint()
-                manager.upload(created)
+                try {
+                    manager.upload(created)
+                } finally {
+                    // A lost response can also have advanced the account revision.
+                    if (hosted?.free?.value != null) hosted.inventoryChanged()
+                }
                 // Cache failure is an uncertain result; the coordinator refreshes remotely before retrying.
                 checkpoint()
                 synchronized(cache) { cache.collectionSet(manager, created) }

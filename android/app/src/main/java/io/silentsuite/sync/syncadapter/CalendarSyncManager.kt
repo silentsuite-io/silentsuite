@@ -8,6 +8,7 @@
 
 package io.silentsuite.sync.syncadapter
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.content.Context
 import android.content.SyncResult
@@ -56,6 +57,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         val type = io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE
         if (!localCalendar().linked && cachedCollection.collectionType == Constants.ETEBASE_TYPE_CALENDAR) return null
         if (!localCalendar().linked || cachedCollection.collectionType != type) return ProviderOutcome.SKIPPED
+        if (accountCreationId?.let { HostedPlan.forId(it).free.value } != null) return ProviderOutcome.SKIPPED
         val file = etebaseLocalCache.replicaJournalFile(remote.toString(), accountCreationId, cachedCollection.col.uid)
         return io.silentsuite.sync.externalcaldav.ReplicaMembership(requireNotNull(file.parentFile)).use { links ->
             val revision = links.revision(cachedCollection.col.uid)
@@ -85,6 +87,10 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         synchronized(etebaseLocalCache) { etebaseLocalCache.admitCollections(colMgr, listOf(fresh)) }
         val content = fresh.content
         val marker = BirthdayCalendar.markerState(content)
+        if (marker == BirthdayCalendar.MarkerState.ACTIVE && accountCreationId?.let { HostedPlan.forId(it).free.value } != null) {
+            localCalendar().updateRetiredVisibility(true)
+            return false
+        }
         if (marker == BirthdayCalendar.MarkerState.RETIRED) {
             // A retired Birthdays calendar is never synced; the calendar list skips it, and this catches a
             // listing that was not yet up to date. Nothing is downloaded, uploaded or replayed, and local
@@ -117,6 +123,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
      */
     override fun afterUpload(uploaded: List<Pair<Item, UploadedChange>>) {
         val origin = SchedulingControlHttp.origin(remote) ?: return
+        if (accountCreationId?.let { HostedPlan.forId(it).free.value } != null) return
         val token = sessionToken.tokenFor(origin) ?: return
         val calendar = cachedCollection.col.uid
         SchedulingBusyAdd.afterUpload(calendar, uploaded.map { it.second },

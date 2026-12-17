@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useState, type ReactNode } from 'react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { verifiedNativeOrigin } from './control'
@@ -28,6 +29,8 @@ export function ExternalSharingLink({ children }: { children?: (options?: Extern
 
 export function ExternalSharingSetting() {
   const account = useHydratedNativeAccount()
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  if (free) return <Link className={manageButton} href="/settings/external-sharing">Manage existing shares</Link>
   if (!account || !verifiedNativeOrigin(account.serverUrl)) return <SharingPreference checked={false} />
   return <AccountSharingPreference />
 }

@@ -44,11 +44,18 @@ async function dropKeptCopy(keptId: string): Promise<void> {
   }
 }
 
-let activeManualSyncEpoch: number | null = null
+let reconnectEpoch: number | null = null
+let activeManualSync: { epoch: number; foreground: boolean } | null = null
+
+/** A full refresh already owns connected calendar discovery as well as the poll. */
+export function isFullRefreshPending(epoch: number) {
+  return reconnectEpoch === epoch || (activeManualSync?.epoch === epoch && !activeManualSync.foreground)
+}
+
 let activePollRecovery: { epoch: number; promise: Promise<void> } | null = null
 
 export function runPollRecovery(epoch: number, recover: () => Promise<void>) {
-  if (!useSyncStore.getState().isOnline || activeManualSyncEpoch === epoch || activePollRecovery?.epoch === epoch) return
+  if (!useSyncStore.getState().isOnline || activeManualSync?.epoch === epoch || activePollRecovery?.epoch === epoch) return
   const operation = {
     epoch,
     promise: recover().catch((err) => {
@@ -110,7 +117,7 @@ interface SyncActions {
    * Trigger a real sync cycle via the SyncEngine.
    * Falls back to a brief visual indicator if no SyncEngine is available.
    */
-  simulateSyncCycle: (source?: 'background-recovery') => void
+  simulateSyncCycle: (source?: 'background-recovery' | 'foreground', current?: () => boolean) => void
   /** Replay queued offline mutations. Resolves to how many were confirmed remotely. */
   replayOfflineQueue: () => Promise<number>
 }
@@ -133,13 +140,11 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
   setPartialLoad: (partial, domainCount = 0) => set({ partialLoad: partial, partialLoadDomainCount: partial ? domainCount : 0 }),
 
   initializeSync: () => {
-    const handleOnline = async () => {
-      set({ isOnline: true })
+    const reconnect = async (epoch: number) => {
       // A local copy can open without discovery. Reconcile ownership first
       // on reconnect, including when an older engine is already running.
       try {
         if (offlineGeneration()) {
-          const epoch = getAccountEpoch()
           const { useEtebaseStore } = await import('./use-etebase-store')
           if (!isCurrentAccountEpoch(epoch)) return
           if (useEtebaseStore.getState().offlineReplayBlocked !== undefined) {
@@ -155,7 +160,19 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       } catch (err) {
         logger.warn('[sync-store] Offline queue replay on reconnect failed', getSafeErrorDetails(err))
       }
-      get().simulateSyncCycle()
+      if (isCurrentAccountEpoch(epoch)) get().simulateSyncCycle()
+    }
+
+    const handleOnline = async () => {
+      const epoch = getAccountEpoch()
+      set({ isOnline: true })
+      if (reconnectEpoch === epoch) return
+      reconnectEpoch = epoch
+      try {
+        await reconnect(epoch)
+      } finally {
+        if (reconnectEpoch === epoch) reconnectEpoch = null
+      }
     }
 
     const handleOffline = () => {
@@ -310,13 +327,14 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
     }
   },
 
-  simulateSyncCycle: (source) => {
+  simulateSyncCycle: (source, current) => {
     const accountEpoch = getAccountEpoch()
     const { isOnline, syncStatus: previousStatus } = get()
-    if (!isOnline || activeManualSyncEpoch === accountEpoch) return
-    activeManualSyncEpoch = accountEpoch
+    if (!isOnline || activeManualSync?.epoch === accountEpoch) return
+    const foreground = source === 'foreground'
+    activeManualSync = { epoch: accountEpoch, foreground }
 
-    set({ syncStatus: 'syncing' })
+    if (!foreground) set({ syncStatus: 'syncing' })
 
     // Full refresh: re-fetch all collections from the server and update stores
     Promise.all([
@@ -325,7 +343,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
     ]).then(async ([{ useEtebaseStore }, core]) => {
       if (activePollRecovery?.epoch === accountEpoch) await activePollRecovery.promise
       assertCurrentAccountEpoch(accountEpoch)
-      if (!get().isOnline) return
+      if (!get().isOnline || (current && !current())) return
       const etebase = useEtebaseStore.getState()
       const accountFingerprint = etebase.accountFingerprint
       if (!etebase.account || !accountFingerprint) throw new AccountBoundaryChangedError()
@@ -336,13 +354,14 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       const syncEngineBeforeReconcile = etebase.syncEngine
       await etebase.reconcileCollections()
       assertCurrentAccountEpoch(accountEpoch)
+      if (current && !current()) return
       const reconciledEtebase = useEtebaseStore.getState()
       if (reconciledEtebase.accountFingerprint !== accountFingerprint) throw new AccountBoundaryChangedError()
 
       // If reconciliation recovered the engine, finish its replay before
       // reading domain snapshots. Without a provider, this call owns the replay.
       const engine = reconciledEtebase.syncEngine
-      if (engine && syncEngineBeforeReconcile && source === 'background-recovery' && reconciledEtebase.offlineReplayBlocked === false) {
+      if (engine && syncEngineBeforeReconcile && source && reconciledEtebase.offlineReplayBlocked === false) {
         await get().replayOfflineQueue().catch(() => 0)
         assertCurrentAccountEpoch(accountEpoch)
       } else if (engine && (!syncEngineBeforeReconcile || engineRecoveryReplays.has(engine))) {
@@ -351,15 +370,19 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
         if (useEtebaseStore.getState().accountFingerprint !== accountFingerprint) throw new AccountBoundaryChangedError()
       }
 
+      if (current && !current()) return
       // Then run the SyncEngine poll to advance stokens for active collections.
-      let pollSucceeded: boolean | 'deferred' | undefined
+      // syncNow only calls the result observer for a terminal poll.
+      let pollSucceeded: boolean | 'deferred' | undefined = foreground ? 'deferred' : undefined
       let pollStatus: SyncStatus | 'rejected' | undefined
       if (engine) {
         try {
-          if (engine.appliesSnapshots && source === 'background-recovery' && reconciledEtebase.offlineReplayBlocked === false) {
+          if (foreground || (engine.appliesSnapshots && source === 'background-recovery' && reconciledEtebase.offlineReplayBlocked === false)) {
             // A newly started engine already polled using the restored cursors.
-            if (syncEngineBeforeReconcile) await engine.syncNow((success: boolean) => { pollSucceeded = success })
-            else pollSucceeded = engine.getStatus() === 'synced'
+            const observe = (success: boolean) => { pollSucceeded = success }
+            if (!syncEngineBeforeReconcile) pollSucceeded = engine.getStatus() === 'synced'
+            else if (foreground) await engine.syncOnReturn(observe)
+            else await engine.syncNow(observe)
           } else if (engine.appliesSnapshots) pollSucceeded = await engine.refreshSnapshots()
           else await engine.syncNow((success: boolean) => { pollSucceeded = success })
           pollStatus = engine.getStatus()
@@ -368,6 +391,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
           logger.error('SyncStore', 'SyncEngine.syncNow() failed', err)
           void endSessionOnSyncRefusal(err)
           pollStatus = 'rejected'
+          pollSucceeded = false
         }
         assertCurrentAccountEpoch(accountEpoch)
         if (pollStatus === 'error' || pollStatus === 'rejected') {
@@ -375,9 +399,12 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
         }
       }
 
-      const { refreshConnectedCalendars } = await import('./connected-calendars')
-      await refreshConnectedCalendars()
-      assertCurrentAccountEpoch(accountEpoch)
+      // Visibility already refreshes connected calendars independently.
+      if (!foreground) {
+        const { refreshConnectedCalendars } = await import('./connected-calendars')
+        await refreshConnectedCalendars()
+        assertCurrentAccountEpoch(accountEpoch)
+      }
 
       const { usePreferencesSyncStore } = await import('@/app/stores/use-preferences-sync-store')
       let partialDomainCount = 0
@@ -496,11 +523,11 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
       void endSessionOnSyncRefusal(err)
       set({ syncStatus: 'error', error: 'Sync failed' })
       const isOnline = get().isOnline
-      if (source !== 'background-recovery') {
+      if (!source) {
         showErrorToast(isOnline ? 'Sync failed. Check your connection.' : 'Sync failed. Retrying...')
       }
     }).finally(() => {
-      if (activeManualSyncEpoch === accountEpoch) activeManualSyncEpoch = null
+      if (activeManualSync?.epoch === accountEpoch) activeManualSync = null
     })
   },
 }))

@@ -7,6 +7,7 @@ import {
   buildSignupStepPayload,
   buildSubscriptionManagementEntryPayload,
   CANONICAL_REFERRERS,
+  NEWSLETTER_ENTRY,
   type CheckoutOutcome,
   type CommercialEventPayload,
   type PaymentMethod,
@@ -113,8 +114,8 @@ type InventoryEntry = { payload: RelayedPayload; kind: EntryKind }
 function buildInventory(): ReadonlyMap<string, InventoryEntry> {
   const inventory = new Map<string, InventoryEntry>()
   const add = (payload: RelayedPayload, custom: boolean) => inventory.set(canonicalJson(payload), { payload, kind: custom ? 'custom' : 'pageview' })
-  for (const path of SIGNUP_ANALYTICS_PATHS) {
-    const url = `https://${APP_HOST}${path}`
+  const pageUrls = SIGNUP_ANALYTICS_PATHS.map(path => `https://${APP_HOST}${path}`)
+  for (const url of [...pageUrls, NEWSLETTER_ENTRY]) {
     add({ domain: APP_HOST, name: 'pageview', url }, false)
     for (const referrer of CANONICAL_REFERRERS) add({ domain: APP_HOST, name: 'pageview', url, referrer }, false)
   }

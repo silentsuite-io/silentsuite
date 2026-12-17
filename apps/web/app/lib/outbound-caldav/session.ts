@@ -34,7 +34,7 @@ function subscribePreference(onChange: () => void) {
 }
 
 export function setSharingPreference(session: Session, enabled: boolean) {
-  if (!holdsSession(session)) return
+  if (!holdsSession(session) || useAuthStore.getState().hostedPlan === 'free') return
   const key = PREFERENCE_PREFIX + session.fingerprint
   if (enabled) localStorage.setItem(key, 'on')
   else localStorage.removeItem(key)
@@ -47,20 +47,22 @@ export function useExternalSharingEnabled(session: Session | null) {
 
 export function useCanShare(enabled: boolean) {
   // The publisher must wait for the account-scoped opt-in before checking write access.
-  const canWrite = useAuthStore((s) => enabled && s.isAuthenticated && s.canWrite())
+  const canWrite = useAuthStore((s) => enabled && s.hostedPlan !== 'free' && s.isAuthenticated && s.canWrite())
   const online = useSyncStore((s) => s.isOnline)
   return canWrite && online
 }
 
 // 'passive' keeps existing scheduling shares current in every signed-in session that can write,
 // without the per-browser opt-in that the sharing controls and full-access publishing need.
-type Permission = 'manual' | 'enabled' | 'write' | 'passive'
+type Permission = 'revoke' | 'manual' | 'enabled' | 'write' | 'passive'
 
 export function openOwnerScope(session: Session, permission: Permission) {
   const { account, fingerprint, epoch } = session
   const scope = openCalendarScope(session, {
     write: permission === 'write' || permission === 'passive',
-    enabled: () => permission === 'manual' || permission === 'passive' || optedIn(fingerprint),
+    enabled: () => useAuthStore.getState().hostedPlan === 'free'
+      ? permission === 'revoke'
+      : permission !== 'revoke' && (permission === 'manual' || permission === 'passive' || optedIn(fingerprint)),
     subscribe: subscribePreference,
   })
   const { signal, assertCurrent } = scope

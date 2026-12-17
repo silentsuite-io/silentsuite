@@ -9,7 +9,7 @@ import pytest
 from radicale.storage import ComponentNotFoundError
 import vobject
 
-from silentsuite_bridge.local_cache import models, db
+from silentsuite_bridge.local_cache import CollectionIntegrityError, DoesNotExist, db, models
 from silentsuite_bridge.local_cache.models import (
     CollectionEntity,
     ItemEntity,
@@ -532,6 +532,34 @@ class TestBridgeRights:
 class TestDiscover:
     """Test the Storage.discover() method."""
 
+    def test_discovery_skips_book_removed_after_listing(self):
+        from radicale.config import Configuration, DEFAULT_CONFIG_SCHEMA
+
+        storage = Storage(Configuration(DEFAULT_CONFIG_SCHEMA))
+        storage.user = "test@example.com"
+        storage.etesync = MagicMock()
+        removed = MagicMock(uid="removed", col_type="etebase.vcard")
+        kept = MagicMock(uid="kept", col_type="etebase.vcard")
+        storage.etesync.list.return_value = [removed, kept]
+
+        def lookup(uid):
+            if uid == removed.uid:
+                raise DoesNotExist(uid)
+            assert uid == kept.uid
+            return kept
+
+        storage.etesync.get.side_effect = lookup
+        results = list(storage.discover("/test@example.com", depth="1"))
+        assert [result.path for result in results] == [
+            "test@example.com",
+            "test@example.com/kept",
+        ]
+
+        # A corrupt collection is unavailable, not a confirmed removal.
+        storage.etesync.get.side_effect = CollectionIntegrityError("invalid collection")
+        with pytest.raises(CollectionIntegrityError):
+            list(storage.discover("/test@example.com", depth="1"))
+
     @patch("silentsuite_bridge.radicale.storage.etesync_for_user")
     @patch("silentsuite_bridge.radicale.storage.start_sync_thread")
     def test_discover_root(self, mock_start, mock_etesync_ctx):
@@ -908,6 +936,32 @@ class TestYearlessBirthdayDowngrade:
 # ---------------------------------------------------------------------------
 # vCard 4 PHOTO/LOGO on the vCard 4 -> 3 downgrade (#1188)
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("version", ["3.0", "4.0"])
+def test_phone_uris_are_displayed_as_numbers_in_vcard3(mem_db, user, version):
+    # A previous Apple Contacts write can leave a bare tel: URI in a 3.0 card.
+    stored = "\r\n".join([
+        "BEGIN:VCARD", f"VERSION:{version}", "UID:phone", "FN:Synthetic",
+        "item1.TEL;TYPE=CELL;VALUE=uri:tel:+1-202-555-0122",
+        "TEL:TEL:5550102", "TEL:5550103",
+        "TEL;VALUE=uri:tel:+12025550124;ext=32",
+        "TEL;VALUE=uri:sip:demo@example.test", "END:VCARD",
+    ])
+    collection, _, item = TestFavoriteCardDavRoundTrip._collection(
+        mem_db, user, stored, uid="phone", href="phone.vcf",
+    )
+    card = vobject.readOne(collection._get("phone.vcf").serialize())
+    phones = card.contents["tel"]
+    assert card.version.value == "3.0"
+    assert phones[0].group == "item1"
+    assert phones[0].params == {"TYPE": ["CELL"]}
+    assert [line.value for line in phones] == [
+        "+1-202-555-0122", "5550102", "5550103",
+        "tel:+12025550124;ext=32", "sip:demo@example.test",
+    ]
+    assert phones[3].params["VALUE"] == ["uri"]
+    assert item.content == stored
 
 
 class TestVCard4PhotoDowngrade:

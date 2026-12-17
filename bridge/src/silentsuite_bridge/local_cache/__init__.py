@@ -26,7 +26,7 @@ import vobject
 from etebase import Account, Client, CollectionAccessLevel, FetchOptions
 from etebase import etebase_python as _etebase_sdk
 
-from .. import birthdays, config, etebase_transport, scheduler_busy
+from .. import birthdays, config, etebase_transport, hosted_plan, scheduler_busy
 from ..privacy_logging import BoundedDiagnosticError, bounded_exception_class
 from ..sync_reports import SERVICE_FOR_TYPE
 from . import db, models
@@ -332,16 +332,19 @@ def _ensure_cache_tables(database):
     _restrict_cache_database_files(getattr(database, "database", None))
 
 
-def _migrate_user_server_identity(database):
-    if "server_identity" not in {column.name for column in database.get_columns("user")}:
+def _migrate_user_columns(database):
+    columns = {column.name for column in database.get_columns("user")}
+    if "server_identity" not in columns:
         database.execute_sql('ALTER TABLE "user" ADD COLUMN server_identity VARCHAR(255)')
+    if "free_restrictions" not in columns:
+        database.execute_sql('ALTER TABLE "user" ADD COLUMN free_restrictions BLOB')
 
 
 def _migrate_cache_schema(database):
     """Add cache columns without changing the legacy db_version value."""
     tables = set(database.get_tables())
     if "user" in tables:
-        _migrate_user_server_identity(database)
+        _migrate_user_columns(database)
     if "collectionentity" not in tables or "itementity" not in tables:
         return
 
@@ -1102,7 +1105,7 @@ _SESSION_REFUSED_DETAILS = frozenset(
 
 def is_session_refused(error):
     """Return True when the server refused this account's stored session (401)."""
-    return (
+    return isinstance(error, HostedSessionRefused) or (
         isinstance(error, _etebase_sdk.Error)
         and str(error) in _SESSION_REFUSED_DETAILS
     )
@@ -1110,6 +1113,10 @@ def is_session_refused(error):
 
 class StorageException(Exception):
     pass
+
+
+class HostedSessionRefused(StorageException):
+    """The sync token was refused by the hosted plan route."""
 
 
 class SessionSuperseded(StorageException):
@@ -1181,7 +1188,7 @@ class Etebase:
         # A configured legacy account can need a one-time metadata write even
         # when its first consumer is a fresh DAV reader.
         with _cache_database_init_lock, _private_umask(), db.atomic_connection():
-            _migrate_user_server_identity(database)
+            _migrate_user_columns(database)
             user = models.User.get(username=self.username)
             self.user = self._bind_user_server(user, adopt_legacy=True)
 
@@ -1387,11 +1394,37 @@ class Etebase:
         A refused session (HTTP 401) is raised in preference to earlier
         failures so the account is reported as needing a new sign-in.
         """
+        self._sync_plan = hosted_plan.for_service(self)
+        try:
+            self._sync_cycle()
+        finally:
+            self._sync_plan = None
+
+    def _remember_dav_restrictions(self):
+        # A failed lookup must leave the last confirmed selection intact, even
+        # if the subsequent upload fails or Bridge restarts while offline.
+        if not hosted_plan.is_hosted(getattr(self, "remote_url", None)) or self._sync_plan.unavailable:
+            return
+        data = hosted_plan.restrictions(self._sync_plan)
+        if data == self.user.free_restrictions:
+            return
+        with self._mutation_session_guard(), db.atomic_connection():
+            models.User.update(free_restrictions=data).where(
+                (models.User.id == self.user.id) & (models.User.server_identity == self.user.server_identity)
+            ).execute()
+        self.user.free_restrictions = data
+
+    def _sync_cycle(self):
         logger.info("=== Starting full sync cycle ===")
         failures = []
         self.sync_report_stage = "collection_list"
         self.sync_report_service = None
         self.sync_report_progress = False
+        if self._sync_plan.name == "unauthorized":
+            raise HostedSessionRefused("Unauthorized")
+        if self._sync_plan == hosted_plan.UNKNOWN:
+            raise StorageException("Hosted plan unavailable")
+        self._remember_dav_restrictions()
         # Collection uploads failing inside the list sync are deferred here.
         self._deferred_collection_failures = failures
         try:
@@ -1402,10 +1435,26 @@ class Etebase:
         services_by_uid = {}
         # A collection that fails its integrity check fails alone and stays pending.
         unverified = []
-        for collection in self.list(unverified=unverified):
+        collections = self.list(unverified=unverified)
+        if self._sync_plan.name == "free" and not unverified and not failures:
+            self._sync_plan = hosted_plan.reconcile_calendar_slot(self, self._sync_plan, collections)
+            self._assert_session_current()
+            if self._sync_plan.name == "unauthorized":
+                raise HostedSessionRefused("Unauthorized")
+            if self._sync_plan.unavailable:
+                raise StorageException("Hosted selection unavailable")
+            self._remember_dav_restrictions()
+        for collection in collections:
             service = SERVICE_FOR_TYPE.get(getattr(collection, "col_type", None))
             services_by_uid[collection.uid] = service
             try:
+                if collection.uid in self._sync_plan.incoming and self._sync_plan.paused(collection.uid):
+                    # The server omits paused memberships without a tombstone.
+                    # Never pull them as missing or acknowledge their local edits.
+                    with db.atomic_connection():
+                        if self._collection_dirty_get(collection.cache_col).exists():
+                            raise StorageException("Shared collection paused")
+                    continue
                 self.sync_collection(collection.uid)
             except SessionSuperseded:
                 raise
@@ -1652,6 +1701,9 @@ class Etebase:
 
                     if col.collection_type == config.EXTERNAL_CALENDAR_TYPE:
                         raise StorageException("linked collection cannot be uploaded by native sync")
+                    plan = getattr(self, "_sync_plan", None)
+                    if plan and plan.paused(collection.uid) and not collection.deleted:
+                        raise StorageException("Collection paused")
                     if collection.deleted:
                         col.delete()
                     col_mgr.upload(col, None)
@@ -2369,6 +2421,16 @@ class Etebase:
                 )
                 if not changed:
                     return
+                plan = getattr(self, "_sync_plan", None)
+                paused = plan and plan.paused(uid)
+                if paused:
+                    # Deletions can still free space. Never batch them with a
+                    # rejected edit or clear that edit's dirty flag.
+                    deletes = [row for row in changed if row.deleted]
+                    if len(deletes) != len(changed):
+                        for chunk in batch(deletes, CHUNK_PUSH):
+                            self._push_chunk(cache_col, col, item_mgr, chunk)
+                        raise StorageException("Collection paused")
                 copies = 0
                 for chunk in batch(changed, CHUNK_PUSH):
                     copies += self._push_chunk(cache_col, col, item_mgr, chunk)
@@ -2412,7 +2474,9 @@ class Etebase:
             item_mgr.transaction([local for _original, local in upload], None, None)
             logger.info("PUSH collection: batch upload succeeded")
             self._acknowledge_push(cache_col, item_mgr, upload)
-            if col.collection_type == scheduler_busy.CALENDAR_TYPE:
+            if col.collection_type == scheduler_busy.CALENDAR_TYPE and (
+                getattr(self, "_sync_plan", None) or hosted_plan.for_service(self)
+            ).allows_premium:
                 # Never raises: a share it cannot update stays all-busy.
                 scheduler_busy.report_upload(self.etebase, item_mgr, col.uid, [local for _original, local in upload])
         if conflicts or acknowledged:

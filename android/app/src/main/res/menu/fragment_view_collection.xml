@@ -20,6 +20,8 @@
         android:icon="@drawable/ic_members_light"
         app:showAsAction="ifRoom"/>
 
+    <item android:title="@string/hosted_choose" android:id="@+id/on_make_editable" app:showAsAction="never" />
+
     <item android:title="@string/view_collection_import"
         android:id="@+id/on_import"
         app:showAsAction="never"/>

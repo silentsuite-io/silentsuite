@@ -394,6 +394,18 @@ describe('offline-queue', () => {
       }
     })
 
+    it('retains a plan-limited edit without spending retries, then replays it once', async () => {
+      await enqueue({ type: 'update', collectionType: 'contacts', content: 'saved', itemUid: 'u1' })
+      const refusal = Object.assign(new Error('This action exceeds your hosted plan.'), { name: 'PermissionDeniedError' })
+      for (let n = 0; n < 4; n++) await replay(async () => { throw refusal }, testGuard())
+      expect(await getAll()).toMatchObject([{ content: 'saved', status: 'pending', retryCount: 0 }])
+      const send = vi.fn(async () => ({ remoteMutationConfirmed: true as const }))
+      await replay(send, testGuard())
+      await replay(send, testGuard())
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(await getAll()).toHaveLength(0)
+    })
+
     it('increments retryCount on failure, marks failed after MAX_RETRIES', async () => {
       await enqueue({ type: 'update', collectionType: 'contacts', content: 'x', itemUid: 'u1' })
 

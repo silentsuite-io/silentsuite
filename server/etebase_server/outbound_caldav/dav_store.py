@@ -8,6 +8,8 @@ from django.db import DatabaseError, transaction
 from django.db.models import Count, F, Sum
 from django.utils import timezone
 
+from etebase_server.fastapi import hosted
+
 from . import config
 from .kinds import KINDS, collection_name
 from .models import Grant, Intent, Resource
@@ -72,6 +74,8 @@ def authenticate(username, password, *, version=1):
     verifier = bytes(grant.verifier) if grant else bytes(32)
     if not hmac.compare_digest(password_verifier(salt, password), verifier) or grant is None:
         return None
+    if hosted.plan(grant.owner_id) == "free":
+        return None
     if version == 2:
         try:
             with transaction.atomic():
@@ -92,7 +96,7 @@ def snapshot(grantId):
         return None
     grant_id = grant_uuid(grantId)
     grant = Grant.objects.select_related("source").filter(pk=grant_id, contract_version=1).first()
-    if grant is None:
+    if grant is None or hosted.plan(grant.owner_id) == "free":
         return None
     if grant.mode == "full":
         return full_snapshot(grant)
@@ -352,7 +356,14 @@ def _stage(grant_id, collection, href, method, object_uid, ics, if_match, if_non
     href_digest = digest(href)
     fingerprint = digest(str(grant_id), method, href, object_uid, ics, if_match, if_none_match)
     size = len(json.dumps(ics, ensure_ascii=False).encode("utf-8")) if ics is not None else 0
+    owner_id = Grant.objects.filter(pk=grant_id).values_list("owner_id", flat=True).first()
+    if owner_id is None:
+        return {"status": 404}
+    access = hosted.plan(owner_id)
+    if access == "free":
+        return {"status": 403}
     with stage_transaction():
+        hosted.locked(owner_id, access)
         source, grant = lock_source_and_grant(grant_id)
         if not source:
             return {"status": 404}

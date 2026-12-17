@@ -1,5 +1,7 @@
 'use client'
 
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
@@ -164,6 +166,7 @@ function ContactPicker({ noteId, linkedIds, restoreFocusTo, onClose }: {
 
 export function NoteContactLinks({ noteId, disabled }: { noteId: string; disabled: boolean }) {
   const t = useTranslations('NoteContactLinks')
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   const rows = useLinkedContacts(noteId)
   const books = useContactListStore((state) => state.lists)
   const isError = useNoteContactLinkStore((state) => state.status === 'error')
@@ -174,6 +177,8 @@ export function NoteContactLinks({ noteId, disabled }: { noteId: string; disable
   const linkedIds = useMemo(() => new Set(rows.map((row) => row.id)), [rows])
   const visibleBookIds = useMemo(() => new Set(books.filter((book) => book.visible).map((book) => book.id)), [books])
   const visibleRows = rows.filter((row) => visibleBookIds.has(row.collectionId))
+
+  if (free) return <PremiumPrompt>Link notes to contacts with Premium.</PremiumPrompt>
 
   return (
     <section className="flex shrink-0 flex-wrap items-start gap-2" aria-label={t('linkedContacts')}>

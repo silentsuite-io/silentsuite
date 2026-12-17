@@ -1,10 +1,11 @@
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { checkoutIntentToken as signedCheckoutIntent } from '@/src/__tests__/fixtures/annual-authority'
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { emulateInert, type InertEmulation } from '@/app/lib/__tests__/inert-test-utils'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import SubscriptionPage from '../page'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 
@@ -151,6 +152,24 @@ describe('SubscriptionPage billing recovery CTAs', () => {
   afterEach(() => {
     inert.restore()
     vi.useRealTimers()
+  })
+
+  it('shows percentage and upgrade for a Free account without an ended or cancellation message', async () => {
+    mockSubscription({
+      status: 'expired', hostedPlan: 'free', plan: 'free', planLabel: 'Free', renewalDate: null,
+      capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
+    })
+    useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+      revision: 0, storagePercent: 32, ownedCollections: [], editableCollections: [], incomingCollections: [],
+    } })
+    try {
+      render(<SubscriptionPage />)
+      expect(await screen.findByText('32% of your free storage is used.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Upgrade to Premium' })).toBeInTheDocument()
+      expect(screen.queryByText(/read-only|cancel subscription|trial ended|MB|MiB/i)).not.toBeInTheDocument()
+    } finally {
+      useFreeSelection.setState(useFreeSelection.getInitialState())
+    }
   })
 
   it('shows choose payment for active no-card trials without making cancel the only action', async () => {

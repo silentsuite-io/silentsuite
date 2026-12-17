@@ -76,6 +76,7 @@ function billing(script: { activate?: Step[]; inspect?: Step[]; release?: Step[]
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input)).pathname
     const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {}
+    if (path === '/auth/signup/free') return json({ available: false })
     calls.push({ path, body })
     const next = (queue: Step[] | undefined, fallback: Step) => {
       const value = (queue?.shift() ?? fallback)()

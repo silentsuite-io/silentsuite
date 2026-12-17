@@ -8,6 +8,7 @@
 
 package io.silentsuite.sync.ui
 
+import io.silentsuite.sync.HostedPlan
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
@@ -94,6 +95,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import java.util.logging.Level
 
@@ -267,6 +269,17 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         // Setup toolbar
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
+        val hosted = HostedPlan.forId(accountCreationId)
+        lifecycleScope.launch {
+            kotlinx.coroutines.flow.combine(hosted.free, hosted.limited) { plan, limited ->
+                when {
+                    limited -> getString(R.string.hosted_limit)
+                    plan?.percent != null -> getString(R.string.hosted_storage, plan.percent)
+                    plan != null -> getString(R.string.hosted_free)
+                    else -> null
+                }
+            }.collect { supportActionBar?.subtitle = it }
+        }
 
         // Setup drawer
         val drawer = findViewById<DrawerLayout>(R.id.drawer_layout)

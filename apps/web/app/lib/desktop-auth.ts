@@ -11,6 +11,7 @@ const FRESH_PROOF_DELAY_MS = 1_100
 export const DESKTOP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 export interface DesktopAdmission {
+  free?: boolean
   server: string
   accountId: string
   rememberDevice: boolean
@@ -103,7 +104,7 @@ const statuses = new Set(['none', 'trialing', 'active', 'past_due', 'cancelled',
 const hostedAccessValues = new Set(['entitled', 'trial_ended', 'unknown'])
 
 export type DesktopSubscription =
-  | { kind: 'complete'; status: string; hostedAccess: 'entitled' | 'trial_ended' | 'unknown' | null; readOnly: boolean; notice: AccountNotice | null }
+  | { kind: 'complete'; hostedPlan?: unknown; status: string; hostedAccess: 'entitled' | 'trial_ended' | 'unknown' | null; readOnly: boolean; notice: AccountNotice | null }
   | { kind: 'unfinished' | 'unavailable' | 'refused' | 'serverUnreachable' | 'transportFailure' | 'superseded' }
   | { kind: 'rateLimited'; retryAt: number }
 
@@ -193,7 +194,7 @@ export async function readDesktopSubscription(
     if (data.signup !== 'complete' || !statuses.has(data.status) || typeof data.readOnly !== 'boolean'
       || (data.hostedAccess !== null && !hostedAccessValues.has(data.hostedAccess))) return { kind: 'refused' }
     return {
-      kind: 'complete', status: data.status, hostedAccess: data.hostedAccess,
+      kind: 'complete', ...(data.hostedPlan ? { hostedPlan: data.hostedPlan } : {}), status: data.status, hostedAccess: data.hostedAccess,
       readOnly: data.readOnly, notice: parseAccountNotice(data.notice),
     }
   }

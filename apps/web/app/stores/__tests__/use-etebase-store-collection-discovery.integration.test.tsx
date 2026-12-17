@@ -77,7 +77,7 @@ vi.mock('@/app/stores/use-preferences-sync-store', () => ({
   },
 }))
 
-import { _createdCollectionMarksForTests, useEtebaseStore, type InitialDomainLoadEvent } from '../use-etebase-store'
+import { _createdCollectionMarksForTests, CONTACTS_REQUEST_TIMEOUT_MS, useEtebaseStore, type InitialDomainLoadEvent } from '../use-etebase-store'
 import { useSyncStore } from '../use-sync-store'
 import { useAuthStore } from '../use-auth-store'
 import { useTaskStore } from '../use-task-store'
@@ -292,6 +292,39 @@ describe('useEtebaseStore collection discovery error state', () => {
     // Honest, recoverable error through the existing per-domain contract.
     expect(visibleDomainState()).toEqual({ calendar: 'failed', tasks: 'failed', contacts: 'failed', notes: 'failed' })
     expect(events.map((event) => [event.type, event.status])).toEqual(VISIBLE.map((key) => [key, 'failed']))
+  })
+
+  it('fails a stalled startup contacts download after the request timeout and still loads the other domains', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    try {
+      const { account } = fakeAccount(existingPlan())
+      const manager = account.getCollectionManager() as any
+      const healthy = manager.getItemManager
+      let releaseLate!: (page: ListPage) => void
+      const stalled = vi.fn(() => new Promise<ListPage>((resolve) => { releaseLate = resolve }))
+      manager.getItemManager = (c: { uid: string }) => c.uid === 'contacts-1' ? { list: stalled } : healthy(c)
+      const events: InitialDomainLoadEvent[] = []
+      const pending = useEtebaseStore.getState().initialize({ onDomainLoaded: (event) => { events.push(event) } })
+      await vi.waitFor(() => expect(stalled).toHaveBeenCalled())
+      expect(useEtebaseStore.getState().domainLoadState.contacts).toBe('unknown')
+      await vi.advanceTimersByTimeAsync(CONTACTS_REQUEST_TIMEOUT_MS)
+      await pending
+
+      const state = useEtebaseStore.getState()
+      expect(state.domainLoadState.contacts).toBe('failed')
+      expect(state.domainLoadState.calendar).toBe('loaded')
+      expect(state.domainLoadState.tasks).toBe('loaded')
+      expect(events.find((event) => event.type === 'contacts')?.status).toBe('failed')
+      expect(state.isInitialized).toBe(true)
+
+      // The late page is ignored.
+      releaseLate(page([{ uid: 'late', isDeleted: false }]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useEtebaseStore.getState().domainLoadState.contacts).toBe('failed')
+      expect(useEtebaseStore.getState().itemCache.has('late')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('does not tell a restored user to sign in again when only collection discovery fails', async () => {
@@ -513,6 +546,50 @@ describe('useEtebaseStore collection discovery error state', () => {
     expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual(['cached-task'])
     expect(visibleDomainState()).toEqual({ calendar: 'failed', tasks: 'failed', contacts: 'failed', notes: 'failed' })
     expect(events.map((event) => [event.type, event.status])).toEqual(VISIBLE.map((key) => [key, 'failed']))
+  })
+
+  it('fails a never-settling address-book discovery without partial membership or defaults, then recovers on Retry', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    try {
+      let stall = true
+      let releaseLate!: (value: ListPage) => void
+      const { list, create } = fakeAccount({
+        ...existingPlan(),
+        [CONTACTS]: async () => {
+          if (!stall) return page([collection('contacts-1')])
+          return new Promise<ListPage>((resolve) => { releaseLate = resolve })
+        },
+      })
+      const startup = useEtebaseStore.getState().initialize()
+      // Discovery is one SDK listing for every type; its stalled page fails all of it.
+      await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1))
+      expect(list.mock.calls).toEqual([[[CALENDAR, TASKS, CONTACTS, NOTES]]])
+      await vi.advanceTimersByTimeAsync(CONTACTS_REQUEST_TIMEOUT_MS)
+      await startup
+      expect(list).toHaveBeenCalledTimes(1)
+
+      let state = useEtebaseStore.getState()
+      expect(VISIBLE.map((domain) => state.domainLoadState[domain])).toEqual(['failed', 'failed', 'failed', 'failed'])
+      expect(state.collections.contacts).toEqual([])
+      expect(create).not.toHaveBeenCalled()
+      expect(engineControl.instances).toHaveLength(0)
+
+      // The late page is ignored: no membership is admitted and nothing is created.
+      releaseLate(page([collection('late-book')]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(useEtebaseStore.getState().collections.contacts).toEqual([])
+      expect(create).not.toHaveBeenCalled()
+
+      stall = false
+      await useEtebaseStore.getState().reconcileCollections()
+      state = useEtebaseStore.getState()
+      expect(state.collections.contacts.map((c: { uid: string }) => c.uid)).toEqual(['contacts-1'])
+      expect(create).not.toHaveBeenCalled()
+      expect(engineControl.instances).toHaveLength(1)
+      expect(engineControl.instances[0].trackCollection.mock.calls.map((call: unknown[]) => call[1])).toContain('contacts-1')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('starts the existing sync engine once when a retry discovers collections after a failed startup', async () => {

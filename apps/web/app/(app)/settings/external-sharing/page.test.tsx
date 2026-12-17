@@ -113,6 +113,37 @@ beforeEach(() => {
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
+it('keeps only explicit listing and revocation available after a downgrade with sharing enabled', async () => {
+  localStorage.setItem(preference, 'on')
+  const send = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => init?.method === 'DELETE'
+    ? new Response(null, { status: 204 }) : Response.json({ grants: [grant] }))
+  vi.stubGlobal('fetch', send)
+  const settings = render(<ExternalSharingSetting />)
+  try {
+    act(() => useAuthStore.setState({ hostedPlan: 'free' }))
+    const link = screen.getByRole('link', { name: 'Manage existing shares' })
+    expect(link).toHaveAttribute('href', '/settings/external-sharing')
+    expect(screen.queryByRole('switch', { name: toggleName })).toBeNull()
+    settings.rerender(<><ExternalSharingPublisher /><ExternalSharingPage /></>)
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+    await screen.findByText('Synthetic recipient')
+    expect(screen.queryByText('Create a share')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Confirm share/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Synthetic recipient' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access', exact: true }))
+    await screen.findByText('No shares.')
+    expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
+      ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1', 'GET'], ['/grants/share-1?kinds=1&availability=1', 'DELETE'],
+    ])
+    expect(approval.write).not.toHaveBeenCalled()
+    expect(localStorage.getItem(preference)).toBe('on')
+  } finally {
+    settings.unmount()
+    useAuthStore.setState({ hostedPlan: null })
+  }
+})
+
 it('makes no automatic request while disabled in a read-only session, then lists and revokes an existing grant explicitly', async () => {
   // A session that can write keeps scheduling shares current without the opt-in; a read-only one stays quiet.
   fixture.canWrite.mockReturnValue(false)
@@ -1403,4 +1434,32 @@ it('requires explicit discard when removing a blocked calendar share with change
   await waitFor(() => expect(approval.deleteV2).toHaveBeenCalledWith(id, expect.anything()))
   expect(send.mock.calls.find(([, init]) => init?.method === 'DELETE')?.[0]).toBe(
     'https://native.fixture.invalid/api/v1/outbound-caldav/grants-v2/' + id + '?discard=1')
+})
+
+it('allows explicit calendar revocation on Free without starting approval or publishing', async () => {
+  const id = 'b243d2b8-2bf3-4f30-9ec8-294203523838'
+  const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path.endsWith('/capability')) return Response.json({ enabled: true, manageGrantsV2: true })
+    if (path.endsWith('/grants-v2')) return Response.json({ grants: [{ id, contractVersion: 2, phase: 'blocked', pending: 0 }] })
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 })
+    return Response.json({ grants: [] })
+  })
+  vi.stubGlobal('fetch', send)
+  useAuthStore.setState({ hostedPlan: 'free' })
+  const view = render(<ExternalSharingPage />)
+  try {
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke access' }))
+    await waitFor(() => expect(approval.deleteV2).toHaveBeenCalledWith(id, expect.anything()))
+    expect(send.mock.calls.map(([url, init]) => [String(url).split('/outbound-caldav')[1], init?.method])).toEqual([
+      ['/grants?kinds=1&availability=1', 'GET'], ['/capability?kinds=1&availability=1&grantsV2=1', 'GET'],
+      ['/grants-v2', 'GET'], [`/grants-v2/${id}`, 'DELETE'],
+    ])
+  } finally {
+    view.unmount()
+    useAuthStore.setState({ hostedPlan: null })
+  }
 })

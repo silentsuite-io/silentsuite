@@ -1,5 +1,6 @@
 'use client'
 
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import Link from 'next/link'
 import { CalendarShareForm, CalendarShareList } from './calendar-shares'
 import type { ListedGrant } from './grants-v2'
@@ -84,7 +85,19 @@ function accessName(grant: Grant) {
 }
 
 export function ExternalSharingPage() {
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   const session = useOutboundSession()
+  if (!free) return <SharingControls session={session} />
+  return <section className="mx-auto max-w-2xl space-y-4">
+    <h2 className="text-base font-semibold">External sharing</h2>
+    <PremiumPrompt>External shares are paused on Free. They resume on Premium unless you revoke them.</PremiumPrompt>
+    {session ? <ManageShares key={`${session.epoch}:${session.fingerprint}:${session.userId}`} session={session}
+      revokeOnly manageCalendars={false} calendars={false} enabled={false} live={false} created={{}} pairing={false} />
+      : <p role="status">Sign in and finish syncing with an HTTPS SilentSuite server to manage shares.</p>}
+  </section>
+}
+
+function SharingControls({ session }: { session: Session | null }) {
   const enabled = useExternalSharingEnabled(session)
   const status = useOutboundStatus(session)
   const canShare = useCanShare(enabled)
@@ -621,8 +634,9 @@ function useWaitingPairings(session: Session, supported: boolean, refresh: Pairi
   return { waiting, failed }
 }
 
-function ManageShares({ session, enabled, manageCalendars, calendars, calendarGrants, automatic, refused, live, created, pairing, refresh }: {
+function ManageShares({ session, enabled, manageCalendars, calendars, calendarGrants, automatic, refused, live, created, pairing, refresh, revokeOnly = false }: {
   pairing: boolean; refresh?: PairingRefresh; manageCalendars: boolean; calendars: boolean; calendarGrants?: ListedGrant[]
+  revokeOnly?: boolean
   session: Session; enabled: boolean; automatic?: Grant[]; refused?: Record<string, number>; live: boolean; created: Record<string, number>
 }) {
   const collections = useEtebaseStore((s) => s.collections)
@@ -653,7 +667,7 @@ function ManageShares({ session, enabled, manageCalendars, calendars, calendarGr
 
   const run = async (action: (scope: Scope) => Promise<void>) => {
     if (active.current) return
-    const scope = openOwnerScope(session, 'manual')
+    const scope = openOwnerScope(session, revokeOnly ? 'revoke' : 'manual')
     active.current = scope
     setWorking(true)
     setError('')
@@ -692,7 +706,7 @@ function ManageShares({ session, enabled, manageCalendars, calendars, calendarGr
   }
   const grants = listed?.filter((grant) => !revoked.includes(grant.id))
   // Read approvals again only when the listed shares or their sources change, not on every status poll.
-  const approvalKey = grants?.length ? JSON.stringify([approvalRound, created, ...grants.map((grant) => [
+  const approvalKey = !revokeOnly && grants?.length ? JSON.stringify([approvalRound, created, ...grants.map((grant) => [
     grant.id, grant.mode, grant.accessLevel, ...grant.sources.map(({ uid, kind }) => `${kind}:${uid}`),
   ])]) : ''
   useEffect(() => {
@@ -739,7 +753,7 @@ function ManageShares({ session, enabled, manageCalendars, calendars, calendarGr
         if (!pairing) {
           const capability = await scope.control.capability().catch(() => null)
           scope.assertCurrent()
-          setManualPairing(!!capability?.agentPairing && !!capability.kinds)
+          setManualPairing(!revokeOnly && !!capability?.agentPairing && !!capability.kinds)
           supportsCalendars = !!capability?.grantsV2 || !!capability?.manageGrantsV2
         }
         if (supportsCalendars) setCalendarList(await scope.control.calendars.list())
@@ -763,7 +777,7 @@ function ManageShares({ session, enabled, manageCalendars, calendars, calendarGr
         </div>
       ))}
       {grants && (!enabled || !live || !automatic) && <p className="text-sm text-[rgb(var(--muted))]">Status at the last successful check.</p>}
-      {!!calendarList?.length && <CalendarShareList session={session} grants={calendarList} canConfirm={enabled && live && calendars && canWrite} />}
+      {!!calendarList?.length && <CalendarShareList revokeOnly={revokeOnly} session={session} grants={calendarList} canConfirm={enabled && live && calendars && canWrite} />}
       {grants?.length === 0 && !calendarList?.length && !waiting.length && <p className="text-sm">No shares.</p>}
       {grants && grants.length > 0 && <ul className="divide-y divide-[rgb(var(--border))]">
         {grants.map((grant) => {
@@ -771,7 +785,7 @@ function ManageShares({ session, enabled, manageCalendars, calendars, calendarGr
           const names = grant.sources.map(collectionName).filter((name) => name !== null)
           const shown = names.length > 2 ? [...names.slice(0, 2), `+${names.length - 2} more`] : names
           const parts = [accessName(grant), ...(shown.length ? [shown.join(', ')] : []),
-            approval === 'approved' || approval === null ? PHASE_NAMES[grant.phase] : APPROVAL_NAMES[approval][stillShared(grant) ? 1 : 0]]
+            revokeOnly ? 'Paused' : approval === 'approved' || approval === null ? PHASE_NAMES[grant.phase] : APPROVAL_NAMES[approval][stillShared(grant) ? 1 : 0]]
           return <li key={grant.id} className="flex flex-wrap items-start justify-between gap-3 py-3 text-sm">
             <div className="min-w-0 space-y-1">
               <p className="break-words"><span className="font-medium">{grant.label}</span>{parts.map((part) => ` · ${part}`).join('')}</p>
@@ -837,7 +851,7 @@ function ManageShares({ session, enabled, manageCalendars, calendars, calendarGr
           <button type="button" className={OUTLINE} disabled={working} onClick={() => { void run(async (scope) => {
             // Copy bookings into the calendar first; the server deletes uncopied bookings with the share.
             if (confirm.mode === 'scheduler' && confirm.accessLevel === 'read_write' && uncopied === null) {
-              const remaining = await reconcile(session, scope, confirm.id)
+              const remaining = revokeOnly ? 'unknown' : await reconcile(session, scope, confirm.id)
               scope.assertCurrent()
               if (remaining !== 0) { setUncopied(remaining); return }
             }

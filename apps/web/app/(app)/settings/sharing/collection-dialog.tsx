@@ -1,5 +1,7 @@
 'use client'
 
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { PremiumPrompt } from '@/app/components/premium-prompt'
 import type { ReactNode } from 'react'
 import type { CollectionAccessLevel } from '@silentsuite/core'
 import { SheetDialog } from './sharing-dialogs'
@@ -57,6 +59,7 @@ export function CollectionDialog({
   onLeave: () => void
   onRetry: () => void
 }) {
+  const free = useAuthStore(s => s.hostedPlan === 'free')
   const title = `${card.name} · ${COLLECTION_LABELS[card.type]}`
 
   const pendingRows = (pendingInvites ?? []).map((invitation, index) => {
@@ -149,7 +152,7 @@ export function CollectionDialog({
         </ul>
       </section>
 
-      <section className="space-y-2">
+      {free ? <PremiumPrompt>Inviting others requires Premium.</PremiumPrompt> : <section className="space-y-2">
         <h4 className="text-xs font-semibold text-[rgb(var(--foreground))]">Add someone</h4>
         <div className="flex flex-col gap-2 sm:flex-row">
           <label htmlFor={`invite-recipient-${card.uid}`} className="sr-only">Username or email</label>
@@ -182,7 +185,7 @@ export function CollectionDialog({
           </button>
         </div>
         <p className="text-xs text-[rgb(var(--muted))]">You’ll compare security fingerprints before the invite is sent.</p>
-      </section>
+      </section>}
     </SheetDialog>
   )
 }

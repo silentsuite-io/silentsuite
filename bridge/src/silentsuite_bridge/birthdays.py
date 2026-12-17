@@ -23,6 +23,7 @@ from datetime import date, timedelta
 
 from etebase import CollectionAccessLevel, FetchOptions
 
+from . import hosted_plan
 from .privacy_logging import bounded_exception_class
 
 MARKER_TYPE = "silentsuite.birthdays"
@@ -924,6 +925,8 @@ def reconcile_after_sync(service):
             service._assert_session_current()
         except Exception:  # noqa: BLE001 - a replaced session never starts a run
             return _result("skipped", set(), "session-replaced")
+        if not hosted_plan.for_service(service).allows_premium:
+            return _result("skipped", set(), "hosted-plan")
         result = reconcile_birthdays(service.etebase, username) or {}
         _refresh_cache(service, result.get("written") or [])
         return result
@@ -959,6 +962,8 @@ def set_dashboard_birthdays(username, action):
                 except Exception:  # noqa: BLE001
                     return _result("skipped", set(), "session-replaced")
                 if action == "on":
+                    if not hosted_plan.for_service(service).allows_premium:
+                        return _result("skipped", set(), "hosted-plan")
                     result = enable_birthdays(service.etebase, username)
                 else:
                     result = disable_birthdays(service.etebase, username)

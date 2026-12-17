@@ -32,7 +32,7 @@ from radicale.storage import (
     ComponentNotFoundError,
 )
 
-from .. import activity, birthdays, config, external_dav, sync_reports
+from .. import activity, birthdays, config, external_dav, hosted_plan, sync_reports
 from ..local_cache import (
     CollectionIntegrityError,
     DavUnresolvedItemsError,
@@ -960,6 +960,9 @@ class Collection(BaseCollection):
             self.collection = self.etesync.get(self.uid)
             col_type = self.collection.col_type
             activity.note_dav_collection(self._path, col_type)
+            plan = hosted_plan.dav_access(self.etesync)
+            if self.uid in plan.incoming and plan.paused(self.uid):
+                raise external_dav.DavResult(403)
 
             if col_type == config.EXTERNAL_CALENDAR_TYPE:
                 self.external = external_dav.ExternalDavView(
@@ -972,6 +975,8 @@ class Collection(BaseCollection):
                     col_type == "etebase.vevent"
                     and birthdays.is_managed_collection(getattr(self.collection, "col", None))
                 )
+                if self.generated_only and not plan.allows_premium:
+                    raise external_dav.DavResult(503 if plan.unavailable else 403)
                 self.hidden = (
                     col_type == "etebase.vevent"
                     and birthdays.is_retired_birthdays_collection(getattr(self.collection, "col", None))
@@ -1346,6 +1351,17 @@ class Collection(BaseCollection):
                     stored_content,
                 )
 
+            if item.name == "VCARD" and item.version.value == "3.0":
+                # Apple Contacts displays and saves the literal tel: prefix in
+                # vCard 3. Leave URIs with extensions or contexts intact.
+                for phone in item.contents.get("tel", []):
+                    if (
+                        isinstance(phone.value, str)
+                        and re.fullmatch(r"(?i:tel:)\+?[0-9][0-9().-]*", phone.value)
+                    ):
+                        phone.value = phone.value[4:]
+                        phone.params.pop("VALUE", None)
+
             if config.E2EE_LOCK_PREFIX:
                 for _key, line in _title_lines(item):
                     if line.value:
@@ -1375,6 +1391,13 @@ class Collection(BaseCollection):
             etesync_item=etesync_item,
         )
 
+    def _require_editable(self):
+        plan = hosted_plan.dav_access(self.etesync)
+        if plan.unavailable:
+            raise external_dav.DavResult(503)
+        if plan.paused(self.uid):
+            raise external_dav.DavResult(403)
+
     def upload(self, href, item):
         """Upload a new or replace an existing item.
 
@@ -1386,6 +1409,7 @@ class Collection(BaseCollection):
             raise ValueError("invalid DAV href")
         if self.external is not None:
             return self.external.mutate(self.path, href, "PUT")
+        self._require_editable()
         vobject_item = item.vobject_item
 
         with db.database_proxy.atomic("IMMEDIATE"):
@@ -1543,6 +1567,7 @@ class Collection(BaseCollection):
 
         if self.external is not None:
             raise external_dav.DavResult(403)
+        self._require_editable()
         props = {}
         for key, value in _props.items():
             key, value = self.meta_mappings.map_set(key, value)
@@ -1709,6 +1734,9 @@ class Storage(BaseStorage):
                 try:
                     child_path = dav_collection_path(config.dav_account(attributes[0]), journal.uid)
                     child = Collection(self, posixpath.join(path, child_path))
+                except DoesNotExist:
+                    # Background sync can remove a listed collection before lookup.
+                    continue
                 except external_dav.DavResult as error:
                     if error.status in (403, 404):
                         continue
@@ -1789,6 +1817,16 @@ class Storage(BaseStorage):
         col_mgr = self.etesync.etebase.get_collection_manager()
         from ..local_cache import db, models
         with db.database_proxy.atomic("IMMEDIATE"):
+            plan = hosted_plan.dav_access(self.etesync)
+            if plan.unavailable:
+                raise external_dav.DavResult(503)
+            if plan.name == "free":
+                # Include pending creates under the same writer lock. Incoming
+                # shares and generated calendars do not use a personal slot.
+                for peer in self.etesync.list():
+                    if (peer.col_type == col_type and (peer.uid in plan.owned or peer.cache_col.new)
+                            and not birthdays.is_birthdays_collection(peer.col)):
+                        raise external_dav.DavResult(403)
             existing = models.CollectionEntity.get_or_none(
                 (models.CollectionEntity.local_user == self.etesync.user)
                 & ~models.CollectionEntity.deleted
@@ -1856,6 +1894,8 @@ class Storage(BaseStorage):
 
         account = config.dav_account(user)
         sync_thread = start_sync_thread(account)
+        # Pull before opening the writer so If-Match sees remote edits. Offline
+        # writes still use the local cache when the bounded wait fails.
         logger.info("acquire_lock(%s): pre-yield sync", mode)
         initial_generation = sync_thread.force_sync()
         try:

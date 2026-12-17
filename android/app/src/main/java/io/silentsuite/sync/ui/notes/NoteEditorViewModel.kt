@@ -18,6 +18,7 @@ import com.etebase.client.CollectionAccessLevel
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.HostedPlan
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.InvalidAccountException
 import io.silentsuite.sync.log.Logger
@@ -987,6 +988,12 @@ internal class NoteEditorViewModel(
         }
     }
 
+    private fun canMoveInto(uid: String): Boolean {
+        if (HostedPlan.forId(creationId).free.value == null) return true
+        val offer = NotesLoader.newNote(app, account, creationId, uid)
+        return offer is NotesLoad.Loaded && NoteEditing.offersNewNote(offer.value)
+    }
+
     /** The cached notebooks that accept writes, other than this one, by name; one whose name cannot be decoded is left out. */
     private fun moveTargets(): List<MoveTarget> {
         val colMgr = collectionManager()
@@ -997,7 +1004,7 @@ internal class NoteEditorViewModel(
             }
         }
         return listed.filter {
-            it.col.uid != notebookUid && NotePushPolicy.acceptsWrites(it.col.isDeleted, it.col.accessLevel == CollectionAccessLevel.ReadOnly)
+            it.col.uid != notebookUid && canMoveInto(it.col.uid) && NotePushPolicy.acceptsWrites(it.col.isDeleted, it.col.accessLevel == CollectionAccessLevel.ReadOnly)
         }.map { MoveTarget(it.col.uid, it.meta.name.orEmpty(), shared = it.col.accessLevel != CollectionAccessLevel.Admin) }
             .sortedBy { it.name.lowercase() }
     }
@@ -1071,7 +1078,7 @@ internal class NoteEditorViewModel(
                 return MoveAnswer.CHANGED to null
             }
             val into = notebook(store.notebook(target.uid), target.uid)
-            if (!into.writable) return MoveAnswer.TARGET_GONE to null
+            if (!into.writable || !canMoveInto(target.uid)) return MoveAnswer.TARGET_GONE to null
             // A move is not an edit: the text and every metadata field, other clients' included, go across as they are.
             val content = item.content
             val meta = item.metaRaw

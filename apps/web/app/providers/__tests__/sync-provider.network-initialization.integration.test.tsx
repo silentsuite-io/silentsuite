@@ -436,6 +436,7 @@ describe('SyncProvider network initialization with a queued offline change (#748
     server.transport.discoveryFails = true
     await queuedEdit()
     const timeout = vi.spyOn(globalThis, 'setTimeout')
+    const cleared = vi.spyOn(globalThis, 'clearTimeout')
     const { unmount } = render(<StrictMode><SyncProvider><div /></SyncProvider></StrictMode>)
     try {
       await waitFor(() => expect(useSyncStore.getState()).toMatchObject({
@@ -443,15 +444,18 @@ describe('SyncProvider network initialization with a queued offline change (#748
       }))
       expect(useEtebaseStore.getState().syncEngine).toBeNull()
 
-      const scheduledRetry = () => {
-        const index = timeout.mock.calls.findLastIndex(([, ms]) => ms === 30_000)
+      // Discovery retries wait 30 s, then 60 s, then 120 s. Match the exact
+      // delay: the listing's own 30 s page timeout also schedules timers.
+      const retryTimers = (delay: number) => timeout.mock.calls.flatMap(([, ms], index) => ms === delay ? [index] : [])
+      const scheduledRetry = (delay: number) => {
+        const index = timeout.mock.calls.findLastIndex(([, ms]) => ms === delay)
         expect(index).toBeGreaterThanOrEqual(0)
         clearTimeout(timeout.mock.results[index]?.value)
         act(() => (timeout.mock.calls[index]?.[0] as () => void)())
       }
 
       server.list.mockClear()
-      scheduledRetry()
+      scheduledRetry(30_000)
       act(() => useSyncStore.getState().simulateSyncCycle())
       await waitFor(() => expect(server.list).toHaveBeenCalledTimes(1))
       await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('error'))
@@ -459,11 +463,17 @@ describe('SyncProvider network initialization with a queued offline change (#748
       expect(toastMock.showErrorToast).not.toHaveBeenCalled()
 
       server.transport.discoveryFails = false
-      scheduledRetry()
+      // The 30 s retry failed too: exactly one 60 s retry is pending.
+      expect(retryTimers(60_000)).toHaveLength(1)
+      scheduledRetry(60_000)
       await waitFor(() => expect(useSyncStore.getState()).toMatchObject({
         syncStatus: 'synced', isOnline: true, partialLoad: false,
       }))
       expect(engineControl.instances).toHaveLength(1)
+      // The 60 s retry scheduled the next (120 s) one; recovery cleared it.
+      const next = retryTimers(120_000)
+      expect(next).toHaveLength(1)
+      expect(cleared).toHaveBeenCalledWith(timeout.mock.results[next[0]!]?.value)
       expect(useSyncStore.getState().lastSyncedAt).toBeInstanceOf(Date)
       expect(useTaskStore.getState().tasks.map((task) => [task.id, task.title])).toEqual([['task-1', 'Edited while offline']])
       expect(server.batch).toHaveBeenCalledTimes(1)
@@ -472,6 +482,7 @@ describe('SyncProvider network initialization with a queued offline change (#748
     } finally {
       unmount()
       timeout.mockRestore()
+      cleared.mockRestore()
     }
   })
 

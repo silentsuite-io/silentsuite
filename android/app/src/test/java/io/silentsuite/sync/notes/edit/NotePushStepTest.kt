@@ -896,6 +896,19 @@ class NotePushStepTest {
         assertEquals("fewest failures first, and the oldest change first among equals", listOf("c", "a", "b"), uploaded())
     }
 
+    @Test fun `a hosted note limit keeps the revision for manual replay`() {
+        save("a", "offline")
+        val pending = entry("a")
+        server.uploadError = { io.silentsuite.sync.notes.NoteLimitReached() }
+        run()
+        assertEquals(pending.revision, entry("a").revision)
+        assertEquals(pending.state, entry("a").state)
+        assertTrue(pending.blob.contentEquals(entry("a").blob))
+        server.uploadError = { null }
+        assertEquals(1, run().pushed)
+        assertEquals("offline", server.items.getValue("a").text)
+    }
+
     @Test fun `a temporary server error ends the step like a connection error`() {
         save("a", "one")
         save("b", "two")

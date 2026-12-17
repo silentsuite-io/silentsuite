@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.etebase
 
+import io.silentsuite.sync.HostedPlan
 import android.app.Dialog
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -411,6 +412,11 @@ class CollectionMembersFragment : Fragment() {
     }
 
     private fun addMemberClicked() {
+        val generation = CollectionLifecycleIdentity.from(arguments)?.creationId ?: return
+        if (HostedPlan.forId(generation).free.value != null) {
+            Toast.makeText(requireContext(), R.string.hosted_sharing, Toast.LENGTH_LONG).show()
+            return
+        }
         val view = View.inflate(requireContext(), R.layout.add_member_fragment, null)
         view.findViewById<EditText>(R.id.username).isSaveEnabled = false
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -495,7 +501,7 @@ class AddMemberFragment : DialogFragment() {
             }
             // An active Birthdays calendar is never shared (plan2 §4, plan3 §1). A calendar whose content cannot be
             // read is refused as well, so an unreadable marker is never treated as an ordinary calendar.
-            if (!invitable(cachedCollection)) {
+            if (HostedPlan.forId(identity.creationId).free.value != null || !invitable(cachedCollection)) {
                 clearAction()
                 dismissAllowingStateLoss()
                 return@launch

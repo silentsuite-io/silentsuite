@@ -35,6 +35,7 @@ internal class EtebasePushRemote(
     private val colMgr: CollectionManager,
     private val store: PendingNotesStore,
     private val guard: SyncRunGuard,
+    private val beforeUpload: (PendingEntry) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
 ) : NotePushStep.Remote {
 
@@ -62,6 +63,8 @@ internal class EtebasePushRemote(
         guard.check()
         // One note per call and never a sync token: the binding reports a stale token as the same
         // conflict as a wrong etag, and the etag check is what keeps a newer server copy (design 3.3).
+        beforeUpload(entry)
+        guard.check()
         itemMgr.transaction(arrayOf(item))
         return serverItem(itemMgr, item)
     }

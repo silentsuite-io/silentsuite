@@ -21,6 +21,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 from starlette.responses import Response
 
+from etebase_server.fastapi.exceptions import HttpError
 from etebase_server.fastapi.request_limits import bounded_request, json_invalid_length, json_too_large
 
 from . import config, dav_store, dav_v2_store, rate_limit
@@ -734,6 +735,8 @@ async def _dispatch(request: Request) -> Response:
 async def dav(request: Request) -> Response:
     try:
         response = await _dispatch(request)
+    except HttpError:
+        response = error_response(DavError(503))
     except DavError as error:
         response = error_response(error)
     except AccessUnavailable:
