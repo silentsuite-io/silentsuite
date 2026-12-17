@@ -130,21 +130,10 @@ function buildCalendarIcs(vcomponents: string[]): string {
   ].join('\r\n')
 }
 
-/** UTF-8 byte order mark. The serializer emits vCard 3.0, which (unlike 4.0)
- * does not imply a charset; a downloaded file has no MIME charset either, so
- * some importers guess a legacy encoding. The BOM is an in-band UTF-8 hint
- * added only to exported files — never to individual cards or synced data. */
-const UTF8_BOM = new Uint8Array([0xef, 0xbb, 0xbf])
-
-/** Build the bytes of a multi-card .vcf file: UTF-8 BOM, then each card
- * terminated by CRLF as the vCard grammar requires. No cards → empty file. */
+// Apple Contacts rejects a leading UTF-8 BOM before BEGIN:VCARD.
+// Use the same CRLF-terminated UTF-8 bytes for downloads and ZIP entries.
 function buildContactsVcf(vcomponents: string[]): Uint8Array {
-  if (vcomponents.length === 0) return new Uint8Array(0)
-  const body = new TextEncoder().encode(vcomponents.map((card) => `${card}\r\n`).join(''))
-  const bytes = new Uint8Array(UTF8_BOM.length + body.length)
-  bytes.set(UTF8_BOM)
-  bytes.set(body, UTF8_BOM.length)
-  return bytes
+  return new TextEncoder().encode(vcomponents.map((card) => `${card}\r\n`).join(''))
 }
 
 /** Serialize each item independently and skip the ones that throw, so a single

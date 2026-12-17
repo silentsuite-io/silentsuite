@@ -3,7 +3,10 @@
 The frozen Linux release bundles the OpenSSL of its Ubuntu build host, which
 looks for CA certificates under /usr/lib/ssl. Distributions such as Arch,
 Fedora and openSUSE have no such directory, so every certificate check from
-that bundle failed. When neither SSL_CERT_FILE nor SSL_CERT_DIR is set (an
+that bundle failed. On macOS, the bundled OpenSSL can likewise miss the
+system CA file at /etc/ssl/cert.pem.
+
+When neither SSL_CERT_FILE nor SSL_CERT_DIR is set (an
 empty value counts as set), the default CA file supplied no certificates and
 the default CA directory has no certificates OpenSSL can look up, the host's
 CA bundle is loaded from its usual path. Verification itself is never
@@ -27,11 +30,15 @@ SYSTEM_CA_FILES = (
 )
 
 
-def https_context(ca_files=SYSTEM_CA_FILES) -> ssl.SSLContext:
+def https_context(ca_files=None) -> ssl.SSLContext:
     """Return a default verifying context, with the host CA bundle if needed."""
     context = ssl.create_default_context()
-    if not (sys.platform.startswith("linux") and getattr(sys, "frozen", False)):
+    if not getattr(sys, "frozen", False):
         return context
+    if sys.platform != "darwin" and not sys.platform.startswith("linux"):
+        return context
+    if ca_files is None:
+        ca_files = ("/etc/ssl/cert.pem",) if sys.platform == "darwin" else SYSTEM_CA_FILES
     if "SSL_CERT_FILE" in os.environ or "SSL_CERT_DIR" in os.environ:
         # The caller chose the trust store, even an empty one.
         return context

@@ -1346,6 +1346,17 @@ class Collection(BaseCollection):
                     stored_content,
                 )
 
+            if item.name == "VCARD" and item.version.value == "3.0":
+                # Apple Contacts displays and saves the literal tel: prefix in
+                # vCard 3. Leave URIs with extensions or contexts intact.
+                for phone in item.contents.get("tel", []):
+                    if (
+                        isinstance(phone.value, str)
+                        and re.fullmatch(r"(?i:tel:)\+?[0-9][0-9().-]*", phone.value)
+                    ):
+                        phone.value = phone.value[4:]
+                        phone.params.pop("VALUE", None)
+
             if config.E2EE_LOCK_PREFIX:
                 for _key, line in _title_lines(item):
                     if line.value:
@@ -1709,6 +1720,9 @@ class Storage(BaseStorage):
                 try:
                     child_path = dav_collection_path(config.dav_account(attributes[0]), journal.uid)
                     child = Collection(self, posixpath.join(path, child_path))
+                except DoesNotExist:
+                    # Background sync can remove a listed collection before lookup.
+                    continue
                 except external_dav.DavResult as error:
                     if error.status in (403, 404):
                         continue

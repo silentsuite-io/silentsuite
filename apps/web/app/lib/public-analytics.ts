@@ -11,8 +11,9 @@ export type ReferrerCategory = 'direct' | 'search' | 'social' | 'github' | 'know
 
 // Baseline pageviews are deliberately property-free: a Plausible site property
 // allowlist can discard every pageview that carries an unapproved custom property,
-// so the signup pageview transmits only the canonical route and referrer. Campaign
-// and referrer dimensions live on flag-gated commercial events, never here.
+// so the one recognized campaign is a fixed entry URL, with no custom props.
+export const NEWSLETTER_ENTRY = 'https://app.silentsuite.io/signup?utm_source=selfhst'
+
 export type SignupPageviewPayload = {
   domain: 'app.silentsuite.io'
   name: 'pageview'
@@ -133,6 +134,9 @@ export function canonicalizeCampaignParams(search: string | URLSearchParams): Ca
 
 export function sanitizedSignupPageUrl(rawUrl: string): string {
   const current = new URL(rawUrl)
+  const sources = current.searchParams.getAll('utm_source')
+  if (current.origin === 'https://app.silentsuite.io' && current.pathname === '/signup'
+    && sources.length === 1 && sources[0] === 'selfhst') return NEWSLETTER_ENTRY
   const path: SignupAnalyticsPath = SIGNUP_ANALYTICS_PATHS.includes(current.pathname as SignupAnalyticsPath)
     ? current.pathname as SignupAnalyticsPath
     : '/signup'

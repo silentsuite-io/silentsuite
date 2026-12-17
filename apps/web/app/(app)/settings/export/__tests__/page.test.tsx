@@ -540,19 +540,19 @@ describe('ExportPage', () => {
       reader.onerror = () => reject(reader.error)
       reader.readAsArrayBuffer(blob)
     })
-    const customLinesOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes.slice(3)).split('\r\n').filter((line) => /^X-test/i.test(line))
+    const customLinesOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes).split('\r\n').filter((line) => /^X-test/i.test(line))
 
     render(<ExportPage />)
     fireEvent.click(screen.getByText(/Export Contacts/))
     const vcfBytes = await readBytes((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls[0][0] as Blob)
-    expect([...vcfBytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect(new TextDecoder().decode(vcfBytes.slice(0, 11))).toBe('BEGIN:VCARD')
     expect(customLinesOf(vcfBytes)).toEqual(extras)
 
     fireEvent.click(screen.getByText(/Export All Data/))
     const zip = vi.mocked(JSZip).mock.results.at(-1)!.value as { file: ReturnType<typeof vi.fn> }
     await vi.waitFor(() => expect(zip.file).toHaveBeenCalledWith('silentsuite-contacts.vcf', expect.anything()))
     const entry = zip.file.mock.calls.find((call) => call[0] === 'silentsuite-contacts.vcf')![1] as Uint8Array
-    expect([...entry.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect([...entry]).toEqual([...vcfBytes])
     expect(customLinesOf(entry)).toEqual(extras)
   })
 
