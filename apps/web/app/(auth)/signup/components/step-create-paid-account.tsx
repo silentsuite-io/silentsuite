@@ -77,6 +77,7 @@ export function StepCreatePaidAccount({
   initialData,
   accountReady = false,
   free = false,
+  premiumUpfront,
   retryFree,
 }: {
   email: string
@@ -88,6 +89,7 @@ export function StepCreatePaidAccount({
   /** This browser already created the account: ask for its existing password and sign in. */
   accountReady?: boolean
   free?: boolean | null
+  premiumUpfront?: boolean
   retryFree?: () => Promise<void>
 }) {
   const passwordOnly = continuation === 'verified-no-card' || accountReady
@@ -117,7 +119,7 @@ export function StepCreatePaidAccount({
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {continuation === 'verified-no-card'
-            ? free !== false ? <>Your email is verified. Choose a password for {email}.</>
+            ? free !== false || premiumUpfront ? <>Your email is verified. Choose a password for {email}.</>
               : <>Your email is verified. Choose a password, then select a trial or payment option for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>.</>
             : accountReady
             ? <>Your account is already created. Enter the password you chose for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span> to continue.</>
@@ -212,7 +214,7 @@ export function StepCreatePaidAccount({
           }}>Retry Free availability</Button>
         </div>}
         {free !== null && <Button type="submit" disabled={!isValid || isSubmitting} className="w-full">
-          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (free ? 'Continue with Free' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
+          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (free ? 'Continue with Free' : premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
         </Button>}
         {free !== false && <Button type="submit" value="premium" variant="outline" className="w-full" disabled={!isValid || isSubmitting}>
           View Premium options
