@@ -54,6 +54,7 @@ import {
   type UnfinishedSignupCheckout,
 } from '@/app/lib/billing-v2'
 import {
+  upfrontGuarantee,
   annualOfferAnnualLabel,
   annualOfferPlanLabel,
   referralBenefitCopy,
@@ -229,29 +230,31 @@ function emailLinkContinuation(context: EmailProofContext, token: string) {
       emailOwnershipToken: proof.referralDays !== undefined ? proof.emailOwnershipToken : undefined,
     }),
   )
-  let discovery: Promise<boolean | null> | undefined
+  let discovery: ReturnType<typeof discoverFreeSignup> | undefined
   return {
     hasProof: legacy.hasProof,
     async load() {
       const ownership = await consume()
       discovery ??= discoverFreeSignup()
-      const available = await discovery
-      if (available !== false) return { ownership, offer: null, available }
-      return { ...await legacy.load(), available }
+      const options = await discovery
+      if (options?.available !== false) return { ownership, offer: null, options }
+      return { ...await legacy.load(), options }
     },
   }
 }
 
-async function discoverFreeSignup(): Promise<boolean | null> {
+type SignupOptions = { available: boolean; premiumUpfront?: true }
+
+async function discoverFreeSignup(): Promise<SignupOptions | null> {
   try {
     const response = await fetch(BILLING_API_URL + '/auth/signup/free', {
       cache: 'no-store', credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(10000),
     })
     // Older Billing versions predate Free discovery and still serve annual signup.
-    if (response.status === 404) return false
+    if (response.status === 404) return { available: false }
     if (!response.ok) return null
     const data = await response.json()
-    return typeof data?.available === 'boolean' ? data.available : null
+    return typeof data?.available === 'boolean' && (data.premiumUpfront === undefined || data.premiumUpfront === true) ? data : null
   } catch {
     return null
   }
@@ -901,7 +904,7 @@ function CryptoPaymentPanel({
         <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Pay {formatAnnualOfferAmount(annualOffer)} with Bitcoin, Lightning and Monero</h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {session
-            ? <>Scan the QR code or copy the payment details for your {annualOfferPlanLabel(annualOffer)}.{disclosure.refundWindowDays === 30 ? ' 30-day full refund, no questions asked.' : ''}</>
+            ? <>Scan the QR code or copy the payment details for your {annualOfferPlanLabel(annualOffer)}.{disclosure.refundWindowDays === 14 ? ` ${upfrontGuarantee}` : disclosure.refundWindowDays === 30 ? ' 30-day full refund, no questions asked.' : ''}</>
             : 'Your cryptocurrency invoice could not be created yet. Retry the same payment below; a second invoice is never started here.'}
         </p>
       </div>
@@ -1165,11 +1168,13 @@ function StepChoosePlan({
     )
   }
 
-  if (planView === 'method') {
+  const upfront = annualOffer.premiumUpfront
+  if (planView === 'method' || (upfront && planView === 'cards')) {
     return (
       <div ref={contentRef} className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300 motion-reduce:animate-none">
         <div className="space-y-2 text-center">
           <h2 className="text-lg sm:text-xl font-semibold text-[rgb(var(--foreground))]">Choose how to pay</h2>
+          {upfront && <p className="text-sm text-[rgb(var(--muted))]">{upfrontGuarantee}</p>}
         </div>
 
         <div className="grid gap-3">
@@ -1178,7 +1183,9 @@ function StepChoosePlan({
               type="button"
               onClick={handleSelectCard}
               disabled={provisioning}
-              aria-label={`Pay by card for ${annualOfferPlanLabel(annualOfferDetails)}, ${annualOfferAnnualLabel(annualOfferDetails)}, billed after the 30-day trial, renews yearly until you cancel`}
+              aria-label={upfront
+                ? `Pay by card for ${annualOfferPlanLabel(annualOfferDetails)}, ${formatAnnualOfferAmount(annualOfferDetails)} now, renews yearly until you cancel`
+                : `Pay by card for ${annualOfferPlanLabel(annualOfferDetails)}, ${annualOfferAnnualLabel(annualOfferDetails)}, billed after the 30-day trial, renews yearly until you cancel`}
               className="group w-full rounded-xl border-2 border-slate-700/50 bg-[rgb(var(--surface))] p-4 text-left transition-all hover:border-emerald-500/70 hover:bg-emerald-500/5 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <div className="flex items-start gap-3">
@@ -1188,10 +1195,10 @@ function StepChoosePlan({
                 <div className="flex-1">
                   <h3 className="font-semibold text-[rgb(var(--foreground))]">Pay by Card (Powered by Stripe)</h3>
                   <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-                    Card gets billed after the 30-day trial. You can cancel anytime.
+                    {upfront ? `${formatAnnualOfferAmount(annualOfferDetails)} now for one year.` : 'Card gets billed after the 30-day trial. You can cancel anytime.'}
                   </p>
                   <p className="mt-1 text-sm text-[rgb(var(--muted))]">
-                    {formatAnnualOfferAmount(annualOfferDetails)} per year after the trial, renews yearly until you cancel.
+                    {upfront ? `Renews at ${annualOfferAnnualLabel(annualOfferDetails)} until you cancel.` : `${formatAnnualOfferAmount(annualOfferDetails)} per year after the trial, renews yearly until you cancel.`}
                   </p>
                 </div>
               </div>
@@ -1203,7 +1210,7 @@ function StepChoosePlan({
               type="button"
               onClick={handleSelectBitcoin}
               disabled={provisioning}
-              aria-label={`Pay ${formatAnnualOfferAmount(annualOfferDetails)} with Bitcoin, Lightning and Monero for ${annualOfferPlanLabel(annualOfferDetails)}, paid now with no free trial and a 30-day money-back guarantee`}
+              aria-label={`Pay ${formatAnnualOfferAmount(annualOfferDetails)} with Bitcoin, Lightning and Monero for ${annualOfferPlanLabel(annualOfferDetails)}, paid now ${upfront ? 'with no automatic renewal' : 'with no free trial and a 30-day money-back guarantee'}`}
               className="group w-full rounded-xl border-2 border-slate-700/50 bg-[rgb(var(--surface))] p-4 text-left transition-all hover:border-amber-500/70 hover:bg-amber-500/5 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <div className="flex items-start gap-3">
@@ -1212,9 +1219,9 @@ function StepChoosePlan({
                 </div>
                 <div className="flex-1">
                   <h3 className="font-semibold text-[rgb(var(--foreground))]">Bitcoin, Lightning and Monero</h3>
-                  <p className="mt-1 text-sm text-[rgb(var(--muted))]">
+                  {!upfront && <p className="mt-1 text-sm text-[rgb(var(--muted))]">
                     Pay now, no free trial. You get a 30-day, no-questions-asked money-back guarantee.
-                  </p>
+                  </p>}
                   <p className="mt-1 text-sm text-[rgb(var(--muted))]">
                     {formatAnnualOfferAmount(annualOfferDetails)} for one year, paid now. No automatic renewal.
                   </p>
@@ -1725,7 +1732,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const claimAttemptedRef = useRef(false)
   const [referralOfferRead, setReferralOfferRead] = useState(false)
   const [emailOwnershipToken, setEmailOwnershipToken] = useState<string | null>(null)
-  const [freeAvailable, setFreeAvailable] = useState<boolean | null>(false)
+  const [signupOptions, setSignupOptions] = useState<SignupOptions | null>({ available: false })
+  const freeAvailable = signupOptions?.available ?? null
   const [freeSignup, setFreeSignup] = useState(false)
   const [annualOffer, setAnnualOffer] = useState<AnnualOfferResponse | null>(null)
   const [annualOfferRequestId, setAnnualOfferRequestId] = useState<string | null>(null)
@@ -1945,7 +1953,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setEmailProofBusy(true)
     setEmailProofError(null)
     void (async () => {
-      const { ownership, offer, available } = await continuation.load()
+      const { ownership, offer, options } = await continuation.load()
       if (cancelled) return
       prepareSignupDraft(context.email, context.wantsProductUpdates, context.rememberDevice)
       setReferralOfferRead(ownership.referralDays !== undefined)
@@ -1953,7 +1961,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setEmailOwnershipToken(ownership.emailOwnershipToken)
       setEmailOwnershipExpiresAt(ownership.expiresAt)
       setAnnualOffer(offer)
-      setFreeAvailable(available)
+      setSignupOptions(options)
       setFreeSignup(false)
       setAnnualOfferRequestId(context.requestId)
       setRecoveredSignupEmail(context.email)
@@ -1981,7 +1989,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     })().catch((error: unknown) => {
       if (cancelled) return
       if (continuation.hasProof()) {
-        setEmailProofError('Your email was verified, but trial options could not be loaded. Retry, or request a new link if verification has expired.')
+        setEmailProofError('Your email was verified, but signup options could not be loaded. Retry, or request a new link if verification has expired.')
         return
       }
       // Billing gives one refusal for a wrong address, an expired, used or
@@ -2217,7 +2225,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
 
   const handleVerifiedAccountComplete = useCallback(async (data: PaidAccountFormData, premium = false) => {
     if (!annualOfferRequestId || !emailOwnershipToken || !recoveredSignupEmail) {
-      throw new Error('Your trial options are no longer available. Request a new email link.')
+      throw new Error('Your signup options are no longer available. Request a new email link.')
     }
     const email = normalizeEmailForComparison(recoveredSignupEmail)
     if (!email) throw new Error('Your verified email is unavailable. Request a new email link.')
@@ -2267,7 +2275,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       })
       setAnnualOffer(renewedOffer)
       setAnnualOfferRequestId(renewedOffer.requestId)
-      setProvisionError('The annual terms changed. Review the updated offer and choose a trial or payment method again.')
+      setProvisionError('The annual terms changed. Review the updated offer and choose again.')
     } catch {
       // Never fall back to stale signed terms if the authoritative refetch
       // fails. The visible retry only renews terms; it cannot start payment.
@@ -2437,7 +2445,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     try {
       const data = formDataRef.current
       if (!data) throw new Error('Please enter your account details again.')
-      if (!annualOffer || !emailOwnershipToken || !recoveredSignupEmail) throw new Error('Verify your email before selecting a trial.')
+      if (!annualOffer || !emailOwnershipToken || !recoveredSignupEmail) throw new Error('Verify your email before choosing a plan.')
       const authority = await activateAnnualCheckout({
         fetcher: fetch,
         billingApiUrl: BILLING_API_URL,
@@ -2559,7 +2567,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setProvisioning(true)
     let claim: PendingAnnualClaim | null = null
     try {
-      if (!annualOffer || !emailOwnershipToken || !recoveredSignupEmail) throw new Error('Verify your email before selecting a trial.')
+      if (!annualOffer || !emailOwnershipToken || !recoveredSignupEmail) throw new Error('Verify your email before choosing a plan.')
       if (!isAnnualOfferProviderAvailable(annualOffer.offer, 'stripe')) throw new Error('Card checkout is not available for this annual offer.')
       const authority = await activateAnnualCheckout({
         fetcher: fetch,
@@ -2567,9 +2575,9 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         offer: annualOffer,
         email: recoveredSignupEmail,
         emailOwnershipToken,
-        trialPath: 'trial_30day_card',
+        trialPath: annualOffer.premiumUpfront ? 'immediate' : 'trial_30day_card',
         provider: 'stripe',
-        behavior: 'card_trial',
+        behavior: annualOffer.premiumUpfront ? 'immediate_card' : 'card_trial',
       })
       claim = { activation: authority, provider: 'stripe' }
       setPendingAnnualClaim(claim)
@@ -2783,11 +2791,11 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setProvisionError('Setup or payment has already started. Continue or recover the existing setup; do not start another payment.')
       return
     }
-    if (planView === 'method') setPlanView('cards')
+    if (planView === 'method' && !annualOffer?.premiumUpfront) setPlanView('cards')
     else if (encryptedAccountAttemptedRef.current) {
       setProvisionError('Account setup has started. Your original password remains unchanged. Choose a plan below, or sign in to recover the existing account.')
     } else setStep('verifiedAccount')
-  }, [clientSecret, cryptoPaymentSession, handleCancelSelection, pendingAnnualClaim, planView])
+  }, [annualOffer, clientSecret, cryptoPaymentSession, handleCancelSelection, pendingAnnualClaim, planView])
 
   const handleEmailBack = () => {
     // Back retires the sent links at Billing too: a link opened in another
@@ -2998,7 +3006,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
                 <p>{emailProofError}</p>
                 {emailContinuationRef.current?.continuation.hasProof() && (
                   <Button className="mt-3" disabled={emailProofBusy} onClick={() => setEmailProofAttempt((attempt) => attempt + 1)}>
-                    Retry loading trial options
+                    Retry loading signup options
                   </Button>
                 )}
                 {emailContinuationRef.current && (
@@ -3081,9 +3089,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             initialError={provisionError}
             continuation="verified-no-card"
             free={freeAvailable}
+            premiumUpfront={annualOffer ? annualOffer.premiumUpfront : signupOptions?.premiumUpfront}
             retryFree={async () => {
-              const available = await discoverFreeSignup()
-              if (emailContinuationRef.current?.context.requestId === annualOfferRequestId) setFreeAvailable(available)
+              const options = await discoverFreeSignup()
+              if (emailContinuationRef.current?.context.requestId === annualOfferRequestId) setSignupOptions(options)
             }}
             initialData={formDataRef.current ?? undefined}
           />

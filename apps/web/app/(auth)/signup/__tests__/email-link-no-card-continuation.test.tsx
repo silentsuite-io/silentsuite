@@ -1061,25 +1061,31 @@ describe('email-link seven-day no-card continuation', () => {
   }
 
   /** Mount through a verified email link, choose the password once and reach plan selection. */
-  async function reachPlanScreen(checkoutToken = signedCheckoutIntent, selectedDisclosure?: AnnualDisclosure, referred = false) {
+  async function reachPlanScreen(checkoutToken = signedCheckoutIntent, selectedDisclosure?: AnnualDisclosure, referred = false, upfront = false) {
     const benefit = referred ? { referralDays: 30 } : {}
     localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
       [requestId]: { email: 'expiry@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
     }))
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const requestedProvider = init?.body ? JSON.parse(String(init.body)).provider : undefined
-      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false, ...(upfront && { premiumUpfront: true }) })
       if (String(input).endsWith('/consume')) return new Response(JSON.stringify({ ...benefit, contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' }))
       if (String(input).endsWith('/activate')) return new Response(JSON.stringify({ ...benefit, ...(referred && requestedProvider === 'stripe' ? { referralEntitlementEndsAt: '2099-10-10T12:00:00Z' } : {}), contractVersion: 2, checkoutIntentToken: checkoutToken, expiresAt: '2099-01-01T00:00:00Z', disclosure: selectedDisclosure ?? (requestedProvider === 'none' ? noCardDisclosure : requestedProvider === 'btcpay' ? { ...noCardDisclosure, kind: 'prepaid', firstChargeAmountMinor: 3600, trialEndsAt: null, prepaid: true, refundWindowDays: 30, periodEndRule: 'confirmation_plus_1_utc_calendar_year', entitlementEndsAt: null } : { ...noCardDisclosure, kind: 'card_trial', firstChargeAmountMinor: 3600, renewalAmountMinor: 3600, firstChargeAt: noCardDisclosure.trialEndsAt, cancelBy: noCardDisclosure.trialEndsAt, autoRenew: true, refundWindowDays: 30, periodEndRule: 'first_charge_plus_1_utc_calendar_year', renewalAt: '2099-09-10T12:00:00Z', entitlementEndsAt: '2099-09-10T12:00:00Z' }) }))
-      return Response.json({ ...offer, ...benefit })
+      return Response.json({ ...offer, ...benefit, ...(upfront && { premiumUpfront: true }) })
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<SignupPage />)
     await screen.findByRole('heading', { name: 'Choose your password' })
     fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
-    const next = screen.getByRole('button', { name: /continue to trial options/i })
+    const next = screen.getByRole('button', { name: upfront ? 'Continue to payment methods' : /continue to trial options/i })
     await waitFor(() => expect(next).toBeEnabled())
     fireEvent.click(next)
+    if (upfront) {
+      await screen.findByRole('heading', { name: 'Choose how to pay' })
+      expect(screen.queryByText(/trial/i)).not.toBeInTheDocument()
+      expect(screen.getByText(/14-day money-back guarantee from your first payment/i)).toBeVisible()
+      return
+    }
     await screen.findByRole('heading', { name: /choose your free trial/i })
     expect(screen.queryByText('Annual access only. Exact price and renewal terms are confirmed by Billing before checkout.')).not.toBeInTheDocument()
     // The first choice screen carries no price or annual wording; each card only says whether it needs a card.
@@ -1149,13 +1155,18 @@ describe('email-link seven-day no-card continuation', () => {
     const disclosure: AnnualDisclosure = {
       kind, annualAmountMinor: 3600, firstChargeAmountMinor: 3600, renewalAmountMinor: 3600,
       monthlyEquivalentMinor: 300, currency: 'EUR', trialEndsAt: null, firstChargeAt: null,
-      cancelBy: null, cancelByInclusive: false, autoRenew: true, prepaid: false, refundWindowDays: 30,
+      cancelBy: null, cancelByInclusive: false, autoRenew: true, prepaid: false, refundWindowDays: kind === 'charge_now' ? 14 : 30,
       bonusDays: 0, periodEndRule: 'confirmation_plus_1_utc_calendar_year', renewalAt: null, entitlementEndsAt: null,
       ...(kind === 'card_trial' ? { trialEndsAt: '2099-09-10T12:00:00Z', firstChargeAt: '2099-09-10T12:00:00Z', cancelBy: '2099-09-10T12:00:00Z', periodEndRule: 'first_charge_plus_1_utc_calendar_year', renewalAt: '2100-09-10T12:00:00Z', entitlementEndsAt: '2100-09-10T12:00:00Z' } : {}),
     }
-    await reachPlanScreen(signedCheckoutIntent, disclosure)
+    await reachPlanScreen(signedCheckoutIntent, disclosure, false, kind === 'charge_now')
     authState.startAnnualSignupPayment.mockResolvedValue({ clientSecret: kind === 'card_trial' ? 'seti_fixture' : 'pi_fixture' })
-    await choosePaymentMethod('stripe')
+    if (kind === 'card_trial') await choosePaymentMethod('stripe')
+    else {
+      const card = screen.getByRole('button', { name: /^pay by card for/i })
+      expect(card).toHaveTextContent('€36.00 now')
+      fireEvent.click(card)
+    }
     const submit = await screen.findByTestId('card-submit')
     expect(screen.queryByText(/early_annual|Plan ID|Confirm annual terms|Review your|Continue to card setup/)).not.toBeInTheDocument()
     expect(submit).toHaveAttribute('data-mode', kind === 'card_trial' ? 'setup' : 'payment')
@@ -1165,7 +1176,9 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.getAllByText(/Secured by Stripe/)).toHaveLength(1)
     expect(screen.getByRole('link', { name: 'Problems with payment?' })).toHaveAttribute('href', 'mailto:support@silentsuite.io')
     if (kind === 'charge_now') {
-      // The method screen's requested card trial is never repeated once Billing discloses an immediate charge.
+      expect(screen.getByText(/14-day money-back guarantee from your first payment/i)).toBeVisible()
+      const activation = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/activate'))!
+      expect(JSON.parse(String(activation[1]?.body))).toMatchObject({ premiumUpfront: true, trialPath: 'immediate', behavior: 'immediate_card' })
       expect(screen.queryByText(/€0 today|No charge today|after.*trial|30-day trial|Start.*free trial/i)).not.toBeInTheDocument()
       expect(screen.getByText(/€36\.00 now by card/)).toHaveTextContent('one year of access')
     } else {
@@ -1533,7 +1546,7 @@ describe('email-link seven-day no-card continuation', () => {
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<StrictMode><SignupPage /></StrictMode>)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry loading trial options' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry loading signup options' }))
     expect(await screen.findByRole('heading', { name: 'Choose your password' })).toBeInTheDocument()
     expect(consumptions).toBe(1)
     expect(offers).toBe(2)

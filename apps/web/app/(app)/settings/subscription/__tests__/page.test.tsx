@@ -154,9 +154,10 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     vi.useRealTimers()
   })
 
-  it('shows percentage and upgrade for a Free account without an ended or cancellation message', async () => {
+  it.each([true, false])('keeps Free upgrades visible with trial eligibility %s', async canStartFreeTrial => {
+    seedAccount(ACCOUNT_A)
     mockSubscription({
-      status: 'expired', hostedPlan: 'free', plan: 'free', planLabel: 'Free', renewalDate: null,
+      status: 'expired', hostedPlan: 'free', canStartFreeTrial, plan: 'free', planLabel: 'Free', renewalDate: null,
       capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
     })
     useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
@@ -166,8 +167,11 @@ describe('SubscriptionPage billing recovery CTAs', () => {
       render(<SubscriptionPage />)
       expect(await screen.findByText('32% of your free storage is used.')).toBeInTheDocument()
       expect(screen.getByRole('button', { name: 'Upgrade to Premium' })).toBeInTheDocument()
+      expect(Boolean(screen.queryByRole('button', { name: 'Try Premium for 7 days' }))).toBe(canStartFreeTrial)
       expect(screen.queryByText(/read-only|cancel subscription|trial ended|MB|MiB/i)).not.toBeInTheDocument()
     } finally {
+      cleanup()
+      seedAccount(null)
       useFreeSelection.setState(useFreeSelection.getInitialState())
     }
   })
