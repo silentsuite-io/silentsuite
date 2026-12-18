@@ -154,6 +154,25 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     vi.useRealTimers()
   })
 
+  it('opens payment choices once after a Free welcome upgrade request', async () => {
+    seedAccount(ACCOUNT_A)
+    useAuthStore.setState({ freeWelcome: { userId: ACCOUNT_A.id, epoch: getAccountEpoch(), step: 'upgrade' } })
+    mockSubscription({
+      status: 'expired', hostedPlan: 'free', canStartFreeTrial: false, plan: 'free', planLabel: 'Free', renewalDate: null,
+      capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
+    })
+    try {
+      render(<SubscriptionPage />)
+      expect(await screen.findByRole('dialog', { name: 'Choose how to pay' })).toBeVisible()
+      expect(useAuthStore.getState().freeWelcome?.step).toBe('done')
+      expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+    } finally {
+      cleanup()
+      useAuthStore.setState({ freeWelcome: null })
+      seedAccount(null)
+    }
+  })
+
   it.each([true, false])('keeps Free upgrades visible with trial eligibility %s', async canStartFreeTrial => {
     seedAccount(ACCOUNT_A)
     mockSubscription({

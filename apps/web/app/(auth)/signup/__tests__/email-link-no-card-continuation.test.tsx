@@ -161,7 +161,7 @@ describe('email-link seven-day no-card continuation', () => {
       : String(input).endsWith('/auth/signup/free') ? Response.json({ available: false }) : Response.json({ ...offer, referralDays: 0 })))
     window.history.replaceState({}, '', `/signup?token=test-token&request_id=${requestId}`)
     render(<SignupPage />)
-    expect(await screen.findByText(/Billing did not apply the invitation/)).toBeVisible()
+    expect(await screen.findByText(/We couldn’t apply the invitation/)).toBeVisible()
     expect(screen.getByLabelText(/^password$/i)).toBeVisible()
     expect(screen.getByRole('link', { name: /start again with another code/ })).toHaveAttribute('href', '/signup')
   })
@@ -199,7 +199,8 @@ describe('email-link seven-day no-card continuation', () => {
     expect(panel).toContainElement(screen.getByRole('button', { name: /^back$/i }))
     expect(panel).toHaveClass('flex', 'flex-col', 'items-center', 'justify-center')
     expect(screen.queryByText('Account setup')).not.toBeInTheDocument()
-    expect(screen.getAllByText('Finish')).toHaveLength(2)
+    expect(screen.getByText(/Step 2 of 3.*Confirm email/i)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/premium|payment|trial|\bplan\b/i)
     expect(screen.queryByLabelText(/^email$/i)).not.toBeInTheDocument()
     expect(localStorage.getItem('silentsuite-signup-email-proof')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
@@ -279,9 +280,9 @@ describe('email-link seven-day no-card continuation', () => {
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
   })
 
-  it('shows a discovery outage and retries before offering the signed Premium path', async () => {
+  it('retries discovery without offering payment or spending the link twice', async () => {
     localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
-      [requestId]: { email: 'premium@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+      [requestId]: { email: 'new@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
     }))
     let attempts = 0
     vi.stubGlobal('fetch', vi.fn(async input => {
@@ -293,12 +294,9 @@ describe('email-link seven-day no-card continuation', () => {
     render(<SignupPage />)
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn’t check whether Free signup/)
     fireEvent.click(screen.getByRole('button', { name: 'Retry Free availability' }))
-    await screen.findByRole('button', { name: 'Continue with Free' })
-    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
-    const premium = screen.getByRole('button', { name: 'View Premium options' })
-    await waitFor(() => expect(premium).toBeEnabled())
-    fireEvent.click(premium)
-    await screen.findByRole('heading', { name: /choose your free trial/i })
+    await screen.findByRole('button', { name: 'Create account' })
+    expect(document.body).not.toHaveTextContent(/premium|payment|trial/i)
+    expect(fetch).toHaveBeenCalledTimes(3)
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
@@ -315,19 +313,20 @@ describe('email-link seven-day no-card continuation', () => {
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<StrictMode><SignupPage /></StrictMode>)
     fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
-    const next = screen.getByRole('button', { name: 'Continue with Free' })
-    await waitFor(() => expect(next).toBeEnabled())
-    fireEvent.click(next)
-    const complete = await screen.findByRole('button', { name: /continue to your workspace/i })
+    expect(document.body).not.toHaveTextContent(/premium|payment|trial|\bplan\b/i)
+    expect(screen.getAllByText('Confirm email').length).toBeGreaterThan(0)
+    const complete = screen.getByRole('button', { name: 'Create account' })
     expect(complete).toBeDisabled()
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('checkbox', { name: /cannot recover my password/i }))
+    await waitFor(() => expect(complete).toBeEnabled())
     fireEvent.click(complete)
     const authority = { kind: 'ownership', requestId, emailOwnershipToken: ownershipToken }
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledWith(authority))
     expect(authState.createEtebaseAccount).toHaveBeenCalledWith(email, 'ValidPass1', undefined, undefined, authority)
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
     expect(fetch).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledWith(true), { timeout: 4000 })
   })
 
   it('requires the password acknowledgement before no-card creation, then does not ask twice', async () => {

@@ -11,6 +11,8 @@ import { RestoreBlockedBanner } from '@/app/components/restore-blocked-banner'
 import { PartialLoadBanner } from '@/app/components/partial-load-banner'
 import { PendingSyncBanner } from '@/app/components/PendingSyncBanner'
 import { OfflineToast } from '@/app/components/OfflineToast'
+import { FreeWelcome } from '@/app/components/free-welcome'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { ReleaseNotesDialog } from '@/app/components/release-notes-dialog'
 import { ToastContainer } from '@/app/components/Toast'
 import { FeedbackPrompt } from '@/app/components/feedback-prompt'
@@ -35,6 +37,10 @@ export default function AuthenticatedShell({ children }: { children: React.React
   // returns another account resets the stores without leaving this shell, so
   // remount the provider for the new account instead of leaving it empty.
   const userId = useAuthStore((s) => s.user?.id)
+
+  const welcome = useAuthStore(s => s.freeWelcome)
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  const welcomeVisit = welcome && welcome.userId === userId && welcome.epoch === getAccountEpoch()
 
   return (
       <SyncProvider key={userId}>
@@ -65,11 +71,12 @@ export default function AuthenticatedShell({ children }: { children: React.React
             </div>
             <RightSidebarSlot />
             <BottomNav />
-            <FeedbackPrompt />
+            {!welcomeVisit && <FeedbackPrompt />}
             <ToastContainer>
               <OfflineToast />
             </ToastContainer>
-            <ReleaseNotesDialog />
+            {!welcomeVisit && <ReleaseNotesDialog />}
+            {welcomeVisit && free && welcome.step === 'compare' && <FreeWelcome />}
           </div>
         </Delivery>
       </SyncProvider>
