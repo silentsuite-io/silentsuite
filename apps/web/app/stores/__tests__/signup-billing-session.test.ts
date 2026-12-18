@@ -305,7 +305,7 @@ describe('signup Billing session boundary', () => {
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
-  it('recovers Free without provisioning twice and offers the welcome only after session confirmation', async () => {
+  it('recovers Free without provisioning twice and signs in only after session confirmation', async () => {
     useAuthStore.getState().prepareSignupDraft(email)
     await useAuthStore.getState().createEtebaseAccount(email, 'test-password')
     const ownership = { kind: 'ownership' as const, requestId: id, emailOwnershipToken: capability }
@@ -317,11 +317,11 @@ describe('signup Billing session boundary', () => {
       return json({ ...profile, provisioningStatus: 'active' })
     })
     await expect(useAuthStore.getState().provisionAnnualNoCard(ownership)).rejects.toThrow(/session/i)
-    expect(() => useAuthStore.getState().completeSignup(true)).toThrow(/session/i)
-    expect(useAuthStore.getState().freeWelcome).toBeNull()
+    expect(() => useAuthStore.getState().completeSignup()).toThrow(/session/i)
+    expect(useAuthStore.getState().pendingSignup?.billingSessionUserId).toBeUndefined()
     await useAuthStore.getState().provisionAnnualNoCard(ownership)
-    useAuthStore.getState().completeSignup(true)
-    expect(useAuthStore.getState().freeWelcome).toMatchObject({ userId: id, step: 'compare' })
+    useAuthStore.getState().completeSignup()
+    expect(useAuthStore.getState().user).toMatchObject({ id, planId: 'free' })
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/auth/signup/free'))).toHaveLength(1)
     expect(mocks.signup).toHaveBeenCalledTimes(1)
   })

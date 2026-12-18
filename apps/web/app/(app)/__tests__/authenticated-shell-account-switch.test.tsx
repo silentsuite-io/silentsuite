@@ -1,15 +1,11 @@
 import type { ReactNode } from 'react'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { getAccountEpoch } from '@/app/lib/account-epoch'
 import AuthenticatedShell from '@/app/(app)/authenticated-shell'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
 const fixture = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }))
 
-const push = vi.hoisted(() => vi.fn())
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push }), usePathname: () => '/' }))
-vi.mock('@/app/components/release-notes-dialog', () => ({ ReleaseNotesDialog: () => <div>Release notes</div> }))
 vi.mock('next-intl', () => ({ useTranslations: () => (key: string) => key }))
 vi.mock('@/app/stores/use-auth-store', async () => {
   const { create } = await import('zustand')
@@ -46,8 +42,7 @@ vi.mock('@/app/components/Toast', () => ({ ToastContainer: () => null }))
 vi.mock('@/app/components/EmailVerificationBanner', () => ({ EmailVerificationBanner: () => null }))
 
 beforeEach(() => {
-  push.mockClear()
-  useAuthStore.setState({ user: { id: 'user-a' }, freeWelcome: null, hostedPlan: null })
+  useAuthStore.setState({ user: { id: 'user-a' } })
 })
 
 afterEach(() => {
@@ -74,29 +69,4 @@ it('keeps the running sync when a refresh confirms the same account', () => {
 
   expect(fixture.mounts).toBe(1)
   expect(fixture.unmounts).toBe(0)
-})
-
-function welcome() {
-  useAuthStore.setState({ hostedPlan: 'free', freeWelcome: { userId: 'user-a', epoch: getAccountEpoch(), step: 'compare' } })
-  render(<AuthenticatedShell><div /></AuthenticatedShell>)
-}
-
-it.each(['Close', 'Escape', 'Continue for free', 'Continue with Premium'])('handles welcome choice %s once', choice => {
-  welcome()
-  expect(screen.getByRole('dialog')).toHaveTextContent('10 notes')
-  expect(screen.queryByText('Release notes')).toBeNull()
-  if (choice === 'Escape') fireEvent.keyDown(document, { key: 'Escape' })
-  else fireEvent.click(screen.getByRole('button', { name: choice }))
-  expect(screen.queryByRole('dialog')).toBeNull()
-  expect(screen.queryByText('Release notes')).toBeNull()
-  expect(useAuthStore.getState().hostedPlan).toBe('free')
-  if (choice === 'Continue with Premium') expect(push).toHaveBeenCalledWith('/settings/subscription')
-  else expect(push).not.toHaveBeenCalled()
-})
-
-it('does not present a stale offer after switching accounts', () => {
-  welcome()
-  act(() => { useAuthStore.setState({ user: { id: 'user-b' } }) })
-  expect(screen.queryByRole('dialog')).toBeNull()
-  expect(screen.getByText('Release notes')).toBeInTheDocument()
 })

@@ -674,20 +674,6 @@ export default function SubscriptionPage() {
     dialogWasOpenRef.current = open
   }, [showPlanSelection, showCancelDialog, modalOpener])
 
-  // Consume the in-memory welcome choice only after this account's fresh
-  // subscription read. The usual checkout still requires explicit confirmation.
-  useEffect(() => {
-    if (loading || !pageOwned) return
-    const welcome = useAuthStore.getState().freeWelcome
-    if (welcome?.step !== 'upgrade' || welcome.userId !== principal.id || welcome.epoch !== principal.epoch) return
-    useAuthStore.setState({ freeWelcome: { ...welcome, step: 'done' } })
-    if (data?.hostedPlan === 'free' && isHostedBillingAccount() && !stripePaymentReturn.paymentIntent
-      && getCardActions(data, paymentConfirmationPending, paymentReturnFailure).showPaidRecovery) {
-      setModalOpener(cardHeadingRef.current)
-      setShowPlanSelection(true)
-    }
-  }, [loading, pageOwned, principal, data, paymentConfirmationPending, paymentReturnFailure, stripePaymentReturn])
-
   if (loading) return <LoadingSkeleton />
 
   if (!data) {

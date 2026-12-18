@@ -174,7 +174,7 @@ function tupleForIdentity(previous: User | null, nextId: string | undefined) {
 }
 
 /** The informational notice, its expiry claim and the ended wording belong to one account generation. */
-const clearedAccountNotice = { freeWelcome: null, hostedPlan: null, accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null }
+const clearedAccountNotice = { hostedPlan: null, accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null }
 
 /**
  * One expiry refresh for an account generation and trial-end instant. `readSequence` is the
@@ -214,8 +214,6 @@ interface AuthState {
   signupRecoveryDurability: 'none' | 'memory-only' | 'persisted'
   /** Published together with hostedAccess as one tuple. */
   hostedPlan: HostedPlan
-  // Only for the current page lifetime. Never restore an upgrade intent on login.
-  freeWelcome: { userId: string; epoch: number; step: 'compare' | 'upgrade' | 'done' } | null
   subscriptionStatus: string | null
   hostedAccess: HostedAccess | null
   /** Informational only; published by an owned read and cleared on every reset or owned failure. */
@@ -244,7 +242,7 @@ interface AuthState {
   /** Restore only session authority for an already completed signup receipt. */
   recoverCompletedSignupSession: (password?: string) => Promise<void>
   /** Call after the entire signup flow (including payment + vault) to finalize authentication. */
-  completeSignup: (showWelcome?: boolean) => void
+  completeSignup: () => void
   login: (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => Promise<void>
   unlockEtebaseSession: (email: string, password: string, serverUrl?: string) => Promise<void>
   logout: () => Promise<void>
@@ -3091,7 +3089,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   }),
 
-  completeSignup: (showWelcome = false) => {
+  completeSignup: () => {
     const pending = get().pendingSignup
     if (!pending?.provisionedUser) {
       logger.warn('completeSignup called without provisioned data')
@@ -3138,8 +3136,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       subscriptionStatus: pending.provisionedSubscriptionStatus ?? null,
       hostedAccess: null, ...clearedAccountNotice,
       hostedPlan: freeSignup ? 'free' : null,
-      freeWelcome: freeSignup && showWelcome && !isAndroidBundle && !isIOSStore && !isDesktopBundle
-        ? { userId: pending.provisionedUser.id, epoch: getAccountEpoch(), step: 'compare' } : null,
     })
     if (freeSignup) void get().fetchSubscription()
   },
