@@ -2989,8 +2989,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
 
   const activeSteps = usingSelfHostedServer
     ? STEPS_SELFHOST
-    // Before verification the plan step is still expected; Free-only signup drops it later.
-    : canChoose || (step === 'account' && !isSelfHosted && !isCustomServer(serverUrl)) ? STEPS_PLAN_CHOICE
+    // Plan appears once discovery confirms both Free and Premium; older flows keep their steps.
+    : canChoose ? STEPS_PLAN_CHOICE
     : step === 'account' || (step === 'verifiedAccount' && freeAvailable !== false) || freeSignup
       ? STEPS_SIGNUP : STEPS_HOSTED
   const progressStep = activeSteps === STEPS_SIGNUP || activeSteps === STEPS_PLAN_CHOICE
