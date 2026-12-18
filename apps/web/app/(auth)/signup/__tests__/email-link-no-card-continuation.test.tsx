@@ -199,8 +199,9 @@ describe('email-link seven-day no-card continuation', () => {
     expect(panel).toContainElement(screen.getByRole('button', { name: /^back$/i }))
     expect(panel).toHaveClass('flex', 'flex-col', 'items-center', 'justify-center')
     expect(screen.queryByText('Account setup')).not.toBeInTheDocument()
-    expect(screen.getByText(/Step 2 of 3.*Confirm email/i)).toBeInTheDocument()
-    expect(document.body).not.toHaveTextContent(/premium|payment|trial|\bplan\b/i)
+    // Email, Confirm email, Password, then Plan; no plan or payment detail before verification.
+    expect(screen.getByText(/Step 2 of 4.*Confirm email/i)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/premium|payment|trial/i)
     expect(screen.queryByLabelText(/^email$/i)).not.toBeInTheDocument()
     expect(localStorage.getItem('silentsuite-signup-email-proof')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
@@ -347,90 +348,133 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<SignupPage />)
+    await enterPasswordAndContinue()
+    expect(await screen.findByRole('heading', { name: 'Choose your plan' })).toBeVisible()
+    expect(screen.getAllByText('Plan').length).toBeGreaterThan(0)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+    return screen.getByRole('button', { name: 'Get Premium now' })
+  }
+
+  /** The password screen only sets the password; the plan is chosen on the next screen. */
+  async function enterPasswordAndContinue() {
     fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
-    expect(screen.getByRole('radio', { name: 'Free' })).toBeChecked()
-    expect(screen.getByRole('button', { name: 'Create account' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('radio', { name: 'Premium' }))
-    const next = screen.getByRole('button', { name: 'Continue to payment methods' })
+    expect(screen.queryByRole('button', { name: /get premium now|continue for free/i })).toBeNull()
+    expect(screen.queryByRole('radio')).toBeNull()
+    const next = screen.getByRole('button', { name: 'Continue' })
     expect(next).toBeDisabled()
     fireEvent.click(screen.getByRole('checkbox', { name: /cannot recover my password/i }))
     await waitFor(() => expect(next).toBeEnabled())
-    expect(fetch).toHaveBeenCalledTimes(2)
-    return next
+    fireEvent.click(next)
   }
 
-  it('offers Free and Premium without starting checkout, and allows Free after switching back', async () => {
+  function activations() {
+    return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/activate'))
+  }
+
+  it('chooses Free on its own plan screen after the password and creates the account without checkout', async () => {
     await reachChoice()
-    fireEvent.click(screen.getByRole('radio', { name: 'Free' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByLabelText(/^password$/i)).toHaveValue('ValidPass1')
+    await enterPasswordAndContinue()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue for free' }))
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
+    expect(authState.createEtebaseAccount).toHaveBeenCalledWith('new@example.test', 'ValidPass1', undefined, undefined,
+      { kind: 'ownership', requestId, emailOwnershipToken: ownershipToken })
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+    await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledTimes(1), { timeout: 4000 })
   })
 
-  it('rejects a trial offer after choosing upfront Premium and keeps Free available', async () => {
-    fireEvent.click(await reachChoice(false))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/upfront/i)
-    expect(screen.getByRole('radio', { name: 'Free' })).toBeEnabled()
-    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
-  })
-
-  it('retains the Premium choice on Back and reflects declined invitation evidence', async () => {
-    fireEvent.click(await reachChoice(true, true))
+  it('opens the payment methods on Get Premium now without creating an account or starting a payment', async () => {
+    fireEvent.click(await reachChoice())
     await screen.findByRole('heading', { name: 'Choose how to pay' })
     expect(screen.getByRole('button', { name: /^pay by card/i })).toHaveTextContent('€36.00 now')
     expect(screen.getByRole('button', { name: /with bitcoin/i })).toBeVisible()
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(activations()).toHaveLength(0)
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /back to plan selection/i }))
-    expect(await screen.findByRole('radio', { name: 'Premium' })).toBeChecked()
-    expect(screen.getByText(/couldn’t apply the invitation/)).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue for free' }))
+    await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+  })
+
+  it('rejects a trial offer after Get Premium now and keeps Free available', async () => {
+    fireEvent.click(await reachChoice(false))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Premium is unavailable/)
+    expect(screen.getByRole('button', { name: 'Continue for free' })).toBeEnabled()
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+  })
+
+  it('returns from payment methods to the plan and password screens and reflects declined invitation evidence', async () => {
+    fireEvent.click(await reachChoice(true, true))
+    await screen.findByRole('heading', { name: 'Choose how to pay' })
+    fireEvent.click(screen.getByRole('button', { name: /back to plan selection/i }))
+    await screen.findByRole('heading', { name: 'Choose your plan' })
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText(/couldn’t apply the invitation/)).toBeVisible()
     expect(screen.getByLabelText(/^password$/i)).toHaveValue('ValidPass1')
   })
 
   it('rechecks retained payment authority before creating Free', async () => {
     await reachChoice()
-    fireEvent.click(screen.getByRole('radio', { name: 'Free' }))
     storeState.pendingSignup = { paymentSessionRequestKey: requestId }
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue for free' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/existing selection/)
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
   })
 
-  it('keeps Free unavailable when the reserved Premium selection refuses cancellation', async () => {
+  /** Premium card choice whose account step meets an earlier account's password. */
+  async function premiumPasswordError() {
     fireEvent.click(await reachChoice())
     authState.createEtebaseAccount.mockRejectedValueOnce(Object.assign(new Error('Use your existing password'), { name: 'ExistingAccountPasswordError' }))
     fireEvent.click(await screen.findByRole('button', { name: /^pay by card/i }))
-    const cancel = await screen.findByRole('button', { name: /cancel selection/i })
+    expect(await screen.findByText('Use your existing password')).toBeVisible()
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+    await enterPasswordAndContinue()
+    await screen.findByRole('heading', { name: 'Choose your plan' })
+    expect(screen.getByRole('button', { name: 'Continue for free' })).toBeDisabled()
+  }
+
+  it('reopens the owned card selection after a wrong-password recovery and retries it without a new reservation', async () => {
+    await premiumPasswordError()
+    authState.startAnnualSignupPayment.mockResolvedValueOnce({ clientSecret: null })
+    fireEvent.click(screen.getByRole('button', { name: 'Return to current selection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry card payment' }))
+    await waitFor(() => expect(authState.startAnnualSignupPayment).toHaveBeenCalledTimes(1))
+    expect(authState.startAnnualSignupPayment).toHaveBeenCalledWith(signedCheckoutIntent, 'stripe', expect.any(String), expect.anything())
+    expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(2)
+    expect(activations()).toHaveLength(1)
+    expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
+  })
+
+  it('keeps Free unavailable when the reserved Premium selection refuses cancellation', async () => {
+    await premiumPasswordError()
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ type: 'https://api.silentsuite.io/errors/authority-in-progress' }, { status: 409 }))
-    fireEvent.click(cancel)
+    fireEvent.click(screen.getByRole('button', { name: /cancel selection/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent(/not cancelled/)
-    expect(screen.queryByRole('radio', { name: 'Free' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Continue for free' })).toBeNull()
     expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
   })
 
   it('locks Free after a Premium password error until cancellation is confirmed', async () => {
-    fireEvent.click(await reachChoice())
-    authState.createEtebaseAccount.mockRejectedValueOnce(Object.assign(new Error('Use your existing password'), { name: 'ExistingAccountPasswordError' }))
-    fireEvent.click(await screen.findByRole('button', { name: /^pay by card/i }))
-    expect(await screen.findByRole('radio', { name: 'Free' })).toBeDisabled()
-    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+    await premiumPasswordError()
     vi.mocked(fetch).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce(Response.json({
       contractVersion: 2, requestId, checkoutIntentJti: 'a2c4f872-01b7-4176-8325-522486b20cae', state: 'released',
     }))
     fireEvent.click(screen.getByRole('button', { name: /cancel selection/i }))
     await screen.findByText(/Cancellation is not confirmed/)
-    expect(screen.queryByRole('radio', { name: 'Free' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Continue for free' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Retry cancellation' }))
-    fireEvent.click(await screen.findByRole('button', { name: /back to plan selection/i }))
-    fireEvent.click(await screen.findByRole('radio', { name: 'Free' }))
-    fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: /cannot recover my password/i }))
-    const create = screen.getByRole('button', { name: 'Create account' })
-    await waitFor(() => expect(create).toBeEnabled())
-    fireEvent.click(create)
+    const free = await screen.findByRole('button', { name: 'Continue for free' })
+    await waitFor(() => expect(free).toBeEnabled())
+    fireEvent.click(free)
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
   })
 
   it('requires the password acknowledgement before no-card creation, then does not ask twice', async () => {

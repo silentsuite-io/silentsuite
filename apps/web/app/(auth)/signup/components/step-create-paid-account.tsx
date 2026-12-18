@@ -79,7 +79,7 @@ export function StepCreatePaidAccount({
   free = false,
   premiumUpfront,
   retryFree,
-  choice,
+  planNext = false,
 }: {
   email: string
   onNext: (data: PaidAccountFormData) => Promise<void>
@@ -91,10 +91,10 @@ export function StepCreatePaidAccount({
   accountReady?: boolean
   free?: boolean | null
   premiumUpfront?: boolean
-  choice?: { premium: boolean; locked: boolean; select: (premium: boolean) => void; cancel?: () => void }
   retryFree?: () => Promise<void>
+  /** The plan is chosen on its own screen after this one; nothing is created here. */
+  planNext?: boolean
 }) {
-  const premium = choice?.premium === true
   const passwordOnly = continuation === 'verified-no-card' || accountReady
   const [acknowledged, setAcknowledged] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(initialError ?? null)
@@ -179,7 +179,7 @@ export function StepCreatePaidAccount({
             </button>
           </div>
           <p id="paid-signup-password-hint" className="text-xs text-[rgb(var(--muted))]">
-            {free && !premium ? 'Store your password in a password manager.' : <>We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.</>}
+            {free ? 'Store your password in a password manager.' : <>We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.</>}
           </p>
           {errors.password && <p id="paid-signup-password-error" role="alert" className="text-xs text-red-400">{errors.password.message}</p>}
           <PasswordStrength password={password} />
@@ -206,29 +206,6 @@ export function StepCreatePaidAccount({
           </div>
         )}
 
-        {choice && <fieldset className="space-y-2" disabled={isSubmitting}>
-          <legend className="mb-2 text-sm font-medium">Choose your plan</legend>
-          {(['Free', 'Premium'] as const).map(plan => {
-            const paid = plan === 'Premium'
-            const selected = premium === paid
-            return (
-              <label key={plan} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm ${selected
-                ? 'border-[rgb(var(--primary-text))] bg-emerald-500/5' : 'border-[rgb(var(--border))]'}`}>
-                <input type="radio" name="signup-plan" aria-label={plan} aria-describedby={`signup-${plan}`}
-                  className="mt-1 shrink-0" checked={selected} disabled={!paid && choice.locked}
-                  onChange={() => { setSubmitError(null); choice.select(paid) }} />
-                <span>
-                  <strong className="block">{plan}</strong>
-                  <span id={`signup-${plan}`} className="text-[rgb(var(--muted))]">{paid
-                    ? 'More collections, unlimited notes and sharing. Pay yearly upfront. Review the price before paying.'
-                    : 'One calendar, task list, address book and notebook with up to 10 notes. No time limit.'}</span>
-                </span>
-              </label>
-            )
-          })}
-          {choice.locked && <p role="status" className="text-sm">Finish or cancel your existing selection before switching to Free.</p>}
-          {choice.cancel && <Button type="button" variant="outline" onClick={choice.cancel}>Cancel selection</Button>}
-        </fieldset>}
         {free && <label className="flex items-start gap-3 text-sm">
           <input type="checkbox" className="mt-1 shrink-0" checked={acknowledged}
             onChange={event => setAcknowledged(event.target.checked)} />
@@ -244,7 +221,7 @@ export function StepCreatePaidAccount({
           }}>Retry Free availability</Button>
         </div>}
         {free !== null && <Button type="submit" disabled={!isValid || isSubmitting || (free && !acknowledged)} className="w-full">
-          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (free && !premium ? 'Create account' : premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
+          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (planNext ? 'Continue' : free ? 'Create account' : premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
         </Button>}
       </form>
     </div>
