@@ -957,7 +957,7 @@ export default function SubscriptionPage() {
         {(showPaidRecovery || hasLiveSubscriptionActions) && (
           <div className="flex flex-col gap-3 sm:flex-row">
             {showPaidRecovery && (
-              <Button size="sm" className="w-full sm:w-auto min-h-11" onClick={openPaymentRecovery}>
+              <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" onClick={openPaymentRecovery}>
                 {paidRecoveryLabel}
               </Button>
             )}
