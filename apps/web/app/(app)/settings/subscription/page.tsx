@@ -683,6 +683,7 @@ export default function SubscriptionPage() {
     useAuthStore.setState({ freeWelcome: { ...welcome, step: 'done' } })
     if (data?.hostedPlan === 'free' && isHostedBillingAccount() && !stripePaymentReturn.paymentIntent
       && getCardActions(data, paymentConfirmationPending, paymentReturnFailure).showPaidRecovery) {
+      setModalOpener(cardHeadingRef.current)
       setShowPlanSelection(true)
     }
   }, [loading, pageOwned, principal, data, paymentConfirmationPending, paymentReturnFailure, stripePaymentReturn])
