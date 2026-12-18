@@ -21,12 +21,12 @@ export function FreeWelcome() {
 
   return (
     <ModalDialog title="Your workspace is ready" description="Keep Free or review Premium options."
-      onClose={() => finish()} closeOnEscape closeOnBackdrop className="max-h-[90dvh] overflow-y-auto">
+      onClose={() => finish()} closeOnEscape closeOnBackdrop className="max-h-[90dvh] overflow-y-auto max-sm:mx-0 max-sm:p-4 [&_h2]:pr-7">
       <button type="button" aria-label="Close" onClick={() => finish()}
         className="absolute right-1 top-1 flex size-11 items-center justify-center">
         <X aria-hidden size={18} />
       </button>
-      <div className="mt-4 space-y-4 text-sm">
+      <div className="mt-3 space-y-3 text-sm">
         <section>
           <h3 className="font-semibold">Free</h3>
           <p>One calendar, one task list, one address book and one notebook with up to 10 notes. No time limit.</p>
