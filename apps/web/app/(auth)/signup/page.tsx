@@ -75,7 +75,7 @@ const EMAIL_LINK_LIFETIME_MINUTES = 15
  */
 const EMAIL_RESEND_COOLDOWN_MS = 3 * 60_000
 
-/** "€3" rather than "€3.00" on the plan screen; cents still show when present. */
+/** Whole-euro amounts drop the ".00" on the plan screen; cents still show when present. */
 function wholeEuros(amountMinor: number, currency: string) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: amountMinor % 100 ? 2 : 0 }).format(amountMinor / 100)
 }
