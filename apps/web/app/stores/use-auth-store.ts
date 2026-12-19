@@ -16,6 +16,7 @@ import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/con
 import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
 import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
 import { serverBase } from '@/app/lib/sync-session-identity'
+import { onSessionRotated } from '@/app/lib/session-renewal'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
 import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
 import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChanges, refreshKeptChanges, reportNotKept, type KeepingAccount } from '@/app/lib/kept-changes'
@@ -2273,6 +2274,16 @@ function runDesktopOperation(run: (op: DesktopOperation) => Promise<boolean>): P
   return result
 }
 
+// A renewal elsewhere in this app (SDK request, status proof, whoami) rotates the admitted
+// principal's token and saved session in place; its server identity is unchanged.
+onSessionRotated(({ serverUrl, fingerprint, from, token, saved }) => {
+  for (const principal of new Set([desktopActive?.principal, desktopPending?.principal])) {
+    if (!principal || principal.token !== from || principal.fingerprint !== fingerprint || serverBase(principal.server) !== serverUrl) continue
+    principal.token = token
+    principal.savedSession = saved
+  }
+})
+
 function desktopOwnerId(server: string, accountId: string): string {
   return JSON.stringify([server, accountId])
 }
@@ -2389,7 +2400,7 @@ async function admitDesktopAttempt(
       await clearOtherAccountsOfflineQueue(fingerprint, { accountEpoch: op.owner.epoch, accountFingerprint: fingerprint }, op.current)
       if (!op.current()) return false
     }
-    await secureSet('etebase_session', savedSession, { persist: rememberDevice, owner, identity, current: op.current })
+    await secureSet('etebase_session', principal.savedSession, { persist: rememberDevice, owner, identity, current: op.current })
     if (!op.current()) return false
     rememberDevice = getSessionScope() === 'device'
     if (!rememberDevice) {
@@ -2521,7 +2532,7 @@ function restoreDesktopSession(set: AuthSet) {
       let mismatch = principal && principal !== 'refused' && !matchesDesktopAdmission(principal, expected)
       if (fallback && principal && principal !== 'refused' && !offline && !mismatch) {
         const owner = desktopOwnerId(expected.server, expected.accountId)
-        const stored = await storedSessionIdentity(owner, savedSession)
+        const stored = await storedSessionIdentity(owner, principal.savedSession)
         if (!op.current()) return false
         mismatch = !stored || stored.id !== principal.identity.id || stored.loginVersion !== principal.identity.loginVersion
           || stored.username !== principal.identity.username
@@ -2604,7 +2615,7 @@ function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) 
     // validation only after whoami confirms the same login.
     if ((active.offline || (isIOSStore && isCustomServer(server))) && !refused) {
       const { token, identity } = active.principal
-      const current = await checkDesktopIdentity(server, token, op.signal)
+      const current = await checkDesktopIdentity(server, token, op.signal, active.principal)
       if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
       if (current === 'unavailable' || current === 'invalid') {
         set({ desktopCheckAt: Date.now() + OFFLINE_RECHECK_MS })

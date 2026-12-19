@@ -29,7 +29,7 @@ vi.mock('@/app/lib/session-scope', () => ({ getSessionScope: () => 'device', get
 vi.mock('@/app/lib/desktop-bundle', () => ({ isDesktopBundle: false }))
 
 import { beginPendingSignOut, establishLogoutGeneration, readLogoutGeneration } from '@/app/lib/account-epoch'
-import { adoptStoredSession, fetchWithSessionRenewal, installSessionRenewal, renewSyncSession } from '../session-renewal'
+import { adoptStoredSession, fetchWithSessionRenewal, installSessionRenewal, onSessionRotated, renewSavedSession, renewSyncSession, sessionRotationCount } from '../session-renewal'
 
 const server = 'https://sync.example.invalid'
 const account = (token = 'old-token', grant: string | null = 'g'.repeat(43), fp = 'fp-1'): Fake => ({ serverUrl: server, authToken: token, refreshToken: grant, fp })
@@ -207,5 +207,26 @@ describe('fetchWithSessionRenewal', () => {
     expect((await fetchWithSessionRenewal(account() as never, refused)).status).toBe(401)
     expect(refused).toHaveBeenCalledTimes(2)
     expect(refreshSession).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('rotation events (desktop principal, live calendar hints)', () => {
+  it('announces a committed renewal with the new saved session, and an adopted one', async () => {
+    const seen: unknown[] = []
+    const stop = onSessionRotated((r) => seen.push(r))
+    const before = sessionRotationCount()
+    refreshSession.mockResolvedValue({ token: 'new-token', refreshToken: 'h'.repeat(43) })
+    await renew(account())
+    expect(seen).toEqual([{ serverUrl: server, fingerprint: 'fp-1', from: 'old-token', token: 'new-token', saved: store.saved }])
+    await renew(account())
+    expect(sessionRotationCount()).toBe(before + 2)
+    stop()
+  })
+
+  it('renews a desktop saved session from its stored place', async () => {
+    refreshSession.mockResolvedValue({ token: 'new-token', refreshToken: 'h'.repeat(43) })
+    const result = await renewSavedSession(save(account()), 'old-token', 'device')
+    expect(result).toEqual({ token: 'new-token', saved: store.saved })
+    await expect(renewSavedSession(save(account()), 'other-token', 'device')).resolves.toBeNull()
   })
 })

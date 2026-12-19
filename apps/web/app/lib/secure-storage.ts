@@ -862,8 +862,7 @@ export async function migrateFromLocalStorage(): Promise<void> {
  * session is the same server session with rotated credentials, so keys bound to it stay valid.
  * Resolves false when nothing was written.
  */
-export async function replaceSessionIfEqual(expected: string, next: string, current: () => boolean): Promise<boolean> {
-  const scope = getSessionScope()
+export async function replaceSessionIfEqual(expected: string, next: string, current: () => boolean, scope = getSessionScope()): Promise<boolean> {
   if (scope === 'tab') {
     if (!current()) return false
     const record = readTabSessionWithIdentity()
@@ -876,7 +875,8 @@ export async function replaceSessionIfEqual(expected: string, next: string, curr
     return readTabSession() === next && current()
   }
   if (scope !== 'device') return false
-  const owner = getDeviceOwner()
+  // An explicit device scope before this tab's scope is set (desktop and iOS restore) has no owner yet.
+  const owner = getSessionScope() === 'device' ? getDeviceOwner() : null
   return serialized(async () => {
     try {
       const snapshot = await readStoredSnapshotNow()
