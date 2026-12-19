@@ -148,9 +148,13 @@ def reconcile_calendar_slot(service, plan, collections):
 
     service._assert_session_current()
     try:
-        scheduler_busy._request(
-            _endpoint(service.etebase), "POST", _ROUTE,
-            {**change, "revision": plan.revision}, api="", expected=204,
+        # A 401 renews the session once and re-sends the same choice and revision.
+        session_renewal.token_request(
+            service.etebase,
+            lambda endpoint: scheduler_busy._request(
+                endpoint, "POST", _ROUTE, {**change, "revision": plan.revision}, api="", expected=204,
+            ),
+            _endpoint,
         )
     except scheduler_busy._Refused as error:
         if error.status == 401:

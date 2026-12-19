@@ -481,8 +481,8 @@ def renewal_check(etebase, account):
         fail("renewal did not store a rotated grant")
     if creds.report_generation(username) != owner or creds.session_binding(username) != binding:
         fail("renewal changed report ownership or the session binding")
-    base = session_renewal._session_base(server, renewed)
-    if not session_renewal._token_refused(base, old_token):
+    route = session_renewal._session_route(server, renewed)
+    if not session_renewal._token_refused(route, old_token):
         fail("the server still accepts the token that was renewed")
 
     restored = etebase_transport.restore(etebase.Account, etebase.Client, server, renewed)
@@ -508,13 +508,13 @@ def renewal_check(etebase, account):
         fail("sign-out kept the account")
     for label, dead in (("used", grant), ("signed-out", latest_grant)):
         try:
-            session_renewal._refresh(base, dead)
+            session_renewal._refresh(route, dead)
         except session_renewal._GrantRejected as rejected:
             if not rejected.clear:
                 fail(f"the {label} grant was refused without HTTP 401")
         else:
             fail(f"the server renewed with the {label} grant")
-    if not session_renewal._token_refused(base, session_renewal.session_token(renewed)):
+    if not session_renewal._token_refused(route, session_renewal.session_token(renewed)):
         fail("sign-out left the renewed session usable on the server")
     print("renewal: relayed sign-in stored a grant; renewed, restored and fetched; "
           "re-sent after a real 401; sign-out ended the session and both grants")

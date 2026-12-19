@@ -10,7 +10,10 @@ keeps today's path: the dashboard asks the user to sign in again.
 Invariants (see also the server README, "Session renewal"):
 - Only a 401 to a ``Token`` request renews. The SDK reports server errors as
   text without the status, so its refusal text is only a hint; the 401 is
-  confirmed with one ``whoami`` request carrying the refused token.
+  confirmed with one ``whoami`` request carrying the refused token. A session
+  with no grant to renew with skips that request and keeps today's refusal.
+- Renewal requests take the sign-in's route: the user's proxy and NO_PROXY
+  settings, or the local relay of a certificate-enrolled server.
 - One renewal at a time per profile, across threads and processes, under a
   lock file next to credentials.json. Sign-in and sign-out take the same lock
   when they write or clear the saved session, so a late renewal can never
@@ -102,30 +105,49 @@ def with_session_token(stored, token):
     return wrap(packed)
 
 
-def _session_base(server_url, stored):
-    """The API base the SDK itself uses for this session (the local relay for mTLS)."""
+def _session_route(server_url, stored):
+    """(API base, upstream proxy or None) for this session's renewal requests.
+
+    The same route as the sign-in: a certificate-enrolled server through its
+    local relay (which holds the client certificate), any other server directly
+    or through the user's proxy, as the login relay reaches it.
+    """
     prefix = etebase_transport._SESSION_PREFIX
     if stored.startswith(prefix):
         original_url = json.loads(stored[len(prefix):])[0]
         relay = etebase_transport._relay(original_url)
         if relay is None:
             raise ConnectionError("The Bridge mTLS server is no longer enrolled")
-        return relay[0]
+        return relay[0], None
     base = _open(stored)[1].get("serverUrl")
-    return base if isinstance(base, str) else server_url
+    base = base if isinstance(base, str) else server_url
+    route = etebase_transport._plain_login_route(base)
+    if route is None:
+        # A proxy setup the relay cannot use: never bypass it with a direct connection.
+        raise ConnectionError("The configured proxy cannot carry Bridge session renewal")
+    return base, route[1]
 
 
 # --- Authentication requests ---------------------------------------------------
 
 
-def _auth_call(base, method, path, authorization, timeout):
+def _auth_call(route, method, path, authorization, timeout):
+    base, proxy = route
     url = urlsplit(base)
     if url.scheme not in ("https", "http") or not url.hostname or url.username or url.password or url.query:
         raise ValueError("Unexpected session endpoint")
-    if url.scheme == "https":
+    if url.scheme == "https" and proxy is not None:
+        # CONNECT tunnel, as the login relay uses: the proxy sees only host and
+        # port, and TLS is still verified against the server's own name.
+        proxy_host, proxy_port, proxy_headers = proxy
+        conn = http.client.HTTPSConnection(proxy_host, proxy_port, timeout=timeout, context=https_context())
+        conn.set_tunnel(url.hostname, url.port, proxy_headers)
+    elif url.scheme == "https":
         conn = http.client.HTTPSConnection(url.hostname, url.port, timeout=timeout, context=https_context())
-    else:
+    elif proxy is None:
         conn = http.client.HTTPConnection(url.hostname, url.port, timeout=timeout)
+    else:
+        raise ValueError("Unexpected session route")
     headers = {"Authorization": authorization, "Accept": "application/msgpack"}
     try:
         # No redirects are followed: the credential goes to this origin only.
@@ -136,14 +158,23 @@ def _auth_call(base, method, path, authorization, timeout):
         conn.close()
 
 
-def _token_refused(base, token):
-    """Confirm at the HTTP layer that the server answers this token with 401."""
-    status, _ = _auth_call(base, "GET", "whoami/", f"Token {token}", _TIMEOUT)
+def _token_refused(route, token):
+    """Confirm at the HTTP layer that the server answers this token with 401.
+
+    An unreachable server or a 5xx is a temporary failure (ConnectionError),
+    never a confirmation either way.
+    """
+    try:
+        status, _ = _auth_call(route, "GET", "whoami/", f"Token {token}", _TIMEOUT)
+    except (OSError, http.client.HTTPException) as exc:
+        raise ConnectionError("Could not confirm the session refusal") from exc
+    if status >= 500:
+        raise ConnectionError(f"Could not confirm the session refusal (HTTP {status})")
     return status == 401
 
 
-def _refresh(base, grant):
-    status, body = _auth_call(base, "POST", "refresh_session/", f"Refresh {grant}", _TIMEOUT)
+def _refresh(route, grant):
+    status, body = _auth_call(route, "POST", "refresh_session/", f"Refresh {grant}", _TIMEOUT)
     if status >= 500:
         # Keep the grant; the caller reports a temporary failure.
         raise ConnectionError(f"Session renewal failed (HTTP {status})")
@@ -160,29 +191,37 @@ def _refresh(base, grant):
     return token, new_grant
 
 
-def _logout(base, authorization):
+def _logout(route, authorization):
     try:
-        _auth_call(base, "POST", "logout/", authorization, _LOGOUT_TIMEOUT)
+        _auth_call(route, "POST", "logout/", authorization, _LOGOUT_TIMEOUT)
     except Exception:  # noqa: BLE001 - best effort; never log credentials or details
         logger.warning("Could not sign out a Bridge session on the server")
 
 
 def logout_on_server(server_url, stored, grant):
-    """Best-effort server logout with the grant, so a copied grant dies too.
+    """Best-effort server logout of a signed-out session.
 
+    With the grant, so a copied grant dies too (it works even after the
+    session token expired); a session without a grant logs out with its token.
     Runs in a short-lived non-daemon thread: local sign-out never waits on the
     network, and a CLI process still sends it before exiting.
     """
-    if not (isinstance(stored, str) and isinstance(grant, str) and grant):
+    if not isinstance(stored, str):
+        return None
+    if isinstance(grant, str) and grant:
+        authorization = f"Refresh {grant}"
+    elif token := session_token(stored):
+        authorization = f"Token {token}"
+    else:
         return None
 
     def run():
         try:
-            base = _session_base(server_url, stored)
+            route = _session_route(server_url, stored)
         except Exception:  # noqa: BLE001
             logger.warning("Could not sign out a Bridge session on the server")
             return
-        _logout(base, f"Refresh {grant}")
+        _logout(route, authorization)
 
     thread = threading.Thread(target=run, name="silentsuite-server-logout")
     thread.start()
@@ -218,26 +257,32 @@ def optional_renewal_lock(creds_path):
     return renewal_lock(creds_path) if isinstance(creds_path, str) else contextlib.nullcontext()
 
 
+def _saved(username, server_url, path):
+    """(credentials, saved session, grant) of this account on this server, or a None session."""
+    from .local_cache import cache_server_identity
+    from .radicale.creds import CREDENTIALS_LOCK, Credentials
+
+    with CREDENTIALS_LOCK:
+        creds = Credentials(path)
+        stored = creds.get_etebase(username)
+        if stored is None or cache_server_identity(creds.get_server_url(username)) != cache_server_identity(server_url):
+            # Signed out, removed, or another server: never adopt or renew.
+            return creds, None, None
+        return creds, stored, creds.get_refresh_token(username)
+
+
 def renew(username, server_url, failed_token, *, creds_path=None):
     """Return the saved session to use after ``failed_token`` got HTTP 401, or None.
 
     None means the existing sign-in-again path. Network errors, timeouts and
     5xx from the renewal request propagate as ConnectionError and keep the grant.
     """
-    from .local_cache import cache_server_identity
-    from .radicale.creds import CREDENTIALS_LOCK, Credentials, CredentialsConflictError
+    from .radicale.creds import CredentialsConflictError
 
     path = _creds_path(creds_path)
-    principal = cache_server_identity(server_url)
 
     def read():
-        with CREDENTIALS_LOCK:
-            creds = Credentials(path)
-            stored = creds.get_etebase(username)
-            if stored is None or cache_server_identity(creds.get_server_url(username)) != principal:
-                # Signed out, removed, or another server: never adopt or renew.
-                return creds, None, None
-            return creds, stored, creds.get_refresh_token(username)
+        return _saved(username, server_url, path)
 
     with renewal_lock(path):
         _, stored, grant = read()
@@ -248,9 +293,9 @@ def renew(username, server_url, failed_token, *, creds_path=None):
             return stored
         if not grant:
             return None
-        base = _session_base(server_url, stored)
+        route = _session_route(server_url, stored)
         try:
-            token, new_grant = _refresh(base, grant)
+            token, new_grant = _refresh(route, grant)
         except _GrantRejected as rejected:
             if rejected.clear:
                 creds, current, current_grant = read()
@@ -272,7 +317,7 @@ def renew(username, server_url, failed_token, *, creds_path=None):
                 pass
         # The saved account changed meanwhile: the new server session belongs
         # to nobody, so end it instead of storing it.
-        _logout(base, f"Token {token}")
+        _logout(route, f"Token {token}")
         return None
 
 
@@ -335,7 +380,15 @@ class RenewingAccount:
         if used != self._stored:
             return True
         token = session_token(used)
-        if token is None or not _token_refused(_session_base(self._server_url, used), token):
+        if token is None:
+            return False
+        _, stored, grant = _saved(self._username, self._server_url, _creds_path(self._creds_path))
+        if stored is None or (stored == used and not grant):
+            # Nothing to renew with or adopt: the refusal stands, without a
+            # network request, and the user is asked to sign in again.
+            return False
+        # A failure to confirm is temporary (ConnectionError) and keeps the grant.
+        if not _token_refused(_session_route(self._server_url, used), token):
             # Not a 401 to this token (for example the same text on another status).
             return False
         return self.renew_after_401(token)

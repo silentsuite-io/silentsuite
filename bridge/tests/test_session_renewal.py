@@ -45,6 +45,8 @@ class FakeServer:
     def __call__(self, base, method, path, authorization, timeout):
         self.calls.append((path, authorization))
         if path == "whoami/":
+            if isinstance(self.whoami, Exception):
+                raise self.whoami
             return self.whoami, b""
         if path == "refresh_session/":
             if self.during:
@@ -512,3 +514,164 @@ def test_relayed_sign_in_probes_for_a_client_certificate_when_the_server_drops_i
     assert probed == [server_url]
     if alert is None:
         assert str(raised.value) == etebase_transport._TEMPORARY_ERROR
+
+
+class _Connections:
+    """Stands in for http.client connections on a network without direct egress."""
+
+    def __init__(self, reachable, status=401):
+        self.reachable, self.status, self.opened = reachable, status, []
+
+    def __call__(self, host, port=None, **_kwargs):
+        fake = self
+
+        class Connection:
+            def __init__(self):
+                self.target = (host, port)
+                fake.opened.append(self)
+
+            def set_tunnel(self, tunnel_host, tunnel_port=None, headers=None):
+                self.target = ("tunnel", host, port, tunnel_host)
+
+            def request(self, *_args, **_kwargs):
+                if host != fake.reachable:
+                    raise ConnectionRefusedError("no direct route")
+
+            def getresponse(self):
+                response = SimpleResponse(fake.status)
+                return response
+
+            def close(self):
+                pass
+
+        return Connection()
+
+
+class SimpleResponse:
+    def __init__(self, status):
+        self.status = status
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        pass
+
+    def read(self, *_args):
+        return b""
+
+
+def _proxy_settings(monkeypatch, proxy, no_proxy=None):
+    for key in ("http_proxy", "https_proxy", "all_proxy", "no_proxy"):
+        monkeypatch.delenv(key, raising=False)
+        monkeypatch.delenv(key.upper(), raising=False)
+    monkeypatch.setenv("https_proxy", proxy)
+    if no_proxy:
+        monkeypatch.setenv("no_proxy", no_proxy)
+
+
+def test_renewal_requests_take_the_sign_in_proxy_route_without_direct_egress(monkeypatch):
+    import http.client
+
+    _proxy_settings(monkeypatch, "http://proxy.test:3128")
+    connections = _Connections(reachable="proxy.test")
+    monkeypatch.setattr(http.client, "HTTPSConnection", connections)
+    route = session_renewal._session_route(SERVER, blob(OLD))
+    assert session_renewal._token_refused(route, OLD)
+    assert [c.target for c in connections.opened] == [("tunnel", "proxy.test", 3128, "server.test")]
+
+    # NO_PROXY sends it directly, as the sign-in does; here that cannot connect,
+    # which is a temporary failure, not a refusal.
+    _proxy_settings(monkeypatch, "http://proxy.test:3128", no_proxy="server.test")
+    with pytest.raises(ConnectionError):
+        session_renewal._token_refused(session_renewal._session_route(SERVER, blob(OLD)), OLD)
+    assert connections.opened[-1].target == ("server.test", None)
+
+
+def test_a_proxy_the_relay_cannot_use_is_never_bypassed(monkeypatch):
+    _proxy_settings(monkeypatch, "socks5://proxy.test:1080")
+    with pytest.raises(ConnectionError):
+        session_renewal._session_route(SERVER, blob(OLD))
+
+
+def test_a_certificate_enrolled_session_keeps_its_local_relay(monkeypatch):
+    _proxy_settings(monkeypatch, "http://proxy.test:3128")
+    monkeypatch.setattr(etebase_transport, "_relay", lambda _url: ("http://127.0.0.1:5555/relay/", None))
+    stored = etebase_transport._SESSION_PREFIX + json.dumps([SERVER, blob(OLD)], separators=(",", ":"))
+    assert session_renewal._session_route(SERVER, stored) == ("http://127.0.0.1:5555/relay/", None)
+
+
+def test_grantless_session_keeps_the_sign_in_again_refusal_without_a_network_call(creds_path, monkeypatch):
+    from etebase import etebase_python
+
+    creds = Credentials(creds_path)
+    creds.update_session("u@example.com", creds.get_etebase("u@example.com"), None)
+    creds.save()
+    # No direct egress and no proxy the relay can use: any request would fail.
+    _proxy_settings(monkeypatch, "socks5://proxy.test:1080")
+    monkeypatch.setattr(session_renewal, "_auth_call", pytest.fail)
+    error = etebase_python.Error("Invalid token.")
+    account, _ = _renewing(creds_path, monkeypatch, {OLD: [error]})
+    with pytest.raises(etebase_python.Error) as raised:
+        account.get_collection_manager().list()
+    assert raised.value is error
+
+
+@pytest.mark.parametrize("whoami", [503, ConnectionRefusedError("no route"), TimeoutError()])
+def test_unconfirmed_refusal_with_a_grant_is_temporary(creds_path, monkeypatch, whoami):
+    from etebase import etebase_python
+
+    server = FakeServer(whoami=whoami)
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    account, _ = _renewing(creds_path, monkeypatch, {OLD: [etebase_python.Error("Invalid token.")]})
+    with pytest.raises(ConnectionError):
+        account.get_collection_manager().list()
+    assert server.paths() == ["whoami/"]
+    assert Credentials(creds_path).get_refresh_token("u@example.com") == "grant-1"
+
+
+@pytest.mark.parametrize("grant", ["grant-1", None])
+def test_sign_out_ends_the_session_on_the_server_with_or_without_a_grant(monkeypatch, grant):
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    thread = session_renewal.logout_on_server(SERVER, blob(OLD), grant)
+    thread.join(5)
+    assert server.calls == [("logout/", f"Refresh {grant}" if grant else f"Token {OLD}")]
+
+
+@pytest.mark.parametrize("second", [None, scheduler_busy._Refused(409)])
+def test_calendar_choice_renews_once_and_resends_the_same_revision(creds_path, monkeypatch, second):
+    from types import SimpleNamespace
+
+    from silentsuite_bridge import birthdays, hosted_plan
+
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    account, _ = _renewing(creds_path, monkeypatch, {})
+    monkeypatch.setattr(hosted_plan, "_endpoint", lambda owner: (
+        "https://server.silentsuite.io", session_renewal.session_token(owner.stored_session),
+    ))
+    sent = []
+
+    def request(endpoint, method, route, body=None, **_kwargs):
+        sent.append((endpoint[1], method, route, body))
+        if len(sent) == 1:
+            raise scheduler_busy._Refused(401)
+        if second is not None:
+            raise second
+
+    monkeypatch.setattr(scheduler_busy, "_request", request)
+    fresh = hosted_plan.Plan("free", revision=8)
+    monkeypatch.setattr(hosted_plan, "for_service", lambda _service: fresh)
+    service = SimpleNamespace(etebase=account, _assert_session_current=lambda: None)
+    calendars = [
+        SimpleNamespace(uid=uid, col_type=birthdays.CALENDAR_TYPE, col=SimpleNamespace(content=content))
+        for uid, content in (("generated", birthdays.marker_content("active")), ("personal", b""))
+    ]
+    plan = hosted_plan.Plan("free", frozenset({"generated", "personal"}), editable=frozenset({"generated"}), revision=6)
+
+    # A success and a stale revision (409) both end in a fresh read, never a replay.
+    assert hosted_plan.reconcile_calendar_slot(service, plan, calendars) == fresh
+    body = {"editableCollection": "personal", "revision": 6}
+    assert sent == [(OLD, "POST", "/api/v1/hosted-plan/", body), (NEW, "POST", "/api/v1/hosted-plan/", body)]
+    assert server.paths() == ["refresh_session/"]
