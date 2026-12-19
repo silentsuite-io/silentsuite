@@ -13,8 +13,9 @@ import { logger } from '@/app/lib/logger'
 import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
-import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, readTabSession } from '@/app/lib/session-scope'
+import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
+import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
+import { serverBase } from '@/app/lib/sync-session-identity'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
 import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
 import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChanges, refreshKeptChanges, reportNotKept, type KeepingAccount } from '@/app/lib/kept-changes'
@@ -1890,18 +1891,55 @@ async function deleteHostedServerSession(context: string, signal?: AbortSignal) 
 interface DepartingSyncSession {
   serverUrl: string
   token: string
+  /** The renewal grant, used when the token is refused (another holder may have renewed it). */
+  grant?: string | null
 }
 
-function captureSyncSession(): DepartingSyncSession | null {
+interface DepartingCapture {
+  session: DepartingSyncSession
+  fingerprint: string | null
+  /** The latest durable session, read before sign-out cleanup can delete it. */
+  stored: Promise<string | null> | null
+}
+
+function captureSyncSession(): DepartingCapture | null {
   try {
     const account = useEtebaseStore.getState().account
     if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
-      return { serverUrl: account.serverUrl, token: account.authToken }
+      const grant = (account as { refreshToken?: unknown }).refreshToken
+      // A renewal in another tab rotates the durable copy only; this tab's copy rotates with this
+      // tab's account. The read is queued before any cleanup this sign-out starts afterwards.
+      const stored = getSessionScope() === 'device' ? readStoredSessionForSignOut(getDeviceOwner()) : null
+      return {
+        session: { serverUrl: account.serverUrl, token: account.authToken, grant: typeof grant === 'string' && grant ? grant : null },
+        fingerprint: useEtebaseStore.getState().accountFingerprint ?? null,
+        stored,
+      }
     }
   } catch {
     // An unavailable store cannot prevent local sign-out.
   }
   return null
+}
+
+/**
+ * The pair to end on the server: the latest stored one when it is still this account on this
+ * server (another tab may have renewed it), else this tab's. A renewal still running elsewhere sees
+ * the pending sign-out at its commit and ends its own new session.
+ */
+async function latestDepartingSession(capture: DepartingCapture | null): Promise<DepartingSyncSession | null> {
+  if (!capture) return null
+  try {
+    const saved = capture.stored ? await capture.stored : null
+    if (!saved || !capture.fingerprint) return capture.session
+    const core = await import('@silentsuite/core')
+    const stored = await core.restoreSession('', saved)
+    if (!stored.authToken || core.getAccountFingerprint(stored) !== capture.fingerprint
+      || serverBase(stored.serverUrl) !== serverBase(capture.session.serverUrl)) return capture.session
+    return { serverUrl: stored.serverUrl, token: stored.authToken, grant: core.sessionRefreshToken(stored) }
+  } catch {
+    return capture.session
+  }
 }
 
 async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSignal): Promise<void> {
@@ -1912,18 +1950,21 @@ async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSig
     endpoint.hash = ''
     // Account.logout in the pinned SDK drops the network promise. Use the same
     // endpoint with an immutable token snapshot, without mutating an SDK account.
-    await fetch(endpoint.toString(), {
+    const end = (authorization: string) => fetch(endpoint.toString(), {
       method: 'POST', credentials: 'omit', signal, keepalive: true,
       ...(isDesktopBundle ? { redirect: 'error' } : {}),
-      headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', Authorization: `Token ${session.token}` },
+      headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', Authorization: authorization },
     })
+    const answer = await end(`Token ${session.token}`)
+    // A refused (expired) token: end the session with its renewal grant, so a copied grant dies too.
+    if (answer.status === 401 && session.grant) await end(`Refresh ${session.grant}`)
   } catch {
     // Never log the captured token, server URL or an error carrying request data.
     logger.warn('[auth-store] Could not end the departing sync server session')
   }
 }
 
-async function endExplicitServerSessions(session: DepartingSyncSession | null): Promise<void> {
+async function endExplicitServerSessions(departing: DepartingSyncSession | null | Promise<DepartingSyncSession | null>): Promise<void> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<void>(resolve => {
@@ -1932,7 +1973,7 @@ async function endExplicitServerSessions(session: DepartingSyncSession | null): 
   try {
     await Promise.race([
       Promise.allSettled([
-        session ? revokeSyncSession(session, controller.signal) : Promise.resolve(),
+        Promise.resolve(departing).then(session => session ? revokeSyncSession(session, controller.signal) : undefined),
         (isSelfHosted || isDesktopBundle) ? Promise.resolve() : deleteHostedServerSession('logout', controller.signal),
       ]),
       deadline,
@@ -3406,7 +3447,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     // Synchronous subscribers can establish another account during publication.
     if (get().user !== null || getAccountEpoch() !== departingEpoch || !ownsPendingSignOut(operation)) return
     const cleanup = finishPendingSignOut(operation)
-    await Promise.all([cleanup, endExplicitServerSessions(departingSession)])
+    await Promise.all([cleanup, endExplicitServerSessions(latestDepartingSession(departingSession))])
   },
 
   invalidateAndroidSession: async () => {
@@ -3420,7 +3461,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     syncAdminCookie(false)
     set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
     if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
-    await endExplicitServerSessions(departingSession)
+    await endExplicitServerSessions(latestDepartingSession(departingSession))
     if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
     // Another account's session in this account's view: its changes are not kept (#1267).
     await clearLocalAuthMaterial('invalid-hosted-auth', signedOut, { keepLocalChanges: false })

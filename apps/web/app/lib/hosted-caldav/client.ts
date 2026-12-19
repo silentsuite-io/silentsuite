@@ -1,6 +1,7 @@
 'use client'
 
 import { useSyncExternalStore } from 'react'
+import { fetchWithSessionRenewal } from '@/app/lib/session-renewal'
 import { z } from 'zod'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { androidCalendarsEnabled, subscribeAndroidCalendars } from './android'
@@ -131,11 +132,11 @@ export function openHostedScope(session: HostedSession, permission: 'read' | 'wr
     owner.signal.addEventListener('abort', abort)
     const timer = setTimeout(abort, 20_000)
     try {
-      const response = await fetch(session.origin + '/api/v1/hosted-caldav' + path, {
+      const response = await fetchWithSessionRenewal(session.account, (current) => fetch(session.origin + '/api/v1/hosted-caldav' + path, {
         method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
-        headers: { Authorization: 'Token ' + token, 'Content-Type': 'application/json', Accept: 'application/json' },
+        headers: { Authorization: 'Token ' + current, 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(body), signal: controller.signal,
-      })
+      }))
       assertCurrent()
       if (response.status !== expectedStatus) throw new HostedError(response.status)
       const parsed = schema.safeParse(await readResponse(response))

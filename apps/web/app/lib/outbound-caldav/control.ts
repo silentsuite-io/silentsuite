@@ -1,5 +1,6 @@
 import { calendarControl } from './grants-v2'
 import { z } from 'zod'
+import { fetchWithSessionRenewal } from '@/app/lib/session-renewal'
 import { verifiedNativeOrigin } from '../native-origin'
 import {
   byteLength, MAX_SNAPSHOT_BYTES, PublicationError, PUBLISH_FAILURES, SOURCE_FORMAT, SOURCE_KINDS, validHref,
@@ -223,12 +224,12 @@ export function createOwnerControl(scope: ControlScope, send: typeof fetch = (..
       const query = path === '/capability' ? '?kinds=1&availability=1&grantsV2=1'
         : path.startsWith('/grants-v2') ? ''
         : !legacyScheduler && (path === '/grants' || path.startsWith('/grants/')) ? '?kinds=1&availability=1' : '?kinds=1'
-      const response = await send(`${origin}${API}${path}${query}`, {
+      const response = await fetchWithSessionRenewal(scope.account as Parameters<typeof fetchWithSessionRenewal>[0], (current) => send(`${origin}${API}${path}${query}`, {
         method, signal: request.signal,
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
-        headers: { Authorization: `Token ${token}`, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+        headers: { Authorization: `Token ${current}`, Accept: 'application/json', ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      })
+      }))
       scope.assertCurrent()
       request.signal.throwIfAborted()
       if (!response.ok || (expectedStatus && response.status !== expectedStatus) || (!schema && response.status !== 204)) {

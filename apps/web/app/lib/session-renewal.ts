@@ -1,0 +1,177 @@
+/**
+ * Renews an expired sync session with the renewal grant saved inside it, after the server answered
+ * a request sent with its token with 401. The SDK (and fetchWithSessionRenewal for direct requests)
+ * calls renewSyncSession once and re-sends that one request with the token it returns; null keeps
+ * the 401, which then reaches the existing refusal path (sync-session-refusal.ts).
+ *
+ * One renewal at a time per stored session, across tabs: a Web Lock named after the session's place
+ * (device owner or this tab, and server). Without Web Locks nothing is renewed. Inside the lock the
+ * stored session is read again: signed out or sign-out pending -> null; another account or server ->
+ * null (never adopt another account's token); same account with a different token -> adopt it (another
+ * tab renewed, or a sign-in of the same account replaced it); otherwise refresh with its grant. The new
+ * pair is written only while the stored session is still exactly the one read (compare-and-swap) and
+ * no sign-out started; otherwise the new server session is logged out and dropped. Tokens and grants
+ * never reach logs or error text.
+ */
+import * as core from '@silentsuite/core'
+import { captureSessionBoundary, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+import { replaceSessionIfEqual, secureGet } from '@/app/lib/secure-storage'
+import { getDeviceOwner, getSessionScope } from '@/app/lib/session-scope'
+import { serverBase } from '@/app/lib/sync-session-identity'
+
+type Account = Parameters<typeof core.getAccountFingerprint>[0]
+type LiveAccount = () => Account | null | undefined
+
+const LOCK_PREFIX = 'silentsuite-sync-session-renewal'
+/** A tab-only session lives in this tab alone, so its lock is this page's. */
+const tabLockId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
+const REFRESH_TIMEOUT_MS = 15_000
+
+let liveAccount: LiveAccount = () => null
+
+function lockName(server: string): string | null {
+  const scope = getSessionScope()
+  if (scope === 'device') return `${LOCK_PREFIX}:device:${getDeviceOwner() ?? ''}:${server}`
+  if (scope === 'tab') return `${LOCK_PREFIX}:tab:${tabLockId}:${server}`
+  return null
+}
+
+function fingerprintOf(account: Account): string | null {
+  try {
+    return core.getAccountFingerprint(account) || null
+  } catch {
+    return null
+  }
+}
+
+function withRenewalLock<T>(server: string, run: () => Promise<T>, signal?: AbortSignal): Promise<T> | null {
+  // WKWebView, Electron and Android WebView builds without Web Locks keep today's behavior.
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
+  const name = lockName(server)
+  if (!locks?.request || !name) return null
+  return locks.request(name, signal ? { signal } : {}, run) as Promise<T>
+}
+
+/** Puts the stored token and grant on the calling account and the live one, where they still hold `failed`. */
+function adopt(account: Account, failed: string, stored: Account): void {
+  for (const target of new Set([account, liveAccount()])) {
+    if (!target || target.authToken !== failed || fingerprintOf(target) !== fingerprintOf(stored)) continue
+    target.authToken = stored.authToken
+    ;(target as { refreshToken?: string | null }).refreshToken = core.sessionRefreshToken(stored)
+  }
+}
+
+/** Best effort: ends a renewed server session nobody will use. */
+function logoutUnusedSession(serverUrl: string, token: string): void {
+  try {
+    void fetch(`${serverBase(serverUrl)}/api/v1/authentication/logout/`, {
+      method: 'POST', credentials: 'omit', redirect: 'error', keepalive: true,
+      headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', Authorization: `Token ${token}` },
+    }).catch(() => undefined)
+  } catch {
+    // Nothing to report: the session expires on its own.
+  }
+}
+
+/**
+ * The token to re-send a request with after `failedToken` got a 401, or null for the existing
+ * refusal path. Throws (network, timeout, server error) when renewal could not be tried: the grant
+ * is kept and the caller reports a temporary failure.
+ */
+export async function renewSyncSession(account: Account, failedToken: string): Promise<string | null> {
+  if (isDesktopBundle || !failedToken || typeof account?.serverUrl !== 'string') return null
+  const server = serverBase(account.serverUrl)
+  const fingerprint = fingerprintOf(account)
+  if (!fingerprint) return null
+  const epoch = getAccountEpoch()
+  const boundary = captureSessionBoundary()
+  // Signed out, sign-out pending, a logout anywhere or another account in this tab since the request.
+  const live = () => boundary() && isCurrentAccountEpoch(epoch)
+  if (!live()) return null
+  const renewal = withRenewalLock(server, async () => {
+    if (!live()) return null
+    const saved = await secureGet('etebase_session')
+    if (!saved || !live()) return null
+    let stored: Account
+    try {
+      stored = await core.restoreSession('', saved)
+    } catch {
+      return null
+    }
+    if (serverBase(stored.serverUrl) !== server || fingerprintOf(stored) !== fingerprint || !stored.authToken) return null
+    if (stored.authToken !== failedToken) {
+      adopt(account, failedToken, stored)
+      return stored.authToken
+    }
+    const grant = core.sessionRefreshToken(stored)
+    if (!grant) return null
+    const renewed = await core.refreshSession(stored.serverUrl, grant, { signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) })
+    if (!renewed) {
+      // The grant is dead: drop it, only while the stored session is still the one this used.
+      ;(stored as { refreshToken?: string | null }).refreshToken = null
+      await replaceSessionIfEqual(saved, await core.saveSession(stored), live)
+      return null
+    }
+    stored.authToken = renewed.token
+    ;(stored as { refreshToken?: string | null }).refreshToken = renewed.refreshToken
+    const committed = live() && await replaceSessionIfEqual(saved, await core.saveSession(stored), live)
+    if (!committed) {
+      logoutUnusedSession(stored.serverUrl, renewed.token)
+      return null
+    }
+    adopt(account, failedToken, stored)
+    return renewed.token
+  })
+  return renewal ?? null
+}
+
+/**
+ * For a check that compares the stored session with this tab's account (purpose keys): when the
+ * stored session is the same account and server with another token, another tab renewed it; adopt
+ * that token, under the renewal lock and only while it is still what is stored. True when `account`
+ * now holds the token of `stored`.
+ */
+export async function adoptStoredSession(account: Account, stored: Account): Promise<boolean> {
+  if (account.authToken === stored.authToken) return true
+  const failed = account.authToken
+  const fingerprint = fingerprintOf(account)
+  if (!failed || !fingerprint || fingerprintOf(stored) !== fingerprint || serverBase(stored.serverUrl) !== serverBase(account.serverUrl)) return false
+  const boundary = captureSessionBoundary()
+  const adopted = withRenewalLock(serverBase(account.serverUrl), async () => {
+    if (!boundary()) return false
+    const saved = await secureGet('etebase_session')
+    if (!saved || !boundary()) return false
+    const latest = await core.restoreSession('', saved).catch(() => null)
+    if (!latest || latest.authToken !== stored.authToken || fingerprintOf(latest) !== fingerprint) return false
+    adopt(account, failed, latest)
+    return account.authToken === stored.authToken
+  })
+  return (await adopted?.catch(() => false)) ?? false
+}
+
+/**
+ * fetch for a direct request authenticated with `account`'s sync token: `send` builds it for a
+ * token. After a 401 the session is renewed once and the request re-sent once with the new token;
+ * otherwise the 401 answer is returned as is. Never for Billing requests.
+ */
+export async function fetchWithSessionRenewal(account: Account, send: (token: string) => Promise<Response>): Promise<Response> {
+  const token = account.authToken
+  if (!token) return send('')
+  const first = await send(token)
+  if (first.status !== 401) return first
+  const renewed = await renewSyncSession(account, token)
+  if (!renewed || renewed === token) return first
+  void first.body?.cancel().catch(() => undefined)
+  return send(renewed)
+}
+
+/** Lets the SDK renew sessions; `live` returns this tab's account so it learns a renewed token too. */
+export function installSessionRenewal(live: LiveAccount): void {
+  liveAccount = live
+  try {
+    core.setSessionRenewer(renewSyncSession)
+  } catch {
+    // A core without renewal (or a partial stand-in for it) keeps today's manual sign-in.
+  }
+}
