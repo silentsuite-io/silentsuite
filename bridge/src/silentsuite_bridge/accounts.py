@@ -26,7 +26,7 @@ from .local_cache import (
 from .privacy_logging import bounded_exception_class
 from .radicale.creds import CREDENTIALS_LOCK, Credentials
 from .radicale.etesync_cache import account_maintenance, forget_etesync_user
-from .radicale.storage import stop_sync_thread
+from .radicale.storage import forget_rendered_uids, stop_sync_thread
 
 _account_lock = threading.RLock()
 _pending_cache_cleanups = set()
@@ -303,6 +303,8 @@ def logout_account(
             if existed:
                 activity.forget(owner)
             forget_etesync_user(normalized)
+            # Rows are keyed by collection id, not account; the cache rebuilds cheaply.
+            forget_rendered_uids()
 
     return AccountOperationResult(
         username=normalized,

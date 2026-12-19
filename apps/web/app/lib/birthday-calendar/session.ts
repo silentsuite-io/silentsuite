@@ -18,7 +18,6 @@ import {
   resetBirthdayMarkers,
   selectManagedBirthdayCalendarIds,
   publishBirthdayQualifying,
-  selectQualifyingBirthdayCalendarIds,
   useBirthdayMarkerStore,
   type QualifyingInventory,
 } from './markers'
@@ -214,21 +213,9 @@ export function managedBirthdayCalendarIds(): readonly string[] {
     useBirthdayMarkerStore.getState().snapshot, getAccountEpoch(), useEtebaseStore.getState().accountFingerprint)
 }
 
-/** Kept for existing callers: same as managedBirthdayCalendarIds. */
-export function birthdayActiveCalendarIds(): string[] {
-  return [...managedBirthdayCalendarIds()]
-}
-
 /** Whether a calendar is a managed Birthdays calendar for the current account. */
 export function isManagedBirthdayCalendar(calendarId: string | null | undefined): boolean {
   return Boolean(calendarId) && managedBirthdayCalendarIds().includes(calendarId!)
-}
-
-/** React hook: this account's verified qualifying Birthdays calendars (generation is on). */
-export function useQualifyingBirthdayCalendarIds(): readonly string[] {
-  const snapshot = useBirthdayMarkerStore((state) => state.snapshot)
-  const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
-  return selectQualifyingBirthdayCalendarIds(snapshot, getAccountEpoch(), fingerprint)
 }
 
 /** React hook for the UI: re-renders when this account's managed calendars change. */
@@ -279,11 +266,12 @@ export async function checkBirthdayStateFromSession(): Promise<BirthdayCalendarS
     if (!sameOrigin(origin) || !inventory.complete) return 'unknown'
     publishBirthdayQualifying({ epoch: origin.epoch, fingerprint: origin.fingerprint, isCurrent: () => sameOrigin(origin) }, origin.username, inventory)
     const calendars = inventory.collections.filter((collection) => collection.kind === 'calendar')
-    if (calendars.some((calendar) => isOwnActive(calendar, origin.username))) return 'on'
-    // A calendar whose marker or members could not be read might be this account's own.
+    // A calendar whose marker or members could not be read might be this account's own. Checked
+    // before 'on' because turning off refuses this same listing, so an 'on' switch could not be used.
     const unsure = calendars.some((calendar) => calendar.content === null
       || (calendar.accessLevel === 'admin' && !calendar.membersComplete && parseBirthdayMarker(calendar.content) === 'active'))
-    return unsure ? 'unknown' : 'off'
+    if (unsure) return 'unknown'
+    return calendars.some((calendar) => isOwnActive(calendar, origin.username)) ? 'on' : 'off'
   } catch {
     return 'unknown'
   }

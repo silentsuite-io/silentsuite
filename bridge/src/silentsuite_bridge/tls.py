@@ -11,6 +11,10 @@ empty value counts as set), the default CA file supplied no certificates and
 the default CA directory has no certificates OpenSSL can look up, the host's
 CA bundle is loaded from its usual path. Verification itself is never
 relaxed.
+
+On macOS that bundle holds the public roots only, not roots added only in
+Keychain. Importing Keychain trust would widen what the Bridge accepts, so a
+private root is supplied through SSL_CERT_FILE instead.
 """
 
 from __future__ import annotations

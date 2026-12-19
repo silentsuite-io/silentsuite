@@ -179,6 +179,23 @@ def test_logout_one_of_two_preserves_other_credentials_and_cache(
     assert forgotten == ["alice@example.com"]
 
 
+def test_logout_clears_rendered_dav_uids(tmp_path, monkeypatch, mem_db):
+    from silentsuite_bridge.radicale import storage
+
+    _configure_creds(tmp_path, monkeypatch)
+    monkeypatch.setattr(accounts, "stop_sync_thread", lambda user: True)
+    monkeypatch.setattr(accounts, "forget_etesync_user", lambda user: None)
+    accounts.store_authenticated_account(
+        "alice@example.com", "alice-session", "https://server.test",
+    )
+    storage._RENDERED_UIDS[1] = (None, {1: (b"digest", "alice-contact-uid")})
+
+    accounts.logout_account("alice@example.com")
+
+    # Signed out, the process can no longer decrypt these items, so their UIDs go too.
+    assert storage._RENDERED_UIDS == {}
+
+
 def test_remove_account_deletes_only_that_users_cache(tmp_path, monkeypatch, mem_db):
     _configure_creds(tmp_path, monkeypatch)
     monkeypatch.setattr(accounts, "stop_sync_thread", lambda user: True)

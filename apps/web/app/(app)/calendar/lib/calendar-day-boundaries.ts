@@ -110,7 +110,3 @@ export function getScheduleXWeekLayout(
     gridHeight: Math.round(hourHeight * visibleHours),
   }
 }
-
-export function getScheduleXWeekGridHeight(startHour: number, endHour: number, availableHeight = 0): number {
-  return getScheduleXWeekLayout(startHour, endHour, availableHeight).gridHeight
-}

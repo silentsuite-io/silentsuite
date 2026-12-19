@@ -2,7 +2,6 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { registerScopedStore, tabScopedStateStorage } from '@/app/lib/session-scope'
 import { canWriteCollection } from '@/app/lib/collection-access'
-import { useAuthStore } from './use-auth-store'
 
 export interface CalendarList {
   id: string
@@ -34,9 +33,6 @@ export const DEFAULT_CALENDAR_COLORS = [
 interface CalendarListState {
   calendars: CalendarList[]
   defaultCalendarId: string
-  addCalendar: (name: string, color?: string) => void
-  removeCalendar: (id: string) => void
-  updateCalendar: (id: string, updates: Partial<CalendarList>) => void
   toggleVisibility: (id: string) => void
   setDefaultCalendar: (id: string) => void
   replaceCalendarsFromRemote: (calendars: CalendarList[]) => void
@@ -50,41 +46,6 @@ export const useCalendarListStore = create<CalendarListState>()(
         { id: 'default', name: 'Personal', color: '#10b981', visible: true },
       ],
       defaultCalendarId: 'default',
-      addCalendar: (name, color) => {
-        const { canWrite } = useAuthStore.getState()
-        if (!canWrite()) throw new Error('Your subscription has ended. Renew to make changes.')
-        const nextColor = color || get().getNextColor()
-        set((state) => ({
-          calendars: [
-            ...state.calendars,
-            {
-              id: `cal_${Date.now()}`,
-              name,
-              color: nextColor,
-              visible: true,
-            },
-          ],
-        }))
-      },
-      removeCalendar: (id) => {
-        const { canWrite } = useAuthStore.getState()
-        if (!canWrite()) throw new Error('Your subscription has ended. Renew to make changes.')
-        if (id === 'default') return // Can't remove default
-        set((state) => ({
-          calendars: state.calendars.filter((c) => c.id !== id),
-          // Reset default if we're removing the default calendar
-          defaultCalendarId: state.defaultCalendarId === id ? 'default' : state.defaultCalendarId,
-        }))
-      },
-      updateCalendar: (id, updates) => {
-        const { canWrite } = useAuthStore.getState()
-        if (!canWrite()) throw new Error('Your subscription has ended. Renew to make changes.')
-        set((state) => ({
-          calendars: state.calendars.map((c) =>
-            c.id === id ? { ...c, ...updates } : c,
-          ),
-        }))
-      },
       toggleVisibility: (id) => {
         set((state) => ({
           calendars: state.calendars.map((c) =>

@@ -324,8 +324,15 @@ describe('unfinished signup checkout client', () => {
     }
   })
 
+  it.each(['inv.2026:a/b+c', 'x'.repeat(128)])('accepts any invoice id Billing accepts: %s', async (invoiceId) => {
+    const body = { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, invoiceId } }
+    await expect(inspectUnfinishedSignupCheckout({ ...params, fetcher: reply(body) })).resolves.toEqual(body)
+  })
+
   it.each([
     { contractVersion: 2, state: 'restartable' },
+    { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, invoiceId: '' } },
+    { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, invoiceId: 'x'.repeat(129) } },
     { contractVersion: 2, state: 'needs-support', predecessor },
     { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, requestKey: 'not-a-uuid' } },
     { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, extra: true } },

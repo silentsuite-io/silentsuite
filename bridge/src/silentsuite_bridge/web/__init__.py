@@ -1479,7 +1479,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 );
             }
             // Birthdays calendar (Settings): each box shows what the server says. The state is
-            // read fresh (on / off / unknown); unknown leaves the box disabled.
+            // read fresh (on / off / unknown); unknown leaves the box disabled and keeps its last
+            // known tick, so a failed read never looks like "off".
             function readBirthdays(box) {
                 var account = box.getAttribute('data-birthdays-account');
                 box.disabled = true;
@@ -1492,7 +1493,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         return (data && (data.state === 'on' || data.state === 'off')) ? data.state : 'unknown';
                     }, function() { return 'unknown'; })
                     .then(function(state) {
-                        box.checked = state === 'on';
+                        if (state !== 'unknown') box.checked = state === 'on';
                         box.disabled = state === 'unknown';
                         return state;
                     });
@@ -1509,13 +1510,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     body: JSON.stringify({username: account, action: wanted})
                 })
                     .then(handleJsonResponse)
-                    .then(null, function() { return null; })
+                    .then(function(data) { return !!(data && data.ok === true); }, function() { return false; })
                     // Whatever the call returned, show what the server now holds.
-                    .then(function() { return readBirthdays(box); })
-                    .then(function(state) {
-                        if (st && state !== wanted) {
-                            st.textContent = wanted === 'on' ? 'Could not turn it on. Try again.' : 'Could not turn it off. Try again.';
-                        }
+                    .then(function(done) {
+                        return readBirthdays(box).then(function(state) {
+                            // Same rule as the web app: a re-read that fails after a confirmed
+                            // change is no error. Any other state that differs from the one asked
+                            // for is shown as one, so the box never flips back without a reason.
+                            if (state === 'unknown') box.checked = done ? wanted === 'on' : wanted !== 'on';
+                            if (st && state !== wanted && !(done && state === 'unknown')) {
+                                st.textContent = 'Could not turn it ' + wanted + '. Try again.';
+                            }
+                        });
                     });
             }
             function toggleFingerprint(id, button) {

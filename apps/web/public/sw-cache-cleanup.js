@@ -122,10 +122,13 @@ async function dropAppShell() {
 
 // Fetches a page of this site (no query string) and stores it in "app-shell" with the
 // rules of its route: a 200 HTML page of this origin that was not redirected. A worker
-// that has learned a newer one replaced it stores nothing.
-async function keepPage(url, signal, anonymous = false) {
-  const response = await fetch(url, anonymous
-    ? { credentials: 'omit', cache: 'no-store', redirect: 'error', signal }
+// that has learned a newer one replaced it stores nothing. A page prepared before its
+// first visit skips the HTTP cache and refuses redirects. Every fetch sends this site's
+// cookies: the language cookie (i18n/request.ts) picks the language the page is written
+// in, and the browser sends the same cookies when the page is visited.
+async function keepPage(url, signal, prepare = false) {
+  const response = await fetch(url, prepare
+    ? { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal }
     : { credentials: 'same-origin', signal })
   if (response.status !== 200 || response.type !== 'basic' || response.redirected || !isHtml(response)) return
   const cache = await caches.open('app-shell')
@@ -190,7 +193,7 @@ self.addEventListener('message', (event) => {
   event.waitUntil(appShellPages()
     .then((urls) => {
       // Deep links reuse the query-free shells. Never fetch caller-supplied
-      // URLs or credentials when preparing pages the user hasn't visited.
+      // URLs when preparing pages the user hasn't visited.
       const pages = prepare
         ? ['/calendar', '/tasks', '/contacts', '/notes', '/settings/experimental']
           .map(path => self.location.origin + path).filter(url => !urls.includes(url))

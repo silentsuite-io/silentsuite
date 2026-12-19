@@ -460,3 +460,57 @@ describe('a notebook row "+" on the Notes page', () => {
     })
   })
 })
+
+// New note and its notebook list sit in the header, so the notebooks are reached only while the
+// create runs. A name typed meanwhile is kept as it is until it is submitted.
+describe.each([
+  ['New note', () => fireEvent.click(newNoteButton())],
+  ['a notebook from the header list', () => {
+    fireEvent.click(screen.getByRole('button', { name: /^Choose the notebook for a new note/ }))
+    fireEvent.click(screen.getByRole('option', { name: /Work/ }))
+  }],
+])('%s in the header while a notebook name is typed', (_, startCreate) => {
+  it.each(['sidebar', 'phone sheet'])('keeps the name in the %s until it is submitted', async (where) => {
+    const createCollection = vi.fn(async () => 'groc')
+    storeMock.etebaseState.createCollection = createCollection
+    const finish = pendingCreate()
+    renderApp()
+    startCreate()
+    expect(storeMock.noteState.createNote).toHaveBeenCalledTimes(1)
+    if (where === 'phone sheet') fireEvent.click(screen.getByRole('button', { name: 'Manage notebooks' }))
+    const panel = where === 'sidebar' ? sidebar() : within(screen.getByRole('dialog', { name: 'Notebooks' }))
+    fireEvent.click(panel.getByRole('button', { name: 'Add notebook' }))
+    const name = panel.getByRole('textbox', { name: 'Notebook name' })
+    fireEvent.change(name, { target: { value: 'Groc' } })
+    expect(name).toHaveFocus()
+
+    await finish()
+
+    expect(title()).toHaveValue('Untitled')
+    if (where === 'phone sheet') expect(screen.getByRole('dialog', { name: 'Notebooks' })).toContainElement(name)
+    expect(name).toHaveFocus()
+    expect(name).toHaveValue('Groc')
+    expect(createCollection).not.toHaveBeenCalled()
+
+    await act(async () => { fireEvent.keyDown(name, { key: 'Enter' }) })
+
+    expect(createCollection).toHaveBeenCalledExactlyOnceWith('notes', 'Groc', expect.any(String))
+  })
+
+  // Unlike a row's "+", the header is outside the list, so the name was left before the create.
+  it('opens the title over a name left in the sidebar after a failed save', async () => {
+    storeMock.etebaseState.createCollection = vi.fn(async () => { throw new Error('offline') })
+    renderApp()
+    fireEvent.click(sidebar().getByRole('button', { name: 'Add notebook' }))
+    const name = sidebar().getByRole('textbox', { name: 'Notebook name' })
+    fireEvent.change(name, { target: { value: 'Groc' } })
+    await act(async () => { name.blur() })
+    expect(name).toHaveValue('Groc')
+
+    startCreate()
+    await act(async () => {})
+
+    expect(title()).toHaveValue('Untitled')
+    expect(title()).toHaveFocus()
+  })
+})

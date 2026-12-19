@@ -288,6 +288,28 @@ describe('useSyncStore', () => {
     expect(useSyncStore.getState().syncStatus).toBe('synced')
   })
 
+  it('reports whether a sync cycle started or was skipped while offline or busy', async () => {
+    useSyncStore.getState().setOnline(false)
+    expect(useSyncStore.getState().simulateSyncCycle('background-recovery')).toBe(false)
+    useSyncStore.getState().setOnline(true)
+
+    let failReconcile!: (err: Error) => void
+    etebaseMock.state.reconcileCollections.mockImplementationOnce(() => new Promise<void>((_resolve, reject) => {
+      failReconcile = reject
+    }))
+    expect(useSyncStore.getState().simulateSyncCycle()).toBe(true)
+    await flushPromises()
+    // A scheduled attempt during the running refresh does not send another request.
+    expect(useSyncStore.getState().simulateSyncCycle('background-recovery')).toBe(false)
+    expect(etebaseMock.state.reconcileCollections).toHaveBeenCalledTimes(1)
+
+    failReconcile(new Error('Collection discovery unavailable'))
+    await flushPromises()
+    await vi.waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('error'))
+    expect(useSyncStore.getState().simulateSyncCycle('background-recovery')).toBe(true)
+    await flushPromises()
+  })
+
   it('quietly cancels a manual sync cycle when the account epoch changes', async () => {
     let releaseReconcile!: () => void
     etebaseMock.state.reconcileCollections.mockImplementationOnce(() => new Promise<void>((resolve) => {

@@ -2797,6 +2797,57 @@ describe('useEtebaseStore.reconcileCollections', () => {
     expect(oldSyncEngine.resume).not.toHaveBeenCalled()
     expect(useEtebaseStore.getState().collections.calendar).toEqual([])
   })
+
+  it('stops the engine published during the listing from polling an Android tab hidden meanwhile', async () => {
+    androidBuild.android = true
+    publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
+    onTestFinished(() => {
+      publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
+      androidBuild.android = false
+      offlineQueueMock.getAll.mockReset().mockResolvedValue([])
+    })
+    const calendar = mockCollection('cal-1')
+    const tasks = mockCollection('tasks-1')
+    let releaseListing!: () => void
+    const listingHeld = new Promise<void>((resolve) => { releaseListing = resolve })
+    const read = discovery(collectionType => {
+      if (collectionType === 'etebase.vevent') return [calendar]
+      if (collectionType === 'etebase.vtodo') return [tasks]
+      return []
+    })
+    coreMock.listCollections.mockImplementation(async (account: unknown, types: string[]) => {
+      await listingHeld
+      return read(account, types)
+    })
+    const queued = { id: 1, type: 'create', collectionType: 'calendar', collectionUid: 'cal-1', content: 'x' }
+    offlineQueueMock.getAll.mockResolvedValue([queued] as never)
+    const cachedItem = mockItem('cached-item', 'cached calendar')
+    // No engine yet when the listing goes out.
+    useEtebaseStore.setState({
+      account: { id: 'account' } as any,
+      collections: { calendar: [calendar] as any[], tasks: [tasks] as any[], contacts: [], notes: [], preferences: [] },
+      itemCache: new Map([['cached-item', cachedItem]]),
+      itemTypeMap: new Map([['cached-item', 'calendar']]),
+      itemCollectionMap: new Map([['cached-item', 'cal-1']]),
+      syncEngine: null,
+    })
+
+    const reconcile = useEtebaseStore.getState().reconcileCollections()
+    await vi.waitFor(() => expect(coreMock.listCollections).toHaveBeenCalled())
+    // An engine started while the calendar tab was shown tracks it and is published; then the tab is hidden.
+    const engine = { pause: vi.fn(), resume: vi.fn(), trackCollection: vi.fn(), untrackCollection: vi.fn() }
+    useEtebaseStore.setState({ syncEngine: engine as any, isInitialized: true })
+    publishAndroidPresentation({ calendar: false, tasks: true, contacts: true })
+    releaseListing()
+    await reconcile
+    const state = useEtebaseStore.getState()
+
+    expect(engine.untrackCollection).toHaveBeenCalledWith('cal-1')
+    expect(engine.untrackCollection).not.toHaveBeenCalledWith('tasks-1')
+    expect(state.collections.calendar.map((collection: any) => collection.uid)).toEqual(['cal-1'])
+    expect(state.itemCache.get('cached-item')).toBe(cachedItem)
+    expect(offlineQueueMock.remove).not.toHaveBeenCalled()
+  })
 })
 
 describe('useEtebaseStore.updateCollectionMeta', () => {

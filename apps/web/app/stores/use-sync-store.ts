@@ -116,8 +116,9 @@ interface SyncActions {
   /**
    * Trigger a real sync cycle via the SyncEngine.
    * Falls back to a brief visual indicator if no SyncEngine is available.
+   * Returns false when skipped because the browser is offline or a cycle is already running.
    */
-  simulateSyncCycle: (source?: 'background-recovery' | 'foreground', current?: () => boolean) => void
+  simulateSyncCycle: (source?: 'background-recovery' | 'foreground', current?: () => boolean) => boolean
   /** Replay queued offline mutations. Resolves to how many were confirmed remotely. */
   replayOfflineQueue: () => Promise<number>
 }
@@ -330,7 +331,7 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
   simulateSyncCycle: (source, current) => {
     const accountEpoch = getAccountEpoch()
     const { isOnline, syncStatus: previousStatus } = get()
-    if (!isOnline || activeManualSync?.epoch === accountEpoch) return
+    if (!isOnline || activeManualSync?.epoch === accountEpoch) return false
     const foreground = source === 'foreground'
     activeManualSync = { epoch: accountEpoch, foreground }
 
@@ -529,5 +530,6 @@ export const useSyncStore = create<SyncState & SyncActions>((set, get) => ({
     }).finally(() => {
       if (activeManualSync?.epoch === accountEpoch) activeManualSync = null
     })
+    return true
   },
 }))

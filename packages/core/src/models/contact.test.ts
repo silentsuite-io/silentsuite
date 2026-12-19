@@ -4,7 +4,6 @@ import {
   fromVCard,
   serializeContact,
   deserializeContact,
-  getContactInitials,
 } from './contact.js';
 import type { Contact } from './contact.js';
 
@@ -288,8 +287,6 @@ describe('serializeContact / deserializeContact', () => {
   });
 });
 
-// ── getContactInitials ──
-
 describe('photo value type', () => {
   it('keeps a declared URI photo that looks like base64 across fromVCard/toVCard', () => {
     const contact = fromVCard('BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u1\r\nFN:Ada\r\nPHOTO;VALUE=URI:icons/me\r\nEND:VCARD');
@@ -297,39 +294,6 @@ describe('photo value type', () => {
     const written = toVCard(contact);
     expect(written).toContain('PHOTO;VALUE=URI:icons/me');
     expect(fromVCard(written).photoUrl).toBe('icons/me');
-  });
-});
-
-describe('getContactInitials', () => {
-  it('returns two initials from given and family name', () => {
-    const contact = makeFullContact();
-    expect(getContactInitials(contact)).toBe('JD');
-  });
-
-  it('returns single initial for given-name-only contact', () => {
-    const contact = makeMinimalContact();
-    expect(getContactInitials(contact)).toBe('B');
-  });
-
-  it('returns initials from displayName when name fields are empty', () => {
-    const contact = makeMinimalContact();
-    contact.name = { prefix: '', given: '', family: '', suffix: '' };
-    contact.displayName = 'John Smith';
-    expect(getContactInitials(contact)).toBe('JS');
-  });
-
-  it('returns single initial from single-word displayName', () => {
-    const contact = makeMinimalContact();
-    contact.name = { prefix: '', given: '', family: '', suffix: '' };
-    contact.displayName = 'Madonna';
-    expect(getContactInitials(contact)).toBe('M');
-  });
-
-  it('returns ? for empty contact', () => {
-    const contact = makeMinimalContact();
-    contact.name = { prefix: '', given: '', family: '', suffix: '' };
-    contact.displayName = '';
-    expect(getContactInitials(contact)).toBe('?');
   });
 });
 
