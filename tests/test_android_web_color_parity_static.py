@@ -164,7 +164,7 @@ def java_method_body(text: str, signature: str) -> str:
 
 def xml_files() -> list[Path]:
     files = sorted(RES.rglob("*.xml"))
-    assert len(files) == 228, f"expected 228 Android resource XML files, found {len(files)}"
+    assert len(files) == 229, f"expected 229 Android resource XML files, found {len(files)}"
     assert {
         "drawable/ic_dashboard_dismiss.xml", "layout/dialog_task_reminder_dismiss.xml",
         # The Notes reading view adds 4 XML files; all remain subject to the color rules below.
@@ -198,6 +198,8 @@ def xml_files() -> list[Path]:
         "layout/widget_agenda_event.xml", "layout/widget_agenda_message.xml",
         "layout/widget_agenda_preview.xml", "xml/widget_agenda_info.xml",
         "layout/widget_suite.xml", "layout/widget_suite_row.xml", "values/widget_options.xml",
+        # The web home recovery screen; it sets no colors of its own.
+        "layout/activity_web_recovery.xml",
         "xml/widget_compact_info.xml", "xml/widget_suite_info.xml",
         # German string resources; they hold no colors but stay in the scan.
         "values-de/strings.xml", "values-de/plurals.xml",
@@ -1026,7 +1028,7 @@ def test_immutable_assets_and_runtime_ledger_ownership_are_exact():
     assert [shard for shard, owners in ledger["shards"].items()
             if shard.startswith("36:") and color_class in owners] == ["36:status-routes"]
     runner = source("android/scripts/run-focused-runtime-tests.sh")
-    assert '"29:account-dashboard": 39,' in runner
+    assert '"29:account-dashboard": 41,' in runner
     inventory = ledger["classes"]
     total = sum(len(methods) for methods in inventory.values())
     assert f'"35:all": {total},' in runner
@@ -1156,7 +1158,7 @@ def test_credential_free_evidence_and_runtime_routes_are_explicit():
     assert all(step.get("name") != "Configure required system navigation mode" for step in focused_job["steps"])
     assert "expected_sizes={'29:mixed':1,'29:account-dashboard':40,'29:first-run-setup':20,'29:status-routes':194,'29:sibling-routes':91,'35:all':346,'36:account-dashboard':34,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':91,'36:status-routes':194}" in workflow
     runner_source = source("android/scripts/run-focused-runtime-tests.sh")
-    assert '"29:account-dashboard": 39' in runner_source
+    assert '"29:account-dashboard": 41' in runner_source
 
 
 def test_app_ui_avoids_deprecated_edge_to_edge_window_apis():

@@ -126,9 +126,11 @@
     <string name="account_synchronizing_now">Synchronizing now</string>
     <string name="account_show_fingerprint">Verify encryption fingerprint</string>
     <string name="account_delete_confirmation_title">Sign out on this device?</string>
-    <string name="account_delete_confirmation_text">This removes local copies of your contacts, calendars and tasks. Your server data is kept. Your server session stays valid until it expires.</string>
+    <string name="account_delete_confirmation_text">This removes local copies of your contacts, calendars and tasks. Your server data is kept.</string>
     <string name="account_sign_out_failed">Couldn’t sign out. Your account and local data were preserved.</string>
     <string name="account_sign_out_cleanup_failed">The account was signed out, but local cleanup didn’t finish.</string>
+    <string name="device_sign_out_unknown">Some changes may not be synced yet. Signing out removes them from this device.</string>
+    <string name="device_sign_out_sessions_unverified">Signed out on this device. Server sessions end when they expire.</string>
     <string name="account_tasks_not_showing">Task app needed. Android does not include a built-in task provider. Install Tasks.org or OpenTasks to create and sync tasks.</string>
     <string name="dashboard_encrypted_sync">End-to-end encrypted sync for this account</string>
     <string name="dashboard_services_title">Sync services</string>
@@ -163,6 +165,9 @@
     <string name="dashboard_detail_network">SilentSuite will retry when a connection is available.</string>
     <string name="dashboard_detail_authentication">Open account settings and choose Sign in again.</string>
     <string name="sign_in_again">Sign in again</string>
+    <string name="web_sign_in">Sign in with the web app</string>
+    <string name="shared_session_sign_in_again">Sign out, then sign in again.</string>
+    <string name="shared_session_password_in_web">Change your password in Settings › Security.</string>
     <string name="sign_in_again_summary">Keep your local changes while you reconnect this account.</string>
     <string name="sign_in_again_progress">Checking your account…</string>
     <string name="sign_in_again_success">Signed in again.</string>
@@ -730,8 +735,6 @@
     <string name="web_settings_disable_verbose_logging">Turn off verbose logging?</string>
     <string name="web_settings_disable_widgets">Hide this account’s content from Android home screen widgets?</string>
     <string name="web_home_keep_android">Keep Android home</string>
-    <string name="web_home_setup_modes_title">Choose what syncs to Android</string>
-    <string name="web_home_setup_modes_message">Show each type in the app, sync it to Android, or do both. Calendar needs Android sync for new reminders and widget data.</string>
     <string name="web_home_mode_both">In this app and sync to Android</string>
     <string name="web_home_mode_android_only">Only sync to Android</string>
     <string name="web_home_mode_web_only">Only in this app</string>
@@ -780,6 +783,9 @@
     <string name="web_calendar_summary">Sign in separately to open Calendar, Tasks and Contacts. Opening the web app offline shows no items until you reconnect. Creating and editing need a connection. Deletions saved offline are sent when you’re back online with the web app open.</string>
     <string name="web_calendar_missing_bundle">Calendar, Tasks and Contacts are unavailable in this build.</string>
     <string name="web_calendar_unsupported_webview">This screen needs a newer Android System WebView.</string>
+    <string name="web_recovery_failed">SilentSuite could not open.</string>
+    <string name="web_recovery_update_webview">Update WebView</string>
+    <string name="web_recovery_unsent">Unsent changes are kept on this device.</string>
     <string name="web_calendar_needs_hosted_account">These screens require a hosted SilentSuite account.</string>
     <string name="web_calendar_offer_changed">This choice is out of date. Open Settings to see the current options.</string>
     <string name="web_calendar_data_title">Web app data on this device</string>
@@ -1223,4 +1229,6 @@
     <string name="hosted_choices_read_only">Note choices are read-only. Pull down to sync. If still locked, choose your notes in the web app under Settings › Subscription, then sync again.</string>
 
     <string name="sync_items_pending">Items waiting to sync: %1$d. Sync will retry them.</string>
+    <string name="web_home_setup_page_failed">The setup page did not open.</string>
+    <string name="web_home_setup_keep_android_notice">Keep Android home syncs calendars, contacts and tasks to this phone. Other allowed apps can read phone copies.</string>
 </resources>

@@ -132,6 +132,8 @@ abstract class SyncAdapterService : Service() {
             val accountCreationId = AccountManager.get(context)
                 .getUserData(account, AccountSettings.KEY_CREATION_ID)
                 ?.takeIf { it.isNotBlank() }
+            // The session this sync authenticates with; a later 401 counts only while the row still holds it.
+            val sessionUsed = AccountManager.get(context).getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
 
             // required for dav4android (ServiceLoader)
             Thread.currentThread().contextClassLoader = context.classLoader
@@ -243,6 +245,7 @@ abstract class SyncAdapterService : Service() {
 
                 val detailsIntent = notificationManager.detailsIntent
                 notificationManager.setAccount(account, accountCreationId)
+                if (e is UnauthorizedException) notificationManager.setSessionUsed(account, sessionUsed)
                 if (e !is UnauthorizedException) {
                     detailsIntent.putExtra(DebugInfoActivity.KEY_PHASE, syncPhase)
                 }

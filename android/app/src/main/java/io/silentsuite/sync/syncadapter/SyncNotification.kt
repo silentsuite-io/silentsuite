@@ -1,5 +1,6 @@
 package io.silentsuite.sync.syncadapter
 
+import android.accounts.AccountManager
 import android.app.Activity
 import android.app.PendingIntent
 import android.accounts.Account
@@ -19,7 +20,11 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
+import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.WebViewActivity
+import io.silentsuite.sync.ui.setup.SharedSessionRows
+import io.silentsuite.sync.ui.webapp.DeviceSignOut
+import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.ui.settings.SettingsCategory
 import java.util.logging.Level
@@ -70,6 +75,15 @@ class SyncNotification(internal val context: Context, internal val notificationT
     fun setAccount(account: Account, capturedCreationId: String?) {
         detailsIntent.putExtra(Constants.KEY_ACCOUNT, account)
         detailsIntent.putExtra(AppSettingsActivity.EXTRA_CREATION_ID, capturedCreationId)
+    }
+
+    /** After an unauthorized answer: whether it ended a shared row's current session, see [SharedSessionRows]. */
+    fun setSessionUsed(account: Account, tokenUsed: String?) {
+        val manager = AccountManager.get(context)
+        detailsIntent.putExtra(EXTRA_SESSION_ENDED, runCatching {
+            SharedSessionRows.signOutAfterUnauthorized(manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
+                tokenUsed, manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION))
+        }.getOrDefault(false))
     }
 
     fun notify(title: String, state: String) {
@@ -131,6 +145,10 @@ class SyncNotification(internal val context: Context, internal val notificationT
                 return
             }
 
+            if (e is UnauthorizedException && extras.getBoolean(EXTRA_SESSION_ENDED) && openDeviceSignOut(this, extras)) {
+                finish()
+                return
+            }
             val detailsIntent: Intent
             if (e is UnauthorizedException || e is PermissionDeniedException) {
                 detailsIntent = settingsIntent(this, extras)
@@ -152,6 +170,18 @@ class SyncNotification(internal val context: Context, internal val notificationT
     }
 
     companion object {
+        internal const val EXTRA_SESSION_ENDED = "io.silentsuite.sync.session_ended"
+
+        /** The full sign-out for the exact row. Without its home profile the usual settings route is used. */
+        private fun openDeviceSignOut(context: Context, extras: Bundle): Boolean {
+            val account = extras.getParcelable<Account>(Constants.KEY_ACCOUNT) ?: return false
+            val creationId = extras.getString(AppSettingsActivity.EXTRA_CREATION_ID)?.takeIf { it.isNotBlank() } ?: return false
+            val row = ExactAccountIdentity(account.type, account.name, creationId)
+            val profile = WebCalendar.get().enabledProfile(row)?.name ?: return false
+            // A native sync knows neither the web page's count nor its token.
+            return DeviceSignOut.open(context, DeviceSignOut.Review(row, profile, webCount = null, webToken = null))
+        }
+
         internal fun settingsIntent(context: Context, extras: Bundle): Intent {
             val account = extras.getParcelable<Account>(Constants.KEY_ACCOUNT)
             val creationId = extras.getString(AppSettingsActivity.EXTRA_CREATION_ID)

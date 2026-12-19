@@ -292,6 +292,48 @@ class AccountDrawerSignOutRuntimeTest {
         }
     }
 
+    @Test fun legacySignOutRevokesNativeSessionAfterConfirmedRemoval() {
+        val target = Fixture("legacy-revoke")
+        val previous = io.silentsuite.sync.DepartingSession.revoker
+        val seen = mutableListOf<Pair<String, Boolean>>()
+        try {
+            target.manager.setUserData(target.account, AccountSettings.KEY_ETEBASE_SESSION, "legacy-session")
+            io.silentsuite.sync.DepartingSession.revoker = { session, _ ->
+                seen += session to (target.account in target.manager.getAccountsByType(target.account.type))
+                io.silentsuite.sync.DepartingSession.Outcome.ENDED
+            }
+            val completed = CountDownLatch(1)
+            val coordinator = CurrentAccountSignOutCoordinator(
+                AndroidCurrentAccountSignOut(target.context, target.account, target.creationId)
+            ) { state -> if (state is CurrentAccountSignOutState.Complete) completed.countDown() }
+            coordinator.begin()
+            assertTrue("sign-out did not complete", completed.await(15, TimeUnit.SECONDS))
+            waitUntil("the departing session to be revoked") { seen.isNotEmpty() }
+            assertEquals(listOf("legacy-session" to false), seen)
+        } finally {
+            io.silentsuite.sync.DepartingSession.revoker = previous
+            target.close()
+        }
+    }
+
+    @Test fun explicitRemovalOfAnotherGenerationNeverRevokes() {
+        val target = Fixture("other-generation")
+        val previous = io.silentsuite.sync.DepartingSession.revoker
+        val seen = mutableListOf<String>()
+        try {
+            target.manager.setUserData(target.account, AccountSettings.KEY_ETEBASE_SESSION, "other-session")
+            io.silentsuite.sync.DepartingSession.revoker = { session, _ -> seen += session; io.silentsuite.sync.DepartingSession.Outcome.ENDED }
+            val removed = CountDownLatch(1)
+            AndroidCompat.removeAccount(target.manager, target.account, "not-this-generation") { removed.countDown() }
+            assertTrue(removed.await(10, TimeUnit.SECONDS))
+            SystemClock.sleep(500)
+            assertTrue("a session read under another generation was revoked", seen.isEmpty())
+        } finally {
+            io.silentsuite.sync.DepartingSession.revoker = previous
+            target.close()
+        }
+    }
+
     @Test fun cleanupSweepKeepsUnreadableOwnerChildAndDeletesOnlyOrphans() {
         val sibling = Fixture("sweep-sibling")
         val departed = Fixture("sweep-departed")

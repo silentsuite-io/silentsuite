@@ -133,7 +133,7 @@ class GuardedRecoveryRemovalTest {
         // Its removal never asks the authenticator, so it takes the refusal notification away itself.
         assertTrue(begin, begin.contains("remove = { done ->\n" +
             "                            val cleared = NotesRemovalNotice.clearAfter(appContext, done)\n" +
-            "                            AndroidCompat.removeAccount(manager, account, cleared)\n"))
+            "                            AndroidCompat.removeAccount(manager, account, creationId, cleared)\n"))
         assertEquals("the one removal of the row is the guarded one", 1,
             Regex("""AndroidCompat\.removeAccount\(""").findAll(model).count())
     }

@@ -83,7 +83,7 @@ internal class WebCalendar private constructor(private val context: Context) {
             }
         }
 
-    // Background delivery must check consent without constructing a WebView.
+    // Background delivery and the recovery screen must check consent without constructing a WebView.
     fun reminderProfile(row: ExactAccountIdentity): WebCalendarProfile? =
         if (canOpenInBuild()) profiles.enabledProfile(row) else null
     // Transfer workers need the exact consent check without initializing WebView off the main thread.
@@ -162,6 +162,39 @@ internal class WebCalendar private constructor(private val context: Context) {
             profiles.reconcileRows()
             ReminderDelivery.rebuild(context)
             postKeptNotices()
+        }
+    }
+
+    /**
+     * Restores the web-home profile of an account made by the web sign-in when consent was
+     * interrupted, following [io.silentsuite.sync.ui.setup.SharedSessionRows.profileAction].
+     * Kept data of another row with the same name is left for the user to review.
+     */
+    @MainThread
+    fun repairShared(row: ExactAccountIdentity) {
+        webCalendarOperation(Unit) {
+            val account = row.account()
+            val marker = manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED)
+            if (io.silentsuite.sync.ui.setup.SharedSessionRows.isShared(marker)) {
+                val evidence = io.silentsuite.sync.ui.setup.SharedSessionRows.Evidence(
+                    manager.getUserData(account, AccountSettings.KEY_CREATION_ID), row.creationId,
+                    AccountSettings.setupState(manager, account,
+                        io.silentsuite.sync.ui.setup.PostLoginSetupMigration.isBootstrapped(context)),
+                    marker, AccountSettings.webHomeChoice(manager, account, row.creationId),
+                )
+                val kept = profiles.records().filter { it.state == WebCalendarProfileState.KEPT && it.sameAccount(row) }
+                val state = when {
+                    profiles.enabledProfile(row) != null -> io.silentsuite.sync.ui.setup.SharedSessionRows.Profile.ENABLED
+                    kept.size == 1 && kept.single().owner == row -> io.silentsuite.sync.ui.setup.SharedSessionRows.Profile.KEPT_EXACT_ROW
+                    kept.isNotEmpty() -> io.silentsuite.sync.ui.setup.SharedSessionRows.Profile.KEPT_OTHER
+                    else -> io.silentsuite.sync.ui.setup.SharedSessionRows.Profile.NONE
+                }
+                when (io.silentsuite.sync.ui.setup.SharedSessionRows.profileAction(evidence, state)) {
+                    io.silentsuite.sync.ui.setup.SharedSessionRows.ProfileAction.RECOVER -> recover(kept.single().offer(), row)
+                    io.silentsuite.sync.ui.setup.SharedSessionRows.ProfileAction.ENABLE -> enable(row)
+                    else -> Unit
+                }
+            }
         }
     }
 

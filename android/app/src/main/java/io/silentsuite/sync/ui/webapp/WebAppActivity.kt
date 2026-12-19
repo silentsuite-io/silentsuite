@@ -20,6 +20,7 @@ import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.util.AndroidRuntimeException
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
@@ -89,6 +90,8 @@ class WebAppActivity : BaseActivity() {
     private var homeStatus: WebHomeStatus? = null
     private val isInternalEntry get() = intent.component?.className == WebAppActivity::class.java.name
     internal val isHome get() = isInternalEntry && intent.getBooleanExtra(EXTRA_HOME, false)
+    /** The first-open sync choice of a row still in setup. Every exit reports a [SetupOutcome]. */
+    internal val isSetup get() = isInternalEntry && !isHome && intent.getBooleanExtra(EXTRA_SETUP, false)
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(), resultRegistryForTesting ?: activityResultRegistry,
     ) {
@@ -151,32 +154,38 @@ class WebAppActivity : BaseActivity() {
         super.onCreate(savedInstanceState)
 
         val calendar = WebCalendar.get()
-        if (!isHome && !calendar.canOpenInBuild()) return showMessage(R.string.web_calendar_missing_bundle)
         val name = intent.getStringExtra(EXTRA_ACCOUNT)
         val type = intent.getStringExtra(EXTRA_ACCOUNT_TYPE)
         val creationId = intent.getStringExtra(EXTRA_CREATION_ID)
+        if (isSetup) {
+            val row = if (name.isNullOrBlank() || type.isNullOrBlank() || creationId.isNullOrBlank()) null
+                else ExactAccountIdentity(type, name, creationId)
+            // Stale only when the row no longer waits for this choice; anything else that stops the
+            // page is a failure, so setup asks again instead of configuring without a choice.
+            if (row == null || WebHome.setupPending(this, row) != true) return endSetup(SetupOutcome.STALE)
+            if (!WebHome.canOpenSetup(row)) return endSetup(SetupOutcome.FAILED)
+        }
+        if (!isHome && !calendar.canOpenInBuild()) return refuse(R.string.web_calendar_missing_bundle)
         if (name.isNullOrBlank() || type.isNullOrBlank() || creationId.isNullOrBlank()) {
             finish()
             return
         }
         val row = ExactAccountIdentity(type, name, creationId)
+        if (isHome) WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
         if (isHome && !WebHome.canOpen(this, row)) return openNativeDashboard(row, leaveWeb = true)
         val bundle = calendar.bundle() ?: return if (isHome) openNativeDashboard(row, leaveWeb = true)
-            else showMessage(R.string.web_calendar_missing_bundle)
+            else refuse(R.string.web_calendar_missing_bundle)
         when (calendar.availability(row, bundle)) {
             WebCalendar.Availability.AVAILABLE -> Unit
             WebCalendar.Availability.BUILD_DISABLED, WebCalendar.Availability.MISSING_BUNDLE ->
-                return showMessage(R.string.web_calendar_missing_bundle)
-            WebCalendar.Availability.UNSUPPORTED_WEBVIEW -> return showMessage(R.string.web_calendar_unsupported_webview)
-            WebCalendar.Availability.HOSTED_ACCOUNT_REQUIRED -> return showMessage(R.string.web_calendar_needs_hosted_account)
-            WebCalendar.Availability.UNAVAILABLE -> return finish()
+                return refuse(R.string.web_calendar_missing_bundle)
+            WebCalendar.Availability.UNSUPPORTED_WEBVIEW -> return refuse(R.string.web_calendar_unsupported_webview)
+            WebCalendar.Availability.HOSTED_ACCOUNT_REQUIRED -> return refuse(R.string.web_calendar_needs_hosted_account)
+            WebCalendar.Availability.UNAVAILABLE -> return refuse(null)
         }
         val profile = calendar.enabledProfile(row, bundle) ?: return if (isHome)
-            openNativeDashboard(row, leaveWeb = true) else finish()
-        if (isInternalEntry && !calendar.claimView(profile.name, this)) {
-            finish()
-            return
-        }
+            openNativeDashboard(row, leaveWeb = true) else refuse(null)
+        if (isInternalEntry && !calendar.claimView(profile.name, this)) return refuse(null)
         boundRow = row
         boundProfile = profile.name
         // Saved history belongs to this profile and to the exact row that saved it.
@@ -202,6 +211,7 @@ class WebAppActivity : BaseActivity() {
         super.onResume()
         if (isHome) ReminderDelivery.rebuild(this)
         closeUnlessStillBound()
+        if (isFinishing) return
         settingsChannel?.resume()
         homeStatus?.refresh()
     }
@@ -212,8 +222,20 @@ class WebAppActivity : BaseActivity() {
      */
     private fun closeUnlessStillBound() {
         val row = boundRow ?: return
+        if (isSetup) {
+            when {
+                WebHome.setupPending(this, row) != true -> endSetup(SetupOutcome.STALE)
+                !WebHome.canOpenSetup(row) || WebCalendar.get().enabledProfile(row)?.name != boundProfile ->
+                    endSetup(SetupOutcome.FAILED)
+            }
+            return
+        }
         if (WebCalendar.get().enabledProfile(row)?.name != boundProfile || (isHome && !WebHome.canOpen(this, row))) {
-            if (isHome) openNativeDashboard(row, leaveWeb = true) else closeProfile()
+            if (!isHome) return closeProfile()
+            // A device sign-out in progress for this row closes the home; its own screen continues.
+            if (DeviceSignOut.readMarker(this)?.row == row) return closeProfile()
+            WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
+            openNativeDashboard(row, leaveWeb = true)
         }
     }
 
@@ -251,7 +273,14 @@ class WebAppActivity : BaseActivity() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
             return unsupportedWebView(row)
         val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, bundle.paths)
-        val view = WebView(this)
+        val view = try {
+            if (BuildConfig.DEBUG && webViewCreationFailsForTesting) throw AndroidRuntimeException("test")
+            WebView(this)
+        } catch (_: RuntimeException) {
+            // A missing, disabled or updating WebView package throws here.
+            return if (isHome) leaveHome(row, WebHome.RecoveryReason.WEBVIEW_MISSING)
+                else refuse(R.string.web_calendar_unsupported_webview)
+        }
         // Must happen before the view does anything else.
         try {
             WebViewCompat.setProfile(view, profile)
@@ -280,13 +309,13 @@ class WebAppActivity : BaseActivity() {
             if (isInternalEntry && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 WebSettingsChannel(view, bundle, row, currentRow = {
                     resultIsStillBound(view, bundle, row, profile)
-                }, actions = WebSettingsActions(this, profile)).also { it.register(lifecycleScope) }
+                }, actions = WebSettingsActions(this, profile), setup = isSetup).also { it.register(lifecycleScope) }
             } else null
         } catch (_: RuntimeException) {
             view.destroy()
             return unsupportedWebView(row)
         }
-        if (isHome && channel == null) {
+        if ((isHome || isSetup) && channel == null) {
             view.destroy()
             return unsupportedWebView(row)
         }
@@ -362,22 +391,30 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) {
-                    pageFailed = true
-                    channel?.navigationRefused()
-                }
+                if (request.isForMainFrame) mainFrameFailed(request)
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                if (request.isForMainFrame) {
-                    pageFailed = true
-                    channel?.navigationRefused()
-                }
+                if (request.isForMainFrame) mainFrameFailed(request)
+            }
+
+            private fun mainFrameFailed(request: WebResourceRequest) {
+                pageFailed = true
+                channel?.navigationRefused()
+                // Other pages fail into the bundled not-found page; without the start page there is nothing to show.
+                // Leave after this callback returns, not while the view is still delivering it.
+                if (isHome && request.url.path == bundle.startPath)
+                    view.post { if (webView === view) leaveHome(row, WebHome.RecoveryReason.START_FAILED) }
+                // Not from inside the view's own callback, which still uses it.
+                if (isSetup) window.decorView.post { endSetup(SetupOutcome.FAILED) }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 // The view cannot be used again; close the screen instead of crashing the app.
-                if (isInternalEntry) openNativeDashboard(row, leaveWeb = true) else closeProfile()
+                // Setup reports to the screen that opened it rather than reopening the account.
+                if (isSetup) endSetup(SetupOutcome.FAILED)
+                else if (isHome) leaveHome(row, WebHome.RecoveryReason.RENDERER_CRASHED)
+                else if (isInternalEntry) openNativeDashboard(row, leaveWeb = true) else closeProfile()
                 return true
             }
         }
@@ -405,7 +442,9 @@ class WebAppActivity : BaseActivity() {
                 // A failed page and the sign-in form have no menu. Recovery must work without the bridge.
                 val url = view.url
                 val atLogin = url.isNullOrEmpty() || url == "about:blank" || Uri.parse(url).path == bundle.startPath
-                if (view.canGoBack()) {
+                if (isSetup) {
+                    endSetup(SetupOutcome.CANCELLED)
+                } else if (view.canGoBack()) {
                     view.goBack()
                 } else if (isHome && (pageFailed || atLogin) && matchesBoundRow(row)) {
                     openNativeDashboard(row, leaveWeb = false)
@@ -418,7 +457,8 @@ class WebAppActivity : BaseActivity() {
 
         if (savedInstanceState == null || view.restoreState(savedInstanceState) == null) {
             // The fragment tells the login page which account this view belongs to.
-            view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(row.name))
+            if (isSetup) view.loadUrl(bundle.originUrl + WebSettingsChannel.SETUP_PATH)
+            else view.loadUrl(bundle.originUrl + bundle.startPath + "#android-account=" + Uri.encode(row.name))
         }
     }
 
@@ -426,34 +466,19 @@ class WebAppActivity : BaseActivity() {
         runCatching {
             webView === view && !isFinishing && !isDestroyed && App.postLoginBootstrapSucceeded &&
                 WebCalendar.get().enabledProfile(row, bundle)?.name == profile &&
-                AccountSettings.setupState(AccountManager.get(this), Account(row.name, row.type),
+                if (isSetup) WebHome.setupPending(this, row) == true
+                else AccountSettings.setupState(AccountManager.get(this), Account(row.name, row.type),
                     PostLoginSetupMigration.isBootstrapped(this)) == PostLoginSetupState.COMPLETE
         }.getOrDefault(false)
 
     private fun bundled(
         bundle: WebAppBundle, path: String, status: Int, reason: String,
         decorate: (InputStream) -> InputStream = { it },
-    ): WebResourceResponse {
-        val file = bundle.file(path) ?: return empty(404, "Not Found")
-        val headers = HashMap<String, String>()
-        headers["X-Content-Type-Options"] = "nosniff"
-        headers["Referrer-Policy"] = "no-referrer"
-        headers["Cache-Control"] = "no-store"
-        file.contentSecurityPolicy?.let { headers["Content-Security-Policy"] = it }
-        val stream = try { bundle.open(file) } catch (_: Exception) { return empty(404, "Not Found") }
-        return WebResourceResponse(file.contentType, if (isText(file.contentType)) "utf-8" else null, status, reason, headers, decorate(stream))
-    }
+    ): WebResourceResponse = WebBundleResponses.bundled(bundle, path, status, reason, decorate)
 
-    private fun isText(contentType: String) =
-        contentType.startsWith("text/") || contentType == "application/json" || contentType == "image/svg+xml"
+    private fun blocked() = WebBundleResponses.blocked()
 
-    private fun blocked() = empty(403, "Forbidden")
-
-    private fun empty(status: Int, reason: String) = WebResourceResponse(
-        "text/plain", "utf-8", status, reason,
-        mapOf("Content-Security-Policy" to "default-src 'none'", "Cache-Control" to "no-store"),
-        ByteArrayInputStream(ByteArray(0)),
-    )
+    private fun empty(status: Int, reason: String) = WebBundleResponses.empty(status, reason)
 
     private fun openInBrowser(uri: Uri) {
         try {
@@ -474,8 +499,45 @@ class WebAppActivity : BaseActivity() {
     }
 
     private fun unsupportedWebView(row: ExactAccountIdentity) {
-        if (isHome) openNativeDashboard(row, leaveWeb = true)
-        else showMessage(R.string.web_calendar_unsupported_webview)
+        if (isHome) leaveHome(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED)
+        else refuse(R.string.web_calendar_unsupported_webview)
+    }
+
+    /** A screen that cannot be shown: setup reports a failure, other entries explain or close. */
+    private fun refuse(message: Int?) {
+        if (isSetup) endSetup(SetupOutcome.FAILED)
+        else if (message == null) finish()
+        else showMessage(message)
+    }
+
+    internal enum class SetupOutcome(val result: Int) {
+        SAVED(RESULT_OK), CANCELLED(RESULT_CANCELED), STALE(RESULT_FIRST_USER), FAILED(RESULT_FIRST_USER + 1);
+
+        companion object {
+            fun of(result: Int) = entries.firstOrNull { it.result == result } ?: FAILED
+        }
+    }
+
+    internal fun endSetup(outcome: SetupOutcome) {
+        if (!isSetup || isFinishing) return
+        setResult(outcome.result)
+        boundRow = null
+        destroyWebView()
+        finish()
+    }
+
+    /**
+     * Web home failed on this device. A row that still chose it gets the recovery screen, with the
+     * device check's reason when there is one; any other row goes to the native overview as before.
+     */
+    private fun leaveHome(row: ExactAccountIdentity, reason: WebHome.RecoveryReason) {
+        if (WebHome.optedIn(this, row)) openRecovery(row, WebHome.capabilityFailure(this, row) ?: reason)
+        else openNativeDashboard(row, leaveWeb = true)
+    }
+
+    private fun openRecovery(row: ExactAccountIdentity, reason: WebHome.RecoveryReason) {
+        startActivity(WebRecoveryActivity.newIntent(this, row, reason))
+        closeProfile()
     }
 
     internal fun openNativeDashboard(row: ExactAccountIdentity, leaveWeb: Boolean) {
@@ -541,6 +603,7 @@ class WebAppActivity : BaseActivity() {
         private const val STATE_TASK_REMINDER_HIDDEN = "webapp.task_reminder_hidden"
         private const val STATE_PROFILE = "webapp.profile"
         private const val EXTRA_HOME = "webapp.home"
+        private const val EXTRA_SETUP = "webapp.setup"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"
         private const val STATE_RUNTIME_STARTED = "webapp.runtime_started"
 
@@ -552,6 +615,9 @@ class WebAppActivity : BaseActivity() {
 
         internal fun homeIntent(context: Context, account: Account, creationId: String): Intent =
             newIntent(context, account, creationId).putExtra(EXTRA_HOME, true)
+
+        internal fun setupIntent(context: Context, row: ExactAccountIdentity): Intent =
+            newIntent(context, Account(row.name, row.type), row.creationId).putExtra(EXTRA_SETUP, true)
 
         @Volatile
         internal var resultRegistryForTesting: ActivityResultRegistry? = null
@@ -571,6 +637,15 @@ class WebAppActivity : BaseActivity() {
         @VisibleForTesting
         @Volatile
         internal var assetsOverride: AssetManager? = null
+            set(value) {
+                check(BuildConfig.DEBUG)
+                field = value
+            }
+
+        /** Makes the WebView constructor throw, as it does when the WebView package is missing. */
+        @VisibleForTesting
+        @Volatile
+        internal var webViewCreationFailsForTesting = false
             set(value) {
                 check(BuildConfig.DEBUG)
                 field = value

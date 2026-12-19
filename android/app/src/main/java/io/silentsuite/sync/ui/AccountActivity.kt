@@ -69,6 +69,7 @@ import io.silentsuite.sync.ui.notes.NotesActivity
 import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
 import io.silentsuite.sync.ui.webapp.WebHome
+import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.requestSync
@@ -219,6 +220,15 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         accountCreationId = creationId
         val selectedRow = ExactAccountIdentity(account.type, account.name, creationId)
         val webDestination = takeWebSettingsDestination(intent, selectedRow)
+        // An interrupted device sign-out of this exact row asks again before anything else opens.
+        val deviceMarker = io.silentsuite.sync.ui.webapp.DeviceSignOut.readMarker(this)?.takeIf { it.row == selectedRow }
+        val deviceSignOut = webDestination == WebSettingsDestination.DEVICE_SIGN_OUT || deviceMarker != null
+        deviceProfile = when {
+            webDestination == WebSettingsDestination.DEVICE_SIGN_OUT ->
+                WebCalendar.get().enabledProfile(selectedRow)?.let { it.name to it.generation }
+            deviceMarker != null -> deviceMarker.profile to deviceMarker.generation
+            else -> null
+        }
 
         // Dashboard/startup permissions are only valid after the exact row has been explicitly
         // completed. READY is intentionally resumable and must show the setup surface instead.
@@ -238,14 +248,25 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             return
         }
 
-        if (savedInstanceState == null && webDestination == null &&
+        if (savedInstanceState == null && webDestination == null && !deviceSignOut &&
             (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) && WebHome.open(this, selectedRow)) {
             finish()
             return
         }
+        // A row that chose web home but cannot run it on this device gets the recovery screen.
+        if (savedInstanceState == null && webDestination == null &&
+            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false))) {
+            WebHome.recoveryReason(this, selectedRow)?.let { reason ->
+                startActivity(WebRecoveryActivity.newIntent(this, selectedRow, reason))
+                finish()
+                return
+            }
+        }
 
         title = account.name
-        signOutModel.initialize(account, creationId)
+        signOutModel.initialize(account, creationId, deviceProfile?.let { (name, generation) ->
+            io.silentsuite.sync.ui.webapp.DeviceSignOut.Seams(applicationContext, selectedRow, name, generation)
+        })
         if (!exactAccountStillCurrent()) { finish(); return }
         settings = AccountSettings(this, account)
         if (!exactAccountStillCurrent()) { finish(); return }
@@ -378,7 +399,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         when (webDestination) {
             WebSettingsDestination.PICKER -> findViewById<DrawerLayout>(R.id.drawer_layout).openDrawer(GravityCompat.START)
             WebSettingsDestination.REMOVAL -> confirmLogout()
-            null -> requestStartupPermissions()
+            WebSettingsDestination.DEVICE_SIGN_OUT -> confirmDeviceSignOut()
+            null -> if (deviceSignOut) confirmDeviceSignOut() else requestStartupPermissions()
         }
     }
 
@@ -720,6 +742,61 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
     }
 
+    /** Device sign-out of the web home: the web profile this screen signs out, with its generation. */
+    private var deviceProfile: Pair<String, Long>? = null
+
+    /**
+     * The one question of the device sign-out. Counts the page's unsynced changes (sent with the review), the
+     * phone's unsent copies and the Notes drafts; any part that cannot be counted makes the answer unknown, and
+     * Sign out then is consent to lose what could not be counted. Only this tap can start the removal.
+     */
+    private fun confirmDeviceSignOut() {
+        signOutErrorSnackbar?.dismiss()
+        val row = signOutModel.identity() ?: return
+        val profile = deviceProfile?.first ?: return
+        withUnsyncedNotes { notes -> lifecycleScope.launch {
+            val keys = withContext(Dispatchers.IO) { io.silentsuite.sync.ui.webapp.DeviceSignOut.nativeKeys(applicationContext, row) }
+            val web = io.silentsuite.sync.ui.webapp.DeviceSignOut.review(row)?.webCount
+            val unknown = keys == null || web == null || notes.unreadable
+            val total = if (unknown) 0 else (web!! + keys!!.size + notes.count).toInt()
+            val notesMayBeGone = io.silentsuite.sync.ui.webapp.DeviceSignOut.readMarker(this@AccountActivity)
+                ?.takeIf { it.row == row }?.notesClearing == true
+            val message = (if (notesMayBeGone) getString(R.string.notes_sign_out_stopped) + "\n\n" else "") + when {
+                unknown -> getString(R.string.device_sign_out_unknown)
+                total > 0 -> resources.getQuantityString(R.plurals.device_sign_out_unsynced, total, total)
+                else -> getString(R.string.account_delete_confirmation_text)
+            }
+            fun leave(syncFirst: Boolean) {
+                if (syncFirst) {
+                    io.silentsuite.sync.ui.webapp.DeviceSignOut.requestSyncs(applicationContext, row)
+                    io.silentsuite.sync.ui.webapp.DeviceSignOut.requestSyncFirst(row, profile)
+                }
+                // Nothing is under way: an interrupted sign-out's marker goes, and the home opens again.
+                io.silentsuite.sync.ui.webapp.DeviceSignOut.deleteMarker(applicationContext, row)
+                io.silentsuite.sync.ui.webapp.DeviceSignOut.dropReview(row)
+                val state = signOutModel.currentState()
+                if (!syncFirst && (state is CurrentAccountSignOutState.RemovalFailed ||
+                        state is CurrentAccountSignOutState.NotesClearFailed || state is CurrentAccountSignOutState.CleanupFailed)) {
+                    onSignOutDialogClosedWithoutSignOut()
+                    return
+                }
+                WebCalendar.get().open(this@AccountActivity, row, home = true)
+                finish()
+            }
+            MaterialAlertDialogBuilder(this@AccountActivity)
+                .setTitle(R.string.account_delete_confirmation_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.navigation_drawer_logout) { _, _ ->
+                    signOutModel.confirmDevice(notes, if (unknown) null else keys)
+                    signOutModel.begin()
+                }
+                .setNeutralButton(R.string.account_synchronize_now) { _, _ -> leave(syncFirst = true) }
+                .setNegativeButton(android.R.string.cancel) { _, _ -> leave(syncFirst = false) }
+                .setOnCancelListener { leave(syncFirst = false) }
+                .show()
+        } }
+    }
+
     private fun confirmLogout() {
         // A sign-out message that is still showing goes while the question is asked. When a dialog
         // reports that it ended without a sign-out and the last attempt failed, it is shown again.
@@ -885,7 +962,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             if (unsynced.anything) showUnsyncedNotes(UnsyncedNotesSignOutPolicy.Step.COUNT, unsynced)
             else signOutModel.begin()
         }
-        if (failed is CurrentAccountSignOutState.CleanupFailed) retry(UnsyncedNotes.NOTHING)
+        // A device sign-out that failed before removal asks its one question again, with a fresh count.
+        if (deviceProfile != null && failed !is CurrentAccountSignOutState.CleanupFailed) confirmDeviceSignOut()
+        else if (failed is CurrentAccountSignOutState.CleanupFailed) retry(UnsyncedNotes.NOTHING)
         else withUnsyncedNotes(retry)
     }
 
@@ -961,6 +1040,12 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             confirmLogout()
             return
         }
+        if (state is CurrentAccountSignOutState.ChangesFound) {
+            // The phone's copies changed after the tap, found before anything was cleared: ask again.
+            signOutModel.acknowledgeRefusal()
+            confirmDeviceSignOut()
+            return
+        }
         if (state is CurrentAccountSignOutState.WebCalendarBlocked) {
             signOutModel.acknowledgeRefusal()
             confirmLogout()
@@ -982,6 +1067,9 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         if (state is CurrentAccountSignOutState.Complete && !signOutCompletionHandled) {
             signOutCompletionHandled = true
             signOutErrorSnackbar?.dismiss()
+            if (state.sessionsUnverified)
+                android.widget.Toast.makeText(applicationContext, R.string.device_sign_out_sessions_unverified,
+                    android.widget.Toast.LENGTH_LONG).show()
             val replacement = state.replacement
             val intent = if (replacement == null) Intent(this, LoginActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -2085,7 +2173,7 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
     }
 
-    internal enum class WebSettingsDestination { PICKER, REMOVAL }
+    internal enum class WebSettingsDestination { PICKER, REMOVAL, DEVICE_SIGN_OUT }
 
     private data class WebSettingsLaunch(
         val token: String,

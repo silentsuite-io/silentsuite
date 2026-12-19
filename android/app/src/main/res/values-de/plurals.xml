@@ -121,4 +121,8 @@
         <item quantity="one">%d Stunde</item>
         <item quantity="other">%d Stunden</item>
     </plurals>
+    <plurals name="device_sign_out_unsynced">
+        <item quantity="one">%d Änderung ist noch nicht synchronisiert. Beim Abmelden wird sie von diesem Gerät entfernt.</item>
+        <item quantity="other">%d Änderungen sind noch nicht synchronisiert. Beim Abmelden werden sie von diesem Gerät entfernt.</item>
+    </plurals>
 </resources>

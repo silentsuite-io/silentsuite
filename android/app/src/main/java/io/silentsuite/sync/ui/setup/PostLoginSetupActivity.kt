@@ -44,7 +44,8 @@ import java.util.UUID
 
 /** Resumes a durable setup row. It deliberately accepts no credentials or session extra. */
 class PostLoginSetupActivity : BaseActivity() {
-    private val webHomeSetupChoice by lazy { WebHomeSetupChoice(this) }
+    // Eager: its result launcher and saved state must be registered before the screen starts.
+    private val webHomeSetupChoice = WebHomeSetupChoice(this)
     private val model: PostLoginSetupViewModel by viewModels()
     private lateinit var account: Account
     private lateinit var accountManager: AccountManager

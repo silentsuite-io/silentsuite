@@ -36,6 +36,11 @@ sealed class CurrentAccountSignOutState {
     object Refused : CurrentAccountSignOutState()
     object WebCalendarBlocked : CurrentAccountSignOutState()
     /**
+     * Device sign-out only: the phone's copies changed since the user confirmed, found before anything was cleared
+     * or removed. Not a failure; the question is asked again with a fresh count.
+     */
+    object ChangesFound : CurrentAccountSignOutState()
+    /**
      * Clearing the account's pending Notes store failed, stopped partway or deleted nothing, so the account was
      * not removed. Another confirmed sign-out can finish the clear. With [notesDiscarded], the store held unsynced
      * changes the user confirmed, as for [RemovalFailed], and a clear may have removed part of them: this one
@@ -63,7 +68,8 @@ sealed class CurrentAccountSignOutState {
         }
     }
     data class CleanupFailed(val errorId: Long) : CurrentAccountSignOutState()
-    data class Complete(val replacement: ExactAccountIdentity?) : CurrentAccountSignOutState()
+    /** [sessionsUnverified]: a device sign-out could not confirm that every server session ended. */
+    data class Complete(val replacement: ExactAccountIdentity?, val sessionsUnverified: Boolean = false) : CurrentAccountSignOutState()
 }
 
 /**
@@ -89,8 +95,30 @@ sealed class CurrentAccountSignOutState {
 internal class CurrentAccountSignOutCoordinator(
     private val seams: Seams,
     private val offMain: OffMain = OffMain.INLINE,
+    private val device: DeviceSeams? = null,
     private val onStateChanged: (CurrentAccountSignOutState) -> Unit = {}
 ) {
+    /**
+     * The device sign-out of the web home (Settings › Experimental): the same ordered removal, plus a recovery
+     * marker written before anything irreversible, the phone's copies checked again before the Notes clear, the
+     * web profile removed only after the account is gone, and the reminder schedule ended. Every call runs off
+     * the main thread through [offMain] except where noted.
+     */
+    interface DeviceSeams {
+        /** Writes the non-secret recovery marker for [main] atomically, before anything is changed. */
+        fun writeMarker(main: ExactAccountIdentity): Boolean
+        /** Records in the marker that the Notes clear is about to start, so recovery can say Notes may be gone. */
+        fun markNotesClearing(main: ExactAccountIdentity): Boolean
+        /** One key per local copy of [main] that would be lost; null when any part cannot be read. */
+        fun nativeKeys(main: ExactAccountIdentity): Set<String>?
+        /** After the exact row is confirmed gone: ends the server sessions. True when every one was confirmed. */
+        fun endSessions(main: ExactAccountIdentity): Boolean
+        /** After the row is gone: removes this row's web profile when the ledger shows it is still its own. */
+        fun departProfile(main: ExactAccountIdentity): Boolean
+        fun disableReminders(main: ExactAccountIdentity)
+        fun deleteMarker(main: ExactAccountIdentity)
+    }
+
     /**
      * Where the coordinator's store steps run. [run] runs work off the main thread and hands its result to
      * then on the main thread; [onMain] runs a block on the main thread. [INLINE] runs both at once on the
@@ -162,6 +190,13 @@ internal class CurrentAccountSignOutCoordinator(
      */
     private var confirmation: Pair<ExactAccountIdentity, UnsyncedNotes>? = null
 
+    /**
+     * Device mode: the phone copies the user confirmed for [ExactAccountIdentity], or a null set when the user
+     * confirmed an answer that could not be counted. Withdrawn like [confirmation].
+     */
+    private var deviceConsent: Pair<ExactAccountIdentity, Set<String>?>? = null
+    private var sessionsUnverified = false
+
     init { onStateChanged(state) }
 
     fun begin() {
@@ -169,6 +204,7 @@ internal class CurrentAccountSignOutCoordinator(
             state is CurrentAccountSignOutState.CleaningUp ||
             state is CurrentAccountSignOutState.Complete) return
         val given = confirmation.also { confirmation = null }
+        val givenDevice = deviceConsent.also { deviceConsent = null }
 
         val captured = snapshot ?: runCatching { seams.snapshot() }.getOrNull()?.also { snapshot = it }
         if (captured == null) {
@@ -176,10 +212,11 @@ internal class CurrentAccountSignOutCoordinator(
             return
         }
         if (mainRemovalConfirmed || state is CurrentAccountSignOutState.CleanupFailed) {
-            cleanup(captured)
+            cleanup(captured, recheck = true)
             return
         }
-        if (!runCatching { seams.allowsWebCalendarRemoval(captured.main) }.getOrDefault(false)) {
+        // The device sign-out removes this row's own web profile itself, after the account is gone (D5).
+        if (device == null && !runCatching { seams.allowsWebCalendarRemoval(captured.main) }.getOrDefault(false)) {
             transition(CurrentAccountSignOutState.WebCalendarBlocked)
             return
         }
@@ -197,17 +234,42 @@ internal class CurrentAccountSignOutCoordinator(
 
         // The gate, before anything is canceled. A count that throws is an answer that could not be counted,
         // never nothing, and a confirmation given for that answer covers it.
-        step({ unsyncedNotes(captured.main) }) { now -> counted(captured, confirmed, now) }
+        if (device != null && givenDevice?.first != captured.main) {
+            refuseDevice()
+            return
+        }
+        step({ unsyncedNotes(captured.main) }) { now -> counted(captured, confirmed, now, givenDevice?.second) }
     }
 
     /** The gate's answer [now], back on the main thread: the refusal, or the cancels and the clear. */
-    private fun counted(captured: CurrentAccountSignOutSnapshot, confirmed: UnsyncedNotes?, now: UnsyncedNotes) {
+    private fun counted(
+        captured: CurrentAccountSignOutSnapshot,
+        confirmed: UnsyncedNotes?,
+        now: UnsyncedNotes,
+        deviceKeys: Set<String>? = null,
+    ) {
         if (now.anything && confirmed?.covers(now) != true) {
-            refuse()
+            if (device != null) refuseDevice() else refuse()
             return
         }
 
         transition(CurrentAccountSignOutState.Removing)
+        if (device != null) {
+            // D0: the marker before anything else. Nothing has changed when it cannot be written.
+            step({ runCatching { device!!.writeMarker(captured.main) }.getOrDefault(false) }) { written ->
+                if (!written) failRemoval() else cancelAndRemove(captured, confirmed, now, deviceKeys)
+            }
+            return
+        }
+        cancelAndRemove(captured, confirmed, now, deviceKeys)
+    }
+
+    private fun cancelAndRemove(
+        captured: CurrentAccountSignOutSnapshot,
+        confirmed: UnsyncedNotes?,
+        now: UnsyncedNotes,
+        deviceKeys: Set<String>?,
+    ) {
         try {
             seams.cancelSync(captured.main.type to captured.main.name)
             captured.children.forEach(seams::cancelSync)
@@ -221,6 +283,15 @@ internal class CurrentAccountSignOutCoordinator(
         // that fails, stops or deletes nothing keeps the account. The step gives back the clear's outcome and
         // whether the removal's request threw.
         step({
+            if (device != null) {
+                // D2: the phone's copies first, before anything is cleared. A key the user was not shown, or an
+                // inventory that can no longer be read after a known one was confirmed, asks again.
+                val keys = runCatching { device!!.nativeKeys(captured.main) }.getOrNull()
+                val covered = deviceKeys == null && unknownConsent(captured.main) ||
+                    keys != null && deviceKeys != null && deviceKeys.containsAll(keys)
+                if (!covered) return@step DeviceStep.CHANGES
+                if (!runCatching { device!!.markNotesClearing(captured.main) }.getOrDefault(false)) return@step DeviceStep.MARKER
+            }
             val outcome = runCatching { seams.discardPendingNotes(captured.main, confirmed) }.getOrNull()
             var removalThrew = false
             if (outcome == PendingNotesStore.DiscardOutcome.Done) {
@@ -233,8 +304,30 @@ internal class CurrentAccountSignOutCoordinator(
                 }
             }
             outcome to removalThrew
-        }) { (outcome, removalThrew) -> cleared(captured, outcome, removalThrew, now.anything) }
+        }) { result ->
+            when (result) {
+                DeviceStep.CHANGES -> {
+                    snapshot = null
+                    step({ runCatching { device?.deleteMarker(captured.main) } }) {
+                        transition(CurrentAccountSignOutState.ChangesFound)
+                    }
+                }
+                DeviceStep.MARKER -> failRemoval()
+                else -> {
+                    @Suppress("UNCHECKED_CAST")
+                    val discarded = result as Pair<PendingNotesStore.DiscardOutcome?, Boolean>
+                    val (outcome, removalThrew) = discarded
+                    cleared(captured, outcome, removalThrew, now.anything)
+                }
+            }
+        }
     }
+
+    private enum class DeviceStep { CHANGES, MARKER }
+
+    /** Whether the consent taken for this attempt was given for an answer that could not be counted. */
+    private var unknownConsentFor: ExactAccountIdentity? = null
+    private fun unknownConsent(main: ExactAccountIdentity) = unknownConsentFor == main
 
     /**
      * The clear's [outcome], back on the main thread. After a clear shown finished, the removal was asked for
@@ -277,7 +370,11 @@ internal class CurrentAccountSignOutCoordinator(
         removalAnswered = true
         if (removed && runCatching { seams.mainGenerationAbsent(captured.main) }.getOrDefault(false)) {
             mainRemovalConfirmed = true
-            cleanup(captured)
+            // D4: sessions end only after the exact row is gone.
+            if (device != null) step({ runCatching { device!!.endSessions(captured.main) }.getOrDefault(false) }) { ended ->
+                sessionsUnverified = !ended
+                cleanup(captured)
+            } else cleanup(captured)
         } else failRemovalAfterClear(captured.main, notesDiscarded)
     }
 
@@ -290,9 +387,29 @@ internal class CurrentAccountSignOutCoordinator(
         }
     }
 
-    private fun cleanup(captured: CurrentAccountSignOutSnapshot) {
+    private fun cleanup(captured: CurrentAccountSignOutSnapshot, recheck: Boolean = false) {
+        // Cleanup never runs while the main row still exists. Every other caller has just seen it absent; a retry
+        // looks again, and with the row back it starts over at the question.
+        if (recheck && !runCatching { seams.mainGenerationAbsent(captured.main) }.getOrDefault(false)) {
+            mainRemovalConfirmed = false
+            snapshot = null
+            failRemoval()
+            return
+        }
         // An account found gone already is cleaning up from before its clear.
         if (state !is CurrentAccountSignOutState.CleaningUp) transition(CurrentAccountSignOutState.CleaningUp)
+        if (device != null) {
+            // D5 and the reminder schedule, then the account's own cleanup (D6).
+            step({
+                runCatching { device!!.departProfile(captured.main).also { if (it) device!!.disableReminders(captured.main) } }
+                    .getOrDefault(false)
+            }) { departed -> if (departed) essentialCleanup(captured) else failCleanup() }
+            return
+        }
+        essentialCleanup(captured)
+    }
+
+    private fun essentialCleanup(captured: CurrentAccountSignOutSnapshot) {
         val replacement = AccountSwitcherPolicy.replacement(captured.main, captured.eligibleSiblings)
         val essentialCleanup = runCatching {
             if (!seams.clearCache(captured.main) || !seams.clearStatus(captured.main)) null
@@ -305,17 +422,30 @@ internal class CurrentAccountSignOutCoordinator(
         try {
             seams.removeAndVerifyChildren(captured) { success ->
                 if (state !is CurrentAccountSignOutState.CleaningUp) return@removeAndVerifyChildren
-                if (success) {
+                if (!success) failCleanup()
+                else if (device != null) step({ runCatching { device!!.deleteMarker(captured.main) } }) {
+                    transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified))
+                    close()
+                } else {
                     transition(CurrentAccountSignOutState.Complete(essentialCleanup.active))
                     close()
-                } else failCleanup()
+                }
             }
         } catch (_: Exception) {
             failCleanup()
         }
     }
 
+    /**
+     * Before removal (the plan's pre-removal failure): the account stays. Retry starts again at the question,
+     * never at cleanup.
+     */
     private fun failRemoval() = transition(CurrentAccountSignOutState.RemovalFailed(nextErrorId++))
+
+    private fun refuseDevice() {
+        snapshot = null
+        transition(CurrentAccountSignOutState.ChangesFound)
+    }
     private fun failCleanup() = transition(CurrentAccountSignOutState.CleanupFailed(nextErrorId++))
 
     /**
@@ -357,7 +487,11 @@ internal class CurrentAccountSignOutCoordinator(
         // Every end of an attempt withdraws a discard confirmation given while it ran, before the end is
         // reported, so none is left standing for a later attempt.
         if (next !is CurrentAccountSignOutState.Idle && next !is CurrentAccountSignOutState.Removing &&
-            next !is CurrentAccountSignOutState.CleaningUp) confirmation = null
+            next !is CurrentAccountSignOutState.CleaningUp) {
+            confirmation = null
+            deviceConsent = null
+            unknownConsentFor = null
+        }
         onStateChanged(next)
     }
 
@@ -383,11 +517,22 @@ internal class CurrentAccountSignOutCoordinator(
     }
 
     /**
+     * Device mode: the user's one confirmation, for the Notes answer [notes] and the phone copies [keys] it was
+     * shown (null: could not be counted, so the user consented to losing what could not be counted).
+     */
+    fun confirmDevice(main: ExactAccountIdentity, notes: UnsyncedNotes, keys: Set<String>?) {
+        confirmation = main to notes
+        deviceConsent = main to keys
+        unknownConsentFor = if (keys == null) main else null
+    }
+
+    /**
      * Takes a refusal back to idle and reports that. In any other state it does nothing. Made for the screen to
      * call when it has taken note of a refusal.
      */
     fun acknowledgeRefusal() {
-        if (state is CurrentAccountSignOutState.Refused || state is CurrentAccountSignOutState.WebCalendarBlocked)
+        if (state is CurrentAccountSignOutState.Refused || state is CurrentAccountSignOutState.WebCalendarBlocked ||
+            state is CurrentAccountSignOutState.ChangesFound)
             transition(CurrentAccountSignOutState.Idle)
     }
 
