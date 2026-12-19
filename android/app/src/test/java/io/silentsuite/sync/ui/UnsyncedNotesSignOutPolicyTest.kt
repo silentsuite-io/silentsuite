@@ -132,7 +132,8 @@ class UnsyncedNotesSignOutPolicyTest {
         assertTrue("the accepted discard confirms what its dialog showed, then asks for the sign-out",
             branch.contains("signOutModel.confirmNotesDiscard(next.shown)") &&
                 branch.indexOf("confirmNotesDiscard") < branch.indexOf("signOutModel.begin()"))
-        assertEquals("a sign-out is asked for in three places: the plain question, the accepted discard, Retry", 3,
+        assertEquals("a sign-out is asked for in four places: the plain question, the accepted discard, Retry, and the " +
+            "web home's device sign-out", 4,
             Regex("signOutModel\\.begin\\(\\)").findAll(activity).count())
     }
 
@@ -322,7 +323,7 @@ class UnsyncedNotesSignOutPolicyTest {
                 plain.contains(".setMessage(R.string.account_delete_confirmation_text)"))
         assertTrue("the plain question's own button asks for the sign-out", plain.contains(
             ".setPositiveButton(R.string.navigation_drawer_logout) { _, _ ->\n                signOutModel.begin()\n"))
-        assertTrue(stringText("account_delete_confirmation_text").contains("server session stays valid until it expires"))
+        assertFalse(stringText("account_delete_confirmation_text").contains("server session stays valid"))
         val answer = body(activity, "internal fun onUnsyncedNotesAnswer(")
         assertTrue("an answer for another account is reported as an end without a sign-out", answer.contains(
             "if (signOutModel.identity() != identity) {\n            $hook\n            return\n        }"))

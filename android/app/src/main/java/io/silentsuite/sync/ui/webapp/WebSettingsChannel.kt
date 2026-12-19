@@ -151,6 +151,10 @@ internal class WebSettingsChannel(
         resumed = true
         actions.resume()
         refresh()
+        // Sync first, chosen on the native sign-out question: the page syncs and asks again.
+        val document = committed ?: return
+        if (admitted(document) && DeviceSignOut.takeSyncFirst(row, actions.profileName))
+            view.evaluateJavascript("window.dispatchEvent(new Event('devicesignoutsync'))", null)
     }
 
     fun pause() {

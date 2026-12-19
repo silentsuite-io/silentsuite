@@ -34,8 +34,8 @@ class AccountRowChangesContractTest {
             "ui/NotesRemovalOffer.kt" to 1,
             // The creation's add seam, the one production add of a main-type row.
             "ui/setup/CreateAccountFragment.kt" to 1,
-            // The two removal helpers, one removal each.
-            "utils/AndroidCompat.kt" to 2,
+            // The one explicit removal, which both AndroidCompat helpers call after moving the counter.
+            "DepartingSession.kt" to 1,
         ), callsOf(rowChanges))
         assertEquals("the helpers' callers: sign-out of the main row and its children, and setup recovery", mapOf(
             "ui/AndroidCurrentAccountSignOut.kt" to 2,

@@ -213,7 +213,9 @@ class WebAppActivity : BaseActivity() {
     private fun closeUnlessStillBound() {
         val row = boundRow ?: return
         if (WebCalendar.get().enabledProfile(row)?.name != boundProfile || (isHome && !WebHome.canOpen(this, row))) {
-            if (isHome) openNativeDashboard(row, leaveWeb = true) else closeProfile()
+            // A device sign-out in progress for this row closes the home; its own screen continues.
+            if (isHome && DeviceSignOut.readMarker(this)?.row != row) openNativeDashboard(row, leaveWeb = true)
+            else closeProfile()
         }
     }
 

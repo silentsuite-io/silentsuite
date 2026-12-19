@@ -123,4 +123,8 @@
         <item quantity="one">%d hour</item>
         <item quantity="other">%d hours</item>
     </plurals>
+    <plurals name="device_sign_out_unsynced">
+        <item quantity="one">%d change is not synced yet. Signing out removes it from this device.</item>
+        <item quantity="other">%d changes are not synced yet. Signing out removes them from this device.</item>
+    </plurals>
 </resources>

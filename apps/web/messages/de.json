@@ -640,7 +640,7 @@
     "title": "Android-Einstellungen",
     "description": "Systemsynchronisierung, Benachrichtigungen und App-Einstellungen",
     "reminderDelivery": "Für Android-Erinnerungen gelten die Einstellungen unter Systemsynchronisierung und Experimentell.",
-    "signOut": "Von der Web-App abmelden",
+    "signOut": "Abmelden",
     "loadingSettings": "Android-Einstellungen werden geladen …",
     "settingsLoadFailed": "Die Android-Einstellungen sind nicht verfügbar. Versuche es erneut oder öffne die Android-Synchronisierungsübersicht.",
     "retry": "Erneut versuchen",

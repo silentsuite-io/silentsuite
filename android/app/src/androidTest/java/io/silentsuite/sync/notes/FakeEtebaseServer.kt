@@ -110,6 +110,12 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
     /** "<method> <path>?<query>" of every request, in order. */
     val requests: MutableList<String> = CopyOnWriteArrayList()
 
+    /** Tokens a logout ended, in order. */
+    val loggedOut: MutableList<String> = CopyOnWriteArrayList()
+
+    /** Off by default: many tests share one fake token across accounts. */
+    @Volatile var enforceLogout = false
+
     inner class Hold internal constructor(
         private val predicate: (String, String) -> Boolean,
         internal val swallowInterrupt: Boolean,
@@ -291,6 +297,16 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
         val request = chain.request()
         if (request.url.host != host) throw IOException("the fake Etebase server has no route to ${request.url.host}")
         val path = request.url.encodedPath.removePrefix("/api/v1/")
+        // Logout ends the caller's token. It is answered first: a sign-out in the background (an account a test
+        // removed) never shows in [requests] or takes a hold meant for a sync. With [enforceLogout], a later
+        // request with that token gets 401, as on the server.
+        val token = request.header("Authorization")?.removePrefix("Token ")
+        if (request.method == "POST" && path == "authentication/logout/") {
+            if (token != null) loggedOut += token
+            return respond(request, 204, ByteArray(0))
+        }
+        if (enforceLogout && token != null && token in loggedOut)
+            return respond(request, 401, TestMsgPack.encode(linkedMapOf("code" to "not_authenticated", "detail" to "Invalid token")))
         val line = "${request.method} $path" + (request.url.encodedQuery?.let { "?$it" } ?: "")
         requests += line
         // Requests of different accounts arrive on different threads.

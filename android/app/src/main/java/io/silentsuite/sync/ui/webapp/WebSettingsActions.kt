@@ -76,6 +76,7 @@ internal class WebSettingsActions(
         fun valid() = clock() - issued < 60_000L && allowed()
     }
 
+    val profileName get() = profile
     private val reminders = ReminderBridge(activity, profile)
     fun invalidateReminders() = reminders.invalidate()
     fun revokeReminders(row: ExactAccountIdentity) {
@@ -678,8 +679,18 @@ internal class WebSettingsActions(
                     }
                 WebSettingsProtocol.Operation.openSchedulingDiagnostics -> done(open(DebugInfoActivity.newSchedulingIntent(activity)))
                 WebSettingsProtocol.Operation.openDebugInfo -> done(open(DebugInfoActivity.newWebSettingsIntent(activity)))
-                WebSettingsProtocol.Operation.reviewRemoveAccount ->
-                    done(open(AccountActivity.webSettingsIntent(activity, row, AccountActivity.WebSettingsDestination.REMOVAL)))
+                // Both open the one native sign-out question. Nothing the page sends can remove anything: only
+                // the tap on that native screen can. The old entry has no count, so its count is unknown.
+                WebSettingsProtocol.Operation.reviewRemoveAccount, WebSettingsProtocol.Operation.reviewDeviceSignOut -> {
+                    val count = (request.args["webCount"] as? Long)?.takeIf { it in 0L..1_000_000L }
+                    val opened = DeviceSignOut.open(activity, DeviceSignOut.Review(row, profile, count, request.args["webToken"] as? String))
+                    if (opened) openingNativeScreen = true
+                    done(opened)
+                }
+                WebSettingsProtocol.Operation.awaitDeviceSync -> activity.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { DeviceSignOut.awaitSyncs(activity, row) }
+                    complete(null, null)
+                }
             }
         } catch (_: Exception) {
             done(false)

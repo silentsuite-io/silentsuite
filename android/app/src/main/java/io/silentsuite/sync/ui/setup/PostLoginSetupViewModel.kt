@@ -176,7 +176,7 @@ class PostLoginSetupViewModel(application: Application) : AndroidViewModel(appli
                         exact = { GuardedRecoveryRemoval.exactOnDevice(appContext, account, creationId) },
                         remove = { done ->
                             val cleared = NotesRemovalNotice.clearAfter(appContext, done)
-                            AndroidCompat.removeAccount(manager, account, cleared)
+                            AndroidCompat.removeAccount(manager, account, creationId, cleared)
                         },
                         onMain = { Handler(Looper.getMainLooper()).post(it) },
                         callback = callback)

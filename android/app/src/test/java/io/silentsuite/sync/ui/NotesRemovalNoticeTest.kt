@@ -56,7 +56,7 @@ class NotesRemovalNoticeTest {
     @Test fun `sign-out and setup recovery take the notification away after their own removal`() {
         val signOut = File("src/main/java/io/silentsuite/sync/ui/AndroidCurrentAccountSignOut.kt").readText()
         assertTrue(signOut.contains(
-            "AndroidCompat.removeAccount(manager, row, NotesRemovalNotice.clearAfter(context, callback))"))
+            "AndroidCompat.removeAccount(manager, row, main.creationId, NotesRemovalNotice.clearAfter(context, callback))"))
         // The other removal there is of an address book row, which holds no Notes.
         assertEquals(2, Regex("""AndroidCompat\.removeAccount\(""").findAll(signOut).count())
         assertTrue(signOut.contains("AndroidCompat.removeAccount(manager, child!!) { confirmed ->"))

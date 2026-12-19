@@ -640,7 +640,7 @@
     "title": "Impostazioni Android",
     "description": "Sincronizzazione di sistema, notifiche e controlli dell’app",
     "reminderDelivery": "I promemoria Android seguono le impostazioni di sincronizzazione di sistema e quelle sperimentali.",
-    "signOut": "Esci dall’app web",
+    "signOut": "Esci",
     "loadingSettings": "Caricamento delle impostazioni Android…",
     "settingsLoadFailed": "Le impostazioni Android non sono disponibili. Riprova o apri il riepilogo della sincronizzazione Android.",
     "retry": "Riprova",

@@ -204,7 +204,7 @@ class CurrentAccountSignOutCoordinatorTest {
         assertTrue(c.state is CurrentAccountSignOutState.Complete)
     }
 
-    @Test fun `confirmed removal remains cleanup only even if presence later changes`() {
+    @Test fun `a cleanup retry stays cleanup only, and never cleans up while the main row is back`() {
         val f = Fake()
         val c = CurrentAccountSignOutCoordinator(f)
         c.begin()
@@ -213,12 +213,20 @@ class CurrentAccountSignOutCoordinatorTest {
         f.childrenCallback!!(false)
         assertTrue(c.state is CurrentAccountSignOutState.CleanupFailed)
 
-        f.absent = false
         c.begin()
         f.childrenCallback!!(true)
         assertEquals(1, f.removeCalls)
         assertEquals("the cleanup retry clears no store", 1, f.events.count { it == "discard" })
         assertTrue(c.state is CurrentAccountSignOutState.Complete)
+
+        val g = Fake()
+        val d = CurrentAccountSignOutCoordinator(g)
+        d.begin(); g.absent = true; g.removeCallback!!(true); g.childrenCallback!!(false)
+        val before = g.events.size
+        g.absent = false
+        d.begin()
+        assertTrue(d.state is CurrentAccountSignOutState.RemovalFailed)
+        assertEquals("no cleanup step while the row exists", listOf("absent:false"), g.events.drop(before))
     }
 
     @Test fun `cache status and active failures stop child cleanup and remain cleanup-only retryable`() {

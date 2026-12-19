@@ -483,13 +483,14 @@ class UnsyncedNotesRemovalContractTest {
         val authenticator = code(File(main, "io/silentsuite/sync/syncadapter/AccountAuthenticatorService.kt"))
         val override = authenticator.substringAfter("override fun getAccountRemovalAllowed(", "")
             .substringBefore("\n    }\n")
-        assertEquals("response: AccountAuthenticatorResponse?, account: Account?): Bundle =\n" +
+        assertTrue(override.startsWith("response: AccountAuthenticatorResponse?, account: Account?): Bundle =\n" +
             "            Bundle(1).apply {\n" +
-            "                putBoolean(AccountManager.KEY_BOOLEAN_RESULT, " +
-            "WebCalendarRemoval.allowsSystemRemoval(context, account) {\n" +
+            "                val allowed = WebCalendarRemoval.allowsSystemRemoval(context, account) {\n" +
             "                    NotesRemovalAnswer.allowedOnDevice(context, account)\n" +
-            "                })\n" +
-            "            }", override.trimEnd())
+            "                }\n"))
+        // An allowed removal only notes the row's session in memory; it ends once that exact row is gone.
+        assertTrue(override.contains("if (allowed) io.silentsuite.sync.DepartingSession.allowedRemoval(context, account)"))
+        assertTrue(override.trimEnd().endsWith("putBoolean(AccountManager.KEY_BOOLEAN_RESULT, allowed)\n            }"))
         assertEquals(1, Regex("""NotesRemovalAnswer\.""").findAll(authenticator).count())
         // And no other code asks the device's answer, so only Android's own question gets it.
         assertEquals(listOf("AccountAuthenticatorService.kt", "NotesRemovalAnswer.kt"),

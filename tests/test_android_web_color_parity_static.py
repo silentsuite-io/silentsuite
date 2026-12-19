@@ -1026,7 +1026,7 @@ def test_immutable_assets_and_runtime_ledger_ownership_are_exact():
     assert [shard for shard, owners in ledger["shards"].items()
             if shard.startswith("36:") and color_class in owners] == ["36:status-routes"]
     runner = source("android/scripts/run-focused-runtime-tests.sh")
-    assert '"29:account-dashboard": 39,' in runner
+    assert '"29:account-dashboard": 41,' in runner
     inventory = ledger["classes"]
     total = sum(len(methods) for methods in inventory.values())
     assert f'"35:all": {total},' in runner
@@ -1156,7 +1156,7 @@ def test_credential_free_evidence_and_runtime_routes_are_explicit():
     assert all(step.get("name") != "Configure required system navigation mode" for step in focused_job["steps"])
     assert "expected_sizes={'29:mixed':1,'29:account-dashboard':40,'29:first-run-setup':20,'29:status-routes':194,'29:sibling-routes':91,'35:all':346,'36:account-dashboard':34,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':91,'36:status-routes':194}" in workflow
     runner_source = source("android/scripts/run-focused-runtime-tests.sh")
-    assert '"29:account-dashboard": 39' in runner_source
+    assert '"29:account-dashboard": 41' in runner_source
 
 
 def test_app_ui_avoids_deprecated_edge_to_edge_window_apis():

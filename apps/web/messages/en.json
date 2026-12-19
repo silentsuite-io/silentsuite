@@ -640,7 +640,7 @@
     "title": "Android settings",
     "description": "System sync, notifications and app controls",
     "reminderDelivery": "Android reminders follow your system sync and Experimental settings.",
-    "signOut": "Sign out of web app",
+    "signOut": "Sign out",
     "loadingSettings": "Loading Android settings…",
     "settingsLoadFailed": "Android settings are unavailable. Try again or open the Android sync overview.",
     "retry": "Retry",

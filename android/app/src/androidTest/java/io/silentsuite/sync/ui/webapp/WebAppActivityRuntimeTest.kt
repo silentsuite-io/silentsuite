@@ -2056,9 +2056,13 @@ class WebAppActivityRuntimeTest {
                 }
                 try {
                     assertEquals(account, dashboard.intent.getParcelableExtra<Account>(AccountActivity.EXTRA_ACCOUNT))
-                    assertCalendarChoiceActions()
+                    // The one device sign-out question of this exact row; Cancel keeps everything.
+                    onView(withText(R.string.account_delete_confirmation_title)).inRoot(isDialog()).check { view, missing ->
+                        if (missing != null) throw missing
+                        assertTrue(view.isShown)
+                    }
                     assertTrue(onMain { WebCalendar.get().enabledProfile(identity(sibling)) != null })
-                    onView(withId(R.id.web_calendar_choice_keep)).inRoot(isDialog()).perform(click())
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
                     assertTrue(onMain { WebCalendar.get().enabledProfile(identity(account)) != null })
                     assertTrue(account in manager.getAccountsByType(App.accountType))
                 } finally {
