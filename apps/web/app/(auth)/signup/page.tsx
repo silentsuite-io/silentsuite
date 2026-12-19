@@ -1755,6 +1755,14 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const [premiumSelected, setPremiumSelected] = useState(false)
   const canChoose = freeAvailable === true && signupOptions?.premiumUpfront === true
   const [annualOffer, setAnnualOffer] = useState<AnnualOfferResponse | null>(null)
+  // The plan screen hides a quoted price once the quote expires; Get Premium now then asks again.
+  const [expiredQuote, setExpiredQuote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!annualOffer) return
+    const token = annualOffer.offer.offerToken
+    const timer = setTimeout(() => setExpiredQuote(token), Math.max(0, Math.min(Date.parse(annualOffer.offer.expiresAt) - Date.now(), 2 ** 31 - 1)) || 0)
+    return () => clearTimeout(timer)
+  }, [annualOffer])
   const [annualOfferRequestId, setAnnualOfferRequestId] = useState<string | null>(null)
   const [pendingAnnualClaim, setPendingAnnualClaim] = useState<PendingAnnualClaim | null>(null)
   // Reservation cancellation never resolves Etebase/account or provider authority.
@@ -2272,9 +2280,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setProvisionError(null)
       setPlanView('choice')
       setStep('plan')
-      // Quote Premium now so its price shows on the plan screen. A quote reserves nothing;
-      // if it fails, Get Premium now asks again and shows the error there.
-      if (!annualOffer) offerQuoteRef.current = loadAnnualOffer(email).catch(() => false)
+      quotePremium(email)
       return
     }
     const chooseFree = freeAvailable === true
@@ -2290,6 +2296,25 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
     setPlanView('cards')
     setStep('plan')
     if (chooseFree) await handleCreateFree()
+  }
+
+  /** A quote past its expiry must not show its price or be reused; a held selection keeps its own offer. */
+  function premiumQuoteStale() {
+    return (!annualOffer || !(Date.parse(annualOffer.offer.expiresAt) > Date.now()))
+      && !hasPaymentEvidence() && !claimAttemptedRef.current
+  }
+
+  /**
+   * Quotes Premium when the plan screen opens so its price shows. A quote reserves nothing; if it
+   * fails, Get Premium now asks again and shows the error there. Only one quote is ever in flight.
+   */
+  function quotePremium(email: string) {
+    if (offerQuoteRef.current || !premiumQuoteStale()) return
+    if (annualOffer) setAnnualOffer(null)
+    const quote: Promise<boolean> = loadAnnualOffer(email).catch(() => false).finally(() => {
+      if (offerQuoteRef.current === quote) offerQuoteRef.current = null
+    })
+    offerQuoteRef.current = quote
   }
 
   /** Loads the annual offer for this verification request; false when the request was replaced. */
@@ -2321,14 +2346,14 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       return
     }
     setPremiumSelected(true)
-    if (!annualOffer) {
+    if (premiumQuoteStale()) {
       operationRef.current = true
       setProvisioning(true)
       try {
         const email = normalizeEmailForComparison(recoveredSignupEmail ?? '')
         if (!email) throw new Error('Your verified email is unavailable. Request a new email link.')
+        // Reuse the quote already in flight; otherwise ask for a fresh one.
         const quote = offerQuoteRef.current
-        offerQuoteRef.current = null
         if (!(quote && await quote) && !await loadAnnualOffer(email)) return
       } catch (err) {
         if (mountedRef.current) setProvisionError(err instanceof Error ? err.message : 'Premium is unavailable right now. Try again or continue for free.')
@@ -3259,7 +3284,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             busy={provisioning}
             freeLocked={hasPaymentEvidence() || claimAttemptedRef.current}
             error={provisionError}
-            price={annualOffer?.premiumUpfront ? {
+            price={annualOffer?.premiumUpfront && expiredQuote !== annualOffer.offer.offerToken ? {
               monthly: wholeEuros(annualOffer.offer.monthlyEquivalentMinor, annualOffer.offer.currency),
               annual: wholeEuros(annualOffer.offer.annualAmountMinor, annualOffer.offer.currency),
             } : null}

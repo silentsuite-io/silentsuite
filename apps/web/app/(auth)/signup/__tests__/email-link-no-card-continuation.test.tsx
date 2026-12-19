@@ -330,7 +330,16 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledTimes(1), { timeout: 4000 })
   })
 
-  async function reachChoice(upfront = true, referred = false) {
+  /** An upfront Premium quote that is still valid, unless the test says otherwise. */
+  function quoteResponse(extra: Record<string, unknown> = {}) {
+    return Response.json({ ...offer, premiumUpfront: true, offer: { ...offer.offer, expiresAt: new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z'), ...extra } })
+  }
+
+  function quotes() {
+    return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/offers/v2'))
+  }
+
+  async function reachChoice(upfront = true, referred = false, quote?: () => Response | Promise<Response>) {
     storeState.pendingSignup = null
     localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
       [requestId]: { email: 'new@example.test', requestId, hasReferral: referred, wantsProductUpdates: false,
@@ -343,13 +352,16 @@ describe('email-link seven-day no-card continuation', () => {
       if (String(input).endsWith('/activate')) return Response.json({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent,
         expiresAt: '2099-01-01T00:00:00Z', disclosure: { ...noCardDisclosure, kind: 'charge_now', firstChargeAmountMinor: 3600,
           renewalAmountMinor: 3600, autoRenew: true, trialEndsAt: null, refundWindowDays: 14, periodEndRule: 'confirmation_plus_1_utc_calendar_year', entitlementEndsAt: null } })
-      return Response.json({ ...offer, ...(upfront && { premiumUpfront: true }), ...(referred && { referralDays: 0 }) })
+      if (quote) return quote()
+      return Response.json({ ...offer, offer: { ...offer.offer, expiresAt: '2099-01-01T00:00:00Z' },
+        ...(upfront && { premiumUpfront: true }), ...(referred && { referralDays: 0 }) })
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<SignupPage />)
     await enterPasswordAndContinue()
     expect(await screen.findByRole('heading', { name: 'Choose your plan' })).toBeVisible()
     expect(screen.getByTestId('signup-mobile-step-label')).toHaveTextContent('Step 4 of 4: Plan')
+    if (quote) return screen.getByRole('button', { name: 'Get Premium now' })
     // Each plan lists what it includes beside its own button.
     expect(screen.getByRole('region', { name: 'Free' })).toHaveTextContent('One notebook with up to 10 notes')
     expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('Create encrypted shares')
@@ -394,6 +406,54 @@ describe('email-link seven-day no-card continuation', () => {
     expect(activations()).toHaveLength(0)
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
     await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledTimes(1), { timeout: 4000 })
+  })
+
+  it('asks for one Premium quote when the customer goes back and returns while it loads', async () => {
+    let release!: (response: Response) => void
+    await reachChoice(true, false, () => new Promise(resolve => { release = resolve }))
+    expect(screen.queryByText(/Billed .* a year/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await enterPasswordAndContinue()
+    await screen.findByRole('heading', { name: 'Choose your plan' })
+    expect(quotes()).toHaveLength(1)
+    release(quoteResponse())
+    expect(await screen.findByText('Billed €36 a year.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Get Premium now' }))
+    await screen.findByRole('heading', { name: 'Choose how to pay' })
+    expect(quotes()).toHaveLength(1)
+    expect(activations()).toHaveLength(0)
+  })
+
+  it('replaces an expired Premium quote when the customer returns to the plan screen', async () => {
+    let count = 0
+    await reachChoice(true, false, () => quoteResponse(count++ ? { planId: 'standard_annual', customerClass: 'standard',
+      annualAmountMinor: 4800, monthlyEquivalentMinor: 400, providers: ['stripe'], offerToken: 'signed-offer-2' } : {}))
+    expect(await screen.findByText('Billed €36 a year.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    const later = Date.now() + 120_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+    try {
+      await enterPasswordAndContinue()
+      expect(await screen.findByText('Billed €48 a year.')).toBeVisible()
+      expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('€4/month')
+      expect(quotes()).toHaveLength(2)
+      fireEvent.click(screen.getByRole('button', { name: 'Get Premium now' }))
+      await screen.findByRole('heading', { name: 'Choose how to pay' })
+      expect(quotes()).toHaveLength(2)
+      expect(activations()).toHaveLength(0)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('hides an expired Premium price and asks again on Get Premium now', async () => {
+    const button = await reachChoice(true, false, () => quoteResponse({ expiresAt: '2000-01-01T00:00:00Z' }))
+    await waitFor(() => expect(quotes()).toHaveLength(1))
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)))
+    expect(screen.queryByText(/Billed .* a year/)).toBeNull()
+    fireEvent.click(button)
+    await waitFor(() => expect(quotes()).toHaveLength(2))
+    expect(activations()).toHaveLength(0)
   })
 
   it('opens the payment methods on Get Premium now without creating an account or starting a payment', async () => {
