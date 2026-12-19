@@ -4,11 +4,17 @@
  * calls renewSyncSession once and re-sends that one request with the token it returns; null keeps
  * the 401, which then reaches the existing refusal path (sync-session-refusal.ts).
  *
+ * Each account is bound to its own sign-in: the account epoch and logout boundary current when this
+ * tab published it (bindSessionAccount), or for an account never published, when a request of it was
+ * first sent here or first refused. Once that sign-in has ended (a sign-out, even if the same account
+ * signed in again since) the 401 is kept, so a request sent before a sign-out is never re-sent with a
+ * later sign-in's token.
+ *
  * One renewal at a time per stored session, across tabs: a Web Lock named after the session's place
  * (device owner or this tab, and server). Without Web Locks nothing is renewed. Inside the lock the
- * stored session is read again: signed out or sign-out pending -> null; another account or server ->
+ * stored session is read again: sign-in ended or sign-out pending -> null; another account or server ->
  * null (never adopt another account's token); same account with a different token -> adopt it (another
- * tab renewed, or a sign-in of the same account replaced it); otherwise refresh with its grant. The new
+ * tab renewed it within the same sign-in); otherwise refresh with its grant. The new
  * pair is written only while the stored session is still exactly the one read (compare-and-swap) and
  * no sign-out started; otherwise the new server session is logged out and dropped. Tokens and grants
  * never reach logs or error text.
@@ -35,6 +41,25 @@ const tabLockId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.ran
 const REFRESH_TIMEOUT_MS = 15_000
 
 let liveAccount: LiveAccount = () => null
+
+/** Per account: whether the sign-in it belongs to is still current in this tab. */
+const bindings = new WeakMap<object, () => boolean>()
+
+function bindingOf(account: Account): () => boolean {
+  let bound = bindings.get(account)
+  if (!bound) {
+    const epoch = getAccountEpoch()
+    const boundary = captureSessionBoundary()
+    bound = () => boundary() && isCurrentAccountEpoch(epoch)
+    bindings.set(account, bound)
+  }
+  return bound
+}
+
+/** Binds `account` to the current sign-in; the store calls it when it publishes the account. */
+export function bindSessionAccount(account: Account): void {
+  bindingOf(account)
+}
 
 /** A committed or adopted renewal: the session of `fingerprint` at `serverUrl` moved from `from` to `token`. */
 export interface SessionRotation { serverUrl: string; fingerprint: string; from: string; token: string; saved: string }
@@ -134,10 +159,9 @@ async function renewStoredSession(account: Account, failedToken: string, scope: 
   const server = serverBase(account.serverUrl)
   const fingerprint = fingerprintOf(core, account)
   if (!fingerprint) return null
-  const epoch = getAccountEpoch()
-  const boundary = captureSessionBoundary()
-  // Signed out, sign-out pending, a logout anywhere or another account in this tab since the request.
-  const live = () => boundary() && isCurrentAccountEpoch(epoch)
+  // Signed out, sign-out pending, a logout anywhere or another sign-in in this tab since the
+  // account's sign-in (not only since the 401).
+  const live = bindingOf(account)
   if (!live()) return null
   const renewal = withRenewalLock(server, async (): Promise<{ token: string; saved: string } | null> => {
     if (!live()) return null
@@ -203,7 +227,7 @@ export async function adoptStoredSession(account: Account, stored: Account): Pro
   const failed = account.authToken
   const fingerprint = fingerprintOf(core, account)
   if (!failed || !fingerprint || fingerprintOf(core, stored) !== fingerprint || serverBase(stored.serverUrl) !== serverBase(account.serverUrl)) return false
-  const boundary = captureSessionBoundary()
+  const boundary = bindingOf(account)
   const adopted = withRenewalLock(serverBase(account.serverUrl), async () => {
     if (!boundary()) return false
     const saved = await secureGet('etebase_session')
@@ -225,6 +249,8 @@ export async function adoptStoredSession(account: Account, stored: Account): Pro
 export async function fetchWithSessionRenewal(account: Account, send: (token: string) => Promise<Response>): Promise<Response> {
   const token = account.authToken
   if (!token) return send('')
+  // Bound before the first send, so a sign-out while it is out keeps its 401.
+  bindingOf(account)
   const first = await send(token)
   if (first.status !== 401) return first
   const renewed = await renewSyncSession(account, token)
