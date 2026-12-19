@@ -73,11 +73,20 @@ describe('checkDesktopIdentity', () => {
 
   it('reports a transient renewal failure as unavailable, keeping the principal', async () => {
     answers = { '/authentication/whoami/': () => whoami(401) }
-    renewSavedSession.mockRejectedValue(new Error('Session renewal request failed'))
+    renewSavedSession.mockRejectedValue(Object.assign(new Error('Session renewal request failed'), { name: 'NetworkError' }))
     const p = principal()
     await expect(checkDesktopIdentity(server, p.token, new AbortController().signal, p)).resolves.toBe('unavailable')
     expect(p.token).toBe('old-token')
     await expect(renewDesktopPrincipal(p)).resolves.toBe('transient')
+  })
+
+  it('reports an HTTP or protocol renewal failure as invalid, never unavailable, keeping the principal', async () => {
+    answers = { '/authentication/whoami/': () => whoami(401) }
+    renewSavedSession.mockRejectedValue(Object.assign(new Error('Session renewal failed'), { name: 'TemporaryServerError' }))
+    const p = principal()
+    await expect(checkDesktopIdentity(server, p.token, new AbortController().signal, p)).resolves.toBe('invalid')
+    expect(p.token).toBe('old-token')
+    await expect(renewDesktopPrincipal(p)).resolves.toBe('failed')
   })
 })
 
