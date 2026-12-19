@@ -125,7 +125,7 @@ def test_a_new_sign_in_of_the_same_account_is_never_adopted(creds_path, monkeypa
     creds.save()
     monkeypatch.setattr(session_renewal, "_auth_call", pytest.fail)
     assert session_renewal.renew("u@example.com", SERVER, OLD, binding=binding, creds_path=creds_path) is None
-    assert Credentials(creds_path).get_etebase("u@example.com") == blob(OTHER)
+    assert session_renewal.session_token(Credentials(creds_path).get_etebase("u@example.com")) == OTHER
 
 
 @pytest.mark.parametrize("change", ["signed_out", "other_server", "no_grant"])
@@ -205,10 +205,11 @@ def test_delayed_refresh_401_never_clears_a_change_made_meanwhile(creds_path, mo
 def test_concurrent_renewals_refresh_once_and_the_second_adopts(creds_path, monkeypatch):
     server = FakeServer(during=lambda: time.sleep(0.3))
     monkeypatch.setattr(session_renewal, "_auth_call", server)
+    binding = Credentials(creds_path).session_binding("u@example.com")
     results = []
     threads = [
         threading.Thread(target=lambda: results.append(
-            session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path)))
+            session_renewal.renew("u@example.com", SERVER, OLD, binding=binding, creds_path=creds_path)))
         for _ in range(2)
     ]
     for thread in threads:
