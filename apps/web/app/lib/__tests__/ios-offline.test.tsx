@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import ExperimentalSettingsPage from '@/app/(app)/settings/experimental/page'
@@ -309,6 +309,51 @@ it.each(['whoami', 'status proof'])('opens a verified copy read-only after a %s 
   expect(auth().isAuthenticated).toBe(true)
   expect(auth().canWrite()).toBe(false)
   expect(readDesktopAdmission()).toEqual(marker)
+})
+
+describe('a 401 with a renewal grant at cold start', () => {
+  const grant = 'grant-synthetic-0123456789'
+  beforeEach(async () => {
+    const account = { user: { username: identity.username }, serverUrl: server, authToken: 'synthetic', refreshToken: grant } as any
+    vi.mocked(core.restoreSession).mockResolvedValue(account)
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { locks: { request: (_name: string, _options: unknown, run: () => unknown) => run() } }))
+    expect(await admitOfflineCopy(true)).toBeTruthy()
+  })
+  const refreshAnswer = (answer: () => Response | Promise<Response>) => vi.mocked(fetch).mockImplementation(async input => {
+    if (String(input).endsWith('/api/v1/authentication/refresh_session/')) return answer()
+    throw new TypeError('Offline')
+  })
+
+  it.each([
+    ['503', () => new Response(null, { status: 503 })],
+    ['429', () => new Response(null, { status: 429 })],
+    ['a malformed 200', () => new Response(new Uint8Array([0xc1]), { status: 200 })],
+  ])('does not open the copy when the renewal gets %s', async (_name, answer) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+    refreshAnswer(answer)
+    await coldStart()
+    expect(auth().isAuthenticated).toBe(false)
+    expect(offlineGeneration()).toBeTruthy()
+  })
+
+  it('opens the copy read-only when the renewal request gets no answer', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+    refreshAnswer(() => { throw new TypeError('Offline') })
+    await coldStart()
+    expect(auth().isAuthenticated).toBe(true)
+    expect(auth().canWrite()).toBe(false)
+  })
+
+  it('opens the copy read-only with the renewed session when the re-check times out', async () => {
+    vi.spyOn(core, 'refreshSession').mockResolvedValue({ token: 'renewed', refreshToken: 'grant-renewed-0123456789' })
+    vi.spyOn(core, 'saveSession').mockResolvedValue('saved-renewed')
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockRejectedValueOnce(new DOMException('Timed out', 'TimeoutError'))
+    await coldStart()
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBe('saved-renewed')
+    expect(auth().isAuthenticated).toBe(true)
+    expect(auth().canWrite()).toBe(false)
+  })
 })
 
 it.each(['proof 500', 'billing 503', 'proof 429'])('does not open a cached session on %s', async mode => {

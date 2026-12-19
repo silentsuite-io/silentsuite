@@ -2367,13 +2367,14 @@ async function admitDesktopAttempt(
   restoreStoredSession = false,
 ): Promise<boolean> {
   const { principal, previous } = attempt
-  const { server, savedSession, identity, fingerprint } = principal
+  const { server, identity, fingerprint } = principal
   const accountId = String(identity.id)
   const owner = desktopOwnerId(server, accountId)
   let status: DesktopSubscription = attempt.offline ? { kind: 'unavailable' } : await checkDesktopSubscription(principal, op)
   if (!op.current()) return false
   if (status.kind === 'transportFailure') {
-    if (restoreStoredSession && previous?.rememberDevice && await iosCopyIdentity(previous, savedSession, fingerprint)) {
+    // Read after the proof request: a renewal during it rotated the saved session.
+    if (restoreStoredSession && previous?.rememberDevice && await iosCopyIdentity(previous, principal.savedSession, fingerprint)) {
       attempt.offline = true
       status = { kind: 'unavailable' }
     } else {
@@ -2532,9 +2533,10 @@ function restoreDesktopSession(set: AuthSet) {
       }
       let offline = false
       const fallback = isIOSStore && restoreStored && marker?.rememberDevice
-        ? async (profile: string, username: string) => {
+        ? async (profile: string, username: string, current: string) => {
           if (!op.current()) return null
-          const identity = await iosCopyIdentity(marker, savedSession, profile)
+          // `current` is the saved session after any renewal during the whoami check.
+          const identity = await iosCopyIdentity(marker, current, profile)
           if (!identity || identity.username !== username) return null
           offline = true
           return identity

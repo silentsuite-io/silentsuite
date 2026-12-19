@@ -90,9 +90,10 @@ function desktopSessionScope(): SessionScope {
 /**
  * Renews `principal` after `failed` (the token a request sent) got a 401 (session-renewal.ts) and puts
  * the new token and saved session on it; the server identity stays the same. False: not renewed
- * (existing refusal path). 'transient': the renewal could not be tried; the grant is kept.
+ * (existing refusal path). 'transient': the renewal request got no answer; 'failed': it got an HTTP
+ * error or a malformed answer, or failed locally. The grant is kept in both.
  */
-export async function renewDesktopPrincipal(principal: { token: string; savedSession: string }, failed = principal.token): Promise<boolean | 'transient'> {
+export async function renewDesktopPrincipal(principal: { token: string; savedSession: string }, failed = principal.token): Promise<boolean | 'transient' | 'failed'> {
   // Another renewal rotated the principal while that request was out: re-send with the current
   // token rather than spending its grant (or treating the old token's 401 as a refusal).
   if (principal.token !== failed) return true
@@ -102,8 +103,11 @@ export async function renewDesktopPrincipal(principal: { token: string; savedSes
     if (!renewed) return false
     if (principal.token === failed) Object.assign(principal, { token: renewed.token, savedSession: renewed.saved })
     return principal.token === renewed.token
-  } catch {
-    return 'transient'
+  } catch (error) {
+    // Only a request without an answer counts as offline: on iOS that may open the offline copy,
+    // which an HTTP or protocol error must never do (the same rule as a direct HTTP error).
+    const name = (error as { name?: unknown } | null)?.name
+    return name === 'NetworkError' || name === 'TimeoutError' || name === 'AbortError' ? 'transient' : 'failed'
   }
 }
 
@@ -114,6 +118,7 @@ export async function checkDesktopIdentity(server: string, token: string, signal
   if (result === 'expired' && renewable && !signal.aborted) {
     const renewed = await renewDesktopPrincipal(renewable, token)
     if (renewed === 'transient') return 'unavailable' as const
+    if (renewed === 'failed') return 'invalid' as const
     if (renewed && !signal.aborted) result = await check(renewable.token)
   }
   return result === 'expired' ? 'refused' as const : result
@@ -121,7 +126,7 @@ export async function checkDesktopIdentity(server: string, token: string, signal
 
 export async function verifyDesktopPrincipal(
   server: string, savedSession: string, signal: AbortSignal,
-  fallback?: (fingerprint: string, username: string) => Promise<SessionIdentity | null>,
+  fallback?: (fingerprint: string, username: string, savedSession: string) => Promise<SessionIdentity | null>,
 ): Promise<DesktopPrincipal | 'refused' | null> {
   const core = await import('@silentsuite/core')
   const account = await core.restoreSession(server, savedSession)
@@ -134,7 +139,7 @@ export async function verifyDesktopPrincipal(
   const result = await checkDesktopIdentity(server, session.token, signal, session)
   if (signal.aborted || result === 'invalid') return null
   if (result === 'refused') return result
-  const identity = result === 'unavailable' ? await fallback?.(fingerprint, account.user?.username) : result
+  const identity = result === 'unavailable' ? await fallback?.(fingerprint, account.user?.username, session.savedSession) : result
   return identity && fingerprint ? { server, savedSession: session.savedSession, token: session.token, identity, fingerprint } : null
 }
 
@@ -187,6 +192,7 @@ async function issueStatusProof(principal: DesktopPrincipal, signal: AbortSignal
     if (response.status === 401 && !signal.aborted) {
       const renewed = await renewDesktopPrincipal(principal, sent)
       if (renewed === 'transient') return { kind: isIOSStore ? 'transportFailure' : 'serverUnreachable' }
+      if (renewed === 'failed') return { kind: 'serverUnreachable' }
       if (renewed && !signal.aborted) response = await send()
     }
   } catch (error) {
