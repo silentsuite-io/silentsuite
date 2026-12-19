@@ -46,6 +46,12 @@ export interface LogInOptions {
    * throws to cancel. Without it the `mfa_required` 401 is thrown as is.
    */
   onMfaRequired?: Etebase.LoginOptions['onMfaRequired'];
+  /**
+   * Ask for a renewable session. Servers with session renewal then return a
+   * renewal grant, kept on the account (`refreshToken`) and saved with the
+   * session; other servers ignore the flag and the session works as before.
+   */
+  refreshable?: boolean;
 }
 
 /**
@@ -172,6 +178,79 @@ export function decodeMfaResponse(bytes: Uint8Array): unknown {
   } catch {
     return null;
   }
+}
+
+/** A session renewed by the server: the new access token and the new grant. */
+export interface RenewedSession {
+  token: string;
+  refreshToken: string;
+}
+
+const REFRESH_GRANT_PATTERN = /^[A-Za-z0-9_-]{20,200}$/;
+
+/** The renewal grant saved with this session, or null (no renewal: sign in again). */
+export function sessionRefreshToken(account: Etebase.Account): string | null {
+  const grant = (account as { refreshToken?: unknown }).refreshToken;
+  return typeof grant === 'string' && grant ? grant : null;
+}
+
+/**
+ * Renew a session with its grant (`POST /authentication/refresh_session/`,
+ * `Authorization: Refresh <grant>`). Both credentials rotate on success.
+ * Returns null only when the server refuses the grant (401: unknown, used,
+ * revoked or expired); every other failure throws a non-401 error (network,
+ * timeout, abort, 5xx, malformed answer) so the caller keeps the grant and
+ * reports a transient failure. The grant never appears in an error.
+ */
+export async function refreshSession(
+  serverUrl: string,
+  grant: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<RenewedSession | null> {
+  if (!REFRESH_GRANT_PATTERN.test(grant)) return null;
+  const endpoint = new URL(serverUrl);
+  endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, '')}/api/v1/authentication/refresh_session/`;
+  endpoint.search = '';
+  endpoint.hash = '';
+  let response: Response;
+  try {
+    response = await fetch(endpoint.toString(), {
+      method: 'POST',
+      credentials: 'omit',
+      redirect: 'error',
+      signal: options.signal,
+      headers: { Accept: 'application/msgpack', Authorization: `Refresh ${grant}` },
+    });
+  } catch (err) {
+    // An abort stays an abort; anything else is a network failure.
+    if ((err as { name?: unknown } | null)?.name === 'AbortError') throw err;
+    throw new Etebase.NetworkError('Session renewal request failed');
+  }
+  if (response.status === 401) return null;
+  if (response.status >= 500) throw new Etebase.TemporaryServerError(response.status, 'Session renewal failed');
+  if (!response.ok) throw new Etebase.HttpError(response.status, 'Session renewal failed');
+  let body: unknown;
+  try {
+    body = msgpackDecode(new Uint8Array(await response.arrayBuffer()));
+  } catch {
+    body = null;
+  }
+  const { token, refreshToken } = (body ?? {}) as { token?: unknown; refreshToken?: unknown };
+  if (typeof token !== 'string' || !token || typeof refreshToken !== 'string' || !REFRESH_GRANT_PATTERN.test(refreshToken)) {
+    throw new Etebase.ServerError(response.status, 'Malformed session renewal answer');
+  }
+  return { token, refreshToken };
+}
+
+/**
+ * The function the SDK calls once after a 401 on a request sent with an
+ * account's token: it returns the token to re-send that request with, or null
+ * to keep the 401. Errors it throws reach the request's caller. Null removes it.
+ */
+export function setSessionRenewer(
+  renew: ((account: Etebase.Account, failedToken: string) => Promise<string | null>) | null,
+): void {
+  Etebase.Account.sessionRenewer = renew;
 }
 
 /**

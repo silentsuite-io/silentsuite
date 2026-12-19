@@ -27,6 +27,18 @@ vi.mock('@/app/lib/self-hosted', async importOriginal => {
 })
 
 vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+// Saved sessions named RENEWED-* stand for a session another tab renewed: a fake restore gives
+// their account, token and grant. Every other value goes to the real SDK as before.
+vi.mock('@silentsuite/core', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@silentsuite/core')>()
+  const fake = (saved: string) => JSON.parse(saved.slice('RENEWED-'.length))
+  return {
+    ...real,
+    restoreSession: (server: string, saved: string) => saved.startsWith('RENEWED-') ? Promise.resolve(fake(saved)) : real.restoreSession(server, saved),
+    getAccountFingerprint: (account: never) => (account as { fp?: string }).fp ?? real.getAccountFingerprint(account),
+    sessionRefreshToken: (account: never) => (account as { fp?: string; refreshToken?: string }).fp ? (account as { refreshToken?: string }).refreshToken ?? null : real.sessionRefreshToken(account),
+  }
+})
 vi.mock('@/app/lib/data-cache', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/app/lib/data-cache')>()
   return { ...real, clearAll: (...args: Parameters<typeof real.clearAll>) => withHook(real.clearAll(...args), hooks.duringCacheClear?.()) }
@@ -1764,5 +1776,38 @@ describe('a 2FA code step and Log out', () => {
     useMfaPromptStore.getState().challenge!.answer(null)
     await login
     expect(useAuthStore.getState()).toMatchObject({ signInCancelled: true, error: null })
+  })
+})
+
+describe('logout after another tab renewed the session', () => {
+  const server = 'https://sync.synthetic.invalid/base/'
+  const renewed = (fp: string) => 'RENEWED-' + JSON.stringify({ serverUrl: server, authToken: 'renewed-token-' + fp, refreshToken: 'r'.repeat(43), fp })
+  const authorizations = () => syncLogoutMock.mock.calls.map(([, init]) => new Headers(init.headers).get('Authorization'))
+
+  beforeEach(async () => {
+    syncLogoutMock.mockReset()
+    fetchMock.mockReset().mockResolvedValue(new Response(null, { status: 204 }))
+    useAuthStore.setState({ user: userA, isAuthenticated: true })
+    useEtebaseStore.setState({ accountFingerprint: FP_A, account: { serverUrl: server, authToken: 'synthetic-token-A', refreshToken: 'o'.repeat(43) } as never })
+  })
+
+  it('ends the latest stored pair: its token, then its grant when the token is refused', async () => {
+    await secureSet('etebase_session', renewed(FP_A), { persist: true, owner: userA.id })
+    syncLogoutMock.mockImplementation(async (_input, init) =>
+      new Response(null, { status: new Headers(init.headers).get('Authorization')!.startsWith('Token ') ? 401 : 204 }))
+
+    await useAuthStore.getState().logout()
+
+    expect(authorizations()).toEqual(['Token renewed-token-' + FP_A, 'Refresh ' + 'r'.repeat(43)])
+    expect(await rawSession()).toBeNull()
+  })
+
+  it('ends only this tab session when the stored one is another account', async () => {
+    await secureSet('etebase_session', renewed(FP_B), { persist: true, owner: userA.id })
+    syncLogoutMock.mockResolvedValue(new Response(null, { status: 401 }))
+
+    await useAuthStore.getState().logout()
+
+    expect(authorizations()).toEqual(['Token synthetic-token-A', 'Refresh ' + 'o'.repeat(43)])
   })
 })
