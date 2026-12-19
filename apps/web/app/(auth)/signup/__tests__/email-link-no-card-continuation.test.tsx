@@ -446,13 +446,31 @@ describe('email-link seven-day no-card continuation', () => {
     }
   })
 
-  it('hides an expired Premium price and asks again on Get Premium now', async () => {
+  it('never shows or opens a Premium quote that arrives expired', async () => {
     const button = await reachChoice(true, false, () => quoteResponse({ expiresAt: '2000-01-01T00:00:00Z' }))
     await waitFor(() => expect(quotes()).toHaveLength(1))
     await act(() => new Promise(resolve => setTimeout(resolve, 20)))
     expect(screen.queryByText(/Billed .* a year/)).toBeNull()
     fireEvent.click(button)
-    await waitFor(() => expect(quotes()).toHaveLength(2))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Premium is unavailable right now. Try again or continue for free.')
+    expect(quotes()).toHaveLength(2)
+    expect(screen.getByRole('heading', { name: 'Choose your plan' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Choose how to pay' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Continue for free' })).toBeEnabled()
+    expect(activations()).toHaveLength(0)
+  })
+
+  it('asks again when the quote Get Premium now waited for arrives expired', async () => {
+    let release!: (response: Response) => void
+    let count = 0
+    const button = await reachChoice(true, false, () => count++
+      ? quoteResponse({ planId: 'standard_annual', customerClass: 'standard', annualAmountMinor: 4800, monthlyEquivalentMinor: 400, providers: ['stripe'], offerToken: 'signed-offer-2' })
+      : new Promise(resolve => { release = resolve }))
+    fireEvent.click(button)
+    release(quoteResponse({ expiresAt: '2000-01-01T00:00:00Z' }))
+    await screen.findByRole('heading', { name: 'Choose how to pay' })
+    expect(quotes()).toHaveLength(2)
+    expect(screen.getByRole('button', { name: /^pay by card/i })).toHaveTextContent('€48.00')
     expect(activations()).toHaveLength(0)
   })
 

@@ -2325,7 +2325,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       emailOwnershipToken: referralOfferRead ? emailOwnershipToken : undefined,
     })
     if (emailContinuationRef.current?.context.requestId !== annualOfferRequestId) return false
-    if (canChoose && !offer.premiumUpfront) throw new Error('Premium is unavailable right now. Try again or continue for free.')
+    // A quote that arrives expired (slow response or clock skew) would show and charge stale terms.
+    if (canChoose && (!offer.premiumUpfront || !(Date.parse(offer.offer.expiresAt) > Date.now()))) throw new Error('Premium is unavailable right now. Try again or continue for free.')
     setReferralDeclined(emailContinuationRef.current.context.hasReferral === true && offer.referralDays !== 30)
     setAnnualOffer(offer)
     return true
