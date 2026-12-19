@@ -88,12 +88,14 @@ function desktopSessionScope(): SessionScope {
 }
 
 /**
- * Renews `principal` after its token got a 401 (session-renewal.ts) and puts the new token and saved
- * session on it; the server identity stays the same. False: not renewed (existing refusal path).
- * 'transient': the renewal could not be tried; the grant is kept.
+ * Renews `principal` after `failed` (the token a request sent) got a 401 (session-renewal.ts) and puts
+ * the new token and saved session on it; the server identity stays the same. False: not renewed
+ * (existing refusal path). 'transient': the renewal could not be tried; the grant is kept.
  */
-export async function renewDesktopPrincipal(principal: { token: string; savedSession: string }): Promise<boolean | 'transient'> {
-  const failed = principal.token
+export async function renewDesktopPrincipal(principal: { token: string; savedSession: string }, failed = principal.token): Promise<boolean | 'transient'> {
+  // Another renewal rotated the principal while that request was out: re-send with the current
+  // token rather than spending its grant (or treating the old token's 401 as a refusal).
+  if (principal.token !== failed) return true
   try {
     const { renewSavedSession } = await import('./session-renewal')
     const renewed = await renewSavedSession(principal.savedSession, failed, desktopSessionScope())
@@ -105,12 +107,12 @@ export async function renewDesktopPrincipal(principal: { token: string; savedSes
   }
 }
 
-/** whoami for `token`; a 401 is 'refused' unless `renewable` is given and renews it (then re-checked once). */
+/** whoami for `token`; a 401 is 'refused' unless `renewable` (the principal `token` came from) renews it, or has rotated meanwhile, and the re-check passes. */
 export async function checkDesktopIdentity(server: string, token: string, signal: AbortSignal, renewable?: { token: string; savedSession: string }) {
   const check = (current: string) => checkWhoami(server, current, { credentials: 'omit', redirect: 'error', signal: requestSignal(signal) })
   let result = await check(token)
-  if (result === 'expired' && renewable && renewable.token === token && !signal.aborted) {
-    const renewed = await renewDesktopPrincipal(renewable)
+  if (result === 'expired' && renewable && !signal.aborted) {
+    const renewed = await renewDesktopPrincipal(renewable, token)
     if (renewed === 'transient') return 'unavailable' as const
     if (renewed && !signal.aborted) result = await check(renewable.token)
   }
@@ -169,17 +171,21 @@ function waitForFreshProof(signal: AbortSignal): Promise<void> {
 }
 
 async function issueStatusProof(principal: DesktopPrincipal, signal: AbortSignal): Promise<string | DesktopSubscription> {
-  const send = () => fetch(`${principal.server}/api/v1/billing/status-proof/`, {
-    method: 'POST', credentials: 'omit', redirect: 'error',
-    headers: { Authorization: `Token ${principal.token}` },
-    signal: requestSignal(signal),
-  })
+  let sent = principal.token
+  const send = () => {
+    sent = principal.token
+    return fetch(`${principal.server}/api/v1/billing/status-proof/`, {
+      method: 'POST', credentials: 'omit', redirect: 'error',
+      headers: { Authorization: `Token ${sent}` },
+      signal: requestSignal(signal),
+    })
+  }
   let response: Response
   try {
     response = await send()
     // The sync server answers 401 for an expired token: renew once and re-send (403 is never renewed).
     if (response.status === 401 && !signal.aborted) {
-      const renewed = await renewDesktopPrincipal(principal)
+      const renewed = await renewDesktopPrincipal(principal, sent)
       if (renewed === 'transient') return { kind: isIOSStore ? 'transportFailure' : 'serverUnreachable' }
       if (renewed && !signal.aborted) response = await send()
     }

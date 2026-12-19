@@ -57,6 +57,20 @@ describe('checkDesktopIdentity', () => {
     await expect(checkDesktopIdentity(server, 'old-token', new AbortController().signal)).resolves.toBe('refused')
   })
 
+  it('re-checks with the current token when the principal rotated while whoami was pending, spending no grant', async () => {
+    const p = principal()
+    answers = {
+      '/authentication/whoami/': (t) => {
+        // Another renewal in this app rotates the principal before the old token's 401 arrives.
+        if (t === 'old-token') Object.assign(p, { token: 'rotated-token', savedSession: 'saved-rotated' })
+        return whoami(t === 'rotated-token' ? 200 : 401)
+      },
+    }
+    await expect(checkDesktopIdentity(server, p.token, new AbortController().signal, p)).resolves.toEqual(identity)
+    expect(renewSavedSession).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
   it('reports a transient renewal failure as unavailable, keeping the principal', async () => {
     answers = { '/authentication/whoami/': () => whoami(401) }
     renewSavedSession.mockRejectedValue(new Error('Session renewal request failed'))
@@ -79,6 +93,20 @@ describe('status proof', () => {
     const p = principal()
     await expect(readDesktopSubscription(p, new AbortController().signal, () => true)).resolves.toMatchObject({ kind: 'complete' })
     expect(p.token).toBe('new-token')
+  })
+
+  it('re-sends with the current token when the principal rotated while the proof request was pending', async () => {
+    const p = principal()
+    answers = {
+      '/billing/status-proof/': (t) => {
+        if (t === 'old-token') Object.assign(p, { token: 'rotated-token', savedSession: 'saved-rotated' })
+        return t === 'rotated-token' ? new Response(JSON.stringify({ statusProof: 'proof' }), { status: 200 }) : new Response(null, { status: 401 })
+      },
+      '/subscription/summary': summary,
+    }
+    await expect(readDesktopSubscription(p, new AbortController().signal, () => true)).resolves.toMatchObject({ kind: 'complete' })
+    expect(renewSavedSession).not.toHaveBeenCalled()
+    expect(p.token).toBe('rotated-token')
   })
 
   it('never renews a 403', async () => {
