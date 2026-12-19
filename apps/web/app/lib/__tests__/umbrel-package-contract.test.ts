@@ -252,7 +252,7 @@ describe('Umbrel candidate CI workflow', () => {
       if (PINNED_ACTIONS[action]) expect(ref, action).toBe(PINNED_ACTIONS[action])
     }
     expect(text).toContain('ref: ${{ github.event.pull_request.head.sha }}')
-    expect(text).toMatch(/VCS_REF=\$\{\{ github\.event\.pull_request\.head\.sha \}\}/)
+    expect(text).toMatch(/VCS_REF=\$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.sha \}\}/)
     expect(text).toMatch(/NEXT_PUBLIC_SELF_HOSTED=true/)
     expect(text).toMatch(/NEXT_PUBLIC_ETEBASE_SERVER_URL=(\s*$|["']{2}|\n)/m)
     expect(text).toMatch(/NEXT_PUBLIC_OWNER_REGISTRATION=true/)

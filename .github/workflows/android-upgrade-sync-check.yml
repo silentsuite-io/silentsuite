@@ -21,6 +21,18 @@ on:
       - 'android/*/build.gradle'
       - 'android/gradle.properties'
       - 'android/app/proguard-rules*'
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-upgrade-sync-check.yml'
+      - 'android/scripts/upgrade-sync-check/**'
+      # Version bumps (release PRs), R8/ProGuard rules, AGP/R8 flags and library versions.
+      - 'android/build.gradle'
+      - 'android/*/build.gradle'
+      - 'android/gradle.properties'
+      - 'android/app/proguard-rules*'
   workflow_dispatch:
     inputs:
       candidate_ref:
@@ -35,9 +47,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: android-upgrade-sync-check-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   resolve:

@@ -27,14 +27,24 @@ on:
     paths:
       - 'bridge/**'
       - '.github/workflows/bridge-sdk-continuity.yml'
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - 'bridge/**'
+      - '.github/workflows/bridge-sdk-continuity.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: bridge-sdk-continuity-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The last main before the Python 3.12 / etebase 0.32.0 move: the stack existing

@@ -13,13 +13,29 @@ on:
       - "scripts/umbrel-candidate-privacy.py"
       - "tests/test_self_host_dokploy_template.py"
       - ".github/workflows/ci-dokploy-template.yml"
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - "self-host/dokploy/**"
+      - "self-host/umbrel/silentsuite/data/**"
+      - "self-host/umbrel/silentsuite/docker-compose.yml"
+      - "scripts/dokploy-template-*"
+      - "scripts/umbrel-candidate-probe.py"
+      - "scripts/umbrel-candidate-privacy.py"
+      - "tests/test_self_host_dokploy_template.py"
+      - ".github/workflows/ci-dokploy-template.yml"
 
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: dokploy-template-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Dokploy/templates revision whose validators the blueprint must pass.
@@ -31,7 +47,7 @@ env:
 jobs:
   contract:
     name: Dokploy template contract
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -88,7 +104,7 @@ jobs:
 
   stack:
     name: Dokploy stack (${{ matrix.arch }})
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -128,7 +144,7 @@ jobs:
 
   dokploy:
     name: Real Dokploy import and TLS (amd64)
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:

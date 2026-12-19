@@ -12,6 +12,13 @@ on:
     paths:
       - 'bridge/**'
       - '.github/workflows/test-bridge-tray.yml'
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - 'bridge/**'
+      - '.github/workflows/test-bridge-tray.yml'
   workflow_dispatch:
 
 permissions:

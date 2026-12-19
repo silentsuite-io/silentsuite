@@ -11,13 +11,28 @@ on:
       - apps/web/app/lib/native-origin.ts
       - packages/core/**
       - patches/etebase@0.43.1.patch
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ci-outbound-caldav-interop.yml
+      - integrations/outbound-caldav-tests/**
+      - server/**
+      - apps/web/app/lib/outbound-caldav/**
+      - apps/web/app/lib/native-origin.ts
+      - packages/core/**
+      - patches/etebase@0.43.1.patch
 
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: ci-outbound-caldav-interop-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   adapter:
@@ -25,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout exact candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

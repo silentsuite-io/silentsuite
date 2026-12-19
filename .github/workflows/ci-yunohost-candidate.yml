@@ -9,16 +9,27 @@ on:
       - "self-host/yunohost/**"
       - "scripts/yunohost-candidate-*"
       - ".github/workflows/ci-yunohost-candidate.yml"
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - "self-host/yunohost/**"
+      - "scripts/yunohost-candidate-*"
+      - ".github/workflows/ci-yunohost-candidate.yml"
 
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: yunohost-candidate-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
   PACKAGE_DIR: self-host/yunohost/silentsuite_ynh
   PACKAGE_LINTER_SHA: 8d711afdad74f9af0b6a8ae55192475dcf596557
   PACKAGE_CHECK_SHA: f7d32cadac3cfced282decede024707fba9e6ec6

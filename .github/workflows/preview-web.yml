@@ -15,10 +15,29 @@ on:
       - 'android/**'
       - 'scripts/check-billing-copy*.mjs'
       - '.github/workflows/**'
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - 'apps/web/**'
+      - 'packages/**'
+      - 'Dockerfile.web'
+      - 'pnpm-lock.yaml'
+      - 'package.json'
+      - 'README.md'
+      - 'docs/**'
+      - 'apps/docs/**'
+      - 'android/**'
+      - 'scripts/check-billing-copy*.mjs'
+      - '.github/workflows/**'
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-preview:

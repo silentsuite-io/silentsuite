@@ -76,7 +76,8 @@ test('Zapstore failure issues remain an actionable alert path', () => {
 test('the web PR image has a single read-only build job and reports to its summary', () => {
   const { header, jobs } = split(read('preview-web.yml'))
   assert.match(header, /^ {2}pull_request:\n {4}branches: \[main\]\n/m)
-  assert.deepEqual([...header.matchAll(/^ {2}(\w+):$/gm)].map(match => match[1]), ['pull_request'])
+  assert.match(header, /^ {2}push:\n {4}branches: \[main\]\n/m)
+  assert.deepEqual([...header.matchAll(/^ {2}(\w+):$/gm)].map(match => match[1]), ['pull_request', 'push'])
   assert.doesNotMatch(header, /^permissions:/m)
   assert.deepEqual([...jobs.keys()], ['build-preview'])
 

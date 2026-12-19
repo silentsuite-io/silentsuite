@@ -9,13 +9,25 @@ on:
       - "scripts/casaos-package-*"
       - "scripts/umbrel-candidate-probe.py"
       - ".github/workflows/ci-casaos-package.yml"
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - "self-host/casaos/**"
+      - "scripts/casaos-package-*"
+      - "scripts/umbrel-candidate-probe.py"
+      - ".github/workflows/ci-casaos-package.yml"
 
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: casaos-package-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   PACKAGE: self-host/casaos/SilentSuite
@@ -40,7 +52,7 @@ jobs:
             arch: arm64
             runner: ubuntu-24.04-arm
     env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PLATFORM: ${{ matrix.platform }}
       ARCH: ${{ matrix.arch }}
 
