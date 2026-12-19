@@ -66,11 +66,11 @@
     </plurals>
     <plurals name="notes_deletes_not_done_read_only">
         <item quantity="one">%d Notiz, die du gelöscht hast, wurde nicht gelöscht, weil ihr Notizbuch jetzt für dich schreibgeschützt ist. Sie erscheint wieder.</item>
-        <item quantity="other">%d Notizen, die du gelöscht hast, wurden nicht gelöscht, weil ihr Notizbuch jetzt für dich schreibgeschützt ist. Sie erscheinen wieder.</item>
+        <item quantity="other">%d Notizen, die du gelöscht hast, wurden nicht gelöscht, weil sie jetzt für dich schreibgeschützt sind. Sie erscheinen wieder.</item>
     </plurals>
     <plurals name="notes_deletes_not_done_read_only_sent">
         <item quantity="one">%d Notiz, die du gelöscht hast, ist möglicherweise schon gelöscht oder noch vorhanden: Dieses Gerät hat versucht, das Löschen zu senden, und ihr Notizbuch ist jetzt für dich schreibgeschützt. Prüfe ihr Notizbuch.</item>
-        <item quantity="other">%d Notizen, die du gelöscht hast, sind möglicherweise schon gelöscht oder noch vorhanden: Dieses Gerät hat versucht, das Löschen zu senden, und ihre Notizbücher sind jetzt für dich schreibgeschützt. Prüfe ihre Notizbücher.</item>
+        <item quantity="other">%d Notizen, die du gelöscht hast, sind möglicherweise schon gelöscht oder noch vorhanden: Dieses Gerät hat versucht, das Löschen zu senden, und sie sind jetzt für dich schreibgeschützt. Prüfe, wo sie waren.</item>
     </plurals>
     <plurals name="notes_deletes_not_done_rejected">
         <item quantity="one">%d Notiz, die du gelöscht hast, wurde nicht gelöscht, weil der Server das Löschen zweimal abgelehnt hat. Sie erscheint wieder.</item>
@@ -82,35 +82,35 @@
     </plurals>
     <plurals name="notes_moves_not_done_changed">
         <item quantity="one">%d Notiz, die du verschoben hast, wurde vorher auf einem anderen Gerät geändert und bleibt daher mit dieser Änderung auch in ihrem alten Notizbuch. Die verschobene Kopie ist im neuen Notizbuch.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, wurden vorher auf einem anderen Gerät geändert und bleiben daher mit diesen Änderungen auch in ihrem alten Notizbuch. Die verschobenen Kopien sind im neuen Notizbuch.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, wurden vorher auf einem anderen Gerät geändert und bleiben daher mit diesen Änderungen auch, wo sie waren. Die verschobenen Kopien sind dort, wohin du sie verschoben hast.</item>
     </plurals>
     <plurals name="notes_moves_not_done_kept">
         <item quantity="one">%d Notiz, die du verschoben hast, bleibt auch in ihrem alten Notizbuch, weil sie dort nicht gelöscht werden konnte.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, bleiben auch in ihrem alten Notizbuch, weil sie dort nicht gelöscht werden konnten.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, bleiben auch, wo sie waren, weil sie dort nicht gelöscht werden konnten.</item>
     </plurals>
     <plurals name="notes_moves_not_done">
         <item quantity="one">%d Notiz, die du verschoben hast, ist wieder in ihrem alten Notizbuch, weil das Verschieben nicht abgeschlossen werden konnte.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, sind wieder in ihrem alten Notizbuch, weil das Verschieben nicht abgeschlossen werden konnte.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, sind wieder dort, wo sie waren, weil das Verschieben nicht abgeschlossen werden konnte.</item>
     </plurals>
     <plurals name="notes_moves_not_done_copy_deleted">
         <item quantity="one">%d Notiz, die du verschoben hast, wurde in ihrem neuen Notizbuch auf einem anderen Gerät gelöscht, bevor das Verschieben abgeschlossen war, und bleibt daher in ihrem alten Notizbuch.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, wurden in ihrem neuen Notizbuch auf einem anderen Gerät gelöscht, bevor das Verschieben abgeschlossen war, und bleiben daher in ihrem alten Notizbuch.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, bleiben, wo sie waren, weil ein anderes Gerät die verschobenen Kopien gelöscht hat, bevor das Verschieben abgeschlossen war.</item>
     </plurals>
     <plurals name="notes_moves_not_done_kept_delete_sent">
         <item quantity="one">%d Notiz, die du verschoben hast, ist in ihrem alten Notizbuch möglicherweise schon gelöscht oder noch vorhanden: Das Löschen dort wurde gesendet, und dieses Notizbuch ist jetzt für dich schreibgeschützt. Prüfe ihr altes Notizbuch.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, sind in ihren alten Notizbüchern möglicherweise schon gelöscht oder noch vorhanden: Das Löschen dort wurde gesendet, und diese Notizbücher sind jetzt für dich schreibgeschützt. Prüfe ihre alten Notizbücher.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, sind dort, wo sie waren, möglicherweise schon gelöscht oder noch vorhanden: Das Löschen dort wurde gesendet, und sie sind jetzt für dich schreibgeschützt. Prüfe, wo sie waren.</item>
     </plurals>
     <plurals name="notes_moves_not_done_delete_sent">
         <item quantity="one">%d Notiz, die du verschoben hast, ist nicht mehr in ihrem neuen Notizbuch und ist möglicherweise auch in ihrem alten Notizbuch schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Prüfe ihr altes Notizbuch.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, sind nicht mehr in ihren neuen Notizbüchern und sind möglicherweise auch in ihren alten Notizbüchern schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Prüfe ihre alten Notizbücher.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, sind nicht mehr dort, wohin du sie verschoben hast, und sind möglicherweise auch dort, wo sie waren, schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Prüfe, wo sie waren.</item>
     </plurals>
     <plurals name="notes_moves_not_done_text_held">
         <item quantity="one">%d Notiz, die du verschoben hast, ist wieder in ihrem alten Notizbuch, im Stand der letzten Synchronisierung, weil ihr neues Notizbuch gelöscht wurde oder du den Zugriff darauf verloren hast, bevor das Verschieben abgeschlossen war. Der Text, den sie im neuen Notizbuch hatte, wird unter „Nicht synchronisierter Text“ aufbewahrt.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, sind wieder in ihren alten Notizbüchern, im Stand der letzten Synchronisierung, weil ihre neuen Notizbücher gelöscht wurden oder du den Zugriff darauf verloren hast, bevor das Verschieben abgeschlossen war. Der Text, den sie in den neuen Notizbüchern hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, sind wieder dort, wo sie waren, im Stand der letzten Synchronisierung, weil das Ziel des Verschiebens gelöscht wurde oder du den Zugriff darauf verloren hast, bevor das Verschieben abgeschlossen war. Der Text, den sie dort hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt.</item>
     </plurals>
     <plurals name="notes_moves_not_done_text_held_delete_sent">
         <item quantity="one">%d Notiz, die du verschoben hast, ist in ihrem alten Notizbuch möglicherweise schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Ihr neues Notizbuch wurde gelöscht oder du hast den Zugriff darauf verloren, und der Text, den sie dort hatte, wird unter „Nicht synchronisierter Text“ aufbewahrt. Prüfe ihr altes Notizbuch.</item>
-        <item quantity="other">%d Notizen, die du verschoben hast, sind in ihren alten Notizbüchern möglicherweise schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Ihre neuen Notizbücher wurden gelöscht oder du hast den Zugriff darauf verloren, und der Text, den sie dort hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt. Prüfe ihre alten Notizbücher.</item>
+        <item quantity="other">%d Notizen, die du verschoben hast, sind dort, wo sie waren, möglicherweise schon gelöscht: Das Löschen dort wurde gesendet, bevor das Verschieben abbrach. Das Ziel des Verschiebens wurde gelöscht oder du hast den Zugriff darauf verloren, und der Text, den sie dort hatten, wird unter „Nicht synchronisierter Text“ aufbewahrt. Prüfe, wo sie waren.</item>
     </plurals>
     <!-- Two-factor sign-in lockout wait. -->
     <plurals name="mfa_minutes">

@@ -516,8 +516,19 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 393
+    assert len(canonical) == len(runtime_methods) == ledger_size == 395
     assert canonical == runtime_methods
+    # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
+    # Without this, a new class that nobody adds to the ledger compiles but never executes.
+    dedicated = "".join(
+        (ROOT / "android/scripts" / name).read_text(encoding="utf-8")
+        for name in ("run-registry-process-boundary.sh", "run-color-parity-evidence.sh")
+    )
+    android_test_root = ROOT / "android/app/src/androidTest/java"
+    for source in android_test_root.rglob("*"):
+        if source.suffix in {".kt", ".java"} and "@Test" in source.read_text(encoding="utf-8"):
+            class_name = ".".join(source.relative_to(android_test_root).with_suffix("").parts)
+            assert class_name in ledger["classes"] or re.search(re.escape(class_name) + r"\b", dedicated), class_name
 
     mixed = {tuple(pair) for pair in ledger["shards"]["29:mixed"]}
     requested = {
@@ -535,8 +546,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 391, 393)
-    assert tuple(len(api36[key]) for key in api36) == (34, 34, 7, 219, 99)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 393, 395)
+    assert tuple(len(api36[key]) for key in api36) == (34, 34, 7, 221, 99)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -584,7 +595,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 40, 34, 219, 99)
+    assert tuple(len(part) for part in api29.values()) == (1, 40, 34, 221, 99)
     assert len(api29["29:account-dashboard"] - requested) == 39
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
