@@ -37,7 +37,9 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 
 ## Get started
 
-Choose the [hosted service](https://silentsuite.io/#pricing) for a free trial, or [self-host](#self-host) for free. Both use the same open protocol.
+Choose the [hosted service](https://silentsuite.io/#pricing) for a free trial, or [self-host](#self-host) for free with every feature unlocked. Both use the same open protocol.
+
+Hosted billing is annual only: Early Adopter access is €36 a year and future Standard access €48 a year. Start with a 7-day trial without a card or a 30-day trial with one, cancel before the deadline shown in Billing, and get a 30-day refund promise on annual payments.
 
 | Platform | How to connect |
 | --- | --- |
