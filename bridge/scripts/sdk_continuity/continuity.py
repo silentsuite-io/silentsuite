@@ -493,7 +493,7 @@ def renewal_check(etebase, account):
     # confirms it, adopts the stored rotation without a refresh and re-sends.
     stale = session_renewal.RenewingAccount(
         etebase_transport.restore(etebase.Account, etebase.Client, server, first),
-        username, server, first, creds_path=config.CREDS_FILE,
+        username, server, first, session_binding=binding, creds_path=config.CREDS_FILE,
     )
     if not list(stale.get_collection_manager().list("etebase.vcard", None).data):
         fail("a request refused with the old token was not re-sent with the renewed one")

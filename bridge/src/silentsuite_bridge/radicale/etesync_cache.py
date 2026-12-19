@@ -136,7 +136,7 @@ class EteSyncCache:
 
         etesync.etebase = session_renewal.RenewingAccount(
             etesync.etebase, user, etesync.remote_url, etesync.stored_session,
-            creds_path=self.creds_path, on_renewed=renewed,
+            session_binding=etesync.session_binding, creds_path=self.creds_path, on_renewed=renewed,
         )
 
 
