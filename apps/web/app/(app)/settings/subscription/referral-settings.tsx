@@ -29,7 +29,7 @@ function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
   useEffect(() => {
     mounted.current = true
     let cancelled = false
-    const fetcher = createAuthenticatedPaymentFetch(account, epoch)
+    const fetcher = createAuthenticatedPaymentFetch(account, epoch, readReferralExperiment)
     void fetchReferralSummary(fetcher, false).then(result => {
       if (!cancelled && getAccountEpoch() === epoch && useAuthStore.getState().user?.id === account) setSummary(result)
     }).catch(() => {})
@@ -44,7 +44,7 @@ function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
     setBusy(true)
     setMessage('')
     try {
-      const result = await fetchReferralSummary(createAuthenticatedPaymentFetch(account, epoch), true)
+      const result = await fetchReferralSummary(createAuthenticatedPaymentFetch(account, epoch, readReferralExperiment), true)
       if (!ownsPage()) return
       if (!result || (result.eligible && !result.code)) throw new Error()
       setSummary(result)

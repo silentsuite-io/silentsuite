@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { ReferralSettings } from '../referral-settings'
 import { writeReferralExperiment } from '@/app/lib/hosted-referrals'
 
-const state = vi.hoisted(() => ({ user: { id: 'alice' }, epoch: 1 }))
+const state = vi.hoisted(() => ({ user: { id: 'alice' }, epoch: 1, isAuthenticated: true, refreshSession: (() => Promise.resolve(true)) as () => Promise<boolean> }))
 vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: { getState: () => state } }))
 vi.mock('@/app/lib/account-epoch', () => ({ getAccountEpoch: () => state.epoch }))
 
@@ -38,6 +38,18 @@ it('hides an open card and asks Billing for nothing more once another tab turns 
   expect(fetcher).toHaveBeenCalledTimes(1)
   act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'silentsuite-experimental-referrals-v1' })) })
   expect(container).toBeEmptyDOMElement()
+})
+
+it('does not replay a rejected request after the switch is turned off during sign-in recovery', async () => {
+  let refreshed!: (ok: boolean) => void
+  state.refreshSession = () => new Promise(resolve => { refreshed = resolve })
+  const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 401 }))
+  vi.stubGlobal('fetch', fetcher)
+  render(<ReferralSettings account="alice" epoch={1} />)
+  await waitFor(() => expect(refreshed).toBeDefined())
+  writeReferralExperiment(false)
+  await act(async () => refreshed(true))
+  expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
 it('creates only on request, retries the request, and copies a fragment link or the code', async () => {
