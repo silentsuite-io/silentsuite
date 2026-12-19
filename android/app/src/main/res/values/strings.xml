@@ -780,6 +780,9 @@
     <string name="web_calendar_summary">Sign in separately to open Calendar, Tasks and Contacts. Opening the web app offline shows no items until you reconnect. Creating and editing need a connection. Deletions saved offline are sent when you’re back online with the web app open.</string>
     <string name="web_calendar_missing_bundle">Calendar, Tasks and Contacts are unavailable in this build.</string>
     <string name="web_calendar_unsupported_webview">This screen needs a newer Android System WebView.</string>
+    <string name="web_recovery_failed">SilentSuite could not open.</string>
+    <string name="web_recovery_update_webview">Update WebView</string>
+    <string name="web_recovery_unsent">Unsent changes are kept on this device.</string>
     <string name="web_calendar_needs_hosted_account">These screens require a hosted SilentSuite account.</string>
     <string name="web_calendar_offer_changed">This choice is out of date. Open Settings to see the current options.</string>
     <string name="web_calendar_data_title">Web app data on this device</string>

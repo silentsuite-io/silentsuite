@@ -5,6 +5,7 @@ package io.silentsuite.sync.ui.webapp
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
@@ -20,6 +21,16 @@ internal object WebHome {
             check(BuildConfig.DEBUG)
             field = value
         }
+
+    @Volatile
+    internal var webViewMissingForTesting: Boolean? = null
+        set(value) {
+            check(BuildConfig.DEBUG)
+            field = value
+        }
+
+    /** Why web home cannot run for a row that chose it. Shown by [WebRecoveryActivity]. */
+    enum class RecoveryReason { BUNDLE, WEBVIEW_MISSING, WEBVIEW_OUTDATED, RENDERER_CRASHED, START_FAILED }
 
     fun choice(context: Context, row: ExactAccountIdentity): Boolean? =
         runCatching { AccountSettings.webHomeChoice(AccountManager.get(context), account(row), row.creationId) }.getOrNull()
@@ -49,6 +60,45 @@ internal object WebHome {
                 PostLoginSetupState.COMPLETE &&
             choice(context, row) == true && eligible(row) && WebCalendar.get().enabledProfile(row) != null
     }.getOrDefault(false)
+
+    /**
+     * The row chose web home and finished setup, independent of whether this device can run it.
+     * Uses the stored consent only, so it never constructs a WebView. A row whose profile is kept
+     * or waiting for a choice is not opted in here and keeps its existing routing.
+     */
+    fun optedIn(context: Context, row: ExactAccountIdentity): Boolean = runCatching {
+        val manager = AccountManager.get(context)
+        App.postLoginBootstrapSucceeded &&
+            AccountSettings.setupState(manager, account(row), PostLoginSetupMigration.isBootstrapped(context)) ==
+                PostLoginSetupState.COMPLETE &&
+            choice(context, row) == true && WebCalendar.get().current(row) &&
+            WebCalendar.get().reminderProfile(row) != null
+    }.getOrDefault(false)
+
+    /**
+     * A device problem that keeps an opted-in row out of web home, or null. Null also covers
+     * every case that is not a device problem (choice off, setup, stale row, kept data, the
+     * build switch, accounts on another server): those keep the routing they had before.
+     */
+    fun recoveryReason(context: Context, row: ExactAccountIdentity): RecoveryReason? =
+        if (optedIn(context, row)) capabilityFailure(context, row) else null
+
+    /** The device problem, if any, regardless of the row's choice. */
+    fun capabilityFailure(context: Context, row: ExactAccountIdentity): RecoveryReason? =
+        when (runCatching { WebCalendar.get().availability(row) }.getOrDefault(WebCalendar.Availability.UNAVAILABLE)) {
+            WebCalendar.Availability.MISSING_BUNDLE -> RecoveryReason.BUNDLE
+            WebCalendar.Availability.UNSUPPORTED_WEBVIEW -> webViewFailure(context)
+            WebCalendar.Availability.AVAILABLE -> if (runCatching {
+                    settingsChannelSupportedForTesting ?: WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+                }.getOrDefault(false)) null else webViewFailure(context)
+            else -> null
+        }
+
+    private fun webViewFailure(context: Context): RecoveryReason {
+        val missing = webViewMissingForTesting
+            ?: runCatching { WebViewCompat.getCurrentWebViewPackage(context) == null }.getOrDefault(true)
+        return if (missing) RecoveryReason.WEBVIEW_MISSING else RecoveryReason.WEBVIEW_OUTDATED
+    }
 
     fun open(context: Context, row: ExactAccountIdentity): Boolean {
         return canOpen(context, row) && WebCalendar.get().open(context, row, home = true)

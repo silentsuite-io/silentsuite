@@ -26,6 +26,7 @@ import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.webkit.WebViewCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
@@ -139,6 +140,12 @@ class DebugInfoActivity : BaseActivity() {
                 report.append("\nLOGS:\n[redacted from shared debug report]\n")
 
             report.append("\nSOFTWARE INFORMATION\n" + "SilentSuite version: ").append(BuildConfig.VERSION_NAME).append(" (").append(BuildConfig.VERSION_CODE).append(")\n")
+            extras?.getString(KEY_WEB_RECOVERY)?.let { reason ->
+                // The reason is a fixed enum name; the provider is a package name and version only.
+                val provider = runCatching { WebViewCompat.getCurrentWebViewPackage(context) }.getOrNull()
+                report.append("Web app: could not open (").append(reason).append(")\n")
+                    .append("WebView: ").append(provider?.let { "${it.packageName} ${it.versionName}" } ?: "none").append("\n")
+            }
 
             report.append("CONFIGURATION\n")
             // power saving
@@ -207,6 +214,7 @@ class DebugInfoActivity : BaseActivity() {
         val KEY_LOGS = "logs"
         val KEY_PHASE = "phase"
         val KEY_SYNC_AUTHORITY = "syncAuthority"
+        internal const val KEY_WEB_RECOVERY = "webRecovery"
 
         private const val KEY_SHOW_COPY = "showCopy"
         internal fun newWebSettingsIntent(context: Context) = newIntent(context).putExtra(KEY_SHOW_COPY, true)

@@ -69,6 +69,7 @@ import io.silentsuite.sync.ui.notes.NotesActivity
 import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
 import io.silentsuite.sync.ui.webapp.WebHome
+import io.silentsuite.sync.ui.webapp.WebRecoveryActivity
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.requestSync
@@ -242,6 +243,15 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false)) && WebHome.open(this, selectedRow)) {
             finish()
             return
+        }
+        // A row that chose web home but cannot run it on this device gets the recovery screen.
+        if (savedInstanceState == null && webDestination == null &&
+            (explicit == null || intent.getBooleanExtra(EXTRA_OPEN_HOME, false))) {
+            WebHome.recoveryReason(this, selectedRow)?.let { reason ->
+                startActivity(WebRecoveryActivity.newIntent(this, selectedRow, reason))
+                finish()
+                return
+            }
         }
 
         title = account.name

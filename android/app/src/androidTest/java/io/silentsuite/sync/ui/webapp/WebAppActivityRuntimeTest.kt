@@ -416,7 +416,7 @@ class WebAppActivityRuntimeTest {
     }
 
     @Test
-    fun webHomeFallsBackWithUnsupportedWebViewOrLostRendererAndKeepsProfile() {
+    fun webHomeShowsRecoveryWithUnsupportedWebViewOrLostRendererAndKeepsProfile() {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val account = addHostedAccount("home-fallback")
         val row = identity(account)
@@ -427,7 +427,7 @@ class WebAppActivityRuntimeTest {
                 assertTrue(ActiveAccountManager.setActiveAccount(context, row))
                 WebHome.settingsChannelSupportedForTesting = false
                 launchHomeEntry()
-                finishExactOverview(account, launchedFromPackage = true)
+                finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED))
             } finally {
                 WebHome.settingsChannelSupportedForTesting = null
             }
@@ -457,11 +457,157 @@ class WebAppActivityRuntimeTest {
                     assertTrue(webView.webViewClient.onRenderProcessGone(webView, detail))
                     assertNull(home.webViewForTesting)
                 }
-                finishExactOverview(account)
+                finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.RENDERER_CRASHED))
                 assertEquals(true, WebHome.choice(context, row))
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
             }
         }
+    }
+
+    @Test
+    fun recoveryOpensWebHomeOnlyOnTryAgainAndKeepsEveryOtherRouteAndTheProfile() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        val account = addHostedAccount("home-recovery")
+        val row = identity(account)
+        val homeLaunches = instrumentation.addMonitor(WebAppActivity::class.java.name, null, false)
+        fun launches() = homeLaunches.hits
+        fun pauseAndResume(recovery: WebRecoveryActivity) = onMain {
+            instrumentation.callActivityOnPause(recovery)
+            instrumentation.callActivityOnResume(recovery)
+        }
+        fun tapRetry(recovery: WebRecoveryActivity) = onMain {
+            assertTrue(recovery.findViewById<View>(R.id.web_recovery_retry).performClick())
+        }
+        fun awaitHome() = await("web home for the recovered row") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
+            }
+        }
+        try {
+            withHomeFixture {
+                assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
+                val profile = checkNotNull(WebCalendar.get().ownProfile(row))
+                assertTrue(ActiveAccountManager.setActiveAccount(context, row))
+
+                // (a, c, d) A missing bundle reaches recovery from the launcher; Try again stays while it is missing.
+                WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                launchHomeEntry()
+                val missing = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
+                pauseAndResume(missing)
+                tapRetry(missing)
+                assertEquals(WebHome.RecoveryReason.BUNDLE, onMain { missing.reasonForTesting })
+                assertFalse(onMain { missing.isFinishing })
+                assertEquals(0, launches())
+                WebAppActivity.assetsOverride = instrumentation.context.assets
+                pauseAndResume(missing)
+                assertEquals(0, launches())
+                tapRetry(missing)
+                awaitHome().let { home -> onMain { home.finish() } }
+                assertEquals(1, launches())
+
+                // (f) Renderer loss and a failed start page: no launch on display or resume, one per tap.
+                for (reason in listOf(WebHome.RecoveryReason.RENDERER_CRASHED, WebHome.RecoveryReason.START_FAILED)) {
+                    launchWebHome(account).use { scenario ->
+                        awaitPage(scenario, START_TITLE)
+                        val before = launches()
+                        scenario.onActivity { home -> failRunningHome(home, reason) }
+                        val recovery = awaitRecovery(row, reason)
+                        pauseAndResume(recovery)
+                        assertEquals(before, launches())
+                        tapRetry(recovery)
+                        awaitHome().let { home -> onMain { home.finish() } }
+                        assertEquals(before + 1, launches())
+                    }
+                }
+
+                // (g) A WebView that cannot be created keeps failing: every tap is exactly one attempt.
+                WebAppActivity.webViewCreationFailsForTesting = true
+                try {
+                    launchHomeEntry()
+                    var recovery = awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_MISSING)
+                    val before = launches()
+                    pauseAndResume(recovery)
+                    assertEquals(before, launches())
+                    repeat(2) { tap ->
+                        val previous = recovery
+                        tapRetry(previous)
+                        recovery = await("the next recovery screen") {
+                            onMain {
+                                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                                    .filterIsInstance<WebRecoveryActivity>().singleOrNull()?.takeIf { it !== previous }
+                            }
+                        }
+                        assertEquals(WebHome.RecoveryReason.WEBVIEW_MISSING, onMain { recovery.reasonForTesting })
+                        assertEquals(before + tap + 1, launches())
+                    }
+                    finishRecovery(recovery)
+                } finally {
+                    WebAppActivity.webViewCreationFailsForTesting = false
+                }
+
+                // (h) Recovery deleted nothing.
+                assertEquals(true, WebHome.choice(context, row))
+                assertEquals(profile, WebCalendar.get().ownProfile(row))
+
+                // (e) The recovery screen can switch web home off for this row only and open the native overview;
+                // with the choice off, the same failure keeps the native overview from the launcher.
+                WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                launchHomeEntry()
+                val stuck = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
+                onMain { assertTrue(stuck.findViewById<View>(R.id.web_recovery_native).performClick()) }
+                finishExactOverview(account)
+                assertEquals(false, WebHome.choice(context, row))
+                assertEquals(profile, WebCalendar.get().ownProfile(row))
+                assertNull(onMain { WebHome.recoveryReason(context, row) })
+                launchHomeEntry()
+                finishExactOverview(account, launchedFromPackage = true)
+            }
+        } finally {
+            WebAppActivity.assetsOverride = instrumentation.context.assets
+            instrumentation.removeMonitor(homeLaunches)
+        }
+    }
+
+    private fun failRunningHome(home: WebAppActivity, reason: WebHome.RecoveryReason) {
+        val view = checkNotNull(home.webViewForTesting)
+        when (reason) {
+            WebHome.RecoveryReason.RENDERER_CRASHED -> {
+                @Suppress("DEPRECATION")
+                val detail = object : RenderProcessGoneDetail() {
+                    override fun didCrash() = true
+                    override fun rendererPriorityAtExit() = WebView.RENDERER_PRIORITY_BOUND
+                }
+                assertTrue(view.webViewClient.onRenderProcessGone(view, detail))
+            }
+            WebHome.RecoveryReason.START_FAILED -> {
+                val start = object : WebResourceRequest {
+                    override fun getUrl(): Uri = Uri.parse("$ORIGIN/login/")
+                    override fun isForMainFrame() = true
+                    override fun isRedirect() = false
+                    override fun hasGesture() = false
+                    override fun getMethod() = "GET"
+                    override fun getRequestHeaders(): Map<String, String> = emptyMap()
+                }
+                view.webViewClient.onReceivedHttpError(view, start,
+                    WebResourceResponse("text/plain", "utf-8", 500, "Error", emptyMap(), null))
+            }
+            else -> error("not a runtime failure: $reason")
+        }
+    }
+
+    private fun awaitRecovery(row: ExactAccountIdentity, reason: WebHome.RecoveryReason): WebRecoveryActivity =
+        await("the recovery screen for $reason") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<WebRecoveryActivity>().singleOrNull()
+                    ?.takeIf { it.reasonForTesting == reason && it.intent.getStringExtra("creationId") == row.creationId }
+            }
+        }
+
+    private fun finishRecovery(recovery: WebRecoveryActivity) {
+        onMain { recovery.finish() }
+        instrumentation.waitForIdleSync()
     }
 
     @Test

@@ -663,6 +663,9 @@
     <string name="web_calendar_summary">Melde dich separat an, um Kalender, Aufgaben und Kontakte zu öffnen. Wenn du die Web-App offline öffnest, zeigt sie erst Einträge an, wenn du wieder online bist. Zum Erstellen und Bearbeiten von Einträgen brauchst du eine Verbindung. Offline gespeicherte Löschungen werden gesendet, sobald du wieder online bist und die Web-App geöffnet ist.</string>
     <string name="web_calendar_missing_bundle">In dieser Version sind Kalender, Aufgaben und Kontakte nicht verfügbar.</string>
     <string name="web_calendar_unsupported_webview">Dieser Bildschirm benötigt eine neuere Version von Android System WebView.</string>
+    <string name="web_recovery_failed">SilentSuite konnte nicht geöffnet werden.</string>
+    <string name="web_recovery_update_webview">WebView aktualisieren</string>
+    <string name="web_recovery_unsent">Nicht gesendete Änderungen bleiben auf diesem Gerät.</string>
     <string name="web_calendar_needs_hosted_account">Diese Ansichten sind nur mit einem gehosteten SilentSuite-Konto verfügbar.</string>
     <string name="web_calendar_offer_changed">Diese Auswahl ist veraltet. Öffne die Einstellungen, um die aktuellen Optionen zu sehen.</string>
     <string name="web_calendar_data_title">Daten der Web-App auf diesem Gerät</string>

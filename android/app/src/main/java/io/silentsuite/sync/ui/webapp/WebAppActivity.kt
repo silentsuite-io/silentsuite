@@ -20,6 +20,7 @@ import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.util.AndroidRuntimeException
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
@@ -160,6 +161,7 @@ class WebAppActivity : BaseActivity() {
             return
         }
         val row = ExactAccountIdentity(type, name, creationId)
+        if (isHome) WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
         if (isHome && !WebHome.canOpen(this, row)) return openNativeDashboard(row, leaveWeb = true)
         val bundle = calendar.bundle() ?: return if (isHome) openNativeDashboard(row, leaveWeb = true)
             else showMessage(R.string.web_calendar_missing_bundle)
@@ -213,7 +215,9 @@ class WebAppActivity : BaseActivity() {
     private fun closeUnlessStillBound() {
         val row = boundRow ?: return
         if (WebCalendar.get().enabledProfile(row)?.name != boundProfile || (isHome && !WebHome.canOpen(this, row))) {
-            if (isHome) openNativeDashboard(row, leaveWeb = true) else closeProfile()
+            if (!isHome) return closeProfile()
+            WebHome.recoveryReason(this, row)?.let { return openRecovery(row, it) }
+            openNativeDashboard(row, leaveWeb = true)
         }
     }
 
@@ -251,7 +255,14 @@ class WebAppActivity : BaseActivity() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
             return unsupportedWebView(row)
         val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, bundle.paths)
-        val view = WebView(this)
+        val view = try {
+            if (BuildConfig.DEBUG && webViewCreationFailsForTesting) throw AndroidRuntimeException("test")
+            WebView(this)
+        } catch (_: RuntimeException) {
+            // A missing, disabled or updating WebView package throws here.
+            return if (isHome) leaveHome(row, WebHome.RecoveryReason.WEBVIEW_MISSING)
+                else showMessage(R.string.web_calendar_unsupported_webview)
+        }
         // Must happen before the view does anything else.
         try {
             WebViewCompat.setProfile(view, profile)
@@ -362,22 +373,26 @@ class WebAppActivity : BaseActivity() {
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                if (request.isForMainFrame) {
-                    pageFailed = true
-                    channel?.navigationRefused()
-                }
+                if (request.isForMainFrame) mainFrameFailed(request)
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
-                if (request.isForMainFrame) {
-                    pageFailed = true
-                    channel?.navigationRefused()
-                }
+                if (request.isForMainFrame) mainFrameFailed(request)
+            }
+
+            private fun mainFrameFailed(request: WebResourceRequest) {
+                pageFailed = true
+                channel?.navigationRefused()
+                // Other pages fail into the bundled not-found page; without the start page there is nothing to show.
+                // Leave after this callback returns, not while the view is still delivering it.
+                if (isHome && request.url.path == bundle.startPath)
+                    view.post { if (webView === view) leaveHome(row, WebHome.RecoveryReason.START_FAILED) }
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 // The view cannot be used again; close the screen instead of crashing the app.
-                if (isInternalEntry) openNativeDashboard(row, leaveWeb = true) else closeProfile()
+                if (isHome) leaveHome(row, WebHome.RecoveryReason.RENDERER_CRASHED)
+                else if (isInternalEntry) openNativeDashboard(row, leaveWeb = true) else closeProfile()
                 return true
             }
         }
@@ -474,8 +489,22 @@ class WebAppActivity : BaseActivity() {
     }
 
     private fun unsupportedWebView(row: ExactAccountIdentity) {
-        if (isHome) openNativeDashboard(row, leaveWeb = true)
+        if (isHome) leaveHome(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED)
         else showMessage(R.string.web_calendar_unsupported_webview)
+    }
+
+    /**
+     * Web home failed on this device. A row that still chose it gets the recovery screen, with the
+     * device check's reason when there is one; any other row goes to the native overview as before.
+     */
+    private fun leaveHome(row: ExactAccountIdentity, reason: WebHome.RecoveryReason) {
+        if (WebHome.optedIn(this, row)) openRecovery(row, WebHome.capabilityFailure(this, row) ?: reason)
+        else openNativeDashboard(row, leaveWeb = true)
+    }
+
+    private fun openRecovery(row: ExactAccountIdentity, reason: WebHome.RecoveryReason) {
+        startActivity(WebRecoveryActivity.newIntent(this, row, reason))
+        closeProfile()
     }
 
     internal fun openNativeDashboard(row: ExactAccountIdentity, leaveWeb: Boolean) {
@@ -571,6 +600,15 @@ class WebAppActivity : BaseActivity() {
         @VisibleForTesting
         @Volatile
         internal var assetsOverride: AssetManager? = null
+            set(value) {
+                check(BuildConfig.DEBUG)
+                field = value
+            }
+
+        /** Makes the WebView constructor throw, as it does when the WebView package is missing. */
+        @VisibleForTesting
+        @Volatile
+        internal var webViewCreationFailsForTesting = false
             set(value) {
                 check(BuildConfig.DEBUG)
                 field = value
