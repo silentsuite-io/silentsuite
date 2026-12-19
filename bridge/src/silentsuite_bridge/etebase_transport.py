@@ -80,6 +80,27 @@ _MFA_VERIFY_PATH = "api/v1/authentication/mfa/verify/"
 MFA_INVALID_MESSAGE = "That code didn't work. Try again."
 # A relayed sign-in that could not reach the server, as the SDK reports it.
 _TEMPORARY_ERROR = "Temporary server error"
+# SDK texts for a reply no SilentSuite server sends: a 404 without detail, a
+# redirect, an HTTP error without an Etebase error body, or a body that does
+# not decode as msgpack (serde's decode error texts).
+_NOT_SILENTSUITE_DETAILS = frozenset({"NotFound", "Got a redirect - should never happen"})
+_NOT_SILENTSUITE_PREFIXES = (
+    "invalid type: ",
+    "invalid value: ",
+    "invalid length ",
+    "missing field ",
+    "unknown field ",
+    "unknown variant ",
+)
+
+
+def is_not_silentsuite_reply(detail):
+    """Whether an SDK error text says the server is not a SilentSuite server."""
+    return (
+        detail in _NOT_SILENTSUITE_DETAILS
+        or detail.startswith(_NOT_SILENTSUITE_PREFIXES)
+        or (detail.startswith("HTTP error ") and detail.endswith("Detail: 'null'"))
+    )
 
 
 class MfaRequired(Exception):
@@ -134,6 +155,8 @@ class _GrantCapture:
 
     def __init__(self):
         self.value = None
+        # Set when the relay could not reach the server for this sign-in.
+        self.transport_failed = False
 
     def take(self, body):
         try:
@@ -451,11 +474,18 @@ def _login_worker(send, proxy, url, server_url, username, password):
             if detail in {_CERT_REQUIRED, _CERT_REJECTED}:
                 send.send(("client_certificate", detail))
                 return
+            # Keep the kind of failure the user is shown: refused credentials,
+            # an unreachable server, or a server that is not SilentSuite.
             if detail not in {
                 "User not found", "Wrong password for user.", "Unauthorized", "NotFound",
-                _MFA_REQUIRED_DETAIL, _MFA_UNAVAILABLE_DETAIL, _TEMPORARY_ERROR,
+                _MFA_REQUIRED_DETAIL, _MFA_UNAVAILABLE_DETAIL, _TEMPORARY_ERROR, "Server error",
             }:
-                detail = "Temporary server error" if detail.startswith("error sending request") else "Sign-in failed"
+                if detail.startswith(("error sending request", "request or response body error")):
+                    detail = _TEMPORARY_ERROR
+                elif is_not_silentsuite_reply(detail):
+                    detail = "NotFound"
+                else:
+                    detail = "Sign-in failed"
             send.send(("error", detail))
 
 
@@ -550,6 +580,11 @@ def login_session(account_class, client_class, server_url, username, password, m
             raise MfaRequired()
         if session == _MFA_UNAVAILABLE_DETAIL:
             raise MfaError("mfa_unavailable")
+        if relay is None and mfa is None and grant.transport_failed and session == _TEMPORARY_ERROR:
+            # As in a direct sign-in: a reset or closed connection can hide the
+            # alert of a server that requires a client certificate.
+            if alert := _probe_client_certificate(server_url):
+                raise ClientCertificateError(alert)
         from etebase import etebase_python
 
         raise etebase_python.Error(session)
@@ -740,6 +775,8 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None)
             except (OSError, ValueError, http.client.HTTPException) as exc:
                 upstream.close()
                 alert = _certificate_alert(exc)
+                if grant is not None and is_login:
+                    grant.transport_failed = True
                 if alert or (grant is not None and is_login):
                     # A relayed sign-in reports an unreachable server as the
                     # SDK's own temporary error, not as relay details.

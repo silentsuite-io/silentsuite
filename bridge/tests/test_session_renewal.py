@@ -412,3 +412,103 @@ def test_only_the_sdks_own_account_class_signs_in_through_the_relay():
     # The test suite's etebase is a mock, so even its Account is not the SDK class.
     assert not etebase_transport._is_sdk_account(Wrapper)
     assert not etebase_transport._is_sdk_account(etebase.Account)
+
+
+@pytest.mark.parametrize(
+    "sdk_text",
+    [
+        "User not found",
+        "Server error",
+        "Temporary server error",
+        "error sending request for url (http://server.test/capability/api/v1/authentication/login/): reset",
+        "request or response body error: operation timed out",
+        "NotFound",
+        "Got a redirect - should never happen",
+        "HTTP error 405! Code: 'null'. Detail: 'null'",
+        "invalid type: integer `60`, expected struct LoginResponse",
+        "Login challenge has expired",
+    ],
+)
+def test_relayed_sign_in_keeps_the_message_a_direct_sign_in_shows(monkeypatch, sdk_text):
+    import os
+
+    import etebase
+    from etebase import etebase_python
+
+    from silentsuite_bridge import auth_browser
+
+    def login(*_args):
+        raise etebase_python.Error(sdk_text)
+
+    class Pipe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def send(self, message):
+            sent.append(message)
+
+    sent = []
+    # The worker rewrites its own proxy settings; keep them to this test.
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.setattr(etebase.Account, "login", login)
+    etebase_transport._login_worker(Pipe(), "http://127.0.0.1:1", "http://server.test/c/", SERVER, "u", "pw")
+
+    [(result, detail)] = sent
+    assert result == "error"
+    # The worker never passes on SDK URLs or remote text, but the user is
+    # shown the same kind of failure as a direct sign-in would show.
+    assert "capability" not in detail and "LoginResponse" not in detail
+    assert auth_browser._auth_error_message(etebase_python.Error(detail)) == (
+        auth_browser._auth_error_message(etebase_python.Error(sdk_text))
+    )
+
+
+@pytest.mark.parametrize("alert", [etebase_transport._CERT_REQUIRED, None])
+def test_relayed_sign_in_probes_for_a_client_certificate_when_the_server_drops_it(monkeypatch, alert):
+    import http.client
+    import socket
+    from urllib.parse import urlsplit
+
+    from etebase import etebase_python
+
+    for key in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(key, raising=False)
+    # A port nothing listens on: the relay's connection fails, as it does when
+    # a server that requires a certificate resets it before its alert arrives.
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+
+    def start(_target, relay_proxy, login_url, *_args):
+        relay = urlsplit(relay_proxy)
+        connection = http.client.HTTPConnection(relay.hostname, relay.port, timeout=10)
+        try:
+            connection.request(
+                "POST", login_url + "api/v1/authentication/login/", msgpack.packb({"fixture": 1}),
+                {"Host": urlsplit(login_url).netloc, "Content-Type": "application/msgpack"},
+            )
+            response = connection.getresponse()
+            assert (response.status, msgpack.unpackb(response.read())) == (
+                502, {"detail": etebase_transport._TEMPORARY_ERROR},
+            )
+        finally:
+            connection.close()
+        return None, ("error", etebase_transport._TEMPORARY_ERROR)
+
+    probed = []
+    monkeypatch.setattr(etebase_transport, "_is_sdk_account", lambda _account: True)
+    monkeypatch.setattr(etebase_transport, "_start_worker", start)
+    monkeypatch.setattr(etebase_transport, "_receive_worker", lambda result, _timeout: result)
+    monkeypatch.setattr(etebase_transport, "_stop_worker", lambda _process: None)
+    monkeypatch.setattr(etebase_transport, "_probe_client_certificate", lambda url: probed.append(url) or alert)
+    server_url = f"https://127.0.0.1:{port}/sync/"
+
+    expected = etebase_transport.ClientCertificateError if alert else etebase_python.Error
+    with pytest.raises(expected) as raised:
+        etebase_transport.login_session(object, None, server_url, "u", "pw")
+    assert probed == [server_url]
+    if alert is None:
+        assert str(raised.value) == etebase_transport._TEMPORARY_ERROR
