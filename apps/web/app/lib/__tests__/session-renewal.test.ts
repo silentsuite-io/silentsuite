@@ -149,6 +149,20 @@ describe('renewSyncSession', () => {
     expect(refreshSession).not.toHaveBeenCalled()
   })
 
+  it('never sends a grant over plain http to another host; loopback http and https renew', async () => {
+    const remote = { ...account(), serverUrl: 'http://sync.example.invalid' }
+    store.saved = save(remote)
+    await expect(renew(remote)).resolves.toBeNull()
+    expect(refreshSession).not.toHaveBeenCalled()
+    expect(JSON.parse(store.saved!)).toMatchObject({ refreshToken: 'g'.repeat(43) })
+
+    refreshSession.mockResolvedValue({ token: 'new-token', refreshToken: 'h'.repeat(43) })
+    const loopback = { ...account(), serverUrl: 'http://localhost:3735' }
+    store.saved = save(loopback)
+    await expect(renew(loopback)).resolves.toBe('new-token')
+    expect(refreshSession).toHaveBeenCalledWith('http://localhost:3735', 'g'.repeat(43), expect.anything())
+  })
+
   it('keeps the old grant-less session on manual sign-in', async () => {
     store.saved = save(account('old-token', null))
     await expect(renew(account('old-token', null))).resolves.toBeNull()

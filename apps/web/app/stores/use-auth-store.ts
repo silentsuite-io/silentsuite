@@ -15,7 +15,7 @@ import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
 import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
 import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
-import { serverBase } from '@/app/lib/sync-session-identity'
+import { carriesRenewalGrant, serverBase } from '@/app/lib/sync-session-identity'
 import { onSessionRotated } from '@/app/lib/session-renewal'
 import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
 import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
@@ -1970,7 +1970,8 @@ async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSig
     })
     const answer = await end(`Token ${session.token}`)
     // A refused (expired) token: end the session with its renewal grant, so a copied grant dies too.
-    if (answer.status === 401 && session.grant) await end(`Refresh ${session.grant}`)
+    // Never over plain http to another host (such a sign-in is not renewable).
+    if (answer.status === 401 && session.grant && carriesRenewalGrant(session.serverUrl)) await end(`Refresh ${session.grant}`)
   } catch {
     // Never log the captured token, server URL or an error carrying request data.
     logger.warn('[auth-store] Could not end the departing sync server session')

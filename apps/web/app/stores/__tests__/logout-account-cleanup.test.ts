@@ -1802,6 +1802,15 @@ describe('logout after another tab renewed the session', () => {
     expect(await rawSession()).toBeNull()
   })
 
+  it('never sends the grant over plain http to another host', async () => {
+    useEtebaseStore.setState({ account: { serverUrl: 'http://sync.synthetic.invalid/', authToken: 'synthetic-token-A', refreshToken: 'o'.repeat(43) } as never })
+    syncLogoutMock.mockResolvedValue(new Response(null, { status: 401 }))
+
+    await useAuthStore.getState().logout()
+
+    expect(authorizations()).toEqual(['Token synthetic-token-A'])
+  })
+
   it('ends only this tab session when the stored one is another account', async () => {
     await secureSet('etebase_session', renewed(FP_B), { persist: true, owner: userA.id })
     syncLogoutMock.mockResolvedValue(new Response(null, { status: 401 }))

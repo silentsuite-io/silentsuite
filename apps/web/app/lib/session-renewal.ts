@@ -23,7 +23,7 @@ import { captureSessionBoundary, getAccountEpoch, isCurrentAccountEpoch } from '
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { replaceSessionIfEqual, secureGet } from '@/app/lib/secure-storage'
 import { getDeviceOwner, getSessionScope, readTabSession, type SessionScope } from '@/app/lib/session-scope'
-import { serverBase } from '@/app/lib/sync-session-identity'
+import { carriesRenewalGrant, serverBase } from '@/app/lib/sync-session-identity'
 
 // Loaded lazily, as elsewhere: pages that never sync must not load the SDK through this module.
 type Core = typeof import('@silentsuite/core')
@@ -180,7 +180,8 @@ async function renewStoredSession(account: Account, failedToken: string, scope: 
       return { token: stored.authToken, saved }
     }
     const grant = core.sessionRefreshToken(stored)
-    if (!grant) return null
+    // A grant from an earlier sign-in is never sent over plain http to another host.
+    if (!grant || !carriesRenewalGrant(stored.serverUrl)) return null
     const renewed = await core.refreshSession(stored.serverUrl, grant, { signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS) })
     if (!renewed) {
       // The grant is dead: drop it, only while the stored session is still the one this used.
