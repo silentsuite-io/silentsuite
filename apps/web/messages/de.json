@@ -60,6 +60,8 @@
     "mapTitle": "Kontaktkarte",
     "showCities": "Städte anzeigen",
     "planningTitle": "Planungsansicht",
+    "referralsTitle": "Freunde einladen",
+    "referrals": "Zeigt deinen Einladungscode unter Subscription. Gilt für diesen Browser.",
     "enableNotes": "Notizen aktivieren",
     "notesDescription": "Ende-zu-Ende-verschlüsselte Markdown-Notizen. Experimentell.",
     "notesChoiceIos": "Diese Auswahl wird für dieses Konto auf diesem iPhone gespeichert.",

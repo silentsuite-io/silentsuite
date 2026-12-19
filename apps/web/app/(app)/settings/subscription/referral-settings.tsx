@@ -2,10 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import { Button } from '@silentsuite/ui'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
-import { fetchReferralSummary, type ReferralSummary } from '@/app/lib/hosted-referrals'
+import { fetchReferralSummary, readReferralExperiment, type ReferralSummary } from '@/app/lib/hosted-referrals'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
-export function ReferralSettings({ account, epoch }: { account: string; epoch: number }) {
+/** Off by default: shown only after the Settings › Experimental switch, and Billing is not asked until then. */
+export function ReferralSettings(props: { account: string; epoch: number }) {
+  const [enabled, setEnabled] = useState(false)
+  useEffect(() => setEnabled(readReferralExperiment()), [])
+  return enabled ? <ReferralCard {...props} /> : null
+}
+
+function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
   const [summary, setSummary] = useState<ReferralSummary | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)

@@ -60,6 +60,8 @@
     "mapTitle": "Contacts map",
     "showCities": "Show cities",
     "planningTitle": "Planning view",
+    "referralsTitle": "Invite a friend",
+    "referrals": "Shows your invitation code under Subscription. This setting applies to this browser.",
     "enableNotes": "Enable Notes",
     "notesDescription": "End-to-end encrypted Markdown notes. Experimental.",
     "notesChoiceIos": "This choice is saved for this account on this iPhone.",

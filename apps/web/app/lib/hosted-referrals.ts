@@ -50,3 +50,19 @@ export async function fetchReferralSummary(fetcher: BillingV2Fetch, create: bool
     || !Number.isSafeInteger(body.earnedCount) || body.earnedCount < 0) return null
   return { eligible: body.eligible, code: body.code, pendingCount: body.pendingCount, earnedCount: body.earnedCount }
 }
+
+// Settings › Experimental switch (per browser, off by default) for the invitation card.
+const EXPERIMENT_KEY = 'silentsuite-experimental-referrals-v1'
+
+export function readReferralExperiment(): boolean {
+  try {
+    return localStorage.getItem(EXPERIMENT_KEY) === 'on'
+  } catch {
+    return false
+  }
+}
+
+export function writeReferralExperiment(enabled: boolean): void {
+  if (enabled) localStorage.setItem(EXPERIMENT_KEY, 'on')
+  else localStorage.removeItem(EXPERIMENT_KEY)
+}
