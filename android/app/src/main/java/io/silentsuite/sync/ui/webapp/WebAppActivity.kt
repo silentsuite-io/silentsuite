@@ -433,27 +433,11 @@ class WebAppActivity : BaseActivity() {
     private fun bundled(
         bundle: WebAppBundle, path: String, status: Int, reason: String,
         decorate: (InputStream) -> InputStream = { it },
-    ): WebResourceResponse {
-        val file = bundle.file(path) ?: return empty(404, "Not Found")
-        val headers = HashMap<String, String>()
-        headers["X-Content-Type-Options"] = "nosniff"
-        headers["Referrer-Policy"] = "no-referrer"
-        headers["Cache-Control"] = "no-store"
-        file.contentSecurityPolicy?.let { headers["Content-Security-Policy"] = it }
-        val stream = try { bundle.open(file) } catch (_: Exception) { return empty(404, "Not Found") }
-        return WebResourceResponse(file.contentType, if (isText(file.contentType)) "utf-8" else null, status, reason, headers, decorate(stream))
-    }
+    ): WebResourceResponse = WebBundleResponses.bundled(bundle, path, status, reason, decorate)
 
-    private fun isText(contentType: String) =
-        contentType.startsWith("text/") || contentType == "application/json" || contentType == "image/svg+xml"
+    private fun blocked() = WebBundleResponses.blocked()
 
-    private fun blocked() = empty(403, "Forbidden")
-
-    private fun empty(status: Int, reason: String) = WebResourceResponse(
-        "text/plain", "utf-8", status, reason,
-        mapOf("Content-Security-Policy" to "default-src 'none'", "Cache-Control" to "no-store"),
-        ByteArrayInputStream(ByteArray(0)),
-    )
+    private fun empty(status: Int, reason: String) = WebBundleResponses.empty(status, reason)
 
     private fun openInBrowser(uri: Uri) {
         try {

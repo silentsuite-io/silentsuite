@@ -18,6 +18,7 @@ import { AUTH_REFRESH_RETRY_MESSAGE, useAuthStore } from '@/app/stores/use-auth-
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { safeReturnTo } from '@/app/lib/login-return'
 import { androidBoundAccount, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
+import { adoptAndroidSession, androidSetupBridge, handOffSession } from '@/app/lib/android-setup'
 
 type LoginFormData = { email: string; password: string }
 
@@ -101,6 +102,21 @@ export default function LoginPage() {
     if (bound) setValue('email', bound)
   }, [setValue])
 
+  // An account made by the Android web sign-in already holds the session: its empty web home
+  // takes a copy once instead of asking for the password again.
+  useEffect(() => {
+    // Wait for the startup restore: a remembered session always wins.
+    if (!isAndroidBundle || isAuthenticated || isUnlock || isLoading) return
+    const bound = androidBoundAccount()
+    if (!bound) return
+    let cancelled = false
+    void adoptAndroidSession().then((adopted) => {
+      const state = useAuthStore.getState()
+      if (adopted && !cancelled && !state.isAuthenticated && !state.isLoading) return login(bound, '', undefined, true, adopted)
+    })
+    return () => { cancelled = true }
+  }, [isAuthenticated, isUnlock, isLoading, login])
+
   // The automatic restore gave up on a transient refresh problem: offer the
   // same restore again, as the app runs it at startup. The form stays usable.
   const showRestoreRetry = !isAuthenticated && (isRetryingRestore || error === AUTH_REFRESH_RETRY_MESSAGE)
@@ -116,6 +132,25 @@ export default function LoginPage() {
   }
 
   const onSubmit = async (data: LoginFormData) => {
+    // The Android sign-in screen: sign in once here and hand the session to the new account.
+    const setup = androidSetupBridge()
+    if (setup) {
+      try {
+        const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+        const result = await etebaseLogIn(data.email.trim(), data.password)
+        if (!result.accountFingerprint) throw new Error('fingerprint')
+        const outcome = await handOffSession(setup, {
+          username: data.email.trim(),
+          fingerprint: result.accountFingerprint,
+          savedSession: result.savedSession,
+        })
+        if (outcome === 'rejected') setError('email', { message: t('setupFailed') })
+      } catch {
+        // A cancelled 2FA step or wrong password: nothing was handed over.
+        setError('password', { message: t('setupSignInFailed') })
+      }
+      return
+    }
     if (!isLoginAllowedForAndroidAccount(data.email, androidAccount)) {
       setError('email', {
         message: androidAccount

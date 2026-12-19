@@ -49,7 +49,7 @@ internal object WebSettingsProtocol {
         openUnsyncedNotes, reportProblem, requestFeature, openLicenses,
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
-        openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
+        openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount, adoptSession;
 
         val syncRepair: Boolean get() = when (this) {
             resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings -> true

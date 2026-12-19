@@ -78,6 +78,23 @@ internal class WebSettingsActions(
 
     private val reminders = ReminderBridge(activity, profile)
     fun invalidateReminders() = reminders.invalidate()
+    /** The account's session for its own empty web home, or null. Shared rows only. */
+    fun adoptSession(row: ExactAccountIdentity): String? = runCatching {
+        val manager = AccountManager.get(activity)
+        val account = android.accounts.Account(row.name, row.type)
+        val evidence = io.silentsuite.sync.ui.setup.SharedSessionRows.Evidence(
+            manager.getUserData(account, AccountSettings.KEY_CREATION_ID), row.creationId,
+            AccountSettings.setupState(manager, account,
+                io.silentsuite.sync.ui.setup.PostLoginSetupMigration.isBootstrapped(activity)),
+            manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
+            AccountSettings.webHomeChoice(manager, account, row.creationId),
+        )
+        // The channel has already bound this view's profile to the exact row.
+        if (!io.silentsuite.sync.ui.setup.SharedSessionRows.allowsAdopt(evidence, profileBoundToRow = true, pageHasSession = false))
+            return@runCatching null
+        manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.takeIf { it.length <= ADOPT_SESSION_CHARS }
+    }.getOrNull()
+
     fun revokeReminders(row: ExactAccountIdentity) {
         reminders.invalidate()
         ReminderDelivery.disable(activity.applicationContext, ReminderDelivery.Owner(row, profile))
@@ -680,6 +697,8 @@ internal class WebSettingsActions(
                 WebSettingsProtocol.Operation.openDebugInfo -> done(open(DebugInfoActivity.newWebSettingsIntent(activity)))
                 WebSettingsProtocol.Operation.reviewRemoveAccount ->
                     done(open(AccountActivity.webSettingsIntent(activity, row, AccountActivity.WebSettingsDestination.REMOVAL)))
+                // Answered by the channel before admission, on the sign-in document only.
+                WebSettingsProtocol.Operation.adoptSession -> unavailable()
             }
         } catch (_: Exception) {
             done(false)
@@ -872,3 +891,6 @@ internal class WebSettingsActions(
             }
     }
 }
+
+/** Fits the Settings channel's reply limit with room for the envelope. */
+private const val ADOPT_SESSION_CHARS = 7000

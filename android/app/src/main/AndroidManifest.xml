@@ -349,6 +349,10 @@
             android:exported="false"
             />
         <activity
+            android:name=".ui.webapp.WebSignInActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false" />
+        <activity
             android:name=".ui.webapp.WebAppActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

@@ -593,6 +593,10 @@ class AppSettingsActivity : BaseActivity() {
                 if (!isEnabled) setSummary(R.string.settings_sync_summary_not_available)
                 setOnPreferenceClickListener {
                     val exact = exactSelectedAccount() ?: return@setOnPreferenceClickListener false
+                    if (sharesWebSession(exact)) {
+                        Snackbar.make(requireView(), R.string.shared_session_password_in_web, Snackbar.LENGTH_LONG).show()
+                        return@setOnPreferenceClickListener true
+                    }
                     startActivity(ChangeEncryptionPasswordActivity.newIntent(
                         requireContext(), exact, host.selectedCreationId!!))
                     true
@@ -600,7 +604,17 @@ class AppSettingsActivity : BaseActivity() {
             }
         }
 
+        /** See [io.silentsuite.sync.ui.setup.SharedSessionRows.allowsNativeCredentialChange]. */
+        private fun sharesWebSession(account: Account): Boolean = runCatching {
+            !io.silentsuite.sync.ui.setup.SharedSessionRows.allowsNativeCredentialChange(
+                AccountManager.get(requireContext()).getUserData(account, AccountSettings.KEY_SESSION_SHARED))
+        }.getOrDefault(true)
+
         private fun showLogin(account: Account, creationId: String) {
+            if (sharesWebSession(account)) {
+                Snackbar.make(requireView(), R.string.shared_session_sign_in_again, Snackbar.LENGTH_LONG).show()
+                return
+            }
             val target = runCatching { CredentialReplacement(requireContext(), account, creationId) }.getOrNull()
             if (target == null) {
                 Snackbar.make(requireView(), R.string.sign_in_again_failed, Snackbar.LENGTH_LONG).show()

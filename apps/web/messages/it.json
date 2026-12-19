@@ -18,6 +18,8 @@
     "retry": "Riprova"
   },
   "Login": {
+    "setupFailed": "Impossibile aggiungere questo account. Riprova.",
+    "setupSignInFailed": "Accesso non riuscito.",
     "invalidEmail": "Inserisci un indirizzo email valido.",
     "requiredPassword": "Inserisci la password.",
     "account": "Accedi come {account}, l’account selezionato nell’app.",

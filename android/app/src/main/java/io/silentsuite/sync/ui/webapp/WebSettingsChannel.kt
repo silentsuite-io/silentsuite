@@ -48,6 +48,7 @@ internal class WebSettingsChannel(
     private var resumed = false
     private var closed = false
     private var contactsWriterObserver: Job? = null
+    private var adoptedLoad = -1L
 
     fun register(scope: CoroutineScope) {
         WebViewCompat.addWebMessageListener(view, WebSettingsProtocol.BRIDGE, setOf(bundle.originUrl)) {
@@ -189,6 +190,18 @@ internal class WebSettingsChannel(
             loads.get() == document.load && isShippedPage(view.url, documentPaths) && currentRow()) {
             actions.revokeReminders(row)
             send(reply, id)
+            return
+        }
+        // An empty web home asks once per verified sign-in document for the account's own session.
+        // See SharedSessionRows.allowsAdopt; this never replaces a session the page holds.
+        if (request?.operation == Operation.adoptSession) {
+            val load = document?.load
+            val session = if (load != null && resumed && loads.get() == load && adoptedLoad != load &&
+                path(view.url) == bundle.startPath && isShippedPage(view.url, documentPaths) && currentRow())
+                actions.adoptSession(row) else null
+            if (session == null || load == null) return send(reply, id, error = Error.UNAVAILABLE)
+            adoptedLoad = load
+            send(reply, id, JSONObject().put("session", session))
             return
         }
         val route = path(view.url)

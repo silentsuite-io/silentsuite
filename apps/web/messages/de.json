@@ -18,6 +18,8 @@
     "retry": "Erneut versuchen"
   },
   "Login": {
+    "setupFailed": "Dieses Konto konnte nicht hinzugefügt werden. Versuche es erneut.",
+    "setupSignInFailed": "Anmeldung fehlgeschlagen.",
     "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
     "requiredPassword": "Gib dein Passwort ein.",
     "account": "Melde dich als {account} an. Dieses Konto ist in der App ausgewählt.",

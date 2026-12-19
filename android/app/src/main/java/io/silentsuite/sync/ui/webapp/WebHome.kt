@@ -51,6 +51,7 @@ internal object WebHome {
     }.getOrDefault(false)
 
     fun open(context: Context, row: ExactAccountIdentity): Boolean {
+        WebCalendar.get().repairShared(row)
         return canOpen(context, row) && WebCalendar.get().open(context, row, home = true)
     }
 

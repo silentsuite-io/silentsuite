@@ -139,6 +139,9 @@
     <string name="dashboard_detail_network">SilentSuite versucht es erneut, sobald eine Verbindung besteht.</string>
     <string name="dashboard_detail_authentication">Öffne die Kontoeinstellungen und wähle „Erneut anmelden“.</string>
     <string name="sign_in_again">Erneut anmelden</string>
+    <string name="web_sign_in">Mit der Web-App anmelden</string>
+    <string name="shared_session_sign_in_again">Melde dich ab und dann wieder an.</string>
+    <string name="shared_session_password_in_web">Ändere dein Passwort unter Einstellungen › Sicherheit.</string>
     <string name="sign_in_again_summary">Deine lokalen Änderungen bleiben erhalten, wenn du dieses Konto wieder verbindest.</string>
     <string name="sign_in_again_progress">Konto wird überprüft…</string>
     <string name="sign_in_again_success">Du bist wieder angemeldet.</string>

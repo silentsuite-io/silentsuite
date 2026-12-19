@@ -163,6 +163,9 @@
     <string name="dashboard_detail_network">SilentSuite will retry when a connection is available.</string>
     <string name="dashboard_detail_authentication">Open account settings and choose Sign in again.</string>
     <string name="sign_in_again">Sign in again</string>
+    <string name="web_sign_in">Sign in with the web app</string>
+    <string name="shared_session_sign_in_again">Sign out, then sign in again.</string>
+    <string name="shared_session_password_in_web">Change your password in Settings › Security.</string>
     <string name="sign_in_again_summary">Keep your local changes while you reconnect this account.</string>
     <string name="sign_in_again_progress">Checking your account…</string>
     <string name="sign_in_again_success">Signed in again.</string>

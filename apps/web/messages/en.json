@@ -18,6 +18,8 @@
     "retry": "Try again"
   },
   "Login": {
+    "setupFailed": "This account could not be added. Try again.",
+    "setupSignInFailed": "Sign-in failed.",
     "invalidEmail": "Please enter a valid email address",
     "requiredPassword": "Password is required",
     "account": "Sign in as {account}, the account selected in the app.",

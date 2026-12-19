@@ -86,6 +86,7 @@ export interface AndroidSettingsArgs {
   openSchedulingDiagnostics: NoArgs
   openDebugInfo: NoArgs
   reviewRemoveAccount: NoArgs
+  adoptSession: NoArgs
 }
 
 export type AndroidSettingsOperation = keyof AndroidSettingsArgs
@@ -191,6 +192,8 @@ const androidSettingsResults = {
     calendar: z.string(), tasks: z.string(), destination: z.enum(['calendar', 'tasks']).optional(),
   }).strict(),
   beginReminders: z.object({ lease: z.string().uuid() }).strict(),
+  // The account's own session for an empty web home of an account made by the web sign-in.
+  adoptSession: z.object({ session: z.string().max(7000).regex(/^[A-Za-z0-9_\-+/=]+$/) }).strict(),
   // Web → native returns the token that the bound view must settle.
   beginNotesHandoff: z.object({ attemptId: z.string().uuid() }).strict().nullable(),
 }
