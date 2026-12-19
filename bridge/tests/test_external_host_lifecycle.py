@@ -109,3 +109,31 @@ def test_replaced_login_blocks_cycle_before_provider_construction(monkeypatch):
         host.run_scope(None, scope, store, current=lambda: True, session_binding="second")
     host.CalDAVProvider.assert_not_called()
     journal.password.assert_not_called()
+
+
+def test_session_binding_survives_renewal_but_not_a_new_sign_in(tmp_path, monkeypatch):
+    import hashlib
+
+    from silentsuite_bridge import config, session_renewal
+    from silentsuite_bridge.radicale.creds import Credentials
+
+    path = str(tmp_path / "credentials.json")
+    monkeypatch.setattr(config, "CREDS_FILE", path)
+    monkeypatch.setattr(host.etebase_transport, "restore", lambda *_args, **_kwargs: object())
+    creds = Credentials(path)
+    creds.set_etebase("u@example.com", "session-1", "https://server.test", "grant-1")
+    creds.save()
+    account, server, current, binding = host._session("u@example.com", Credentials(path))
+    assert isinstance(account, session_renewal.RenewingAccount)
+    assert server == "https://server.test" and current()
+    # Bindings written before renewal existed stay valid.
+    assert binding == hashlib.sha256(b"session-1").hexdigest()
+    creds = Credentials(path)
+    creds.update_session("u@example.com", "session-2", "grant-2")
+    creds.save()
+    assert current()
+    assert host._session("u@example.com", Credentials(path))[3] == binding
+    creds = Credentials(path)
+    creds.set_etebase("u@example.com", "session-3", "https://server.test")
+    creds.save()
+    assert not current()

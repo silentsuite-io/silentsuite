@@ -303,7 +303,7 @@ To sign out on this computer and keep the local cache for a future sign-in, choo
 silentsuite-bridge --logout work@example.com
 ```
 
-The server session remains valid until it expires or is revoked separately.
+This also ends the session on the server when the server can be reached.
 
 To fully remove one account's local bridge data, including its decrypted local cache:
 

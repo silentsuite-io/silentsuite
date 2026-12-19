@@ -19,6 +19,7 @@ import hashlib
 import http.client
 import json
 import logging
+import os
 import re
 import struct
 from datetime import date, datetime, timedelta, timezone
@@ -109,6 +110,12 @@ def xchacha_open(key, sealed, associated):
     return ChaCha20Poly1305(hchacha20(key, nonce[:16])).decrypt(bytes(4) + nonce[16:], sealed[24:], associated)
 
 
+def xchacha_seal(key, plaintext, associated):
+    """Inverse of ``xchacha_open`` with a fresh random nonce."""
+    nonce = os.urandom(24)
+    return nonce + ChaCha20Poly1305(hchacha20(key, nonce[:16])).encrypt(bytes(4) + nonce[16:], plaintext, associated)
+
+
 STORAGE_KEY = hashlib.blake2b(
     b"", digest_size=32, key=bytes(32), salt=struct.pack("<Q", 1) + bytes(8), person=b"Stor    " + bytes(8)
 ).digest()
@@ -168,9 +175,9 @@ def _request(endpoint, method, path, body=None, *, api=API, expected=200):
     return json.loads(data.decode("utf-8"))
 
 
-def _scheduler_grants(endpoint, collection_uid):
+def _scheduler_grants(call, collection_uid):
     """The owner's scheduling shares that cover ``collection_uid``."""
-    grants = _request(endpoint, "GET", "/grants")["grants"]
+    grants = call("GET", "/grants")["grants"]
     covering = []
     for grant in grants:
         sources = grant.get("sources") or [{"uid": grant.get("sourceUid")}]
@@ -400,8 +407,13 @@ def report_upload(account, item_mgr, collection_uid, items):
     try:
         if not items or len(items) > MAX_CHANGED:
             return
-        endpoint = session_endpoint(account)
-        grants = _scheduler_grants(endpoint, collection_uid)
+        from . import session_renewal
+
+        def call(method, path, body=None):
+            # A 401 renews the session once and re-sends this request.
+            return session_renewal.token_request(account, lambda endpoint: _request(endpoint, method, path, body))
+
+        grants = _scheduler_grants(call, collection_uid)
         if not grants:
             return
         # Report busy time only to shares whose calendars the owner approved.
@@ -435,7 +447,7 @@ def report_upload(account, item_mgr, collection_uid, items):
                 "changed": changed,
                 "intervals": busy_intervals(versions, grant["zone"]),
             }
-            _request(endpoint, "POST", f"/grants/{grant['id']}/busy-add", body)
+            call("POST", f"/grants/{grant['id']}/busy-add", body)
         except _Skip:
             logger.info("Scheduling share busy time not updated: events not reportable")
         except _Refused as refused:
