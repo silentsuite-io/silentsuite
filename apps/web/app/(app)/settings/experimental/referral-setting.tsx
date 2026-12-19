@@ -11,7 +11,13 @@ export function ReferralSetting() {
   // Read after mount: both values come from browser storage.
   const [enabled, setEnabled] = useState<boolean | null>(null)
   const [failed, setFailed] = useState(false)
-  useEffect(() => setEnabled(isHostedBillingAccount() ? readReferralExperiment() : null), [])
+  useEffect(() => {
+    // Follows a change made in another tab.
+    const read = () => setEnabled(isHostedBillingAccount() ? readReferralExperiment() : null)
+    read()
+    window.addEventListener('storage', read)
+    return () => window.removeEventListener('storage', read)
+  }, [])
   if (enabled === null) return null
 
   const toggle = () => {

@@ -8,7 +8,13 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 /** Off by default: shown only after the Settings › Experimental switch, and Billing is not asked until then. */
 export function ReferralSettings(props: { account: string; epoch: number }) {
   const [enabled, setEnabled] = useState(false)
-  useEffect(() => setEnabled(readReferralExperiment()), [])
+  useEffect(() => {
+    // Turning the switch off in another tab hides an open card too.
+    const read = () => setEnabled(readReferralExperiment())
+    read()
+    window.addEventListener('storage', read)
+    return () => window.removeEventListener('storage', read)
+  }, [])
   return enabled ? <ReferralCard {...props} /> : null
 }
 
@@ -33,7 +39,7 @@ function ReferralCard({ account, epoch }: { account: string; epoch: number }) {
   if (!summary || (!summary.eligible && !summary.pendingCount && !summary.earnedCount)) return null
 
   async function createCode() {
-    if (!ownsPage() || creating.current) return
+    if (!ownsPage() || creating.current || !readReferralExperiment()) return
     creating.current = true
     setBusy(true)
     setMessage('')

@@ -27,6 +27,19 @@ it('stays hidden and does not ask Billing until the Experimental switch is on', 
   expect(fetcher).not.toHaveBeenCalled()
 })
 
+it('hides an open card and asks Billing for nothing more once another tab turns the switch off', async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json(summary))
+  vi.stubGlobal('fetch', fetcher)
+  const { container } = render(<ReferralSettings account="alice" epoch={1} />)
+  const button = await screen.findByRole('button', { name: 'Get invitation code' })
+  writeReferralExperiment(false)
+  fireEvent.click(button)
+  await act(async () => {})
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'silentsuite-experimental-referrals-v1' })) })
+  expect(container).toBeEmptyDOMElement()
+})
+
 it('creates only on request, retries the request, and copies a fragment link or the code', async () => {
   const fetcher = vi.fn().mockResolvedValueOnce(Response.json(summary))
     .mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(Response.json({ ...summary, code }))
