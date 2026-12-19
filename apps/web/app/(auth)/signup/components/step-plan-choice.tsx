@@ -63,7 +63,7 @@ export function StepPlanChoice({ busy, freeLocked, error, onFree, onPremium, onB
         <section aria-labelledby="signup-plan-premium" className={`${card} border-[rgb(var(--primary))]`}>
           <div className="flex items-center justify-between gap-2">
             <h3 id="signup-plan-premium" className="text-lg font-semibold text-[rgb(var(--foreground))]">Premium</h3>
-            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">Recommended</span>
+            <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-400">Recommended</span>
           </div>
           <p className="mb-4 text-sm text-[rgb(var(--muted))]">Paid yearly.</p>
           <Button type="button" className="w-full" disabled={busy} onClick={onPremium}>{busy ? 'Loading…' : 'Get Premium now'}</Button>
