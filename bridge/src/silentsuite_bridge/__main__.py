@@ -1549,7 +1549,6 @@ def main():
         result = logout_account(sys.argv[idx + 1])
         if result.existed:
             print(f"Logged out {result.username} on this computer. Local cache was retained.")
-            print("The server session remains valid until it expires or is revoked separately.")
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:
