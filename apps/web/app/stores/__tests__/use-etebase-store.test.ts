@@ -926,6 +926,27 @@ describe('useEtebaseStore.initialize incremental domain loading', () => {
     await starting
   })
 
+  it('opens one held record a replay names without waiting for kept changes to return', async () => {
+    await primeSuccessfulRestore()
+    coreMock.listItems.mockResolvedValue({ items: [], stoken: null, done: true })
+    let returnKept!: () => void
+    keptMock.restoreKeptChanges.mockClear()
+    keptMock.restoreKeptChanges.mockImplementationOnce(() => new Promise((resolve) => {
+      returnKept = () => resolve({ restored: 1, unreadable: 0, unreadableIds: [], changedIds: [] })
+    }))
+
+    const starting = useEtebaseStore.getState().initialize()
+    await vi.waitFor(() => expect(keptMock.restoreKeptChanges).toHaveBeenCalledTimes(1))
+    // Precondition: the account is published and its kept changes are still returning.
+    expect(useEtebaseStore.getState().account).toEqual({ id: 'account' })
+    // A replay holds the replay lock the return needs, so the record it names opens at once.
+    const opening = openHeldNoteRecords({ id: 'record-1', rev: 1 })
+    expect(await Promise.race([opening, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 1000))])).toEqual([])
+
+    returnKept()
+    await starting
+  })
+
   it('reports kept changes of this account that did not open (#1267)', async () => {
     await primeSuccessfulRestore()
     coreMock.listItems.mockResolvedValue({ items: [], stoken: null, done: true })
