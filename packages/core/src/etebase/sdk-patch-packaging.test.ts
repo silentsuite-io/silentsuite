@@ -95,4 +95,20 @@ describe('etebase SDK patch packaging contract', () => {
       expect(source.match(/\b\w+\.verify\(\)[;,]/g)?.length, build).toBe(3);
     }
   });
+
+  // Session renewal: every build asks for a renewable login, saves and restores the grant with
+  // the session, and re-sends a Token request once after a 401 when the app renews it.
+  it('patches every shipped SDK build with renewable login and the one-shot renewal', () => {
+    const sdkRoot = resolve(dirname(createRequire(import.meta.url).resolve('etebase')), '../..');
+    for (const build of ['dist/lib/Etebase.js', 'dist/lib-cjs/Etebase.js', 'dist/umd/Etebase.js']) {
+      const source = readFileSync(resolve(sdkRoot, build), 'utf8');
+      expect(source.match(/refreshToken: ?this\.refreshToken/g)?.length, build).toBe(1);
+      expect(source.match(/\.refreshToken ?= ?"string" ?== ?typeof|\.refreshToken = typeof/g)?.length, build).toBe(2);
+    }
+    for (const build of ['dist/lib/OnlineManagers.js', 'dist/lib-cjs/OnlineManagers.js', 'dist/umd/Etebase.js']) {
+      const source = readFileSync(resolve(sdkRoot, build), 'utf8');
+      expect(source.match(/refreshable: ?"true"/g)?.length, build).toBe(1);
+      expect(source.match(/constructor\.sessionRenewer/g)?.length, build).toBe(1);
+    }
+  });
 });
