@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, useState, type Ref } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { flushSync } from 'react-dom'
 import { ChevronDown, Plus } from 'lucide-react'
 import { useTranslations } from 'next-intl'
@@ -35,13 +35,40 @@ interface NewNoteButtonProps {
   onCreateIn: (notebookId: string) => void
   /** Where focus goes when the list closes and the notebook part cannot take it. */
   onFocusLost: () => void
+  /** In the note's row on a phone: the "+" and the notebook part only, so the save state keeps its room. The name stays for screen readers. */
+  compact?: boolean
+}
+
+/**
+ * Wraps a New note that is drawn only part of the time and tells, as it unmounts, whether focus
+ * was inside it. React's focus events bubble out of the open notebook list too, though that
+ * list is a portal. The report is made while the nodes are still in the page, before a browser
+ * drops focus from them.
+ */
+export function FocusReporter({ children, onUnmount }: { children: ReactNode; onUnmount: (hadFocus: boolean) => void }) {
+  const inside = useRef(false)
+  const report = useRef(onUnmount)
+  useLayoutEffect(() => {
+    report.current = onUnmount
+  })
+  useLayoutEffect(() => {
+    const tracked = inside
+    return () => report.current(tracked.current)
+  }, [])
+  return (
+    // No box of its own: the wrapper only listens.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div className="contents" onFocus={() => { inside.current = true }} onBlur={() => { inside.current = false }}>
+      {children}
+    </div>
+  )
 }
 
 /**
  * New note in two parts: one creates a note where New note's rule says, the other names that
  * notebook and opens a list of the writable ones, where a choice creates one note there.
  */
-export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost }: NewNoteButtonProps) {
+export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline, creating, target, notebooks, atLimitFor, defaultId, offlineNoticeId, onCreate, onCreateIn, onFocusLost, compact = false }: NewNoteButtonProps) {
   const t = useTranslations('Notes')
   const targetId = useId()
   const pickerId = useId()
@@ -66,8 +93,11 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
 
   const focusOpener = () => {
     const opener = openerRef.current
-    if (opener && !opener.disabled) opener.focus()
-    else onFocusLost()
+    if (opener && !opener.disabled) {
+      opener.focus()
+      // A browser refuses to focus a button that is hidden, as the page header's is on a phone with a note open.
+      if (document.activeElement !== opener) onFocusLost()
+    } else onFocusLost()
   }
   const close = () => {
     // Collapsed on the page before focus returns: a screen reader reads the state as focus arrives.
@@ -121,8 +151,8 @@ export function NewNoteButton({ mainRef, canCreate, loading, canWrite, isOnline,
           className={`${PART_CLASS} px-3 max-md:min-w-[44px] max-md:px-2 ${showPart ? 'rounded-l-lg' : 'rounded-lg'}`}
         >
           <Plus className="h-4 w-4 shrink-0" />
-          {/* Below 360px the header has room for the "+" only; the name stays. */}
-          <span className="whitespace-nowrap max-[359px]:sr-only">{t('newNote')}</span>
+          {/* Below 360px the header has room for the "+" only; in the note's row on a phone so does the save state. The name stays. */}
+          <span className={`whitespace-nowrap ${compact ? 'max-md:sr-only' : 'max-[359px]:sr-only'}`}>{t('newNote')}</span>
         </button>
         {showPart && (
           <button

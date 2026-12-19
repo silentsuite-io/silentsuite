@@ -83,6 +83,13 @@ The right part opens a list of the notebooks you can write to (**New note in**),
 
 Select a note in the list to open it. The list shows the most recently edited notes first, and each row shows when its note was last edited.
 
+On a phone, an open note takes the whole screen, with these parts:
+
+- **Back, the title, Preview and the note's menu share one bar** at the top, with **Preview** as an eye icon and **Note actions** ("...") at the right. The bar stays there while you scroll the note, also with the on-screen keyboard open, so you can switch to the preview or open the menu from any line. The first row, with the **Notes** heading, the notebooks button and **New note**, is hidden until you go back.
+- **New note** sits at the right end of the row with the notebook menu, as a "+" and the button for its notebook, while a note is open. Its name is still **New note** for a screen reader.
+
+The title shows one line, ending in "..." when it is longer. Select it to show the whole title over the rows below it. Select anywhere else, or press Escape or Enter, to close it again; typing in it opens it again. This also works for a read-only note and on a computer. Enter adds no line break to a title, and a line break you paste becomes a space.
+
 The editor highlights Markdown as you type and continues lists and quotes when you press Enter. Tab and Shift+Tab indent and outdent the current line or the selected lines. The undo history survives switching to the preview and back. It starts again when the editor takes in a newer version of the note's text saved somewhere else, so undo cannot bring back the text that version replaced. Press Ctrl+F (Cmd+F on macOS) to find or replace text inside the note.
 
 In a window about 768 pixels wide or wider, the editor and the preview keep a line of text to about 73 characters and align it to the left, so a wide window does not stretch lines across the screen. Phone layouts keep the full width.
@@ -101,9 +108,9 @@ Images and other files cannot be added to a note yet. In these cases the note do
 
 Text files dropped on their own go in where you drop them. When you paste an image or a file that comes with text, such as its name or web address, the text goes in, as with any paste of text. Dragging an image from a web page works the same way in browsers that send its address as text, such as Firefox.
 
-Browser spellcheck is turned off in the title and the body, and autocorrect and writing suggestions are turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note**, the label or phone button that names the selected notebooks, and the lists those buttons open, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar and the notebook menu are not marked this way.
+Browser spellcheck and writing suggestions are turned off in the title and the body, and autocorrect is turned off in the body, because those features can send your text to third-party services. For the same reason, the note list, the title, the body, and the preview ask the browser not to translate them. So do the notebook name on **New note**, the label or phone button that names the selected notebooks, and the lists those buttons open, whose **Find a notebook** field also has spellcheck and autocorrect turned off. Notebook names in the sidebar and the notebook menu are not marked this way.
 
-Notes in a read-only notebook open read-only and have no **Delete** button. On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
+Notes in a read-only notebook open read-only and have no **Delete note** item in the note's menu. On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 
 ## Move a Note
 
@@ -265,7 +272,7 @@ Other apps that use the same notes format may overwrite a newer version without 
 
 ## Preview Markdown
 
-Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** and **Delete** show as icons only.
+Select **Preview** to show the note rendered, and select it again to return to editing. On a narrow screen, such as a phone's, **Preview** shows as an icon only. On a phone with a note open, **Preview** sits in the bar at the top, to the right of the title, and **Note actions** ("...") sits beside it. On a computer, both are in the row with the notebook menu.
 
 The preview sets headings 1 to 6 apart from body text, and it keeps lines to the same width as the editor. A table or a code block wider than that scrolls sideways inside its own box.
 
@@ -308,7 +315,7 @@ Search ignores case and accents: "cafe" finds "Café", and "strasse" finds "Stra
 ## Delete a Note
 
 1. Open the note.
-2. Select **Delete** in the row below the title.
+2. Select **Note actions** ("..."), then **Delete note…**. The menu is at the right of the bar at the top on a phone and in the row with the notebook menu on a computer.
 3. Confirm with **Delete note**.
 
 The deletion syncs to your other devices. If the note changed somewhere else after this browser loaded it, nothing is deleted and the note stays in the list; no message says why. The server keeps the note's earlier versions, encrypted; see [What the Server Sees in Notes](./notes-server-sees.md#deleting).
@@ -322,15 +329,16 @@ In the web app, you can link a note to one or more contacts. The note then lists
 To link contacts:
 
 1. Open the note.
-2. Select **Link contacts**, below the row with **Preview** and **Delete**.
+2. Select **Note actions** ("..."), then **Link contacts…**.
 3. Check the contacts to link. **Search contacts** narrows the list. The list shows contacts in address books that are not hidden, except those already linked to the note.
 4. Select the button that counts the contacts you checked, such as **Link 2 contacts**.
 
-Linked contacts appear next to **Link contacts**. Select one to open it in Contacts. To remove a link, select the **X** beside the contact. Linking and removing a link change neither the note nor the contact.
+Linked contacts appear under the title, only when the note has some. Select one to open it in Contacts. To remove a link, select the **X** beside the contact. Linking and removing a link change neither the note nor the contact.
 
 - Links are private to your account. They are kept in a separate encrypted collection that the web app never shares, so people you share a notebook or address book with do not see them. You can also link notes and contacts that others shared with you, including read-only ones.
 - Links are in the web app only, while Notes is turned on in this browser. The Android app and the [SilentSuite Bridge](./apps/dav-bridge.md) do not show them.
-- Linking and removing a link need a connection. On the hosted service, they also need an active subscription. While either is missing, **Link contacts** is turned off and the **X** buttons are hidden.
+- Linking and removing a link need a connection. On the hosted service, they also need an active subscription. While either is missing, **Link contacts…** is turned off in the menu and the **X** buttons are hidden.
+- On the Free plan, the menu item reads **Link contacts** with a **Premium** tag and goes to **Compare plans**. In the iOS app, which has no plans page, it is turned off and says "Link notes to contacts with Premium." A Free account does not see linked contacts under the title, even for links made during an earlier Premium period; they show again with Premium.
 - A note does not show links to contacts in hidden address books.
 - If links cannot be loaded, the note shows **Could not load links.** with a **Reload links** button.
 - Exports leave links out: the Markdown files and the `.vcf` file do not mention them.
