@@ -30,7 +30,12 @@ async function deviceKey(current: () => boolean) {
   return devicePurposeKey(REMINDER_KEY, server, accountFingerprint, expires, active, async (session, identity) => {
     const { restoreSession } = await import('@silentsuite/core')
     const saved = await restoreSession(server, session)
-    if (!active() || !saved.authToken || saved.serverUrl !== server || saved.authToken !== account.authToken) return null
+    if (!active() || !saved.authToken || saved.serverUrl !== server) return null
+    // A session another tab renewed (same account and server, newer token) is adopted, not refused.
+    if (saved.authToken !== account.authToken) {
+      const { adoptStoredSession } = await import('./session-renewal')
+      if (!await adoptStoredSession(account, saved) || !active()) return null
+    }
     // Hosted sessions learn this via syncLoginIdentity. Self-hosted sessions
     // may need to bootstrap it once, using the restored session's own server.
     if (identity || owner !== null) return identity

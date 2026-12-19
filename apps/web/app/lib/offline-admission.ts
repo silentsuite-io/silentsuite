@@ -87,8 +87,14 @@ function deviceContext() {
   const matches = async (session: string) => {
     const { getAccountFingerprint, restoreSession } = await import('@silentsuite/core')
     const saved = await restoreSession(server, session)
-    return saved.authToken && saved.serverUrl === server && saved.authToken === account.authToken
-      && getAccountFingerprint(saved) === accountFingerprint ? saved : null
+    if (!saved.authToken || saved.serverUrl !== server || getAccountFingerprint(saved) !== accountFingerprint) return null
+    // Another tab may have renewed this session: same account and server, newer token. Adopt it
+    // (under the renewal lock, while still stored) instead of treating the copy as someone else's.
+    if (saved.authToken !== account.authToken) {
+      const { adoptStoredSession } = await import('./session-renewal')
+      if (!await adoptStoredSession(account, saved)) return null
+    }
+    return saved.authToken === account.authToken ? saved : null
   }
   return { eligible, matches, owner, server, accountFingerprint, androidBinding, prefix, deadline }
 }

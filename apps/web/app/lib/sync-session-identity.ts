@@ -11,8 +11,9 @@ export async function fetchWhoami(serverUrl: string, token: string, options?: Re
   return typeof result === 'string' ? null : result
 }
 
-// A rejected token must never trigger cached admission.
-export async function checkWhoami(serverUrl: string, token: string, options?: RequestInit): Promise<SessionIdentity | 'unavailable' | 'refused' | 'invalid'> {
+// A rejected token must never trigger cached admission. 'expired' is a 401 (the session may be
+// renewable); 'refused' is a 403.
+export async function checkWhoami(serverUrl: string, token: string, options?: RequestInit): Promise<SessionIdentity | 'unavailable' | 'expired' | 'refused' | 'invalid'> {
   let res: Response
   try {
     res = await fetch(`${serverBase(serverUrl)}/api/v1/authentication/whoami/`, {
@@ -24,7 +25,8 @@ export async function checkWhoami(serverUrl: string, token: string, options?: Re
     if (error instanceof DOMException && error.name === 'AbortError') return 'invalid'
     return 'unavailable'
   }
-  if (res.status === 401 || res.status === 403) return 'refused'
+  if (res.status === 401) return 'expired'
+  if (res.status === 403) return 'refused'
   if (!res.ok) return 'invalid'
   try {
     const body: unknown = await res.json()

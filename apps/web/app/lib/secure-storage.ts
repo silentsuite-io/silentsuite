@@ -25,7 +25,7 @@ import { clearReminderGeneration } from '@/app/lib/notification-alarms'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { captureSessionBoundary, readLogoutGeneration } from '@/app/lib/account-epoch'
 import { withAccountStorageGuard } from '@/app/lib/account-storage-guard'
-import { NAME_STORE_KEYS, getDeviceOwner, getSessionScope, isSessionIdentity, readTabSession, readTabSessionWithIdentity, removeTabSession, setSessionScope, tabSessionChangeCount, writeTabSession, type SessionIdentity } from '@/app/lib/session-scope'
+import { NAME_STORE_KEYS, getDeviceOwner, getSessionScope, isSessionIdentity, readTabSession, readTabSessionOwner, readTabSessionWithIdentity, removeTabSession, setSessionScope, tabSessionChangeCount, writeTabSession, type SessionIdentity } from '@/app/lib/session-scope'
 
 const DB_NAME = 'silentsuite-secure'
 const DB_VERSION = 1
@@ -853,4 +853,68 @@ export async function migrateFromLocalStorage(): Promise<void> {
 
   // Mark migration as complete
   localStorage.setItem('silentsuite-storage-migrated', '1')
+}
+
+/**
+ * Replace the session this tab reads (same scope rules as secureGet) with `next`, only while it is
+ * still exactly `expected` and `current()` holds; the check and the write share one transaction for
+ * the durable copy. Owner and identity stay as they are and no purpose key is revoked: a renewed
+ * session is the same server session with rotated credentials, so keys bound to it stay valid.
+ * Resolves false when nothing was written.
+ */
+export async function replaceSessionIfEqual(expected: string, next: string, current: () => boolean, scope = getSessionScope()): Promise<boolean> {
+  if (scope === 'tab') {
+    if (!current()) return false
+    const record = readTabSessionWithIdentity()
+    if (!record || record.session !== expected) return false
+    try {
+      writeTabSession(next, readTabSessionOwner(), record.identity, readLogoutGeneration())
+    } catch {
+      return false
+    }
+    return readTabSession() === next && current()
+  }
+  if (scope !== 'device') return false
+  // An explicit device scope before this tab's scope is set (desktop and iOS restore) has no owner yet.
+  const owner = getSessionScope() === 'device' ? getDeviceOwner() : null
+  return serialized(async () => {
+    try {
+      const snapshot = await readStoredSnapshotNow()
+      const seen = snapshot.record
+      if (!current() || (typeof seen !== 'string' && !isWrappedSession(seen))) return false
+      if (owner !== null && snapshot.owner !== owner) return false
+      if (await storedPlaintext(seen, snapshot.key) !== expected) return false
+      const { record, key } = await wrapSession(next)
+      let written = false
+      await withCommittedStore(store => withAccountStorageGuard(store, current, () => {
+        const req = store.get(SESSION_KEY)
+        req.onsuccess = () => {
+          if (!current() || !isSameWrite(req.result, seen)) return
+          store.put(record, SESSION_KEY)
+          store.put(key, SESSION_WRAP_KEY)
+          written = true
+        }
+      }))
+      return written
+    } catch {
+      return false
+    }
+  })
+}
+
+/**
+ * The durable session as stored right now for `owner` (null: no owner check), read after every
+ * durable change issued before this call and before any issued after it, without the sign-out
+ * boundary check: sign-out reads the latest session it is ending before its cleanup deletes it.
+ */
+export function readStoredSessionForSignOut(owner: string | null): Promise<string | null> {
+  return serialized(async () => {
+    try {
+      const snapshot = await readStoredSnapshotNow()
+      if (snapshot.record === undefined || (owner !== null && snapshot.owner !== owner)) return null
+      return await storedPlaintext(snapshot.record, snapshot.key)
+    } catch {
+      return null
+    }
+  })
 }

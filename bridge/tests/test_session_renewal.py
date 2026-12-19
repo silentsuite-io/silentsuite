@@ -1,0 +1,514 @@
+"""Session renewal after HTTP 401: saved-session rewrite, locked compare-and-swap, retry once."""
+
+import base64
+import json
+import threading
+import time
+
+import msgpack
+import pytest
+
+from silentsuite_bridge import accounts, etebase_transport, scheduler_busy, session_renewal
+from silentsuite_bridge.radicale.creds import Credentials
+
+SERVER = "https://server.test"
+OLD, NEW, OTHER = "A" * 40, "B" * 40, "C" * 40
+
+
+def blob(token, server=SERVER):
+    data = {"version": 1, "key": b"\x01" * 32, "user": {"username": "u"}, "serverUrl": server, "authToken": token}
+    sealed = scheduler_busy.xchacha_seal(scheduler_busy.STORAGE_KEY, msgpack.packb(data, use_bin_type=True), bytes([1]))
+    outer = msgpack.packb({"version": 1, "encryptedData": sealed}, use_bin_type=True)
+    return base64.urlsafe_b64encode(outer).rstrip(b"=").decode()
+
+
+def inner(stored):
+    return session_renewal._open(session_renewal._sdk_blob(stored)[0])[1]
+
+
+@pytest.fixture()
+def creds_path(tmp_path):
+    path = str(tmp_path / "credentials.json")
+    creds = Credentials(path)
+    creds.set_etebase("u@example.com", blob(OLD), SERVER, "grant-1")
+    creds.save()
+    return path
+
+
+class FakeServer:
+    """Answers whoami / refresh_session / logout like the server's renewal contract."""
+
+    def __init__(self, refresh=(200, {"token": NEW, "refreshToken": "grant-2"}), whoami=401, during=None):
+        self.calls = []
+        self.refresh, self.whoami, self.during = refresh, whoami, during
+
+    def __call__(self, base, method, path, authorization, timeout):
+        self.calls.append((path, authorization))
+        if path == "whoami/":
+            return self.whoami, b""
+        if path == "refresh_session/":
+            if self.during:
+                self.during()
+            if isinstance(self.refresh, Exception):
+                raise self.refresh
+            status, body = self.refresh
+            return status, msgpack.packb(body)
+        return 204, b""
+
+    def paths(self):
+        return [path for path, _ in self.calls]
+
+
+def test_seal_is_the_inverse_of_open_and_keeps_everything_but_the_token():
+    stored = blob(OLD)
+    renewed = session_renewal.with_session_token(stored, NEW)
+    assert renewed != stored
+    assert session_renewal.session_token(renewed) == NEW
+    before, after = inner(stored), inner(renewed)
+    before.pop("authToken"), after.pop("authToken")
+    assert before == after
+    # The SDK's own reader (used for raw requests) sees the new token.
+    outer = msgpack.unpackb(base64.urlsafe_b64decode(renewed + "=" * (-len(renewed) % 4)))
+    data = msgpack.unpackb(scheduler_busy.xchacha_open(scheduler_busy.STORAGE_KEY, outer["encryptedData"], bytes([1])))
+    assert data["authToken"] == NEW
+
+
+def test_mtls_wrapper_survives_the_rewrite():
+    stored = etebase_transport._SESSION_PREFIX + json.dumps([SERVER, blob(OLD)], separators=(",", ":"))
+    renewed = session_renewal.with_session_token(stored, NEW)
+    assert renewed.startswith(etebase_transport._SESSION_PREFIX)
+    assert json.loads(renewed[len(etebase_transport._SESSION_PREFIX):])[0] == SERVER
+    assert session_renewal.session_token(renewed) == NEW
+
+
+def test_renewal_rotates_the_pair_and_keeps_report_ownership(creds_path, monkeypatch):
+    before = Credentials(creds_path)
+    generation, binding = before.report_generation("u@example.com"), before.session_binding("u@example.com")
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+
+    renewed = session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path)
+
+    after = Credentials(creds_path)
+    assert after.get_etebase("u@example.com") == renewed
+    assert session_renewal.session_token(renewed) == NEW
+    assert after.get_refresh_token("u@example.com") == "grant-2"
+    assert after.report_generation("u@example.com") == generation
+    assert after.session_binding("u@example.com") == binding
+    assert server.calls == [("refresh_session/", "Refresh grant-1")]
+
+
+def test_a_new_sign_in_changes_the_binding_and_drops_the_old_grant(creds_path):
+    creds = Credentials(creds_path)
+    binding = creds.session_binding("u@example.com")
+    creds.set_etebase("u@example.com", blob(OTHER), SERVER)
+    assert creds.session_binding("u@example.com") != binding
+    assert creds.get_refresh_token("u@example.com") is None
+
+
+def test_another_holder_already_renewed_so_the_stored_token_is_adopted_offline(creds_path, monkeypatch):
+    creds = Credentials(creds_path)
+    creds.update_session("u@example.com", blob(OTHER), "grant-9")
+    creds.save()
+    monkeypatch.setattr(session_renewal, "_auth_call", pytest.fail)
+    assert session_renewal.session_token(session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path)) == OTHER
+
+
+@pytest.mark.parametrize("change", ["signed_out", "other_server", "no_grant"])
+def test_no_network_call_without_an_entry_for_this_principal(creds_path, monkeypatch, change):
+    creds = Credentials(creds_path)
+    if change == "signed_out":
+        creds.delete("u@example.com")
+    elif change == "other_server":
+        creds.set_etebase("u@example.com", blob(OLD), "https://other.test", "grant-1")
+    else:
+        creds.update_session("u@example.com", blob(OLD), None)
+    creds.save()
+    monkeypatch.setattr(session_renewal, "_auth_call", pytest.fail)
+    assert session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path) is None
+
+
+def test_refused_grant_is_cleared_and_ends_in_sign_in_again(creds_path, monkeypatch):
+    monkeypatch.setattr(session_renewal, "_auth_call", FakeServer(refresh=(401, {"detail": "x"})))
+    assert session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path) is None
+    creds = Credentials(creds_path)
+    assert creds.get_refresh_token("u@example.com") is None
+    assert session_renewal.session_token(creds.get_etebase("u@example.com")) == OLD
+
+
+@pytest.mark.parametrize("failure", [(503, {}), OSError("timed out"), ConnectionResetError()])
+def test_transient_failure_keeps_the_grant_and_is_not_a_refusal(creds_path, monkeypatch, failure):
+    monkeypatch.setattr(session_renewal, "_auth_call", FakeServer(refresh=failure))
+    with pytest.raises((ConnectionError, OSError)):
+        session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path)
+    assert Credentials(creds_path).get_refresh_token("u@example.com") == "grant-1"
+
+
+def _sign_in_elsewhere(path, token):
+    def write():
+        creds = Credentials(path)
+        creds.set_etebase("u@example.com", blob(token), SERVER, "grant-new")
+        creds.save()
+    return write
+
+
+def _sign_out_elsewhere(path):
+    def write():
+        creds = Credentials(path)
+        creds.delete("u@example.com")
+        creds.save()
+    return write
+
+
+@pytest.mark.parametrize("meanwhile", ["sign_in", "sign_out"])
+def test_delayed_refresh_success_never_overwrites_a_change_made_meanwhile(creds_path, monkeypatch, meanwhile):
+    during = _sign_in_elsewhere(creds_path, OTHER) if meanwhile == "sign_in" else _sign_out_elsewhere(creds_path)
+    server = FakeServer(during=during)
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    assert session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path) is None
+    creds = Credentials(creds_path)
+    if meanwhile == "sign_in":
+        assert session_renewal.session_token(creds.get_etebase("u@example.com")) == OTHER
+        assert creds.get_refresh_token("u@example.com") == "grant-new"
+    else:
+        assert "u@example.com" not in creds.list_users()
+    # The orphaned new server session is ended, never stored.
+    assert server.calls[-1] == ("logout/", f"Token {NEW}")
+
+
+@pytest.mark.parametrize("meanwhile", ["sign_in", "sign_out"])
+def test_delayed_refresh_401_never_clears_a_change_made_meanwhile(creds_path, monkeypatch, meanwhile):
+    during = _sign_in_elsewhere(creds_path, OTHER) if meanwhile == "sign_in" else _sign_out_elsewhere(creds_path)
+    monkeypatch.setattr(session_renewal, "_auth_call", FakeServer(refresh=(401, {}), during=during))
+    assert session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path) is None
+    creds = Credentials(creds_path)
+    if meanwhile == "sign_in":
+        assert creds.get_refresh_token("u@example.com") == "grant-new"
+    else:
+        assert "u@example.com" not in creds.list_users()
+
+
+def test_concurrent_renewals_refresh_once_and_the_second_adopts(creds_path, monkeypatch):
+    server = FakeServer(during=lambda: time.sleep(0.3))
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    results = []
+    threads = [
+        threading.Thread(target=lambda: results.append(
+            session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path)))
+        for _ in range(2)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert server.paths().count("refresh_session/") == 1
+    assert len(set(results)) == 1 and session_renewal.session_token(results[0]) == NEW
+
+
+def test_sign_in_waits_for_a_running_renewal(creds_path):
+    order = []
+    held = threading.Event()
+
+    def renewal():
+        with session_renewal.renewal_lock(creds_path):
+            held.set()
+            time.sleep(0.3)
+            order.append("renewal")
+
+    thread = threading.Thread(target=renewal)
+    thread.start()
+    held.wait()
+    with session_renewal.renewal_lock(creds_path):
+        order.append("sign_in")
+    thread.join()
+    assert order == ["renewal", "sign_in"]
+
+
+class FakeSdk:
+    def __init__(self, token, outcomes):
+        self.token, self.outcomes = token, outcomes
+
+    def save(self, _key):
+        return blob(self.token)
+
+    def get_collection_manager(self):
+        return self
+
+    def list(self, *_args):
+        outcome = self.outcomes[self.token].pop(0)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def _renewing(creds_path, monkeypatch, outcomes):
+    from etebase import etebase_python
+
+    monkeypatch.setattr(
+        etebase_transport, "restore",
+        lambda _a, _c, _url, stored, **_k: FakeSdk(session_renewal.session_token(stored), outcomes),
+    )
+    account = session_renewal.RenewingAccount(
+        FakeSdk(OLD, outcomes), "u@example.com", SERVER, blob(OLD), creds_path=creds_path,
+    )
+    # The stored blob of the fake must be the one saved in credentials.json.
+    account._stored = Credentials(creds_path).get_etebase("u@example.com")
+    return account, etebase_python.Error
+
+
+def test_sdk_401_renews_and_resends_the_request_once(creds_path, monkeypatch):
+    from etebase import etebase_python
+
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    outcomes = {OLD: [etebase_python.Error("Invalid token.")], NEW: ["page"]}
+    account, _ = _renewing(creds_path, monkeypatch, outcomes)
+    assert account.get_collection_manager().list() == "page"
+    assert server.paths() == ["whoami/", "refresh_session/"]
+    assert session_renewal.session_token(account.stored_session) == NEW
+
+
+def test_same_refusal_text_on_another_status_never_renews(creds_path, monkeypatch):
+    from etebase import etebase_python
+
+    error = etebase_python.Error("Invalid token.")
+    server = FakeServer(whoami=200)  # the token is fine: the text came from elsewhere
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    account, _ = _renewing(creds_path, monkeypatch, {OLD: [error]})
+    with pytest.raises(etebase_python.Error) as raised:
+        account.get_collection_manager().list()
+    assert raised.value is error
+    assert "refresh_session/" not in server.paths()
+
+
+@pytest.mark.parametrize("text", ["Permission denied", "NotFound", "Temporary server error", "error sending request"])
+def test_other_sdk_errors_never_probe_or_renew(creds_path, monkeypatch, text):
+    from etebase import etebase_python
+
+    monkeypatch.setattr(session_renewal, "_auth_call", pytest.fail)
+    account, _ = _renewing(creds_path, monkeypatch, {OLD: [etebase_python.Error(text)]})
+    with pytest.raises(etebase_python.Error):
+        account.get_collection_manager().list()
+
+
+def test_second_401_after_the_resend_goes_to_sign_in_again(creds_path, monkeypatch):
+    from etebase import etebase_python
+
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    outcomes = {OLD: [etebase_python.Error("Invalid token.")], NEW: [etebase_python.Error("Invalid token.")]}
+    account, _ = _renewing(creds_path, monkeypatch, outcomes)
+    with pytest.raises(etebase_python.Error):
+        account.get_collection_manager().list()
+    assert server.paths().count("refresh_session/") == 1
+
+
+def test_transient_renewal_failure_surfaces_as_network_error(creds_path, monkeypatch):
+    from etebase import etebase_python
+
+    monkeypatch.setattr(session_renewal, "_auth_call", FakeServer(refresh=(502, {})))
+    account, _ = _renewing(creds_path, monkeypatch, {OLD: [etebase_python.Error("Invalid token.")]})
+    with pytest.raises(ConnectionError):
+        account.get_collection_manager().list()
+
+
+def test_raw_token_request_renews_on_401_only(creds_path, monkeypatch):
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    account, _ = _renewing(creds_path, monkeypatch, {})
+    sent = []
+
+    def send(endpoint):
+        sent.append(endpoint[1])
+        if len(sent) == 1:
+            raise scheduler_busy._Refused(401)
+        return "ok"
+
+    assert session_renewal.token_request(account, send) == "ok"
+    assert sent == [OLD, NEW]
+    assert server.paths() == ["refresh_session/"]
+
+    def forbidden(_endpoint):
+        raise scheduler_busy._Refused(403)
+
+    with pytest.raises(scheduler_busy._Refused):
+        session_renewal.token_request(account, forbidden)
+    assert server.paths() == ["refresh_session/"]
+
+
+def test_relay_asks_for_a_renewable_session_and_keeps_the_grant_from_the_sdk():
+    capture = etebase_transport._GrantCapture()
+    reply = capture.take(msgpack.packb({"token": NEW, "user": {"username": "u"}, "refreshToken": "grant-1"}))
+    assert capture.value == "grant-1"
+    assert msgpack.unpackb(reply) == {"token": NEW, "user": {"username": "u"}}
+    old_server = etebase_transport._GrantCapture()
+    body = msgpack.packb({"token": NEW})
+    assert old_server.take(body) == body and old_server.value is None
+
+
+def test_sign_out_clears_the_pair_and_logs_out_on_the_server_with_the_latest_grant(creds_path, monkeypatch):
+    creds = Credentials(creds_path)
+    creds.update_session("u@example.com", blob(NEW), "grant-latest")
+    creds.save()
+    sent = []
+    monkeypatch.setattr(accounts, "stop_sync_thread", lambda _user: True)
+    monkeypatch.setattr(accounts, "_external_calendar_idle", lambda *_: True)
+    monkeypatch.setattr(accounts.session_renewal, "logout_on_server",
+                        lambda server, stored, grant: sent.append((server, session_renewal.session_token(stored), grant)))
+    accounts.logout_account("u@example.com", credentials=Credentials(creds_path))
+    assert "u@example.com" not in Credentials(creds_path).list_users()
+    assert sent == [(SERVER, NEW, "grant-latest")]
+
+
+def test_relayed_sign_in_asks_for_a_renewable_session_and_takes_the_grant():
+    import http.client
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlsplit
+
+    seen = []
+
+    class Upstream(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(self.path)
+            payload = msgpack.packb({"token": NEW, "user": {"username": "u"}, "refreshToken": "grant-1"})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/msgpack")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    grant = etebase_transport._GrantCapture()
+    relay, (_, login_url) = etebase_transport._bind_relay(("127.0.0.1", upstream.server_port, "/base"), None, grant=grant)
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", relay.server_port, timeout=5)
+        # Proxy-form request, as the SDK in the login worker sends it.
+        connection.request("POST", login_url + "api/v1/authentication/login/", msgpack.packb({"fixture": 1}),
+                           {"Host": urlsplit(login_url).netloc, "Content-Type": "application/msgpack"})
+        response = connection.getresponse()
+        reply = msgpack.unpackb(response.read())
+    finally:
+        relay.shutdown()
+        relay.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+    assert seen == ["/base/api/v1/authentication/login/?refreshable=true"]
+    assert grant.value == "grant-1"
+    assert reply == {"token": NEW, "user": {"username": "u"}}
+
+
+def test_only_the_sdks_own_account_class_signs_in_through_the_relay():
+    import etebase
+
+    class Wrapper:
+        pass
+
+    # The test suite's etebase is a mock, so even its Account is not the SDK class.
+    assert not etebase_transport._is_sdk_account(Wrapper)
+    assert not etebase_transport._is_sdk_account(etebase.Account)
+
+
+@pytest.mark.parametrize(
+    "sdk_text",
+    [
+        "User not found",
+        "Server error",
+        "Temporary server error",
+        "error sending request for url (http://server.test/capability/api/v1/authentication/login/): reset",
+        "request or response body error: operation timed out",
+        "NotFound",
+        "Got a redirect - should never happen",
+        "HTTP error 405! Code: 'null'. Detail: 'null'",
+        "invalid type: integer `60`, expected struct LoginResponse",
+        "Login challenge has expired",
+    ],
+)
+def test_relayed_sign_in_keeps_the_message_a_direct_sign_in_shows(monkeypatch, sdk_text):
+    import os
+
+    import etebase
+    from etebase import etebase_python
+
+    from silentsuite_bridge import auth_browser
+
+    def login(*_args):
+        raise etebase_python.Error(sdk_text)
+
+    class Pipe:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def send(self, message):
+            sent.append(message)
+
+    sent = []
+    # The worker rewrites its own proxy settings; keep them to this test.
+    monkeypatch.setattr(os, "environ", dict(os.environ))
+    monkeypatch.setattr(etebase.Account, "login", login)
+    etebase_transport._login_worker(Pipe(), "http://127.0.0.1:1", "http://server.test/c/", SERVER, "u", "pw")
+
+    [(result, detail)] = sent
+    assert result == "error"
+    # The worker never passes on SDK URLs or remote text, but the user is
+    # shown the same kind of failure as a direct sign-in would show.
+    assert "capability" not in detail and "LoginResponse" not in detail
+    assert auth_browser._auth_error_message(etebase_python.Error(detail)) == (
+        auth_browser._auth_error_message(etebase_python.Error(sdk_text))
+    )
+
+
+@pytest.mark.parametrize("alert", [etebase_transport._CERT_REQUIRED, None])
+def test_relayed_sign_in_probes_for_a_client_certificate_when_the_server_drops_it(monkeypatch, alert):
+    import http.client
+    import socket
+    from urllib.parse import urlsplit
+
+    from etebase import etebase_python
+
+    for key in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(key, raising=False)
+    # A port nothing listens on: the relay's connection fails, as it does when
+    # a server that requires a certificate resets it before its alert arrives.
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        port = unused.getsockname()[1]
+
+    def start(_target, relay_proxy, login_url, *_args):
+        relay = urlsplit(relay_proxy)
+        connection = http.client.HTTPConnection(relay.hostname, relay.port, timeout=10)
+        try:
+            connection.request(
+                "POST", login_url + "api/v1/authentication/login/", msgpack.packb({"fixture": 1}),
+                {"Host": urlsplit(login_url).netloc, "Content-Type": "application/msgpack"},
+            )
+            response = connection.getresponse()
+            assert (response.status, msgpack.unpackb(response.read())) == (
+                502, {"detail": etebase_transport._TEMPORARY_ERROR},
+            )
+        finally:
+            connection.close()
+        return None, ("error", etebase_transport._TEMPORARY_ERROR)
+
+    probed = []
+    monkeypatch.setattr(etebase_transport, "_is_sdk_account", lambda _account: True)
+    monkeypatch.setattr(etebase_transport, "_start_worker", start)
+    monkeypatch.setattr(etebase_transport, "_receive_worker", lambda result, _timeout: result)
+    monkeypatch.setattr(etebase_transport, "_stop_worker", lambda _process: None)
+    monkeypatch.setattr(etebase_transport, "_probe_client_certificate", lambda url: probed.append(url) or alert)
+    server_url = f"https://127.0.0.1:{port}/sync/"
+
+    expected = etebase_transport.ClientCertificateError if alert else etebase_python.Error
+    with pytest.raises(expected) as raised:
+        etebase_transport.login_session(object, None, server_url, "u", "pw")
+    assert probed == [server_url]
+    if alert is None:
+        assert str(raised.value) == etebase_transport._TEMPORARY_ERROR

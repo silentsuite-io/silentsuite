@@ -15,8 +15,11 @@ export {
   decodeMfaResponse,
   encodeLoginEmailChangeRequest,
   logout,
+  refreshSession,
+  sessionRefreshToken,
+  setSessionRenewer,
 } from './etebase/client.js';
-export type { LoginEmailChangeSignature, MfaFactor, LogInOptions } from './etebase/client.js';
+export type { LoginEmailChangeSignature, MfaFactor, LogInOptions, RenewedSession } from './etebase/client.js';
 
 // Etebase constants
 export {

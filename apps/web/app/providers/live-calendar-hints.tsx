@@ -4,6 +4,7 @@ import { useEffect, useSyncExternalStore, type RefObject } from 'react'
 import { type SyncEngine, decodeMfaResponse as decodeMsgpack } from '@silentsuite/core'
 import { openCalendarScope, useCalendarSession } from '@/app/lib/calendar-session'
 import { isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { onSessionRotated, sessionRotationCount } from '@/app/lib/session-renewal'
 import { canWriteCollection } from '@/app/lib/collection-access'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
@@ -36,6 +37,8 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
   const engine = useEtebaseStore(s => admitted(s, uid))
   const online = useSyncStore(s => s.isOnline)
   const visible = useSyncExternalStore(subscribeVisibility, isVisible, () => false)
+  // A renewed session closes the scope below (its token changed); reconnect at once with a fresh ticket.
+  const rotation = useSyncExternalStore(onSessionRotated, sessionRotationCount, () => 0)
 
   useEffect(() => {
     if (!session || !enabled || !online || !engine || !uid || !/^[\w-]+=*$/.test(uid) ||
@@ -156,7 +159,7 @@ export function LiveCalendarHints({ startupComplete }: { startupComplete: RefObj
     })
     void connect()
     return scope.close
-  }, [session, enabled, uid, engine, online, visible, startupComplete])
+  }, [session, enabled, uid, engine, online, visible, startupComplete, rotation])
   return null
 }
 

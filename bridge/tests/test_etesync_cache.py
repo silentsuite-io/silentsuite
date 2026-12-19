@@ -311,3 +311,45 @@ def test_restore_requires_matching_server_even_with_same_session(
     with pytest.raises(local_cache.CacheServerIdentityError, match="different server"):
         cache.etesync_for_user(username)
     col_mgr.cache_load.assert_not_called()
+
+
+def test_cached_session_adopts_a_renewal_but_not_a_new_sign_in(tmp_path, monkeypatch):
+    from silentsuite_bridge import session_renewal
+
+    path = tmp_path / "cache.sqlite"
+    creds_path = tmp_path / "creds.json"
+    monkeypatch.setattr(config, "DATABASE_FILE", str(path))
+    monkeypatch.setattr(local_cache.db.database_proxy, "obj", None)
+    monkeypatch.setattr(local_cache, "Account", MagicMock())
+    restored = []
+    monkeypatch.setattr(
+        session_renewal.etebase_transport, "restore",
+        lambda _a, _c, _url, stored, **_k: restored.append(stored) or MagicMock(),
+    )
+    username, server = "same@example.com", "https://server.example"
+    creds = Credentials(str(creds_path))
+    creds.set_etebase(username, "session-1", server, "grant-1")
+    creds.save()
+    cache = etesync_cache.EteSyncCache(str(creds_path), str(path))
+    session, created = cache.etesync_for_user(username)
+    assert created and isinstance(session.etebase, session_renewal.RenewingAccount)
+    owner = session._report_generation
+    restored.clear()
+
+    creds = Credentials(str(creds_path))
+    creds.update_session(username, "session-2", "grant-2")
+    creds.save()
+    os.utime(creds_path, (3, 3))
+    # Renewed by another process: same object, rotated session, no supersession.
+    assert cache.etesync_for_user(username) == (session, False)
+    assert session.stored_session == "session-2" and session.etebase.stored_session == "session-2"
+    assert restored == ["session-2"]
+    assert session._report_generation == owner and session._session_is_current()
+
+    creds = Credentials(str(creds_path))
+    creds.set_etebase(username, "session-3", server)
+    creds.save()
+    os.utime(creds_path, (4, 4))
+    replaced, created = cache.etesync_for_user(username)
+    assert created and replaced is not session
+    assert session.stored_session == "session-2"

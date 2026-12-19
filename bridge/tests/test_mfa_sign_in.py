@@ -64,18 +64,21 @@ def _start_mfa_upstream(tls=None, gate=None):
 
         def do_POST(self):  # noqa: N802
             body = msgpack.unpackb(self.rfile.read(int(self.headers["Content-Length"])), raw=False)
-            requests.append((self.path, body))
+            # A sign-in through login_session also asks for a renewable
+            # session (``?refreshable=true``); the server routes on the path.
+            path = urlsplit(self.path).path
+            requests.append((path, body))
             if getattr(self.server, "throttled", False):
                 self.send_error(429)
                 return
-            if self.path == "/base/api/v1/authentication/login/":
+            if path == "/base/api/v1/authentication/login/":
                 if gate is not None:
                     gate.wait(10)
                 _reply(self, 401, {
                     "code": "mfa_required", "detail": etebase_transport._MFA_REQUIRED_DETAIL,
                     "mfaToken": "pending-token", "methods": ["totp", "recovery"],
                 })
-            elif self.path == "/base/api/v1/authentication/mfa/verify/":
+            elif path == "/base/api/v1/authentication/mfa/verify/":
                 _verify_reply(self, body)
             else:
                 _reply(self, 201, {"echo": True})
