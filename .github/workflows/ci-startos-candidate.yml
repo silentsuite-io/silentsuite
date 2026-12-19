@@ -164,10 +164,12 @@ jobs:
       - name: Run the container wiring smoke test
         run: env -i PATH="$PATH" HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" bash scripts/startos-candidate-smoke.sh
 
+      # Main pushes only check the package; the s9pk is kept for pull requests.
       - name: Upload development s9pk
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: startos-development-candidate-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}
+          name: startos-development-candidate-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}
           path: self-host/startos/silentsuite_${{ matrix.arch }}.s9pk
           if-no-files-found: error
           retention-days: 7

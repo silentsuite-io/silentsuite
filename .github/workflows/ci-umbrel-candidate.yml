@@ -72,8 +72,8 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PLATFORM: ${{ matrix.platform }}
       ARCH: ${{ matrix.arch }}
-      WEB_IMAGE: 127.0.0.1:5000/silentsuite-web:dev-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}
-      SERVER_IMAGE: 127.0.0.1:5000/silentsuite-server:dev-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}
+      WEB_IMAGE: 127.0.0.1:5000/silentsuite-web:dev-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}
+      SERVER_IMAGE: 127.0.0.1:5000/silentsuite-server:dev-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}
 
     steps:
       - name: Checkout exact pull-request head
@@ -218,10 +218,12 @@ jobs:
           (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           (cd "$out" && sha256sum --check SHA256SUMS)
 
+      # Main pushes only check the candidate; the archive is kept for pull requests.
       - name: Upload development candidate archive
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: umbrel-development-candidate-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}
+          name: umbrel-development-candidate-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/umbrel-candidate-${{ matrix.arch }}
           include-hidden-files: true
           if-no-files-found: error
