@@ -213,3 +213,23 @@ def test_session_check_binds_account_server_and_generation(dav_world):
     service._session_is_current = lambda: True
     service.stored_session = "previous-session"
     assert external_dav._current(service) is False
+
+
+def test_session_check_accepts_a_renewal_and_rejects_a_new_sign_in(dav_world):
+    from silentsuite_bridge.radicale.creds import Credentials
+
+    binding = Credentials().session_binding(USERNAME)
+    service = SimpleNamespace(username=USERNAME, stored_session="fake-session", remote_url="https://server.test",
+                              session_binding=binding, _session_is_current=lambda: True)
+    assert external_dav._current(service) is True
+    creds = Credentials()
+    creds.update_session(USERNAME, "renewed-session", "grant-2")
+    creds.save()
+    # Same sign-in with a rotated token: both the old and the renewed service object stay current.
+    assert external_dav._current(service) is True
+    service.stored_session = "renewed-session"
+    assert external_dav._current(service) is True
+    creds = Credentials()
+    creds.set_etebase(USERNAME, "renewed-session", "https://server.test")
+    creds.save()
+    assert external_dav._current(service) is False
