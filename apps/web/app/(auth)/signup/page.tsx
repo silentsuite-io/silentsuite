@@ -75,6 +75,11 @@ const EMAIL_LINK_LIFETIME_MINUTES = 15
  */
 const EMAIL_RESEND_COOLDOWN_MS = 3 * 60_000
 
+/** "€3" rather than "€3.00" on the plan screen; cents still show when present. */
+function wholeEuros(amountMinor: number, currency: string) {
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency, minimumFractionDigits: amountMinor % 100 ? 2 : 0 }).format(amountMinor / 100)
+}
+
 const methodOrder = (id: string) => ((({ 'BTC-CHAIN': 0, BTC: 0, 'BTC-LN': 1, 'XMR-CHAIN': 2 }) as Record<string, number>)[id] ?? 3)
 
 type EmailProofContext = {
@@ -1733,6 +1738,8 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   const [provisionError, setProvisionError] = useState<string | null>(null)
   const [provisioning, setProvisioning] = useState(false)
   const operationRef = useRef(false)
+  /** The Premium quote requested when the plan screen opened, if still unused. */
+  const offerQuoteRef = useRef<Promise<boolean> | null>(null)
   const [usingSelfHostedServer, setUsingSelfHostedServer] = useState(false)
   const [planView, setPlanView] = useState<PlanView>('cards')
   const [wantsProductUpdates, setWantsProductUpdates] = useState(false)
@@ -2265,6 +2272,9 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       setProvisionError(null)
       setPlanView('choice')
       setStep('plan')
+      // Quote Premium now so its price shows on the plan screen. A quote reserves nothing;
+      // if it fails, Get Premium now asks again and shows the error there.
+      if (!annualOffer) offerQuoteRef.current = loadAnnualOffer(email).catch(() => false)
       return
     }
     const chooseFree = freeAvailable === true
@@ -2317,7 +2327,9 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
       try {
         const email = normalizeEmailForComparison(recoveredSignupEmail ?? '')
         if (!email) throw new Error('Your verified email is unavailable. Request a new email link.')
-        if (!await loadAnnualOffer(email)) return
+        const quote = offerQuoteRef.current
+        offerQuoteRef.current = null
+        if (!(quote && await quote) && !await loadAnnualOffer(email)) return
       } catch (err) {
         if (mountedRef.current) setProvisionError(err instanceof Error ? err.message : 'Premium is unavailable right now. Try again or continue for free.')
         return
@@ -3247,6 +3259,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             busy={provisioning}
             freeLocked={hasPaymentEvidence() || claimAttemptedRef.current}
             error={provisionError}
+            price={annualOffer?.premiumUpfront ? {
+              monthly: wholeEuros(annualOffer.offer.monthlyEquivalentMinor, annualOffer.offer.currency),
+              annual: wholeEuros(annualOffer.offer.annualAmountMinor, annualOffer.offer.currency),
+            } : null}
             onFree={() => { void handlePlanChoice(false) }}
             onPremium={() => { void handlePlanChoice(true) }}
             onBack={handlePlanBack}

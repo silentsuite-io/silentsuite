@@ -36,8 +36,10 @@ function Features({ items }: { items: string[] }) {
  * The plans sit side by side when the signup card has room (data-plan-compare
  * widens it) and stack on narrower screens.
  */
-export function StepPlanChoice({ busy, freeLocked, error, onFree, onPremium, onBack, onCancelSelection }: {
+export function StepPlanChoice({ busy, freeLocked, error, price, onFree, onPremium, onBack, onCancelSelection }: {
   busy: boolean
+  /** Premium price from the loaded offer; omitted until Billing has quoted it. */
+  price?: { monthly: string; annual: string } | null
   /** An existing reservation or payment must be finished or cancelled before Free. */
   freeLocked: boolean
   error: string | null
@@ -48,13 +50,14 @@ export function StepPlanChoice({ busy, freeLocked, error, onFree, onPremium, onB
   onCancelSelection?: () => void
 }) {
   const card = 'flex flex-col rounded-xl border-2 bg-[rgb(var(--surface))] p-5'
+  const amount = 'text-3xl font-semibold tracking-tight text-[rgb(var(--foreground))]'
   return (
     <div data-plan-compare className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300 motion-reduce:animate-none">
       <h2 className="text-center text-lg font-semibold text-[rgb(var(--foreground))] sm:text-xl">Choose your plan</h2>
       <div className="grid gap-4 lg:grid-cols-2">
         <section aria-labelledby="signup-plan-free" className={`${card} border-[rgb(var(--border))]`}>
           <h3 id="signup-plan-free" className="text-lg font-semibold text-[rgb(var(--foreground))]">Free</h3>
-          <p className="mb-4 text-sm text-[rgb(var(--muted))]">No time limit.</p>
+          <p className="mb-4 mt-2 flex h-10 items-end gap-1.5"><span className={amount}>€0</span><span className="pb-1 text-sm text-[rgb(var(--muted))]">No time limit</span></p>
           <Button type="button" variant="outline" className="w-full" disabled={busy || freeLocked} onClick={onFree}>Continue for free</Button>
           {freeLocked && <p role="status" className="mt-3 text-sm">Finish or cancel your existing selection before switching to Free.</p>}
           {freeLocked && onCancelSelection && <Button type="button" variant="outline" className="mt-3 w-full" disabled={busy} onClick={onCancelSelection}>Cancel selection</Button>}
@@ -65,9 +68,13 @@ export function StepPlanChoice({ busy, freeLocked, error, onFree, onPremium, onB
             <h3 id="signup-plan-premium" className="text-lg font-semibold text-[rgb(var(--foreground))]">Premium</h3>
             <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:text-emerald-400">Recommended</span>
           </div>
-          <p className="mb-4 text-sm text-[rgb(var(--muted))]">Paid yearly.</p>
+          <p className="mb-4 mt-2 flex h-10 items-end gap-1.5">
+            {price && <><span className={amount}>{price.monthly}</span><span className="pb-1 text-sm text-[rgb(var(--muted))]">/month</span></>}
+          </p>
           <Button type="button" className="w-full" disabled={busy} onClick={onPremium}>{busy ? 'Loading…' : 'Get Premium now'}</Button>
           <Features items={PREMIUM_FEATURES} />
+          {/* Pinned to the card bottom so both columns end together on desktop. */}
+          {price && <p className="mt-auto pt-4"><span className="block border-t border-[rgb(var(--border))] pt-3 text-center text-sm text-[rgb(var(--muted))]">Billed {price.annual} a year.</span></p>}
         </section>
       </div>
       {error && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/5 p-3 text-sm text-red-600 dark:text-red-400">{error}</p>}

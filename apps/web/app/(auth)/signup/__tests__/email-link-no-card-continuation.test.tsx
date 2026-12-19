@@ -353,7 +353,13 @@ describe('email-link seven-day no-card continuation', () => {
     // Each plan lists what it includes beside its own button.
     expect(screen.getByRole('region', { name: 'Free' })).toHaveTextContent('One notebook with up to 10 notes')
     expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('Create encrypted shares')
-    expect(fetch).toHaveBeenCalledTimes(2)
+    // The plan screen quotes Premium so its price shows; the quote reserves nothing.
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(String(vi.mocked(fetch).mock.calls[2][0])).not.toMatch(/activate/)
+    if (upfront) {
+      expect(await screen.findByText('Billed €36 a year.')).toBeVisible()
+      expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('€3/month')
+    } else expect(screen.queryByText(/Billed .* a year/)).toBeNull()
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     return screen.getByRole('button', { name: 'Get Premium now' })
   }
@@ -383,7 +389,9 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
     expect(authState.createEtebaseAccount).toHaveBeenCalledWith('new@example.test', 'ValidPass1', undefined, undefined,
       { kind: 'ownership', requestId, emailOwnershipToken: ownershipToken })
-    expect(fetch).toHaveBeenCalledTimes(2)
+    // Only the price quote from the first visit; returning to the plan does not quote again.
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(activations()).toHaveLength(0)
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
     await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledTimes(1), { timeout: 4000 })
   })
