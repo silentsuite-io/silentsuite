@@ -1123,6 +1123,8 @@
     "cancel": "Abbrechen",
     "delete": "Löschen",
     "e2eEncrypted": "Ende-zu-Ende-verschlüsselt",
+    "upgradePremium": "Auf Premium upgraden",
+    "upgradePremiumShort": "Upgrade",
     "userMenu": "Benutzermenü",
     "themeLight": "Hell",
     "themeDark": "Dunkel",
