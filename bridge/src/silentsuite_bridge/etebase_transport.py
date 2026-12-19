@@ -153,7 +153,9 @@ class _GrantCapture:
     stored next to the session by the caller instead.
     """
 
-    def __init__(self):
+    def __init__(self, request=True):
+        # Whether the login asks for a grant at all (see grant_route_ok).
+        self.request = request
         self.value = None
         # Set when the relay could not reach the server for this sign-in.
         self.transport_failed = False
@@ -166,7 +168,8 @@ class _GrantCapture:
         if not isinstance(reply, dict) or "refreshToken" not in reply:
             return body
         grant = reply.pop("refreshToken")
-        self.value = grant if isinstance(grant, str) and grant else None
+        # A grant this login did not ask for (remote plain http) is dropped too.
+        self.value = grant if self.request and isinstance(grant, str) and grant else None
         return msgpack.packb(reply, use_bin_type=True)
 
 
@@ -289,6 +292,20 @@ def _mfa_server(server_url):
         # text. Only a server on this computer (local testing) may use http.
         raise MfaError("mfa_insecure_server")
     return server
+
+
+def grant_route_ok(url):
+    """Whether a renewal grant may be requested or sent to ``url``.
+
+    Only over https, or plain http to this computer (local testing and the
+    local certificate relay). A remote plain-http server keeps a plain
+    sign-in: the grant is a separate credential that outlives the session
+    token, so it never crosses a network in clear text.
+    """
+    server = urlsplit(url)
+    return server.scheme == "https" or (
+        server.scheme == "http" and bool(server.hostname) and _is_loopback(server.hostname)
+    )
 
 
 def _is_loopback(hostname):
@@ -497,8 +514,9 @@ def login_session(account_class, client_class, server_url, username, password, m
 
     Every sign-in that can go through a local relay asks the server for a
     renewable session and returns a ``SignedInSession`` with its grant. A
-    proxy the relay cannot use, or a server without renewal, gives a plain
-    session: renewal is then off and the user signs in again as before.
+    proxy the relay cannot use, a remote plain-http server, or a server
+    without renewal gives a plain session: renewal is then off and the user
+    signs in again as before.
     """
     relay = _relay(server_url)
     if relay is None and mfa is None and (
@@ -534,7 +552,7 @@ def login_session(account_class, client_class, server_url, username, password, m
             raise
 
     continuation = None
-    grant = _GrantCapture()
+    grant = _GrantCapture(request=grant_route_ok(server_url))
     # Every login goes through a relay in this process: it adds
     # ``refreshable=true`` and takes the grant from the reply, and with a code
     # it posts the code when the server asks for it. The SDK runs in the
@@ -739,7 +757,7 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None)
             path = f"{base_path}/{api_path}"
             query = request.query
             is_password_login = is_login and self.command == "POST" and api_path == _MFA_LOGIN_PATH
-            if grant is not None and is_password_login:
+            if grant is not None and grant.request and is_password_login:
                 # Ask for a renewable session; a server without renewal ignores it.
                 query = f"{query}&refreshable=true" if query else "refreshable=true"
             if query:

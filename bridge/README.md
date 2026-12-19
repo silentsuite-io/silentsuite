@@ -68,6 +68,8 @@ Bridge renews an expired session by itself when the server gave it a refresh
 grant at sign-in, so this request now appears only when the session can't be
 renewed: the account signed out elsewhere, the password or two-factor settings
 changed, the session was revoked, or the server does not support renewal.
+A remote server reached over plain `http://` never gets a refresh grant, so
+those sessions are not renewed.
 Sign-out and account removal also end the session on the server when they can.
 
 ## Subscribe to an iCal feed

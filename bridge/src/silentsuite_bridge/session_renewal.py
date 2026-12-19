@@ -136,6 +136,9 @@ def _auth_call(route, method, path, authorization, timeout):
     url = urlsplit(base)
     if url.scheme not in ("https", "http") or not url.hostname or url.username or url.password or url.query:
         raise ValueError("Unexpected session endpoint")
+    if authorization.startswith("Refresh ") and not etebase_transport.grant_route_ok(base):
+        # The grant never crosses a network in clear text (see grant_route_ok).
+        raise ValueError("Unexpected session endpoint")
     if url.scheme == "https" and proxy is not None:
         # CONNECT tunnel, as the login relay uses: the proxy sees only host and
         # port, and TLS is still verified against the server's own name.
@@ -208,11 +211,9 @@ def logout_on_server(server_url, stored, grant):
     """
     if not isinstance(stored, str):
         return None
-    if isinstance(grant, str) and grant:
-        authorization = f"Refresh {grant}"
-    elif token := session_token(stored):
-        authorization = f"Token {token}"
-    else:
+    grant = grant if isinstance(grant, str) and grant else None
+    token = session_token(stored)
+    if grant is None and not token:
         return None
 
     def run():
@@ -221,7 +222,11 @@ def logout_on_server(server_url, stored, grant):
         except Exception:  # noqa: BLE001
             logger.warning("Could not sign out a Bridge session on the server")
             return
-        _logout(route, authorization)
+        if grant is not None and etebase_transport.grant_route_ok(route[0]):
+            _logout(route, f"Refresh {grant}")
+        elif token:
+            # Remote plain http never carries the grant; the token logout still ends the session.
+            _logout(route, f"Token {token}")
 
     thread = threading.Thread(target=run, name="silentsuite-server-logout")
     thread.start()
@@ -300,6 +305,9 @@ def renew(username, server_url, failed_token, *, binding=None, creds_path=None):
         if not grant:
             return None
         route = _session_route(server_url, stored)
+        if not etebase_transport.grant_route_ok(route[0]):
+            # Remote plain http: no renewal, the user signs in again.
+            return None
         try:
             token, new_grant = _refresh(route, grant)
         except _GrantRejected as rejected:

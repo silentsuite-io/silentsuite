@@ -395,7 +395,8 @@ def test_sign_out_clears_the_pair_and_logs_out_on_the_server_with_the_latest_gra
     assert sent == [(SERVER, NEW, "grant-latest")]
 
 
-def test_relayed_sign_in_asks_for_a_renewable_session_and_takes_the_grant():
+@pytest.mark.parametrize("request_grant", [True, False])
+def test_relayed_sign_in_asks_for_a_renewable_session_and_takes_the_grant(request_grant):
     import http.client
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from urllib.parse import urlsplit
@@ -418,7 +419,7 @@ def test_relayed_sign_in_asks_for_a_renewable_session_and_takes_the_grant():
 
     upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
     threading.Thread(target=upstream.serve_forever, daemon=True).start()
-    grant = etebase_transport._GrantCapture()
+    grant = etebase_transport._GrantCapture(request=request_grant)
     relay, (_, login_url) = etebase_transport._bind_relay(("127.0.0.1", upstream.server_port, "/base"), None, grant=grant)
     threading.Thread(target=relay.serve_forever, daemon=True).start()
     try:
@@ -433,8 +434,13 @@ def test_relayed_sign_in_asks_for_a_renewable_session_and_takes_the_grant():
         relay.server_close()
         upstream.shutdown()
         upstream.server_close()
-    assert seen == ["/base/api/v1/authentication/login/?refreshable=true"]
-    assert grant.value == "grant-1"
+    if request_grant:
+        assert seen == ["/base/api/v1/authentication/login/?refreshable=true"]
+        assert grant.value == "grant-1"
+    else:
+        # Remote plain http: a plain login, and a grant the server sends anyway is dropped.
+        assert seen == ["/base/api/v1/authentication/login/"]
+        assert grant.value is None
     assert reply == {"token": NEW, "user": {"username": "u"}}
 
 
@@ -708,3 +714,85 @@ def test_calendar_choice_renews_once_and_resends_the_same_revision(creds_path, m
     body = {"editableCollection": "personal", "revision": 6}
     assert sent == [(OLD, "POST", "/api/v1/hosted-plan/", body), (NEW, "POST", "/api/v1/hosted-plan/", body)]
     assert server.paths() == ["refresh_session/"]
+
+
+# --- Grant only over https or loopback http -------------------------------------
+
+REMOTE_HTTP, LOOPBACK_HTTP = "http://server.test", "http://127.0.0.1:8000"
+
+
+@pytest.mark.parametrize(("url", "allowed"), [
+    (SERVER, True),
+    ("https://192.168.1.5", True),
+    (LOOPBACK_HTTP, True),
+    ("http://localhost:8000/sync/", True),
+    ("http://[::1]:8000", True),
+    (REMOTE_HTTP, False),
+    ("http://192.168.1.5:8000", False),
+    ("http://localhost.server.test", False),
+    ("ftp://server.test", False),
+])
+def test_grant_only_over_https_or_loopback_http(url, allowed):
+    assert etebase_transport.grant_route_ok(url) is allowed
+
+
+@pytest.mark.parametrize(("url", "requested"), [(SERVER, True), (LOOPBACK_HTTP, True), (REMOTE_HTTP, False)])
+def test_sign_in_asks_for_a_grant_only_over_https_or_loopback_http(monkeypatch, url, requested):
+    monkeypatch.delenv("SILENTSUITE_BRIDGE_MTLS_SERVER_URL", raising=False)
+    monkeypatch.setattr(etebase_transport, "getproxies", lambda: {})
+    monkeypatch.setattr(etebase_transport, "_is_sdk_account", lambda _cls: True)
+    seen = []
+
+    def bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None):
+        seen.append(grant.request)
+        raise RuntimeError("stop before the login worker")
+
+    monkeypatch.setattr(etebase_transport, "_bind_relay", bind_relay)
+    with pytest.raises(RuntimeError):
+        etebase_transport.login_session(object, object, url, "u", "pw")
+    assert seen == [requested]
+
+
+def _saved_on(creds_path, url):
+    creds = Credentials(creds_path)
+    creds.set_etebase("u@example.com", blob(OLD, server=url), url, "grant-1")
+    creds.save()
+
+
+@pytest.mark.parametrize("url", [SERVER, LOOPBACK_HTTP])
+def test_renewal_sends_the_grant_over_https_or_loopback_http(creds_path, monkeypatch, url):
+    monkeypatch.setattr(etebase_transport, "getproxies", lambda: {})
+    _saved_on(creds_path, url)
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    renewed = session_renewal.renew("u@example.com", url, OLD, creds_path=creds_path)
+    assert session_renewal.session_token(renewed) == NEW
+    assert server.calls == [("refresh_session/", "Refresh grant-1")]
+
+
+def test_renewal_never_sends_a_grant_to_a_remote_http_server(creds_path, monkeypatch):
+    monkeypatch.setattr(etebase_transport, "getproxies", lambda: {})
+    _saved_on(creds_path, REMOTE_HTTP)
+    monkeypatch.setattr(session_renewal, "_auth_call", pytest.fail)
+    # No renewal: the existing sign-in-again path applies.
+    assert session_renewal.renew("u@example.com", REMOTE_HTTP, OLD, creds_path=creds_path) is None
+    assert session_renewal.session_token(Credentials(creds_path).get_etebase("u@example.com")) == OLD
+
+
+@pytest.mark.parametrize(("url", "authorization"), [
+    (SERVER, "Refresh grant-1"), (LOOPBACK_HTTP, "Refresh grant-1"), (REMOTE_HTTP, f"Token {OLD}"),
+])
+def test_sign_out_sends_the_grant_only_over_https_or_loopback_http(monkeypatch, url, authorization):
+    monkeypatch.setattr(etebase_transport, "getproxies", lambda: {})
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    session_renewal.logout_on_server(url, blob(OLD, server=url), "grant-1").join(5)
+    assert server.calls == [("logout/", authorization)]
+
+
+def test_a_grant_is_never_written_to_a_remote_http_connection(monkeypatch):
+    import http.client
+
+    monkeypatch.setattr(http.client, "HTTPConnection", pytest.fail)
+    with pytest.raises(ValueError):
+        session_renewal._auth_call((REMOTE_HTTP, None), "POST", "refresh_session/", "Refresh grant-1", 5)
