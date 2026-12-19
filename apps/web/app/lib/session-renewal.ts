@@ -13,14 +13,20 @@
  * no sign-out started; otherwise the new server session is logged out and dropped. Tokens and grants
  * never reach logs or error text.
  */
-import * as core from '@silentsuite/core'
 import { captureSessionBoundary, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { replaceSessionIfEqual, secureGet } from '@/app/lib/secure-storage'
 import { getDeviceOwner, getSessionScope, readTabSession, type SessionScope } from '@/app/lib/session-scope'
 import { serverBase } from '@/app/lib/sync-session-identity'
 
-type Account = Parameters<typeof core.getAccountFingerprint>[0]
+// Loaded lazily, as elsewhere: pages that never sync must not load the SDK through this module.
+type Core = typeof import('@silentsuite/core')
+type Account = Parameters<Core['getAccountFingerprint']>[0]
+let loadedCore: Core | null = null
+async function loadCore(): Promise<Core> {
+  loadedCore ??= await import('@silentsuite/core')
+  return loadedCore
+}
 type LiveAccount = () => Account | null | undefined
 
 const LOCK_PREFIX = 'silentsuite-sync-session-renewal'
@@ -75,7 +81,7 @@ async function readStored(scope: SessionScope): Promise<string | null> {
   return scope === 'tab' ? readTabSession() : null
 }
 
-function fingerprintOf(account: Account): string | null {
+function fingerprintOf(core: Core, account: Account): string | null {
   try {
     return core.getAccountFingerprint(account) || null
   } catch {
@@ -92,9 +98,9 @@ function withRenewalLock<T>(server: string, run: () => Promise<T>, scope: Sessio
 }
 
 /** Puts the stored token and grant on the calling account and the live one, where they still hold `failed`. */
-function adopt(account: Account, failed: string, stored: Account): void {
+function adopt(core: Core, account: Account, failed: string, stored: Account): void {
   for (const target of new Set([account, liveAccount()])) {
-    if (!target || target.authToken !== failed || fingerprintOf(target) !== fingerprintOf(stored)) continue
+    if (!target || target.authToken !== failed || fingerprintOf(core, target) !== fingerprintOf(core, stored)) continue
     target.authToken = stored.authToken
     ;(target as { refreshToken?: string | null }).refreshToken = core.sessionRefreshToken(stored)
   }
@@ -124,8 +130,9 @@ export async function renewSyncSession(account: Account, failedToken: string): P
 /** renewSyncSession for a session stored in `scope`, returning the new token with its saved session. */
 async function renewStoredSession(account: Account, failedToken: string, scope: SessionScope): Promise<{ token: string; saved: string } | null> {
   if (!failedToken || typeof account?.serverUrl !== 'string') return null
+  const core = await loadCore()
   const server = serverBase(account.serverUrl)
-  const fingerprint = fingerprintOf(account)
+  const fingerprint = fingerprintOf(core, account)
   if (!fingerprint) return null
   const epoch = getAccountEpoch()
   const boundary = captureSessionBoundary()
@@ -142,9 +149,9 @@ async function renewStoredSession(account: Account, failedToken: string, scope: 
     } catch {
       return null
     }
-    if (serverBase(stored.serverUrl) !== server || fingerprintOf(stored) !== fingerprint || !stored.authToken) return null
+    if (serverBase(stored.serverUrl) !== server || fingerprintOf(core, stored) !== fingerprint || !stored.authToken) return null
     if (stored.authToken !== failedToken) {
-      adopt(account, failedToken, stored)
+      adopt(core, account, failedToken, stored)
       announce({ serverUrl: server, fingerprint, from: failedToken, token: stored.authToken, saved })
       return { token: stored.authToken, saved }
     }
@@ -165,7 +172,7 @@ async function renewStoredSession(account: Account, failedToken: string, scope: 
       logoutUnusedSession(stored.serverUrl, renewed.token)
       return null
     }
-    adopt(account, failedToken, stored)
+    adopt(core, account, failedToken, stored)
     announce({ serverUrl: server, fingerprint, from: failedToken, token: renewed.token, saved: next })
     return { token: renewed.token, saved: next }
   }, scope)
@@ -178,6 +185,7 @@ async function renewStoredSession(account: Account, failedToken: string, scope: 
  * on a transient failure. A session another holder already renewed is adopted.
  */
 export async function renewSavedSession(savedSession: string, failedToken: string, scope: SessionScope): Promise<{ token: string; saved: string } | null> {
+  const core = await loadCore()
   const account = await core.restoreSession('', savedSession).catch(() => null)
   if (!account || account.authToken !== failedToken) return null
   return renewStoredSession(account, failedToken, scope)
@@ -191,17 +199,18 @@ export async function renewSavedSession(savedSession: string, failedToken: strin
  */
 export async function adoptStoredSession(account: Account, stored: Account): Promise<boolean> {
   if (account.authToken === stored.authToken) return true
+  const core = await loadCore()
   const failed = account.authToken
-  const fingerprint = fingerprintOf(account)
-  if (!failed || !fingerprint || fingerprintOf(stored) !== fingerprint || serverBase(stored.serverUrl) !== serverBase(account.serverUrl)) return false
+  const fingerprint = fingerprintOf(core, account)
+  if (!failed || !fingerprint || fingerprintOf(core, stored) !== fingerprint || serverBase(stored.serverUrl) !== serverBase(account.serverUrl)) return false
   const boundary = captureSessionBoundary()
   const adopted = withRenewalLock(serverBase(account.serverUrl), async () => {
     if (!boundary()) return false
     const saved = await secureGet('etebase_session')
     if (!saved || !boundary()) return false
     const latest = await core.restoreSession('', saved).catch(() => null)
-    if (!latest || !latest.authToken || latest.authToken !== stored.authToken || fingerprintOf(latest) !== fingerprint) return false
-    adopt(account, failed, latest)
+    if (!latest || !latest.authToken || latest.authToken !== stored.authToken || fingerprintOf(core, latest) !== fingerprint) return false
+    adopt(core, account, failed, latest)
     announce({ serverUrl: serverBase(account.serverUrl), fingerprint, from: failed, token: latest.authToken, saved })
     return account.authToken === stored.authToken
   })
@@ -227,9 +236,9 @@ export async function fetchWithSessionRenewal(account: Account, send: (token: st
 /** Lets the SDK renew sessions; `live` returns this tab's account so it learns a renewed token too. */
 export function installSessionRenewal(live: LiveAccount): void {
   liveAccount = live
-  try {
-    core.setSessionRenewer(renewSyncSession)
-  } catch {
+  // Every SDK request needs this same import first, and this registration is queued on it at store
+  // creation, before any caller's; the SDK also reads the renewer only once an answer is a 401.
+  void loadCore().then((core) => core.setSessionRenewer(renewSyncSession)).catch(() => {
     // A core without renewal (or a partial stand-in for it) keeps today's manual sign-in.
-  }
+  })
 }
