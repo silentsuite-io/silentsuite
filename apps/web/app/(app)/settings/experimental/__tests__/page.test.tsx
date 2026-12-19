@@ -11,6 +11,7 @@ import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { readReferralExperiment } from '@/app/lib/hosted-referrals'
 import type { AppLocale } from '@/i18n/locale'
 
 
@@ -411,4 +412,31 @@ it('omits live calendar updates on iOS', () => {
   calls.ios = true
   renderSettings()
   expect(screen.queryByRole('switch', { name: 'Live calendar updates' })).toBeNull()
+})
+
+describe('Experimental invitation card', () => {
+  it('is off by default and turning it on is saved for this browser', async () => {
+    renderSettings()
+    const toggle = await screen.findByRole('switch', { name: 'Invite a friend' })
+    expect(toggle).not.toBeChecked()
+    expect(readReferralExperiment()).toBe(false)
+    fireEvent.click(toggle)
+    expect(toggle).toBeChecked()
+    expect(readReferralExperiment()).toBe(true)
+    fireEvent.click(toggle)
+    expect(readReferralExperiment()).toBe(false)
+  })
+
+  it('is left out for a custom server and on iOS', async () => {
+    localStorage.setItem('silentsuite-server-url', 'https://dav.example.test')
+    const { unmount } = renderSettings()
+    await act(async () => {})
+    expect(screen.queryByRole('switch', { name: 'Invite a friend' })).toBeNull()
+    unmount()
+    localStorage.clear()
+    calls.ios = true
+    renderSettings()
+    await act(async () => {})
+    expect(screen.queryByRole('switch', { name: 'Invite a friend' })).toBeNull()
+  })
 })
