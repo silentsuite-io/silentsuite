@@ -354,9 +354,21 @@ class RenewingAccount:
 
 
 class _Manager:
+    """A manager of the owner's current SDK account, built once per account."""
+
     def __init__(self, owner, build):
         self._owner = owner
-        self._build = build
+        self._build_from = build
+        self._cached = (None, None)
+        self._lock = threading.Lock()
+
+    def _build(self, account):
+        with self._lock:
+            built_for, target = self._cached
+            if built_for is not account:
+                target = self._build_from(account)
+                self._cached = (account, target)
+            return target
 
     def __getattr__(self, name):
         return _member(self._owner, self._build, name)
