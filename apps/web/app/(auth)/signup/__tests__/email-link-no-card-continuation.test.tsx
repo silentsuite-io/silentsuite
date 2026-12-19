@@ -350,6 +350,9 @@ describe('email-link seven-day no-card continuation', () => {
     await enterPasswordAndContinue()
     expect(await screen.findByRole('heading', { name: 'Choose your plan' })).toBeVisible()
     expect(screen.getByTestId('signup-mobile-step-label')).toHaveTextContent('Step 4 of 4: Plan')
+    // Each plan lists what it includes beside its own button.
+    expect(screen.getByRole('region', { name: 'Free' })).toHaveTextContent('One notebook with up to 10 notes')
+    expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('Create encrypted shares')
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     return screen.getByRole('button', { name: 'Get Premium now' })

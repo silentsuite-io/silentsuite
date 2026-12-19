@@ -3064,9 +3064,9 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch justify-center md:flex-row">
+    <div className="mx-auto flex w-full max-w-2xl flex-col items-stretch justify-center md:flex-row lg:has-[[data-plan-compare]]:max-w-4xl">
       <ProgressStepper currentStep={progressStep} steps={activeSteps} />
-      <div className={`mx-auto w-full max-w-md min-w-0 md:mx-0 md:flex-1 ${step === 'account' && (awaitingEmailProof || sendingEmail) ? 'flex flex-col justify-center' : ''}`}>
+      <div className={`mx-auto w-full max-w-md min-w-0 md:mx-0 md:flex-1 lg:has-[[data-plan-compare]]:max-w-none ${step === 'account' && (awaitingEmailProof || sendingEmail) ? 'flex flex-col justify-center' : ''}`}>
         <SignupRecoveryWarning />
         {navigation.notice && <p role="status" className="mb-4 text-sm text-[rgb(var(--muted))]">Finish or recover your current setup before changing account details. Your password has not been saved.</p>}
         {step === 'plan' && selectionCancellation && <section className="space-y-4" aria-label="Cancel selection">
