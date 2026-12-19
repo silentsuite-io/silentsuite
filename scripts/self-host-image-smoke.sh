@@ -329,6 +329,8 @@ credential_digest() {
 
 docker run -d --name "$SETUP_SERVER" "${SETUP_ARGS[@]}" "${SETUP_ENV[@]}" "$IMAGE" >/dev/null
 wait_healthy
+# File paths only; the setup step never logs a credential value.
+docker logs "$SETUP_SERVER" 2>&1 | grep -F "[setup]"
 docker exec "$SETUP_SERVER" sh -ec '
   test "$(awk "/^Uid:/ {print \$3}" /proc/1/status)" = 99
   test "$(stat -c %u:%g:%a /data/credentials)" = 99:100:700
@@ -350,7 +352,7 @@ docker run --rm --network none --user 99:100 --mount "type=volume,src=$SETUP_VOL
 docker start "$SETUP_SERVER" >/dev/null
 SETUP_EXIT="$(timeout 120 docker wait "$SETUP_SERVER")"
 test "$SETUP_EXIT" != 0
-docker logs "$SETUP_SERVER" 2>&1 | grep -F "already holds SilentSuite data" >/dev/null
+docker logs "$SETUP_SERVER" 2>&1 | grep -F "already holds SilentSuite data"
 docker run --rm --network none --user 99:100 --mount "type=volume,src=$SETUP_VOLUME,dst=/data" \
   --entrypoint sh "$IMAGE" -ec 'test ! -e /data/credentials/owner-password'
 docker rm -f "$SETUP_SERVER" >/dev/null
@@ -359,7 +361,8 @@ docker rm -f "$SETUP_SERVER" >/dev/null
 WAIT_LOG="$(docker run --rm "${SETUP_ARGS[@]}" "${SETUP_ENV[@]}" \
   -e ETEBASE_DB_HOST="silentsuite-smoke-missing-${RUN_ID}" -e ETEBASE_DB_WAIT_SECONDS=5 \
   "$IMAGE" 2>&1)" && { echo "ERROR: the setup-mode server started without a database" >&2; exit 1; }
-printf '%s\n' "$WAIT_LOG" | grep -F "did not answer within 5 s" >/dev/null
+printf '%s\n' "$WAIT_LOG" | grep -F "did not answer within 5 s"
+echo "setup mode: generated, kept, refused and bounded wait OK"
 
 echo ""
 echo "Self-host image smoke contract passed for $PLATFORM ($IMAGE)"
