@@ -327,6 +327,16 @@ credential_digest() {
   '
 }
 
+# The image HEALTHCHECK is a no-op without the switch: with nothing listening it still
+# exits 0, while in setup mode the same command really probes and fails.
+docker run --rm --network none --entrypoint python "$IMAGE" -I /app/docker/healthcheck.py
+if docker run --rm --network none -e ETEBASE_SELF_HOST_SETUP=true -e ETEBASE_ALLOWED_HOSTS=cloud.example \
+  --entrypoint python "$IMAGE" -I /app/docker/healthcheck.py; then
+  echo "ERROR: the setup-mode health check passed with no server running" >&2
+  exit 1
+fi
+test "$(docker inspect --format '{{json .Config.Healthcheck.Test}}' "$IMAGE")" = '["CMD","python","-I","/app/docker/healthcheck.py"]'
+
 docker run -d --name "$SETUP_SERVER" "${SETUP_ARGS[@]}" "${SETUP_ENV[@]}" "$IMAGE" >/dev/null
 wait_healthy
 # File paths only; the setup step never logs a credential value.
