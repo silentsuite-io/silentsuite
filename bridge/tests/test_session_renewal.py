@@ -358,3 +358,57 @@ def test_sign_out_clears_the_pair_and_logs_out_on_the_server_with_the_latest_gra
     accounts.logout_account("u@example.com", credentials=Credentials(creds_path))
     assert "u@example.com" not in Credentials(creds_path).list_users()
     assert sent == [(SERVER, NEW, "grant-latest")]
+
+
+def test_relayed_sign_in_asks_for_a_renewable_session_and_takes_the_grant():
+    import http.client
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from urllib.parse import urlsplit
+
+    seen = []
+
+    class Upstream(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def do_POST(self):  # noqa: N802
+            self.rfile.read(int(self.headers["Content-Length"]))
+            seen.append(self.path)
+            payload = msgpack.packb({"token": NEW, "user": {"username": "u"}, "refreshToken": "grant-1"})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/msgpack")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    grant = etebase_transport._GrantCapture()
+    relay, (_, login_url) = etebase_transport._bind_relay(("127.0.0.1", upstream.server_port, "/base"), None, grant=grant)
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    try:
+        connection = http.client.HTTPConnection("127.0.0.1", relay.server_port, timeout=5)
+        # Proxy-form request, as the SDK in the login worker sends it.
+        connection.request("POST", login_url + "api/v1/authentication/login/", msgpack.packb({"fixture": 1}),
+                           {"Host": urlsplit(login_url).netloc, "Content-Type": "application/msgpack"})
+        response = connection.getresponse()
+        reply = msgpack.unpackb(response.read())
+    finally:
+        relay.shutdown()
+        relay.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+    assert seen == ["/base/api/v1/authentication/login/?refreshable=true"]
+    assert grant.value == "grant-1"
+    assert reply == {"token": NEW, "user": {"username": "u"}}
+
+
+def test_only_the_sdks_own_account_class_signs_in_through_the_relay():
+    import etebase
+
+    class Wrapper:
+        pass
+
+    # The test suite's etebase is a mock, so even its Account is not the SDK class.
+    assert not etebase_transport._is_sdk_account(Wrapper)
+    assert not etebase_transport._is_sdk_account(etebase.Account)

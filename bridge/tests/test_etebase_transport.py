@@ -306,7 +306,6 @@ def test_sdk_error_without_transport_detail_needs_a_verified_alert(monkeypatch, 
             raise error
 
     monkeypatch.setattr(etebase_transport, "_probe_client_certificate", lambda server: alert)
-    monkeypatch.setattr(etebase_transport, "_plain_login_route", lambda _url: None)
     expected = etebase_transport.ClientCertificateError if alert else etebase_python.Error
     with pytest.raises(expected) as raised:
         etebase_transport.login_session(Account, lambda *_: None, url, "alice@example.com", "secret")

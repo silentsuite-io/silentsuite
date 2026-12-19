@@ -471,7 +471,9 @@ def login_session(account_class, client_class, server_url, username, password, m
     session: renewal is then off and the user signs in again as before.
     """
     relay = _relay(server_url)
-    if relay is None and mfa is None and _plain_login_route(server_url) is None:
+    if relay is None and mfa is None and (
+        not _is_sdk_account(account_class) or _plain_login_route(server_url) is None
+    ):
         from etebase import etebase_python
 
         try:
@@ -559,6 +561,21 @@ def login_session(account_class, client_class, server_url, username, password, m
     signed_in = SignedInSession(session)
     signed_in.refresh_token = grant.value
     return signed_in
+
+
+def _is_sdk_account(account_class):
+    """Whether ``account_class`` is the SDK's own Account.
+
+    The relayed sign-in runs ``etebase.Account`` in the login worker, so it
+    stands in for the caller's class only when that is the same class; any
+    other class (a wrapper or a test double) keeps the direct sign-in.
+    """
+    try:
+        import etebase
+    except ImportError:
+        return False
+    # The SDK's Account is a class; a stand-in object replacing it is not.
+    return account_class is etebase.Account and isinstance(account_class, type)
 
 
 def _plain_login_route(server_url):

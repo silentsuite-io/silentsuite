@@ -223,8 +223,6 @@ def store_authenticated_account(
             stop_sync_thread(normalized)
         # A renewal of the previous session finishes first or sees this one.
         with session_renewal.optional_renewal_lock(getattr(creds, "filename", None)), CREDENTIALS_LOCK:
-            # A renewal may have rotated the previous session meanwhile.
-            _reload_credentials(creds)
             # Recheck the cache after stopping sync. Keep the credentials snapshot
             # so save() still detects a concurrent same-account change.
             _check_sign_in_server(creds, normalized, requested)

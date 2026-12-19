@@ -64,18 +64,21 @@ def _start_mfa_upstream(tls=None, gate=None):
 
         def do_POST(self):  # noqa: N802
             body = msgpack.unpackb(self.rfile.read(int(self.headers["Content-Length"])), raw=False)
-            requests.append((self.path, body))
+            # A sign-in through login_session also asks for a renewable
+            # session (``?refreshable=true``); the server routes on the path.
+            path = urlsplit(self.path).path
+            requests.append((path, body))
             if getattr(self.server, "throttled", False):
                 self.send_error(429)
                 return
-            if self.path == "/base/api/v1/authentication/login/":
+            if path == "/base/api/v1/authentication/login/":
                 if gate is not None:
                     gate.wait(10)
                 _reply(self, 401, {
                     "code": "mfa_required", "detail": etebase_transport._MFA_REQUIRED_DETAIL,
                     "mfaToken": "pending-token", "methods": ["totp", "recovery"],
                 })
-            elif self.path == "/base/api/v1/authentication/mfa/verify/":
+            elif path == "/base/api/v1/authentication/mfa/verify/":
                 _verify_reply(self, body)
             else:
                 _reply(self, 201, {"echo": True})
@@ -229,10 +232,7 @@ def test_a_late_login_reply_spends_the_code_only_while_the_worker_waits(monkeypa
         upstream.server_close()
 
 
-def test_initial_login_reports_unavailable_2fa(monkeypatch):
-    # The direct SDK sign-in (a proxy the renewal relay cannot use).
-    monkeypatch.setattr(etebase_transport, "_plain_login_route", lambda _url: None)
-
+def test_initial_login_reports_unavailable_2fa():
     class Account:
         @staticmethod
         def login(*_args):
@@ -246,9 +246,7 @@ def test_initial_login_reports_unavailable_2fa(monkeypatch):
     )
 
 
-def test_direct_login_reports_that_a_code_is_needed(monkeypatch):
-    monkeypatch.setattr(etebase_transport, "_plain_login_route", lambda _url: None)
-
+def test_direct_login_reports_that_a_code_is_needed():
     class Account:
         @staticmethod
         def login(*_args):

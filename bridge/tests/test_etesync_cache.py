@@ -334,6 +334,7 @@ def test_cached_session_adopts_a_renewal_but_not_a_new_sign_in(tmp_path, monkeyp
     session, created = cache.etesync_for_user(username)
     assert created and isinstance(session.etebase, session_renewal.RenewingAccount)
     owner = session._report_generation
+    restored.clear()
 
     creds = Credentials(str(creds_path))
     creds.update_session(username, "session-2", "grant-2")
