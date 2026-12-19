@@ -9,6 +9,7 @@ import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.PostLoginSetupMigration
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
@@ -48,6 +49,23 @@ internal object WebHome {
             AccountSettings.setupState(manager, account(row), PostLoginSetupMigration.isBootstrapped(context)) ==
                 PostLoginSetupState.COMPLETE &&
             choice(context, row) == true && eligible(row) && WebCalendar.get().enabledProfile(row) != null
+    }.getOrDefault(false)
+
+    /**
+     * A new row that chose web home and has not stored its sync modes yet. While this holds, setup
+     * must not configure Android, whatever the WebView can do. Null when it cannot be read.
+     */
+    fun setupPending(context: Context, row: ExactAccountIdentity): Boolean? = runCatching {
+        val manager = AccountManager.get(context)
+        WebCalendar.get().current(row) &&
+            AccountSettings.setupState(manager, account(row), PostLoginSetupMigration.isBootstrapped(context)) ==
+                PostLoginSetupState.ACCOUNT_CREATED &&
+            choice(context, row) == true && !SystemSyncPolicy(context).hasManagedModes(account(row))
+    }.getOrNull()
+
+    /** Whether the bundled setup page can run for this row now. */
+    fun canOpenSetup(row: ExactAccountIdentity): Boolean = runCatching {
+        App.postLoginBootstrapSucceeded && eligible(row) && WebCalendar.get().enabledProfile(row) != null
     }.getOrDefault(false)
 
     fun open(context: Context, row: ExactAccountIdentity): Boolean {

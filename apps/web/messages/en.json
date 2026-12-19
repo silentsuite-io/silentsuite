@@ -1463,5 +1463,18 @@
     "errEnrollExpired": "This setup took too long. Start again.",
     "errFailed": "Something went wrong. Try again.",
     "errStorage": "Could not save this setting. Check that browser storage is available and try again."
+  },
+  "SyncSetup": {
+    "title": "Where should these live?",
+    "calendar": "Calendar",
+    "contacts": "Contacts",
+    "tasks": "Tasks",
+    "notes": "Notes",
+    "androidOnly": "Synced to the phone app",
+    "webOnly": "In SilentSuite",
+    "calendarImproving": "SilentSuite Calendar is still improving.",
+    "footer": "Other allowed apps can read phone copies. Change this anytime in Settings.",
+    "failed": "Could not save. Try again.",
+    "continue": "Continue"
   }
 }

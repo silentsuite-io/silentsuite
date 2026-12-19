@@ -34,7 +34,11 @@ internal class WebSettingsChannel(
     private val row: ExactAccountIdentity,
     private val currentRow: () -> Boolean,
     private val actions: WebSettingsActions,
+    /** The first-open choice: admits only [SETUP_PATH] and only [Operation.saveSetupModes]. */
+    private val setup: Boolean = false,
 ) {
+    private val protectedPaths = if (setup) setOf(SETUP_PATH) else appPaths
+
     private data class Proof(val load: Long, val path: String, val marker: String)
 
     // Resource interception is on a background thread. Invalidate admission as soon as a
@@ -183,6 +187,18 @@ internal class WebSettingsChannel(
         if (closed) return
         val (id, request) = raw?.let(WebSettingsProtocol::decode) ?: return
         val document = committed
+        // Checked before every other path, including the reminder teardown below.
+        if (setup) {
+            if (request?.operation != Operation.saveSetupModes || document == null || !admitted(document) ||
+                path(view.url) != SETUP_PATH) {
+                send(reply, id, error = Error.UNAVAILABLE)
+                return
+            }
+            actions.run(row, request, false, { admitted(document) }) { result, error ->
+                if (admitted(document)) send(reply, id, result, error)
+            }
+            return
+        }
         // A logout message can reach Android just after the client switched back to login.
         // This path can only destroy the sending profile's schedule, never publish or read it.
         if (request?.operation == Operation.revokeReminders && document != null &&
@@ -256,7 +272,7 @@ internal class WebSettingsChannel(
 
     // Login swaps to an app route in the same document. Its verified HTML can establish
     // provenance, while admitted() still requires a protected live route for every command.
-    private val documentPaths = protectedPaths + bundle.startPath
+    private val documentPaths = if (setup) protectedPaths else protectedPaths + bundle.startPath
 
     companion object {
         @Volatile
@@ -268,6 +284,7 @@ internal class WebSettingsChannel(
 
         private val settingsPaths = setOf("/settings/", "/settings/account/", "/settings/security/",
             "/settings/sharing/", "/settings/experimental/", "/settings/android/")
-        private val protectedPaths = settingsPaths + setOf("/calendar/", "/tasks/", "/contacts/", "/notes/")
+        private val appPaths = settingsPaths + setOf("/calendar/", "/tasks/", "/contacts/", "/notes/")
+        const val SETUP_PATH = "/setup/"
     }
 }

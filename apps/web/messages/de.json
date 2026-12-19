@@ -1463,5 +1463,18 @@
     "errEnrollExpired": "Die Einrichtung hat zu lange gedauert. Starte sie neu.",
     "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal.",
     "errStorage": "Die Einstellung konnte nicht gespeichert werden. Prüfe, ob der Browserspeicher verfügbar ist, und versuche es erneut."
+  },
+  "SyncSetup": {
+    "title": "Wo sollen diese Daten liegen?",
+    "calendar": "Kalender",
+    "contacts": "Kontakte",
+    "tasks": "Aufgaben",
+    "notes": "Notizen",
+    "androidOnly": "Mit der Handy-App synchronisiert",
+    "webOnly": "In SilentSuite",
+    "calendarImproving": "SilentSuite Kalender wird noch verbessert.",
+    "footer": "Andere berechtigte Apps können Kopien auf dem Handy lesen. Jederzeit in den Einstellungen änderbar.",
+    "failed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
+    "continue": "Weiter"
   }
 }

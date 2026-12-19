@@ -29,7 +29,7 @@ internal object WebSettingsProtocol {
         BLOCKED("blocked"), WEB_NOTES("webNotes"), CONTACTS_SYNC_PAUSED("contactsSyncPaused"), CONTACTS_SYNC_ENABLING("contactsSyncEnabling")
     }
 
-    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT }
+    private enum class Shape { EMPTY, ENABLED, OWNER, HANDOFF, NETWORK, MODE, TYPE, INTERVAL, THEME, PROXY, START, ENTRY, COMMIT, STATUS, SYSTEM_PAGE, PAGE, IMPORT, EXPORT, SETUP }
 
     @Suppress("EnumEntryName") // Exact operation names are part of the wire contract.
     enum class Operation(private val shape: Shape = Shape.EMPTY) {
@@ -49,7 +49,9 @@ internal object WebSettingsProtocol {
         openUnsyncedNotes, reportProblem, requestFeature, openLicenses,
         setNativeProxy(Shape.PROXY), setDistrustSystemCertificates(Shape.ENABLED),
         resetCertificates, setLogToFile(Shape.ENABLED), setVerboseLogging(Shape.ENABLED),
-        openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount;
+        openSchedulingDiagnostics, openDebugInfo, reviewRemoveAccount,
+        // Only the setup channel admits it; see WebSettingsChannel.
+        saveSetupModes(Shape.SETUP);
 
         val syncRepair: Boolean get() = when (this) {
             resetSyncModes, enableMasterSync, installTasksOrg, installOpenTasks, hideTaskReminder, openBatterySettings -> true
@@ -87,6 +89,8 @@ internal object WebSettingsProtocol {
                 Shape.MODE -> args.keys == setOf("type", "mode") && type &&
                     (args["mode"] as? String) in setOf("both", "androidOnly", "webOnly")
                 Shape.TYPE -> args.keys == setOf("type") && type
+                Shape.SETUP -> args.keys == setOf("calendar", "contacts", "tasks") &&
+                    args.values.all { it == "androidOnly" || it == "webOnly" }
                 Shape.SYSTEM_PAGE -> args.keys == setOf("type", "offset", "revision") && type &&
                     (args["offset"] as? Long)?.let { it in 0L..Int.MAX_VALUE.toLong() } == true &&
                     (args["revision"] as? Long)?.let { it >= 0L } == true
@@ -124,6 +128,7 @@ internal object WebSettingsProtocol {
             Operation.openIntegrationPermissions -> settings || path == "/${args["type"]}/"
             Operation.readTransfers, Operation.importCollection, Operation.exportData -> settings && path == "/settings/android/"
             Operation.refreshAfterInvitation -> settings && path == "/settings/sharing/"
+            Operation.saveSetupModes -> false
             else -> settings && (!operation.syncRepair || path == "/settings/android/")
         }
 

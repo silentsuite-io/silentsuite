@@ -620,8 +620,6 @@
     <string name="web_settings_disable_verbose_logging">Ausführliche Protokollierung ausschalten?</string>
     <string name="web_settings_disable_widgets">Die Inhalte dieses Kontos in den Android-Startbildschirm-Widgets ausblenden?</string>
     <string name="web_home_keep_android">Android-Startansicht beibehalten</string>
-    <string name="web_home_setup_modes_title">Wähle, was mit Android synchronisiert wird</string>
-    <string name="web_home_setup_modes_message">Du kannst jeden Datentyp in der App anzeigen, mit Android synchronisieren oder beides. Für neue Kalendererinnerungen und Daten in Widgets muss der Kalender mit Android synchronisiert werden.</string>
     <string name="web_home_mode_both">In dieser App anzeigen und mit Android synchronisieren</string>
     <string name="web_home_mode_android_only">Nur mit Android synchronisieren</string>
     <string name="web_home_mode_web_only">Nur in dieser App</string>
@@ -1103,4 +1101,6 @@
     <string name="collection_save_error">Die Sammlung konnte nicht gespeichert werden.</string>
     <string name="collection_metadata_save_error">Die Metadaten der Sammlung konnten nicht sicher gespeichert werden.</string>
     <string name="sync_items_pending">Ausstehende Einträge: %1$d. Die Synchronisierung versucht es erneut.</string>
+    <string name="web_home_setup_page_failed">Die Einrichtungsseite konnte nicht geöffnet werden.</string>
+    <string name="web_home_setup_keep_android_notice">Mit der Android-Startansicht werden Kalender, Kontakte und Aufgaben mit diesem Handy synchronisiert. Andere berechtigte Apps können Kopien auf dem Handy lesen.</string>
 </resources>

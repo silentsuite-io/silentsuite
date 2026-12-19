@@ -21,6 +21,8 @@ type IntegrationMode = typeof integrationModes[number]
 type NotesNetwork = typeof notesNetworkPolicies[number]
 type Theme = typeof themeModes[number]
 type SyncInterval = typeof syncIntervals[number]
+export const setupModes = ['androidOnly', 'webOnly'] as const
+export type SetupMode = typeof setupModes[number]
 type NoArgs = Record<string, never>
 
 export interface AndroidSettingsArgs {
@@ -53,6 +55,8 @@ export interface AndroidSettingsArgs {
   addAccount: NoArgs
   openSubscription: NoArgs
   setUseWebHome: { enabled: boolean }
+  // Only the bundled /setup/ page of a new account in setup may send this.
+  saveSetupModes: Record<Integration, SetupMode>
   reviewWebAppData: NoArgs
   syncNativeNotesForHandoff: NoArgs
   beginNotesHandoff: { owner: 'native' | 'web' }

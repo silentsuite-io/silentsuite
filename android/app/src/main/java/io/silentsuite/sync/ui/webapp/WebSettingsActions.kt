@@ -185,6 +185,16 @@ internal class WebSettingsActions(
                 Operation.openExactAlarms -> done(android.os.Build.VERSION.SDK_INT >= 31 &&
                     open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}"))))
                 Operation.revokeReminders -> unavailable() // Only WebSettingsChannel admits the teardown path.
+                Operation.saveSetupModes -> {
+                    val modes = SystemSyncPolicy.Type.entries.associateWith { type ->
+                        if (request.string(type.name.lowercase()) == "androidOnly") SystemSyncPolicy.Mode.ANDROID_ONLY
+                        else SystemSyncPolicy.Mode.WEB_ONLY
+                    }
+                    if (allowed() && policy.saveSetupModes(account, row.creationId, modes) == SystemSyncPolicy.Result.APPLIED) {
+                        done()
+                        activity.endSetup(WebAppActivity.SetupOutcome.SAVED)
+                    } else done(false)
+                }
                 Operation.readReminders, Operation.setReminders, Operation.beginReminders,
                 Operation.stageReminder, Operation.commitReminders ->
                     reminders.run(row, request, allowed, complete)

@@ -44,7 +44,7 @@ test('only the exact login, data and Settings routes and payloads are bundled', 
   for (const kept of [
     'index.html', 'index.txt', '404.html', '404/index.html', 'login/index.html', 'login/index.txt',
     'calendar/index.html', 'tasks/index.html', 'tasks/index.txt', 'contacts/index.html', 'contacts/index.txt',
-    'notes/index.html', 'notes/index.txt',
+    'notes/index.html', 'notes/index.txt', 'setup/index.html', 'setup/index.txt',
     'settings/index.html', 'settings/index.txt',
     ...['account', 'security', 'sharing', 'experimental', 'android'].flatMap(page => [
       `settings/${page}/index.html`, `settings/${page}/index.txt`,
@@ -60,7 +60,7 @@ test('only the exact login, data and Settings routes and payloads are bundled', 
     'settings/language/index.html', 'settings/language/index.txt',
     'settings/report/index.html', 'settings/report/index.txt',
     'settings/security/unknown/index.html', 'settings/unknown/index.txt', 'tasks/other/index.html',
-    'notes/other/index.html', 'notes/other/index.txt', 'offline/index.html', 'offline.html', 'oauth/callback/index.html',
+    'notes/other/index.html', 'notes/other/index.txt', 'setup/other/index.html', 'offline/index.html', 'offline.html', 'oauth/callback/index.html',
     'channel-icons/x.png',
   ]) {
     assert.equal(isBundledPath(left), false, left)
@@ -73,6 +73,7 @@ test('route code of left-out pages stays out, shared code stays in', () => {
     'layout-1.js', 'error-1.js', '(app)/layout-1.js', '_not-found/page-1.js',
     '(auth)/login/page-1.js', '(app)/calendar/page-1.js', '(app)/tasks/page-1.js',
     '(app)/tasks/error-1.js', '(app)/contacts/page-1.js', '(app)/contacts/error-1.js', '(app)/notes/page-1.js',
+    'setup/page-1.js',
     '(app)/settings/layout-1.js', '(app)/settings/page-1.js',
     ...['account', 'security', 'sharing', 'experimental', 'android'].map(page => `(app)/settings/${page}/page-1.js`),
   ]) {

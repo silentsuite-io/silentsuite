@@ -1463,5 +1463,18 @@
     "errEnrollExpired": "La configurazione ha richiesto troppo tempo. Ricomincia.",
     "errFailed": "Qualcosa è andato storto. Riprova.",
     "errStorage": "Impossibile salvare questa impostazione. Verifica che l'archiviazione del browser sia disponibile e riprova."
+  },
+  "SyncSetup": {
+    "title": "Dove vuoi tenere questi dati?",
+    "calendar": "Calendario",
+    "contacts": "Contatti",
+    "tasks": "Attività",
+    "notes": "Note",
+    "androidOnly": "Sincronizzati con l'app del telefono",
+    "webOnly": "In SilentSuite",
+    "calendarImproving": "Il calendario di SilentSuite è ancora in miglioramento.",
+    "footer": "Altre app autorizzate possono leggere le copie sul telefono. Puoi cambiarlo in qualsiasi momento nelle Impostazioni.",
+    "failed": "Impossibile salvare. Riprova.",
+    "continue": "Continua"
   }
 }
