@@ -255,11 +255,11 @@ def _session(username, creds):
     require(stored, "signed_out")
     server = creds.get_server_url(username)
     account = etebase_transport.restore(Account, Client, server, stored)
-    account = session_renewal.RenewingAccount(
-        account, username, server, stored, creds_path=getattr(creds, "filename", None),
-    )
     # restore uses the endpoint in the saved SDK session. Never redirect its token.
     binding = creds.session_binding(username)
+    account = session_renewal.RenewingAccount(
+        account, username, server, stored, session_binding=binding, creds_path=getattr(creds, "filename", None),
+    )
 
     def current():
         # A renewal keeps the binding; a new sign-in changes it.

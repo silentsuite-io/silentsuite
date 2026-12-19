@@ -271,11 +271,13 @@ def _saved(username, server_url, path):
         return creds, stored, creds.get_refresh_token(username)
 
 
-def renew(username, server_url, failed_token, *, creds_path=None):
+def renew(username, server_url, failed_token, *, binding=None, creds_path=None):
     """Return the saved session to use after ``failed_token`` got HTTP 401, or None.
 
     None means the existing sign-in-again path. Network errors, timeouts and
     5xx from the renewal request propagate as ConnectionError and keep the grant.
+    ``binding`` is the caller's ``session_binding``: a different saved token is
+    adopted only while it still matches.
     """
     from .radicale.creds import CredentialsConflictError
 
@@ -285,12 +287,16 @@ def renew(username, server_url, failed_token, *, creds_path=None):
         return _saved(username, server_url, path)
 
     with renewal_lock(path):
-        _, stored, grant = read()
+        creds, stored, grant = read()
         if stored is None:
             return None
         if session_token(stored) != failed_token:
-            # Another holder renewed, or the same account signed in again.
-            return stored
+            # Adopt another holder's renewal only. A new sign-in changes the
+            # binding; the caller's request must not be re-sent under it
+            # (the same check as the cached session in etesync_cache).
+            if binding is not None and creds.session_binding(username) == binding:
+                return stored
+            return None
         if not grant:
             return None
         route = _session_route(server_url, stored)
@@ -337,11 +343,14 @@ class RenewingAccount:
     # The SDK call that ends the session never renews it.
     _NO_RENEWAL = frozenset({"logout"})
 
-    def __init__(self, account, username, server_url, stored_session, *, creds_path=None, on_renewed=None):
+    def __init__(self, account, username, server_url, stored_session, *, session_binding, creds_path=None,
+                 on_renewed=None):
         self._account = account
         self._username = username
         self._server_url = server_url
         self._stored = stored_session
+        # The sign-in this account belongs to; renewals keep it, a new sign-in does not.
+        self._binding = session_binding
         self._creds_path = creds_path
         self._on_renewed = on_renewed
         self._lock = threading.RLock()
@@ -366,7 +375,9 @@ class RenewingAccount:
             if session_token(self._stored) != failed_token:
                 # This object already moved on; retry with its current session.
                 return True
-            stored = renew(self._username, self._server_url, failed_token, creds_path=self._creds_path)
+            stored = renew(
+                self._username, self._server_url, failed_token, binding=self._binding, creds_path=self._creds_path,
+            )
             if stored is None:
                 return False
             self.adopt(stored)

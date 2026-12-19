@@ -110,10 +110,22 @@ def test_a_new_sign_in_changes_the_binding_and_drops_the_old_grant(creds_path):
 
 def test_another_holder_already_renewed_so_the_stored_token_is_adopted_offline(creds_path, monkeypatch):
     creds = Credentials(creds_path)
+    binding = creds.session_binding("u@example.com")
     creds.update_session("u@example.com", blob(OTHER), "grant-9")
     creds.save()
     monkeypatch.setattr(session_renewal, "_auth_call", pytest.fail)
-    assert session_renewal.session_token(session_renewal.renew("u@example.com", SERVER, OLD, creds_path=creds_path)) == OTHER
+    renewed = session_renewal.renew("u@example.com", SERVER, OLD, binding=binding, creds_path=creds_path)
+    assert session_renewal.session_token(renewed) == OTHER
+
+
+def test_a_new_sign_in_of_the_same_account_is_never_adopted(creds_path, monkeypatch):
+    creds = Credentials(creds_path)
+    binding = creds.session_binding("u@example.com")
+    creds.set_etebase("u@example.com", blob(OTHER), SERVER, "grant-9")
+    creds.save()
+    monkeypatch.setattr(session_renewal, "_auth_call", pytest.fail)
+    assert session_renewal.renew("u@example.com", SERVER, OLD, binding=binding, creds_path=creds_path) is None
+    assert Credentials(creds_path).get_etebase("u@example.com") == blob(OTHER)
 
 
 @pytest.mark.parametrize("change", ["signed_out", "other_server", "no_grant"])
@@ -251,7 +263,8 @@ def _renewing(creds_path, monkeypatch, outcomes):
         lambda _a, _c, _url, stored, **_k: FakeSdk(session_renewal.session_token(stored), outcomes),
     )
     account = session_renewal.RenewingAccount(
-        FakeSdk(OLD, outcomes), "u@example.com", SERVER, blob(OLD), creds_path=creds_path,
+        FakeSdk(OLD, outcomes), "u@example.com", SERVER, blob(OLD),
+        session_binding=Credentials(creds_path).session_binding("u@example.com"), creds_path=creds_path,
     )
     # The stored blob of the fake must be the one saved in credentials.json.
     account._stored = Credentials(creds_path).get_etebase("u@example.com")
@@ -268,6 +281,25 @@ def test_sdk_401_renews_and_resends_the_request_once(creds_path, monkeypatch):
     assert account.get_collection_manager().list() == "page"
     assert server.paths() == ["whoami/", "refresh_session/"]
     assert session_renewal.session_token(account.stored_session) == NEW
+
+
+def test_sdk_401_after_a_new_sign_in_is_refused_without_a_resend(creds_path, monkeypatch):
+    from etebase import etebase_python
+
+    error = etebase_python.Error("Invalid token.")
+    server = FakeServer()
+    monkeypatch.setattr(session_renewal, "_auth_call", server)
+    # A resend under the new sign-in would pop an OTHER outcome and fail the test.
+    outcomes = {OLD: [error], OTHER: []}
+    account, _ = _renewing(creds_path, monkeypatch, outcomes)
+    creds = Credentials(creds_path)
+    creds.set_etebase("u@example.com", blob(OTHER), SERVER, "grant-9")
+    creds.save()
+    with pytest.raises(etebase_python.Error) as raised:
+        account.get_collection_manager().list()
+    assert raised.value is error
+    assert server.paths() == ["whoami/"]
+    assert session_renewal.session_token(account.stored_session) == OLD
 
 
 def test_same_refusal_text_on_another_status_never_renews(creds_path, monkeypatch):
