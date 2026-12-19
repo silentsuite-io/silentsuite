@@ -120,7 +120,7 @@ internal class HostedPlan {
         if (!hosted(settings.uri?.toString())) return Selection.FAILED
         HttpClient.Builder(context, settings).build().use { client ->
             val capture = SessionTokenCapture()
-            val http = bounded(client.okHttpClient)
+            val http = SessionRenewal.client(context, settings, bounded(client.okHttpClient))
             val sdk = EtebaseLocalCache.getEtebase(context, http.newBuilder().addInterceptor(capture).build(), settings)
             val manager = sdk.collectionManager
             // The server denies reads of paused incoming shares. Check their pinned local copy;
