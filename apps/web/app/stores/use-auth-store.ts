@@ -1943,6 +1943,18 @@ async function latestDepartingSession(capture: DepartingCapture | null): Promise
   }
 }
 
+/** A desktop principal's pair to end on the server, with the renewal grant from its saved session. */
+async function principalDepartingSession(principal: { server: string; token: string; savedSession: string }): Promise<DepartingSyncSession> {
+  const session = { serverUrl: principal.server, token: principal.token }
+  try {
+    const core = await import('@silentsuite/core')
+    const saved = await core.restoreSession('', principal.savedSession)
+    return { ...session, grant: saved.authToken === principal.token ? core.sessionRefreshToken(saved) : null }
+  } catch {
+    return session
+  }
+}
+
 async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSignal): Promise<void> {
   try {
     const endpoint = new URL(session.serverUrl)
@@ -2482,7 +2494,7 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
     } finally {
       if (fresh && !retained) void endExplicitServerSessions(fresh)
       if (hadPending && hadPending !== desktopActive?.principal) {
-        void endExplicitServerSessions({ serverUrl: hadPending.server, token: hadPending.token })
+        void endExplicitServerSessions(principalDepartingSession(hadPending))
       }
     }
   })
@@ -2666,7 +2678,8 @@ async function desktopLogout(set: AuthSet) {
   })
   try {
     await Promise.all([
-      endExplicitServerSessions(departing ? { serverUrl: departing.server, token: departing.token } : null),
+      // The principal follows this app's renewals, so its saved session holds the current grant.
+      endExplicitServerSessions(departing ? principalDepartingSession(departing) : null),
       clearLocalAuthMaterial('logout', epoch => isCurrentAccountEpoch(epoch) && readLogoutGeneration() === generation),
     ])
   } finally {
