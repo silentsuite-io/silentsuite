@@ -34,6 +34,7 @@ try {
       '@calcom/lib/CalendarService': join(upstreamLib, 'CalendarService.ts'),
       '@calcom/lib/sanitizeCalendarObject': join(upstreamLib, 'sanitizeCalendarObject.ts'),
       '@silentsuite/core': resolve(repository, 'packages/core/src/index.ts'),
+      '@/app/lib/session-renewal': join(here, 'caldiy-plumbing', 'session-renewal.mjs'),
       'fixture:adapter': join(sourceDirectory, 'packages/app-store/caldavcalendar/lib/CalendarService.ts'),
       'fixture:crypto': join(upstreamLib, 'crypto.ts'),
       'fixture:approval': resolve(repository, 'apps/web/app/lib/outbound-caldav/approval.ts'),

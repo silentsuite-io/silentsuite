@@ -194,6 +194,24 @@ it('renews a self-hosted iPhone validation only after whoami confirms the same a
   expect(fetch).toHaveBeenCalledTimes(3)
 })
 
+it('ends an expired session on sign-out with its renewal grant after the token is refused', async () => {
+  expect(await admitOfflineCopy(true)).toBeTruthy()
+  const account = { user: { username: identity.username }, serverUrl: server, authToken: 'synthetic', refreshToken: 'grant-synthetic-0123456789' } as any
+  vi.mocked(core.restoreSession).mockResolvedValue(account)
+  await coldStart()
+  expect(auth().isAuthenticated).toBe(true)
+  const sent: string[] = []
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (!String(input).endsWith('/api/v1/authentication/logout/')) throw new TypeError('Offline')
+    const authorization = new Headers(init?.headers).get('Authorization') ?? ''
+    sent.push(authorization)
+    return new Response(null, { status: authorization.startsWith('Token ') ? 401 : 204 })
+  })
+  await auth().logout()
+  expect(sent).toEqual(['Token synthetic', 'Refresh grant-synthetic-0123456789'])
+  expect(auth().isAuthenticated).toBe(false)
+})
+
 it('does not open a cached session after logout cancels a pending whoami', async () => {
   expect(await admitOfflineCopy(true)).toBeTruthy()
   let abort!: () => void

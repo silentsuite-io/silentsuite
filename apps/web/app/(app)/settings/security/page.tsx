@@ -316,6 +316,8 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
 
       // 3. Re-save the session after password change
       const { secureSet, secureRemoveIfEqual } = await import('@/app/lib/secure-storage')
+      // The server revoked this session's renewal grant with the password change: save it without.
+      ;(account as { refreshToken?: string | null }).refreshToken = null
       const newSession = await core.saveSession(account)
       if (!isAccountOwner(owner)) throw accountChanged()
       // Keep it where this sign-in was allowed to keep it: on the device only for
