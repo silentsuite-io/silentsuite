@@ -229,7 +229,10 @@ def test_a_late_login_reply_spends_the_code_only_while_the_worker_waits(monkeypa
         upstream.server_close()
 
 
-def test_initial_login_reports_unavailable_2fa():
+def test_initial_login_reports_unavailable_2fa(monkeypatch):
+    # The direct SDK sign-in (a proxy the renewal relay cannot use).
+    monkeypatch.setattr(etebase_transport, "_plain_login_route", lambda _url: None)
+
     class Account:
         @staticmethod
         def login(*_args):
@@ -243,7 +246,9 @@ def test_initial_login_reports_unavailable_2fa():
     )
 
 
-def test_direct_login_reports_that_a_code_is_needed():
+def test_direct_login_reports_that_a_code_is_needed(monkeypatch):
+    monkeypatch.setattr(etebase_transport, "_plain_login_route", lambda _url: None)
+
     class Account:
         @staticmethod
         def login(*_args):

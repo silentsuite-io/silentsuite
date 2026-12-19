@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 import msgpack
 from etebase import CollectionAccessLevel, FetchOptions
 
-from . import birthdays, config, hosted_plan, scheduler_busy, sharing_approvals
+from . import birthdays, config, hosted_plan, scheduler_busy, session_renewal, sharing_approvals
 from .local_cache import collection_keys_are_distinct, db, models
 from .outbound_projection import (
     EXTENSIONS,
@@ -263,15 +263,16 @@ class Publisher:
         if not plan.allows_premium:
             self.status = (0, self.status[1])
             return 60
-        endpoint = scheduler_busy.session_endpoint(session.etebase)
-
         def check():
             assert_running()
             session._assert_session_current()
 
         def owner(method, path, body=None):
             check()
-            response = request(endpoint, method, path + "?kinds=1", body)
+            # A 401 renews the session once and re-sends this request.
+            response = session_renewal.token_request(
+                session.etebase, lambda endpoint: request(endpoint, method, path + "?kinds=1", body),
+            )
             check()
             return response
 

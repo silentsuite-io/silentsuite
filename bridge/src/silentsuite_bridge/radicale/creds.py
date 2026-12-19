@@ -6,6 +6,7 @@ Credentials are created during the browser-based auth flow.
 Forked and adapted from etesync-dav (AGPL-3.0).
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -173,8 +174,8 @@ class Credentials:
 
         return users[username].get("storedSession", None)
 
-    def set_etebase(self, username, stored_session, server_url=None):
-        """Store an Etebase session for a user."""
+    def set_etebase(self, username, stored_session, server_url=None, refresh_token=None):
+        """Store the session of a new sign-in and its refresh grant, if the server gave one."""
         if server_url is None:
             server_url = config.ETEBASE_SERVER_URL
 
@@ -184,6 +185,45 @@ class Credentials:
         users[username]["storedSession"] = stored_session
         users[username]["serverUrl"] = server_url
         users[username]["reportGeneration"] = secrets.token_hex(16)
+        # A new sign-in is a new binding; a renewal (update_session) keeps it.
+        users[username].pop("sessionBinding", None)
+        self._set_refresh_token(users[username], refresh_token)
+
+    def get_refresh_token(self, username):
+        """The refresh grant saved with the user's session, or None."""
+        value = self.content.get("users", {}).get(username, {}).get("refreshToken")
+        return value if isinstance(value, str) and value else None
+
+    def update_session(self, username, stored_session, refresh_token):
+        """Replace a renewed session and its grant; keep reportGeneration and the binding.
+
+        Renewal rotates the token of the same server session, so reports and
+        connected-calendar bindings of this sign-in stay valid.
+        """
+        user = self.content["users"][username]
+        user["sessionBinding"] = self.session_binding(username)
+        user["storedSession"] = stored_session
+        self._set_refresh_token(user, refresh_token)
+
+    def session_binding(self, username):
+        """Identity of the user's sign-in that survives session renewal.
+
+        Before the first renewal it is the hash of the saved session, as
+        bindings written by earlier versions expect.
+        """
+        user = self.content.get("users", {}).get(username, {})
+        binding = user.get("sessionBinding")
+        if isinstance(binding, str):
+            return binding
+        stored = user.get("storedSession")
+        return hashlib.sha256(stored.encode()).hexdigest() if isinstance(stored, str) else None
+
+    @staticmethod
+    def _set_refresh_token(user, refresh_token):
+        if refresh_token:
+            user["refreshToken"] = refresh_token
+        else:
+            user.pop("refreshToken", None)
 
     def report_generation(self, username):
         value = self.content.get("users", {}).get(username, {}).get("reportGeneration")
