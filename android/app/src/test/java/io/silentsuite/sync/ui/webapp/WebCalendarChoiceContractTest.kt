@@ -3,6 +3,7 @@ package io.silentsuite.sync.ui.webapp
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.w3c.dom.Element
@@ -13,21 +14,24 @@ class WebCalendarChoiceContractTest {
         val commands = setOf("readSystemSync", "syncSystemType", "openSystemApp")
         val transfers = setOf("readTransfers", "importCollection", "exportData")
         val shared = setOf("readPresentation", "openSyncOverview", "readReminders", "beginReminders",
-            "stageReminder", "commitReminders", "revokeReminders")
+            "stageReminder", "commitReminders", "revokeReminders", "reviewDeviceSignOut", "awaitDeviceSync")
         for (op in WebSettingsProtocol.Operation.entries) {
             val request = WebSettingsProtocol.Request("id", op, mapOf("type" to "calendar"))
             val global = op.name in shared
             val system = op.name in commands || op.name == "openIntegrationPermissions"
+            // The first-open choice runs only on the setup channel, never on an app or Settings page.
+            val setup = op == WebSettingsProtocol.Operation.saveSetupModes
             assertEquals(if (system) "calendar" else null, request.systemTypeOn(settings = false))
             assertEquals(global || system,
                 request.allowedOn("/calendar/", settings = false))
             assertEquals(global, request.allowedOn("/contacts/", settings = false))
             assertEquals(global, request.allowedOn("/notes/", settings = false))
-            assertEquals(op.name !in commands && op.name !in transfers && !op.syncRepair && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+            assertEquals(!setup && op.name !in commands && op.name !in transfers && !op.syncRepair && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/", settings = true))
-            assertEquals(op.name !in commands && op.name !in transfers && !op.syncRepair, request.allowedOn("/settings/sharing/", settings = true))
-            assertEquals(op.name !in commands && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
+            assertEquals(!setup && op.name !in commands && op.name !in transfers && !op.syncRepair, request.allowedOn("/settings/sharing/", settings = true))
+            assertEquals(!setup && op.name !in commands && op != WebSettingsProtocol.Operation.refreshAfterInvitation,
                 request.allowedOn("/settings/android/", settings = true))
+            if (setup) assertFalse(request.allowedOn("/setup/", settings = false))
         }
     }
 

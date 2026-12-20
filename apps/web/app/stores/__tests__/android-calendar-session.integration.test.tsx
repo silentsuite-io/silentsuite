@@ -438,7 +438,7 @@ describe('Android calendar logout', () => {
     await initializeVault()
     await queueOfflineDeletion('event-b')
     renderWithIntl(<Header />)
-    const dialog = await openLogoutWarning('Sign out of web app')
+    const dialog = await openLogoutWarning('Sign out')
     expect(dialog).toHaveTextContent('1 change is only on this device.')
     return dialog
   }
@@ -515,7 +515,7 @@ describe('Android calendar logout', () => {
     await login()
     expect(useEtebaseStore.getState().accountFingerprint).toBeNull()
     renderWithIntl(<Header />)
-    expect(await openLogoutWarning('Sign out of web app')).toHaveTextContent('could not check for changes')
+    expect(await openLogoutWarning('Sign out')).toHaveTextContent('could not check for changes')
     await confirmLogout()
     expect(await pendingItems()).toEqual(['event-a', 'ownerless'])
   })

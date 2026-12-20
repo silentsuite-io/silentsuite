@@ -1,0 +1,273 @@
+package io.silentsuite.sync.mtls
+
+import android.Manifest
+import android.accounts.Account
+import android.accounts.AccountManager
+import android.app.admin.DevicePolicyManager
+import android.content.ContentResolver
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Build
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.provider.CalendarContract
+import android.util.Base64
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
+import androidx.preference.Preference
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import com.etebase.client.FetchOptions
+import com.etebase.client.User
+import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.App
+import io.silentsuite.sync.ClientCertificateAlerts
+import io.silentsuite.sync.Constants
+import io.silentsuite.sync.EtebaseClientCertificates
+import io.silentsuite.sync.EtebaseLocalCache
+import io.silentsuite.sync.HttpClient
+import io.silentsuite.sync.R
+import io.silentsuite.sync.syncadapter.SyncNotification
+import io.silentsuite.sync.ui.AppSettingsActivity
+import io.silentsuite.sync.ui.settings.SettingsCategory
+import io.silentsuite.sync.ui.setup.BaseConfigurationFinder
+import io.silentsuite.sync.ui.setup.LoginCredentials
+import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
+import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy.Message
+import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.URI
+import java.security.KeyFactory
+import java.security.PrivateKey
+import java.security.cert.Certificate
+import java.security.cert.CertificateFactory
+import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Locale
+import java.util.UUID
+
+/**
+ * Client certificates against a real proxy: the self-hosting guide's Caddy client
+ * authentication with a leaf allowlist (tests/mtls), in front of a synthetic server.
+ *
+ * Runs only in the mutual TLS lane (android/scripts/run-mtls-runtime.sh), which makes the test
+ * package the device owner, lets this app install its own synthetic certificates in Android's
+ * KeyChain, and passes the proxy URL as `mtlsServer`. Elsewhere it is skipped.
+ */
+@RunWith(AndroidJUnit4::class)
+class MtlsRuntimeTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context: Context = instrumentation.targetContext
+    private val server: String? = InstrumentationRegistry.getArguments().getString("mtlsServer")
+
+    private fun shell(command: String): ByteArray =
+        ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .use { it.readBytes() }
+
+    private fun fixture(name: String): ByteArray = shell("cat /data/local/tmp/mtls/$name").also {
+        check(it.isNotEmpty()) { "FIXTURE: /data/local/tmp/mtls/$name is missing" }
+    }
+
+    private fun certificates(name: String): List<Certificate> =
+        CertificateFactory.getInstance("X.509").generateCertificates(ByteArrayInputStream(fixture(name))).toList()
+
+    private fun privateKey(name: String): PrivateKey {
+        val body = String(fixture(name)).lines().filterNot { it.startsWith("-----") }.joinToString("")
+        return KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(Base64.decode(body, Base64.DEFAULT)))
+    }
+
+    private fun screenshot(name: String) {
+        SystemClock.sleep(500)
+        val image = instrumentation.uiAutomation.takeScreenshot() ?: throw AssertionError("no screenshot")
+        val directory = File(context.filesDir, "mtls-screenshots").apply { mkdirs() }
+        File(directory, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun proxyAlertsSettingsRowAndNotification() {
+        assumeTrue("only the mutual TLS lane passes mtlsServer", server != null)
+        assumeTrue("grant and revoke need API 31", Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+        val url = server!!
+        val origin = requireNotNull(EtebaseClientCertificates.origin(url.toHttpUrl()))
+        val policy = context.getSystemService(DevicePolicyManager::class.java)
+        assertTrue("FIXTURE: the lane delegates certificate installation to the app",
+            DevicePolicyManager.DELEGATION_CERT_INSTALL in policy.getDelegatedScopes(null, context.packageName))
+
+        // The proxy's server CA as a user CA: debug builds trust user CAs (network_security_config).
+        assertTrue(policy.installCaCert(null, certificates("server-ca.pem").single().encoded))
+        val aliases = mapOf("allowed" to "Allowed device", "removed" to "Removed device", "untrusted" to "Untrusted device")
+        for ((device, alias) in aliases)
+            assertTrue(policy.installKeyPair(null, privateKey("$device-key.pem"),
+                certificates("$device-chain.pem").toTypedArray(), alias, true))
+        val allowed = aliases.getValue("allowed")
+
+        val username = "mtls" + UUID.randomUUID().toString().replace("-", "").take(10)
+        val password = UUID.randomUUID().toString()
+        EtebaseClientCertificates.setAlias(context, origin, allowed)
+        HttpClient.Builder(context).build().use { http ->
+            com.etebase.client.Account.signup(EtebaseClientCertificates.client(context, http.okHttpClient, url),
+                User(username, "$username@example.invalid"), password).logout()
+        }
+
+        fun signIn(alias: String?): BaseConfigurationFinder.Configuration {
+            EtebaseClientCertificates.setAlias(context, origin, alias)
+            return BaseConfigurationFinder(context, LoginCredentials(URI(url), username, password)).findInitialConfiguration()
+        }
+        // The sign-in screen's own classification of each refusal. On a mismatch the message also carries
+        // what Android's TLS stack reports for a plain request without a certificate, over HTTP/2 and HTTP/1.1.
+        val mismatches = mutableListOf<String>()
+        fun refused(expected: Message, alias: String?) {
+            val error = signIn(alias).error
+            val actual = LoginFailureMessagePolicy.messageFor(error)
+            if (actual != expected) mismatches += "$alias: expected $expected, got $actual from ${chain(error)}"
+        }
+        refused(Message.ClientCertificateRequired, null)
+        refused(Message.ClientCertificateRejected, aliases.getValue("removed"))
+        refused(Message.ClientCertificateRejected, aliases.getValue("untrusted"))
+        // Access to the allowed key withdrawn in Android: no certificate is sent at all.
+        assertTrue(policy.revokeKeyPairFromApp(null, allowed, context.packageName))
+        refused(Message.ClientCertificateRequired, allowed)
+        EtebaseClientCertificates.setAlias(context, origin, null)
+        assertTrue((mismatches + transportFailures(url)).joinToString("\n"), mismatches.isEmpty())
+        assertTrue(policy.grantKeyPairToApp(null, allowed, context.packageName))
+        val config = signIn(allowed)
+        assertNull(config.error)
+        assertNotNull(config.etebaseSession)
+
+        val manager = AccountManager.get(context)
+        val account = Account(config.userName, App.accountType)
+        val creationId = "mtls-" + UUID.randomUUID()
+        check(manager.addAccountExplicitly(account, null, Bundle().apply {
+            putString(AccountSettings.KEY_CREATION_ID, creationId)
+        }))
+        try {
+            // This test drives the session itself; keep Android's own sync adapters off.
+            for (authority in listOf(App.addressBooksAuthority, CalendarContract.AUTHORITY)) {
+                ContentResolver.setIsSyncable(account, authority, 0)
+                ContentResolver.setSyncAutomatically(account, authority, false)
+            }
+            AccountSettings.setUserData(manager, account, config.url, config.userName)
+            val settings = AccountSettings(context, account)
+            settings.etebaseSession = config.etebaseSession
+            check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
+
+            // A background attempt's record, as the sync adapters and Notes keep it.
+            fun background(alias: String?): Message? {
+                EtebaseClientCertificates.setAlias(context, origin, alias)
+                val alerts = ClientCertificateAlerts()
+                ClientCertificateAlerts.track(alerts) {
+                    runCatching {
+                        HttpClient.Builder(context).build().use { http ->
+                            EtebaseLocalCache.getEtebase(context, http.okHttpClient, settings).collectionManager
+                                .list(Constants.SYNCED_COLLECTION_TYPES, FetchOptions().limit(1))
+                        }
+                    }
+                }
+                return alerts.current
+            }
+            assertEquals(Message.ClientCertificateRequired, background(null))
+            assertEquals(Message.ClientCertificateRejected, background(aliases.getValue("removed")))
+            assertNull(background(allowed))
+            EtebaseClientCertificates.setAlias(context, origin, null)
+
+            notificationOpensAdvanced(account, creationId)
+            val host = "${origin.host}:${origin.port}"
+            awaitRow(account, context.getString(R.string.app_settings_client_certificate_none, host))
+            screenshot("advanced-none-en")
+
+            EtebaseClientCertificates.setAlias(context, origin, allowed)
+            instrumentation.runOnMainSync { resumedSettings()?.recreate() }
+            awaitRow(account, context.getString(R.string.app_settings_client_certificate_selected, allowed, host))
+            screenshot("advanced-selected-en")
+            val german = context.createConfigurationContext(
+                android.content.res.Configuration(context.resources.configuration).apply { setLocale(Locale.GERMAN) })
+            try {
+                instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("de")) }
+                awaitRow(account, german.getString(R.string.app_settings_client_certificate_selected, allowed, host))
+                screenshot("advanced-selected-de")
+            } finally {
+                instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList()) }
+            }
+            UiDevice.getInstance(instrumentation).pressHome()
+        } finally {
+            EtebaseClientCertificates.setAlias(context, origin, null)
+            manager.removeAccountExplicitly(account)
+        }
+    }
+
+    /** The exception chains of one plain request to [url] without a certificate, for failure messages. */
+    private fun transportFailures(url: String): String = listOf(
+        listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1), listOf(okhttp3.Protocol.HTTP_1_1)
+    ).joinToString("\n") { protocols ->
+        val failure = runCatching {
+            HttpClient.Builder(context).build().use { http ->
+                val client = http.okHttpClient.newBuilder().protocols(protocols).build()
+                client.newCall(okhttp3.Request.Builder().url(url + "api/v1/authentication/is_etebase/").build())
+                    .execute().use { "HTTP ${it.code} ${it.protocol}" }
+            }
+        }
+        "$protocols: " + (failure.exceptionOrNull()?.let(::chain) ?: failure.getOrNull())
+    }
+
+    private fun chain(error: Throwable?): String =
+        generateSequence(error) { it.cause }.take(8).joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" }
+
+    /** Posts the background notification and opens it from the shade, as a person would. */
+    private fun notificationOpensAdvanced(account: Account, creationId: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            shell("pm grant ${context.packageName} ${Manifest.permission.POST_NOTIFICATIONS}")
+        SyncNotification.notifyClientCertificate(context, account, creationId, Message.ClientCertificateRequired)
+        val device = UiDevice.getInstance(instrumentation)
+        device.openNotification()
+        val text = context.getString(R.string.sync_client_certificate_required)
+        val entry = device.wait(Until.findObject(By.text(text)), 10_000) ?: throw AssertionError("notification not shown")
+        screenshot("notification-en")
+        entry.click()
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (true) {
+            var route: Triple<Account?, String?, SettingsCategory>? = null
+            instrumentation.runOnMainSync {
+                resumedSettings()?.let { route = Triple(it.selectedAccount, it.selectedCreationId, it.currentCategory) }
+            }
+            if (route == Triple(account, creationId, SettingsCategory.ADVANCED)) return
+            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("notification opened $route")
+            SystemClock.sleep(100)
+        }
+    }
+
+    private fun resumedSettings(): AppSettingsActivity? =
+        ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+            .filterIsInstance<AppSettingsActivity>().singleOrNull()
+
+    /** Waits until the resumed Settings screen shows the account's Client certificate row with [summary]. */
+    private fun awaitRow(account: Account, summary: String) {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (true) {
+            var shown: String? = null
+            instrumentation.runOnMainSync {
+                val activity = resumedSettings()?.takeIf { it.selectedAccount == account } ?: return@runOnMainSync
+                activity.supportFragmentManager.executePendingTransactions()
+                val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
+                    as? AppSettingsActivity.CategoryFragment
+                shown = fragment?.findPreference<Preference>("client_certificate")?.takeIf { it.isVisible }?.summary?.toString()
+            }
+            if (shown == summary) return
+            if (SystemClock.uptimeMillis() > deadline) throw AssertionError("Client certificate row: expected $summary, shown $shown")
+            SystemClock.sleep(100)
+        }
+    }
+}

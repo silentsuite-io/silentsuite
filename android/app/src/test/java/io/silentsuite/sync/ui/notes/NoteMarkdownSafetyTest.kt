@@ -7,6 +7,8 @@ import io.silentsuite.sync.ui.notes.NoteMarkdown.Styled
 import io.silentsuite.sync.ui.notes.NoteMarkdownRows.Kind
 import io.silentsuite.sync.ui.notes.NoteMarkdownRows.Slot
 import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.ext.gfm.tables.TableCell
+import org.commonmark.node.Node
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -533,6 +535,52 @@ class NoteMarkdownSafetyTest {
         }
         assertTrue(NoteMarkdown.tableCellsAtMost(days) in 2_772L..4_000L)
         assertTrue(NoteMarkdown.parse(days, label) is Rendered.Blocks)
+    }
+
+    @Test fun `a heading ends a table for the cell count, which still bounds the cells the parser makes`() {
+        fun parsedCells(markdown: String): Long {
+            fun count(node: Node): Long {
+                var total = if (node is TableCell) 1L else 0L
+                var child = node.firstChild
+                while (child != null) {
+                    total += count(child)
+                    child = child.next
+                }
+                return total
+            }
+            return count(NoteMarkdown.parser.parse(markdown))
+        }
+        fun header(columns: Int) = "|" + "a|".repeat(columns) + "\n|" + "-|".repeat(columns) + "\n"
+        // 100 columns followed at once by 999 headings: each heading is a block of its own, so the table has only its
+        // header row. Counting the headings as rows made 100,100 cells and showed the note as plain text, links dead.
+        val headings = "| [site](https://example.com/) " + "| a ".repeat(99) + "|\n|" + "-|".repeat(100) + "\n" + "# h\n".repeat(999)
+        assertEquals(100L, parsedCells(headings))
+        assertEquals(200L, NoteMarkdown.tableCellsAtMost(headings))
+        assertEquals(listOf("https://example.com/"), links(headings))
+        // Rows of uneven widths are padded or cut to the header's; after a heading, a narrower table counts its own.
+        val uneven = "| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 | 5 |\n## Next\n| a | b |\n|---|---|\n| 1 | 2 | 3 |"
+        assertEquals(13L, parsedCells(uneven))
+        assertEquals(18L, NoteMarkdown.tableCellsAtMost(uneven))
+        // A wide table, a heading, then a long narrow one: each narrow row counts two cells, not a hundred.
+        val narrowAfterWide = header(100) + "## Log\n" + header(2) + "| 1 | 2 |\n".repeat(999)
+        assertEquals(2_100L, parsedCells(narrowAfterWide))
+        assertEquals(2_202L, NoteMarkdown.tableCellsAtMost(narrowAfterWide))
+        assertTrue(NoteMarkdown.parse(narrowAfterWide, label) is Rendered.Blocks)
+        // Lines that only look like headings stay rows, as does a heading with a pipe, and an indented one or one in a
+        // quote or list ends the table too: in a quote or not, the count is never below the parser's cells.
+        for (line in listOf("#h", "####### h", "# h | x", "#\th", "#", "    # h", "> # h", "  - # h", "x", "|")) {
+            val body = header(3) + "$line\n".repeat(3) + "| 1 | 2 | 3 |\n"
+            val quoted = body.lines().joinToString("\n") { "> $it" }
+            assertTrue(line, NoteMarkdown.tableCellsAtMost(body) >= parsedCells(body))
+            assertTrue(line, NoteMarkdown.tableCellsAtMost(quoted) >= parsedCells(quoted))
+        }
+        // A table that really is that large still shows as plain text: 100 columns over 1,000 rows, with pipes or
+        // without, lines that are not headings, or headings with a pipe.
+        for (row in listOf("| x |", "x", "#x", "# x | y")) {
+            val oversized = header(100) + "$row\n".repeat(1_000)
+            assertTrue(row, NoteMarkdown.tableCellsAtMost(oversized) > NoteMarkdown.MAX_TABLE_CELLS)
+            assertTrue(row, NoteMarkdown.parse(oversized, label) is Rendered.Plain)
+        }
     }
 
     @Test fun `links to one target share one address`() {

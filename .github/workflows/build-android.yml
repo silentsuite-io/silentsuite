@@ -17,6 +17,8 @@ on:
       # The Android unit tests read the Notes Markdown vectors in place.
       - 'contracts/notes-markdown/**'
       - 'tests/fixtures/external-caldav/**'
+      # The mutual TLS emulator lane's proxy fixture.
+      - 'tests/mtls/**'
       # Android builds package a static copy of the web app (apps/web/android-bundle),
       # so the web app and everything its install reads are build inputs too.
       - 'apps/web/**'
@@ -40,6 +42,8 @@ on:
       # The Android unit tests read the Notes Markdown vectors in place.
       - 'contracts/notes-markdown/**'
       - 'tests/fixtures/external-caldav/**'
+      # The mutual TLS emulator lane's proxy fixture.
+      - 'tests/mtls/**'
       # Android builds package a static copy of the web app (apps/web/android-bundle),
       # so the web app and everything its install reads are build inputs too.
       - 'apps/web/**'
@@ -155,6 +159,7 @@ jobs:
       contents: read
     outputs:
       android: ${{ steps.detect.outputs.android }}
+      mtls: ${{ steps.detect.outputs.mtls }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,6 +177,7 @@ jobs:
         run: |
           set -euo pipefail
           android=true
+          mtls=true
           base=
           if [ "$EVENT_NAME" = pull_request ]; then
             # GitHub's test merge commit: its first parent is the base branch tip.
@@ -188,14 +194,39 @@ jobs:
             status=0
             git diff --quiet --no-renames "$base" HEAD -- android .github/workflows/build-android.yml \
               apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc \
-              LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown tests/fixtures/external-caldav || status=$?
+              LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown tests/fixtures/external-caldav \
+              tests/mtls || status=$?
             case "$status" in
               0) android=false ;;
               1) ;;
               *) exit "$status" ;;
             esac
+            # The mutual TLS emulator lane runs only when client certificate code, its test or
+            # its proxy fixture changed, so ordinary Android changes do not pay for it.
+            app=android/app/src
+            status=0
+            git diff --quiet --no-renames "$base" HEAD -- tests/mtls .github/workflows/build-android.yml \
+              android/scripts/run-mtls-runtime.sh android/cert4android \
+              $app/androidTest/AndroidManifest.xml $app/androidTest/java/io/silentsuite/sync/mtls \
+              $app/main/java/io/silentsuite/sync/EtebaseClientCertificates.kt \
+              $app/main/java/io/silentsuite/sync/EtebaseLocalCache.kt \
+              $app/main/java/io/silentsuite/sync/HttpClient.kt \
+              $app/main/java/io/silentsuite/sync/syncadapter/SyncAdapterService.kt \
+              $app/main/java/io/silentsuite/sync/syncadapter/SyncManager.kt \
+              $app/main/java/io/silentsuite/sync/syncadapter/SyncNotification.kt \
+              $app/main/java/io/silentsuite/sync/notes/NotesSyncRunner.kt \
+              $app/main/java/io/silentsuite/sync/ui/AppSettingsActivity.kt \
+              $app/main/java/io/silentsuite/sync/ui/setup/BaseConfigurationFinder.kt \
+              $app/main/java/io/silentsuite/sync/ui/setup/LoginFailureMessagePolicy.kt \
+              $app/main/res/xml/settings_advanced.xml $app/main/res/xml/network_security_config.xml || status=$?
+            case "$status" in
+              0) mtls=false ;;
+              1) ;;
+              *) exit "$status" ;;
+            esac
           fi
           echo "android=$android" | tee -a "$GITHUB_OUTPUT"
+          echo "mtls=$mtls" | tee -a "$GITHUB_OUTPUT"
 
   conscrypt-r28:
     name: Build Conscrypt with Android NDK r28
@@ -512,13 +543,13 @@ jobs:
           print(f"verified {sum(len(n) for n in expected.values())} time-zone patch test methods")
           PY2
 
-      # The Commons Text 1.3 parity cases for AndroidContact.capitalizeWords. They need
-      # no emulator, so they share this job. Only this class runs: two older ContactTest
+      # The Commons Text 1.3 parity cases for AndroidContact.capitalizeWords and the listed ContactTest
+      # photo cases need no emulator, so they share this job. Other ContactTest methods stay filtered out: two older ContactTest
       # cases failed on their first CI run and are tracked in silentsuite-internal#1070.
       - name: Run vcard4android label parity tests
         if: always()
         working-directory: android
-        run: ./gradlew vcard4android:testDebugUnitTest --tests at.bitfire.vcard4android.AndroidContactLabelTest --no-daemon
+        run: ./gradlew vcard4android:testDebugUnitTest --tests at.bitfire.vcard4android.AndroidContactLabelTest --tests at.bitfire.vcard4android.ContactTest.editPreservesRemotePhotoUntilLocalPhotoReplacesIt --tests at.bitfire.vcard4android.ContactTest.photosWithoutDownloader --no-daemon
 
       - name: Assert vcard4android label parity tests executed
         if: always()
@@ -528,13 +559,19 @@ jobs:
           import sys
           import xml.etree.ElementTree as ET
 
-          cls = "at.bitfire.vcard4android.AndroidContactLabelTest"
-          expected = {"capitalizeWordsMatchesCommonsText13", "xNameToLabelStripsPrefixAndCapitalizesWords"}
+          expected = {
+              ("at.bitfire.vcard4android.AndroidContactLabelTest", "capitalizeWordsMatchesCommonsText13"),
+              ("at.bitfire.vcard4android.AndroidContactLabelTest", "xNameToLabelStripsPrefixAndCapitalizesWords"),
+              ("at.bitfire.vcard4android.ContactTest", "editPreservesRemotePhotoUntilLocalPhotoReplacesIt"),
+              ("at.bitfire.vcard4android.ContactTest", "photosWithoutDownloader"),
+          }
+          classes = {cls for cls, _ in expected}
           names, problems = [], []
           for path in glob.glob("android/vcard4android/build/test-results/testDebugUnitTest/*.xml"):
               for case in ET.parse(path).getroot().iter("testcase"):
-                  if case.attrib.get("classname") == cls:
-                      names.append(case.attrib.get("name", ""))
+                  name = (case.attrib.get("classname"), case.attrib.get("name", ""))
+                  if name[0] in classes:
+                      names.append(name)
                       if any(case.find(kind) is not None for kind in ("failure", "error", "skipped")):
                           problems.append(case.attrib.get("name", ""))
           if sorted(names) != sorted(expected) or problems:
@@ -1573,5 +1610,115 @@ jobs:
         with:
           name: registry-process-boundary-api${{ matrix.api-level }}-${{ matrix.arch }}-${{ github.sha }}
           path: android/app/build/outputs/androidTest-results/registry-process-boundary/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Client certificates on a real emulator against the self-hosting guide's Caddy setup
+  # (tests/mtls), in front of a throwaway self-host server built from this commit. Only for
+  # pull requests that change client certificate code or its fixture; not a required check.
+  mtls-runtime:
+    name: Client certificates through a proxy (API 35, x86_64)
+    needs: [changes, conscrypt-r28, etebase-16kb]
+    if: needs.changes.outputs.android == 'true' && needs.changes.outputs.mtls == 'true' && github.event_name != 'push' && (github.event_name == 'pull_request' || !startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Restore Gradle cache
+        # Restore only: build-pr saves this cache, these jobs only read it.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
+      - name: Install Android NDK r28
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(command -v sdkmanager)"
+          fi
+          yes | "$SDKMANAGER" --install "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Download rebuilt Conscrypt AAR
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
+        with:
+          name: conscrypt-r28-${{ github.sha }}
+          path: android/build/conscrypt-m2
+
+      - name: Download same-run Etebase 16 KB AAR
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v7.0.1
+        with:
+          name: etebase-16kb-${{ github.sha }}
+          path: ${{ runner.temp }}/etebase-16kb-artifact
+
+      - name: Admit same-run Etebase 16 KB AAR
+        run: python3 scripts/etebase-run-artifact.py verify --staging "$RUNNER_TEMP/etebase-16kb-artifact"
+
+      - name: Verify admitted Etebase 16 KB AAR
+        run: |
+          python3 scripts/verify-native-16kb.py \
+            --require-lib libetebase_android.so \
+            --require-android-ndk-major libetebase_android.so=28 \
+            app/libs/client-2.3.2-16kb.aar
+
+      - name: Self-host server and client-certificate proxy
+        working-directory: ${{ github.workspace }}
+        run: |
+          bash tests/mtls/certs.sh "$RUNNER_TEMP/mtls"
+          bash bridge/scripts/sdk_continuity/server.sh start "$RUNNER_TEMP/server"
+          bash tests/mtls/caddy.sh start "$RUNNER_TEMP/mtls"
+          bash tests/mtls/caddy.sh check "$RUNNER_TEMP/mtls"
+
+      - name: Enable KVM for the emulator
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+          fi
+
+      - name: Run the client certificate runtime test
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -no-audio -no-boot-anim -camera-back none -gpu swiftshader_indirect
+          disable-animations: true
+          script: bash android/scripts/run-mtls-runtime.sh "${{ runner.temp }}/mtls" android/app/build/outputs/mtls-runtime
+
+      - name: Proxy and server logs on failure
+        if: failure()
+        working-directory: ${{ github.workspace }}
+        run: |
+          docker logs ss-mtls-caddy 2>&1 | tail -n 80 || true
+          docker logs ss-server 2>&1 | tail -n 80 || true
+
+      - name: Upload client certificate runtime results and screenshots
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: mtls-runtime-${{ github.sha }}
+          path: android/app/build/outputs/mtls-runtime/
           if-no-files-found: warn
           retention-days: 14

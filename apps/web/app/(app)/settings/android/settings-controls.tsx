@@ -10,6 +10,7 @@ import { Button, Input } from '@silentsuite/ui'
 import { changeAndroidIntegration, publishAndroidIntegrations, useAndroidNotesVisible } from '@/app/lib/android-presentation'
 import { publishAndroidCalendars } from '@/app/lib/hosted-caldav/android'
 import { finishWebNotesHandoff } from '@/app/lib/android-notes-handoff'
+import { reviewDeviceSignOut } from '@/app/lib/android-device-sign-out'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import {
   AndroidSettingsError,
@@ -409,7 +410,10 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 {action(t('switchAccount'), { operation: 'openAccountPicker', args: {} })}
                 {action(t('addAccount'), { operation: 'addAccount', args: {} })}
                 {action(t('manageSubscription'), { operation: 'openSubscription', args: {} })}
-                {action(t('removeAccount'), { operation: 'reviewRemoveAccount', args: {} }, account?.canRemoveAccount === false)}
+                <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal"
+                  onClick={() => void reviewDeviceSignOut()}>
+                  {t('signOut')}
+                </Button>
               </div>
             </SettingsGroup>
             {account?.useWebHome && (

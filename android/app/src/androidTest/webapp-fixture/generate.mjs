@@ -85,6 +85,7 @@ const sources = [
     ...page('fixture tasks', '<script defer src="/overlay-back.js"></script>\n') },
   { urlPath: '/contacts/', extension: '.html', contentType: 'text/html', ...page('fixture contacts') },
   { urlPath: '/notes/', extension: '.html', contentType: 'text/html', ...page('fixture notes') },
+  { urlPath: '/setup/', extension: '.html', contentType: 'text/html', ...page('fixture setup') },
   { urlPath: '/notes/index.txt', extension: '.txt', contentType: 'text/plain', content: Buffer.from('fixture notes payload') },
   { urlPath: '/_next/static/chunks/note-markdown-probe.feed.js', extension: '.js', contentType: 'text/javascript',
     content: Buffer.from(`

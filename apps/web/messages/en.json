@@ -18,6 +18,9 @@
     "retry": "Try again"
   },
   "Login": {
+    "setupFailed": "This account could not be added. Try again.",
+    "setupSignInFailed": "Sign-in failed.",
+    "setupStaysSignedIn": "This device stays signed in.",
     "invalidEmail": "Please enter a valid email address",
     "requiredPassword": "Password is required",
     "account": "Sign in as {account}, the account selected in the app.",
@@ -648,7 +651,7 @@
     "title": "Android settings",
     "description": "System sync, notifications and app controls",
     "reminderDelivery": "Android reminders follow your system sync and Experimental settings.",
-    "signOut": "Sign out of web app",
+    "signOut": "Sign out",
     "loadingSettings": "Loading Android settings…",
     "settingsLoadFailed": "Android settings are unavailable. Try again or open the Android sync overview.",
     "retry": "Retry",
@@ -1473,5 +1476,18 @@
     "errEnrollExpired": "This setup took too long. Start again.",
     "errFailed": "Something went wrong. Try again.",
     "errStorage": "Could not save this setting. Check that browser storage is available and try again."
+  },
+  "SyncSetup": {
+    "title": "Where should these live?",
+    "calendar": "Calendar",
+    "contacts": "Contacts",
+    "tasks": "Tasks",
+    "notes": "Notes",
+    "androidOnly": "Synced to the phone app",
+    "webOnly": "In SilentSuite",
+    "calendarImproving": "SilentSuite Calendar is still improving.",
+    "footer": "Other allowed apps can read phone copies. Change this anytime in Settings.",
+    "failed": "Could not save. Try again.",
+    "continue": "Continue"
   }
 }

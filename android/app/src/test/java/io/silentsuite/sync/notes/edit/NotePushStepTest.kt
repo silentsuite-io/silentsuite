@@ -2578,6 +2578,24 @@ class NotePushStepTest {
         assertEquals(Read.Missing, store.read("n1"))
     }
 
+    @Test fun `a refused delete whose server copy cannot be fetched still counts toward twice in a row`() {
+        server.items["n1"] = Item("n1", null, "srv-0", false, "theirs")
+        deleteLocally("n1", seen = "srv-0")
+        server.uploadError = { http(400) }
+        server.fetchError = { ConnectionException("timeout") }
+        val first = runCountingDeletes()
+        assertEquals(Ended.STOPPED, first.ended)
+        assertEquals("the run reports temporary trouble", FailureKind.TRANSIENT, first.failure)
+        assertEquals(PendingEntry.State.DELETE, entry("n1").state)
+        assertEquals("the refusal is kept", FailureKind.REJECTED.name, entry("n1").lastFailureCategory)
+        assertTrue(notDone.isEmpty())
+        server.fetchError = { null }
+        val second = runCountingDeletes()
+        assertEquals(mapOf(NotePushPolicy.DeleteNotDone.REJECTED to 1), second.deletesNotDone)
+        assertEquals(listOf(NotePushPolicy.DeleteNotDone.REJECTED), notDone)
+        assertEquals(Read.Missing, store.read("n1"))
+    }
+
     @Test fun `a restored delete whose removal cannot be synced still says why, and the run reports the storage failure`() {
         server.items["n1"] = Item("n1", null, "srv-0", false, "theirs")
         deleteLocally("n1", seen = "srv-0")

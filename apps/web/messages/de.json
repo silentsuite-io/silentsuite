@@ -18,6 +18,9 @@
     "retry": "Erneut versuchen"
   },
   "Login": {
+    "setupFailed": "Dieses Konto konnte nicht hinzugefügt werden. Versuche es erneut.",
+    "setupSignInFailed": "Anmeldung fehlgeschlagen.",
+    "setupStaysSignedIn": "Dieses Gerät bleibt angemeldet.",
     "invalidEmail": "Gib eine gültige E-Mail-Adresse ein.",
     "requiredPassword": "Gib dein Passwort ein.",
     "account": "Melde dich als {account} an. Dieses Konto ist in der App ausgewählt.",
@@ -648,7 +651,7 @@
     "title": "Android-Einstellungen",
     "description": "Systemsynchronisierung, Benachrichtigungen und App-Einstellungen",
     "reminderDelivery": "Für Android-Erinnerungen gelten die Einstellungen unter Systemsynchronisierung und Experimentell.",
-    "signOut": "Von der Web-App abmelden",
+    "signOut": "Abmelden",
     "loadingSettings": "Android-Einstellungen werden geladen …",
     "settingsLoadFailed": "Die Android-Einstellungen sind nicht verfügbar. Versuche es erneut oder öffne die Android-Synchronisierungsübersicht.",
     "retry": "Erneut versuchen",
@@ -1473,5 +1476,18 @@
     "errEnrollExpired": "Die Einrichtung hat zu lange gedauert. Starte sie neu.",
     "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal.",
     "errStorage": "Die Einstellung konnte nicht gespeichert werden. Prüfe, ob der Browserspeicher verfügbar ist, und versuche es erneut."
+  },
+  "SyncSetup": {
+    "title": "Wo sollen diese Daten liegen?",
+    "calendar": "Kalender",
+    "contacts": "Kontakte",
+    "tasks": "Aufgaben",
+    "notes": "Notizen",
+    "androidOnly": "Mit der Handy-App synchronisiert",
+    "webOnly": "In SilentSuite",
+    "calendarImproving": "SilentSuite Kalender wird noch verbessert.",
+    "footer": "Andere berechtigte Apps können Kopien auf dem Handy lesen. Jederzeit in den Einstellungen änderbar.",
+    "failed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
+    "continue": "Weiter"
   }
 }

@@ -1,0 +1,19 @@
+# The self-hosting guide's Caddy site, with the fixture's own server certificate for
+# localhost. With client authentication Caddy also requires the TLS server name to match
+# the Host header, so clients connect to https://localhost:8443/, never to an IP address.
+{
+	auto_https off
+}
+
+https://:8443 {
+	tls /etc/caddy/server.pem /etc/caddy/server-key.pem {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/client-ca.pem
+			verifier leaf {
+				file /etc/caddy/allowed-devices.pem
+			}
+		}
+	}
+	reverse_proxy 127.0.0.1:8000
+}

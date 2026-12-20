@@ -154,6 +154,14 @@ Advanced/headless configuration keys:
 - `sslCertFile` / `SILENTSUITE_BRIDGE_SSL_CERT`
 - `sslKeyFile` / `SILENTSUITE_BRIDGE_SSL_KEY`
 
+## Client certificate for a self-hosted server
+
+A self-hosted server behind a proxy that requires client certificates (mTLS) needs one identity per Bridge. Set `clientCertServerUrl` plus `clientCertFile` and `clientKeyFile` (PEM) or `clientPkcs12File` (PKCS#12) in `settings.json`, or the `SILENTSUITE_BRIDGE_MTLS_*` environment variables, then restart the Bridge. Save a PKCS#12 password for auto-start with `silentsuite-bridge --save-client-certificate-password` and remove it with `--forget-client-certificate-password`.
+
+On POSIX systems, Bridge now rejects existing and new client keys and PKCS#12 files unless the user running Bridge owns them and their mode is 0400 or 0600. Check ownership and run `chmod 600 /path/to/device-key.pem` (or `chmod 600 /path/to/device.p12`) before upgrading, then restart the Bridge.
+
+Setup, precedence and revocation: [Mutual TLS](https://docs.silentsuite.io/self-hosting/mtls).
+
 The ordinary Bridge cache contains decrypted calendar, contact and task data. For a machine with a connected work calendar, follow the [host retirement steps](#retire-a-host-with-a-connected-calendar).
 
 ## Listener Settings and Auto-Start

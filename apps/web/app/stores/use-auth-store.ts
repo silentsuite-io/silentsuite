@@ -245,7 +245,11 @@ interface AuthState {
   recoverCompletedSignupSession: (password?: string) => Promise<void>
   /** Call after the entire signup flow (including payment + vault) to finalize authentication. */
   completeSignup: () => void
-  login: (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => Promise<void>
+  login: (
+    email: string, password: string, serverUrl?: string, rememberDevice?: boolean,
+    /** A session the Android account handed to its empty web home, instead of signing in. */
+    adopted?: { savedSession: string; accountFingerprint: string },
+  ) => Promise<void>
   unlockEtebaseSession: (email: string, password: string, serverUrl?: string) => Promise<void>
   logout: () => Promise<void>
   invalidateAndroidSession: () => Promise<void>
@@ -3211,7 +3215,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (freeSignup) void get().fetchSubscription()
   },
 
-  login: async (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => {
+  login: async (email: string, password: string, serverUrl?: string, rememberDevice?: boolean, adopted?: { savedSession: string; accountFingerprint: string }) => {
     if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl, rememberDevice); return }
     const attempt = ++loginAttempt
     const originalUser = get().user
@@ -3223,7 +3227,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ isLoading: true, error: null, signInCancelled: false, signupUnfinished: false, signupPrefillEmail: null })
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
-      const { savedSession, accountFingerprint } = await etebaseLogIn(email, password, serverUrl, mfaAttempt)
+      const { savedSession, accountFingerprint } = adopted ?? await etebaseLogIn(email, password, serverUrl, mfaAttempt)
       try {
         await admitReplacement(boundary, stillAttempting, { fingerprint: accountFingerprint })
       } catch {

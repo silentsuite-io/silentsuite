@@ -370,6 +370,42 @@ class BirthdayCalendarBoundaryRuntimeTest {
         assertFalse("the legacy item is not deleted on the server", server.collectionManager.getItemManager(calendar).fetch(legacy).isDeleted)
     }
 
+    /**
+     * Another app that ignores the read-only access level rewrites a birthday's UID: the next sync puts the
+     * birthday back from the server instead of removing its row, while a changed local copy of a legacy item and
+     * an event created only on the phone are still removed. Nothing is sent and the server keeps both items.
+     */
+    @Test fun aBirthdayWhoseUidAnotherAppRewroteIsRestoredWhileOtherChangedRowsAreStillRemoved() {
+        val account = newAccount("gen-bday-uid-rewrite")
+        val calendar = uploadCalendar("Birthdays", "")
+        val generated = uploadEvent(calendar, EVENT_UID, SUMMARY)
+        val legacy = uploadEvent(calendar, LEGACY_EVENT_UID, LEGACY_SUMMARY)
+        val local = syncedLocal(account, "gen-bday-uid-rewrite", calendar)
+        val birthday = checkNotNull(eventRow(account, local, generated)) { "the birthday reached the provider" }
+        val legacyRow = checkNotNull(eventRow(account, local, legacy)) { "the legacy item reached the provider" }
+
+        markElsewhere(calendar.uid, MARKER_ACTIVE)
+        refresh(account, "gen-bday-uid-rewrite")
+        assertEquals("the UID rewrite reached the provider", 1, rewriteUidAsCalendarApp(birthday.id, REWRITTEN_UID))
+        assertEquals("the legacy edit reached the provider", 1, editAsCalendarApp(legacyRow.id, EDITED))
+        insertAsCalendarApp(local, EDITED)
+        assertEquals("PREREQUISITE: the birthday row now carries another UID", REWRITTEN_UID, eventUid(account, local, generated))
+        assertEquals("PREREQUISITE: every row is changed locally", listOf(1L, 1L, 1L), allRows(account, local).map { it.dirty })
+
+        val since = fake.requests.size
+        assertEquals(SyncManager.ProviderOutcome.SUCCESS, sync(account, local))
+
+        val restored = eventRow(account, local, generated)
+        assertEquals("FEATURE: the birthday stays with the server's content", SUMMARY, restored?.title)
+        assertEquals("FEATURE: and its generated UID", EVENT_UID, eventUid(account, local, generated))
+        assertEquals("FEATURE: and is no longer dirty", 0L, restored?.dirty)
+        assertNull("the changed legacy row is removed", eventRow(account, local, legacy))
+        assertEquals("the phone-only event is removed too", 1, allRows(account, local).size)
+        assertEquals("nothing is sent", emptyList<String>(), uploadsTo(calendar.uid, since))
+        assertEquals("the server keeps both items", setOf(generated, legacy), fake.itemUids(calendar.uid).toSet())
+        assertTrue("the server copy is unchanged", serverEvent(calendar, generated).contains("UID:$EVENT_UID"))
+    }
+
     /** CONTROL: an ordinary calendar, also one named "Birthdays", keeps every item whatever its UID. */
     @Test fun anOrdinaryCalendarNamedBirthdaysKeepsEveryItem() {
         val account = newAccount("gen-bday-ordinary-items")
@@ -822,6 +858,17 @@ class BirthdayCalendarBoundaryRuntimeTest {
     private fun editAsCalendarApp(eventId: Long, title: String) = context.contentResolver.update(
         ContentUris.withAppendedId(Events.CONTENT_URI, eventId), ContentValues().apply { put(Events.TITLE, title) }, null, null)
 
+    /** A UID rewrite through the plain provider URI, as an app that ignores the calendar's read-only access makes it. */
+    private fun rewriteUidAsCalendarApp(eventId: Long, uid: String) = context.contentResolver.update(
+        ContentUris.withAppendedId(Events.CONTENT_URI, eventId), ContentValues().apply { put(Events.UID_2445, uid) }, null, null)
+
+    /** The iCalendar UID the provider holds for the event row of [fileName]. */
+    private fun eventUid(account: Account, calendar: LocalCalendar, fileName: String): String? =
+        checkNotNull(checkNotNull(provider).query(asSyncAdapter(Events.CONTENT_URI, account), arrayOf(Events.UID_2445),
+            "${Events.CALENDAR_ID}=? AND ${Events._SYNC_ID}=?", arrayOf(calendar.id.toString(), fileName), null)).use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+
     private fun accessLevel(calendar: LocalCalendar): Int =
         checkNotNull(checkNotNull(provider).query(ContentUris.withAppendedId(Calendars.CONTENT_URI, calendar.id),
             arrayOf(Calendars.CALENDAR_ACCESS_LEVEL), null, null, null)).use {
@@ -858,6 +905,8 @@ class BirthdayCalendarBoundaryRuntimeTest {
         /** A record that is not a generated birthday, as an earlier client could store in the calendar. */
         private const val LEGACY_EVENT_UID = "legacy-dentist-1"
         private const val LEGACY_SUMMARY = "Dentist"
+        /** A UID another app wrote over a birthday's. */
+        private const val REWRITTEN_UID = "rewritten-by-another-app"
 
         /** Two yearly instances of the fixture series (10 December 1973 and 1974, UTC midnight). */
         private const val FIRST_INSTANCE = 124_329_600_000L

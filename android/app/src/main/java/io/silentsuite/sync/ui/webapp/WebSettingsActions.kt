@@ -76,8 +76,26 @@ internal class WebSettingsActions(
         fun valid() = clock() - issued < 60_000L && allowed()
     }
 
+    val profileName get() = profile
     private val reminders = ReminderBridge(activity, profile)
     fun invalidateReminders() = reminders.invalidate()
+    /** The account's session for its own empty web home, or null. Shared rows only. */
+    fun adoptSession(row: ExactAccountIdentity): String? = runCatching {
+        val manager = AccountManager.get(activity)
+        val account = android.accounts.Account(row.name, row.type)
+        val evidence = io.silentsuite.sync.ui.setup.SharedSessionRows.Evidence(
+            manager.getUserData(account, AccountSettings.KEY_CREATION_ID), row.creationId,
+            AccountSettings.setupState(manager, account,
+                io.silentsuite.sync.ui.setup.PostLoginSetupMigration.isBootstrapped(activity)),
+            manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
+            AccountSettings.webHomeChoice(manager, account, row.creationId),
+        )
+        // The channel has already bound this view's profile to the exact row.
+        if (!io.silentsuite.sync.ui.setup.SharedSessionRows.allowsAdopt(evidence, profileBoundToRow = true, pageHasSession = false))
+            return@runCatching null
+        manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.takeIf { it.length <= ADOPT_SESSION_CHARS }
+    }.getOrNull()
+
     fun revokeReminders(row: ExactAccountIdentity) {
         reminders.invalidate()
         ReminderDelivery.disable(activity.applicationContext, ReminderDelivery.Owner(row, profile))
@@ -185,6 +203,16 @@ internal class WebSettingsActions(
                 Operation.openExactAlarms -> done(android.os.Build.VERSION.SDK_INT >= 31 &&
                     open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}"))))
                 Operation.revokeReminders -> unavailable() // Only WebSettingsChannel admits the teardown path.
+                Operation.saveSetupModes -> {
+                    val modes = SystemSyncPolicy.Type.entries.associateWith { type ->
+                        if (request.string(type.name.lowercase()) == "androidOnly") SystemSyncPolicy.Mode.ANDROID_ONLY
+                        else SystemSyncPolicy.Mode.WEB_ONLY
+                    }
+                    if (allowed() && policy.saveSetupModes(account, row.creationId, modes) == SystemSyncPolicy.Result.APPLIED) {
+                        done()
+                        activity.endSetup(WebAppActivity.SetupOutcome.SAVED)
+                    } else done(false)
+                }
                 Operation.readReminders, Operation.setReminders, Operation.beginReminders,
                 Operation.stageReminder, Operation.commitReminders ->
                     reminders.run(row, request, allowed, complete)
@@ -678,8 +706,20 @@ internal class WebSettingsActions(
                     }
                 WebSettingsProtocol.Operation.openSchedulingDiagnostics -> done(open(DebugInfoActivity.newSchedulingIntent(activity)))
                 WebSettingsProtocol.Operation.openDebugInfo -> done(open(DebugInfoActivity.newWebSettingsIntent(activity)))
-                WebSettingsProtocol.Operation.reviewRemoveAccount ->
-                    done(open(AccountActivity.webSettingsIntent(activity, row, AccountActivity.WebSettingsDestination.REMOVAL)))
+                // Both open the one native sign-out question. Nothing the page sends can remove anything: only
+                // the tap on that native screen can. The old entry has no count, so its count is unknown.
+                WebSettingsProtocol.Operation.reviewRemoveAccount, WebSettingsProtocol.Operation.reviewDeviceSignOut -> {
+                    val count = (request.args["webCount"] as? Long)?.takeIf { it in 0L..1_000_000L }
+                    val opened = DeviceSignOut.open(activity, DeviceSignOut.Review(row, profile, count, request.args["webToken"] as? String))
+                    if (opened) openingNativeScreen = true
+                    done(opened)
+                }
+                WebSettingsProtocol.Operation.awaitDeviceSync -> activity.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { DeviceSignOut.awaitSyncs(activity, row) }
+                    complete(null, null)
+                }
+                // Answered by the channel before admission, on the sign-in document only.
+                WebSettingsProtocol.Operation.adoptSession -> unavailable()
             }
         } catch (_: Exception) {
             done(false)
@@ -872,3 +912,6 @@ internal class WebSettingsActions(
             }
     }
 }
+
+/** Fits the Settings channel's reply limit with room for the envelope. */
+private const val ADOPT_SESSION_CHARS = 7000

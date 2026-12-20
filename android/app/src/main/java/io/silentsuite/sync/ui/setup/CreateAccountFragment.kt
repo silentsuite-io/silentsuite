@@ -218,34 +218,7 @@ class CreateAccountFragment : DialogFragment() {
                     }
                 }
             )
-            val coordinator = AccountCreationCoordinator(object : AccountCreationCoordinator.Seams {
-                override fun rowExists() = accountManager.getAccountsByType(App.accountType).contains(account)
-                override fun prepare(id: String) = registry.prepare(AccountCreationRegistry.Record(accountName, id,
-                    AccountCreationRegistry.Phase.PREPARED, System.currentTimeMillis(), App.accountType))
-                override fun add(): Boolean {
-                    AccountRowChanges.mainType.before()
-                    return accountManager.addAccountExplicitly(account, null, null)
-                }
-                override fun writeAndReadBack(key: String, value: String?) =
-                    AccountSettings.writeVerified(accountManager, account, key, value)
-                override fun phase(id: String, phase: AccountCreationRegistry.Phase) = registry.updateOwned(
-                    AccountCreationRegistry.Record(accountName, id, phase, System.currentTimeMillis(), App.accountType))
-                override fun activateAndReadBack() = ActiveAccountManager.setActiveAccount(
-                    requireContext(),
-                    ExactAccountIdentity(App.accountType, accountName, creationId),
-                )
-                override fun clear(id: String) = registry.clearOwned(App.accountType, accountName, id)
-                override fun quarantine(id: String) = PostLoginSetupMigration.persistPendingRecovery(
-                    writeState = {
-                        AccountSettings.writeSetupState(accountManager, account, PostLoginSetupState.RECOVERY_REQUIRED)
-                    },
-                    updateRegistry = {
-                        registry.updateOwned(AccountCreationRegistry.Record(accountName, id,
-                            AccountCreationRegistry.Phase.RECOVERY_REQUIRED, System.currentTimeMillis(), App.accountType))
-                    }
-                )
-            })
-            return when (val result = coordinator.create(creationId, fields)) {
+            return when (val result = AccountRowCreation.create(requireContext(), accountName, creationId, fields)) {
                 AccountCreationCoordinator.Result.CREATED -> CreationAttempt.Created(account, creationId)
                 AccountCreationCoordinator.Result.ACCOUNT_CREATED_QUARANTINED ->
                     creationAttemptFromDurableEvidence(account, accountManager, registry, creationId)
