@@ -53,6 +53,7 @@ EMULATOR_JOBS = (
     "account-recreation-runtime",
     "color-parity-evidence",
     "registry-process-boundary",
+    "mtls-runtime",
 )
 GRADLE_RESTORE = {
     "name": "Restore Gradle cache",
@@ -70,6 +71,7 @@ GRADLE_RESTORE_JOBS = (
     "account-recreation-runtime",
     "color-parity-evidence",
     "registry-process-boundary",
+    "mtls-runtime",
 )
 ARTIFACT = "etebase-16kb-${{ github.sha }}"
 STAGING = "${{ runner.temp }}/etebase-16kb-artifact"
@@ -642,13 +644,25 @@ def test_only_android_build_inputs_start_the_build_jobs(candidate):
     assert "apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc" in detect
     # The unit tests read the Notes Markdown vectors in place, so a change to them alone builds and tests too
     # (docs/contributing/notes-markdown.md, "Changing the profile"), from both triggers and the detector.
-    assert "LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown tests/fixtures/external-caldav ||" in detect
+    assert "LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown tests/fixtures/external-caldav \\\n    tests/mtls ||" in detect
     for event in ("push", "pull_request"):
         triggers = candidate.get("on", candidate.get(True))
         assert triggers[event]["paths"].count("contracts/notes-markdown/**") == 1, event
         assert triggers[event]["paths"].count("tests/fixtures/external-caldav/**") == 1, event
-    assert jobs[CHANGES_JOB]["outputs"] == {"android": "${{ steps.detect.outputs.android }}"}
+    assert jobs[CHANGES_JOB]["outputs"] == {
+        "android": "${{ steps.detect.outputs.android }}",
+        "mtls": "${{ steps.detect.outputs.mtls }}",
+    }
     assert jobs[CHANGES_JOB]["permissions"] == {"contents": "read"}
+
+
+# Changed paths that also start the mutual TLS emulator lane; other Android changes do not.
+MTLS_INPUTS = {
+    ".github/workflows/build-android.yml",
+    "tests/mtls/Caddyfile",
+    "android/app/src/main/java/io/silentsuite/sync/EtebaseClientCertificates.kt",
+    "android/app/src/androidTest/java/io/silentsuite/sync/mtls/MtlsRuntimeTest.kt",
+}
 
 
 @pytest.mark.parametrize(
@@ -668,6 +682,10 @@ def test_only_android_build_inputs_start_the_build_jobs(candidate):
         ("scripts/verify-android-build-reproducibility.py", "true"),
         ("contracts/notes-markdown/v1-vectors.json", "true"),
         ("tests/fixtures/external-caldav/wire-v1.json", "true"),
+        # The mutual TLS lane's inputs also start it (MTLS_INPUTS).
+        ("tests/mtls/Caddyfile", "true"),
+        ("android/app/src/main/java/io/silentsuite/sync/EtebaseClientCertificates.kt", "true"),
+        ("android/app/src/androidTest/java/io/silentsuite/sync/mtls/MtlsRuntimeTest.kt", "true"),
         # Another contract, which Android does not read.
         ("contracts/umbrel-images.schema.json", "false"),
         ("apps/docs/index.md", "false"),
@@ -703,7 +721,8 @@ def test_change_detector_matches_android_paths_git_would_quote(candidate, tmp_pa
         env={**env, "EVENT_NAME": "pull_request", "BEFORE": "", "GITHUB_OUTPUT": str(output)},
     )
     assert result.returncode == 0, result.stderr
-    assert output.read_text() == f"android={expected}\n"
+    mtls = "true" if changed in MTLS_INPUTS else "false"
+    assert output.read_text() == f"android={expected}\nmtls={mtls}\n"
 
 
 def test_gradle_jobs_restore_but_never_save_the_gradle_cache(candidate):

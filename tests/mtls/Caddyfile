@@ -1,0 +1,19 @@
+# The self-hosting guide's Caddy site, with the fixture's own server certificate.
+# Clients without SNI (an IP address URL) get the localhost certificate.
+{
+	auto_https off
+	default_sni localhost
+}
+
+https://:8443 {
+	tls /etc/caddy/server.pem /etc/caddy/server-key.pem {
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/client-ca.pem
+			verifier leaf {
+				file /etc/caddy/allowed-devices.pem
+			}
+		}
+	}
+	reverse_proxy 127.0.0.1:8000
+}
