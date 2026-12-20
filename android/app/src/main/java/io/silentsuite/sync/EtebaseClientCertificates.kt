@@ -3,15 +3,68 @@ package io.silentsuite.sync
 import android.content.Context
 import android.security.KeyChain
 import com.etebase.client.Client
+import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import java.io.IOException
 import java.net.Socket
 import java.security.Principal
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509ExtendedKeyManager
+
+/**
+ * One sign-in's or sync attempt's record of an explicit TLS alert about the client certificate,
+ * from its own Etebase server only. Keeps the kind of alert, never a message, host or exception.
+ */
+class ClientCertificateAlerts {
+    private val alert = AtomicReference<LoginFailureMessagePolicy.Message?>()
+
+    /** The alert of the last failed request to the server, unless a later request to it succeeded. */
+    val current: LoginFailureMessagePolicy.Message? get() = alert.get()
+
+    fun record(message: LoginFailureMessagePolicy.Message?) {
+        if (message != null) alert.set(message)
+    }
+
+    /**
+     * Observes the final result of each request to [origin], with or without a selected certificate.
+     * The SDK can flatten OkHttp exceptions into its own connection error, so the alert is taken here.
+     */
+    fun interceptor(origin: HttpUrl?) = Interceptor { chain ->
+        val request = chain.request()
+        val own = origin != null && EtebaseClientCertificates.origin(request.url) == origin
+        val response = try {
+            chain.proceed(request)
+        } catch (error: IOException) {
+            if (own) record(LoginFailureMessagePolicy.clientCertificateAlert(error))
+            throw error
+        }
+        if (own) alert.set(null)
+        response
+    }
+
+    companion object {
+        private val active = ThreadLocal<ClientCertificateAlerts?>()
+
+        /** The record of the attempt running on this thread, for the Etebase clients it builds. */
+        fun current(): ClientCertificateAlerts? = active.get()
+
+        /** Runs one background attempt with [alerts] as the record of the clients built on this thread. */
+        fun <T> track(alerts: ClientCertificateAlerts, block: () -> T): T {
+            val previous = active.get()
+            active.set(alerts)
+            try {
+                return block()
+            } finally {
+                active.set(previous)
+            }
+        }
+    }
+}
 
 internal object EtebaseClientCertificates {
     fun origin(url: HttpUrl): HttpUrl? =
@@ -61,6 +114,7 @@ internal object EtebaseClientCertificates {
         val scoped = http.newBuilder()
             .followRedirects(false)
             .followSslRedirects(false)
+            // Keep HTTP/1.1 for per-path client certificate requests because HTTP/2 forbids renegotiation and post-handshake authentication (RFC 9113 §9.2).
             .protocols(listOf(Protocol.HTTP_1_1))
             .sslSocketFactory(tls.socketFactory, trustManager)
             .addInterceptor { chain ->

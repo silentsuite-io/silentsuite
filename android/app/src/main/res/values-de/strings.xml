@@ -85,6 +85,9 @@
     <string name="app_settings_distrust_system_certs_on">System- und vom Nutzer hinzugefügten Zertifizierungsstellen wird nicht vertraut</string>
     <string name="app_settings_distrust_system_certs_off">System- und vom Nutzer hinzugefügten Zertifizierungsstellen wird vertraut (empfohlen)</string>
     <string name="app_settings_reset_certificates">Vertrauen in Zertifikate zurücksetzen</string>
+    <string name="app_settings_client_certificate">Clientzertifikat</string>
+    <string name="app_settings_client_certificate_none">Keins für alle Konten auf %1$s</string>
+    <string name="app_settings_client_certificate_selected">%1$s für alle Konten auf %2$s</string>
     <string name="app_settings_reset_certificates_summary">Setzt das Vertrauen für alle eigenen Zertifikate zurück</string>
     <string name="app_settings_reset_certificates_success">Alle eigenen Zertifikate wurden zurückgesetzt</string>
     <string name="app_settings_debug">Fehlersuche</string>
@@ -328,6 +331,8 @@
     <string name="login_connection_error">Verbindung fehlgeschlagen. Prüfe deine Verbindung und versuche es erneut.</string>
     <string name="login_client_certificate_required">Dieser Server verlangt ein Clientzertifikat. Installiere es auf diesem Gerät und wähle es in den erweiterten Anmeldeeinstellungen aus.</string>
     <string name="login_client_certificate_rejected">Der Server hat dein Clientzertifikat abgelehnt. Wähle ein gültiges Zertifikat für diesen Server aus oder bitte deine Administration um ein neues.</string>
+    <string name="login_choose_client_certificate">Clientzertifikat auswählen</string>
+    <string name="login_clear_client_certificate">Clientzertifikat entfernen</string>
     <string name="login_error_generic">Die Anmeldung konnte nicht abgeschlossen werden. Bitte versuche es erneut.</string>
     <string name="login_account_creation_failed_retry">Die Kontoeinrichtung konnte nicht abgeschlossen werden. Bitte melde dich erneut an.</string>
     <string name="login_view_logs">Protokolle ansehen</string>
@@ -446,6 +451,8 @@
     <string name="sync_error_permissions">SilentSuite-Berechtigungen</string>
     <string name="sync_error_permissions_text">Zusätzliche Berechtigungen erforderlich</string>
     <string name="sync_error_generic">Synchronisierung fehlgeschlagen (%s)</string>
+    <string name="sync_client_certificate_required">Dieser Server verlangt ein Clientzertifikat. Tippe, um eins auszuwählen.</string>
+    <string name="sync_client_certificate_rejected">Der Server hat das Clientzertifikat abgelehnt. Tippe, um ein anderes auszuwählen.</string>
     <string name="sync_error_calendar">Kalendersynchronisierung fehlgeschlagen (%s)</string>
     <string name="sync_error_contacts">Kontaktsynchronisierung fehlgeschlagen (%s)</string>
     <string name="sync_error_tasks">Aufgabensynchronisierung fehlgeschlagen (%s)</string>

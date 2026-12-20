@@ -30,6 +30,7 @@ import io.silentsuite.sync.resource.*
 import io.silentsuite.sync.ui.AccountsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.etebase.CollectionActivity
+import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.settings.AppPreferences
 import java.io.Closeable
 import java.io.FileNotFoundException
@@ -297,9 +298,14 @@ constructor(protected val context: Context, protected val account: Account, prot
         } catch (e: SSLHandshakeException) {
             syncResult.stats.numIoExceptions++
 
-            notificationManager.setThrowable(e, authority)
-            notificationManager.setAccount(account, accountCreationId)
-            notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
+            // The adapter posts one client certificate notification for the whole attempt.
+            val alerts = ClientCertificateAlerts.current()
+            alerts?.record(LoginFailureMessagePolicy.clientCertificateAlert(e))
+            if (alerts?.current == null) {
+                notificationManager.setThrowable(e, authority)
+                notificationManager.setAccount(account, accountCreationId)
+                notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
+            }
             return ProviderOutcome.FAILURE
         } catch (e: FileNotFoundException) {
             notificationManager.setThrowable(e, authority)

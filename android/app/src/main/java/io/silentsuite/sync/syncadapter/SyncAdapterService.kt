@@ -32,6 +32,7 @@ import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.PermissionsActivity
 import io.silentsuite.sync.utils.NotificationUtils
+import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import java.util.*
 import java.util.logging.Level
 
@@ -178,10 +179,16 @@ abstract class SyncAdapterService : Service() {
             }
 
             val before = snapshot(syncResult)
+            // Every Etebase client this attempt builds on this thread records client certificate alerts here.
+            val certificateAlerts = ClientCertificateAlerts()
+            var succeeded = false
             try {
                 SystemSyncPolicy.checkRun()
-                val completion = onPerformSyncDo(account, extras, authority, provider, syncResult)
+                val completion = ClientCertificateAlerts.track(certificateAlerts) {
+                    onPerformSyncDo(account, extras, authority, provider, syncResult)
+                }
                 SystemSyncPolicy.checkRun()
+                succeeded = completion == Completion.SUCCESS && !syncResult.hasError()
                 when (completion) {
                     Completion.SUCCESS -> recordCompletedOutcome(account, extras, before, syncResult)
                     Completion.FAILURE -> recordCompletedOutcome(account, extras, before, syncResult, forceFailure = true)
@@ -236,18 +243,22 @@ abstract class SyncAdapterService : Service() {
                     syncResult.databaseError = true
                 }
 
-                val syncPhase = R.string.sync_phase_journals
-                val title = context.getString(syncErrorTitle, account.name)
+                // A TLS alert about the client certificate gets its own notification below instead.
+                certificateAlerts.record(LoginFailureMessagePolicy.clientCertificateAlert(e))
+                if (certificateAlerts.current == null) {
+                    val syncPhase = R.string.sync_phase_journals
+                    val title = context.getString(syncErrorTitle, account.name)
 
-                notificationManager.setThrowable(e, authority)
+                    notificationManager.setThrowable(e, authority)
 
-                val detailsIntent = notificationManager.detailsIntent
-                notificationManager.setAccount(account, accountCreationId)
-                if (e !is UnauthorizedException) {
-                    detailsIntent.putExtra(DebugInfoActivity.KEY_PHASE, syncPhase)
+                    val detailsIntent = notificationManager.detailsIntent
+                    notificationManager.setAccount(account, accountCreationId)
+                    if (e !is UnauthorizedException) {
+                        detailsIntent.putExtra(DebugInfoActivity.KEY_PHASE, syncPhase)
+                    }
+
+                    notificationManager.notify(title, context.getString(syncPhase))
                 }
-
-                notificationManager.notify(title, context.getString(syncPhase))
                 persistStatus(syncResult) { recordFailure(account, extras, failureCategory(e)) }
             } catch (e: OutOfMemoryError) {
                 if (!SystemSyncPolicy.runWanted()) {
@@ -260,6 +271,14 @@ abstract class SyncAdapterService : Service() {
                 notificationManager.setAccount(account, accountCreationId)
                 notificationManager.notify(title, context.getString(syncPhase))
                 persistStatus(syncResult) { recordFailure(account, extras, SyncStatusStore.FailureCategory.UNKNOWN) }
+            }
+
+            if (SystemSyncPolicy.runWanted()) {
+                val certificate = certificateAlerts.current
+                if (certificate != null)
+                    SyncNotification.notifyClientCertificate(context, account, accountCreationId, certificate)
+                else if (succeeded)
+                    SyncNotification.cancelClientCertificate(context, account)
             }
 
             // Notes has no sync authority, so a finished adapter sync is its periodic trigger. The

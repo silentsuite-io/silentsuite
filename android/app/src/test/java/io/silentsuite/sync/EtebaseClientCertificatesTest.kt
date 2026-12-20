@@ -18,3 +18,13 @@ class EtebaseClientCertificatesTest {
         assertNull(EtebaseClientCertificates.origin("https://user@sync.example.test/".toHttpUrl()))
     }
 }
+
+class EtebaseClientCertificatesOriginScopeTest {
+    @Test
+    fun oneSelectionCoversEveryPathOnTheSameHostAndPort() {
+        val origin = EtebaseClientCertificates.origin("https://sync.example.test/team-a/".toHttpUrl())
+        assertEquals(origin, EtebaseClientCertificates.origin("https://sync.example.test/team-b/api/v1/".toHttpUrl()))
+        assertEquals("https://sync.example.test/", origin.toString())
+        assertNotEquals(origin, EtebaseClientCertificates.origin("https://sync.example.test:4443/team-a/".toHttpUrl()))
+    }
+}
