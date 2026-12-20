@@ -9,6 +9,7 @@ upstream hostname without making an unencrypted connection to that host.
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -16,9 +17,13 @@ import math
 import multiprocessing
 import os
 import secrets
+import shutil
 import socket
 import ssl
+import stat
+import tempfile
 import threading
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import URLError
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -32,7 +37,11 @@ from urllib.request import (
 )
 
 import msgpack
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.serialization import pkcs12
 
+from . import config
 from .tls import https_context
 
 _LOCK = threading.Lock()
@@ -69,6 +78,210 @@ class ClientCertificateError(ConnectionError):
             )
         return ("The server rejected the Bridge client certificate. "
                 "Configure a valid certificate and key, then try again.")
+
+
+class ClientIdentityError(ClientCertificateError):
+    """The configured Bridge client identity cannot be used. The text is local guidance."""
+
+    @property
+    def user_message(self):
+        return str(self)
+
+
+# Certificate, key and PKCS#12 files are small; never read more than this.
+_MAX_IDENTITY_FILE = 1024 * 1024
+
+
+def _shown_path(path):
+    """The file name for a local message, with control characters escaped."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in path)
+
+
+def _read_identity_file(path, *, private):
+    """Read a configured identity file once, from the descriptor that was checked.
+
+    Refuse a link put in place of the file, anything but a regular file, and
+    on POSIX a private key or PKCS#12 bundle that another user owns or that
+    others can read or write. The original path is never opened again.
+    """
+    shown = _shown_path(path)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        expected = os.lstat(path)
+        fd = os.open(path, flags)
+    except OSError:
+        raise ClientIdentityError(f"Bridge client identity file '{shown}' is missing, unreadable or a link.") from None
+    with os.fdopen(fd, "rb") as handle:
+        actual = os.fstat(handle.fileno())
+        if not stat.S_ISREG(actual.st_mode) or (actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino):
+            raise ClientIdentityError(f"Bridge client identity file '{shown}' must be a regular file.")
+        if private and os.name == "posix" and (
+            actual.st_uid != os.geteuid() or stat.S_IMODE(actual.st_mode) not in (0o400, 0o600)
+        ):
+            raise ClientIdentityError(
+                f"Bridge client identity file '{shown}' must be owned by the user running Bridge "
+                "and have mode 0400 or 0600."
+            )
+        data = handle.read(_MAX_IDENTITY_FILE + 1)
+    if len(data) > _MAX_IDENTITY_FILE:
+        raise ClientIdentityError(f"Bridge client identity file '{shown}' is too large.")
+    return data
+
+
+def _issuers(certificate, others):
+    """The certificates of a PKCS#12 bundle that issued ``certificate``, nearest first."""
+    chain, remaining = [], list(others)
+    while certificate.issuer != certificate.subject:
+        issuer = next((other for other in remaining if other.subject == certificate.issuer), None)
+        if issuer is None:
+            break
+        remaining.remove(issuer)
+        chain.append(issuer)
+        certificate = issuer
+    return chain
+
+
+def _bundle_fingerprint(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def reconcile_saved_password():
+    """Startup: finish a pending removal; drop a saved password settings.json no longer enrolls.
+
+    The credential store is touched only when a client certificate is
+    configured or a removal is pending. An environment profile is a
+    temporary override and unreadable settings say nothing about the
+    enrollment, so neither deletes a saved password.
+    """
+    from .external_host_store import forget_client_certificate_password, reconcile_client_certificate_password
+
+    pending = os.path.exists(config.mtls_removal_pending_file())
+    try:
+        profile = config.client_identity_profile()
+    except config.ClientIdentityConfigError:
+        profile = None
+    if profile is not None and not profile.from_environment:
+        if not profile.pkcs12_file:
+            reconcile_client_certificate_password(None, None)
+            return
+        try:
+            data = _read_identity_file(profile.pkcs12_file, private=True)
+        except ClientIdentityError:
+            pass
+        else:
+            reconcile_client_certificate_password(_server_key(profile.server_url), _bundle_fingerprint(data))
+            return
+    if pending:
+        forget_client_certificate_password()
+
+
+def _saved_pkcs12_password(profile, fingerprint):
+    from .external_host_store import StoreUnavailable, read_client_certificate_password
+
+    try:
+        password = read_client_certificate_password(_server_key(profile.server_url), fingerprint)
+    except StoreUnavailable as exc:
+        raise ClientIdentityError(
+            f"Could not read the saved PKCS#12 password: {exc}. Unlock the operating system "
+            "credential store, then try again."
+        ) from None
+    if password is None:
+        raise ClientIdentityError(
+            "No password is saved for this PKCS#12 file. Run "
+            "silentsuite-bridge --save-client-certificate-password, then restart Bridge."
+        )
+    return password
+
+
+def load_client_identity(profile, password=None):
+    """Return (private key, certificate chain, PKCS#12 fingerprint or None).
+
+    ``password`` unlocks a PKCS#12 bundle. Without it the profile's runtime
+    override is used, otherwise the password saved for this exact server and
+    bundle. A wrong password fails; it never falls back to another one.
+    """
+    if profile.pkcs12_file:
+        data = _read_identity_file(profile.pkcs12_file, private=True)
+        fingerprint = _bundle_fingerprint(data)
+        if password is None:
+            password = profile.password
+        if password is None:
+            password = _saved_pkcs12_password(profile, fingerprint)
+        try:
+            key, certificate, others = pkcs12.load_key_and_certificates(data, password.encode("utf-8"))
+        except (TypeError, ValueError):
+            raise ClientIdentityError("The PKCS#12 file could not be opened with this password.") from None
+        if key is None or certificate is None:
+            raise ClientIdentityError("The PKCS#12 file must contain the private key and its certificate.")
+        chain = [certificate, *_issuers(certificate, others)]
+    else:
+        chain_data = _read_identity_file(profile.cert_file, private=False)
+        key_data = _read_identity_file(profile.key_file, private=True)
+        fingerprint = None
+        try:
+            chain = x509.load_pem_x509_certificates(chain_data)
+            key = serialization.load_pem_private_key(key_data, None)
+        except (TypeError, ValueError):
+            raise ClientIdentityError(
+                "The client certificate and key must be PEM files, and the key must not be encrypted."
+            ) from None
+    spki = (serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    try:
+        matches = key.public_key().public_bytes(*spki) == chain[0].public_key().public_bytes(*spki)
+    except (AttributeError, TypeError, ValueError):
+        matches = False
+    if not matches:
+        raise ClientIdentityError("The client certificate does not belong to the configured private key.")
+    return key, chain, fingerprint
+
+
+def _write_private_file(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data)
+
+
+@contextmanager
+def client_identity_files(profile):
+    """Yield (certificate path, key path, key password) for SSLContext.load_cert_chain.
+
+    OpenSSL loads only from paths. It gets private copies of the material
+    that was checked: the chain and the key, encrypted with a random password,
+    in a new owner-only directory. Each file is closed before it is handed
+    on, and the directory is removed when the block ends.
+    """
+    key, chain, _ = load_client_identity(profile)
+    secret = secrets.token_urlsafe(32)
+    directory = tempfile.mkdtemp(prefix="silentsuite-mtls-")
+    try:
+        cert_path = os.path.join(directory, "chain.pem")
+        key_path = os.path.join(directory, "key.pem")
+        _write_private_file(cert_path, b"".join(c.public_bytes(serialization.Encoding.PEM) for c in chain))
+        _write_private_file(key_path, key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(secret.encode("ascii")),
+        ))
+        yield cert_path, key_path, secret
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _client_identity():
+    try:
+        return config.client_identity_profile()
+    except config.ClientIdentityConfigError as exc:
+        raise ClientIdentityError(str(exc)) from None
+
+
+def client_certificate_configured(server_url):
+    """Whether the client certificate profile is enrolled for exactly this server."""
+    try:
+        profile = config.client_identity_profile()
+    except config.ClientIdentityConfigError:
+        return False
+    server = _server_key(server_url) if isinstance(server_url, str) else None
+    return profile is not None and server is not None and server == _server_key(profile.server_url)
 
 
 # The server's ``detail`` for a login that needs a second factor (``mfa_required``).
@@ -400,12 +613,10 @@ def _stop_worker(process):
 
 
 def _relay(server_url):
-    enrolled_url = os.environ.get("SILENTSUITE_BRIDGE_MTLS_SERVER_URL")
-    if not enrolled_url:
+    profile = _client_identity()
+    if profile is None:
         return None
-    enrolled = _server_key(enrolled_url)
-    if enrolled is None:
-        raise ValueError("SILENTSUITE_BRIDGE_MTLS_SERVER_URL must be an HTTPS server URL")
+    enrolled = _server_key(profile.server_url)
     if _server_key(server_url) != enrolled:
         return None
 
@@ -417,10 +628,6 @@ def _relay(server_url):
                 return address
             raise ConnectionError("The Bridge mTLS relay stopped or changed. Restart Bridge.")
 
-        cert = os.environ.get("SILENTSUITE_BRIDGE_MTLS_CERT")
-        key = os.environ.get("SILENTSUITE_BRIDGE_MTLS_KEY")
-        if not cert or not key:
-            raise ClientCertificateError(_CERT_REQUIRED)
         # Require the SDK's regular requests to the local sync relay to bypass
         # system proxies. The isolated login worker sets its own proxy instead.
         no_proxy_values = [os.environ[name] for name in ("NO_PROXY", "no_proxy") if name in os.environ]
@@ -435,14 +642,17 @@ def _relay(server_url):
             if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
                 endpoint.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             endpoint.bind(("127.0.0.1", 0))
-            process, pipe = _start_worker(_relay_worker, enrolled, cert, key, endpoint)
-            try:
-                address = _receive_worker(pipe, 15)
-                if address is None:
-                    raise ValueError("Could not load the Bridge mTLS certificate and key or start the relay")
-            except BaseException:
-                _stop_worker(process)
-                raise
+            # The copies stay until the worker reports that it loaded them and
+            # bound the relay, or until it has been stopped.
+            with client_identity_files(profile) as identity:
+                process, pipe = _start_worker(_relay_worker, enrolled, *identity, endpoint)
+                try:
+                    address = _receive_worker(pipe, 15)
+                    if address is None:
+                        raise ValueError("Could not load the Bridge mTLS certificate and key or start the relay")
+                except BaseException:
+                    _stop_worker(process)
+                    raise
         except BaseException:
             endpoint.close()
             raise
@@ -455,11 +665,11 @@ def check_cached_transport(server_url, session):
         raise ConnectionError("The Bridge mTLS server is no longer enrolled")
 
 
-def _relay_worker(send, enrolled, cert, key, endpoint):
+def _relay_worker(send, enrolled, cert, key, key_password, endpoint):
     with send:
         try:
             tls = https_context()
-            tls.load_cert_chain(cert, key)
+            tls.load_cert_chain(cert, key, password=key_password)
             listener, address = _bind_relay(enrolled, tls, endpoint=endpoint)
         except (OSError, ValueError):
             send.send(None)
@@ -566,7 +776,8 @@ def login_session(account_class, client_class, server_url, username, password, m
     upstream_proxy = None
     if relay is not None:
         # An enrolled mTLS server is reached directly, as its sync requests are.
-        tls.load_cert_chain(os.environ["SILENTSUITE_BRIDGE_MTLS_CERT"], os.environ["SILENTSUITE_BRIDGE_MTLS_KEY"])
+        with client_identity_files(_client_identity()) as (cert, key, key_password):
+            tls.load_cert_chain(cert, key, password=key_password)
     elif mfa is None:
         upstream_proxy = _plain_login_route(server_url)[1]
     else:

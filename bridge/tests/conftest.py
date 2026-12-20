@@ -77,6 +77,16 @@ def fresh_registry(monkeypatch):
     yield fresh
 
 
+@pytest.fixture(autouse=True)
+def no_client_identity_profile(monkeypatch):
+    """No client certificate unless a test configures one (see tests.mtls_fixtures)."""
+    from silentsuite_bridge import config
+
+    monkeypatch.setattr(config, "_mtls_resolved", True)
+    monkeypatch.setattr(config, "_mtls_profile", None)
+    monkeypatch.setattr(config, "_mtls_error", None)
+
+
 # ---------------------------------------------------------------------------
 # In-memory SQLite database
 # ---------------------------------------------------------------------------

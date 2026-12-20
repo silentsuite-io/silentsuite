@@ -307,3 +307,88 @@ def test_headless_missing_service_and_locked_collection(tmp_path, monkeypatch):
     with pytest.raises(StoreUnavailable, match="Unlock"):
         storage._native_backend().get_preferred_collection()
     assert bus.closed
+
+
+# --- Saved client certificate password ---------------------------------------
+
+from silentsuite_bridge import config as _config  # noqa: E402
+
+_SERVER = ("dav.example.test", 8443, "/sync")
+_BUNDLE = "a" * 64
+_CLIENT_PASSWORD = "synthetic-client-password"
+
+
+@pytest.fixture
+def mtls_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(_config, "DATA_DIR", str(tmp_path / "data"))
+    return tmp_path / "data"
+
+
+def test_client_password_round_trip_binding_and_forget(keyring, mtls_data):
+    assert storage.read_client_certificate_password(_SERVER, _BUNDLE) is None
+    storage.save_client_certificate_password(_SERVER, _BUNDLE, _CLIENT_PASSWORD)
+    (name, user), = keyring.items
+    assert name.startswith("io.silentsuite.bridge.mtls.v1.") and user == "bridge"
+    assert str(mtls_data) not in name
+    assert storage.read_client_certificate_password(_SERVER, _BUNDLE) == _CLIENT_PASSWORD
+    for server, bundle in ((("dav.example.test", 443, "/sync"), _BUNDLE), (_SERVER, "b" * 64)):
+        assert storage.read_client_certificate_password(server, bundle) is None
+    storage.save_client_certificate_password(_SERVER, "b" * 64, "replacement")
+    assert len(keyring.items) == 1
+    assert storage.read_client_certificate_password(_SERVER, _BUNDLE) is None
+    assert storage.read_client_certificate_password(_SERVER, "b" * 64) == "replacement"
+    storage.forget_client_certificate_password()
+    assert keyring.items == {}
+    storage.forget_client_certificate_password()
+
+
+def test_client_password_entry_is_per_data_directory(keyring, tmp_path, monkeypatch):
+    for name in ("one", "two"):
+        monkeypatch.setattr(_config, "DATA_DIR", str(tmp_path / name))
+        storage.save_client_certificate_password(_SERVER, _BUNDLE, name)
+    assert len(keyring.items) == 2
+    monkeypatch.setattr(_config, "DATA_DIR", str(tmp_path / "one"))
+    storage.forget_client_certificate_password()
+    monkeypatch.setattr(_config, "DATA_DIR", str(tmp_path / "two"))
+    assert storage.read_client_certificate_password(_SERVER, _BUNDLE) == "two"
+
+
+def test_locked_removal_is_marked_and_retried_before_reuse(keyring, mtls_data):
+    storage.save_client_certificate_password(_SERVER, _BUNDLE, _CLIENT_PASSWORD)
+    marker = mtls_data / ".mtls-removal-pending"
+    keyring.fail_delete = True
+    with pytest.raises(StoreUnavailable, match="pending"):
+        storage.forget_client_certificate_password()
+    assert marker.exists() and marker.read_bytes() == b""
+    # Still pending: the saved password is not used and not replaced.
+    with pytest.raises(StoreUnavailable):
+        storage.read_client_certificate_password(_SERVER, _BUNDLE)
+    with pytest.raises(StoreUnavailable):
+        storage.save_client_certificate_password(_SERVER, _BUNDLE, "replacement")
+    assert keyring.items
+    keyring.fail_delete = False
+    assert storage.read_client_certificate_password(_SERVER, _BUNDLE) is None
+    assert keyring.items == {} and not marker.exists()
+
+
+def test_unavailable_store_is_reported_without_secrets(mtls_data, monkeypatch):
+    def unavailable():
+        raise RuntimeError(_CLIENT_PASSWORD)
+
+    monkeypatch.setattr(storage, "_native_backend", unavailable)
+    with pytest.raises(StoreUnavailable) as exc:
+        storage.save_client_certificate_password(_SERVER, _BUNDLE, _CLIENT_PASSWORD)
+    assert _CLIENT_PASSWORD not in str(exc.value)
+    assert (mtls_data / ".mtls-removal-pending").exists()
+
+
+@pytest.mark.parametrize("server, bundle, kept", [
+    (_SERVER, _BUNDLE, True),
+    (("other.example.test", 8443, "/sync"), _BUNDLE, False),
+    (_SERVER, "b" * 64, False),
+    (None, None, False),  # settings.json now enrolls a PEM pair
+])
+def test_reconcile_deletes_a_password_the_enrollment_no_longer_matches(keyring, mtls_data, server, bundle, kept):
+    storage.save_client_certificate_password(_SERVER, _BUNDLE, _CLIENT_PASSWORD)
+    storage.reconcile_client_certificate_password(server, bundle)
+    assert bool(keyring.items) is kept

@@ -376,3 +376,101 @@ class HostStore:
 
     def open(self, scope: HostScope) -> AbstractContextManager[HostJournal]:
         return self._journal(scope, create=False)
+
+
+# --- Saved PKCS#12 password of the Bridge client certificate ---
+# One fixed entry per data directory, so removal never needs to enumerate the
+# store. The value binds the password to the enrolled server and the exact
+# bundle; any other server or bundle reads it as absent.
+_MTLS_ENTRY = "io.silentsuite.bridge.mtls.v1."
+
+
+def _mtls_entry() -> str:
+    identity = os.path.normcase(str(Path(config.DATA_DIR).resolve()))
+    return _MTLS_ENTRY + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+
+def _mtls_read(backend) -> str | None:
+    with _native_errors():
+        return backend.get_password(_mtls_entry(), "bridge")
+
+
+def _mtls_password(raw: str | None, server: tuple, bundle: str) -> str | None:
+    try:
+        value = json.loads(raw)
+        password = value["password"]
+        if value["server"] == list(server) and value["bundle"] == bundle and isinstance(password, str) and password:
+            return password
+    except (TypeError, ValueError, KeyError):
+        pass
+    return None
+
+
+def forget_client_certificate_password() -> None:
+    """Delete the saved password and verify that it is gone.
+
+    When the store is locked or unavailable, leave an empty marker in the data
+    directory and raise StoreUnavailable: the removal is retried before the
+    password is used again or replaced.
+    """
+    marker = config.mtls_removal_pending_file()
+    try:
+        with _native_errors():
+            backend = _native_backend()
+        if _mtls_read(backend) is not None:
+            with _native_errors():
+                backend.delete_password(_mtls_entry(), "bridge")
+        if _mtls_read(backend) is not None:
+            raise StoreUnavailable("Saved password was not removed")
+    except StoreUnavailable:
+        config.ensure_data_dir()
+        with open(marker, "a"):
+            pass
+        raise StoreUnavailable(
+            "Removing the saved client certificate password is pending. Unlock the operating system "
+            "credential store, then run silentsuite-bridge --forget-client-certificate-password again."
+        ) from None
+    try:
+        os.unlink(marker)
+    except FileNotFoundError:
+        pass
+
+
+def _resume_pending_removal() -> None:
+    if os.path.exists(config.mtls_removal_pending_file()):
+        forget_client_certificate_password()
+
+
+def read_client_certificate_password(server: tuple, bundle: str) -> str | None:
+    """Return the saved password for this server and bundle, or None."""
+    _resume_pending_removal()
+    with _native_errors():
+        backend = _native_backend()
+    return _mtls_password(_mtls_read(backend), server, bundle)
+
+
+def save_client_certificate_password(server: tuple, bundle: str, password: str) -> None:
+    """Replace the saved password, then read it back."""
+    if not isinstance(password, str) or not password:
+        raise ValueError("A password is required")
+    forget_client_certificate_password()
+    value = json.dumps({"server": list(server), "bundle": bundle, "password": password})
+    with _native_errors():
+        backend = _native_backend()
+        backend.set_password(_mtls_entry(), "bridge", value)
+    if _mtls_read(backend) != value:
+        raise StoreUnavailable("Operating system credential was not saved")
+
+
+def reconcile_client_certificate_password(server: tuple | None, bundle: str | None) -> None:
+    """Finish a pending removal; delete a saved password the enrollment no longer matches.
+
+    ``server`` and ``bundle`` describe the persisted PKCS#12 enrollment, or
+    are None when settings.json enrolls a PEM pair instead.
+    """
+    _resume_pending_removal()
+    with _native_errors():
+        backend = _native_backend()
+    raw = _mtls_read(backend)
+    if raw is not None and (server is None or _mtls_password(raw, server, bundle) is None):
+        forget_client_certificate_password()

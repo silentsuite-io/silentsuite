@@ -1137,6 +1137,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             outline: none;
         }
         .login-panel details { margin-bottom: 12px; }
+        .client-cert-status { font-size: 13px; margin: -4px 0 4px; }
+        .client-cert-status a { color: #4ade80; text-decoration: none; }
+        .client-cert-status .when-configured { color: #4ade80; }
+        .client-cert-status .when-configured,
+        .client-cert-status.configured .when-missing { display: none; }
+        .client-cert-status.configured .when-configured { display: inline; }
         .login-panel summary {
             color: #888;
             cursor: pointer;
@@ -1238,7 +1244,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         <details>
                             <summary>Advanced</summary>
                             <label for="dashboardServerUrl">Server URL</label>
-                            <input type="url" id="dashboardServerUrl" name="serverUrl" value="{{SERVER_URL}}" placeholder="https://server.silentsuite.io">
+                            <input type="url" id="dashboardServerUrl" name="serverUrl" value="{{SERVER_URL}}" placeholder="https://server.silentsuite.io" oninput="scheduleClientCertificateCheck()">
+                            <p id="dashboardClientCert" class="client-cert-status"><span class="when-configured">Client certificate configured for this server</span><a class="when-missing" href="https://docs.silentsuite.io/self-hosting/mtls" target="_blank" rel="noopener">Client certificate setup</a></p>
                         </details>
                         <div class="login-actions">
                             <button id="dashboardLoginSubmit" class="account-action-btn primary" type="submit">Sign in</button>
@@ -1321,6 +1328,33 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     return data;
                 });
             }
+            // Read-only: the local Bridge answers only whether its client
+            // certificate is enrolled for exactly this server URL.
+            var clientCertificateCheck = 0;
+            var clientCertificateTimer = null;
+            function checkClientCertificate() {
+                var input = document.getElementById('dashboardServerUrl');
+                var line = document.getElementById('dashboardClientCert');
+                if (!input || !line) return;
+                var check = ++clientCertificateCheck;
+                fetch('/.web/api/accounts/client-certificate', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({serverUrl: input.value})
+                })
+                    .then(handleJsonResponse)
+                    .then(function(data) {
+                        if (check === clientCertificateCheck) line.classList.toggle('configured', data.configured === true);
+                    })
+                    .catch(function() {
+                        if (check === clientCertificateCheck) line.classList.remove('configured');
+                    });
+            }
+            function scheduleClientCertificateCheck() {
+                clearTimeout(clientCertificateTimer);
+                clientCertificateTimer = setTimeout(checkClientCertificate, 300);
+            }
+            checkClientCertificate();
             function showLoginPanel() {
                 var panel = document.getElementById('dashboardLoginPanel');
                 if (!panel) return;
@@ -3306,6 +3340,17 @@ class Web(BaseWeb):
             if not _has_valid_csrf(environ):
                 return _csrf_error()
             return _handle_account_login(environ, mfa_step=True)
+
+        # Whether the client certificate is enrolled for the sign-in form's server
+        if path == "/.web/api/accounts/client-certificate":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            data, error_response = _read_json_body(environ)
+            if error_response:
+                return error_response
+            server_url = data.get("serverUrl") if isinstance(data, dict) else None
+            server_url = (server_url.strip() if isinstance(server_url, str) else "") or config.ETEBASE_SERVER_URL
+            return _json_response(200, {"configured": etebase_transport.client_certificate_configured(server_url)})
 
         # Local account actions
         if path == "/.web/api/accounts/logout":
