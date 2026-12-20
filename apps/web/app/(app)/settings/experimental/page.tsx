@@ -19,6 +19,7 @@ import { MfaExperimentSetting } from '@/app/(app)/settings/security/two-factor-s
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 import { ReferralSetting } from './referral-setting'
+import { EventInvitationsSetting } from './event-invitations-setting'
 
 export default function ExperimentalSettingsPage() {
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -41,6 +42,7 @@ function ExperimentalSettings() {
       {!isIOSStore && <MfaExperimentSetting />}
       {!isIOSStore && <ConnectedCalendarsSetting />}
       <CalendarViewsSetting />
+      <EventInvitationsSetting />
       {!isIOSStore && <PlanningSetting />}
       {!isAndroidBundle && (
         <>

@@ -18,6 +18,7 @@ import { CalendarViewSwitcher } from './components/CalendarViewSwitcher'
 import { CalendarGrid, type SlotClickEvent, type EventClickInfo } from './components/CalendarGrid'
 import { AgendaView } from './components/AgendaView'
 import { EventDialog } from './components/EventDialog'
+import { InvitationFollowUpDialog } from './components/InvitationFollowUpDialog'
 import { FloatingAddButton } from './components/FloatingAddButton'
 import { useConnectedCalendars } from '@/app/stores/connected-calendars'
 import { useHostedEvents } from '@/app/stores/hosted-events'
@@ -769,6 +770,9 @@ function CalendarPageBody() {
           onClose={handleEventDetailClose}
         />
       )}
+
+      {/* Cancellations for a deleted event's guests, after its editor closed */}
+      <InvitationFollowUpDialog />
 
       {/* Mobile floating add button */}
       <FloatingAddButton />
