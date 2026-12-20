@@ -35,7 +35,7 @@ from etebase_server.django.token_auth.models import REFRESH_GRACE_PERIOD, AuthTo
 from etebase_server.django.utils import CallbackContext, create_user, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
-from .. import mfa_service
+from .. import hosted, mfa_service
 from ..db_hack import django_db_cleanup_decorator
 from ..dependencies import AuthData, get_auth_data, get_authenticated_user, token_scheme
 from ..exceptions import (
@@ -762,6 +762,12 @@ def _signup_save_atomic(data: SignupIn, request: Request, signup_pass: t.Optiona
             raise HttpError("generic", "An error occurred during signup. Please try again.")
 
         models.UserInfo.objects.create(**data.dict(exclude={"user"}), owner=instance)
+        # With the hosted plan integration on, a user without an access marker is refused (503). The
+        # marker is written here, with the account, so a signup that never reaches Billing still has
+        # one. New accounts are legacy; Billing's later install for this signup matches it (it never
+        # overwrites a marker). Public Free signup needs the pass to carry Billing's policy first.
+        if hosted.enabled():
+            models.HostedAccount.objects.create(user=instance, legacy=True)
     return instance
 
 
