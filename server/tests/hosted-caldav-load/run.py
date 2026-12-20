@@ -421,7 +421,7 @@ class Load:
         def percentile(p):
             return round(latencies[min(len(latencies) - 1, int(p * len(latencies)))] * 1000) if latencies else None
 
-        return {"api_calls": len(latencies), "api_p50_ms": percentile(0.5), "api_p95_ms": percentile(0.95),
+        return {"api_calls": len(latencies), "api_enabled": len(latencies) - disabled - errors, "api_p50_ms": percentile(0.5), "api_p95_ms": percentile(0.95),
                 "api_max_ms": percentile(1), "api_access_unavailable": disabled, "api_errors": errors}
 
 
@@ -567,7 +567,12 @@ def run(args, work, certs):
             # The measurement is only valid while the contention it claims is present.
             check(f"{name}.provider-children-busy", result["busy_provider_mean"] >= 3.5)
             check(f"{name}.provider-requests", result["provider_requests"] > 0)
-            check(f"{name}.api-traffic", result["api_calls"] > 0 and result["api_errors"] == 0)
+            check(f"{name}.api-traffic", result["api_enabled"] > 0 and result["api_errors"] == 0)
+            # Background owners renew only through their own API calls. With slow access
+            # answers, some of those lookups time out by design, so only fast phases
+            # require that none came back without access.
+            if result.get("access_delay_s") == 0.0:
+                check(f"{name}.api-access", result["api_access_unavailable"] == 0)
 
         def phase(name, chosen, **fields):
             select(chosen, background)
@@ -580,8 +585,11 @@ def run(args, work, certs):
                             stop_when=(lambda values: values["lapsed"] > 0) if confirm else None)
             result = {"owners": len(chosen), **fields, **audit(chosen, since, expiry)}
             if confirm:
+                # A sampled lapse also fails the attempt: the trigger margin only estimates
+                # how long a commit can trail its recorded change.
                 result["confirmed"] = (result["renewed_within_window"] == len(chosen)
-                                       and result["late_renewals"] == 0 and result["uncovered_at_end"] == 0)
+                                       and result["late_renewals"] == 0 and result["uncovered_at_end"] == 0
+                                       and peaks["lapsed_max"] == 0 and peaks["elapsed_s"] >= CONFIRM_SECONDS)
             result = {**result, **peaks, **service_numbers(), **load.finish()}
             report(name, result, results)
             healthy(name, result)

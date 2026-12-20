@@ -38,10 +38,12 @@ The workflow summary has the same data in a table. A test-only trigger in the
 throwaway database records when each lease's expiry changes. A renewal counts as on
 time only if it was recorded at least 0.25 seconds before the expiry it replaced,
 which allows for the commit that follows. A confirmation passes only if every owner
-was renewed on time for the simultaneous expiry, no renewal was late and every lease
-is valid at the end. The job fails if no attempt confirms a count, if the
+was renewed on time for the simultaneous expiry, no renewal was late, no sampled
+check saw a lapse, the full 100 seconds were observed and every lease is valid at
+the end. The job fails if no attempt confirms a count, if the
 provider children were not busy (on average at least 3.5 leased jobs, and some
-provider requests), if any background API call failed, or if access does not lapse
+provider requests), if any background API call failed or none had access, if a background call
+lacked access while access answers are fast, or if access does not lapse
 during the outage and recover after it. The results also show sampled overdue
 renewals and the oldest overdue age, the values to monitor in production. All
 values are aggregate counts.
