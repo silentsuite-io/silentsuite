@@ -182,6 +182,7 @@ class MtlsRuntimeTest {
             assertEquals(Message.ClientCertificateRequired, background(null))
             assertEquals(Message.ClientCertificateRejected, background(aliases.getValue("removed")))
             assertNull(background(allowed))
+            EtebaseClientCertificates.setAlias(context, origin, null)
 
             notificationOpensAdvanced(account, creationId)
             val host = "${origin.host}:${origin.port}"
