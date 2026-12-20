@@ -198,9 +198,16 @@ def main():
                                   EVENT.format(uid=remote_uid).encode())], None, None)
 
         def pulled():
+            # The Bridge chooses the CalDAV names of items that come from the server.
             dashboard.post("/.web/api/sync")
-            status, text = dashboard.dav("GET", f"{href}{remote_uid}.ics", username, dav_password)
-            return status == 200 and remote_uid in text
+            status, listing = dashboard.dav("PROPFIND", href, username, dav_password, propfind, "1")
+            if status != 207:
+                return False
+            for item in re.findall(r"<[^>]*href>([^<]+\.ics)</[^>]*href>", listing):
+                status, text = dashboard.dav("GET", item, username, dav_password)
+                if status == 200 and f"UID:{remote_uid}" in text:
+                    return True
+            return False
 
         wait_for("the server event over CalDAV", pulled)
         print("an event written on the server appeared over CalDAV")

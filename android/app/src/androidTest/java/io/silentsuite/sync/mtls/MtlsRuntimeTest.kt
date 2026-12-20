@@ -127,15 +127,22 @@ class MtlsRuntimeTest {
             EtebaseClientCertificates.setAlias(context, origin, alias)
             return BaseConfigurationFinder(context, LoginCredentials(URI(url), username, password)).findInitialConfiguration()
         }
-        // The sign-in screen's own classification of each refusal.
-        assertEquals(Message.ClientCertificateRequired, LoginFailureMessagePolicy.messageFor(signIn(null).error))
-        assertEquals(Message.ClientCertificateRejected,
-            LoginFailureMessagePolicy.messageFor(signIn(aliases.getValue("removed")).error))
-        assertEquals(Message.ClientCertificateRejected,
-            LoginFailureMessagePolicy.messageFor(signIn(aliases.getValue("untrusted")).error))
+        // The sign-in screen's own classification of each refusal. On a mismatch the message also carries
+        // what Android's TLS stack reports for a plain request without a certificate, over HTTP/2 and HTTP/1.1.
+        val mismatches = mutableListOf<String>()
+        fun refused(expected: Message, alias: String?) {
+            val error = signIn(alias).error
+            val actual = LoginFailureMessagePolicy.messageFor(error)
+            if (actual != expected) mismatches += "$alias: expected $expected, got $actual from ${chain(error)}"
+        }
+        refused(Message.ClientCertificateRequired, null)
+        refused(Message.ClientCertificateRejected, aliases.getValue("removed"))
+        refused(Message.ClientCertificateRejected, aliases.getValue("untrusted"))
         // Access to the allowed key withdrawn in Android: no certificate is sent at all.
         assertTrue(policy.revokeKeyPairFromApp(null, allowed, context.packageName))
-        assertEquals(Message.ClientCertificateRequired, LoginFailureMessagePolicy.messageFor(signIn(allowed).error))
+        refused(Message.ClientCertificateRequired, allowed)
+        EtebaseClientCertificates.setAlias(context, origin, null)
+        assertTrue((mismatches + transportFailures(url)).joinToString("\n"), mismatches.isEmpty())
         assertTrue(policy.grantKeyPairToApp(null, allowed, context.packageName))
         val config = signIn(allowed)
         assertNull(config.error)
@@ -200,6 +207,23 @@ class MtlsRuntimeTest {
             manager.removeAccountExplicitly(account)
         }
     }
+
+    /** The exception chains of one plain request to [url] without a certificate, for failure messages. */
+    private fun transportFailures(url: String): String = listOf(
+        listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1), listOf(okhttp3.Protocol.HTTP_1_1)
+    ).joinToString("\n") { protocols ->
+        val failure = runCatching {
+            HttpClient.Builder(context).build().use { http ->
+                val client = http.okHttpClient.newBuilder().protocols(protocols).build()
+                client.newCall(okhttp3.Request.Builder().url(url + "api/v1/authentication/is_etebase/").build())
+                    .execute().use { "HTTP ${it.code} ${it.protocol}" }
+            }
+        }
+        "$protocols: " + (failure.exceptionOrNull()?.let(::chain) ?: failure.getOrNull())
+    }
+
+    private fun chain(error: Throwable?): String =
+        generateSequence(error) { it.cause }.take(8).joinToString(" <- ") { "${it.javaClass.name}: ${it.message}" }
 
     /** Posts the background notification and opens it from the shade, as a person would. */
     private fun notificationOpensAdvanced(account: Account, creationId: String) {
