@@ -58,7 +58,7 @@ export function InviteGuestsField({ guests, onChange, premium, disabled, organiz
   return (
     <div className="space-y-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2.5" data-testid="invite-guests">
       <div className="flex items-center gap-2">
-        <Users className="h-4 w-4 shrink-0 text-emerald-500/80" />
+        <Users className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
         <span className="text-sm font-medium text-[rgb(var(--foreground))]">{t('invitePeople')}</span>
         {premium && (
           <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">{t('premium')}</span>
