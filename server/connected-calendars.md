@@ -105,7 +105,7 @@ A server update or backup that keeps the same database needs no rollback. Removi
 1. Run `python manage.py hosted_caldav_worker --status` and record the generation.
 2. Stop and remove every worker container. Confirm that none exists, including stopped ones.
 3. Take the dump, or deploy the API and apply migrations.
-4. Only if `--status` still reports the gate enabled at the recorded generation, start one worker on the API's image digest.
+4. Wait until `--status` reports the gate enabled at the recorded generation without a fresh heartbeat. A removed worker's last heartbeat stays fresh for up to two minutes. Then start one worker on the API's image digest.
 5. Within 90 seconds, `--status` must report a fresh heartbeat. Otherwise stop and remove the worker and investigate.
 
 ## Stop admission and roll back

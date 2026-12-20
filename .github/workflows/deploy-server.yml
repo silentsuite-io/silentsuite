@@ -232,6 +232,8 @@ jobs:
             wait_for_server
             trap - ERR
             if [ "$WORKER_HOST" = 1 ]; then
+              # The script waits until the removed worker's heartbeat is stale, starts a worker
+              # at the same generation and requires a fresh heartbeat within 90 seconds.
               # The API stays deployed. On failure the worker stays stopped and the job fails.
               "$MAINTENANCE" start --digest "$IMAGE_DIGEST"
             fi
