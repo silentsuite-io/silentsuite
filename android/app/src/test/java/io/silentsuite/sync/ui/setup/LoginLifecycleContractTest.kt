@@ -174,6 +174,7 @@ class LoginLifecycleContractTest {
         val navigationWrapper = File("../scripts/run-focused-runtime-with-navigation.sh").readText()
         val unsignedBuild = workflow.substringAfter("  build-pr:").substringBefore("  account-recreation-runtime:")
         val job = workflow.substringAfter("account-recreation-runtime:").substringBefore("  # ─────────────────────────────────────────────────────────────────────\n  # Release")
+            .substringBefore("\n  mtls-runtime:")
         val runnerReference = Regex("ReactiveCircus/android-emulator-runner@([0-9a-f]{40})").find(job)
 
         assertTrue(job.contains("contents: read"))

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Mutual TLS runtime lane: MtlsRuntimeTest against the tests/mtls Caddy proxy, which the
-# workflow already runs on the host's port 8443 (the emulator reaches the host as 10.0.2.2).
+# workflow already runs on the host's port 8443. adb forwards the emulator's localhost:8443
+# to it: Caddy requires the TLS server name to match the Host header once client
+# authentication is on, and a client sends no server name for an IP address such as 10.0.2.2.
 #
 # The test package becomes the device owner of this throwaway emulator and delegates
 # certificate installation and selection to the app, so the test can put its synthetic keys
@@ -30,6 +32,7 @@ if ! grep -q 'result=1' <<<"${delegated}"; then
   exit 1
 fi
 
+adb reverse tcp:8443 tcp:8443
 adb shell mkdir -p "${fixture}"
 for name in server-ca.pem allowed-key.pem allowed-chain.pem removed-key.pem removed-chain.pem \
     untrusted-key.pem untrusted-chain.pem; do
@@ -45,7 +48,7 @@ fi
 
 status=0
 timeout --signal=TERM --kill-after=10s 900s adb shell am instrument -w -r \
-  -e class io.silentsuite.sync.mtls.MtlsRuntimeTest -e mtlsServer https://10.0.2.2:8443/ \
+  -e class io.silentsuite.sync.mtls.MtlsRuntimeTest -e mtlsServer https://localhost:8443/ \
   "${component}" | tr -d '\r' | tee "${out}/instrumentation.txt" || status=$?
 
 for shot in notification-en advanced-none-en advanced-selected-en advanced-selected-de; do

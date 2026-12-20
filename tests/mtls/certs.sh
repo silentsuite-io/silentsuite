@@ -2,7 +2,7 @@
 # Synthetic certificates for the mutual TLS fixture. Nothing here is a real identity.
 #
 #   server-ca.pem              CA of the proxy's server certificate (clients trust it)
-#   server.pem, server-key.pem localhost, 127.0.0.1 and the Android emulator's host 10.0.2.2
+#   server.pem, server-key.pem localhost and 127.0.0.1
 #   client-ca.pem              the device CA Caddy trusts, as in the self-hosting guide
 #   allowed-devices.pem        the leaf allowlist: only the "allowed" device
 #   <device>.pem, <device>-key.pem (PKCS#8), <device>-chain.pem, <device>.p12
@@ -37,7 +37,7 @@ leaf() {  # name, issuer, subject, extensions
 
 ca server-ca "Fixture server CA"
 leaf server server-ca localhost \
-  "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1,IP:10.0.2.2\n"
+  "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1\n"
 ca client-ca "Fixture device CA"
 ca other-ca "Fixture other CA"
 for device in allowed removed untrusted; do

@@ -1,8 +1,8 @@
-# The self-hosting guide's Caddy site, with the fixture's own server certificate.
-# Clients without SNI (an IP address URL) get the localhost certificate.
+# The self-hosting guide's Caddy site, with the fixture's own server certificate for
+# localhost. With client authentication Caddy also requires the TLS server name to match
+# the Host header, so clients connect to https://localhost:8443/, never to an IP address.
 {
 	auto_https off
-	default_sni localhost
 }
 
 https://:8443 {
