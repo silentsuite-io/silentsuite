@@ -1,12 +1,14 @@
 """Hosted worker integration with a synthetic provider and the owner API."""
 
 from datetime import timedelta
+from io import StringIO
 from uuid import uuid4
 
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
+from django.db.models.functions import Now
 from django.utils import timezone
 
 from . import config, keys, provider, test_control, worker
@@ -14,6 +16,8 @@ from .control import dispatch
 from .models import DeploymentGate, Discovery, Job, Operation, Resource, Source
 
 pytestmark = pytest.mark.django_db(transaction=True)
+# The fixtures stub admission. The restart test needs the heartbeat check.
+ENABLED = config.enabled
 
 
 @pytest.fixture
@@ -194,6 +198,68 @@ def test_crash_after_dispatch_only_reconciles(auth, monkeypatch):
     worker.cleanup()
     assert set(keys.unseal(Operation.objects.get())) == {"digest", "result"}
     assert dispatch("operations", *auth, body, source.pk) == receipt
+
+
+def test_same_generation_restart_reads_back_and_queued_work_waits(auth, monkeypatch):
+    # Same-database maintenance removes the worker without a rollback, then starts one on the API's image.
+    source, row, _ = queue(auth, monkeypatch)
+    waiting = test_control.member(source)
+    dispatch("operations", *auth, test_control.edit(waiting), source.pk)
+    generation = DeploymentGate.objects.get().generation
+    sent = []
+
+    def prepare(profile, proposal, base, *, guard):
+        guard()
+        return {"action": "update", "href": base["href"], "base": base, "ics": "updated", "etag": base["etag"]}
+
+    def removed(profile, intent, *, guard):
+        guard()
+        sent.append(intent["href"])
+        raise RuntimeError
+
+    def reconcile(profile, intent, *, guard, expired):
+        guard()
+        return {**intent["base"], "ics": intent["ics"], "etag": '"2"'}
+
+    monkeypatch.setattr(provider, "prepare", prepare)
+    monkeypatch.setattr(provider, "dispatch", removed)
+    monkeypatch.setattr(provider, "reconcile", reconcile)
+    with pytest.raises(RuntimeError):
+        step()
+
+    # No worker: the heartbeat expires, admission closes and nothing is fenced.
+    monkeypatch.setattr(config, "configured", lambda: True)
+    monkeypatch.setattr(config, "enabled", ENABLED)
+    DeploymentGate.objects.update(heartbeat=timezone.now() - timedelta(minutes=3))
+    Job.objects.update(due_at=timezone.now() - timedelta(seconds=1), lease_until=timezone.now() - timedelta(seconds=1))
+    assert worker.claim(generation) is None
+    test_control.denied(503, "operations", *auth, test_control.edit(test_control.member(source)), source.pk)
+    status = StringIO()
+    call_command("hosted_caldav_worker", "--status", stdout=status)
+    assert status.getvalue() == f'{{"enabled":true,"heartbeat_fresh":false,"generation":{generation}}}\n'
+    phases = dict(Operation.objects.values_list("resource_id", "phase"))
+    assert phases == {row.pk: "dispatched", waiting.pk: "queued"}
+
+    # A new supervisor reads the unchanged generation, and its child heartbeats before claiming.
+    assert DeploymentGate.objects.filter(enabled=True).values_list("generation", flat=True).get() == generation
+    DeploymentGate.objects.update(heartbeat=Now())
+
+    def send(profile, intent, *, guard):
+        guard()
+        sent.append(intent["href"])
+
+    monkeypatch.setattr(provider, "dispatch", send)
+    for _ in range(2):
+        Job.objects.update(due_at=timezone.now() - timedelta(seconds=1))
+        ticket = worker.claim(generation)
+        assert ticket
+        worker.process(ticket)
+    assert set(Operation.objects.values_list("phase", flat=True)) == {"applied"}
+    row.refresh_from_db()
+    waiting.refresh_from_db()
+    # The interrupted write was read back, never resent. The queued write was sent once.
+    assert sent == [keys.unseal(row)["href"], keys.unseal(waiting)["href"]]
+    assert keys.unseal(row)["ics"] == keys.unseal(waiting)["ics"] == "updated"
 
 
 def test_unknown_never_resends_and_disconnect_is_bounded(auth, monkeypatch):
