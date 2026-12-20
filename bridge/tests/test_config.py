@@ -725,6 +725,10 @@ def test_client_identity_profile_sources(tmp_path, monkeypatch, environ, setting
     ({}, {"clientCertServerUrl": SERVER_URL, "clientCertFile": "/c.pem"}),
     ({}, {"clientCertServerUrl": SERVER_URL, "clientPkcs12File": 7}),
     ({}, {"clientCertFile": "/c.pem", "clientKeyFile": "/k.pem"}),
+    # URLs urlsplit cannot parse are a settings error, not a crash.
+    ({"SERVER_URL": "https://dav.example.test:bad/", "PKCS12": "/d.p12"}, {}),
+    ({}, {"clientCertServerUrl": "https://[::1/", "clientPkcs12File": "/d.p12"}),
+    ({}, {"clientCertServerUrl": "https://dav.example.test:99999/", "clientPkcs12File": "/d.p12"}),
 ])
 def test_client_identity_profile_refuses_partial_or_mixed(tmp_path, monkeypatch, environ, settings):
     use_settings(monkeypatch, _config, tmp_path, settings, **environ)
@@ -767,6 +771,70 @@ def test_password_override_is_taken_out_of_the_environment(tmp_path, monkeypatch
         assert _SENTINEL_PASSWORD not in str(exc.value)
     # Removed before any child process can start, also when the profile is refused.
     assert _PASSWORD_ENV not in os.environ
+
+
+def test_unexpected_resolution_failure_is_kept_as_a_refusal(tmp_path, monkeypatch):
+    use_settings(monkeypatch, _config, tmp_path, {}, SERVER_URL=SERVER_URL, PKCS12="/d.p12")
+
+    def fail(*_):
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(_config, "_resolve_client_identity", fail)
+    for _ in range(2):  # Never read later as "no client certificate".
+        with pytest.raises(_config.ClientIdentityConfigError):
+            _config.client_identity_profile()
+
+
+_STARTUP_CHILD = """
+import os, sys, webbrowser
+from silentsuite_bridge import __main__ as bridge_main, config
+
+out = sys.argv[1]
+assert config.MTLS_PASSWORD_ENV not in os.environ
+assert config._mtls_password == sys.argv[2]
+try:
+    bridge_main._generate_localhost_certificate(os.path.join(out, "c.pem"), os.path.join(out, "k.pem"))
+except RuntimeError:
+    pass
+assert webbrowser.open("https://dav.example.test/")
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in host tools are shell scripts")
+def test_password_override_leaves_the_environment_before_any_command(tmp_path):
+    """Loading Bridge takes the password out before setup helpers or a browser start."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    # openssl fails, so setup gives up; the browser succeeds, so no real one is tried.
+    for name, status in (("openssl", 1), ("browser", 0)):
+        tool = tools / name
+        tool.write_text(f'#!/bin/sh\nenv > "{out}/{name}.env"\nexit {status}\n')
+        tool.chmod(0o755)
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env = {name: value for name, value in os.environ.items() if not name.startswith("SILENTSUITE_")}
+    if env.get("PYTHONPATH"):
+        src = src + os.pathsep + env["PYTHONPATH"]
+    env.update({
+        "PATH": str(tools) + os.pathsep + env.get("PATH", ""),
+        "PYTHONPATH": src,
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "SILENTSUITE_DATA_DIR": str(tmp_path / "data"),
+        "BROWSER": str(tools / "browser"),
+        _PASSWORD_ENV: _SENTINEL_PASSWORD,
+    })
+    result = subprocess.run(
+        [sys.executable, "-c", _STARTUP_CHILD, str(out), _SENTINEL_PASSWORD], env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    for name in ("openssl.env", "browser.env"):
+        child_env = (out / name).read_text()
+        assert _SENTINEL_PASSWORD not in child_env and _PASSWORD_ENV not in child_env
 
 
 def test_client_identity_profile_is_resolved_once(tmp_path, monkeypatch):

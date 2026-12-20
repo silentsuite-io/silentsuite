@@ -1139,6 +1139,9 @@ _mtls_lock = threading.Lock()
 _mtls_resolved = False
 _mtls_profile: ClientIdentityProfile | None = None
 _mtls_error: str | None = None
+# Taken out of the environment as soon as Bridge loads its settings, before any
+# command runs, so no helper, browser or other child process inherits it.
+_mtls_password: str | None = os.environ.pop(MTLS_PASSWORD_ENV, None)
 
 
 def _resolve_client_identity(environ, password) -> ClientIdentityProfile | None:
@@ -1165,7 +1168,12 @@ def _resolve_client_identity(environ, password) -> ClientIdentityProfile | None:
     url, cert, key, bundle = values
     if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in values):
         raise ClientIdentityConfigError(f"Empty or invalid value in {where}")
-    if url is None or _server_key(url) is None:
+    try:
+        server = None if url is None else _server_key(url)
+    except ValueError:
+        # A bad port or IPv6 bracket in the URL: report it as a settings error.
+        server = None
+    if server is None:
         raise ClientIdentityConfigError(f"{where} need an exact https:// server URL without credentials or query")
     if bundle is not None and (cert is not None or key is not None):
         raise ClientIdentityConfigError(f"Use either a certificate and key or a PKCS#12 file in {where}, not both")
@@ -1187,21 +1195,23 @@ def _resolve_client_identity(environ, password) -> ClientIdentityProfile | None:
 def client_identity_profile() -> ClientIdentityProfile | None:
     """Return this process's client certificate profile, resolved once.
 
-    The PKCS#12 password variable is removed from the environment at the
-    first call, also when the profile is invalid, so no child process
-    inherits it. Raise ClientIdentityConfigError for a profile that cannot be
-    used: network use then fails instead of connecting without it.
+    The PKCS#12 password variable was removed from the environment when this
+    module loaded; one set later is removed here. Raise
+    ClientIdentityConfigError for a profile that cannot be used: network use
+    then fails instead of connecting without it. Any other failure is recorded
+    as that error too, so a later call cannot mistake it for no profile.
     """
     global _mtls_resolved, _mtls_profile, _mtls_error
     with _mtls_lock:
         if not _mtls_resolved:
-            password = os.environ.pop(MTLS_PASSWORD_ENV, None)
+            password = os.environ.pop(MTLS_PASSWORD_ENV, _mtls_password)
             try:
                 _mtls_profile = _resolve_client_identity(os.environ, password)
             except ClientIdentityConfigError as exc:
                 _mtls_error = str(exc)
-            finally:
-                _mtls_resolved = True
+            except Exception:
+                _mtls_error = "The client certificate settings could not be read"
+            _mtls_resolved = True
         if _mtls_error is not None:
             raise ClientIdentityConfigError(_mtls_error)
         return _mtls_profile

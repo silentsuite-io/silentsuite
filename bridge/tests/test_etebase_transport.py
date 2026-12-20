@@ -569,6 +569,14 @@ def test_invalid_profile_refuses_network_use(tmp_path, monkeypatch):
         etebase_transport._relay("https://server.silentsuite.io")
 
 
+@pytest.mark.parametrize("url", ["https://dav.example.test:bad/", "https://[::1/"])
+def test_malformed_enrollment_url_does_not_stop_startup(tmp_path, monkeypatch, url):
+    use_settings(monkeypatch, config, tmp_path, {"clientCertServerUrl": url, "clientPkcs12File": "/d.p12"})
+    etebase_transport.reconcile_saved_password()
+    with pytest.raises(etebase_transport.ClientIdentityError):
+        etebase_transport._relay("https://server.silentsuite.io")
+
+
 def test_password_never_reaches_a_child_process(tmp_path, monkeypatch):
     bundle = write_pkcs12(tmp_path)
     _settings_pkcs12(tmp_path, monkeypatch, bundle, SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD="sentinel-password")
