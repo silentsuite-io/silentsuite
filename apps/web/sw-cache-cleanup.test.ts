@@ -554,14 +554,15 @@ describe('a page opened inside the app is kept in "app-shell"', () => {
   })
 })
 
-it('prepares missing query-free offline shells anonymously and ignores caller URLs', async () => {
+it('prepares missing query-free offline shells in the chosen language and ignores caller URLs', async () => {
   const { caches, contents } = fakeCaches({ 'app-shell': [ORIGIN + '/calendar'] })
   const fetch = vi.fn(async (url: string, _init: RequestInit) =>
     url.endsWith('/tasks') ? page({ redirected: true }) : url.endsWith('/notes') ? page({ contentType: 'application/json' }) : page())
   const worker = load(caches, { fetch })
   await worker.message({ type: 'PREPARE_OFFLINE_SHELL', urls: ['/api/v1/collection/', '/contacts?private'] })
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/tasks', '/contacts', '/notes', '/settings/experimental'].map(path => ORIGIN + path))
-  for (const [, init] of fetch.mock.calls) expect(init).toMatchObject({ credentials: 'omit', cache: 'no-store', redirect: 'error' })
+  // Same-origin cookies carry the language choice (i18n/request.ts); no other origin is asked.
+  for (const [, init] of fetch.mock.calls) expect(init).toMatchObject({ credentials: 'same-origin', cache: 'no-store', redirect: 'error' })
   expect(contents()['app-shell']).toEqual({
     [ORIGIN + '/calendar']: { build: 'old' },
     [ORIGIN + '/contacts']: { build: 'new' },

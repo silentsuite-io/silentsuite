@@ -328,7 +328,7 @@ describe('foreground calendar sync', () => {
         if (reason === 'membership') useEtebaseStore.setState({ collections: { ...useEtebaseStore.getState().collections, calendar: [] } })
         if (reason === 'user') useAuthStore.setState({ user: null })
         if (reason === 'account') useEtebaseStore.setState({ accountFingerprint: 'other' })
-        if (reason === 'managed') useCalendarListStore.getState().updateCalendar('calendar', { birthdayMarker: 'active' })
+        if (reason === 'managed') useCalendarListStore.setState((state) => ({ calendars: state.calendars.map((calendar) => calendar.id === 'calendar' ? { ...calendar, birthdayMarker: 'active' as const } : calendar) }))
       })
       expect(socket.close).toHaveBeenCalledOnce()
       stale({ data: 'changed' })
@@ -440,6 +440,73 @@ describe('foreground calendar sync', () => {
       useSyncStore.setState({ syncStatus: 'error' })
       await vi.advanceTimersByTimeAsync(3000)
       expect(reconcile).toHaveBeenCalledOnce()
+    })
+
+    it.each(['event', 'exception'])('stops requesting tickets once the page policy blocks the socket (%s)', async kind => {
+      if (kind === 'exception') {
+        vi.stubGlobal('WebSocket', class extends Socket {
+          constructor(url: string, protocols: string[]) {
+            super(url, protocols)
+            throw new DOMException('blocked', 'SecurityError')
+          }
+        })
+      }
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      vi.useFakeTimers()
+      if (kind === 'event') {
+        act(() => document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), {
+          blockedURI: 'wss://example.test/api/v1/ws/hints/v1/', effectiveDirective: 'connect-src', disposition: 'enforce',
+        })))
+        sockets[0].onclose!({ code: 1006 })
+      }
+      await vi.advanceTimersByTimeAsync(300_000)
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+      act(() => document.dispatchEvent(new Event('visibilitychange')))
+      await vi.advanceTimersByTimeAsync(300_000)
+      expect(request).toHaveBeenCalledOnce()
+      expect(sockets).toHaveLength(1)
+      expect(useExperimentalStore.getState().liveCalendarConnected).toBeNull()
+    })
+
+    it.each([
+      ['another origin', 'wss://other.test/', 'enforce'],
+      ['a report-only policy', 'wss://example.test/api/v1/ws/hints/v1/', 'report'],
+    ])('ignores a policy report for %s', async (_name, blockedURI, disposition) => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      vi.useFakeTimers()
+      act(() => document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), {
+        blockedURI, effectiveDirective: 'connect-src', disposition,
+      })))
+      sockets[0].onclose!({ code: 1006 })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(request).toHaveBeenCalledTimes(2)
+    })
+
+    it('reconnects with the new token after an in-place rotation', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      sockets[0].onopen!()
+      const rotated = 'b'.repeat(40)
+      request.mockResolvedValueOnce(response())
+      act(() => {
+        useEtebaseStore.getState().account.authToken = rotated
+        useEtebaseStore.setState({})
+      })
+      expect(sockets[0].close).toHaveBeenCalledOnce()
+      await waitFor(() => expect(sockets).toHaveLength(2))
+      expect(request).toHaveBeenCalledTimes(2)
+      expect(request.mock.calls[1][1].headers.Authorization).toBe('Token ' + rotated)
+      act(() => {
+        useEtebaseStore.getState().account.authToken = null
+        useEtebaseStore.setState({})
+      })
+      expect(sockets[1].close).toHaveBeenCalledOnce()
+      await vi.dynamicImportSettled()
+      expect(request).toHaveBeenCalledTimes(2)
     })
 
     it.each(['http://example.test', 'https://other@example.test', 'https://example.test/?x', 'https://example.test/proxy'])(

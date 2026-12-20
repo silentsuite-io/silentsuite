@@ -130,8 +130,9 @@ _STATE_UNKNOWN = {"status": 200, "body": {"state": "unknown"}}
 
 # Each scenario: the function called, the box's checked value when called, the replies to the
 # requests in order (POST first for a change, then the state re-read), and what the box and
-# its status line must show afterwards. A status line appears only when the re-read state
-# differs from what was asked.
+# its status line must show afterwards. A status line appears only when the change was not
+# confirmed done and the re-read state differs from what was asked. An unknown re-read keeps
+# the last known tick: the asked state after a confirmed change, the earlier one otherwise.
 BIRTHDAYS_BOX_SCENARIOS = [
     {"id": "load-on", "call": "readBirthdays", "checked": False, "replies": [_STATE_ON],
      "expect": {"checked": True, "disabled": False, "message": False}},
@@ -139,6 +140,8 @@ BIRTHDAYS_BOX_SCENARIOS = [
      "expect": {"checked": False, "disabled": False, "message": False}},
     {"id": "load-unknown", "call": "readBirthdays", "checked": False, "replies": [_STATE_UNKNOWN],
      "expect": {"checked": False, "disabled": True, "message": False}},
+    {"id": "load-unknown-keeps-tick", "call": "readBirthdays", "checked": True, "replies": [_STATE_UNKNOWN],
+     "expect": {"checked": True, "disabled": True, "message": False}},
     {"id": "load-bogus-state", "call": "readBirthdays", "checked": False,
      "replies": [{"status": 200, "body": {"state": "pending"}}],
      "expect": {"checked": False, "disabled": True, "message": False}},
@@ -173,9 +176,19 @@ BIRTHDAYS_BOX_SCENARIOS = [
      "expect": {"checked": False, "disabled": False, "message": True}},
     {"id": "on-done-reread-fails", "call": "setBirthdaysCalendar", "checked": True,
      "replies": [_POST_DONE, {"status": 0, "body": None, "transportError": True}],
-     "expect": {"checked": False, "disabled": True, "message": True}},
+     "expect": {"checked": True, "disabled": True, "message": False}},
+    {"id": "off-done-reads-unknown", "call": "setBirthdaysCalendar", "checked": False,
+     "replies": [_POST_DONE, _STATE_UNKNOWN],
+     "expect": {"checked": False, "disabled": True, "message": False}},
+    {"id": "off-server-failed-reads-unknown", "call": "setBirthdaysCalendar", "checked": False,
+     "replies": [{"status": 500, "body": {"ok": False, "status": "failed"}}, _STATE_UNKNOWN],
+     "expect": {"checked": True, "disabled": True, "message": True}},
     {"id": "off-done-reads-off", "call": "setBirthdaysCalendar", "checked": False, "replies": [_POST_DONE, _STATE_OFF],
      "expect": {"checked": False, "disabled": False, "message": False}},
+    {"id": "on-done-reads-off", "call": "setBirthdaysCalendar", "checked": True, "replies": [_POST_DONE, _STATE_OFF],
+     "expect": {"checked": False, "disabled": False, "message": True}},
+    {"id": "off-done-reads-on", "call": "setBirthdaysCalendar", "checked": False, "replies": [_POST_DONE, _STATE_ON],
+     "expect": {"checked": True, "disabled": False, "message": True}},
     {"id": "off-pending-reads-on", "call": "setBirthdaysCalendar", "checked": False,
      "replies": [{"status": 200, "body": {"ok": False, "status": "pending"}}, _STATE_ON],
      "expect": {"checked": True, "disabled": False, "message": True}},
@@ -272,8 +285,9 @@ _STATE_REQUEST = {
 def test_rendered_birthdays_checkbox_always_shows_the_state_read_back(tmp_path, monkeypatch):
     """C5: after any turn on/off outcome (done, pending, skipped, failed, lost response) the box
     shows the state read back from the server; pending never means on by itself; unknown leaves
-    the box disabled; a short status line appears only when the re-read state differs from the
-    one asked for; nothing asks for confirmation and nothing reports success."""
+    the box disabled with its last known tick (the asked state only after a confirmed change); a
+    short status line appears whenever the re-read state differs from the one asked for, except
+    for unknown after a confirmed change; nothing asks for confirmation and nothing reports success."""
     import silentsuite_bridge.web as web_module
 
     _reset_status()

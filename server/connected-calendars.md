@@ -98,10 +98,20 @@ The worker checks current access and requires strong version checks for replacem
 - Disconnect cancels queued changes. When an exchange may already have happened, the worker can check the result for up to 60 seconds. Cleanup or a later status check removes overdue disconnects. Without worker availability or keys, removal can finish with the outcome unknown. Disconnect deletes the server's connection data and leaves remote events intact. Backup copies follow the deployment's separate retention policy.
 - If a keyring is unavailable, check file permissions, the deployment identity and required versions. Keep safe ingress and both origins configured so authenticated owners can still list opaque connections and disconnect them. After a restore, keep the worker isolated while checking for restored credentials, revoked access, deleted connections and previously dispatched changes. A database restore cannot rewind provider state.
 
+## Updates and backups on the same database
+
+A server update or backup that keeps the same database needs no rollback. Removing the worker works like a worker crash: the next worker reads back a dispatched write and never resends it. Admission closes two minutes after the last heartbeat. Queued edits wait for the next worker. Run one maintenance job at a time.
+
+1. Run `python manage.py hosted_caldav_worker --status` and record the generation.
+2. Stop and remove every worker container. Confirm that none exists, including stopped ones.
+3. Take the dump, or deploy the API and apply migrations.
+4. Wait until `--status` reports the gate enabled at the recorded generation without a fresh heartbeat. A removed worker's last heartbeat stays fresh for up to two minutes. Then start one worker on the API's image digest.
+5. Within 90 seconds, `--status` must report a fresh heartbeat. Otherwise stop and remove the worker and investigate.
+
 ## Stop admission and roll back
 
 Run `python manage.py hosted_caldav_worker --rollback` against the deployment database before stopping the worker. This closes the database gate, clears its heartbeat, changes the generation and invalidates earlier work. It removes discoveries and disconnecting sources, denies queued writes and marks dispatched writes unknown. Other connections and their encrypted data remain. The command sends no provider requests and cannot recall an in-flight write.
 
-Verify the gate is closed. Stop and remove every worker before an update, backup or restore. Never run a managed upgrade with the worker or feature enabled. Keep the schema, deployment identity, keyring and protected management routes. Changing one replica's settings or waiting for the heartbeat to expire leaves other workers running.
+Roll back before a restore, a move to another database and after an incident. Verify the gate is closed. Stop and remove every worker. Never run a managed upgrade with the worker or feature enabled. Keep the schema, deployment identity, keyring and protected management routes. Changing one replica's settings or waiting for the heartbeat to expire leaves other workers running.
 
 Keep a restored database isolated. Permanently block former workers at the network and credential boundaries because a restore can reuse a generation. Run the rollback command against the isolated restore before reconnecting any service. A nonempty installation cannot be reopened with the initial commissioning command. It needs a separately reviewed recovery procedure that reconciles outstanding operations with the provider. Do not delete records to pass the empty-installation check.

@@ -469,6 +469,7 @@ def _prepare_server_start(open_browser=True):
 
 def _initial_status_check():
     """Run an initial Etebase sync and update dashboard status at startup."""
+    from . import birthdays
     from .radicale.creds import Credentials
     from .radicale.etesync_cache import etesync_for_user
     from .web import log_sync_event, update_status
@@ -488,6 +489,9 @@ def _initial_status_check():
                 etesync.sync()
                 collections = {"calendars": 0, "contacts": 0, "tasks": 0}
                 for col in etesync.list():
+                    # Count what DAV discovery lists: a turned-off Birthdays calendar is hidden.
+                    if birthdays.is_retired_birthdays_collection(col.col):
+                        continue
                     if col.col_type == "etebase.vevent":
                         collections["calendars"] += 1
                     elif col.col_type == "etebase.vcard":
@@ -1086,6 +1090,11 @@ def run_server():
 
     stop_external = start_polling()
 
+    from .session_renewal import start_logout_retries
+
+    # Unconfirmed server sign-outs, including ones a CLI sign-out left: now, then hourly.
+    stop_logout_retries = start_logout_retries()
+
     # Start system tray (non-blocking)
     tray = None
     if "--no-tray" not in sys.argv:
@@ -1113,6 +1122,7 @@ def run_server():
         if warning is not None:
             warning.cancel()
         stop_external.set()
+        stop_logout_retries.set()
 
 
 def _serve_radicale_with_bridge_application(configuration, shutdown_socket=None) -> None:
@@ -1549,6 +1559,10 @@ def main():
         result = logout_account(sys.argv[idx + 1])
         if result.existed:
             print(f"Logged out {result.username} on this computer. Local cache was retained.")
+            if result.server_logout == "pending":
+                from .accounts import SERVER_LOGOUT_PENDING
+
+                print(SERVER_LOGOUT_PENDING)
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:
@@ -1565,15 +1579,28 @@ def main():
 
         result = remove_account(sys.argv[idx + 1])
         if result.existed:
+            # Claim deleted credentials only when they were: not for a signed-out account's
+            # cache, and not while a server credential is kept for the retry.
+            claim = result.credentials_deleted
             if result.cache_cleanup == "deferred":
                 print(
                     f"Removed {result.username}. Credentials were deleted; local cache "
                     "cleanup is deferred until the active sync exits."
+                    if claim else
+                    f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
                 )
             elif result.cache_cleared:
-                print(f"Removed {result.username}. Credentials and local cache were deleted.")
-            else:
+                print(f"Removed {result.username}. " + (
+                    "Credentials and local cache were deleted." if claim else "Local cache was deleted."
+                ))
+            elif claim:
                 print(f"Removed {result.username}. Credentials were deleted; no cache rows were found.")
+            else:
+                print(f"Removed {result.username}. No cache rows were found.")
+            if result.server_logout == "pending":
+                from .accounts import SERVER_LOGOUT_PENDING
+
+                print(SERVER_LOGOUT_PENDING)
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:

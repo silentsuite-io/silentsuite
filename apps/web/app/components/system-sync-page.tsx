@@ -17,21 +17,33 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   const [actionError, setActionError] = useState<Action | null>(null)
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState(0)
-  const controls = useRef<{ more: (data: Snapshot) => void; run: (action: Action) => void } | null>(null)
+  const controls = useRef<{ more: () => void; run: (action: Action) => void } | null>(null)
 
   useEffect(() => {
     const client = connectAndroidSettings()
     let active = true
     let reading = 0
+    let latest: Snapshot | undefined
+    // Collections the person has opened; every refresh reloads this many so a status update keeps Show more.
+    let want = 0
     const read = async (previous?: Snapshot) => {
       const current = ++reading
-      const offset = previous?.collections.length ?? 0
       try {
         if (!client) throw new Error()
-        const page = await client.request({ operation: 'readSystemSync', args: { type, offset, revision: previous?.revision ?? 0 } })
-        if (!active || current !== reading) return
-        if (page.type !== type || (page.offset && (page.offset !== offset || page.revision !== previous?.revision))) throw new Error()
-        setSnapshot(page.offset && previous ? { ...page, collections: [...previous.collections, ...page.collections] } : page)
+        let data = previous
+        let added: number
+        // Pages join only within one revision. A newer revision answers from its first page, so the range is rebuilt.
+        do {
+          const offset = data?.collections.length ?? 0
+          const page = await client.request({ operation: 'readSystemSync', args: { type, offset, revision: data?.revision ?? 0 } })
+          if (!active || current !== reading) return
+          if (page.type !== type || (page.offset && (page.offset !== offset || page.revision !== data?.revision))) throw new Error()
+          data = page.offset && data ? { ...page, collections: [...data.collections, ...page.collections] } : page
+          added = page.collections.length
+        } while (added && data.collections.length < Math.min(want, data.total ?? 0))
+        latest = data
+        want = data.collections.length
+        setSnapshot(data)
         setFailed(false)
       } catch {
         if (active && current === reading) {
@@ -54,7 +66,12 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
         if (active) setBusy(false)
       }
     }
-    controls.current = { more: read, run }
+    const more = () => {
+      if (!latest) return
+      want = latest.collections.length + 1
+      void read(latest)
+    }
+    controls.current = { more, run }
     refresh()
     window.addEventListener('focus', refresh)
     window.addEventListener('systemsyncchange', refresh)
@@ -76,7 +93,7 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   return <SystemSyncPage data={snapshot} busy={busy} settingsHref="/settings/android/#system-sync"
     error={actionError ? actionError === 'openSystemApp' ? t('noApp') : settings('changeFailed') : null}
     onOpen={() => controls.current?.run('openSystemApp')} onSync={() => controls.current?.run('syncSystemType')}
-    onRepair={() => controls.current?.run('openIntegrationPermissions')} onMore={() => controls.current?.more(snapshot)} />
+    onRepair={() => controls.current?.run('openIntegrationPermissions')} onMore={() => controls.current?.more()} />
 }
 
 const icons = { calendar: CalendarDays, contacts: Users, tasks: ListChecks }

@@ -1,7 +1,9 @@
 # Source example only. Read README.md before combining with self-host/docker-compose.yml.
 # External ingress and egress controls are mandatory. The profile is off by default.
-# Never use managed upgrades while enabled. Before any update, backup or restore,
-# run hosted_caldav_worker --rollback, then stop and remove every worker.
+# Never use managed upgrades while enabled. For an update or backup on the same database,
+# stop and remove every worker, then start one on the API's image digest (README.md).
+# Before a restore or move, and after an incident, run hosted_caldav_worker --rollback,
+# then stop and remove every worker.
 # Isolate restored databases and roll back again before reconnecting any service.
 # Permanently block old worker networks and credentials. Nonempty recovery is unsupported.
 x-calendar-environment: &calendar-environment

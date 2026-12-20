@@ -303,7 +303,7 @@ To sign out on this computer and keep the local cache for a future sign-in, choo
 silentsuite-bridge --logout work@example.com
 ```
 
-This also ends the session on the server when the server can be reached.
+This also tries to end the session on the server. If that fails, the running Bridge retries hourly and deletes the server key once the server answers, or after 7 days. Until then the key stays in the Bridge's credentials file.
 
 To fully remove one account's local bridge data, including its decrypted local cache:
 
@@ -312,7 +312,7 @@ silentsuite-bridge --remove-account work@example.com
 ```
 
 ::: warning
-The bridge local cache contains decrypted calendar, contact, and task data. Use `--remove-account` when retiring a shared or untrusted machine.
+The bridge local cache contains decrypted calendar, contact, and task data. Use `--remove-account` when retiring a shared or untrusted machine. If removal says server sign-out will retry, the server key stays on this computer until a running Bridge clears it.
 :::
 
 ### 3. Keep The Bridge Running

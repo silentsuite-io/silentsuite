@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import messages from '@/messages/en.json'
 import { useKeptChangesStore } from '@/app/lib/kept-changes'
@@ -39,8 +39,9 @@ describe('sign-in page with a change kept (#1267)', () => {
       </NextIntlClientProvider>,
     )
 
-    // The notice goes in about a second after the page.
-    const notice = await screen.findByTestId('kept-changes-notice', {}, { timeout: 3000 })
+    // The notice goes in about a second after the page; until then an unseen copy keeps its place.
+    const notice = await within(screen.getByTestId('kept-changes-live')).findByTestId('kept-changes-notice', {}, { timeout: 3000 })
+    expect(screen.queryByTestId('kept-changes-place')).toBeNull()
     const email = screen.getByLabelText('Email address')
     expect(email).toHaveFocus()
     expect(email.closest('form')).toContainElement(notice)

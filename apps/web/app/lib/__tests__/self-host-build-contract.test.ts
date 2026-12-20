@@ -32,4 +32,21 @@ describe('Dockerfile.web self-host build contract', () => {
   it('keeps the hosted Etebase URL default for hosted builds', () => {
     expect(builderStage).toMatch(/^ARG NEXT_PUBLIC_ETEBASE_SERVER_URL=https:\/\/server\.silentsuite\.io$/m)
   })
+
+  it('turns off Next.js telemetry before the web build runs', () => {
+    const env = builderStage.search(/^ENV NEXT_TELEMETRY_DISABLED=1$/m)
+    expect(env).toBeGreaterThan(-1)
+    expect(builderStage.indexOf('pnpm --filter @silentsuite/web build')).toBeGreaterThan(env)
+  })
+})
+
+describe('CI web build', () => {
+  it('turns off Next.js telemetry for every job', () => {
+    const ci = readFileSync(resolve(__dirname, '../../../../../.github/workflows/ci.yml'), 'utf8')
+    const firstJob = ci.indexOf('\njobs:')
+    const workflowEnv = ci.slice(ci.search(/^env:$/m), firstJob)
+    expect(ci.search(/^env:$/m)).toBeGreaterThan(-1)
+    expect(ci.search(/^env:$/m)).toBeLessThan(firstJob)
+    expect(workflowEnv).toMatch(/^  NEXT_TELEMETRY_DISABLED: '1'$/m)
+  })
 })

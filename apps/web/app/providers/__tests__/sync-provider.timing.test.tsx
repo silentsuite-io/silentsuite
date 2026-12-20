@@ -20,7 +20,7 @@ const syncStoreMock = vi.hoisted(() => ({
   setError: vi.fn((error: string | null) => order.push(`setError:${error ?? 'null'}`)),
   setPartialLoad: vi.fn((partial: boolean, count = 0) => order.push(`setPartialLoad:${partial}:${count}`)),
   replayOfflineQueue: vi.fn(async () => 0),
-  simulateSyncCycle: vi.fn(() => order.push('simulateSyncCycle')),
+  simulateSyncCycle: vi.fn((..._args: unknown[]): boolean => { order.push('simulateSyncCycle'); return true }),
 }))
 
 type DomainKey = 'calendar' | 'tasks' | 'contacts' | 'notes'
@@ -505,6 +505,47 @@ describe('SyncProvider timing instrumentation', () => {
       await vi.advanceTimersByTimeAsync(60 * 60_000)
       expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(6)
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['busy', 'offline'] as const)('does not lengthen the discovery retry when a tick is skipped while %s', async (skip) => {
+    vi.useFakeTimers()
+    // Like the store: an attempt is skipped while offline or while a refresh is running.
+    let refreshing = false
+    syncStoreMock.simulateSyncCycle.mockImplementation(() => syncStoreMock.isOnline && !refreshing)
+    try {
+      etebaseMock.state.syncEngine = null
+      etebaseMock.state.accountFingerprint = 'test-account'
+      renderProvider()
+      for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0)
+      expect(syncStoreMock.simulateSyncCycle).not.toHaveBeenCalled()
+
+      // A manual refresh is still running at 30 s and fails at 31 s, or the browser is offline until 31 s.
+      await vi.advanceTimersByTimeAsync(29_000)
+      if (skip === 'busy') refreshing = true
+      else syncStoreMock.isOnline = false
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+      refreshing = false
+      syncStoreMock.isOnline = true
+
+      // The skipped tick keeps the 30 s delay: the next attempt runs at 60 s, not 90 s.
+      await vi.advanceTimersByTimeAsync(28_999)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(2)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenLastCalledWith('background-recovery')
+
+      // That attempt ran and failed, so the following one waits 60 s.
+      await vi.advanceTimersByTimeAsync(59_999)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(3)
+    } finally {
+      syncStoreMock.isOnline = true
+      syncStoreMock.simulateSyncCycle.mockImplementation(() => { order.push('simulateSyncCycle'); return true })
       vi.useRealTimers()
     }
   })
