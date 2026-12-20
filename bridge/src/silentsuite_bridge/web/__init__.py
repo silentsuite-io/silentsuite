@@ -583,9 +583,13 @@ def _read_json_body(environ):
 
 
 def _account_mutation_response(action, result):
+    from ..accounts import SERVER_LOGOUT_PENDING
+
     if action == "logout":
         if result.existed:
             message = f"Logged out {result.username}. Local bridge cache was kept."
+            if result.server_logout == "pending":
+                message += " " + SERVER_LOGOUT_PENDING
             log_sync_event("info", "Logged out configured account")
         else:
             message = f"No configured account found for {result.username}; nothing changed."
@@ -595,11 +599,16 @@ def _account_mutation_response(action, result):
             "username": result.username,
             "existed": result.existed,
             "syncStopped": result.sync_stopped,
+            "serverLogout": result.server_logout,
             "message": message,
         })
 
     if result.existed:
-        if result.cache_cleanup == "deferred":
+        if result.cache_cleanup == "deferred" and result.server_logout == "pending":
+            # A server credential is kept for the retry: no "credentials were deleted" claim.
+            message = f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
+            log_message = "Removed account; cache cleanup deferred"
+        elif result.cache_cleanup == "deferred":
             message = (
                 f"Removed {result.username}. Credentials were deleted, but local "
                 "cache cleanup is deferred until the active sync exits."
@@ -611,6 +620,8 @@ def _account_mutation_response(action, result):
         else:
             message = f"Removed {result.username}. No local bridge cache rows were found for this account."
             log_message = "Removed account with no cache rows"
+        if result.server_logout == "pending":
+            message += " " + SERVER_LOGOUT_PENDING
         log_sync_event("info", log_message)
     else:
         message = f"No configured account found for {result.username}; nothing changed."
@@ -622,6 +633,7 @@ def _account_mutation_response(action, result):
         "syncStopped": result.sync_stopped,
         "cacheCleared": result.cache_cleared,
         "cacheCleanup": result.cache_cleanup,
+        "serverLogout": result.server_logout,
         "message": message,
     })
 
@@ -1456,6 +1468,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     .then(handleJsonResponse)
                     .then(function(data) {
                         setAccountStatus(data.message || 'Account updated.', false);
+                        if (data.serverLogout === 'pending') {
+                            // Keep the retry notice readable across the reload below.
+                            try { sessionStorage.setItem('silentsuiteAccountNotice', data.message); } catch (e) {}
+                        }
                         setTimeout(function() { location.reload(); }, 900);
                     })
                     .catch(function(error) {
@@ -1463,19 +1479,27 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         button.disabled = false;
                     });
             }
+            document.addEventListener('DOMContentLoaded', function() {
+                try {
+                    var notice = sessionStorage.getItem('silentsuiteAccountNotice');
+                    if (notice) {
+                        sessionStorage.removeItem('silentsuiteAccountNotice');
+                        setAccountStatus(notice, false);
+                    }
+                } catch (e) {}
+            });
             function logoutAccount(button) {
                 accountAction(
                     '/.web/api/accounts/logout',
                     button,
-                    'Log out {account} on this computer? Bridge credentials are removed and the local cache is kept. ' +
-                    'Server-session revocation is separate.'
+                    'Log out {account} on this computer? The local cache is kept.'
                 );
             }
             function removeAccount(button) {
                 accountAction(
                     '/.web/api/accounts/remove',
                     button,
-                    'Remove {account}? This deletes local bridge credentials and that account\\'s local decrypted bridge cache on this computer. Other accounts are not affected.'
+                    'Remove {account}? This deletes that account\\'s local decrypted bridge cache on this computer. Other accounts are not affected.'
                 );
             }
             // Birthdays calendar (Settings): each box shows what the server says. The state is

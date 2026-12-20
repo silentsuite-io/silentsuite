@@ -1086,6 +1086,11 @@ def run_server():
 
     stop_external = start_polling()
 
+    from .session_renewal import start_logout_retries
+
+    # Unconfirmed server sign-outs, including ones a CLI sign-out left: now, then hourly.
+    stop_logout_retries = start_logout_retries()
+
     # Start system tray (non-blocking)
     tray = None
     if "--no-tray" not in sys.argv:
@@ -1113,6 +1118,7 @@ def run_server():
         if warning is not None:
             warning.cancel()
         stop_external.set()
+        stop_logout_retries.set()
 
 
 def _serve_radicale_with_bridge_application(configuration, shutdown_socket=None) -> None:
@@ -1549,6 +1555,10 @@ def main():
         result = logout_account(sys.argv[idx + 1])
         if result.existed:
             print(f"Logged out {result.username} on this computer. Local cache was retained.")
+            if result.server_logout == "pending":
+                from .accounts import SERVER_LOGOUT_PENDING
+
+                print(SERVER_LOGOUT_PENDING)
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:
@@ -1565,15 +1575,27 @@ def main():
 
         result = remove_account(sys.argv[idx + 1])
         if result.existed:
+            # While a server credential is kept for the retry, no "credentials were deleted" claim.
+            pending = result.server_logout == "pending"
             if result.cache_cleanup == "deferred":
                 print(
+                    f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
+                    if pending else
                     f"Removed {result.username}. Credentials were deleted; local cache "
                     "cleanup is deferred until the active sync exits."
                 )
             elif result.cache_cleared:
-                print(f"Removed {result.username}. Credentials and local cache were deleted.")
+                print(f"Removed {result.username}. " + (
+                    "Local cache was deleted." if pending else "Credentials and local cache were deleted."
+                ))
+            elif pending:
+                print(f"Removed {result.username}. No cache rows were found.")
             else:
                 print(f"Removed {result.username}. Credentials were deleted; no cache rows were found.")
+            if pending:
+                from .accounts import SERVER_LOGOUT_PENDING
+
+                print(SERVER_LOGOUT_PENDING)
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:
