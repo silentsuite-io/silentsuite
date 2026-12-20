@@ -151,8 +151,8 @@ internal class CurrentAccountSignOutCoordinator(
         fun departingOutcome(main: ExactAccountIdentity): io.silentsuite.sync.DepartingSession.Outcome? = io.silentsuite.sync.DepartingSession.awaitOutcome(main)
         /** The outcome when already known, without waiting; null while unknown. */
         fun departingOutcomeNow(main: ExactAccountIdentity): io.silentsuite.sync.DepartingSession.Outcome? = io.silentsuite.sync.DepartingSession.peekOutcome(main)
-        /** After completion, without blocking: tells the user once if the outcome still unknown turns out retried. */
-        fun announceLateRetry(main: ExactAccountIdentity) = Unit
+        /** After completion, without blocking: tells the user once if the outcome still unknown is not an end. */
+        fun announceLateOutcome(main: ExactAccountIdentity) = Unit
         fun clearCache(main: ExactAccountIdentity): Boolean
         fun clearStatus(main: ExactAccountIdentity): Boolean
         fun reconcileActive(main: ExactAccountIdentity, replacement: ExactAccountIdentity?): ActiveAccountReconciliation
@@ -452,7 +452,7 @@ internal class CurrentAccountSignOutCoordinator(
                     // On the main thread, so no wait, and no step that would delay the completion callers rely on.
                     // An outcome not known yet is awaited after completion, outside this screen's lifetime.
                     val now = runCatching { seams.departingOutcomeNow(captured.main) }.getOrNull()
-                    if (now == null) runCatching { seams.announceLateRetry(captured.main) }
+                    if (now == null) runCatching { seams.announceLateOutcome(captured.main) }
                     outcome(now, true)
                     transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified, serverSignOutRetries))
                     close()

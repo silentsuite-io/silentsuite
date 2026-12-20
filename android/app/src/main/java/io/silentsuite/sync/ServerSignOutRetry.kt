@@ -104,10 +104,12 @@ object ServerSignOutRetry {
             }) ServerSignOutRecords.Presence.PRESENT else ServerSignOutRecords.Presence.ABSENT
     }.getOrDefault(ServerSignOutRecords.Presence.UNKNOWN)
 
-    private fun send(context: Context, record: ServerSignOutRecords.Record): Boolean {
-        val api = record.api.toHttpUrlOrNull() ?: return false
-        return send(context, SessionRenewal.logoutRequest(api, record.authorization))
-    }
+    private fun send(context: Context, record: ServerSignOutRecords.Record): Boolean =
+        request(record)?.let { send(context, it) } ?: false
+
+    /** The logout request for [record]: its own API base and its one stored credential. */
+    fun request(record: ServerSignOutRecords.Record): Request? =
+        record.api.toHttpUrlOrNull()?.let { SessionRenewal.logoutRequest(it, record.authorization) }
 
     /** True when the server ended the session (2xx) or rejected the credential (401); both leave nothing to send. */
     fun send(context: Context, request: Request): Boolean = runCatching {

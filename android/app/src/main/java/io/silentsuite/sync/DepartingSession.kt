@@ -146,6 +146,10 @@ object DepartingSession {
         }
     }
 
+    /** Replaces the immediate logout request's transport; the boundary test answers 401 with it. */
+    @VisibleForTesting
+    internal var sender: ((Request) -> Boolean)? = null
+
     /** Runs right after the session read of [removeExplicitly]; tests replace the row or fail the read here. */
     @VisibleForTesting
     internal var afterCapture: () -> Unit = {}
@@ -196,7 +200,7 @@ object DepartingSession {
             val ended = runCatching {
                 val request = captured.logout
                 if (request == null) revoker(captured.session, captured.server) == Outcome.ENDED
-                else ServerSignOutRetry.send(app, request)
+                else sender?.invoke(request) ?: ServerSignOutRetry.send(app, request)
             }.getOrDefault(false)
             when {
                 !captured.recorded -> if (ended) Outcome.ENDED else Outcome.UNVERIFIED
@@ -226,12 +230,15 @@ object DepartingSession {
     }
 
     /**
-     * Never blocks the caller: once the outcome of [identity] settles (at most [REVOKE_WAIT_MS]), [show] runs through
-     * [post] if it is [Outcome.RETRYING]. Nothing happens when none was started or the session ended.
+     * Never blocks the caller: once the outcome of [identity] settles (at most [REVOKE_WAIT_MS]), [show] gets it
+     * through [post] unless the session ended. Nothing happens when none was started.
      */
-    fun announceIfRetrying(identity: ExactAccountIdentity, post: (() -> Unit) -> Unit, show: () -> Unit) {
+    fun announceLate(identity: ExactAccountIdentity, post: (() -> Unit) -> Unit, show: (Outcome) -> Unit) {
         val pending = outcomes.remove(identity) ?: return
-        executor.execute { if (settle(pending, REVOKE_WAIT_MS) == Outcome.RETRYING) post(show) }
+        executor.execute {
+            val outcome = settle(pending, REVOKE_WAIT_MS)
+            if (outcome != Outcome.ENDED) post { show(outcome) }
+        }
     }
 
     @VisibleForTesting

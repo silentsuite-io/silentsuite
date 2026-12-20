@@ -181,6 +181,7 @@ run_device_step step12 normalStartKeepsNoServerSignOutRetry
 run_device_step step13 explicitRemovalAgainstAClosedPortStoresTheRetry
 run_device_step step14 retryRecordsWrittenThenKilled
 run_device_step step15 nextStartSendsOnlyTheRemovedGenerationsCredential
+run_device_step step16 refusedRemovalAndA401LeaveNoRetry
 
 # The profile writer leaves an unanswered choice and a separate confirmed deletion.
 # The following processes run the real Application startup sweeper.

@@ -26,6 +26,7 @@ EXPECTED_STEPS = (
     ("step13", "explicitRemovalAgainstAClosedPortStoresTheRetry"),
     ("step14", "retryRecordsWrittenThenKilled"),
     ("step15", "nextStartSendsOnlyTheRemovedGenerationsCredential"),
+    ("step16", "refusedRemovalAndA401LeaveNoRetry"),
 )
 INVENTORY = "inventory.json"
 

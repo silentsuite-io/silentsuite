@@ -34,7 +34,7 @@ class DeviceSignOutCoordinatorTest {
         val announced = mutableListOf<Boolean>()
         override fun departingOutcome(main: ExactAccountIdentity) = departing.also { log += "departing"; onDeparting() }
         override fun departingOutcomeNow(main: ExactAccountIdentity) = now
-        override fun announceLateRetry(main: ExactAccountIdentity) { announced += true }
+        override fun announceLateOutcome(main: ExactAccountIdentity) { announced += true }
         override fun snapshot() = CurrentAccountSignOutSnapshot(main, listOf("child" to "ab"), listOf(main))
         override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = false.also { log += "webGate" }
         override fun cancelSync(identity: Pair<String, String>) { log += "cancel" }
@@ -127,22 +127,25 @@ class DeviceSignOutCoordinatorTest {
         assertEquals(1, unknown.announced.size)
     }
 
-    @Test fun aLateOutcomeShowsOneNoticeOnlyWhenRetriedAndNeverBlocksTheCaller() {
+    @Test fun aLateOutcomeShowsItsNoticeOnceUnlessEndedAndNeverBlocksTheCaller() {
         val session = io.silentsuite.sync.DepartingSession
-        for ((answer, notices) in listOf(session.Outcome.RETRYING to 1, session.Outcome.ENDED to 0, session.Outcome.UNVERIFIED to 0)) {
+        val retrying = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
+        val unverified = io.silentsuite.sync.DepartingSession.Outcome.UNVERIFIED
+        val ended = io.silentsuite.sync.DepartingSession.Outcome.ENDED
+        for ((answer, notices) in listOf(retrying to listOf(retrying), unverified to listOf(unverified), ended to emptyList())) {
             val identity = ExactAccountIdentity("io.silentsuite", "late@example.com", "gen-$answer")
             val attempt = java.util.concurrent.FutureTask { answer }
-            session.pendingForTest(identity, attempt, recorded = true)
+            session.pendingForTest(identity, attempt, recorded = answer == retrying)
             assertEquals("unknown while in flight", null, session.peekOutcome(identity))
-            val shown = java.util.concurrent.atomic.AtomicInteger()
+            val shown = java.util.Collections.synchronizedList(mutableListOf<io.silentsuite.sync.DepartingSession.Outcome>())
             val posted = java.util.concurrent.CountDownLatch(1)
             val started = System.nanoTime()
-            session.announceIfRetrying(identity, { block -> block(); posted.countDown() }) { shown.incrementAndGet() }
+            session.announceLate(identity, { block -> block(); posted.countDown() }) { shown += it }
             assertTrue("returns at once", System.nanoTime() - started < 1_000_000_000L)
             attempt.run()
             posted.await(2, java.util.concurrent.TimeUnit.SECONDS)
             Thread.sleep(50)
-            assertEquals("$answer", notices, shown.get())
+            assertEquals("$answer", notices, shown.toList())
             assertEquals("announced once", null, session.awaitOutcome(identity))
         }
     }
