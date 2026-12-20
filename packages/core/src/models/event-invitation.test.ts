@@ -6,8 +6,10 @@ import {
   canManageInvitation,
   distinctMailboxes,
   generateVTimezone,
+  applyGuestChanges,
   InvitationUnsupportedError,
   invitationOverrides,
+  invitationSequence,
   isGuestVisiblePatch,
   isInvitedEvent,
   normalizeMailbox,
@@ -283,6 +285,70 @@ describe('one occurrence of a series', () => {
     expect(forA).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270329T090000');
     expect(forA).toContain('DTSTART;TZID=Europe/Berlin:20270329T110000');
     expect(forA.some((line) => line.startsWith('EXDATE'))).toBe(false);
+  });
+});
+
+describe('changed dates keep what was edited', () => {
+  const series = event({
+    timezone: 'Europe/Berlin',
+    startDate: new Date(Date.UTC(2027, 2, 15, 8, 0)),
+    endDate: new Date(Date.UTC(2027, 2, 15, 9, 0)),
+    recurrenceRule: 'FREQ=WEEKLY',
+    unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com', 'b@example.com'], sequence: 1, stamp: STAMP }),
+  });
+  const slot = new Date(Date.UTC(2027, 2, 29, 7, 0));
+  const occurrence = (guests: string[], extra: Partial<CalendarEvent> = {}) => ({
+    ...series,
+    recurrenceRule: null,
+    startDate: new Date(Date.UTC(2027, 2, 29, 9, 0)),
+    endDate: new Date(Date.UTC(2027, 2, 29, 10, 0)),
+    unknownProperties: withInvitation(series.unknownProperties, { organizer: ORGANIZER, guests, sequence: 4, stamp: STAMP, keepEmpty: true }),
+    ...extra,
+  });
+
+  it('writes labels, reminders and kept subcomponents of the date, and sends none of them', () => {
+    const edited = occurrence(['a@example.com'], {
+      categories: ['Offsite'],
+      alarms: [{ action: 'DISPLAY', trigger: '-PT1H', description: 'Planning' }],
+      unknownComponents: [['BEGIN:X-NOTE', 'X-TEXT:kept', 'END:X-NOTE']],
+    });
+    const updated = { ...series, ...withOccurrenceOverride(series, slot, edited) };
+    const read = deserializeCalendarEvent(serializeCalendarEvent(updated));
+    const block = read.overrides![0]!;
+    expect(block).toContain('CATEGORIES:Offsite');
+    expect(block).toContain('TRIGGER:-PT1H');
+    expect(block).toContain('X-TEXT:kept');
+    expect(block).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270329T090000');
+    const sent = logicalLines(buildInvitationIcs({
+      method: 'REQUEST', event: read, organizer: ORGANIZER, guest: 'a@example.com', sequence: 5, stamp: STAMP,
+      includeDescription: false, overrides: invitationOverrides(read, 'a@example.com'),
+    }));
+    expect(sent.some((line) => /^(CATEGORIES|BEGIN:VALARM|X-TEXT)/.test(line))).toBe(false);
+  });
+
+  it('keeps a date that every guest was removed from managed, so series guests stay excluded', () => {
+    const updated = { ...series, ...withOccurrenceOverride(series, slot, occurrence([])) };
+    const read = deserializeCalendarEvent(serializeCalendarEvent(updated));
+    expect(occurrenceInvitation(read, slot)).toMatchObject({ managed: true, guests: [] });
+    expect(invitationOverrides(read, 'a@example.com')[0]!.cancelled).toBe(true);
+    expect(invitationOverrides(read, 'b@example.com')[0]!.cancelled).toBe(true);
+    // Without keepEmpty the last guest's removal clears the invitation of a single event.
+    expect(isInvitedEvent({ unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: [], sequence: 2, stamp: STAMP }) })).toBe(false);
+  });
+
+  it('builds the next SEQUENCE on the highest of the series and its changed dates', () => {
+    expect(invitationSequence(series)).toBe(1);
+    const updated = { ...series, ...withOccurrenceOverride(series, slot, occurrence(['a@example.com'])) };
+    expect(readInvitation(updated).sequence).toBe(1);
+    expect(invitationSequence(updated)).toBe(4);
+  });
+
+  it('applies the guest changes of one date to the series list, not that list itself', () => {
+    // Opened on a date with its own list [a, c]; c removed and d added, saved for all dates.
+    expect(applyGuestChanges(['a@example.com', 'b@example.com'], ['a@example.com', 'c@example.com'], ['a@example.com', 'D@example.com']))
+      .toEqual(['a@example.com', 'b@example.com', 'D@example.com']);
+    expect(applyGuestChanges(['a@example.com', 'b@example.com'], ['a@example.com', 'b@example.com'], ['b@example.com']))
+      .toEqual(['b@example.com']);
   });
 });
 

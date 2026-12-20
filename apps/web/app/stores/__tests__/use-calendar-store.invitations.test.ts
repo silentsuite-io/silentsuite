@@ -126,6 +126,33 @@ describe('an invited series', () => {
     expect(saved.unknownProperties).toContain('CLASS:PRIVATE')
   })
 
+  it('keeps the labels, reminders and kept parts of a date edited before, and writes new ones', async () => {
+    const written: string[] = []
+    etebaseMock.state.updateItem.mockImplementation(async (_t, _id, content, options) => {
+      written.push(content)
+      options?.onSaved?.(`rev-${written.length}`)
+      return 'remote'
+    })
+    const slot = new Date('2027-03-29T07:00:00Z')
+    const store = () => useCalendarStore.getState()
+    const current = () => store().events.find((e) => e.id === 'series-item')!
+    // First edit: a label and a reminder for this date only.
+    await store().updateRecurringEvent('series-item', {
+      categories: ['Offsite'],
+      alarms: [{ action: 'DISPLAY', trigger: '-PT1H', description: 'Weekly sync' }],
+    }, 'this', slot, invitedSeries())
+    // A part another app kept on that date survives as well.
+    useCalendarStore.setState({ events: [single(), { ...current(), overrides: current().overrides!.map((block) => [...block.slice(0, -1), 'BEGIN:X-NOTE', 'X-TEXT:kept', 'END:X-NOTE', 'END:VEVENT']) }] })
+    // Second edit, with the switch off: only the title.
+    await store().updateRecurringEvent('series-item', { title: 'Moved sync' }, 'this', slot, current())
+    const block = deserializeCalendarEvent(written[1]!).overrides![0]!
+    expect(block).toContain('SUMMARY:Moved sync')
+    expect(block).toContain('CATEGORIES:Offsite')
+    expect(block).toContain('TRIGGER:-PT1H')
+    expect(block).toContain('X-TEXT:kept')
+    expect(block).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270329T090000')
+  })
+
   it('reports an unacknowledged edit of one date as queued', async () => {
     etebaseMock.state.updateItem.mockResolvedValue('queued')
     const result = await useCalendarStore.getState().updateRecurringEvent('series-item', { title: 'Only this' }, 'this', new Date('2027-03-22T08:00:00Z'), invitedSeries())

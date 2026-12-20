@@ -5,7 +5,7 @@ import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, isInvitedEvent, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, overrideBlockAt, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
@@ -716,7 +716,19 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         startDate: instanceDate,
         endDate: occurrenceEnd(master, instanceDate),
       }, master, instanceDate)
-      const edited = mergeEventPatch({ ...slot, uid: master.uid, overrides: undefined, overridesForm: undefined }, patch)
+      // A date edited before keeps its own labels, reminders, retained lines and subcomponents
+      // unless this edit changes them; the series' are only the starting point of a new one.
+      const previous = overrideBlockAt(master, instanceDate)
+      let own: CalendarEvent | undefined
+      try {
+        own = previous ? fromVEvent(previous.join('\r\n')) : undefined
+      } catch {
+        own = undefined
+      }
+      const base = own
+        ? { ...slot, categories: own.categories, alarms: own.alarms, unknownProperties: own.unknownProperties, unknownComponents: own.unknownComponents }
+        : slot
+      const edited = mergeEventPatch({ ...base, uid: master.uid, overrides: undefined, overridesForm: undefined }, patch)
       let overrideFields: Pick<CalendarEvent, 'overrides' | 'overridesForm'>
       try {
         overrideFields = withOccurrenceOverride(master, instanceDate, edited)

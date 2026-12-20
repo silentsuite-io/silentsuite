@@ -38,7 +38,9 @@ import { inclusiveAllDayEndDate } from '../lib/all-day'
 import { overriddenOccurrence } from '../lib/calendar-grid-events'
 import {
   allInvitedGuests,
+  applyGuestChanges,
   canManageInvitation,
+  invitationSequence,
   invitationStamp,
   invitationTimeForm,
   isGuestVisiblePatch,
@@ -53,12 +55,23 @@ import {
 } from '@silentsuite/core'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
 import { readEventInvitationExperiment, useInvitationAccess } from '@/app/lib/event-invitations/access'
+import { showInvitationFollowUp } from '@/app/lib/event-invitations/follow-up'
+import { currentUsage } from '@/app/lib/hosted-plan'
 import { fetchInvitationCapability, type HostedInvitationCapability } from '@/app/lib/event-invitations/hosted'
 import { nextRevision, prepareDeliveries, sameGuests, type DeliverySpec, type PreparedInvitations } from '@/app/lib/event-invitations/prepare'
 import { InviteGuestsField } from './InviteGuestsField'
 import { InvitationSendPanel } from './InvitationSendPanel'
 
 const NO_INVITATION: InvitationState = { managed: false, organizer: null, guests: [], sequence: 0, stamp: null }
+
+/**
+ * Whether guest addresses may be stored in `calendar`: one this account administers that is not a
+ * share it received. The hosted service lists received shares; elsewhere admin access is the
+ * evidence, as on the Sharing page.
+ */
+function privateCalendar(calendar: { id: string; accessLevel?: number } | undefined): boolean {
+  return calendar?.accessLevel === 1 && !currentUsage()?.incomingCollections.includes(calendar.id)
+}
 
 // ---------------------------------------------------------------------------
 // Time formatting (respects user preference)
@@ -529,8 +542,9 @@ export function EventDialog({
   const inviteDevice = inviteAccess.kind === 'on' && inviteAccess.device
   const userEmail = useAuthStore((s) => s.user?.email)
   const userId = useAuthStore((s) => s.user?.id ?? null)
-  const ownCalendar = !isConnectedId(selectedCalendarId)
-    && (isEdit ? eventCalendar : target)?.accessLevel === 1
+  // Both where the event is and where it is saved to: a move must not carry guests into a share.
+  const ownCalendar = !isConnectedId(selectedCalendarId) && privateCalendar(target)
+    && (!isEdit || privateCalendar(eventCalendar))
   const inviteEligible = inviteAccess.kind !== 'off' && canWrite && !isConnected && !hostedCreate && !isManagedEvent
     && ownCalendar && (!isEdit || canManageInvitation(event))
   const openedInvitation = useMemo(
@@ -544,18 +558,25 @@ export function EventDialog({
   const [typedOrganizer, setTypedOrganizer] = useState('')
   const [sendPlan, setSendPlan] = useState<PreparedInvitations | null>(null)
   const askHosted = inviteEligible && inviteHosted
+  const userMailbox = normalizeMailbox(userEmail ?? '')
+  // The hosted service answers for the session its cookie holds, which may be another account's:
+  // its sender counts only when it is the signed-in account's own address.
+  const ownSender = (capability: HostedInvitationCapability | null | undefined): capability is HostedInvitationCapability =>
+    !!capability && !!userMailbox && mailboxKey(capability.organizer) === mailboxKey(userMailbox)
   useEffect(() => {
     // Hosted Premium only: never asked with the switch off, on Free, self-hosted or custom servers.
     if (!askHosted) return
     let cancelled = false
     void fetchInvitationCapability(createAuthenticatedPaymentFetch(userId, openedEpoch, readEventInvitationExperiment))
-      .then((capability) => { if (!cancelled) setHostedCapability(capability) })
+      .then((capability) => { if (!cancelled) setHostedCapability(ownSender(capability) ? capability : null) })
     return () => { cancelled = true }
-  }, [askHosted, userId, openedEpoch])
+    // ownSender reads only userMailbox.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askHosted, userId, openedEpoch, userMailbox])
   // A saved invitation keeps its organizer; a new one is the verified sender, else the account address.
   const organizer = (openedInvitation.managed ? openedInvitation.organizer : null)
-    ?? hostedCapability?.organizer ?? normalizeMailbox(userEmail ?? '') ?? normalizeMailbox(typedOrganizer)
-  const hostedSend = inviteHosted && !!hostedCapability && !!organizer
+    ?? hostedCapability?.organizer ?? userMailbox ?? normalizeMailbox(typedOrganizer)
+  const hostedSend = inviteHosted && ownSender(hostedCapability) && !!organizer
     && mailboxKey(hostedCapability.organizer) === mailboxKey(organizer)
   const canSendInvitations = hostedSend || inviteDevice
   const inviting = inviteEligible && inviteAccess.kind === 'on' && (openedInvitation.guests.length > 0 || guests.length > 0)
@@ -691,7 +712,7 @@ export function EventDialog({
    * After an invitation change was saved: only a write the server acknowledged opens the send step.
    * A queued (offline) save says so; the event is opened again to send once it has synced.
    */
-  const finishInvitation = useCallback((acknowledged: boolean, spec: DeliverySpec) => {
+  const finishInvitation = useCallback((acknowledged: boolean, spec: DeliverySpec, detached = false) => {
     if (!isCurrentAccountEpoch(openedEpoch)) return
     const plan = prepareDeliveries(spec)
     if (plan.deliveries.length === 0 || !canSendInvitations) {
@@ -703,8 +724,15 @@ export function EventDialog({
       onClose()
       return
     }
+    if (detached) {
+      // A delete has already closed this editor (the event left the calendar before the server
+      // answered): the cancellations are offered by the calendar page instead.
+      showInvitationFollowUp({ plan, hosted: hostedSend, device: inviteDevice, epoch: openedEpoch })
+      onClose()
+      return
+    }
     setSendPlan(plan)
-  }, [openedEpoch, canSendInvitations, onClose, ti])
+  }, [openedEpoch, canSendInvitations, onClose, ti, hostedSend, inviteDevice])
 
   /** Send the saved invitation as it is again (after an offline save, or to a guest who lost it). */
   const sendAgain = () => {
@@ -713,7 +741,7 @@ export function EventDialog({
     const block = isRecurring ? overrideBlockAt(event, effectiveInstanceDate) : undefined
     const occurrence = !!block && block.some((line) => /^X-SILENTSUITE-INVITE:1$/i.test(line))
     finishInvitation(true, {
-      organizer: openedInvitation.organizer, sequence: openedInvitation.sequence, stamp: openedInvitation.stamp,
+      organizer: openedInvitation.organizer, sequence: Math.max(openedInvitation.sequence, invitationSequence(event)), stamp: openedInvitation.stamp,
       current: occurrence ? { event: formEvent!, series: event, recurrenceId: effectiveInstanceDate } : { event },
       before: [], after: openedInvitation.guests, guestVisibleChange: false,
     })
@@ -803,6 +831,12 @@ export function EventDialog({
         // Times are compared with what the form opened with: the clicked occurrence, or the event.
         const formPatch = { ...patch, ...timePatch(formEvent!, initialInputs, typed) }
         const guestsChanged = inviting && !sameGuests(openedInvitation.guests, guests)
+        // Guest addresses never move into a calendar others can read, with the switch on or off.
+        if (patch.calendarId !== undefined && !privateCalendar(target)
+          && (isInvitedEvent(event) || allInvitedGuests(event).length > 0 || guests.length > 0)) {
+          setSaveError(ti('sharedCalendar'))
+          return
+        }
 
         if (Object.keys(formPatch).length === 0 && !guestsChanged) {
           // No changes — just close
@@ -847,7 +881,7 @@ export function EventDialog({
         if (inviting) {
           // The guests are told only after the server acknowledged exactly this revision.
           const visible = isGuestVisiblePatch(formPatch)
-          const revision = nextRevision(openedInvitation, organizer!, guests, visible)
+          const revision = nextRevision({ ...openedInvitation, sequence: invitationSequence(event) }, organizer!, guests, visible)
           const invitePatch = { ...formPatch, unknownProperties: withInvitation(event.unknownProperties, revision) }
           const acknowledged = await updateEvent(event.id, invitePatch)
           finishInvitation(acknowledged, {
@@ -955,6 +989,7 @@ export function EventDialog({
     organizer,
     openedInvitation,
     finishInvitation,
+    target,
   ])
 
   // ---------------------------------------------------------------------------
@@ -974,9 +1009,9 @@ export function EventDialog({
       try {
         const acknowledged = await deleteEvent(event.id)
         finishInvitation(acknowledged, {
-          organizer: state.organizer!, sequence: state.sequence + 1, stamp: invitationStamp(new Date()),
+          organizer: state.organizer!, sequence: invitationSequence(event) + 1, stamp: invitationStamp(new Date()),
           current: { event }, before: state.guests, after: [], guestVisibleChange: true, deleted: true,
-        })
+        }, true)
       } catch {
         if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('deletionNotSaved'))
       } finally {
@@ -1016,13 +1051,13 @@ export function EventDialog({
           if (scope === 'all') {
             const acknowledged = await deleteRecurringEvent(event.id, 'all', effectiveInstanceDate)
             finishInvitation(acknowledged, {
-              organizer: series.organizer!, sequence: series.sequence + 1, stamp,
+              organizer: series.organizer!, sequence: invitationSequence(event) + 1, stamp,
               current: { event }, before: allInvitedGuests(event), after: [], guestVisibleChange: true, deleted: true,
-            })
+            }, true)
           } else {
             // One date removed: the series counts up and keeps its guests; that date is cancelled.
             const occurrence = occurrenceInvitation(event, effectiveInstanceDate)
-            const sequence = Math.max(series.sequence, occurrence.sequence) + 1
+            const sequence = Math.max(invitationSequence(event), occurrence.sequence) + 1
             const masterPatch = {
               unknownProperties: withInvitation(event.unknownProperties, { organizer: series.organizer!, guests: series.guests, sequence, stamp }),
             }
@@ -1031,7 +1066,7 @@ export function EventDialog({
               organizer: series.organizer!, sequence, stamp,
               current: { event: formEvent!, series: event, recurrenceId: effectiveInstanceDate },
               before: occurrence.guests, after: [], guestVisibleChange: true, deleted: true,
-            })
+            }, true)
           }
         } catch {
           if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('seriesDeletionNotSaved'))
@@ -1058,22 +1093,26 @@ export function EventDialog({
             // The whole series: one UID, its rule and exclusions, and its changed dates.
             const patch = scopeDialog.seriesPatch ?? scopeDialog.pendingPatch
             const series = readInvitation(event)
+            // Opened on one date with its own guests: the series' list changes by the same steps.
+            const seriesGuests = applyGuestChanges(series.guests, openedInvitation.guests, guests)
             const visible = isGuestVisiblePatch(patch)
-            const revision = nextRevision(series, organizer!, guests, visible)
+            const revision = nextRevision({ ...series, sequence: invitationSequence(event) }, organizer!, seriesGuests, visible)
             const invitePatch = { ...patch, unknownProperties: withInvitation(event.unknownProperties, revision) }
             const result = await updateRecurringEvent(event.id, invitePatch, 'all', effectiveInstanceDate)
-            const saved = useCalendarStore.getState().events.find((e) => e.uid === event.uid) ?? { ...event, ...invitePatch }
+            // This item, not another calendar's copy with the same UID.
+            const saved = useCalendarStore.getState().events.find((e) => e.id === event.id) ?? { ...event, ...invitePatch }
             finishInvitation(result === 'saved', {
               organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
-              current: { event: saved }, previous: { event }, before: series.guests, after: guests, guestVisibleChange: visible,
+              current: { event: saved }, previous: { event }, before: series.guests, after: seriesGuests, guestVisibleChange: visible,
             })
           } else if (isInvitedEvent(event)) {
             // One date of an invited series: a same-UID override with its own guests (RECURRENCE-ID).
             const patch = scopeDialog.pendingPatch
             const visible = isGuestVisiblePatch(patch)
-            const series = readInvitation(event)
-            const revision = nextRevision({ ...openedInvitation, sequence: Math.max(openedInvitation.sequence, series.sequence) }, organizer!, guests, visible)
-            const invitePatch = { ...patch, unknownProperties: withInvitation(formEvent!.unknownProperties, revision) }
+            const revision = nextRevision({ ...openedInvitation, sequence: invitationSequence(event) }, organizer!, guests, visible)
+            // keepEmpty: a date every guest was removed from stays managed, so the series' guests
+            // are not counted as invited to it again.
+            const invitePatch = { ...patch, unknownProperties: withInvitation(formEvent!.unknownProperties, { ...revision, keepEmpty: true }) }
             const result = await updateRecurringEvent(event.id, invitePatch, 'this', effectiveInstanceDate, event)
             if (result !== 'saved' && result !== 'queued') {
               if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te(result === 'retry-online' ? 'connectBeforeSaving' : 'reopenToEdit'))

@@ -112,6 +112,22 @@ export function InvitationSendPanel({ plan, hosted: hostedAvailable, device, epo
 
   const pending = plan.deliveries.filter((d) => status[d.id] === 'idle').map((d) => d.id)
 
+  // Neither way is open (the hosted service is unavailable or cannot carry this event, and the
+  // app may not hand files to a mail app): say so, and never fall back to device controls.
+  if (!hosted && !device) {
+    return (
+      <section className="space-y-4" aria-labelledby="invitation-send-title" data-testid="invitation-send">
+        <h3 id="invitation-send-title" className="text-base font-semibold">{t('sendTitle')}</h3>
+        <p className="text-sm text-[rgb(var(--muted))]">{t('unavailable')}</p>
+        <div className="flex justify-end">
+          <button type="button" onClick={onDone} className={`rounded-full px-4 py-2 text-sm font-medium text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] ${focusRing}`}>
+            {t('done')}
+          </button>
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="space-y-4" aria-labelledby="invitation-send-title" data-testid="invitation-send">
       <h3 id="invitation-send-title" className="text-base font-semibold">{t('sendTitle')}</h3>

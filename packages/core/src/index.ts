@@ -135,6 +135,8 @@ export {
   isGuestVisiblePatch,
   GUEST_VISIBLE_FIELDS,
   InvitationUnsupportedError,
+  invitationSequence,
+  applyGuestChanges,
 } from './models/event-invitation.js';
 export type {
   InvitationState,

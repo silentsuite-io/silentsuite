@@ -11,7 +11,7 @@
  */
 import { escapeText, foldRetainedLine, parseProperty, topLevelProperty } from '../utils/ical-parser.js';
 import { resolveTimeZone, wallTimeInZone, zoneOffsetMs } from '../utils/zoned-time.js';
-import { fromVEvent, parseICalDateValue } from './calendar-event.js';
+import { fromVEvent, parseICalDateValue, toVEvent } from './calendar-event.js';
 import type { CalendarEvent } from './calendar-event.js';
 
 export const INVITATION_MARKER = 'X-SILENTSUITE-INVITE';
@@ -42,6 +42,12 @@ export interface InvitationRevision {
   guests: readonly string[];
   sequence: number;
   stamp: string;
+  /**
+   * Keep the invitation managed when no guest is left. A changed date of an invited series that
+   * every guest was removed from needs this: without the marker it would count the series' guests
+   * as invited to it again.
+   */
+  keepEmpty?: boolean;
 }
 
 // ── Mailboxes ──
@@ -170,7 +176,7 @@ export function withInvitation(unknownProperties: readonly string[] | undefined,
   if (!organizer) throw new Error('Invalid organizer');
   if (!Number.isSafeInteger(revision.sequence) || revision.sequence < 0) throw new Error('Invalid sequence');
   if (!/^\d{8}T\d{6}Z$/.test(revision.stamp)) throw new Error('Invalid timestamp');
-  const managed = guests.length === 0
+  const managed = guests.length === 0 && !revision.keepEmpty
     ? [`SEQUENCE:${revision.sequence}`]
     : [
       `ORGANIZER:mailto:${organizer}`,
@@ -499,8 +505,9 @@ export function occurrenceInvitation(series: CalendarEvent, instance: Date): Inv
 }
 
 /**
- * The series with `occurrence` stored as a same-UID override of the slot at `instance`: its own
- * times and fields, the series' DTSTART form, and the retained lines given (its scheduling fields).
+ * The series with `occurrence` stored as a same-UID override of the slot at `instance`, written
+ * by the normal event writer: its own times, text, labels, reminders, retained lines (its
+ * scheduling fields) and retained subcomponents, with RECURRENCE-ID in the series' DTSTART form.
  * Any earlier override of that slot is replaced; the master keeps its UID, rule and guests.
  */
 export function withOccurrenceOverride(series: CalendarEvent, instance: Date, occurrence: CalendarEvent): Pick<CalendarEvent, 'overrides' | 'overridesForm'> {
@@ -508,21 +515,21 @@ export function withOccurrenceOverride(series: CalendarEvent, instance: Date, oc
   if (invitationTimeForm(occurrence).kind !== form.kind) throw new InvitationUnsupportedError('recurrence');
   const retained = (occurrence.unknownProperties ?? []).filter((line) => {
     const name = propertyName(line);
-    return name !== 'RECURRENCE-ID' && name !== 'RRULE' && name !== 'RDATE' && name !== 'EXRULE';
+    return name !== 'RECURRENCE-ID' && name !== 'RRULE' && name !== 'RDATE' && name !== 'EXRULE' && name !== 'EXDATE';
   });
-  const lines = [
-    'BEGIN:VEVENT',
-    `UID:${series.uid}`,
-    recurrenceIdLine(series, instance),
-    timeProperty('DTSTART', occurrence.startDate, form),
-    timeProperty('DTEND', occurrence.endDate, form),
-    textProperty('SUMMARY', occurrence.title),
-    ...(occurrence.location ? [textProperty('LOCATION', occurrence.location)] : []),
-    ...(occurrence.description ? [textProperty('DESCRIPTION', occurrence.description)] : []),
-    ...(occurrence.status ? [`STATUS:${occurrence.status}`] : []),
-    ...retained,
-    'END:VEVENT',
-  ];
+  const written = toVEvent({
+    ...occurrence,
+    uid: series.uid,
+    recurrenceRule: null,
+    exceptions: [],
+    duration: undefined,
+    unknownProperties: [recurrenceIdLine(series, instance), ...retained],
+    overrides: undefined,
+    overridesForm: undefined,
+    vtimezones: undefined,
+  });
+  // Stored overrides are unfolded lines, as the item reader keeps them.
+  const lines = written.replace(/\r?\n[ \t]/g, '').split(/\r?\n/).filter((line) => line.length > 0);
   const others = (series.overrides ?? []).filter((block) => overrideRecurrenceId(series, block)?.getTime() !== instance.getTime());
   return {
     overrides: [...others, lines],
@@ -539,6 +546,33 @@ export function allInvitedGuests(series: CalendarEvent): string[] {
     for (const guest of own.guests) if (!guests.some((g) => mailboxKey(g) === mailboxKey(guest))) guests.push(guest);
   }
   return guests;
+}
+
+/**
+ * The SEQUENCE the next invitation message of `series` builds on: the highest of the series' own
+ * and its managed changed dates'. A date edited on its own counts up only its override, and a
+ * later message for the whole series must not be older than what its guests already hold.
+ */
+export function invitationSequence(series: Pick<CalendarEvent, 'unknownProperties' | 'overrides'>): number {
+  let sequence = readInvitation(series).sequence;
+  for (const block of series.overrides ?? []) {
+    const own = readInvitationLines(ownLines(block));
+    if (own.managed) sequence = Math.max(sequence, own.sequence);
+  }
+  return sequence;
+}
+
+/**
+ * `base` with the guests added to and removed from `opened` in `edited`. An edit opened on one
+ * date's own guest list and saved for all dates changes the series' list by the same steps, not
+ * by replacing it with that date's list.
+ */
+export function applyGuestChanges(base: readonly string[], opened: readonly string[], edited: readonly string[]): string[] {
+  const openedKeys = new Set(opened.map(mailboxKey));
+  const editedKeys = new Set(edited.map(mailboxKey));
+  const kept = base.filter((guest) => !openedKeys.has(mailboxKey(guest)) || editedKeys.has(mailboxKey(guest)));
+  const keptKeys = new Set(kept.map(mailboxKey));
+  return [...kept, ...edited.filter((guest) => !openedKeys.has(mailboxKey(guest)) && !keptKeys.has(mailboxKey(guest)))];
 }
 
 /** The series' changed occurrences as `guest` sees them, for a whole-series request. */

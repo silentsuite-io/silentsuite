@@ -95,7 +95,7 @@ Sharing gives another account access to a whole calendar. To invite someone to a
 
 ## Invite people by email (experimental)
 
-Turn on **Settings → Experimental → Event invitations** (off by default, per browser). Events in calendars you own then have **Invite people** below the location. Enter up to 10 email addresses and save the event. Once the server has confirmed the save, choose how to tell your guests:
+Turn on **Settings → Experimental → Event invitations** (off by default, per browser). Events in calendars you own then have **Invite people** below the location. An event with guests cannot be moved to a calendar someone shared with you. Enter up to 10 email addresses and save the event. Once the server has confirmed the save, choose how to tell your guests:
 
 - **Send invitation** (Premium on SilentSuite's hosted service): SilentSuite emails each guest an invitation file. **This is not end-to-end encrypted.** SilentSuite, its email provider and each guest's mail and calendar providers can read the title, time, place and, if you include it, the description. Replies go to your own inbox.
 - **Use my email app**: your device creates one `invite.ics` file per guest. Download or share it, select **Email** and attach the file. SilentSuite never receives the invitation, but your and your guests' email and calendar providers can read it. This option is not offered in the Android and iOS apps. Self-hosted servers offer only this option.

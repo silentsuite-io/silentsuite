@@ -1493,6 +1493,7 @@
     "continue": "Weiter"
   },
   "EventInvitations": {
+    "sharedCalendar": "Termine mit Gästen können nicht in einen geteilten Kalender verschoben werden.",
     "invitePeople": "Personen einladen",
     "guestPlaceholder": "E-Mail-Adresse",
     "removeGuest": "{address} entfernen",

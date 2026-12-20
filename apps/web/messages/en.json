@@ -1493,6 +1493,7 @@
     "continue": "Continue"
   },
   "EventInvitations": {
+    "sharedCalendar": "Events with guests can’t move to a shared calendar.",
     "invitePeople": "Invite people",
     "guestPlaceholder": "Email address",
     "removeGuest": "Remove {address}",

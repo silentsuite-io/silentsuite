@@ -1493,6 +1493,7 @@
     "continue": "Continua"
   },
   "EventInvitations": {
+    "sharedCalendar": "Gli eventi con invitati non possono essere spostati in un calendario condiviso.",
     "invitePeople": "Invita persone",
     "guestPlaceholder": "Indirizzo email",
     "removeGuest": "Rimuovi {address}",

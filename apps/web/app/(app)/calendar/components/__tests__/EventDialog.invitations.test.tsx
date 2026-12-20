@@ -1,7 +1,11 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { readInvitation, withInvitation, type CalendarEvent } from '@silentsuite/core'
+import { readInvitation, withInvitation, withOccurrenceOverride, type CalendarEvent } from '@silentsuite/core'
 import { EventDialog } from '../EventDialog'
+import { InvitationFollowUpDialog } from '../InvitationFollowUpDialog'
+import { closeInvitationFollowUp } from '@/app/lib/event-invitations/follow-up'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const env = vi.hoisted(() => ({ android: false, hosted: true }))
@@ -21,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   calendars: [
     { id: 'own', name: 'Personal', color: '#10b981', visible: true, accessLevel: 1 },
     { id: 'shared', name: 'Team', color: '#ef4444', visible: true, accessLevel: 2 },
+    { id: 'incoming', name: 'Family', color: '#6366f1', visible: true, accessLevel: 1 },
   ],
 }))
 
@@ -87,9 +92,9 @@ function json(status: number, body: unknown) {
 }
 
 /** A fake hosted service: GET answers the verified sender; POST answers per recipient. */
-function fakeBilling(outcome: (address: string) => string) {
+function fakeBilling(outcome: (address: string) => string, sender = ORGANIZER) {
   mocks.billing.mockImplementation(async (_url: string, init: RequestInit) => {
-    if (init.method === 'GET') return json(200, { enabled: true, organizer: ORGANIZER, maxGuests: 10 })
+    if (init.method === 'GET') return json(200, { enabled: true, organizer: sender, maxGuests: 10 })
     const body = JSON.parse(init.body as string)
     return json(200, { results: body.recipients.map((r: { email: string; requestId: string }) => ({ requestId: r.requestId, outcome: outcome(r.email) })) })
   })
@@ -111,7 +116,23 @@ beforeEach(() => {
   mocks.auth.hostedPlan = 'premium'
   localStorage.clear()
   localStorage.setItem('silentsuite-experimental-event-invitations-v1', 'on')
+  useFreeSelection.setState({ epoch: -1, usage: null, notes: null })
+  closeInvitationFollowUp()
 })
+
+/** A weekly series with guests a and b, whose 19 January date has its own guests a and c. */
+function seriesWithChangedDate() {
+  const series = makeEvent({
+    recurrenceRule: 'FREQ=WEEKLY',
+    unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com', 'b@example.com'], sequence: 1, stamp: STAMP }),
+  })
+  const slot = new Date('2027-01-19T09:00:00Z')
+  const occurrence = {
+    ...series, recurrenceRule: null, startDate: slot, endDate: new Date('2027-01-19T10:00:00Z'),
+    unknownProperties: withInvitation(series.unknownProperties, { organizer: ORGANIZER, guests: ['a@example.com', 'c@example.com'], sequence: 4, stamp: STAMP }),
+  }
+  return { series: { ...series, ...withOccurrenceOverride(series, slot, occurrence) }, slot }
+}
 
 describe('guards', () => {
   it('shows nothing and asks no service while the experiment is off', async () => {
@@ -135,6 +156,41 @@ describe('guards', () => {
   it('offers nothing in a calendar this account does not own', () => {
     renderWithIntl(<EventDialog mode="edit" event={makeEvent({ calendarId: 'shared' })} onClose={mocks.onClose} />)
     expect(screen.queryByText('Invite people')).toBeNull()
+  })
+
+  it('offers nothing in a share received with admin rights', () => {
+    useFreeSelection.setState({
+      epoch: getAccountEpoch(),
+      usage: { revision: 1, storagePercent: null, editableCollections: [], ownedCollections: ['own'], incomingCollections: ['incoming'] },
+      notes: null,
+    })
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent({ calendarId: 'incoming' })} onClose={mocks.onClose} />)
+    expect(screen.queryByText('Invite people')).toBeNull()
+  })
+
+  it('refuses to move an event with guests into a shared calendar, also with the switch off', async () => {
+    localStorage.clear()
+    const invited = makeEvent({ unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 0, stamp: STAMP }) })
+    renderWithIntl(<EventDialog mode="edit" event={invited} onClose={mocks.onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Team' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Events with guests can’t move to a shared calendar.')
+    expect(mocks.updateEvent).not.toHaveBeenCalled()
+  })
+
+  it('does not use a hosted sender that is not the signed-in account', async () => {
+    fakeBilling(() => 'accepted', 'someone-else@example.com')
+    mocks.updateEvent.mockResolvedValue(true)
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+    await waitFor(() => expect(mocks.billing).toHaveBeenCalledTimes(1))
+    addGuest('guest@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    const panel = await screen.findByTestId('invitation-send')
+    expect(within(panel).queryByRole('radio')).toBeNull()
+    expect(within(panel).queryByText('Not end-to-end encrypted.')).toBeNull()
+    expect(within(panel).getByRole('button', { name: /Download|Share/ })).toBeVisible()
+    expect(readInvitation(mocks.updateEvent.mock.calls[0]![1]).organizer).toBe(ORGANIZER)
+    expect(posts()).toHaveLength(0)
   })
 
   it('never takes over an event organized elsewhere', () => {
@@ -250,7 +306,8 @@ describe('send after an acknowledged save', () => {
     fakeBilling(() => 'accepted')
     mocks.deleteEvent.mockResolvedValue(true)
     const invited = makeEvent({ unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 0, stamp: STAMP }) })
-    renderWithIntl(<EventDialog mode="edit" event={invited} onClose={mocks.onClose} />)
+    renderWithIntl(<><EventDialog mode="edit" event={invited} onClose={mocks.onClose} /><InvitationFollowUpDialog /></>)
+    await waitFor(() => expect(mocks.billing).toHaveBeenCalled())
     fireEvent.click(screen.getByRole('button', { name: 'Delete event' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: /Delete/ })).getByRole('button', { name: 'Delete event' }))
     const panel = await screen.findByTestId('invitation-send')
@@ -270,6 +327,53 @@ describe('recurring events', () => {
     expect(within(scope).getByRole('button', { name: /This event/ })).toBeVisible()
     expect(within(scope).getByRole('button', { name: /All events/ })).toBeVisible()
     expect(within(scope).queryByRole('button', { name: /following|future/i })).toBeNull()
+  })
+
+  it('"All events" from a date with its own guests changes the series list, not replaces it', async () => {
+    fakeBilling(() => 'accepted')
+    mocks.updateRecurringEvent.mockResolvedValue('saved')
+    const { series, slot } = seriesWithChangedDate()
+    renderWithIntl(<EventDialog mode="edit" event={series} instanceDate={slot} onClose={mocks.onClose} />)
+    expect(screen.getByText('c@example.com')).toBeVisible()
+    addGuest('d@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit recurring event' })).getByRole('button', { name: /All events/ }))
+    await waitFor(() => expect(mocks.updateRecurringEvent).toHaveBeenCalled())
+    const [, patch, scope] = mocks.updateRecurringEvent.mock.calls[0]!
+    expect(scope).toBe('all')
+    // b stays, c (a guest of that date only) is not invited to the series, d is added.
+    expect(readInvitation(patch).guests).toEqual(['a@example.com', 'b@example.com', 'd@example.com'])
+    // Built on the highest SEQUENCE of the series and its changed date (4); adding a guest keeps it.
+    expect(readInvitation(patch).sequence).toBe(4)
+  })
+
+  it('cancels a series at a SEQUENCE above every changed date', async () => {
+    fakeBilling(() => 'accepted')
+    mocks.deleteRecurringEvent.mockResolvedValue(true)
+    const { series, slot } = seriesWithChangedDate()
+    renderWithIntl(<><EventDialog mode="edit" event={series} instanceDate={slot} onClose={mocks.onClose} /><InvitationFollowUpDialog /></>)
+    await waitFor(() => expect(mocks.billing).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Delete event' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: /Delete recurring event/ })).getByRole('button', { name: /All events/ }))
+    const panel = await screen.findByTestId('invitation-send')
+    fireEvent.click(within(panel).getByRole('button', { name: /Send \(3\)/ }))
+    await waitFor(() => expect(within(panel).getAllByText('Sent')).toHaveLength(3))
+    expect(posts().every((body) => body.method === 'CANCEL' && body.event.sequence === 5)).toBe(true)
+  })
+
+  it('shows "can\u2019t be sent" in the Android app when the hosted service cannot carry the event', async () => {
+    env.android = true
+    fakeBilling(() => 'accepted')
+    mocks.updateRecurringEvent.mockResolvedValue('saved')
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent({ recurrenceRule: 'FREQ=MONTHLY;BYDAY=MO,TU;BYSETPOS=1' })} instanceDate={new Date('2027-01-12T09:00:00Z')} onClose={mocks.onClose} />)
+    await waitFor(() => expect(mocks.billing).toHaveBeenCalled())
+    addGuest('guest@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit recurring event' })).getByRole('button', { name: /All events/ }))
+    const panel = await screen.findByTestId('invitation-send')
+    expect(within(panel).getByText('Invitations can’t be sent right now.')).toBeVisible()
+    expect(within(panel).queryByRole('button', { name: /Download|Share|Send/ })).toBeNull()
+    expect(within(panel).queryByRole('link')).toBeNull()
   })
 
   it('"This event" on an uninvited series detaches that date under a new UID', async () => {
