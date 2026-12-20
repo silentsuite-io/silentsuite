@@ -39,6 +39,7 @@ import { overriddenOccurrence } from '../lib/calendar-grid-events'
 import {
   allInvitedGuests,
   applyGuestChanges,
+  fromVEvent,
   canManageInvitation,
   invitationSequence,
   invitationStamp,
@@ -214,6 +215,8 @@ interface AlarmRow {
   source?: VAlarm
 }
 
+const NO_ALARMS: VAlarm[] = []
+
 function alarmRow(alarm: VAlarm): AlarmRow {
   const param = (key: string) => alarm.triggerParams?.[key]?.replace(/^"(.*)"$/, '$1').toUpperCase()
   const minutes = parseAlarmTriggerMinutes(alarm.trigger)
@@ -386,6 +389,20 @@ export function EventDialog({
     () => (isRecurring && instanceDate ? overriddenOccurrence(event, instanceDate) : undefined),
     [isRecurring, event, instanceDate],
   )
+  // The same date as stored on its own: its reminders and retained lines are that date's, not the
+  // series'. The form starts from them and the store keeps them (an empty reminder list included).
+  const ownOverride = useMemo(() => {
+    const block = isRecurring ? overrideBlockAt(event, effectiveInstanceDate) : undefined
+    if (!block) return undefined
+    try {
+      return fromVEvent(block.join('\r\n'))
+    } catch {
+      return undefined
+    }
+    // The dialog's event and date do not change while it is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const openedAlarms = (ownOverride ?? event)?.alarms ?? NO_ALARMS
   const occurrence = useMemo(() => {
     if (!isEdit || !instanceDate) return undefined
     if (overridden) return overridden
@@ -459,7 +476,7 @@ export function EventDialog({
     formEvent ? (formEvent.categories ?? []) : [],
   )
   const [alarms, setAlarms] = useState<AlarmRow[]>(() => {
-    if (isEdit) return (event.alarms ?? []).map(alarmRow)
+    if (isEdit) return openedAlarms.map(alarmRow)
     return defaultReminder !== 'none' ? [{ value: defaultReminder, initial: defaultReminder }] : []
   })
 
@@ -579,7 +596,10 @@ export function EventDialog({
   const hostedSend = inviteHosted && ownSender(hostedCapability) && !!organizer
     && mailboxKey(hostedCapability.organizer) === mailboxKey(organizer)
   const canSendInvitations = hostedSend || inviteDevice
-  const inviting = inviteEligible && inviteAccess.kind === 'on' && (openedInvitation.guests.length > 0 || guests.length > 0)
+  // A series with guests is an invitation even from a date every guest was removed from: "All
+  // events" must still count up and tell the series' guests.
+  const inviting = inviteEligible && inviteAccess.kind === 'on'
+    && (openedInvitation.guests.length > 0 || guests.length > 0 || (isRecurring && readInvitation(event).guests.length > 0))
   const inviteNotice = (() => {
     if (!inviteEligible || inviteAccess.kind !== 'on' || guests.length === 0) return null
     try {
@@ -824,7 +844,7 @@ export function EventDialog({
         const eventAlarms: VAlarm[] = alarms
           .map((row) => rowAlarm(row, title))
           .filter((a): a is VAlarm => a !== null)
-        if (!hostedLink && (eventAlarms.length !== event.alarms.length || eventAlarms.some((alarm, i) => alarm !== event.alarms[i]))) {
+        if (!hostedLink && (eventAlarms.length !== openedAlarms.length || eventAlarms.some((alarm, i) => alarm !== openedAlarms[i]))) {
           patch.alarms = eventAlarms
         }
 
@@ -955,6 +975,7 @@ export function EventDialog({
     recurrenceRule,
     categories,
     alarms,
+    openedAlarms,
     selectedCalendarId,
     timezone,
     defaultTimezone,
@@ -1112,7 +1133,10 @@ export function EventDialog({
             const revision = nextRevision({ ...openedInvitation, sequence: invitationSequence(event) }, organizer!, guests, visible)
             // keepEmpty: a date every guest was removed from stays managed, so the series' guests
             // are not counted as invited to it again.
-            const invitePatch = { ...patch, unknownProperties: withInvitation(formEvent!.unknownProperties, { ...revision, keepEmpty: true }) }
+            // Built on the date's own retained lines when it has an override: the series' would
+            // replace them in the store.
+            const ownLines = (ownOverride ?? formEvent!).unknownProperties
+            const invitePatch = { ...patch, unknownProperties: withInvitation(ownLines, { ...revision, keepEmpty: true }) }
             const result = await updateRecurringEvent(event.id, invitePatch, 'this', effectiveInstanceDate, event)
             if (result !== 'saved' && result !== 'queued') {
               if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te(result === 'retry-online' ? 'connectBeforeSaving' : 'reopenToEdit'))
@@ -1210,6 +1234,7 @@ export function EventDialog({
       guests,
       organizer,
       openedInvitation,
+      ownOverride,
       finishInvitation,
     ],
   )

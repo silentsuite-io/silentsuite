@@ -376,6 +376,103 @@ describe('recurring events', () => {
     expect(within(panel).queryByRole('link')).toBeNull()
   })
 
+  it('"All events" from a date every guest was removed from still updates and tells the series', async () => {
+    fakeBilling(() => 'accepted')
+    mocks.updateRecurringEvent.mockResolvedValue('saved')
+    const series = makeEvent({
+      recurrenceRule: 'FREQ=WEEKLY',
+      unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com', 'b@example.com'], sequence: 1, stamp: STAMP }),
+    })
+    const slot = new Date('2027-01-19T09:00:00Z')
+    const emptied = {
+      ...series, recurrenceRule: null, startDate: slot, endDate: new Date('2027-01-19T10:00:00Z'),
+      unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: [], sequence: 2, stamp: STAMP, keepEmpty: true }),
+    }
+    const event = { ...series, ...withOccurrenceOverride(series, slot, emptied) }
+    renderWithIntl(<EventDialog mode="edit" event={event} instanceDate={slot} onClose={mocks.onClose} />)
+    await waitFor(() => expect(mocks.billing).toHaveBeenCalled())
+    expect(screen.queryByText('a@example.com')).toBeNull()
+    fireEvent.change(screen.getByDisplayValue('Planning'), { target: { value: 'Planning moved' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit recurring event' })).getByRole('button', { name: /All events/ }))
+    const panel = await screen.findByTestId('invitation-send')
+    const [, patch, scope] = mocks.updateRecurringEvent.mock.calls[0]!
+    expect(scope).toBe('all')
+    expect(readInvitation(patch)).toMatchObject({ guests: ['a@example.com', 'b@example.com'], sequence: 3 })
+    fireEvent.click(within(panel).getByRole('button', { name: /Send invitation \(2\)/ }))
+    await waitFor(() => expect(within(panel).getAllByText('Sent')).toHaveLength(2))
+    const [body] = posts()
+    expect(body).toMatchObject({ method: 'REQUEST', event: { sequence: 3, summary: 'Planning moved' } })
+    // The emptied date stays out of the series' invitation.
+    expect(JSON.stringify(body.event.exdates)).toContain('2027-01-19')
+  })
+
+  it('"This event" keeps the date\'s own retained lines, not the series\'', async () => {
+    fakeBilling(() => 'accepted')
+    mocks.updateRecurringEvent.mockResolvedValue('saved')
+    const series = makeEvent({
+      recurrenceRule: 'FREQ=WEEKLY',
+      unknownProperties: ['X-SERIES-ONLY:1', ...withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 1, stamp: STAMP })],
+    })
+    const slot = new Date('2027-01-19T09:00:00Z')
+    const own = {
+      ...series, recurrenceRule: null, startDate: slot, endDate: new Date('2027-01-19T10:00:00Z'),
+      unknownProperties: ['X-DATE-ONLY:1', ...withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 1, stamp: STAMP })],
+    }
+    const event = { ...series, ...withOccurrenceOverride(series, slot, own) }
+    renderWithIntl(<EventDialog mode="edit" event={event} instanceDate={slot} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByDisplayValue('Planning'), { target: { value: 'Planning moved' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit recurring event' })).getByRole('button', { name: /This event/ }))
+    await waitFor(() => expect(mocks.updateRecurringEvent).toHaveBeenCalled())
+    const [, patch, scope] = mocks.updateRecurringEvent.mock.calls[0]!
+    expect(scope).toBe('this')
+    expect(patch.unknownProperties).toContain('X-DATE-ONLY:1')
+    expect(patch.unknownProperties).not.toContain('X-SERIES-ONLY:1')
+    expect(readInvitation(patch).guests).toEqual(['a@example.com'])
+  })
+
+  for (const switchOn of [true, false]) {
+    describe(`one date's own reminders (switch ${switchOn ? 'on' : 'off'})`, () => {
+      const reminder = { action: 'DISPLAY', trigger: '-PT15M', description: 'Planning' }
+      function seriesWithDateAlarms(seriesAlarms: CalendarEvent['alarms'], dateAlarms: CalendarEvent['alarms']) {
+        const series = makeEvent({
+          recurrenceRule: 'FREQ=WEEKLY', alarms: seriesAlarms,
+          unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 1, stamp: STAMP }),
+        })
+        const slot = new Date('2027-01-19T09:00:00Z')
+        const own = { ...series, recurrenceRule: null, startDate: slot, endDate: new Date('2027-01-19T10:00:00Z'), alarms: dateAlarms }
+        return { event: { ...series, ...withOccurrenceOverride(series, slot, own) }, slot }
+      }
+
+      beforeEach(() => {
+        if (!switchOn) localStorage.clear()
+        fakeBilling(() => 'accepted')
+        mocks.updateRecurringEvent.mockResolvedValue('saved')
+      })
+
+      it('opens with that date\'s reminder and removes it there', async () => {
+        const { event, slot } = seriesWithDateAlarms([], [reminder])
+        renderWithIntl(<EventDialog mode="edit" event={event} instanceDate={slot} onClose={mocks.onClose} />)
+        expect(screen.getByRole('combobox', { name: 'Reminder 1' })).toHaveValue('15')
+        fireEvent.click(screen.getByRole('button', { name: 'Remove reminder' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+        fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit recurring event' })).getByRole('button', { name: /This event/ }))
+        await waitFor(() => expect(mocks.updateRecurringEvent).toHaveBeenCalled())
+        const [, patch, scope] = mocks.updateRecurringEvent.mock.calls[0]!
+        expect(scope).toBe('this')
+        expect(patch.alarms).toEqual([])
+      })
+
+      it('opens a date without reminders as having none, not the series\'', () => {
+        const { event, slot } = seriesWithDateAlarms([reminder], [])
+        renderWithIntl(<EventDialog mode="edit" event={event} instanceDate={slot} onClose={mocks.onClose} />)
+        expect(screen.getByText('No reminders')).toBeVisible()
+        expect(screen.queryByRole('combobox', { name: 'Reminder 1' })).toBeNull()
+      })
+    })
+  }
+
   it('"This event" on an uninvited series detaches that date under a new UID', async () => {
     fakeBilling(() => 'accepted')
     mocks.updateRecurringEvent.mockResolvedValue('saved')
