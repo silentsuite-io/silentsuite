@@ -36,7 +36,8 @@ class DeviceSignOutCoordinatorTest {
         override fun departingOutcomeNow(main: ExactAccountIdentity) = now
         override fun announceLateOutcome(main: ExactAccountIdentity) { announced += true }
         override fun snapshot() = CurrentAccountSignOutSnapshot(main, listOf("child" to "ab"), listOf(main))
-        override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = false.also { log += "webGate" }
+        var webGate = false
+        override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = webGate.also { log += "webGate" }
         override fun cancelSync(identity: Pair<String, String>) { log += "cancel" }
         override fun removeMain(main: ExactAccountIdentity, callback: (Boolean) -> Unit) {
             log += "remove"
@@ -114,13 +115,14 @@ class DeviceSignOutCoordinatorTest {
     @Test fun theDrawerPathNeverWaitsAndAnnouncesOnlyAnOutcomeUnknownAtCompletion() {
         val retrying = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
         // Known at completion: the completion carries it, nothing is announced later.
-        val known = Fake().apply { now = retrying; onDeparting = { error("never waits") } }
+        // The drawer path asks the web calendar gate first; these accounts have no web profile to keep.
+        val known = Fake().apply { webGate = true; now = retrying; onDeparting = { error("never waits") } }
         CurrentAccountSignOutCoordinator(known, StepOffMain()).also { it.begin() }.let {
             assertEquals(CurrentAccountSignOutState.Complete(null, false, true), it.state)
         }
         assertTrue(known.announced.isEmpty())
         // Unknown at completion: completes at once, and the late answer is announced once, off this screen.
-        val unknown = Fake().apply { now = null; onDeparting = { error("never waits") } }
+        val unknown = Fake().apply { webGate = true; now = null; onDeparting = { error("never waits") } }
         CurrentAccountSignOutCoordinator(unknown, StepOffMain()).also { it.begin() }.let {
             assertEquals(CurrentAccountSignOutState.Complete(null, false, false), it.state)
         }
