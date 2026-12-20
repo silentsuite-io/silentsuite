@@ -103,6 +103,14 @@ internal class AndroidCurrentAccountSignOut(
         AndroidCompat.removeAccount(manager, row, main.creationId, NotesRemovalNotice.clearAfter(context, callback))
     }
 
+    override fun announceLateRetry(main: ExactAccountIdentity) {
+        val app = context.applicationContext
+        io.silentsuite.sync.DepartingSession.announceIfRetrying(main, { android.os.Handler(android.os.Looper.getMainLooper()).post(it) }) {
+            android.widget.Toast.makeText(app, io.silentsuite.sync.R.string.server_sign_out_retries,
+                android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun mainGenerationAbsent(main: ExactAccountIdentity): Boolean {
         if (generationInvalidated.get()) return true
         val row = currentRow(main.type, main.name)

@@ -147,9 +147,12 @@ internal class CurrentAccountSignOutCoordinator(
         /** Asked off the main thread. [callback] may come on any thread; the coordinator takes it on the main one. */
         fun removeMain(main: ExactAccountIdentity, callback: (Boolean) -> Unit)
         fun mainGenerationAbsent(main: ExactAccountIdentity): Boolean
-        /** The main row's server sign-out outcome, waiting at most [waitMs]: a positive wait only off the main thread. */
-        fun departingOutcome(main: ExactAccountIdentity, waitMs: Long): io.silentsuite.sync.DepartingSession.Outcome? =
-            io.silentsuite.sync.DepartingSession.awaitOutcome(main, waitMs)
+        /** The main row's server sign-out outcome, waiting a few seconds at most: off the main thread only. */
+        fun departingOutcome(main: ExactAccountIdentity): io.silentsuite.sync.DepartingSession.Outcome? = io.silentsuite.sync.DepartingSession.awaitOutcome(main)
+        /** The outcome when already known, without waiting; null while unknown. */
+        fun departingOutcomeNow(main: ExactAccountIdentity): io.silentsuite.sync.DepartingSession.Outcome? = io.silentsuite.sync.DepartingSession.peekOutcome(main)
+        /** After completion, without blocking: tells the user once if the outcome still unknown turns out retried. */
+        fun announceLateRetry(main: ExactAccountIdentity) = Unit
         fun clearCache(main: ExactAccountIdentity): Boolean
         fun clearStatus(main: ExactAccountIdentity): Boolean
         fun reconcileActive(main: ExactAccountIdentity, replacement: ExactAccountIdentity?): ActiveAccountReconciliation
@@ -382,7 +385,7 @@ internal class CurrentAccountSignOutCoordinator(
             // that existing off-main step; the drawer path has no step here and reads the outcome at its end (below).
             if (device != null) step({
                 val departing = runCatching {
-                    seams.departingOutcome(captured.main, io.silentsuite.sync.DepartingSession.REVOKE_WAIT_MS)
+                    seams.departingOutcome(captured.main)
                 }.getOrNull()
                 departing to runCatching { device!!.endSessions(captured.main) }.getOrDefault(false)
             }) { (departing, web) ->
@@ -446,9 +449,11 @@ internal class CurrentAccountSignOutCoordinator(
                     transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified, serverSignOutRetries))
                     close()
                 } else {
-                    // On the main thread, so no wait: an attempt still running counts as retrying when its retry is
-                    // stored, else as unconfirmed. A step here would delay the completion the callers rely on.
-                    outcome(runCatching { seams.departingOutcome(captured.main, 0) }.getOrNull(), true)
+                    // On the main thread, so no wait, and no step that would delay the completion callers rely on.
+                    // An outcome not known yet is awaited after completion, outside this screen's lifetime.
+                    val now = runCatching { seams.departingOutcomeNow(captured.main) }.getOrNull()
+                    if (now == null) runCatching { seams.announceLateRetry(captured.main) }
+                    outcome(now, true)
                     transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified, serverSignOutRetries))
                     close()
                 }

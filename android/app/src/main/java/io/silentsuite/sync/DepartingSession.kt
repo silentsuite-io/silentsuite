@@ -208,11 +208,35 @@ object DepartingSession {
         outcomes[captured.identity] = Pending(future, captured.recorded)
     }
 
-    /** The sign-out outcome for [identity], waited for at most [waitMs] (0: no wait); null when none was started. */
-    fun awaitOutcome(identity: ExactAccountIdentity, waitMs: Long = REVOKE_WAIT_MS): Outcome? {
+    /** The sign-out outcome for [identity], waited for at most [REVOKE_WAIT_MS]; null when none was started. */
+    fun awaitOutcome(identity: ExactAccountIdentity): Outcome? {
         val pending = outcomes.remove(identity) ?: return null
-        return runCatching { pending.future.get(waitMs, TimeUnit.MILLISECONDS) }
+        return settle(pending, REVOKE_WAIT_MS)
+    }
+
+    private fun settle(pending: Pending, waitMs: Long): Outcome =
+        runCatching { pending.future.get(waitMs, TimeUnit.MILLISECONDS) }
             .getOrDefault(if (pending.recorded) Outcome.RETRYING else Outcome.UNVERIFIED)
+
+    /** The outcome for [identity] when it is already known, without waiting; null while it is unknown or none started. */
+    fun peekOutcome(identity: ExactAccountIdentity): Outcome? {
+        val pending = outcomes[identity]?.takeIf { it.future.isDone } ?: return null
+        outcomes.remove(identity, pending)
+        return settle(pending, 0)
+    }
+
+    /**
+     * Never blocks the caller: once the outcome of [identity] settles (at most [REVOKE_WAIT_MS]), [show] runs through
+     * [post] if it is [Outcome.RETRYING]. Nothing happens when none was started or the session ended.
+     */
+    fun announceIfRetrying(identity: ExactAccountIdentity, post: (() -> Unit) -> Unit, show: () -> Unit) {
+        val pending = outcomes.remove(identity) ?: return
+        executor.execute { if (settle(pending, REVOKE_WAIT_MS) == Outcome.RETRYING) post(show) }
+    }
+
+    @VisibleForTesting
+    internal fun pendingForTest(identity: ExactAccountIdentity, future: Future<Outcome>, recorded: Boolean) {
+        outcomes[identity] = Pending(future, recorded)
     }
 
     private fun sdkLogout(session: String, server: String): Outcome {

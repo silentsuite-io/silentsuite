@@ -29,9 +29,12 @@ class DeviceSignOutCoordinatorTest {
         var departs = true
         var sessionsEnded = true
         var departing: io.silentsuite.sync.DepartingSession.Outcome? = null
-        var onDeparting: (Long) -> Unit = {}
-        override fun departingOutcome(main: ExactAccountIdentity, waitMs: Long) =
-            departing.also { log += "departing"; onDeparting(waitMs) }
+        var now: io.silentsuite.sync.DepartingSession.Outcome? = null
+        var onDeparting: () -> Unit = {}
+        val announced = mutableListOf<Boolean>()
+        override fun departingOutcome(main: ExactAccountIdentity) = departing.also { log += "departing"; onDeparting() }
+        override fun departingOutcomeNow(main: ExactAccountIdentity) = now
+        override fun announceLateRetry(main: ExactAccountIdentity) { announced += true }
         override fun snapshot() = CurrentAccountSignOutSnapshot(main, listOf("child" to "ab"), listOf(main))
         override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = false.also { log += "webGate" }
         override fun cancelSync(identity: Pair<String, String>) { log += "cancel" }
@@ -96,21 +99,51 @@ class DeviceSignOutCoordinatorTest {
         }
     }
 
-    @Test fun theDepartingOutcomeWaitsOnlyInsideAnOffMainStepAndNeverOnMain() {
-        for (withDevice in listOf(true, false)) {
-            val off = StepOffMain()
-            val seen = mutableListOf<Pair<Boolean, Long>>()
-            val fake = Fake().apply {
-                departing = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
-                onDeparting = { seen += off.inside to it }
-            }
-            val c = CurrentAccountSignOutCoordinator(fake, off, device = if (withDevice) fake else null)
-            if (withDevice) c.confirmDevice(main, nothing, emptySet())
-            c.begin()
-            // Web home: the bounded wait inside the existing session step. Drawer: read on main without waiting.
-            val expected = if (withDevice) true to io.silentsuite.sync.DepartingSession.REVOKE_WAIT_MS else false to 0L
-            assertEquals("device=$withDevice", listOf(expected), seen)
-            assertEquals("device=$withDevice", CurrentAccountSignOutState.Complete(null, false, true), c.state)
+    @Test fun theWebHomePathWaitsInsideItsSessionStepAndNeverAnnouncesLate() {
+        val off = StepOffMain()
+        val seen = mutableListOf<Boolean>()
+        val fake = Fake().apply { departing = io.silentsuite.sync.DepartingSession.Outcome.RETRYING; onDeparting = { seen += off.inside } }
+        val c = CurrentAccountSignOutCoordinator(fake, off, device = fake)
+        c.confirmDevice(main, nothing, emptySet())
+        c.begin()
+        assertEquals(listOf(true), seen)
+        assertTrue(fake.announced.isEmpty())
+        assertEquals(CurrentAccountSignOutState.Complete(null, false, true), c.state)
+    }
+
+    @Test fun theDrawerPathNeverWaitsAndAnnouncesOnlyAnOutcomeUnknownAtCompletion() {
+        val retrying = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
+        // Known at completion: the completion carries it, nothing is announced later.
+        val known = Fake().apply { now = retrying; onDeparting = { error("never waits") } }
+        CurrentAccountSignOutCoordinator(known, StepOffMain()).also { it.begin() }.let {
+            assertEquals(CurrentAccountSignOutState.Complete(null, false, true), it.state)
+        }
+        assertTrue(known.announced.isEmpty())
+        // Unknown at completion: completes at once, and the late answer is announced once, off this screen.
+        val unknown = Fake().apply { now = null; onDeparting = { error("never waits") } }
+        CurrentAccountSignOutCoordinator(unknown, StepOffMain()).also { it.begin() }.let {
+            assertEquals(CurrentAccountSignOutState.Complete(null, false, false), it.state)
+        }
+        assertEquals(1, unknown.announced.size)
+    }
+
+    @Test fun aLateOutcomeShowsOneNoticeOnlyWhenRetriedAndNeverBlocksTheCaller() {
+        val session = io.silentsuite.sync.DepartingSession
+        for ((answer, notices) in listOf(session.Outcome.RETRYING to 1, session.Outcome.ENDED to 0, session.Outcome.UNVERIFIED to 0)) {
+            val identity = ExactAccountIdentity("io.silentsuite", "late@example.com", "gen-$answer")
+            val attempt = java.util.concurrent.FutureTask { answer }
+            session.pendingForTest(identity, attempt, recorded = true)
+            assertEquals("unknown while in flight", null, session.peekOutcome(identity))
+            val shown = java.util.concurrent.atomic.AtomicInteger()
+            val posted = java.util.concurrent.CountDownLatch(1)
+            val started = System.nanoTime()
+            session.announceIfRetrying(identity, { block -> block(); posted.countDown() }) { shown.incrementAndGet() }
+            assertTrue("returns at once", System.nanoTime() - started < 1_000_000_000L)
+            attempt.run()
+            posted.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            Thread.sleep(50)
+            assertEquals("$answer", notices, shown.get())
+            assertEquals("announced once", null, session.awaitOutcome(identity))
         }
     }
 
