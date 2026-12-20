@@ -27,14 +27,15 @@ Phases:
 3. `slow-burst` and `slow-confirm`: the same, with 2.9-second access responses
    (inside the 3-second client socket timeout).
 4. `outage-recovery`: at the fast supported count, the access service stops for
-   70 seconds, longer than a lease, and then returns. The harness measures how long it takes until every
-   owner has access again.
+   70 seconds, longer than a lease, and then returns. The harness measures how long
+   it takes until every owner has access again.
 
 Each phase prints one `RESULT` JSON line and the run ends with a `SUMMARY` line.
 The workflow summary has the same data in a table. A confirmation passes only if
 every owner was renewed before the simultaneous expiry and no access lapsed. The
-oldest overdue renewal also has to stay under 20 seconds. Overdue renewals,
-lapsed access and busy provider jobs are aggregate counts only.
+results also show the most overdue renewals and the oldest overdue age, the values
+to monitor in production. Overdue renewals, lapsed access and busy provider jobs
+are aggregate counts only.
 
 The only test change to the worker is name resolution. Within these processes,
 `caldav.loadtest.test` resolves to loopback, because the worker refuses
