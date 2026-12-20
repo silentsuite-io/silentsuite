@@ -76,7 +76,36 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         assertNull(jobs.getPendingJob(ServerSignOutRetry.JOB_ID))
     }
 
+    /** A session in the SDK's saved form holding only [token] (hand-packed msgpack; no test library on device). */
+    private fun readableSession(token: String): String {
+        fun str(value: String) = value.toByteArray().let { b ->
+            if (b.size < 32) byteArrayOf((0xa0 or b.size).toByte()) + b else byteArrayOf(0xd9.toByte(), b.size.toByte()) + b
+        }
+        val plain = byteArrayOf(0x81.toByte()) + str("authToken") + str(token)
+        val sealed = io.silentsuite.sync.SessionBlob.seal(plain, 1)
+        val outer = byteArrayOf(0x82.toByte()) + str("version") + byteArrayOf(1) + str("encryptedData") +
+            byteArrayOf(0xc4.toByte(), sealed.size.toByte()) + sealed
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(outer)
+    }
+
+    @Test fun explicitRemovalAgainstAClosedPortStoresTheRetry() {
+        removeRowsQuietly()
+        val token = "a".repeat(40)
+        addRow("g7", session = readableSession(token))
+        // Nothing listens on the discard port of this device: the immediate attempt cannot be confirmed.
+        manager.setUserData(Account(name, App.accountType), AccountSettings.KEY_URI, "http://127.0.0.1:9/")
+        assertTrue(DepartingSession.removeExplicitly(manager, Account(name, App.accountType), "g7"))
+        assertEquals(DepartingSession.Outcome.RETRYING, DepartingSession.awaitOutcome(row("g7")))
+        val stored = ServerSignOutRetry.decode(retryFile().readText()).single()
+        assertEquals(row("g7"), stored.identity)
+        assertEquals("Token $token", stored.authorization)
+        assertEquals("http://127.0.0.1:9/api/v1/", stored.api)
+        assertTrue(jobs.getPendingJob(ServerSignOutRetry.JOB_ID) != null)
+    }
+
     @Test fun retryRecordsWrittenThenKilled() {
+        // The record from the real removal path survived the killed process.
+        assertTrue(ServerSignOutRetry.records(context).has(row("g7")))
         removeRowsQuietly()
         addRow("g9")
         val until = System.currentTimeMillis() + ServerSignOutRecords.KEEP_MS

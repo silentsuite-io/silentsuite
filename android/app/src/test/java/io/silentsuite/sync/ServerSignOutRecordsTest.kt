@@ -137,6 +137,34 @@ class ServerSignOutRecordsTest {
         assertEquals(listOf("a"), store.records.map { it.identity.name })
     }
 
+    @Test fun aSchedulerThatRefusesOrThrowsNeverUndoesTheRecord() {
+        assertTrue(records.remember(record("a")) { false })
+        assertTrue(records.remember(record("b")) { throw IllegalStateException() })
+        assertEquals(listOf("a", "b"), store.records.map { it.identity.name })
+        store.writeFails = true
+        var scheduled = false
+        assertFalse(records.remember(record("c")) { scheduled = true; true })
+        assertFalse(scheduled)
+    }
+
+    @Test fun appStartPrunesSchedulesWhileRecordsRemainAndNeverThrows() {
+        var schedules = 0
+        store.records = listOf(record("expired", created = now - KEEP_MS))
+        records.start { schedules++; true }
+        assertEquals(0, schedules)
+        assertTrue(store.records.isEmpty())
+        store.records = listOf(record("a"))
+        records.start { schedules++; false }
+        records.start { throw IllegalStateException() }
+        assertEquals(1, schedules)
+        val throwing = ServerSignOutRecords(object : ServerSignOutRecords.Store {
+            override fun read(): List<Record> = throw IllegalStateException()
+            override fun write(records: List<Record>) = throw IllegalStateException()
+        }) { now }
+        throwing.start { error("not reached") }
+        assertFalse(throwing.remember(record("a")) { error("not reached") })
+    }
+
     @Test fun theRecordFileIsAppPrivateAndExcludedAndTheJobAndCopyAreDeclared() {
         val source = File("src/main/java/io/silentsuite/sync/ServerSignOutRetry.kt").readText()
         assertTrue(source.contains("AtomicFile(File(context.noBackupFilesDir, FILE))"))

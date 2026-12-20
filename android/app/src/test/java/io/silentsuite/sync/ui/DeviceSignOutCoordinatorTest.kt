@@ -28,6 +28,9 @@ class DeviceSignOutCoordinatorTest {
         var markerWritable = true
         var departs = true
         var sessionsEnded = true
+        var departing: io.silentsuite.sync.DepartingSession.Outcome? = null
+        var onDeparting: () -> Unit = {}
+        override fun departingOutcome(main: ExactAccountIdentity) = departing.also { log += "departing"; onDeparting() }
         override fun snapshot() = CurrentAccountSignOutSnapshot(main, listOf("child" to "ab"), listOf(main))
         override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = false.also { log += "webGate" }
         override fun cancelSync(identity: Pair<String, String>) { log += "cancel" }
@@ -61,12 +64,56 @@ class DeviceSignOutCoordinatorTest {
 
     private fun coordinator(fake: Fake) = CurrentAccountSignOutCoordinator(fake, device = fake)
 
+    /** Records whether the departing outcome is awaited inside an off-main step. */
+    private class StepOffMain : CurrentAccountSignOutCoordinator.OffMain {
+        var inside = false
+        override fun <T> run(work: () -> T, then: (T) -> Unit) {
+            inside = true
+            val result = try { work() } finally { inside = false }
+            then(result)
+        }
+        override fun onMain(block: () -> Unit) = block()
+    }
+
+    @Test fun aRetriedServerSignOutIsReportedAndOtherUnconfirmedSessionsTakePrecedence() {
+        val retrying = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
+        val unverified = io.silentsuite.sync.DepartingSession.Outcome.UNVERIFIED
+        val ended = io.silentsuite.sync.DepartingSession.Outcome.ENDED
+        // (departing, web ended) -> (sessionsUnverified, serverSignOutRetries)
+        for ((input, expected) in listOf(
+            (retrying to true) to (false to true),
+            (retrying to false) to (true to true),
+            (unverified to true) to (true to false),
+            (ended to true) to (false to false),
+            (null to true) to (false to false),
+        )) {
+            val fake = Fake().apply { departing = input.first; sessionsEnded = input.second }
+            val c = coordinator(fake)
+            c.confirmDevice(main, nothing, emptySet())
+            c.begin()
+            assertEquals("$input", CurrentAccountSignOutState.Complete(null, expected.first, expected.second), c.state)
+        }
+    }
+
+    @Test fun theDepartingOutcomeIsAwaitedInsideAnOffMainStepOnBothPaths() {
+        for (withDevice in listOf(true, false)) {
+            val off = StepOffMain()
+            val seen = mutableListOf<Boolean>()
+            val fake = Fake().apply { departing = io.silentsuite.sync.DepartingSession.Outcome.RETRYING; onDeparting = { seen += off.inside } }
+            val c = CurrentAccountSignOutCoordinator(fake, off, device = if (withDevice) fake else null)
+            if (withDevice) c.confirmDevice(main, nothing, emptySet())
+            c.begin()
+            assertEquals("device=$withDevice", listOf(true), seen)
+            assertEquals("device=$withDevice", CurrentAccountSignOutState.Complete(null, false, true), c.state)
+        }
+    }
+
     @Test fun confirmedSignOutRunsTheStepsInOrder() {
         val fake = Fake()
         val c = coordinator(fake)
         c.confirmDevice(main, nothing, emptySet())
         c.begin()
-        assertEquals(listOf("marker", "cancel", "cancel", "keys", "markerNotes", "notesClear", "remove", "sessions",
+        assertEquals(listOf("marker", "cancel", "cancel", "keys", "markerNotes", "notesClear", "remove", "departing", "sessions",
             "profile", "reminders", "cache", "status", "active", "children", "markerDelete"), fake.log)
         assertEquals(CurrentAccountSignOutState.Complete(null, sessionsUnverified = false), c.state)
     }

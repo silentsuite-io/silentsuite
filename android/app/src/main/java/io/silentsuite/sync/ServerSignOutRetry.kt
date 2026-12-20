@@ -52,14 +52,9 @@ object ServerSignOutRetry {
 
     /** Stores the retry for [identity]. False when it could not be stored; never throws. */
     fun remember(context: Context, identity: ExactAccountIdentity, api: String, authorization: String): Boolean {
-        val stored = runCatching {
-            records(context).put(ServerSignOutRecords.Record(identity, api, authorization,
-                clock() + ServerSignOutRecords.KEEP_MS))
-        }.getOrDefault(false)
-        if (!stored) Logger.log.warning("Could not store a server sign-out retry")
-        // Scheduling never refuses a removal; a failure is retried at the next app start.
-        else runCatching { ensureScheduled(context) }.onFailure { Logger.log.warning("Could not schedule the server sign-out retry") }
-        return stored
+        val records = runCatching { records(context) }.getOrElse { return false }
+        return records.remember(ServerSignOutRecords.Record(identity, api, authorization,
+            clock() + ServerSignOutRecords.KEEP_MS)) { ensureScheduled(context) }
     }
 
     fun forget(context: Context, identity: ExactAccountIdentity): Boolean = records(context).drop(identity)
@@ -71,20 +66,21 @@ object ServerSignOutRetry {
     fun start(context: Context) {
         runCatching {
             if (!File(context.noBackupFilesDir, FILE).exists()) return
-            if (records(context).prune()) ensureScheduled(context)
+            records(context).start { ensureScheduled(context) }
         }.onFailure { Logger.log.warning("Could not check pending server sign-outs") }
     }
 
-    fun ensureScheduled(context: Context) {
+    /** False when the job could not be scheduled; the next app start tries again. */
+    fun ensureScheduled(context: Context): Boolean {
         val app = context.applicationContext
-        val jobs = app.getSystemService(JobScheduler::class.java) ?: return
-        if (jobs.getPendingJob(JOB_ID) != null) return
+        val jobs = app.getSystemService(JobScheduler::class.java) ?: return false
+        if (jobs.getPendingJob(JOB_ID) != null) return true
         val result = jobs.schedule(JobInfo.Builder(JOB_ID, ComponentName(app, ServerSignOutRetryService::class.java))
             .setPeriodic(PERIOD_MS)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPersisted(true)
             .build())
-        if (result != JobScheduler.RESULT_SUCCESS) Logger.log.warning("The server sign-out retry was not scheduled")
+        return result == JobScheduler.RESULT_SUCCESS
     }
 
     /** One pass; cancels the job when no record is left. [send] is replaced by the boundary test only. */
@@ -183,6 +179,23 @@ class ServerSignOutRecords(private val store: Store, private val clock: () -> Lo
     fun put(record: Record): Boolean = synchronized(lock) {
         val records = store.read() ?: return false
         store.write(records.filter { it.identity != record.identity } + record)
+    }
+
+    /**
+     * Stores [record], then schedules the job. A scheduler that refuses or throws never undoes the record or the
+     * removal it belongs to; the next app start schedules again. False only when the record was not stored.
+     */
+    fun remember(record: Record, schedule: () -> Boolean): Boolean {
+        val stored = runCatching { put(record) }.getOrDefault(false)
+        if (!stored) Logger.log.warning("Could not store a server sign-out retry")
+        else if (!runCatching(schedule).getOrDefault(false)) Logger.log.warning("The server sign-out retry was not scheduled")
+        return stored
+    }
+
+    /** App start: drops expired and invalid records and schedules the job while any remain. Never throws. */
+    fun start(schedule: () -> Boolean) {
+        runCatching { if (prune() && !schedule()) Logger.log.warning("The server sign-out retry was not scheduled") }
+            .onFailure { Logger.log.warning("Could not check pending server sign-outs") }
     }
 
     /** Drops the record of [identity] only. An absent record is no error. */
