@@ -81,11 +81,23 @@ internal object EtebaseClientCertificates {
         preferences(context).edit().putString(origin.toString(), alias).apply()
     }
 
+    /**
+     * The client for a server with no certificate selected. A self-hosted server may ask for one
+     * before it is selected. Over HTTP/2, Android's TLS stack reports its certificate_required alert
+     * only as "Socket closed", so self-hosted HTTPS servers use HTTP/1.1 here too: sign-in and the
+     * sync notification can then say that a certificate is needed. The hosted server is unchanged.
+     */
+    fun withoutCertificate(http: OkHttpClient, serverUrl: String?): OkHttpClient {
+        val serverOrigin = serverUrl?.toHttpUrlOrNull()?.let(::origin)
+        if (serverOrigin == null || HostedPlan.hosted(serverUrl)) return http
+        return http.newBuilder().protocols(listOf(Protocol.HTTP_1_1)).build()
+    }
+
     fun client(context: Context, http: OkHttpClient, serverUrl: String?): Client {
         val serverOrigin = serverUrl?.toHttpUrlOrNull()?.let(::origin)
         val alias = serverOrigin?.let { alias(context, it) }
         if (serverOrigin == null || alias == null)
-            return Client.create(http, serverUrl)
+            return Client.create(withoutCertificate(http, serverUrl), serverUrl)
 
         val appContext = context.applicationContext
         val trustManager = requireNotNull(http.x509TrustManager)

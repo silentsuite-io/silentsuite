@@ -28,3 +28,20 @@ class EtebaseClientCertificatesOriginScopeTest {
         assertNotEquals(origin, EtebaseClientCertificates.origin("https://sync.example.test:4443/team-a/".toHttpUrl()))
     }
 }
+
+class EtebaseClientCertificatesProtocolTest {
+    private val http = okhttp3.OkHttpClient()
+
+    @Test
+    fun selfHostedHttpsWithoutCertificateUsesHttp1SoTheServersAlertIsReported() {
+        assertEquals(listOf(okhttp3.Protocol.HTTP_1_1),
+            EtebaseClientCertificates.withoutCertificate(http, "https://sync.example.test:8443/").protocols)
+    }
+
+    @Test
+    fun hostedPlainHttpAndUnknownServersKeepTheirClient() {
+        for (url in listOf("https://server.silentsuite.io/", "http://192.168.1.2:3735/", null))
+            org.junit.Assert.assertSame(http, EtebaseClientCertificates.withoutCertificate(http, url))
+        assertEquals(listOf(okhttp3.Protocol.HTTP_2, okhttp3.Protocol.HTTP_1_1), http.protocols)
+    }
+}
