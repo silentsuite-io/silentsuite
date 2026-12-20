@@ -137,12 +137,15 @@ def main():
     account, collection_uid = seed(username, password)
     print("seeded a synthetic account with one calendar")
 
-    env = {key: value for key, value in os.environ.items() if not key.startswith("SILENTSUITE_")}
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("SILENTSUITE_") and key.lower() != "no_proxy"}
     env.update({
         "SILENTSUITE_DATA_DIR": str(data_dir),
         # Trust the proxy's fixture CA for outbound TLS only.
         "SSL_CERT_FILE": str(cert_dir / "server-ca.pem"),
         "SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD": os.environ["MTLS_P12_PASSWORD"],
+        # As the guide says: the Bridge's local relay must bypass any system proxy.
+        "NO_PROXY": "127.0.0.1",
         "PYTHONUNBUFFERED": "1",
     })
     log_path = work / "bridge.log"
