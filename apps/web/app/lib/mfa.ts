@@ -155,16 +155,24 @@ async function call(
 ): Promise<{ ok: true; status: number; body: unknown } | { ok: false; error: MfaError }> {
   const core = await import('@silentsuite/core')
   let res: Response
+  const send = (token: string | null) => fetch(mfaUrl(session.serverUrl, route), {
+    method: init.method,
+    headers: {
+      Accept: 'application/msgpack',
+      ...(init.body ? { 'Content-Type': 'application/msgpack' } : {}),
+      ...(token ? { Authorization: 'Token ' + token } : {}),
+    },
+    body: init.body as BodyInit | undefined,
+  })
   try {
-    res = await fetch(mfaUrl(session.serverUrl, route), {
-      method: init.method,
-      headers: {
-        Accept: 'application/msgpack',
-        ...(init.body ? { 'Content-Type': 'application/msgpack' } : {}),
-        ...(session.authToken ? { Authorization: 'Token ' + session.authToken } : {}),
-      },
-      body: init.body as BodyInit | undefined,
-    })
+    if (session.authToken) {
+      // Settings calls pass the signed-in account: a 401 renews its session once and re-sends this
+      // request (the server refused the token before acting). Anything else is never renewed.
+      const { fetchWithSessionRenewal } = await import('./session-renewal')
+      res = await fetchWithSessionRenewal(session as Parameters<typeof fetchWithSessionRenewal>[0], send)
+    } else {
+      res = await send(null)
+    }
   } catch {
     return { ok: false, error: { kind: 'unavailable' } }
   }

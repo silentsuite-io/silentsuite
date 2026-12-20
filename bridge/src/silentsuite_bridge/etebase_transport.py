@@ -78,6 +78,29 @@ _MFA_UNAVAILABLE_DETAIL = "Second-factor authentication is temporarily unavailab
 _MFA_LOGIN_PATH = "api/v1/authentication/login/"
 _MFA_VERIFY_PATH = "api/v1/authentication/mfa/verify/"
 MFA_INVALID_MESSAGE = "That code didn't work. Try again."
+# A relayed sign-in that could not reach the server, as the SDK reports it.
+_TEMPORARY_ERROR = "Temporary server error"
+# SDK texts for a reply no SilentSuite server sends: a 404 without detail, a
+# redirect, an HTTP error without an Etebase error body, or a body that does
+# not decode as msgpack (serde's decode error texts).
+_NOT_SILENTSUITE_DETAILS = frozenset({"NotFound", "Got a redirect - should never happen"})
+_NOT_SILENTSUITE_PREFIXES = (
+    "invalid type: ",
+    "invalid value: ",
+    "invalid length ",
+    "missing field ",
+    "unknown field ",
+    "unknown variant ",
+)
+
+
+def is_not_silentsuite_reply(detail):
+    """Whether an SDK error text says the server is not a SilentSuite server."""
+    return (
+        detail in _NOT_SILENTSUITE_DETAILS
+        or detail.startswith(_NOT_SILENTSUITE_PREFIXES)
+        or (detail.startswith("HTTP error ") and detail.endswith("Detail: 'null'"))
+    )
 
 
 class MfaRequired(Exception):
@@ -112,6 +135,42 @@ class MfaError(Exception):
             return ("Bridge can't use this proxy for two-factor sign-in. "
                     "Set an http:// proxy or add the server to NO_PROXY.")
         return "Sign-in failed. Try again."
+
+
+class SignedInSession(str):
+    """A session to store, with the refresh grant the sign-in returned (or None).
+
+    A ``str`` so callers that only store the session keep working unchanged.
+    """
+
+    refresh_token = None
+
+
+class _GrantCapture:
+    """Ask a relayed login for a renewable session and keep its grant from the SDK.
+
+    The grant is removed from the reply: the SDK does not need it, and it is
+    stored next to the session by the caller instead.
+    """
+
+    def __init__(self, request=True):
+        # Whether the login asks for a grant at all (see grant_route_ok).
+        self.request = request
+        self.value = None
+        # Set when the relay could not reach the server for this sign-in.
+        self.transport_failed = False
+
+    def take(self, body):
+        try:
+            reply = msgpack.unpackb(body, raw=False)
+        except (ValueError, TypeError, msgpack.UnpackException):
+            return body
+        if not isinstance(reply, dict) or "refreshToken" not in reply:
+            return body
+        grant = reply.pop("refreshToken")
+        # A grant this login did not ask for (remote plain http) is dropped too.
+        self.value = grant if self.request and isinstance(grant, str) and grant else None
+        return msgpack.packb(reply, use_bin_type=True)
 
 
 class _MfaContinuation:
@@ -233,6 +292,20 @@ def _mfa_server(server_url):
         # text. Only a server on this computer (local testing) may use http.
         raise MfaError("mfa_insecure_server")
     return server
+
+
+def grant_route_ok(url):
+    """Whether a renewal grant may be requested or sent to ``url``.
+
+    Only over https, or plain http to this computer (local testing and the
+    local certificate relay). A remote plain-http server keeps a plain
+    sign-in: the grant is a separate credential that outlives the session
+    token, so it never crosses a network in clear text.
+    """
+    server = urlsplit(url)
+    return server.scheme == "https" or (
+        server.scheme == "http" and bool(server.hostname) and _is_loopback(server.hostname)
+    )
 
 
 def _is_loopback(hostname):
@@ -418,11 +491,18 @@ def _login_worker(send, proxy, url, server_url, username, password):
             if detail in {_CERT_REQUIRED, _CERT_REJECTED}:
                 send.send(("client_certificate", detail))
                 return
+            # Keep the kind of failure the user is shown: refused credentials,
+            # an unreachable server, or a server that is not SilentSuite.
             if detail not in {
                 "User not found", "Wrong password for user.", "Unauthorized", "NotFound",
-                _MFA_REQUIRED_DETAIL, _MFA_UNAVAILABLE_DETAIL,
+                _MFA_REQUIRED_DETAIL, _MFA_UNAVAILABLE_DETAIL, _TEMPORARY_ERROR, "Server error",
             }:
-                detail = "Temporary server error" if detail.startswith("error sending request") else "Sign-in failed"
+                if detail.startswith(("error sending request", "request or response body error")):
+                    detail = _TEMPORARY_ERROR
+                elif is_not_silentsuite_reply(detail):
+                    detail = "NotFound"
+                else:
+                    detail = "Sign-in failed"
             send.send(("error", detail))
 
 
@@ -431,9 +511,17 @@ def login_session(account_class, client_class, server_url, username, password, m
 
     Raise ``MfaRequired`` when the account needs a 2FA code; call again with
     ``mfa=(method, code)``, where method is "totp" or "recovery".
+
+    Every sign-in that can go through a local relay asks the server for a
+    renewable session and returns a ``SignedInSession`` with its grant. A
+    proxy the relay cannot use, a remote plain-http server, or a server
+    without renewal gives a plain session: renewal is then off and the user
+    signs in again as before.
     """
     relay = _relay(server_url)
-    if relay is None and mfa is None:
+    if relay is None and mfa is None and (
+        not _is_sdk_account(account_class) or _plain_login_route(server_url) is None
+    ):
         from etebase import etebase_python
 
         try:
@@ -463,25 +551,30 @@ def login_session(account_class, client_class, server_url, username, password, m
                         raise ClientCertificateError(alert) from exc
             raise
 
-    listener = continuation = None
+    continuation = None
+    grant = _GrantCapture(request=grant_route_ok(server_url))
+    # Every login goes through a relay in this process: it adds
+    # ``refreshable=true`` and takes the grant from the reply, and with a code
+    # it posts the code when the server asks for it. The SDK runs in the
+    # worker, so this relay never waits on a native call in its own process.
+    scheme = urlsplit(server_url).scheme
     if mfa is None:
-        relay_url, login_url = relay
+        server = _server_key(server_url, ("https", "http"))
     else:
-        # A login with a code goes through a relay in this process, which
-        # posts the code when the server asks for it. The SDK runs in the
-        # worker, so this relay never waits on a native call in its own process.
         server = _mfa_server(server_url)
-        scheme = urlsplit(server_url).scheme
-        tls = https_context() if scheme == "https" else None
-        upstream_proxy = None
-        if relay is not None:
-            # An enrolled mTLS server is reached directly, as its password step was.
-            tls.load_cert_chain(os.environ["SILENTSUITE_BRIDGE_MTLS_CERT"], os.environ["SILENTSUITE_BRIDGE_MTLS_KEY"])
-        else:
-            upstream_proxy = _upstream_proxy(scheme, server)
+    tls = https_context() if scheme == "https" else None
+    upstream_proxy = None
+    if relay is not None:
+        # An enrolled mTLS server is reached directly, as its sync requests are.
+        tls.load_cert_chain(os.environ["SILENTSUITE_BRIDGE_MTLS_CERT"], os.environ["SILENTSUITE_BRIDGE_MTLS_KEY"])
+    elif mfa is None:
+        upstream_proxy = _plain_login_route(server_url)[1]
+    else:
+        upstream_proxy = _upstream_proxy(scheme, server)
+    if mfa is not None:
         continuation = _MfaContinuation(*mfa)
-        listener, (relay_url, login_url) = _bind_relay(server, tls, continuation, upstream_proxy)
-        threading.Thread(target=listener.serve_forever, daemon=True).start()
+    listener, (relay_url, login_url) = _bind_relay(server, tls, continuation, upstream_proxy, grant=grant)
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
     proxy = urlunsplit(("http", urlsplit(relay_url).netloc, "", "", ""))
     try:
         process, pipe = _start_worker(_login_worker, proxy, login_url, server_url, username, password)
@@ -492,28 +585,66 @@ def login_session(account_class, client_class, server_url, username, password, m
                 continuation.close()
             _stop_worker(process)
     finally:
-        if listener is not None:
-            listener.shutdown()
-            listener.server_close()
+        listener.shutdown()
+        listener.server_close()
     if continuation is not None and continuation.error is not None:
         raise continuation.error
     if result == "client_certificate":
         raise ClientCertificateError(session)
     if result != "ok":
         if session == _MFA_REQUIRED_DETAIL:
+            # Refuse an insecure server before asking for a code it can't take.
+            _mfa_server(server_url)
             raise MfaRequired()
         if session == _MFA_UNAVAILABLE_DETAIL:
             raise MfaError("mfa_unavailable")
+        if relay is None and mfa is None and grant.transport_failed and session == _TEMPORARY_ERROR:
+            # As in a direct sign-in: a reset or closed connection can hide the
+            # alert of a server that requires a client certificate.
+            if alert := _probe_client_certificate(server_url):
+                raise ClientCertificateError(alert)
         from etebase import etebase_python
 
         raise etebase_python.Error(session)
-    if relay is None:
-        # Same SDK session as a direct login: the worker restored the real URL.
-        return session
+    if relay is not None:
+        # This provenance marker is written only after real SDK login and stores
+        # its original server independently of the mutable account URL setting.
+        session = _SESSION_PREFIX + json.dumps([server_url, session], separators=(",", ":"))
+    # Otherwise the same SDK session as a direct login: the worker restored the real URL.
+    signed_in = SignedInSession(session)
+    signed_in.refresh_token = grant.value
+    return signed_in
 
-    # This provenance marker is written only after real SDK login and stores
-    # its original server independently of the mutable account URL setting.
-    return _SESSION_PREFIX + json.dumps([server_url, session], separators=(",", ":"))
+
+def _is_sdk_account(account_class):
+    """Whether ``account_class`` is the SDK's own Account.
+
+    The relayed sign-in runs ``etebase.Account`` in the login worker, so it
+    stands in for the caller's class only when that is the same class; any
+    other class (a wrapper or a test double) keeps the direct sign-in.
+    """
+    try:
+        import etebase
+    except ImportError:
+        return False
+    # The SDK's Account is a class; a stand-in object replacing it is not.
+    return account_class is etebase.Account and isinstance(account_class, type)
+
+
+def _plain_login_route(server_url):
+    """(server key, upstream proxy) for a relayed plain sign-in, or None to sign in directly.
+
+    The relay reaches the server as the SDK would: directly, or through an
+    http:// proxy with a CONNECT tunnel to an https server. Any other proxy
+    setup keeps the direct SDK sign-in, without renewal.
+    """
+    server = _server_key(server_url, ("https", "http"))
+    if server is None:
+        return None
+    try:
+        return server, _upstream_proxy(urlsplit(server_url).scheme, server)
+    except MfaError:
+        return None
 
 
 def restore(account_class, client_class, server_url, session, *, offline=False):
@@ -536,7 +667,7 @@ def restore(account_class, client_class, server_url, session, *, offline=False):
     return account
 
 
-def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None):
+def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None):
     hostname, port, base_path = server
     capability = secrets.token_urlsafe(32)
     login_capability = secrets.token_urlsafe(32)
@@ -624,8 +755,13 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None):
                 return
 
             path = f"{base_path}/{api_path}"
-            if request.query:
-                path += f"?{request.query}"
+            query = request.query
+            is_password_login = is_login and self.command == "POST" and api_path == _MFA_LOGIN_PATH
+            if grant is not None and grant.request and is_password_login:
+                # Ask for a renewable session; a server without renewal ignores it.
+                query = f"{query}&refreshable=true" if query else "refreshable=true"
+            if query:
+                path += f"?{query}"
             headers = {name: self.headers[name] for name in _HEADERS if name in self.headers}
             upstream = _connect()
             try:
@@ -641,20 +777,28 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None):
                     seconds = int(retry) if retry.isascii() and retry.isdigit() and len(retry) <= 9 else None
                     mfa.error = MfaError("mfa_too_many_attempts", seconds)
                 reply = None
-                if (
-                    mfa is not None and is_login and self.command == "POST"
-                    and api_path == _MFA_LOGIN_PATH and response.status == 401
-                ):
+                if mfa is not None and is_password_login and response.status == 401:
                     challenge = response.read(_MAX_MFA_REPLY + 1)
                     upstream.close()
                     if len(challenge) <= _MAX_MFA_REPLY:
                         reply = mfa.finish(challenge, lambda target, data: _send(target, data, headers))
                     reply = reply or (401, response.getheader("Content-Type"), challenge)
+                elif grant is not None and is_password_login and response.status == 200:
+                    body = response.read(_MAX_MFA_REPLY + 1)
+                    upstream.close()
+                    reply = (200, response.getheader("Content-Type"), body)
+                if grant is not None and reply is not None and reply[0] == 200 and len(reply[2]) <= _MAX_MFA_REPLY:
+                    # The login reply, or the /mfa/verify/ reply that stands in for it.
+                    reply = (200, reply[1], grant.take(reply[2]))
             except (OSError, ValueError, http.client.HTTPException) as exc:
                 upstream.close()
                 alert = _certificate_alert(exc)
-                if alert:
-                    payload = msgpack.packb({"detail": alert}, use_bin_type=True)
+                if grant is not None and is_login:
+                    grant.transport_failed = True
+                if alert or (grant is not None and is_login):
+                    # A relayed sign-in reports an unreachable server as the
+                    # SDK's own temporary error, not as relay details.
+                    payload = msgpack.packb({"detail": alert or _TEMPORARY_ERROR}, use_bin_type=True)
                     self.send_response(502)
                     self.send_header("Content-Type", "application/msgpack")
                     self.send_header("Content-Length", str(len(payload)))

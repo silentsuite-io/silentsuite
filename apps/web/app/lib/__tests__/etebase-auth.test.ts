@@ -34,6 +34,19 @@ describe('etebaseLogIn', () => {
     expect(getAccountFingerprint).toHaveBeenCalledWith(account)
   })
 
+  it.each([
+    ['https', 'https://sync.example.invalid', true],
+    ['loopback http', 'http://localhost:3735', true],
+    ['IPv4 loopback http', 'http://127.0.0.1:3735', true],
+    ['IPv6 loopback http', 'http://[::1]:3735', true],
+    ['remote http', 'http://sync.example.invalid', false],
+  ])('asks for a renewable session over %s only when the grant stays protected', async (_name, server, refreshable) => {
+    vi.mocked(logIn).mockResolvedValue({ authToken: 'test-token' } as never)
+    vi.mocked(saveSession).mockResolvedValue('saved-session')
+    await etebaseLogIn('a@example.com', 'pw', server)
+    expect(vi.mocked(logIn).mock.calls.at(-1)?.[3]).toMatchObject({ refreshable })
+  })
+
   it('still signs in without a fingerprint when it cannot be read', async () => {
     vi.mocked(logIn).mockResolvedValue({ authToken: 'test-token' } as never)
     vi.mocked(saveSession).mockResolvedValue('saved-session')

@@ -55,6 +55,7 @@ import type { OfflineResume } from '@/app/lib/offline-resume'
 import type { AcceptedCollection } from '@/app/lib/offline-copy'
 import { offlineGeneration } from '@/app/lib/offline-generation'
 import { secureGet } from '@/app/lib/secure-storage'
+import { bindSessionAccount, installSessionRenewal } from '@/app/lib/session-renewal'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
@@ -6749,3 +6750,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     return syncEngine.onStatusChange(handler)
   },
 }))
+
+// The SDK renews an expired sync session once per refused request (session-renewal.ts).
+installSessionRenewal(() => useEtebaseStore.getState().account)
+// A renewal is bound to the sign-in that published its account (session-renewal.ts).
+useEtebaseStore.subscribe((state, previous) => {
+  if (state.account && state.account !== previous.account) bindSessionAccount(state.account)
+})

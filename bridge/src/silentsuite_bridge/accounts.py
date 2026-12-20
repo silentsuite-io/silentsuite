@@ -14,7 +14,7 @@ from pathlib import Path
 
 from etebase import Account, Client
 
-from . import activity, config, etebase_transport
+from . import activity, config, etebase_transport, session_renewal
 from .local_cache import (
     CacheServerIdentityError,
     cache_server_identity,
@@ -198,8 +198,14 @@ def store_authenticated_account(
     *,
     credentials: Credentials | None = None,
 ) -> AccountOperationResult:
-    """Add or update one authenticated account without touching others."""
+    """Add or update one authenticated account without touching others.
+
+    ``stored_session`` may carry the sign-in's refresh grant as
+    ``refresh_token`` (see ``etebase_transport.login_session``).
+    """
     normalized = _normalize_username(username)
+    refresh_token = getattr(stored_session, "refresh_token", None)
+    stored_session = str(stored_session)
     if server_url is None:
         server_url = config.ETEBASE_SERVER_URL
     requested = cache_server_identity(server_url)
@@ -215,12 +221,13 @@ def store_authenticated_account(
             existed = _check_sign_in_server(creds, normalized, requested)
         if existed:
             stop_sync_thread(normalized)
-        with CREDENTIALS_LOCK:
+        # A renewal of the previous session finishes first or sees this one.
+        with session_renewal.optional_renewal_lock(getattr(creds, "filename", None)), CREDENTIALS_LOCK:
             # Recheck the cache after stopping sync. Keep the credentials snapshot
             # so save() still detects a concurrent same-account change.
             _check_sign_in_server(creds, normalized, requested)
             previous_owner = creds.report_generation(normalized)
-            creds.set_etebase(normalized, stored_session, server_url)
+            creds.set_etebase(normalized, stored_session, server_url, refresh_token)
             dav_password = None
             if not creds.has_dedicated_dav_password(normalized):
                 creds.set_dav_password(normalized, salt_hex, password_hash)
@@ -292,8 +299,13 @@ def logout_account(
 
         forget_account_status(normalized)
 
-        with CREDENTIALS_LOCK:
+        # Under the renewal lock: no renewal starts after this, and the server
+        # logout uses the latest saved pair, not one a renewal already rotated.
+        with session_renewal.optional_renewal_lock(getattr(creds, "filename", None)), CREDENTIALS_LOCK:
+            _reload_credentials(creds)
+            existed = normalized in creds.list_users()
             owner = creds.report_generation(normalized)
+            stored, grant = creds.get_etebase(normalized), creds.get_refresh_token(normalized)
             if existed:
                 creds.delete(normalized)
             if cache_cleanup_pending:
@@ -303,6 +315,8 @@ def logout_account(
             if existed:
                 activity.forget(owner)
             forget_etesync_user(normalized)
+        if existed:
+            session_renewal.logout_on_server(server, stored, grant)
 
     return AccountOperationResult(
         username=normalized,

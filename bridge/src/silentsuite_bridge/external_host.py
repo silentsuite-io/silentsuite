@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from etebase import Account, Client, CollectionAccessLevel
 
-from . import config, etebase_transport, hosted_plan
+from . import config, etebase_transport, hosted_plan, session_renewal
 from . import external_ical as ical
 from .external_caldav_wire import COLLECTION_TYPE, ReplicaHeader, ReplicaRecord, read_replica_header, read_replica_record
 from .external_caldav_write import header_bytes, json_bytes, record_bytes, source_key
@@ -256,10 +256,15 @@ def _session(username, creds):
     server = creds.get_server_url(username)
     account = etebase_transport.restore(Account, Client, server, stored)
     # restore uses the endpoint in the saved SDK session. Never redirect its token.
+    binding = creds.session_binding(username)
+    account = session_renewal.RenewingAccount(
+        account, username, server, stored, session_binding=binding, creds_path=getattr(creds, "filename", None),
+    )
+
     def current():
+        # A renewal keeps the binding; a new sign-in changes it.
         fresh = Credentials()
-        return fresh.get_server_url(username) == server and fresh.get_etebase(username) == stored
-    binding = hashlib.sha256(stored.encode()).hexdigest()
+        return fresh.get_server_url(username) == server and fresh.session_binding(username) == binding
     return account, server, current, binding
 
 

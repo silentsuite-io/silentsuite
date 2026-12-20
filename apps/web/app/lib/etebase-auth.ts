@@ -1,5 +1,6 @@
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { captureMfaAttempt, completeMfaLogin, type MfaAttempt } from '@/app/lib/mfa'
+import { carriesRenewalGrant } from '@/app/lib/sync-session-identity'
 
 interface EtebaseAuthResult {
   authToken: string
@@ -167,7 +168,9 @@ export async function etebaseLogIn(
   const { logIn, saveSession, getAccountFingerprint } = await import('@silentsuite/core')
   const server = serverUrl || ETEBASE_SERVER_URL
   // With 2FA on, the code step opens here for every sign-in path; leaving it throws MfaLoginCancelled.
-  const account = await logIn(server, email, password, { onMfaRequired: (content) => completeMfaLogin(server, content, { attempt: started }) })
+  // Every interactive sign-in asks for a renewable session (https or loopback http only); a server
+  // without renewal ignores it.
+  const account = await logIn(server, email, password, { refreshable: carriesRenewalGrant(server), onMfaRequired: (content) => completeMfaLogin(server, content, { attempt: started }) })
   const authToken = (account as any).authToken as string
   const savedSession = await saveSession(account)
   let accountFingerprint: string | undefined

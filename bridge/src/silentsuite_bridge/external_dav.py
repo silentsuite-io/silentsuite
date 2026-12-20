@@ -70,8 +70,13 @@ def _sdk(call, *args, **kwargs):
 def _current(service):
     with CREDENTIALS_LOCK:
         credentials = Credentials()
-        return (bool(service.stored_session)
-                and credentials.get_etebase(service.username) == service.stored_session
+        if not service.stored_session:
+            return False
+        # A renewed session (same sign-in, rotated token) is still current;
+        # a new sign-in or another account is not.
+        binding = getattr(service, "session_binding", None) or hashlib.sha256(
+            service.stored_session.encode()).hexdigest()
+        return (credentials.session_binding(service.username) == binding
                 and credentials.get_server_url(service.username) == service.remote_url
                 and service._session_is_current() is True)
 

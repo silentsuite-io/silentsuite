@@ -107,3 +107,26 @@ describe('secureClearIfSession', () => {
     expect(await inAnotherTab((store) => store.get('etebase_session'))).toMatchObject({ v: 1 })
   })
 })
+
+describe('replaceSessionIfEqual (session renewal commit)', () => {
+  it('replaces the durable session only while it is still the one read', async () => {
+    const { replaceSessionIfEqual } = await import('../secure-storage')
+    await secureClear()
+    await secureSet('etebase_session', 'session-a', { persist: true })
+    expect(await replaceSessionIfEqual('session-other', 'session-b', () => true)).toBe(false)
+    expect(await secureGet('etebase_session')).toBe('session-a')
+    expect(await replaceSessionIfEqual('session-a', 'session-b', () => false)).toBe(false)
+    expect(await secureGet('etebase_session')).toBe('session-a')
+    expect(await replaceSessionIfEqual('session-a', 'session-b', () => true)).toBe(true)
+    expect(await secureGet('etebase_session')).toBe('session-b')
+  })
+
+  it('replaces this tab copy only while it is still the one read', async () => {
+    const { replaceSessionIfEqual } = await import('../secure-storage')
+    await secureClear()
+    await secureSet('etebase_session', 'tab-a', { persist: false })
+    expect(await replaceSessionIfEqual('tab-other', 'tab-b', () => true)).toBe(false)
+    expect(await replaceSessionIfEqual('tab-a', 'tab-b', () => true)).toBe(true)
+    expect(await secureGet('etebase_session')).toBe('tab-b')
+  })
+})

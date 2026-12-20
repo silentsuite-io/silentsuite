@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 import msgpack
 
-from . import scheduler_busy
+from . import scheduler_busy, session_renewal
 
 
 @dataclass(frozen=True)
@@ -49,9 +49,14 @@ def read(account, server):
     try:
         if not is_hosted(server):
             return LEGACY
-        endpoint = _endpoint(account)
+        def get(route):
+            # A 401 renews the session once and re-sends this request.
+            return session_renewal.token_request(
+                account, lambda endpoint: scheduler_busy._request(endpoint, "GET", route, api=""), _endpoint,
+            )
+
         try:
-            data = scheduler_busy._request(endpoint, "GET", _ROUTE, api="")
+            data = get(_ROUTE)
         except scheduler_busy._Refused as error:
             if error.status == 404:
                 return LEGACY
@@ -65,7 +70,7 @@ def read(account, server):
             percent = data["storagePercent"]
             if type(percent) is not int or not 0 <= percent <= 100:
                 return UNKNOWN
-        choices = scheduler_busy._request(endpoint, "GET", _ROUTE + "selection/", api="")
+        choices = get(_ROUTE + "selection/")
         revision = choices["revision"]
         if type(revision) is not int or revision < 0:
             return UNKNOWN
@@ -143,9 +148,13 @@ def reconcile_calendar_slot(service, plan, collections):
 
     service._assert_session_current()
     try:
-        scheduler_busy._request(
-            _endpoint(service.etebase), "POST", _ROUTE,
-            {**change, "revision": plan.revision}, api="", expected=204,
+        # A 401 renews the session once and re-sends the same choice and revision.
+        session_renewal.token_request(
+            service.etebase,
+            lambda endpoint: scheduler_busy._request(
+                endpoint, "POST", _ROUTE, {**change, "revision": plan.revision}, api="", expected=204,
+            ),
+            _endpoint,
         )
     except scheduler_busy._Refused as error:
         if error.status == 401:
