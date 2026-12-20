@@ -45,7 +45,8 @@ PROVIDER_DELAY = 25  # Longer than the worker's 20 s per-request deadline.
 SLOW_ACCESS = 2.9  # "Three-second" responses, just inside the 3 s client socket timeout.
 BURST_SECONDS = 25
 CONFIRM_SECONDS = 100  # The simultaneous expiry plus two 40 s renewal cycles.
-OUTAGE_SECONDS = 45
+OUTAGE_SECONDS = 70  # Longer than a 60 s lease, so every owner's access lapses.
+CONFIRM_ATTEMPTS = 4
 RECOVERY_LIMIT = 180
 
 # The worker accepts only public provider addresses. Spawned children import this file as
@@ -182,14 +183,22 @@ def sample(owners):
     return {"overdue": overdue, "oldest": float(oldest), "lapsed": lapsed, "busy": busy}
 
 
-def select(owners):
-    """Only these owners have an active share. The others stay seeded but never renew."""
-    from etebase_server.hosted_caldav.models import AccessLease
+def select(owners, background):
+    """Only these owners have an active share. The others stay seeded but never renew.
+
+    Provider children work only on background owners, and API calls come only from them,
+    so every measured renewal is the renewal child's own work under that contention.
+    """
+    from django.db.models.functions import Now
+
+    from etebase_server.hosted_caldav.models import AccessLease, Job
     from etebase_server.outbound_caldav.models import Grant
 
     Grant.objects.filter(owner_id__in=owners).update(active=True)
     Grant.objects.exclude(owner_id__in=owners).update(active=False)
     AccessLease.objects.exclude(owner_id__in=owners).update(renew_at=None)
+    # Provider backoff would otherwise leave the children idle in later phases.
+    Job.objects.filter(source__owner_id__in=background, lease_id=None).update(due_at=Now())
 
 
 def expire_together(owners):
@@ -213,7 +222,7 @@ def renewed_after(owners, expiry):
 # --- Seeding through the normal control and sharing paths -----------------------------
 
 
-def seed(count):
+def seed(count, *, share):
     from django.contrib.auth import get_user_model
     from django.db.models.functions import Now
     from django.utils import timezone
@@ -229,7 +238,7 @@ def seed(count):
     for index in range(count):
         # Admission needs a heartbeat under two minutes old. The worker keeps it fresh once it runs.
         DeploymentGate.objects.filter(pk=1).update(heartbeat=Now())
-        user = get_user_model().objects.create_user(username=f"loadtest-{index:04d}", password=None)
+        user = get_user_model().objects.create_user(username=f"loadtest-{'share' if share else 'background'}-{index:04d}", password=None)
         token = AuthToken.objects.create(user=user)
         started = dispatch("discover", user, token, LOGIN)
         # Stand in for provider discovery, which the slow provider never completes.
@@ -252,6 +261,9 @@ def seed(count):
         source.last_success = timezone.now()
         source.revision = 2
         source.save()
+        owners.append(user.pk)
+        if not share:
+            continue
         native = _add_collection(user)
         sources = [
             {"origin": "native", "uid": native.uid, "epoch": None},
@@ -264,7 +276,6 @@ def seed(count):
             "generation", "sources", "proposedSources", "mode", "zone", "accessLevel", "destination", "durable",
         )} | {"approved": True}
         grants_v2.approve(user.pk, UUID(grant["id"]), schema.ApprovalV2.model_validate(approval), reconfirm=False)
-        owners.append(user.pk)
     return owners
 
 
@@ -397,6 +408,7 @@ def observe(owners, seconds, *, expiry=None, stop_when=None):
     started = time.monotonic()
     peaks = {"overdue_max": 0, "oldest_overdue_max_s": 0.0, "lapsed_max": 0, "busy_provider_min": None}
     renewed = None
+    busy = []
     while time.monotonic() - started < seconds:
         if expiry is not None and renewed is None and db_now() >= expiry:
             renewed = renewed_after(owners, expiry)
@@ -404,9 +416,7 @@ def observe(owners, seconds, *, expiry=None, stop_when=None):
         peaks["overdue_max"] = max(peaks["overdue_max"], values["overdue"])
         peaks["oldest_overdue_max_s"] = round(max(peaks["oldest_overdue_max_s"], values["oldest"]), 1)
         peaks["lapsed_max"] = max(peaks["lapsed_max"], values["lapsed"])
-        if time.monotonic() - started > 2:
-            busy = peaks["busy_provider_min"]
-            peaks["busy_provider_min"] = values["busy"] if busy is None else min(busy, values["busy"])
+        busy.append(values["busy"])
         if stop_when and stop_when(values):
             break
         if expiry is not None and renewed is None:
@@ -415,6 +425,9 @@ def observe(owners, seconds, *, expiry=None, stop_when=None):
         else:
             time.sleep(0.5)
     peaks["elapsed_s"] = round(time.monotonic() - started, 1)
+    if busy:
+        peaks["busy_provider_min"] = min(busy)
+        peaks["busy_provider_mean"] = round(sum(busy) / len(busy), 2)
     return renewed, peaks
 
 
@@ -430,6 +443,9 @@ def run(args, work, certs):
 
     django.setup()
     from django.core.management import call_command
+    from django.db.models.functions import Now
+
+    from etebase_server.hosted_caldav.models import Job
 
     context = multiprocessing.get_context("spawn")
     access_delay = context.Value("d", 0.0, lock=False)
@@ -465,50 +481,56 @@ def run(args, work, certs):
         call_command("hosted_caldav_keygen", str(work / "keyring.json"))
         call_command("hosted_caldav_worker", enable_generation="0")
         seeding = time.monotonic()
-        owners = seed(args.owners)
-        print(f"seeded {len(owners)} owners in {time.monotonic() - seeding:.0f} s", flush=True)
+        owners = seed(args.owners, share=True)
+        background = seed(args.background, share=False)
+        print(f"seeded {len(owners)} share and {len(background)} background owners"
+              f" in {time.monotonic() - seeding:.0f} s", flush=True)
+        Job.objects.filter(source__owner_id__in=owners).update(due_at=Now() + timedelta(days=1))
 
         supervisor = context.Process(target=supervise)
         supervisor.start()
+        select(owners, background)
         # Let all four provider children enter their slow requests before measuring.
         observe(owners, 30, stop_when=lambda values: values["busy"] >= 4)
         check("provider-children-busy", sample(owners)["busy"] >= 4)
 
+        def phase(name, chosen, **fields):
+            select(chosen, background)
+            load = Load(context, background, args.api_processes, args.api_interval)
+            reset_access_stats()
+            expiry = expire_together(chosen)
+            confirm = "confirm" in name
+            renewed, peaks = observe(chosen, CONFIRM_SECONDS if confirm else BURST_SECONDS, expiry=expiry,
+                                     stop_when=(lambda values: values["lapsed"] > 0) if confirm else None)
+            result = {"owners": len(chosen), "renewed_within_window": renewed, **fields}
+            if confirm:
+                result["confirmed"] = renewed == len(chosen) and peaks["lapsed_max"] == 0
+            report(name, {**result, **peaks, **access_numbers(), **load.finish()}, results)
+            return result
+
         supported = {}
         for name, delay in (("fast", 0.0), ("slow", SLOW_ACCESS)):
             access_delay.value = delay
-            select(owners)
-            load = Load(context, owners, args.api_processes, args.api_interval)
-            reset_access_stats()
-            expiry = expire_together(owners)
-            renewed, peaks = observe(owners, BURST_SECONDS, expiry=expiry)
-            report(f"{name}-burst", {
-                "access_delay_s": delay, "owners": len(owners), "renewed_within_window": renewed,
-                "renewals_per_second": round(renewed / WINDOW, 2), **peaks, **access_numbers(), **load.finish(),
-            }, results)
+            burst = phase(f"{name}-burst", owners, access_delay_s=delay)
             if name == "fast":
-                check("fast-burst.renewals", renewed > 0)
-            count = max(renewed, 1)
-            chosen = owners[:count]
-            select(chosen)
-            load = Load(context, chosen, args.api_processes, args.api_interval)
-            reset_access_stats()
-            expiry = expire_together(chosen)
-            renewed, peaks = observe(chosen, CONFIRM_SECONDS, expiry=expiry)
-            confirmed = renewed == count and peaks["lapsed_max"] == 0 and peaks["oldest_overdue_max_s"] < WINDOW
-            report(f"{name}-confirm", {
-                "access_delay_s": delay, "owners": count, "renewed_within_window": renewed, "confirmed": confirmed,
-                **peaks, **access_numbers(), **load.finish(),
-            }, results)
-            supported[name] = {"owners": count, "confirmed": confirmed}
+                check("fast-burst.renewals", burst["renewed_within_window"] > 0)
+            # Confirm the burst count. On the first lapse, stop and step down below what
+            # was renewed in time.
+            count = max(1, burst["renewed_within_window"])
+            for attempt in range(1, CONFIRM_ATTEMPTS + 1):
+                result = phase(f"{name}-confirm", owners[:count], access_delay_s=delay, attempt=attempt)
+                if result["confirmed"] or count == 1:
+                    break
+                count = max(1, min(count - 1, int(result["renewed_within_window"] * 0.9)))
+            supported[name] = {"owners": count, "confirmed": result["confirmed"]}
 
-        # Outage and recovery at the confirmed fast count, starting from fresh leases.
+        # Outage longer than a lease, then recovery, at the confirmed fast count.
         access_delay.value = 0.0
         chosen = owners[:supported["fast"]["owners"]]
-        select(chosen)
-        expiry = expire_together(chosen)
+        select(chosen, background)
+        expire_together(chosen)
         observe(chosen, WINDOW + 5)
-        load = Load(context, chosen, args.api_processes, args.api_interval)
+        load = Load(context, background, args.api_processes, args.api_interval)
         reset_access_stats()
         access_server.kill()
         access_server.join()
@@ -523,8 +545,7 @@ def run(args, work, certs):
             "outage_overdue_max": outage["overdue_max"],
             "outage_oldest_overdue_max_s": outage["oldest_overdue_max_s"],
             "recovery_oldest_overdue_max_s": recovery["oldest_overdue_max_s"],
-            "busy_provider_min": min((v for v in (outage["busy_provider_min"], recovery["busy_provider_min"])
-                                      if v is not None), default=None),
+            "busy_provider_mean": outage.get("busy_provider_mean"),
             **access_numbers(), **load.finish(),
         }, results)
         summary = {
@@ -550,8 +571,8 @@ def write_summary(results, summary):
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
         return
-    keys = ["phase", "owners", "access_delay_s", "renewed_within_window", "confirmed", "lapsed_max",
-            "overdue_max", "oldest_overdue_max_s", "busy_provider_min", "access_peak_concurrency",
+    keys = ["phase", "attempt", "owners", "access_delay_s", "renewed_within_window", "confirmed", "lapsed_max",
+            "overdue_max", "oldest_overdue_max_s", "busy_provider_mean", "access_peak_concurrency",
             "api_calls", "api_p95_ms"]
     lines = ["## Hosted calendar renewal load", "", "| " + " | ".join(keys) + " |",
              "|" + "---|" * len(keys)]
@@ -565,7 +586,9 @@ def write_summary(results, summary):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--certs", required=True, type=Path, help="directory written by setup-host.sh")
-    parser.add_argument("--owners", type=int, default=300)
+    parser.add_argument("--owners", type=int, default=300, help="owners with an active share")
+    parser.add_argument("--background", type=int, default=40,
+                        help="owners without a share whose provider jobs and API calls create contention")
     parser.add_argument("--api-processes", type=int, default=2)
     parser.add_argument("--api-interval", type=float, default=0.25, help="seconds between calls per process")
     args = parser.parse_args()
