@@ -232,6 +232,7 @@ url, username, password = sys.argv[1:]
 for key in list(os.environ):
     if key.startswith("SILENTSUITE_BRIDGE_MTLS_"):
         del os.environ[key]
+config._mtls_password = None  # Already taken from the environment at import.
 config.SETTINGS_FILE += ".absent"
 for key in ("NO_PROXY", "no_proxy"):
     os.environ[key] = "localhost,127.0.0.1"

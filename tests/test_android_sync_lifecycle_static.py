@@ -522,7 +522,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     # Without this, a new class that nobody adds to the ledger compiles but never executes.
     dedicated = "".join(
         (ROOT / "android/scripts" / name).read_text(encoding="utf-8")
-        for name in ("run-registry-process-boundary.sh", "run-color-parity-evidence.sh")
+        for name in ("run-registry-process-boundary.sh", "run-color-parity-evidence.sh", "run-mtls-runtime.sh")
     )
     android_test_root = ROOT / "android/app/src/androidTest/java"
     for source in android_test_root.rglob("*"):
