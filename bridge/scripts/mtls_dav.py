@@ -20,7 +20,6 @@ import re
 import secrets
 import shutil
 import signal
-import ssl
 import subprocess
 import sys
 import time
@@ -65,9 +64,9 @@ def wait_for(label, probe, seconds=120):
 
 
 class Dashboard:
-    def __init__(self, data_dir):
-        self.tls = ssl.create_default_context(cafile=str(data_dir / "localhost-cert.pem"))
-        self.base = f"https://127.0.0.1:{PORT}"
+    def __init__(self):
+        # The Bridge listens on loopback only, over plain HTTP unless it was given a certificate.
+        self.base = f"http://127.0.0.1:{PORT}"
         page = self.request("GET", "/.web/").decode()
         match = re.search(r"window\.SILENTSUITE_DASHBOARD_CSRF = (\"[^\"]+\");", page)
         if not match:
@@ -77,7 +76,7 @@ class Dashboard:
     def request(self, method, path, body=None, headers=None):
         request = urllib.request.Request(self.base + path, data=body, method=method, headers=headers or {})
         try:
-            with urllib.request.urlopen(request, context=self.tls, timeout=60) as response:
+            with urllib.request.urlopen(request, timeout=60) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
             fail(f"{method} {path} answered {error.code}: {error.read()[:300]!r}")
@@ -97,7 +96,7 @@ class Dashboard:
             headers.update({"Depth": depth, "Content-Type": "application/xml; charset=utf-8"})
         request = urllib.request.Request(self.base + path, data=body, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, context=self.tls, timeout=60) as response:
+            with urllib.request.urlopen(request, timeout=60) as response:
                 return response.status, response.read().decode()
         except urllib.error.HTTPError as error:
             return error.code, ""
@@ -151,8 +150,8 @@ def main():
         bridge = subprocess.Popen([sys.executable, "-m", "silentsuite_bridge", "--no-tray"],
                                   env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
-        wait_for("the Bridge dashboard", lambda: (data_dir / "localhost-cert.pem").exists() and _reachable())
-        dashboard = Dashboard(data_dir)
+        wait_for("the Bridge dashboard", _reachable)
+        dashboard = Dashboard()
         if dashboard.post("/.web/api/accounts/client-certificate", {"serverUrl": PROXY}) != {"configured": True}:
             fail("the dashboard does not report the configured client certificate")
         if dashboard.post("/.web/api/accounts/client-certificate", {"serverUrl": UPSTREAM + "/"}) != {"configured": False}:
