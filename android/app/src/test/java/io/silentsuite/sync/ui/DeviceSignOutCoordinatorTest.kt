@@ -29,8 +29,9 @@ class DeviceSignOutCoordinatorTest {
         var departs = true
         var sessionsEnded = true
         var departing: io.silentsuite.sync.DepartingSession.Outcome? = null
-        var onDeparting: () -> Unit = {}
-        override fun departingOutcome(main: ExactAccountIdentity) = departing.also { log += "departing"; onDeparting() }
+        var onDeparting: (Long) -> Unit = {}
+        override fun departingOutcome(main: ExactAccountIdentity, waitMs: Long) =
+            departing.also { log += "departing"; onDeparting(waitMs) }
         override fun snapshot() = CurrentAccountSignOutSnapshot(main, listOf("child" to "ab"), listOf(main))
         override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = false.also { log += "webGate" }
         override fun cancelSync(identity: Pair<String, String>) { log += "cancel" }
@@ -95,15 +96,20 @@ class DeviceSignOutCoordinatorTest {
         }
     }
 
-    @Test fun theDepartingOutcomeIsAwaitedInsideAnOffMainStepOnBothPaths() {
+    @Test fun theDepartingOutcomeWaitsOnlyInsideAnOffMainStepAndNeverOnMain() {
         for (withDevice in listOf(true, false)) {
             val off = StepOffMain()
-            val seen = mutableListOf<Boolean>()
-            val fake = Fake().apply { departing = io.silentsuite.sync.DepartingSession.Outcome.RETRYING; onDeparting = { seen += off.inside } }
+            val seen = mutableListOf<Pair<Boolean, Long>>()
+            val fake = Fake().apply {
+                departing = io.silentsuite.sync.DepartingSession.Outcome.RETRYING
+                onDeparting = { seen += off.inside to it }
+            }
             val c = CurrentAccountSignOutCoordinator(fake, off, device = if (withDevice) fake else null)
             if (withDevice) c.confirmDevice(main, nothing, emptySet())
             c.begin()
-            assertEquals("device=$withDevice", listOf(true), seen)
+            // Web home: the bounded wait inside the existing session step. Drawer: read on main without waiting.
+            val expected = if (withDevice) true to io.silentsuite.sync.DepartingSession.REVOKE_WAIT_MS else false to 0L
+            assertEquals("device=$withDevice", listOf(expected), seen)
             assertEquals("device=$withDevice", CurrentAccountSignOutState.Complete(null, false, true), c.state)
         }
     }

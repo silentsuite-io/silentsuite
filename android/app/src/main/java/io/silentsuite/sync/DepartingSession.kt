@@ -208,10 +208,10 @@ object DepartingSession {
         outcomes[captured.identity] = Pending(future, captured.recorded)
     }
 
-    /** The sign-out outcome for [identity], waited for at most [REVOKE_WAIT_MS]; null when none was started. */
-    fun awaitOutcome(identity: ExactAccountIdentity): Outcome? {
+    /** The sign-out outcome for [identity], waited for at most [waitMs] (0: no wait); null when none was started. */
+    fun awaitOutcome(identity: ExactAccountIdentity, waitMs: Long = REVOKE_WAIT_MS): Outcome? {
         val pending = outcomes.remove(identity) ?: return null
-        return runCatching { pending.future.get(REVOKE_WAIT_MS, TimeUnit.MILLISECONDS) }
+        return runCatching { pending.future.get(waitMs, TimeUnit.MILLISECONDS) }
             .getOrDefault(if (pending.recorded) Outcome.RETRYING else Outcome.UNVERIFIED)
     }
 

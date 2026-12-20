@@ -147,9 +147,9 @@ internal class CurrentAccountSignOutCoordinator(
         /** Asked off the main thread. [callback] may come on any thread; the coordinator takes it on the main one. */
         fun removeMain(main: ExactAccountIdentity, callback: (Boolean) -> Unit)
         fun mainGenerationAbsent(main: ExactAccountIdentity): Boolean
-        /** The main row's server sign-out outcome; waits at most a few seconds, so off the main thread. */
-        fun departingOutcome(main: ExactAccountIdentity): io.silentsuite.sync.DepartingSession.Outcome? =
-            io.silentsuite.sync.DepartingSession.awaitOutcome(main)
+        /** The main row's server sign-out outcome, waiting at most [waitMs]: a positive wait only off the main thread. */
+        fun departingOutcome(main: ExactAccountIdentity, waitMs: Long): io.silentsuite.sync.DepartingSession.Outcome? =
+            io.silentsuite.sync.DepartingSession.awaitOutcome(main, waitMs)
         fun clearCache(main: ExactAccountIdentity): Boolean
         fun clearStatus(main: ExactAccountIdentity): Boolean
         fun reconcileActive(main: ExactAccountIdentity, replacement: ExactAccountIdentity?): ActiveAccountReconciliation
@@ -378,18 +378,23 @@ internal class CurrentAccountSignOutCoordinator(
         removalAnswered = true
         if (removed && runCatching { seams.mainGenerationAbsent(captured.main) }.getOrDefault(false)) {
             mainRemovalConfirmed = true
-            // D4: sessions end only after the exact row is gone.
-            // Both bounded waits run off the main thread, on both paths.
-            step({
-                val departing = runCatching { seams.departingOutcome(captured.main) }.getOrNull()
-                val web = device?.let { d -> runCatching { d.endSessions(captured.main) }.getOrDefault(false) } ?: true
-                departing to web
+            // D4: sessions end only after the exact row is gone. The bounded wait for the main row's outcome joins
+            // that existing off-main step; the drawer path has no step here and reads the outcome at its end (below).
+            if (device != null) step({
+                val departing = runCatching {
+                    seams.departingOutcome(captured.main, io.silentsuite.sync.DepartingSession.REVOKE_WAIT_MS)
+                }.getOrNull()
+                departing to runCatching { device!!.endSessions(captured.main) }.getOrDefault(false)
             }) { (departing, web) ->
-                sessionsUnverified = departing == io.silentsuite.sync.DepartingSession.Outcome.UNVERIFIED || !web
-                serverSignOutRetries = departing == io.silentsuite.sync.DepartingSession.Outcome.RETRYING
+                outcome(departing, web)
                 cleanup(captured)
-            }
+            } else cleanup(captured)
         } else failRemovalAfterClear(captured.main, notesDiscarded)
+    }
+
+    private fun outcome(departing: io.silentsuite.sync.DepartingSession.Outcome?, web: Boolean) {
+        sessionsUnverified = departing == io.silentsuite.sync.DepartingSession.Outcome.UNVERIFIED || !web
+        serverSignOutRetries = departing == io.silentsuite.sync.DepartingSession.Outcome.RETRYING
     }
 
     /** Runs [work] through [offMain], then [then] with its result on the main thread; in flight until then. */
@@ -441,7 +446,10 @@ internal class CurrentAccountSignOutCoordinator(
                     transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified, serverSignOutRetries))
                     close()
                 } else {
-                    transition(CurrentAccountSignOutState.Complete(essentialCleanup.active))
+                    // On the main thread, so no wait: an attempt still running counts as retrying when its retry is
+                    // stored, else as unconfirmed. A step here would delay the completion the callers rely on.
+                    outcome(runCatching { seams.departingOutcome(captured.main, 0) }.getOrNull(), true)
+                    transition(CurrentAccountSignOutState.Complete(essentialCleanup.active, sessionsUnverified, serverSignOutRetries))
                     close()
                 }
             }
