@@ -1763,16 +1763,15 @@ jobs:
     expect(deployRunbook).not.toContain('health/link-proof')
   })
 
-  it('keeps the Billing verifier through the previous-image rollback window', () => {
-    expect(billingLinkRollout).toContain('0025_retain_etebase_session_verifier.sql')
-    expect(billingLinkRollout).toContain('rollback-eligible Billing image')
-    expect(billingLinkRollout).toContain('later reviewed contract release')
-    expect(billingLinkRollout).toContain('At least 48 hours of clean post-cutover production soak')
-    expect(billingLinkRollout).toContain('owner explicitly closes the previous-image rollback window')
-    expect(billingLinkRollout).toContain('declares the prior Billing image non-restorable')
-    expect(billingLinkRollout).toContain('silent-suite/silentsuite#621')
-    expect(billingLinkRollout).toContain('If any condition is missing, preserve the rollback-compatible code and verifier')
-    expect(billingLinkRollout).not.toContain('0025_remove_etebase_session_verifier.sql')
+  it('documents the proof-only Billing identity path', () => {
+    expect(billingLinkRollout).toContain('ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY')
+    expect(billingLinkRollout).toContain('/health/link-proof')
+    expect(billingLinkRollout).toContain('fail closed')
+    expect(billingLinkRollout).toContain('## Status proofs')
+    expect(billingLinkRollout).toContain('have been removed')
+    expect(billingLinkRollout).not.toContain('ETEBASE_LEGACY_BEARER_ROLLOUT_ENABLED')
+    expect(billingLinkRollout).not.toContain('0025_retain_etebase_session_verifier.sql')
+    expect(billingLinkRollout).not.toContain('silent-suite/silentsuite#621')
   })
 
   it.each([

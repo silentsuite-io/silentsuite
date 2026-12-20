@@ -191,15 +191,6 @@ def proof_ready(x_etebase_billing_key: str | None = Header(default=None)):
     return {"ready": True}
 
 
-@billing_link_router.get("/billing-identity/", response_model=IdentityOut)
-@django_db_cleanup_decorator
-def legacy_identity(user: UserType = Depends(get_authenticated_user)):
-    # Temporary production rollout escape hatch.  It is intentionally opt-in.
-    if os.environ.get("ETEBASE_LEGACY_BEARER_IDENTITY_ROLLOUT_ENABLED") != "true":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    return IdentityOut(username=user.username, email=user.email)
-
-
 # ---- Hosted login email change. The web app signs the request with the current login key;
 # Billing (machine key) binds it to its account, mails the new address, and commits on
 # confirmation. Only the server renames the login. Errors are JSON `{"code": ...}`.

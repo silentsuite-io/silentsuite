@@ -517,20 +517,11 @@ def test_readiness_requires_machine_key(monkeypatch):
     ).json() == {"ready": True}
 
 
-def test_legacy_identity_is_disabled_by_default(user_factory, monkeypatch):
-    monkeypatch.delenv("ETEBASE_LEGACY_BEARER_IDENTITY_ROLLOUT_ENABLED", raising=False)
-    user = user_factory(username="proof-user", email="proof@example.com")
-    _, client = make_client(user)
-
-    assert client.get("/api/v1/billing/billing-identity/").status_code == 404
-
-
-def test_legacy_identity_requires_explicit_rollout_flag(user_factory, monkeypatch):
+def test_retired_bearer_identity_route_is_gone_even_with_old_flag(user_factory, monkeypatch):
+    # Billing identifies accounts only through single-use link proofs. The old bearer
+    # identity route and its rollout flag are retired; setting the flag must not revive it.
     monkeypatch.setenv("ETEBASE_LEGACY_BEARER_IDENTITY_ROLLOUT_ENABLED", "true")
     user = user_factory(username="proof-user", email="proof@example.com")
     _, client = make_client(user)
 
-    response = client.get("/api/v1/billing/billing-identity/")
-
-    assert response.status_code == 200
-    assert response.json() == {"username": "proof-user", "email": "proof@example.com"}
+    assert client.get("/api/v1/billing/billing-identity/").status_code == 404
