@@ -3823,6 +3823,32 @@ describe('unfinished paid signup', () => {
       useAuthStore.getState().retirePaidSignupRecoveryIdentity('')
       expect(persistedPaidSignupIdentities()).toHaveLength(1)
     })
+
+    it('keeps a successor checkpoint held in memory when only the stale stored one matches', () => {
+      const staleKey = crypto.randomUUID()
+      const successorKey = crypto.randomUUID()
+      const email = 'successor@example.test'
+      sessionStorage.setItem('silentsuite-signup-redirect-state', JSON.stringify({
+        pendingSignup: { email, paymentSessionToken: 'S'.repeat(43), paymentSessionRequestKey: staleKey },
+        selectedInterval: 'annual', savedAt: Date.now(),
+      }))
+      useAuthStore.setState({ pendingSignup: { email, paymentSessionToken: 'N'.repeat(43), paymentSessionRequestKey: successorKey } })
+      // Storage is down while the successor is saved, so the stale checkpoint stays behind.
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
+      const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('SecurityError') })
+      useAuthStore.getState().saveSignupStateForRedirect('annual')
+      setItem.mockRestore()
+      removeItem.mockRestore()
+      expect(useAuthStore.getState().signupRecoveryDurability).toBe('memory-only')
+
+      useAuthStore.getState().retirePaidSignupRecoveryIdentity(staleKey)
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).toBeNull()
+      expect(useAuthStore.getState().signupRecoveryDurability).toBe('memory-only')
+
+      // The successor is still there for the next publication to persist.
+      useAuthStore.getState().saveSignupStateForRedirect()
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).toContain(successorKey)
+    })
   })
 })
 

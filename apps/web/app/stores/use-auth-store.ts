@@ -439,9 +439,12 @@ class SignupRedirectCheckpoint {
 
   /** Clear only a checkpoint that carries this exact payment recovery key. */
   clearIfRequestKey(requestKey: string) {
-    const stored = this.read()
-    if (this.current?.pendingSignup.paymentSessionRequestKey === requestKey
-      || stored?.pendingSignup.paymentSessionRequestKey === requestKey) this.clear()
+    // Memory and storage are checked separately: after a storage outage they can
+    // hold different attempts, and a successor must survive its predecessor's retirement.
+    if (this.current?.pendingSignup.paymentSessionRequestKey === requestKey) this.resetMemory()
+    if (this.read()?.pendingSignup.paymentSessionRequestKey === requestKey) {
+      try { sessionStorage.removeItem(REDIRECT_SIGNUP_STATE_KEY) } catch { /* best effort */ }
+    }
   }
 
   restore(retain: boolean): RedirectSignupState | null {

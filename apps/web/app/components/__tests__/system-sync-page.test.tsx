@@ -74,22 +74,78 @@ it('offers permission repair and refreshes the contacts tab on return', async ()
   expect(screen.queryByText(/Last successful sync/)).toBeNull()
 })
 
-it('pages only the same snapshot and replaces old names on a dashboard change', async () => {
-  let revision = 1
-  const commands = install(command => {
+// Answers like the device: one name per page, and a stale revision restarts at the first page.
+function device(state: { revision: number; total: number }) {
+  return install(command => {
     if (command.operation !== 'readSystemSync') throw new Error()
-    const offset = command.args.offset
-    return { ...sample, offset, revision, total: 2, collections: [{ ...sample.collections[0], name: revision + '-' + offset }] }
+    const offset = command.args.revision === state.revision ? command.args.offset : 0
+    return { ...sample, offset, revision: state.revision, total: state.total, collections: [{ ...sample.collections[0], name: state.revision + '-' + offset }] }
   })
+}
+const names = () => screen.getAllByRole('listitem').map(item => item.textContent)
+
+it('pages only the same snapshot and keeps the opened range through a dashboard change', async () => {
+  const state = { revision: 1, total: 3 }
+  const commands = device(state)
   renderWithIntl(<AndroidSystemSync type="calendar" />)
   fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
   expect(await screen.findByText('1-1')).toBeInTheDocument()
-  expect(screen.getByText('1-0')).toBeInTheDocument()
   expect(commands[1].args).toEqual({ type: 'calendar', revision: 1, offset: 1 })
-  revision++
+  state.revision++
+  act(() => { window.dispatchEvent(new Event('systemsyncchange')) })
+  expect(await screen.findByText('2-1')).toBeInTheDocument()
+  expect(names()).toEqual(['2-0Read only', '2-1Read only'])
+  expect(screen.getByRole('button', { name: 'Show more' })).toBeInTheDocument()
+})
+
+it('keeps Show more when a status update lands just after it', async () => {
+  const state = { revision: 1, total: 3 }
+  device(state)
+  renderWithIntl(<AndroidSystemSync type="calendar" />)
+  const more = await screen.findByRole('button', { name: 'Show more' })
+  act(() => {
+    fireEvent.click(more)
+    state.revision++
+    window.dispatchEvent(new Event('systemsyncchange'))
+  })
+  expect(await screen.findByText('2-1')).toBeInTheDocument()
+  expect(names()).toHaveLength(2)
+  expect(screen.queryByText('1-1')).toBeNull()
+  // A Show more sent with an old revision gets the new first page and still adds one page.
+  state.revision++
+  fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+  expect(await screen.findByText('3-2')).toBeInTheDocument()
+  expect(names()).toHaveLength(3)
+  expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+})
+
+it('shows only what is left when the list gets shorter', async () => {
+  const state = { revision: 1, total: 3 }
+  device(state)
+  renderWithIntl(<AndroidSystemSync type="calendar" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
+  expect(await screen.findByText('1-2')).toBeInTheDocument()
+  state.revision++
+  state.total = 1
   act(() => { window.dispatchEvent(new Event('systemsyncchange')) })
   expect(await screen.findByText('2-0')).toBeInTheDocument()
-  expect(screen.queryByText('1-1')).toBeNull()
+  expect(names()).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+})
+
+it('starts from the first page for another account', async () => {
+  const state = { revision: 1, total: 3 }
+  device(state)
+  const view = renderWithIntl(<AndroidSystemSync key="first" type="calendar" />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Show more' }))
+  expect(await screen.findByText('1-1')).toBeInTheDocument()
+  // Each account's page has its own key and device revisions, so nothing carries over.
+  state.revision = 7
+  view.rerender(<AndroidSystemSync key="second" type="calendar" />)
+  expect(await screen.findByText('7-0')).toBeInTheDocument()
+  expect(names()).toHaveLength(1)
+  expect(screen.queryByText('1-0')).toBeNull()
 })
 
 it('distinguishes a missing task provider from missing collection data', async () => {

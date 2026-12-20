@@ -438,6 +438,51 @@ def test_a_rolled_back_pass_can_still_sign_up(client, required, login_pubkey, us
     assert pass_row(value).consumed_at is not None
 
 
+@pytest.fixture
+def hosted_on(monkeypatch):
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_URL", "http://billing.invalid/internal/hosted-access")
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_TOKEN", "a" * 64)
+
+
+def test_hosted_signup_writes_a_legacy_marker_with_the_account(client, required, hosted_on, login_pubkey, user_salt):
+    # A signup that never reaches Billing must still have a marker: without one Sync answers 503.
+    from etebase_server.django.models import HostedAccount
+
+    response = signup(client, login_pubkey, user_salt, passes=[issued(client)])
+
+    assert response.status_code == SIGNED_UP, response.content[:300]
+    marker = HostedAccount.objects.get(user=User.objects.get(username=EMAIL))
+    assert (marker.legacy, marker.revision) == (True, 0)
+
+
+def test_signup_writes_no_marker_while_the_integration_is_off(client, required, login_pubkey, user_salt, monkeypatch):
+    # Before activation the one-time snapshot requires an empty marker table.
+    from etebase_server.django.models import HostedAccount
+
+    monkeypatch.delenv("ETEBASE_HOSTED_PLAN_URL", raising=False)
+    monkeypatch.delenv("ETEBASE_HOSTED_PLAN_TOKEN", raising=False)
+
+    assert signup(client, login_pubkey, user_salt, passes=[issued(client)]).status_code == SIGNED_UP
+    assert HostedAccount.objects.count() == 0
+
+
+def test_a_failed_marker_write_rolls_back_the_account_and_the_pass(
+    client, required, hosted_on, login_pubkey, user_salt, monkeypatch
+):
+    from etebase_server.django.models import HostedAccount
+
+    value = issued(client)
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("marker write failed")
+
+    monkeypatch.setattr(HostedAccount.objects, "create", fail)
+
+    assert signup(client, login_pubkey, user_salt, passes=[value]).status_code == 500
+    assert User.objects.count() == 0
+    assert pass_row(value).consumed_at is None
+
+
 # ---------------------------------------------------------------------------
 # Mode and configuration
 # ---------------------------------------------------------------------------

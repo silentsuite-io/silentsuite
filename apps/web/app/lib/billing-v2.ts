@@ -674,7 +674,8 @@ function isUnfinishedSignupCheckout(value: unknown): value is UnfinishedSignupCh
   const predecessor = value.predecessor
   return isObject(predecessor) && hasExactKeys(predecessor, ['authorityId', 'requestKey', 'invoiceId'])
     && isUuid(predecessor.authorityId) && isUuid(predecessor.requestKey)
-    && typeof predecessor.invoiceId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(predecessor.invoiceId)
+    // Same bounds as Billing's schema (1 to 128 characters, counted as code points); it is sent back verbatim on release.
+    && typeof predecessor.invoiceId === 'string' && [...predecessor.invoiceId].length >= 1 && [...predecessor.invoiceId].length <= 128
 }
 
 /** Read-only: which earlier checkout, if any, holds this email. Starts and releases nothing. */

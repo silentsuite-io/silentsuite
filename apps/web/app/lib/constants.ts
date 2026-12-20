@@ -25,12 +25,6 @@ export const COOKIE_MAX_AGE_SELF_HOSTED = 7 * 24 * 60 * 60
 /** Hosted admin cookie lifetime: 15 minutes */
 export const COOKIE_MAX_AGE_HOSTED = 15 * 60
 
-// ── UI toast / feedback durations (ms) ──────────────────────────────────
-export const TOAST_DURATION_MS = 5_000
-export const COPY_FEEDBACK_MS = 2_000
-export const PHASE_TRANSITION_MS = 2_500
-export const UNDO_TOAST_MS = 5_000
-
 // ── Notification scheduler ──────────────────────────────────────────────
 export const NOTIFICATION_LOOKAHEAD_MS = MS_PER_DAY
 export const NOTIFICATION_MAX_FUTURE_MS = 14 * MS_PER_DAY

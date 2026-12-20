@@ -1547,6 +1547,10 @@ class Etebase:
                 done, stoken = self._apply_collection_list_page(col_mgr, col_list)
 
     def _apply_collection_list_page(self, col_mgr, col_list):
+        # Drop cached DAV UIDs of collections this page removes. Imported here
+        # because the DAV storage layer imports this module.
+        from ..radicale.storage import forget_rendered_uids
+
         with self._mutation_session_guard():
             with db.database_proxy.atomic("IMMEDIATE"):
                 collections = list(col_list.data)
@@ -1622,6 +1626,7 @@ class Etebase:
                         models.DavUnresolvedItem.delete().where(
                             models.DavUnresolvedItem.collection == collection
                         ).execute()
+                        forget_rendered_uids(collection.id)
 
                 for col_uid in col_list.removed_memberships:
                     try:
@@ -1652,6 +1657,7 @@ class Etebase:
                         models.ItemEntity.delete().where(
                             models.ItemEntity.collection == collection
                         ).execute()
+                        forget_rendered_uids(collection.id)
                     except models.CollectionEntity.DoesNotExist:
                         pass
 
