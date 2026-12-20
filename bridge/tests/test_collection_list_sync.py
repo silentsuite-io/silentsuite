@@ -16,6 +16,7 @@ from silentsuite_bridge.local_cache import (
     db,
     models,
 )
+from silentsuite_bridge.radicale import storage
 
 
 def _database(path):
@@ -267,6 +268,8 @@ def test_removed_membership_tombstones_only_exact_collection(tmp_path):
         remote_uid="remote-retired",
         eb_item=b"unresolved-item",
     )
+    storage._RENDERED_UIDS[keep.id] = (None, {keep_item.id: (b"digest", "keep-contact")})
+    storage._RENDERED_UIDS[retired.id] = (None, {retired_item.id: (b"digest", "retired-contact")})
     page = MagicMock(
         data=[],
         removed_memberships=["contacts-retired"],
@@ -279,6 +282,7 @@ def test_removed_membership_tombstones_only_exact_collection(tmp_path):
 
     service.sync_collection_list()
 
+    assert set(storage._RENDERED_UIDS) == {keep.id}
     assert models.CollectionEntity.get_by_id(keep.id).deleted is False
     assert models.ItemEntity.get_by_id(keep_item.id).deleted is False
     assert models.HrefMapper.get_by_id(keep_item.id).href == "keep-contact.vcf"
@@ -287,6 +291,35 @@ def test_removed_membership_tombstones_only_exact_collection(tmp_path):
     assert models.DavUnresolvedItem.select().where(
         models.DavUnresolvedItem.collection == retired
     ).count() == 0
+
+
+def test_remote_collection_deletion_drops_cached_dav_uids(tmp_path):
+    database = _database(tmp_path / "remote-deletion-uids.sqlite")
+    user = models.User.create(username="books@example.test", stoken="before")
+    keep = models.CollectionEntity.create(
+        local_user=user, uid="contacts-keep", eb_col=b"keep-cache"
+    )
+    removed = models.CollectionEntity.create(
+        local_user=user, uid="contacts-removed", eb_col=b"removed-cache"
+    )
+    storage._RENDERED_UIDS[keep.id] = (None, {1: (b"digest", "keep-contact")})
+    storage._RENDERED_UIDS[removed.id] = (None, {2: (b"digest", "removed-contact")})
+    tombstone = _remote_collection("contacts-removed", stoken="remote-tombstone")
+    tombstone.deleted = True
+    manager = MagicMock()
+    manager.list.return_value = MagicMock(
+        data=[tombstone],
+        removed_memberships=[],
+        done=True,
+        stoken="after-tombstone",
+    )
+    manager.cache_save.return_value = b"remote-tombstone-cache"
+    service = _service(database, user, manager)
+
+    service.sync_collection_list()
+
+    assert models.CollectionEntity.get_by_id(removed.id).deleted is True
+    assert set(storage._RENDERED_UIDS) == {keep.id}
 
 
 def test_removed_membership_preserves_pending_item_and_marks_collection_dirty(

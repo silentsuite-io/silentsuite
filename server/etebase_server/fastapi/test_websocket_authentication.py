@@ -375,6 +375,16 @@ class TestWebsocketTicketLifetime:
         assert close_code == status.WS_1008_POLICY_VIOLATION
         assert fake_redis.subscriptions == []
 
+    def test_value_that_is_not_a_ticket_never_reaches_redis(self, ws_client, fake_redis, membership):
+        fake_redis.store[b"unrelated-key"] = b"kept"
+
+        close_code, frame = _connect(ws_client, "unrelated-key")
+
+        assert frame is None
+        assert close_code == status.WS_1008_POLICY_VIOLATION
+        assert fake_redis.store == {b"unrelated-key": b"kept"}
+        assert fake_redis.transactions == []
+
     def test_websocket_is_refused_when_redis_is_not_configured(self, ws_client, fake_redis, monkeypatch):
         from etebase_server.fastapi.redis import redisw
 

@@ -7,7 +7,6 @@ export type CampaignParams = Partial<{
   utm_campaign: 'beta-2026-q2' | 'other_campaign'
 }>
 
-export type ReferrerCategory = 'direct' | 'search' | 'social' | 'github' | 'known_partner' | 'other'
 
 // Baseline pageviews are deliberately property-free: a Plausible site property
 // allowlist can discard every pageview that carries an unapproved custom property,
@@ -181,9 +180,7 @@ function hasNonCanonicalAuthoritySyntax(raw: string): boolean {
   return !authority || !isCanonicalDnsAuthority(authority)
 }
 
-type ReferrerMatch = { category: ReferrerCategory, referrer: CanonicalReferrer }
-
-function matchReferrer(raw: string): ReferrerMatch | undefined {
+export function canonicalizeReferrer(raw: string): CanonicalReferrer | undefined {
   if (!raw) return undefined
   if (hasNonCanonicalRawSyntax(raw)) return undefined
   try {
@@ -191,37 +188,23 @@ function matchReferrer(raw: string): ReferrerMatch | undefined {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
     const host = url.hostname.toLowerCase()
     if (url.username || url.password || hasExplicitPort(raw) || hasNonCanonicalAuthoritySyntax(raw) || host === 'localhost' || host.includes(':') || /^\d+(?:\.\d+){3}$/.test(host) || host.includes('xn--')) return undefined
-    if (GOOGLE_SEARCH_DOMAINS.some((domain) => hostMatches(host, domain))) return { category: 'search', referrer: 'https://www.google.com/' }
-    if (hostMatches(host, 'bing.com')) return { category: 'search', referrer: 'https://www.bing.com/' }
-    if (hostMatches(host, 'duckduckgo.com')) return { category: 'search', referrer: 'https://duckduckgo.com/' }
-    if (hostMatches(host, 'search.brave.com')) return { category: 'search', referrer: 'https://search.brave.com/' }
-    if (hostMatches(host, 'ecosia.org')) return { category: 'search', referrer: 'https://www.ecosia.org/' }
-    if (hostMatches(host, 'x.com') || hostMatches(host, 'twitter.com') || host === 't.co') return { category: 'social', referrer: 'https://x.com/' }
-    if (hostMatches(host, 'reddit.com') || host === 'redd.it') return { category: 'other', referrer: 'https://www.reddit.com/' }
-    if (hostMatches(host, 'github.com')) return { category: 'github', referrer: 'https://github.com/' }
-    if (host === 'mastodon.social') return { category: 'social', referrer: 'https://mastodon.social/' }
-    if (hostMatches(host, 'bsky.app')) return { category: 'social', referrer: 'https://bsky.app/' }
-    if (hostMatches(host, 'alternativeto.net')) return { category: 'known_partner', referrer: 'https://alternativeto.net/' }
-    if (hostMatches(host, 'privacyguides.org')) return { category: 'known_partner', referrer: 'https://www.privacyguides.org/' }
-    if (host === 'news.ycombinator.com') return { category: 'other', referrer: 'https://news.ycombinator.com/' }
+    if (GOOGLE_SEARCH_DOMAINS.some((domain) => hostMatches(host, domain))) return 'https://www.google.com/'
+    if (hostMatches(host, 'bing.com')) return 'https://www.bing.com/'
+    if (hostMatches(host, 'duckduckgo.com')) return 'https://duckduckgo.com/'
+    if (hostMatches(host, 'search.brave.com')) return 'https://search.brave.com/'
+    if (hostMatches(host, 'ecosia.org')) return 'https://www.ecosia.org/'
+    if (hostMatches(host, 'x.com') || hostMatches(host, 'twitter.com') || host === 't.co') return 'https://x.com/'
+    if (hostMatches(host, 'reddit.com') || host === 'redd.it') return 'https://www.reddit.com/'
+    if (hostMatches(host, 'github.com')) return 'https://github.com/'
+    if (host === 'mastodon.social') return 'https://mastodon.social/'
+    if (hostMatches(host, 'bsky.app')) return 'https://bsky.app/'
+    if (hostMatches(host, 'alternativeto.net')) return 'https://alternativeto.net/'
+    if (hostMatches(host, 'privacyguides.org')) return 'https://www.privacyguides.org/'
+    if (host === 'news.ycombinator.com') return 'https://news.ycombinator.com/'
     return undefined
   } catch {
     return undefined
   }
-}
-
-export function classifyReferrer(raw: string): ReferrerCategory | undefined {
-  if (!raw) return 'direct'
-  try {
-    new URL(raw)
-    return matchReferrer(raw)?.category ?? 'other'
-  } catch {
-    return undefined
-  }
-}
-
-export function canonicalizeReferrer(raw: string): CanonicalReferrer | undefined {
-  return matchReferrer(raw)?.referrer
 }
 
 export function buildSignupPageviewPayload(rawUrl: string, rawReferrer: string): SignupPageviewPayload {

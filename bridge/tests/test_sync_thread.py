@@ -168,6 +168,39 @@ class TestSyncThreadRun:
     @patch("silentsuite_bridge.radicale.storage.etesync_for_user")
     @patch("silentsuite_bridge.radicale.storage.update_status")
     @patch("silentsuite_bridge.radicale.storage.log_sync_event")
+    def test_run_skips_turned_off_birthdays_calendar_in_count(self, mock_log, mock_status, mock_etesync_ctx):
+        """The dashboard counts the calendars DAV discovery lists: a retired Birthdays one is hidden."""
+
+        def journal(col_type, content=b""):
+            return MagicMock(col_type=col_type, col=MagicMock(content=content))
+
+        retired = b'{"type":"silentsuite.birthdays","v":1,"state":"retired"}'
+        active = b'{"type":"silentsuite.birthdays","v":1,"state":"active"}'
+        mock_etesync = MagicMock()
+        mock_etesync.list.return_value = [
+            journal("etebase.vevent"),
+            journal("etebase.vevent", active),
+            journal("etebase.vevent", retired),
+            journal("etebase.vcard"),
+        ]
+        mock_etesync_ctx.return_value.__enter__ = MagicMock(return_value=(mock_etesync, False))
+        mock_etesync_ctx.return_value.__exit__ = MagicMock(return_value=False)
+
+        t = SyncThread("user@test.com", daemon=True)
+        t.interval = 0.05
+        t.start()
+        try:
+            time.sleep(0.2)
+            mock_status.assert_any_call(
+                "connected", collections={"calendars": 2, "contacts": 1, "tasks": 0}, account="user@test.com"
+            )
+        finally:
+            t.stop()
+            t.join(1)
+
+    @patch("silentsuite_bridge.radicale.storage.etesync_for_user")
+    @patch("silentsuite_bridge.radicale.storage.update_status")
+    @patch("silentsuite_bridge.radicale.storage.log_sync_event")
     def test_collection_enumeration_failure_cannot_publish_success(
         self, mock_log, mock_status, mock_etesync_ctx
     ):

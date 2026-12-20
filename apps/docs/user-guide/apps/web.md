@@ -89,7 +89,7 @@ Once you have opened SilentSuite online, the browser keeps a copy of each app pa
 
 The copy is the app itself: it holds none of your events, contacts, tasks or notes, and no account details, so logging out leaves it in place, together with the times pages were last saved to it or opened from it. To open your account offline, the browser must still hold your sign-in ([What a Signed-In Browser Keeps](../encryption-explained.md#what-a-signed-in-browser-keeps) says when it does). Unless you [keep an offline copy](#keep-an-offline-copy-experimental) of your data, your items appear once the app reaches the server again. After an update, or when you change the language, the browser fetches the kept pages again in the background.
 
-On a self-hosted server, this needs HTTPS: browsers keep pages for offline use only on a secure connection, which plain HTTP is not except on `localhost`.
+On a self-hosted server, this needs the address you open SilentSuite at to use HTTPS: browsers keep pages for offline use only on a secure connection, which plain HTTP is not except on `localhost`.
 
 ### Keep an Offline Copy (Experimental)
 
@@ -101,10 +101,10 @@ Before you turn it on, read [who can read the copy](../encryption-explained.md#t
 2. Turn on **Keep an offline copy on this device**.
 3. Wait for **Offline copy ready.**
 
-- **Where the switch appears:** the browser must remember your sign-in. On the hosted service, sign in with **Keep me signed in on this device** selected. On a self-hosted server, the browser remembers it without asking if the server uses HTTPS or is on `localhost`.
+- **Where the switch appears:** the browser must remember your sign-in. On the hosted service, sign in with **Keep me signed in on this device** selected. On a self-hosted server, the browser remembers it without asking if the address you open SilentSuite at uses HTTPS or is on `localhost`.
 - **Self-hosted servers:** the switch needs SilentSuite's own server. A server without that support gives **Could not save an offline copy. Check your connection and browser storage, then try again.**
 - **What it holds:** your calendar events, tasks and contacts, and your notes while [Notes](../notes.md#turn-on-notes) is on.
-- **Pages:** turning it on also saves the Calendar, Tasks, Contacts, Notes and Experimental settings pages for offline use, including ones you have not opened.
+- **Pages:** turning it on also saves the Calendar, Tasks, Contacts, Notes and Experimental settings pages for offline use, including ones you have not opened. **Offline copy ready.** covers only your data: the browser fetches these pages separately in the background, so if you disconnect right away, a page you have not opened yet may still need a connection. A page it could not fetch is tried again the next time SilentSuite opens online.
 - **Read-only:** after you open or reload the app, the copy shows first and you can't change it until the server has answered. Without a connection, it stays read-only.
 - **Changes made before a reload:** a note edit that is waiting to sync still shows after the reload, and is sent when you reconnect. See [Offline](../notes.md#offline) in the Notes guide.
 - **Age:** the data can be out of date. Once every section is saved, **Settings → Experimental** shows **Last synced** with the time of the oldest one.

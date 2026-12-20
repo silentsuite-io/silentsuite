@@ -93,7 +93,7 @@ How long it opens without a connection:
   - Opening SilentSuite after that with no connection signs you out and removes the copy. Changes waiting to sync are kept, as at any session end.
   - If the connection is only so slow that the check times out, you are signed out but the copy stays on the device.
   - These are checks the app makes when it runs. Nothing erases the copy while SilentSuite stays closed.
-  - Someone who has the device can get past the limit, for example by turning its clock back before opening SilentSuite. Don't count on it to protect a lost or stolen device.
+  - Someone who has the device can get past the limit, for example by setting its clock back to a time within the seven days after the last check before opening SilentSuite. A time before that check does not open the copy. Don't count on it to protect a lost or stolen device.
 - **Self-hosted server:** there is no time limit.
 
 How to remove it:

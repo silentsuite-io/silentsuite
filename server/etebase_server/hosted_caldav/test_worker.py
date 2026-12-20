@@ -360,3 +360,75 @@ def test_batch_preserves_last_good_checkpoint_on_retry(auth, monkeypatch):
     assert len(calls) == 3
     assert keys.unseal(source)["stage"]["data"]["pending"] == ["last"]
     assert source.next_poll > timezone.now() + timedelta(seconds=80)
+
+
+def test_only_the_selected_calendar_syncs_and_disconnect_stops_requests(auth, monkeypatch):
+    home = "https://dav.example.org/home/"
+    team, personal = home + "team/", home + "personal/"
+    choices = [
+        dict(candidate(), collection=team, label="Team"),
+        dict(candidate(), collection=personal, label="Personal"),
+    ]
+
+    def event(summary):
+        return {"href": "shared.ics", "etag": f'"{summary}"', "ics": f"synthetic {summary}",
+                "rights": ["read", "update", "delete"]}
+
+    remote = {team: [event("team-1")], personal: [event("personal-1")]}
+    requests = []
+
+    def discover(credentials, *, guard):
+        guard()
+        requests.append("discover")
+        return choices
+
+    def poll(profile, previous, stage, *, guard):
+        guard()
+        collection = profile["candidate"]["collection"]
+        requests.append(collection)
+        return {"done": True, "resources": remote[collection], "candidate": profile["candidate"], "token": "t"}
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unexpected provider exchange")
+
+    monkeypatch.setattr(provider, "discover", discover)
+    monkeypatch.setattr(provider, "snapshot", poll)
+    for name in ("prepare", "dispatch", "reconcile"):
+        monkeypatch.setattr(provider, name, unexpected)
+
+    request = dispatch("discover", *auth, test_control.LOGIN)
+    step()
+    found = dispatch("discovery", *auth, request)["candidates"]
+    assert sorted(choice["label"] for choice in found) == ["Personal", "Team"]
+    selected = next(choice["candidateId"] for choice in found if choice["label"] == "Team")
+    [source_id] = dispatch("connect", *auth, {
+        **request, "requestId": str(uuid4()), "selections": [{"candidateId": selected, "consent": "read"}],
+    })["sourceIds"]
+    assert Source.objects.count() == 1 and Job.objects.filter(source__isnull=False).count() == 1
+    step()
+
+    def visible():
+        page = dispatch("changes", *auth, {"epoch": 1, "sinceRevision": 0}, source_id)
+        return sorted(row["ics"] for row in page["upserts"])
+
+    assert visible() == ["synthetic team-1"]
+
+    # Both remote calendars change before the next refresh.
+    remote[team] = [event("team-2"), dict(event("team-3"), href="added.ics")]
+    remote[personal] = [event("personal-2"), dict(event("personal-3"), href="added.ics")]
+    step()
+    assert visible() == ["synthetic team-2", "synthetic team-3"]
+    assert requests == ["discover", team, team]
+    assert all("personal" not in keys.unseal(row)["ics"] for row in Resource.objects.all())
+
+    # The next refresh is already claimed when the owner disconnects.
+    Job.objects.update(due_at=timezone.now() - timedelta(seconds=1))
+    ticket = worker.claim()
+    assert ticket and str(ticket.source_id) == str(source_id)
+    assert dispatch("disconnect", *auth, {"epoch": 1}, source_id) == {"state": "disconnected", "unknown": False}
+    worker.process(ticket)
+    Job.objects.update(due_at=timezone.now() - timedelta(seconds=1))
+    assert worker.claim() is None
+    worker.cleanup()
+    assert requests == ["discover", team, team]
+    assert not any(model.objects.exists() for model in (Source, Resource, Job, Operation))

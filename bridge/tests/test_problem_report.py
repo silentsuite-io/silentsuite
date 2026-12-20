@@ -913,7 +913,7 @@ def test_bridge_activity_records_completed_failed_and_confirmed_recovery(monkeyp
     service = MagicMock()
     service.sync_report_stage = "collection_sync"
     service.sync_report_service = "contacts"
-    service.list.return_value = [SimpleNamespace(col_type="etebase.vcard")]
+    service.list.return_value = [SimpleNamespace(col_type="etebase.vcard", col=SimpleNamespace(content=b""))]
     _bind_test_session(monkeypatch, PRIVATE_EMAIL, service)
     assert _observe_worker(PRIVATE_EMAIL)["state"] == "succeeded"
     service.sync.side_effect = RuntimeError(PRIVATE_NAME)

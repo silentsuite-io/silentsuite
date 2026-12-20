@@ -469,6 +469,7 @@ def _prepare_server_start(open_browser=True):
 
 def _initial_status_check():
     """Run an initial Etebase sync and update dashboard status at startup."""
+    from . import birthdays
     from .radicale.creds import Credentials
     from .radicale.etesync_cache import etesync_for_user
     from .web import log_sync_event, update_status
@@ -488,6 +489,9 @@ def _initial_status_check():
                 etesync.sync()
                 collections = {"calendars": 0, "contacts": 0, "tasks": 0}
                 for col in etesync.list():
+                    # Count what DAV discovery lists: a turned-off Birthdays calendar is hidden.
+                    if birthdays.is_retired_birthdays_collection(col.col):
+                        continue
                     if col.col_type == "etebase.vevent":
                         collections["calendars"] += 1
                     elif col.col_type == "etebase.vcard":

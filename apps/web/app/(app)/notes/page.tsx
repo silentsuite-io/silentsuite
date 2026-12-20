@@ -293,7 +293,9 @@ const NoteRow = memo(function NoteRow({ note, notebook, selected, dateLabel, tab
             <span className="min-w-0 truncate text-sm font-medium text-[rgb(var(--foreground))]">
               {note.title.trim() || t('untitled')}
             </span>
-            <time dateTime={isValidDate(note.updated_at) ? note.updated_at.toISOString() : undefined} className="shrink-0 text-[11px] text-[rgb(var(--muted))]">
+            {/* leading-4 fixes the line height, so a browser minimum font size cannot make the row
+                taller than the 3.75rem size the list assumes for rows it has not shown yet. */}
+            <time dateTime={isValidDate(note.updated_at) ? note.updated_at.toISOString() : undefined} className="shrink-0 text-[11px] leading-4 text-[rgb(var(--muted))]">
               {dateLabel}
             </time>
           </div>
@@ -1432,12 +1434,13 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       // keeps the focus and the sheet. A name field saves on blur, so the title taking focus would
       // save half a name, and closing the sheet fires no blur and drops the name or the question.
       // An empty field without focus is one whose notebook is still being created.
-      // A pick from the header's notebook list left the sidebar before it, so it takes the title.
-      const panelInUse = rowNotebookId !== undefined && !fromList && (
-        document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
+      // New note and the header's notebook list left the sidebar before the create, so a name
+      // without focus there was left behind and the title takes over; one typed while the create
+      // ran has the focus, and keeps it like a row's.
+      const fromHeader = rowNotebookId === undefined || fromList
+      const panelInUse = document.querySelector('[data-notebook-panel] [aria-modal="true"]') !== null
         || Array.from(document.querySelectorAll<HTMLInputElement>('[data-notebook-panel] input[type="text"]'))
-          .some((field) => field.value !== '' || field === document.activeElement)
-      )
+          .some((field) => field === document.activeElement || (!fromHeader && field.value !== ''))
       if (rowNotebookId) {
         showRowNotebook()
         // On a phone the notebooks sheet covers the editor.
