@@ -55,7 +55,7 @@ def test_runner_upgrades_busybox_offline_from_checksum_pinned_alpine_packages():
     expected_sources = [
         f"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/{apk_arch}/{package}-{version}.apk /{target_arch}/{package}.apk"
         # Alpine publishes new package revisions separately for each architecture.
-        for target_arch, apk_arch, version in (("amd64", "x86_64", "1.37.0-r35"), ("arm64", "aarch64", "1.37.0-r32"))
+        for target_arch, apk_arch, version in (("amd64", "x86_64", "1.37.0-r35"), ("arm64", "aarch64", "1.37.0-r35"))
         for package in ("busybox", "busybox-binsh", "ssl_client")
     ]
     assert len(adds) == len(expected_sources)
