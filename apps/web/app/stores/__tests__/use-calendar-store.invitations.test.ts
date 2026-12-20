@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { deserializeCalendarEvent, readInvitation, withInvitation, occurrenceInvitation } from '@silentsuite/core'
+import { buildInvitationIcs, deserializeCalendarEvent, invitationOverrides, readInvitation, withInvitation, withOccurrenceOverride, occurrenceInvitation } from '@silentsuite/core'
+import { hostedEventFields } from '@/app/lib/event-invitations/hosted'
 import type { CalendarEvent } from '@silentsuite/core'
 import { useCalendarStore } from '../use-calendar-store'
 
@@ -151,6 +152,67 @@ describe('an invited series', () => {
     expect(block).toContain('TRIGGER:-PT1H')
     expect(block).toContain('X-TEXT:kept')
     expect(block).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270329T090000')
+  })
+
+  describe('moving the whole series moves its changed dates with it', () => {
+    const slot = new Date('2027-03-22T08:00:00Z') // 09:00 Berlin
+    const moved = new Date('2027-03-22T09:00:00Z') // 10:00 Berlin
+
+    async function moveSeries(dateGuests: string[]) {
+      const series = { ...invitedSeries(), unknownProperties: withInvitation(['CLASS:PRIVATE'], { organizer: ORGANIZER, guests: ['a@example.com', 'b@example.com'], sequence: 1, stamp: STAMP }) }
+      const date = {
+        ...series, recurrenceRule: null, startDate: slot, endDate: new Date('2027-03-22T09:00:00Z'),
+        unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: dateGuests, sequence: 2, stamp: STAMP, keepEmpty: true }),
+      }
+      useCalendarStore.setState({ events: [single(), { ...series, ...withOccurrenceOverride(series, slot, date) }] })
+      let content = ''
+      etebaseMock.state.updateItem.mockImplementation(async (_t, _id, written, options) => {
+        content = written
+        options?.onSaved?.('rev-4')
+        return 'remote'
+      })
+      const result = await useCalendarStore.getState().updateRecurringEvent(
+        'series-item',
+        { startDate: new Date('2027-03-15T09:00:00Z'), endDate: new Date('2027-03-15T10:00:00Z') },
+        'all',
+        new Date('2027-03-15T08:00:00Z'),
+      )
+      expect(result).toBe('saved')
+      const saved = deserializeCalendarEvent(content)
+      expect(saved.overrides).toHaveLength(1)
+      const block = saved.overrides![0]!
+      expect(block).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270322T100000')
+      // The date's own start is left as it was.
+      expect(block).toContain('DTSTART;TZID=Europe/Berlin:20270322T090000')
+      const request = (guest: string) => {
+        const input = {
+          method: 'REQUEST' as const, event: saved, organizer: ORGANIZER, guest, sequence: 3, stamp: STAMP,
+          includeDescription: false, overrides: invitationOverrides(saved, guest),
+        }
+        return { hosted: hostedEventFields(input), ics: buildInvitationIcs(input).split(/\r\n/) }
+      }
+      return { saved, request }
+    }
+
+    it('an emptied date: its EXDATE is the moved slot', async () => {
+      const { request } = await moveSeries([])
+      const { hosted, ics } = request('a@example.com')
+      expect(hosted.exdates).toEqual([{ local: '2027-03-22T10:00:00', tz: 'Europe/Berlin' }])
+      expect(hosted.overrides).toBeUndefined()
+      expect(ics.filter((line) => line.startsWith('EXDATE'))).toEqual(['EXDATE;TZID=Europe/Berlin:20270322T100000'])
+    })
+
+    it('a date with its own guests: they keep it, the others have the moved slot excluded', async () => {
+      const { saved, request } = await moveSeries(['a@example.com', 'c@example.com'])
+      expect(occurrenceInvitation(saved, moved).guests).toEqual(['a@example.com', 'c@example.com'])
+      const member = request('a@example.com')
+      expect(member.hosted.exdates).toBeUndefined()
+      expect(member.hosted.overrides?.map((o) => o.recurrenceId)).toEqual([{ local: '2027-03-22T10:00:00', tz: 'Europe/Berlin' }])
+      expect(member.ics).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270322T100000')
+      const other = request('b@example.com')
+      expect(other.hosted.exdates).toEqual([{ local: '2027-03-22T10:00:00', tz: 'Europe/Berlin' }])
+      expect(other.ics.filter((line) => line.startsWith('EXDATE'))).toEqual(['EXDATE;TZID=Europe/Berlin:20270322T100000'])
+    })
   })
 
   it('reports an unacknowledged edit of one date as queued', async () => {

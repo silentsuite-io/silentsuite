@@ -136,6 +136,7 @@ export {
   GUEST_VISIBLE_FIELDS,
   InvitationUnsupportedError,
   invitationSequence,
+  overridesMovedWith,
   applyGuestChanges,
 } from './models/event-invitation.js';
 export type {

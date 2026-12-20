@@ -11,7 +11,7 @@
  */
 import { escapeText, foldRetainedLine, parseProperty, topLevelProperty } from '../utils/ical-parser.js';
 import { resolveTimeZone, wallTimeInZone, zoneOffsetMs } from '../utils/zoned-time.js';
-import { fromVEvent, parseICalDateValue, toVEvent } from './calendar-event.js';
+import { fromVEvent, parseICalDateValue, shiftRecurrenceExclusions, toVEvent } from './calendar-event.js';
 import type { CalendarEvent } from './calendar-event.js';
 
 export const INVITATION_MARKER = 'X-SILENTSUITE-INVITE';
@@ -531,10 +531,47 @@ export function withOccurrenceOverride(series: CalendarEvent, instance: Date, oc
   // Stored overrides are unfolded lines, as the item reader keeps them.
   const lines = written.replace(/\r?\n[ \t]/g, '').split(/\r?\n/).filter((line) => line.length > 0);
   const others = (series.overrides ?? []).filter((block) => overrideRecurrenceId(series, block)?.getTime() !== instance.getTime());
-  return {
-    overrides: [...others, lines],
-    overridesForm: form.kind === 'date' ? 'date' : form.kind === 'zone' ? 'tzid' : 'utc',
-  };
+  return { overrides: [...others, lines], overridesForm: storedForm(form) };
+}
+
+function storedForm(form: TimeForm): CalendarEvent['overridesForm'] {
+  return form.kind === 'date' ? 'date' : form.kind === 'zone' ? 'tzid' : 'utc';
+}
+
+/**
+ * The changed dates of an invited series whose start moved from `before` to `after`: each
+ * override's RECURRENCE-ID moves with its slot, by the same steps as the series' EXDATEs, so a date
+ * keeps its own guests (or its emptied list) instead of naming a slot the series no longer has.
+ * Only that line is rewritten; the date's own DTSTART and fields stay. Undefined when nothing
+ * moved or the series changed between dates and times (the existing form handling applies).
+ */
+export function overridesMovedWith(before: CalendarEvent, after: CalendarEvent): Pick<CalendarEvent, 'overrides' | 'overridesForm'> | undefined {
+  if (!before.overrides?.length) return undefined;
+  let form: TimeForm;
+  try {
+    form = invitationTimeForm(after);
+    if (invitationTimeForm(before).kind === 'date' ? form.kind !== 'date' : form.kind === 'date') return undefined;
+  } catch {
+    return undefined;
+  }
+  let moved = false;
+  const overrides = before.overrides.map((block) => {
+    const at = overrideRecurrenceId(before, block);
+    let depth = 0;
+    const index = block.findIndex((line) => {
+      if (/^BEGIN:/i.test(line)) depth++;
+      else if (/^END:/i.test(line)) depth--;
+      else return depth === 1 && /^RECURRENCE-ID[;:]/i.test(line);
+      return false;
+    });
+    if (!at || index === -1) return block;
+    const shifted = shiftRecurrenceExclusions(before, before, after, [at])[0]!;
+    if (shifted.getTime() !== at.getTime()) moved = true;
+    const next = [...block];
+    next[index] = timeProperty('RECURRENCE-ID', shifted, form);
+    return next;
+  });
+  return moved ? { overrides, overridesForm: storedForm(form) } : undefined;
 }
 
 /** Every guest of a series: its own, and those invited to one of its dates only. */
