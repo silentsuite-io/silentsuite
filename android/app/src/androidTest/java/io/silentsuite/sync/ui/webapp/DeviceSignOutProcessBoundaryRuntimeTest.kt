@@ -19,7 +19,10 @@ import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
+import android.app.job.JobScheduler
 import io.silentsuite.sync.DepartingSession
+import io.silentsuite.sync.ServerSignOutRecords
+import io.silentsuite.sync.ServerSignOutRetry
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
@@ -61,6 +64,53 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         assertTrue(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_CREATION_ID, generation))
         manager.setUserData(account, AccountSettings.KEY_URI, "https://server.silentsuite.io/")
         if (session != null) manager.setUserData(account, AccountSettings.KEY_ETEBASE_SESSION, session)
+    }
+
+    private fun retryFile() = File(context.noBackupFilesDir, "server-sign-out.json")
+    private val goneName = "device-signout-boundary-gone@example.invalid"
+    private val jobs get() = context.getSystemService(JobScheduler::class.java)!!
+
+    @Test fun normalStartKeepsNoServerSignOutRetry() {
+        // Every earlier removal had no readable logout credential: nothing stored, nothing scheduled.
+        assertFalse(retryFile().exists())
+        assertNull(jobs.getPendingJob(ServerSignOutRetry.JOB_ID))
+    }
+
+    @Test fun retryRecordsWrittenThenKilled() {
+        removeRowsQuietly()
+        addRow("g9")
+        val until = System.currentTimeMillis() + ServerSignOutRecords.KEEP_MS
+        val gone = ServerSignOutRecords.Record(ExactAccountIdentity(App.accountType, goneName, "g8"),
+            "https://server.silentsuite.io/api/v1/", "Token gone-credential", until)
+        val retained = ServerSignOutRecords.Record(row("g9"), "https://server.silentsuite.io/api/v1/",
+            "Token retained-credential", until)
+        val json = JSONObject(ServerSignOutRetry.encode(listOf(gone, retained)))
+        json.getJSONArray("records").put(JSONObject().put("type", App.accountType).put("name", "malformed"))
+        // On-device org.json: the round trip keeps both valid records and skips the malformed sibling.
+        assertEquals(listOf(gone, retained), ServerSignOutRetry.decode(json.toString()))
+        assertEquals(emptyList<ServerSignOutRecords.Record>(), ServerSignOutRetry.decode("not json"))
+        retryFile().writeText(json.toString())
+        // The job is missing: the next real app start must schedule it again.
+        jobs.cancel(ServerSignOutRetry.JOB_ID)
+    }
+
+    @Test fun nextStartSendsOnlyTheRemovedGenerationsCredential() {
+        assertTrue(retryFile().exists())
+        val job = jobs.getPendingJob(ServerSignOutRetry.JOB_ID)
+        assertTrue(job != null && job.isPersisted && job.isPeriodic)
+        val sent = mutableListOf<String>()
+        // Past the grace period, before the cutoff: both records reach the generation guard.
+        ServerSignOutRetry.clock = { System.currentTimeMillis() + 2 * 60_000L }
+        try {
+            ServerSignOutRetry.runPass(context, send = { sent += it.authorization; true })
+        } finally {
+            ServerSignOutRetry.clock = System::currentTimeMillis
+        }
+        assertEquals(listOf("Token gone-credential"), sent)
+        assertFalse(retryFile().exists())
+        assertNull(jobs.getPendingJob(ServerSignOutRetry.JOB_ID))
+        assertTrue(rowPresent("g9"))
+        removeRowsQuietly()
     }
 
     private fun rowPresent(generation: String) = manager.getAccountsByType(App.accountType).any {
@@ -201,7 +251,8 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
     @Test fun authenticatorAllowanceInOneProcessNeverRevokesFromAnother() {
         removeRowsQuietly()
         addRow("g3", session = "boundary-session")
-        // An allowance is held in memory only; this process ends before any removal.
+        // No readable logout credential (SDK fallback): the allowance stores no retry, and this process ends
+        // before any removal.
         DepartingSession.allowedRemoval(context, Account(name, App.accountType))
     }
 
@@ -210,6 +261,7 @@ class DeviceSignOutProcessBoundaryRuntimeTest {
         assertTrue(manager.removeAccountExplicitly(Account(name, App.accountType)))
         DepartingSession.settleObserved(manager)
         assertNull(DepartingSession.awaitOutcome(row("g3")))
+        assertFalse(retryFile().exists())
         addRow("g4")
         assertTrue(DeviceSignOut.writeMarker(context, marker("g4", notesClearing = true)))
     }
