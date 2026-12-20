@@ -638,9 +638,21 @@ def test_cli_sign_out_and_remove_print_the_retry_notice_only_when_pending(monkey
     monkeypatch.setattr(accounts, "logout_account", lambda user, **_: AccountOperationResult(
         user, True, server_logout=pending))
     monkeypatch.setattr(accounts, "remove_account", lambda user, **_: AccountOperationResult(
-        user, True, cache_cleared=True, cache_cleanup="cleared", server_logout=pending))
+        user, True, cache_cleared=True, cache_cleanup="cleared", server_logout=pending,
+        credentials_deleted=pending is None))
     assert _run_main(["--logout", "a@x.test"], monkeypatch) == 0
     assert _run_main(["--remove-account", "a@x.test"], monkeypatch) == 0
     out = capsys.readouterr().out
     assert ("Server sign-out will retry." in out) is (pending == "pending")
     assert ("Credentials and local cache were deleted." in out) is (pending is None)
+
+
+def test_cli_remove_of_a_signed_out_account_names_only_the_cache(monkeypatch, capsys):
+    from silentsuite_bridge.accounts import AccountOperationResult
+
+    monkeypatch.setattr(accounts, "remove_account", lambda user, **_: AccountOperationResult(
+        user, True, cache_cleared=True, cache_cleanup="cleared", credentials_deleted=False))
+    assert _run_main(["--remove-account", "a@x.test"], monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "Removed a@x.test. Local cache was deleted." in out
+    assert "Credentials" not in out and "Server sign-out" not in out

@@ -604,8 +604,9 @@ def _account_mutation_response(action, result):
         })
 
     if result.existed:
-        if result.cache_cleanup == "deferred" and result.server_logout == "pending":
-            # A server credential is kept for the retry: no "credentials were deleted" claim.
+        if result.cache_cleanup == "deferred" and not result.credentials_deleted:
+            # A signed-out account's cache, or a server credential kept for the retry:
+            # no "credentials were deleted" claim.
             message = f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
             log_message = "Removed account; cache cleanup deferred"
         elif result.cache_cleanup == "deferred":

@@ -241,21 +241,22 @@ def pending_logout(server_url, stored, grant, *, now=None):
     """
     if not isinstance(stored, str):
         return None
+    grant = grant if isinstance(grant, str) and grant else None
     try:
+        # All of it guarded: a malformed session or URL must never block the local sign-out.
         server, relayed = _session_origin(server_url, stored)
+        if not isinstance(server, str):
+            return None
+        token = session_token(stored)
+        if grant is not None and (relayed or etebase_transport.grant_route_ok(server)):
+            authorization = f"Refresh {grant}"
+        elif token:
+            # Remote plain http never carries the grant; the token logout still ends the session.
+            authorization = f"Token {token}"
+        else:
+            return None
     except Exception:  # noqa: BLE001
         logger.warning("Could not read a signed-out Bridge session")
-        return None
-    if not isinstance(server, str):
-        return None
-    grant = grant if isinstance(grant, str) and grant else None
-    token = session_token(stored)
-    if grant is not None and (relayed or etebase_transport.grant_route_ok(server)):
-        authorization = f"Refresh {grant}"
-    elif token:
-        # Remote plain http never carries the grant; the token logout still ends the session.
-        authorization = f"Token {token}"
-    else:
         return None
     now = time.time() if now is None else now
     return {"server": server, "relay": relayed, "authorization": authorization, "until": int(now) + _PENDING_FOR}
@@ -311,12 +312,16 @@ def logout_on_server(server_url, stored, grant, *, pending=None, creds_path=None
         return None
 
     def run():
-        thread.outcome = _attempt(record)
-        if pending is not None and thread.outcome is not None:
+        outcome = _attempt(record)
+        if pending is not None and outcome is not None:
             try:
                 _drop_pending(_creds_path(creds_path), [pending[0]])
             except Exception as exc:  # noqa: BLE001 - the next retry pass gets the same answer
                 logger.warning("Could not clear a finished server sign-out (%s)", bounded_exception_class(exc))
+                # The record is still on disk: report it as pending, not as done.
+                outcome = None
+        # Published only once the record is gone (or there is none to keep).
+        thread.outcome = outcome
 
     thread = threading.Thread(target=run, name="silentsuite-server-logout", daemon=pending is not None)
     thread.outcome = None

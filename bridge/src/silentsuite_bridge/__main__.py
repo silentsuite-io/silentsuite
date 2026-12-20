@@ -1575,24 +1575,25 @@ def main():
 
         result = remove_account(sys.argv[idx + 1])
         if result.existed:
-            # While a server credential is kept for the retry, no "credentials were deleted" claim.
-            pending = result.server_logout == "pending"
+            # Claim deleted credentials only when they were: not for a signed-out account's
+            # cache, and not while a server credential is kept for the retry.
+            claim = result.credentials_deleted
             if result.cache_cleanup == "deferred":
                 print(
-                    f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
-                    if pending else
                     f"Removed {result.username}. Credentials were deleted; local cache "
                     "cleanup is deferred until the active sync exits."
+                    if claim else
+                    f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
                 )
             elif result.cache_cleared:
                 print(f"Removed {result.username}. " + (
-                    "Local cache was deleted." if pending else "Credentials and local cache were deleted."
+                    "Credentials and local cache were deleted." if claim else "Local cache was deleted."
                 ))
-            elif pending:
-                print(f"Removed {result.username}. No cache rows were found.")
-            else:
+            elif claim:
                 print(f"Removed {result.username}. Credentials were deleted; no cache rows were found.")
-            if pending:
+            else:
+                print(f"Removed {result.username}. No cache rows were found.")
+            if result.server_logout == "pending":
                 from .accounts import SERVER_LOGOUT_PENDING
 
                 print(SERVER_LOGOUT_PENDING)

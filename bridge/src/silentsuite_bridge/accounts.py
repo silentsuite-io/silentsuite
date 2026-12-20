@@ -132,6 +132,9 @@ class AccountOperationResult:
     dav_password: str | None = field(default=None, repr=False)
     # "pending" while an unconfirmed server sign-out is kept for retries.
     server_logout: str | None = None
+    # Removal: False when no signed-in account was removed (cache only) or a
+    # server credential was kept for the retry, so no "credentials deleted" claim.
+    credentials_deleted: bool = True
 
 
 SERVER_LOGOUT_PENDING = "Server sign-out will retry."
@@ -404,4 +407,6 @@ def remove_account(
         cache_cleared=cache_cleared,
         cache_cleanup=cache_cleanup,
         server_logout=logout_result.server_logout,
+        # Saved sign-outs carry no account, so another one's record is never counted here.
+        credentials_deleted=logout_result.existed and logout_result.server_logout is None,
     )

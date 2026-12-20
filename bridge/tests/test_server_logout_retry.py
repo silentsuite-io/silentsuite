@@ -226,6 +226,52 @@ def test_remove_account_passes_the_outcome_through(creds_path, monkeypatch, avai
     session_renewal._auth_call = Server(503)
     result = accounts.remove_account(USER, credentials=Credentials(creds_path))
     assert (result.cache_cleanup, result.server_logout) == (cache_cleanup, "pending")
+    assert result.credentials_deleted is False
+
+
+def test_removing_the_cache_after_an_offline_sign_out_claims_no_credentials(creds_path, monkeypatch):
+    @contextlib.contextmanager
+    def maintenance(_user, timeout):
+        yield True
+
+    monkeypatch.setattr(accounts, "account_maintenance", maintenance)
+    monkeypatch.setattr(accounts, "clear_cached_user", lambda _user: True)
+    monkeypatch.setattr(accounts, "_clear_cache_cleanup_marker", lambda *_: None)
+    sign_out(creds_path, Server(503))
+    result = accounts.remove_account(USER, credentials=Credentials(creds_path))
+    assert result.existed and result.cache_cleared
+    # The earlier sign-out's record is not this removal's: no notice, and no credentials claim.
+    assert (result.server_logout, result.credentials_deleted) == (None, False)
+    assert len(pending(creds_path)) == 1
+
+
+def test_a_failed_cleanup_save_reports_pending_and_the_next_pass_recovers(creds_path, monkeypatch):
+    from silentsuite_bridge.radicale.creds import CredentialsConflictError
+
+    drop = session_renewal._drop_pending
+    failures = []
+
+    def busy_once(path, keys):
+        if not failures:
+            failures.append(keys)
+            raise CredentialsConflictError("busy")
+        return drop(path, keys)
+
+    monkeypatch.setattr(session_renewal, "_drop_pending", busy_once)
+    assert sign_out(creds_path, Server(204)).server_logout == "pending"
+    assert len(pending(creds_path)) == 1
+    session_renewal._auth_call = Server(401)
+    session_renewal.retry_pending_logouts(creds_path)
+    assert pending(creds_path) == {}
+
+
+def test_a_malformed_server_url_with_a_grant_still_signs_out_locally(creds_path):
+    sign_in(creds_path, USER, blob(OLD, server="https://[bad"), "grant-1")
+    result = sign_out(creds_path, pytest.fail)
+    assert result.existed and result.server_logout is None
+    assert USER not in Credentials(creds_path).list_users()
+    assert pending(creds_path) == {}
+    assert session_renewal.pending_logout(None, blob(OLD, server="https://[bad"), "grant-1") is None
 
 
 def test_concurrent_writers_merge_saved_sign_outs_by_id(creds_path):
@@ -279,8 +325,10 @@ def test_run_server_starts_and_stops_the_retry_loop(monkeypatch):
     ("logout", {"server_logout": "pending"},
      "Logged out a@x.test. Local bridge cache was kept. Server sign-out will retry."),
     ("logout", {}, "Logged out a@x.test. Local bridge cache was kept."),
-    ("remove", {"cache_cleanup": "deferred", "server_logout": "pending"},
+    ("remove", {"cache_cleanup": "deferred", "server_logout": "pending", "credentials_deleted": False},
      "Removed a@x.test. Local cache cleanup is deferred until the active sync exits. Server sign-out will retry."),
+    ("remove", {"cache_cleanup": "deferred", "credentials_deleted": False},
+     "Removed a@x.test. Local cache cleanup is deferred until the active sync exits."),
     ("remove", {"cache_cleared": True, "cache_cleanup": "cleared", "server_logout": "pending"},
      "Removed a@x.test. Local bridge cache for this account was deleted. Server sign-out will retry."),
 ])
