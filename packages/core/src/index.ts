@@ -109,6 +109,42 @@ export {
 } from './models/calendar-event.js';
 export type { CalendarEvent } from './models/calendar-event.js';
 
+// Email invitations for one event
+export {
+  INVITATION_MARKER,
+  MAX_INVITATION_GUESTS,
+  normalizeMailbox,
+  mailboxKey,
+  distinctMailboxes,
+  readInvitation,
+  isInvitedEvent,
+  canManageInvitation,
+  withInvitation,
+  invitationStamp,
+  invitationTimeForm,
+  assertInvitable,
+  buildInvitationIcs,
+  generateVTimezone,
+  overrideRecurrenceId,
+  overrideBlockAt,
+  occurrenceInvitation,
+  allInvitedGuests,
+  withOccurrenceOverride,
+  invitationOverrides,
+  plannedDeliveries,
+  isGuestVisiblePatch,
+  GUEST_VISIBLE_FIELDS,
+  InvitationUnsupportedError,
+} from './models/event-invitation.js';
+export type {
+  InvitationState,
+  InvitationRevision,
+  InvitationMethod,
+  InvitationIcsInput,
+  InvitationOverride,
+  InvitationDelivery,
+} from './models/event-invitation.js';
+
 // Task model
 export {
   toVTodo,

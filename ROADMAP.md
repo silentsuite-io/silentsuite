@@ -13,7 +13,7 @@ Connect a note, task or event to the people and other items it relates to.
 ### Private event invitations
 Planned · [#574](https://github.com/silentsuite-io/silentsuite/issues/574)
 
-Invite another SilentSuite user to a single event, end-to-end encrypted, without sharing a whole calendar.
+Invite another SilentSuite user to a single event, end-to-end encrypted, without sharing a whole calendar. Until then, an experimental option invites people by email, which is not end-to-end encrypted.
 
 ### Other CalDAV and CardDAV providers
 Planned · [#46](https://github.com/silentsuite-io/silentsuite/issues/46)

@@ -1,0 +1,183 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { deserializeCalendarEvent, readInvitation, withInvitation, occurrenceInvitation } from '@silentsuite/core'
+import type { CalendarEvent } from '@silentsuite/core'
+import { useCalendarStore } from '../use-calendar-store'
+
+/**
+ * Invitations may be sent only after the server acknowledged the write they describe. These tests
+ * pin the store's acknowledged/queued answer for updates and deletes, and that an invited series
+ * keeps one UID when one of its dates changes.
+ */
+
+const etebaseMock = vi.hoisted(() => ({
+  state: {
+    account: {} as unknown,
+    accountFingerprint: 'invitation-test-account' as string | null,
+    createItem: vi.fn(),
+    updateItem: vi.fn(),
+    moveItem: vi.fn(),
+    saveScopedCalendarEdit: vi.fn(),
+    deleteItem: vi.fn(),
+    itemCache: new Map<string, unknown>(),
+    itemCollectionMap: new Map<string, string>(),
+  },
+}))
+
+vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: { getState: () => ({ canWrite: () => true }) } }))
+vi.mock('@/app/stores/use-etebase-store', () => ({ useEtebaseStore: { getState: () => etebaseMock.state } }))
+vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn() }))
+
+const ORGANIZER = 'host@example.com'
+const STAMP = '20261220T090000Z'
+
+function invitedSeries(): CalendarEvent {
+  return {
+    id: 'series-item',
+    uid: 'series-uid',
+    title: 'Weekly sync',
+    description: '',
+    location: '',
+    startDate: new Date('2027-03-15T08:00:00Z'),
+    endDate: new Date('2027-03-15T09:00:00Z'),
+    allDay: false,
+    timezone: 'Europe/Berlin',
+    recurrenceRule: 'FREQ=WEEKLY',
+    exceptions: [],
+    alarms: [],
+    calendarId: 'cal-1',
+    unknownProperties: withInvitation(['CLASS:PRIVATE'], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 1, stamp: STAMP }),
+    created: new Date('2026-12-01T00:00:00Z'),
+    updated: new Date('2026-12-01T00:00:00Z'),
+  }
+}
+
+function single(): CalendarEvent {
+  return { ...invitedSeries(), id: 'single-item', uid: 'single-uid', recurrenceRule: null }
+}
+
+beforeEach(() => {
+  for (const fn of [etebaseMock.state.createItem, etebaseMock.state.updateItem, etebaseMock.state.moveItem, etebaseMock.state.saveScopedCalendarEdit, etebaseMock.state.deleteItem]) fn.mockReset()
+  etebaseMock.state.account = {}
+  etebaseMock.state.itemCache = new Map([['single-item', {}], ['series-item', {}]])
+  etebaseMock.state.itemCollectionMap = new Map([['single-item', 'cal-1'], ['series-item', 'cal-1']])
+  useCalendarStore.setState({ events: [single(), invitedSeries()] })
+  Object.defineProperty(navigator, 'onLine', { configurable: true, value: true })
+})
+
+describe('acknowledged writes', () => {
+  it('an update resolves true only when the server reported a saved revision', async () => {
+    etebaseMock.state.updateItem.mockImplementation(async (_t, _id, _content, options) => {
+      options?.onSaved?.('rev-2')
+      return 'remote'
+    })
+    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe(true)
+  })
+
+  it('an update held in the offline queue resolves false', async () => {
+    etebaseMock.state.updateItem.mockResolvedValue('queued')
+    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe(false)
+  })
+
+  it('an update that failed resolves false', async () => {
+    etebaseMock.state.updateItem.mockResolvedValue(false)
+    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe(false)
+  })
+
+  it('a delete resolves true only when the server took it', async () => {
+    etebaseMock.state.deleteItem.mockResolvedValue('remote')
+    await expect(useCalendarStore.getState().deleteEvent('single-item')).resolves.toBe(true)
+    useCalendarStore.setState({ events: [single(), invitedSeries()] })
+    etebaseMock.state.deleteItem.mockResolvedValue('queued')
+    await expect(useCalendarStore.getState().deleteEvent('single-item')).resolves.toBe(false)
+  })
+
+  it('deleting a whole series resolves true only when the server took it', async () => {
+    etebaseMock.state.deleteItem.mockResolvedValue('queued')
+    await expect(useCalendarStore.getState().deleteRecurringEvent('series-item', 'all', new Date('2027-03-15T08:00:00Z'))).resolves.toBe(false)
+  })
+})
+
+describe('an invited series', () => {
+  it('stores an edit of one date as a same-UID override instead of splitting it', async () => {
+    let content = ''
+    etebaseMock.state.updateItem.mockImplementation(async (_t, _id, written, options) => {
+      content = written
+      options?.onSaved?.('rev-3')
+      return 'remote'
+    })
+    const slot = new Date('2027-03-29T07:00:00Z') // 09:00 Berlin summer time
+    const occurrenceLines = withInvitation(invitedSeries().unknownProperties, { organizer: ORGANIZER, guests: ['a@example.com', 'c@example.com'], sequence: 2, stamp: STAMP })
+    const result = await useCalendarStore.getState().updateRecurringEvent(
+      'series-item',
+      { startDate: new Date('2027-03-29T09:00:00Z'), endDate: new Date('2027-03-29T10:00:00Z'), unknownProperties: occurrenceLines },
+      'this',
+      slot,
+      invitedSeries(),
+    )
+    expect(result).toBe('saved')
+    expect(etebaseMock.state.saveScopedCalendarEdit).not.toHaveBeenCalled()
+    const saved = deserializeCalendarEvent(content)
+    expect(saved.uid).toBe('series-uid')
+    expect(saved.recurrenceRule).toBe('FREQ=WEEKLY')
+    expect(saved.exceptions).toEqual([])
+    expect(readInvitation(saved).guests).toEqual(['a@example.com'])
+    expect(occurrenceInvitation(saved, slot).guests).toEqual(['a@example.com', 'c@example.com'])
+    expect(saved.overrides![0]).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270329T090000')
+    expect(saved.unknownProperties).toContain('CLASS:PRIVATE')
+  })
+
+  it('reports an unacknowledged edit of one date as queued', async () => {
+    etebaseMock.state.updateItem.mockResolvedValue('queued')
+    const result = await useCalendarStore.getState().updateRecurringEvent('series-item', { title: 'Only this' }, 'this', new Date('2027-03-22T08:00:00Z'), invitedSeries())
+    expect(result).toBe('queued')
+  })
+
+  it('counts the series revision up when one date is removed', async () => {
+    let content = ''
+    etebaseMock.state.updateItem.mockImplementation(async (_t, _id, written, options) => {
+      content = written
+      options?.onSaved?.('rev-4')
+      return 'remote'
+    })
+    const slot = new Date('2027-03-22T08:00:00Z')
+    const masterPatch = { unknownProperties: withInvitation(invitedSeries().unknownProperties, { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 2, stamp: STAMP }) }
+    await expect(useCalendarStore.getState().deleteRecurringEvent('series-item', 'this', slot, undefined, masterPatch)).resolves.toBe(true)
+    const saved = deserializeCalendarEvent(content)
+    expect(saved.exceptions.map((d) => d.getTime())).toEqual([slot.getTime()])
+    expect(readInvitation(saved).sequence).toBe(2)
+  })
+})
+
+describe('creating an invited event', () => {
+  it('keeps the invitation fields and nothing else retained', async () => {
+    let content = ''
+    etebaseMock.state.createItem.mockImplementation(async (_t, written: string) => {
+      content = written
+      return null
+    })
+    await useCalendarStore.getState().createEvent({
+      title: 'Lunch',
+      startDate: new Date('2027-01-12T12:00:00Z'),
+      endDate: new Date('2027-01-12T13:00:00Z'),
+      calendarId: 'cal-1',
+      unknownProperties: withInvitation(undefined, { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 0, stamp: STAMP }),
+    }).catch(() => undefined)
+    expect(readInvitation(deserializeCalendarEvent(content)).guests).toEqual(['a@example.com'])
+  })
+
+  it('drops retained lines that are not an invitation', async () => {
+    let content = ''
+    etebaseMock.state.createItem.mockImplementation(async (_t, written: string) => {
+      content = written
+      return null
+    })
+    await useCalendarStore.getState().createEvent({
+      title: 'Lunch',
+      startDate: new Date('2027-01-12T12:00:00Z'),
+      endDate: new Date('2027-01-12T13:00:00Z'),
+      calendarId: 'cal-1',
+      unknownProperties: ['ATTENDEE:mailto:someone@example.com'],
+    }).catch(() => undefined)
+    expect(content).not.toContain('someone@example.com')
+  })
+})
