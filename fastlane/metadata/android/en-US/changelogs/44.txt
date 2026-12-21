@@ -1,0 +1,1 @@
+Android backups and device transfers now leave out the app's data. New accounts sync every hour. You can set a client certificate for a self-hosted server under Settings › Help › Advanced. In Settings › Experimental, the web app home can keep an encrypted offline copy and show reminders, and new home screen widgets cover month, week, agenda, tasks, notes and contacts.
