@@ -9,6 +9,7 @@ from datetime import timedelta
 from threading import Lock
 
 import msgpack
+from django.conf import settings
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -27,7 +28,7 @@ from etebase_server.django.models import (
 from etebase_server.django.utils import CallbackContext, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
-from .. import mfa_service
+from .. import hosted, mfa_service
 from ..db_hack import django_db_cleanup_decorator
 from ..dependencies import get_authenticated_user
 from ..exceptions import (
@@ -515,11 +516,13 @@ SIGNUP_PASS_TTL_SECONDS = 600
 class SignupPassIn(BaseModel):
     # No length cap here: the body limit bounds it and the canonical check refuses anything long.
     email: str
+    policy: t.Literal["legacy", "managed"] = "legacy"
 
 
 class SignupPassOut(BaseModel):
     signupPass: str
     expiresIn: int
+    policy: t.Literal["managed"] | None = None
 
 
 def delete_expired_signup_passes(now) -> None:
@@ -531,7 +534,7 @@ def delete_expired_signup_passes(now) -> None:
         logger.warning("expired signup pass cleanup failed")
 
 
-@billing_link_router.post("/signup-pass/", response_model=SignupPassOut)
+@billing_link_router.post("/signup-pass/", response_model=SignupPassOut, response_model_exclude_none=True)
 @django_db_cleanup_decorator
 def issue_signup_pass(payload: SignupPassIn, x_etebase_billing_key: str | None = Header(default=None)):
     """A one-time signup pass for an address that is already a canonical login email and still free."""
@@ -540,6 +543,9 @@ def issue_signup_pass(payload: SignupPassIn, x_etebase_billing_key: str | None =
     # Never transformed: Billing must hold exactly the address both signup fields will carry.
     if canonical_login_email(email) != email:
         return login_email_error(status.HTTP_400_BAD_REQUEST, "unsupported_address")
+    managed = payload.policy == "managed"
+    if managed and not (settings.ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED and hosted.enabled()):
+        return try_again()
     signup_pass = secrets.token_urlsafe(32)
     try:
         with transaction.atomic():
@@ -552,6 +558,7 @@ def issue_signup_pass(payload: SignupPassIn, x_etebase_billing_key: str | None =
             now = timezone.now()
             SignupPass.objects.create(
                 pass_hash=sha256_hex(signup_pass),
+                legacy=not managed,
                 email=email,
                 created_at=now,
                 expires_at=now + timedelta(seconds=SIGNUP_PASS_TTL_SECONDS),
@@ -559,4 +566,6 @@ def issue_signup_pass(payload: SignupPassIn, x_etebase_billing_key: str | None =
     except OperationalError:
         return try_again()
     delete_expired_signup_passes(now)
-    return SignupPassOut(signupPass=signup_pass, expiresIn=SIGNUP_PASS_TTL_SECONDS)
+    return SignupPassOut(
+        signupPass=signup_pass, expiresIn=SIGNUP_PASS_TTL_SECONDS, policy="managed" if managed else None
+    )

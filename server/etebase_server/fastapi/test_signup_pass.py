@@ -22,7 +22,7 @@ from django.db import connection
 from django.db.migrations.loader import MigrationLoader
 from django.utils import timezone
 
-from etebase_server.django.models import HeldUsername, SignupPass, sha256_hex
+from etebase_server.django.models import HeldUsername, HostedAccount, SignupPass, sha256_hex
 from etebase_server.fastapi.conftest import AUTH_PREFIX, decode_response
 from etebase_server.fastapi.test_login_email_change import MACHINE_KEY, make_app_client
 from etebase_server.fastapi.utils import canonical_login_email, msgpack_encode
@@ -32,7 +32,7 @@ from etebase_server.utils import signup_mode
 pytestmark = pytest.mark.django_db(transaction=True)
 User = get_typed_user_model()
 FIXTURE = Path(__file__).parent / "testdata" / "signup-pass-contract.v2.json"
-FIXTURE_SHA256 = "7edfa4d7e95ac412bb506a75f65ee8f59f571dd76e9f97dbf15de6f4ba06e6e8"
+FIXTURE_SHA256 = "7d2fb012bd76997cb3f446edbaaf44691565c94ccc5626882692e8a82ad4b8c3"
 CONTRACT = json.loads(FIXTURE.read_text(encoding="utf-8"))
 ISSUE = "/api/v1/billing/signup-pass/"
 HEADER = "X-SilentSuite-Registration-Token"
@@ -54,9 +54,9 @@ def required(settings):
     settings.ETEBASE_OWNER_PASSWORD = ""
 
 
-def issue(client, email, key=MACHINE_KEY):
+def issue(client, email, key=MACHINE_KEY, **fields):
     headers = {"X-Etebase-Billing-Key": key} if key is not None else {}
-    return client.post(ISSUE, json={"email": email}, headers=headers)
+    return client.post(ISSUE, json={"email": email, **fields}, headers=headers)
 
 
 def issued(client, email=EMAIL) -> str:
@@ -289,6 +289,40 @@ def test_the_setting_defaults_off():
 # ---------------------------------------------------------------------------
 # Signup with the setting on
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_signup_uses_only_the_consumed_pass_policy(client, required, login_pubkey, user_salt, monkeypatch, managed):
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_URL", "https://billing.example.invalid")
+    legacy = issued(client)
+    response = issue(client, EMAIL, policy="managed")
+    assert response.status_code == 200
+    assert response.json()["policy"] == "managed"
+    selected = response.json()["signupPass"]
+    assert pass_row(legacy).legacy and not pass_row(selected).legacy
+    chosen, unused = (selected, legacy) if managed else (legacy, selected)
+    assert signup(client, login_pubkey, user_salt, passes=[chosen]).status_code == SIGNED_UP
+    marker = HostedAccount.objects.get(user__username=EMAIL)
+    assert marker.legacy is not managed and marker.revision == 0
+    assert pass_row(unused).consumed_at is None
+
+
+def test_managed_pass_requires_hosted_enforcement(client, settings, monkeypatch, login_pubkey, user_salt):
+    settings.ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED = True
+    monkeypatch.delenv("ETEBASE_HOSTED_PLAN_URL", raising=False)
+    monkeypatch.delenv("ETEBASE_HOSTED_PLAN_TOKEN", raising=False)
+    assert issue(client, EMAIL, policy="managed").status_code == 503
+    monkeypatch.setenv("ETEBASE_HOSTED_PLAN_URL", "https://billing.example.invalid")
+    settings.ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED = False
+    assert issue(client, EMAIL, policy="managed").status_code == 503
+    settings.ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED = True
+    assert issue(client, EMAIL, policy="unknown").status_code >= 400
+    assert not SignupPass.objects.exists()
+    value = issue(client, EMAIL, policy="managed").json()["signupPass"]
+    monkeypatch.delenv("ETEBASE_HOSTED_PLAN_URL")
+    assert signup(client, login_pubkey, user_salt, passes=[value]).status_code == 503
+    assert pass_row(value).consumed_at is None
+    assert not User.objects.filter(username=EMAIL).exists()
 
 
 def test_issue_then_signup_creates_the_account_and_uses_the_pass(client, required, login_pubkey, user_salt):

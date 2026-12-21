@@ -6,7 +6,7 @@ import { requestSignupPass } from '../billing-v2'
 
 // Verbatim copy of the shared S1/S2/S3 contract fixture; the checksum pins it.
 const FIXTURE = path.resolve(process.cwd(), 'src/__tests__/fixtures/signup-pass-contract.v2.json')
-const SHA256 = '7edfa4d7e95ac412bb506a75f65ee8f59f571dd76e9f97dbf15de6f4ba06e6e8'
+const SHA256 = '7d2fb012bd76997cb3f446edbaaf44691565c94ccc5626882692e8a82ad4b8c3'
 const raw = readFileSync(FIXTURE)
 const contract = JSON.parse(raw.toString('utf8'))
 const billing = contract.billing

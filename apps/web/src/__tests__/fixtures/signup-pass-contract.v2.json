@@ -15,6 +15,10 @@
     "request": {
       "email": "string"
     },
+    "managed": {
+      "request": { "email": "string", "policy": "managed" },
+      "response": { "signupPass": "string", "expiresIn": 600, "policy": "managed" }
+    },
     "responses": {
       "200": {
         "signupPass": "string",

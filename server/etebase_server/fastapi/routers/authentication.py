@@ -754,7 +754,7 @@ def supplied_signup_pass(request: Request) -> str:
     return supplied[0]
 
 
-def consume_signup_pass(signup_pass: str, user_data: UserSignup) -> None:
+def consume_signup_pass(signup_pass: str, user_data: UserSignup) -> bool:
     """Use up a live pass issued for exactly this username and email, inside the signup transaction.
 
     The raw values must already be the canonical address the pass was issued for, so the stored
@@ -767,7 +767,8 @@ def consume_signup_pass(signup_pass: str, user_data: UserSignup) -> None:
             pass_hash=digest, email=user_data.username, consumed_at__isnull=True, expires_at__gt=now
         ).update(consumed_at=now)
         if claimed == 1:
-            return
+            # The update holds this exact pass until signup commits. Other passes can differ.
+            return SignupPass.objects.get(pass_hash=digest).legacy
     row = SignupPass.objects.filter(pass_hash=digest).first()
     if row is None:
         refuse_hosted_signup("invalid")
@@ -812,8 +813,9 @@ def _signup_save_atomic(data: SignupIn, request: Request, signup_pass: t.Optiona
         user_queryset = get_user_queryset(User.objects.all(), CallbackContext(request.path_params))
         if signup_identity_taken(user_queryset, user_data):
             raise HttpError("user_exists", "User already exists", status_code=status.HTTP_409_CONFLICT)
-        if signup_pass is not None:
-            consume_signup_pass(signup_pass, user_data)
+        legacy = True if signup_pass is None else consume_signup_pass(signup_pass, user_data)
+        if not legacy and not hosted.enabled():
+            raise hosted.unavailable()
 
         # Create the user and save the casing the user chose as the first name
         try:
@@ -839,10 +841,9 @@ def _signup_save_atomic(data: SignupIn, request: Request, signup_pass: t.Optiona
         models.UserInfo.objects.create(**data.dict(exclude={"user"}), owner=instance)
         # With the hosted plan integration on, a user without an access marker is refused (503). The
         # marker is written here, with the account, so a signup that never reaches Billing still has
-        # one. New accounts are legacy; Billing's later install for this signup matches it (it never
-        # overwrites a marker). Public Free signup needs the pass to carry Billing's policy first.
+        # one. Billing will only accept a matching policy when provisioning finishes.
         if hosted.enabled():
-            models.HostedAccount.objects.create(user=instance, legacy=True)
+            models.HostedAccount.objects.create(user=instance, legacy=legacy)
     return instance
 
 

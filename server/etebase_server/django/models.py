@@ -203,6 +203,7 @@ class SignupPass(models.Model):
     """
 
     pass_hash = models.CharField(max_length=64, unique=True)
+    legacy = models.BooleanField(default=True, db_default=True)
     email = models.CharField(max_length=150)
     created_at = models.DateTimeField(default=timezone.now)
     expires_at = models.DateTimeField(db_index=True)
