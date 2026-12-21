@@ -39,6 +39,8 @@ ENVIRONMENT = {
         "ETEBASE_DISABLE_DJANGO_ADMIN": "true",
         "CORS_ALLOWED_ORIGINS": "",
         "ETEBASE_SECURE_SSL_REDIRECT": "false",
+        "ETEBASE_MFA_ENROLLMENT_ENABLED": "false",
+        "ETEBASE_MFA_ENCRYPTION_KEY": "",
     },
     "postgres": {
         "POSTGRES_DB": "silentsuite", "POSTGRES_USER": "silentsuite",
@@ -47,7 +49,7 @@ ENVIRONMENT = {
     },
     "app_proxy": {
         "APP_HOST": "silentsuite_router_1", "APP_PORT": "8080",
-        "PROXY_AUTH_WHITELIST": "/api/v1/authentication/is_etebase/,/api/v1/authentication/login_challenge/,/api/v1/authentication/login/,/api/v1/authentication/logout/,/api/v1/authentication/change_password/,/api/v1/authentication/dashboard_url/,/api/v1/collection/,/api/v1/collection/*,/api/v1/invitation/*,/api/v1/ws/*",
+        "PROXY_AUTH_WHITELIST": "/api/v1/authentication/is_etebase/,/api/v1/authentication/login_challenge/,/api/v1/authentication/login/,/api/v1/authentication/refresh_session/,/api/v1/authentication/logout/,/api/v1/authentication/change_password/,/api/v1/authentication/dashboard_url/,/api/v1/collection/,/api/v1/collection/*,/api/v1/invitation/*,/api/v1/ws/*",
         "PROXY_AUTH_BLACKLIST": "/api/v1/owner/,/api/v1/owner/*,/admin/,/admin/*",
     },
 }
@@ -117,7 +119,8 @@ def validate(document, data_root):
     require(services["postgres"]["image"] == POSTGRES_IMAGE, "postgres digest changed")
     require(services["postgres"]["shm_size"] == "128mb", "postgres shared memory changed")
     require(services["router"]["depends_on"] == {
-        "web": {"condition": "service_started"}, "server": {"condition": "service_healthy"},
+        "web": {"condition": "service_started", "restart": True},
+        "server": {"condition": "service_healthy", "restart": True},
     }, "router dependencies changed")
     require(services["server"]["depends_on"] == {
         "init": {"condition": "service_completed_successfully"}, "postgres": {"condition": "service_healthy"},

@@ -35,6 +35,7 @@ internal class EtebasePushRemote(
     private val colMgr: CollectionManager,
     private val store: PendingNotesStore,
     private val guard: SyncRunGuard,
+    private val beforeUpload: (PendingEntry) -> Unit = {},
     private val now: () -> Long = System::currentTimeMillis,
 ) : NotePushStep.Remote {
 
@@ -62,6 +63,8 @@ internal class EtebasePushRemote(
         guard.check()
         // One note per call and never a sync token: the binding reports a stale token as the same
         // conflict as a wrong etag, and the etag check is what keeps a newer server copy (design 3.3).
+        beforeUpload(entry)
+        guard.check()
         itemMgr.transaction(arrayOf(item))
         return serverItem(itemMgr, item)
     }
@@ -89,6 +92,7 @@ internal class EtebasePushRemote(
         guard.check()
         val col = colMgr.fetch(notebookUid)
         requireFetchedNotebook(notebookUid, col.uid, { col.collectionType }, col::verify)
+        synchronized(cache) { cache.admitCollections(colMgr, listOf(col)) }
         return NotebookCheck.Found(readOnly = col.accessLevel == CollectionAccessLevel.ReadOnly, deleted = col.isDeleted)
     }
 
@@ -191,8 +195,9 @@ internal class EtebasePushRemote(
         requireReadBack(name, mtime) { readBack(item.metaRaw) { item.meta.mtime } }
 
     companion object {
-        private const val UNTITLED = "Untitled"
-        private const val CONFLICTED_COPY = "(conflicted copy)"
+        // Also the name a note editor writes when it saves over another editor's item in a deleted copy (NoteEditorViewModel.build).
+        internal const val UNTITLED = "Untitled"
+        internal const val CONFLICTED_COPY = "(conflicted copy)"
 
         /**
          * [fetchMoved]'s check of the server's answer for [move]'s copy. That answer lets the original be deleted, so it

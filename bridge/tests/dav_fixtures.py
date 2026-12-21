@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from etebase import CollectionAccessLevel
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge import config, local_cache
 from silentsuite_bridge.local_cache import db, models
@@ -45,6 +45,9 @@ class SdkCollection:
         self.deleted = False
         self.access_level = 0
         self.item = SdkItem(uid + "-root", {}, b"")
+
+    def verify(self):
+        return True
 
     @property
     def content(self):
@@ -164,7 +167,7 @@ class DavWorld:
 @pytest.fixture
 def dav_world(tmp_path, monkeypatch):
     app = _application(tmp_path, monkeypatch)
-    database = SqliteExtDatabase(
+    database = SqliteDatabase(
         config.DATABASE_FILE, timeout=5.0,
         pragmas={"foreign_keys": 1, "journal_mode": "wal"},
     )

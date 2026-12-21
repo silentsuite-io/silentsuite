@@ -14,7 +14,6 @@ import android.content.EntityIterator
 import android.net.Uri
 import android.os.RemoteException
 import android.provider.CalendarContract.*
-import android.util.Base64
 import android.util.Patterns
 import androidx.annotation.CallSuper
 import at.bitfire.ical4android.BatchOperation.CpoBuilder
@@ -34,9 +33,7 @@ import net.fortuna.ical4j.model.component.VAlarm
 import net.fortuna.ical4j.model.parameter.*
 import net.fortuna.ical4j.model.property.*
 import net.fortuna.ical4j.util.TimeZones
-import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
-import java.io.ObjectInputStream
 import java.net.URI
 import java.net.URISyntaxException
 import java.time.*
@@ -414,7 +411,7 @@ abstract class AndroidEvent(
         val event = requireNotNull(event)
 
         try {
-            when (row.getAsString(ExtendedProperties.NAME)) {
+            when (name) {
                 EXT_CATEGORIES -> {
                     val rawCategories = row.getAsString(ExtendedProperties.VALUE)
                     for (category in rawCategories.split(EXT_CATEGORIES_SEPARATOR))
@@ -422,29 +419,23 @@ abstract class AndroidEvent(
                             event.categories += category
                 }
 
-                EXT_UNKNOWN_PROPERTY -> {
-                    // deserialize unknown property (deprecated format)
-                    val stream = ByteArrayInputStream(Base64.decode(row.getAsString(ExtendedProperties.VALUE), Base64.NO_WRAP))
-                    ObjectInputStream(stream).use {
-                        event.unknownProperties += it.readObject() as Property
-                    }
+                else -> readUnknownPropertyRow(name) {
+                    row.getAsString(ExtendedProperties.VALUE)
+                }?.let {
+                    event.unknownProperties += it
                 }
-
-                EXT_UNKNOWN_PROPERTY2, UnknownProperty.CONTENT_ITEM_TYPE ->
-                    event.unknownProperties += UnknownProperty.fromJsonString(row.getAsString(ExtendedProperties.VALUE))
             }
         } catch (e: Exception) {
             Ical4Android.log.log(Level.WARNING, "Couldn't parse extended property", e)
         }
     }
 
-    protected open fun populateExceptions() {
-        requireNotNull(id)
-        val event = requireNotNull(event)
+    protected open fun queryExceptions() = calendar.provider.query(calendar.syncAdapterURI(Events.CONTENT_URI),
+            null, Events.ORIGINAL_ID + "=?", arrayOf(requireNotNull(id).toString()), null)
 
-        calendar.provider.query(calendar.syncAdapterURI(Events.CONTENT_URI),
-                null,
-                Events.ORIGINAL_ID + "=?", arrayOf(id.toString()), null)?.use { c ->
+    protected open fun populateExceptions() {
+        val event = requireNotNull(event)
+        queryExceptions()?.use { c ->
             while (c.moveToNext()) {
                 val values = c.toValues(true)
                 try {
@@ -620,8 +611,16 @@ abstract class AndroidEvent(
             }
 
         if (rebuild) {  // delete whole event and insert updated event
-            delete()
-            return add()
+            // Preflight the replacement together with the deletes before touching the old event.
+            val batch = BatchOperation(calendar.provider)
+            deleteExceptions(batch)
+            batch.enqueue(CpoBuilder.newDelete(eventSyncURI()))
+            id = null
+            val index = requireNotNull(addOrUpdateRows(batch))
+            batch.commit()
+            val uri = batch.getResult(index)?.uri ?: throw CalendarStorageException("Missing replacement event")
+            id = ContentUris.parseId(uri)
+            return uri
 
         } else {        // update event
             // remove associated rows which are added later again

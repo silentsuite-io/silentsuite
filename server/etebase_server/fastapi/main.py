@@ -11,11 +11,17 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from etebase_server.hosted_caldav.owner import HostedBoundary, router as hosted_router
+from etebase_server.outbound_caldav.boundary import ShareBoundary
+from etebase_server.outbound_caldav.config import enabled_origin
+
+from . import hosted
 from .exceptions import CustomHttpException
 from .msgpack import MsgpackResponse
 from .routers.authentication import authentication_router
 from .routers.billing_link import billing_link_router
 from .routers.collection import collection_router, item_router
+from .routers.hosted_plan import router as hosted_plan_router
 from .routers.invitation import invitation_incoming_router, invitation_outgoing_router
 from .routers.member import member_router
 from .routers.owner import owner_router
@@ -46,6 +52,7 @@ def create_application(prefix="", middlewares=[]):
     COLLECTION_UID_MARKER = "{collection_uid}"  # noqa: N806
     app.include_router(authentication_router, prefix=f"{BASE_PATH}/authentication", tags=["authentication"])
     app.include_router(billing_link_router, prefix=f"{BASE_PATH}/billing", tags=["billing"])
+    app.include_router(hosted_plan_router, prefix=f"{BASE_PATH}/hosted-plan", tags=["hosted plan"])
     app.include_router(owner_router, prefix=f"{BASE_PATH}/owner", tags=["owner"])
     app.include_router(collection_router, prefix=f"{BASE_PATH}/collection", tags=["collection"])
     app.include_router(item_router, prefix=f"{BASE_PATH}/collection/{COLLECTION_UID_MARKER}", tags=["item"])
@@ -58,6 +65,17 @@ def create_application(prefix="", middlewares=[]):
     )
     app.include_router(websocket_router, prefix=f"{BASE_PATH}/ws", tags=["websocket"])
 
+    # Keep authenticated removal available after the operator stops new connections.
+    hosted_prefix = f"{BASE_PATH}/hosted-caldav"
+    app.include_router(hosted_router, prefix=hosted_prefix)
+    owner_share_prefix = f"{BASE_PATH}/outbound-caldav"
+    if enabled_origin():
+        from etebase_server.outbound_caldav.dav import router as dav_router
+        from etebase_server.outbound_caldav.owner import router as share_owner_router
+
+        app.include_router(share_owner_router, prefix=owner_share_prefix)
+        app.include_router(dav_router)
+
     if settings.DEBUG:
         from .routers.test_reset_view import test_reset_view_router
 
@@ -65,7 +83,7 @@ def create_application(prefix="", middlewares=[]):
 
     cors_origins_env = os.environ.get(
         "CORS_ALLOWED_ORIGINS",
-        "https://app.silentsuite.io,https://previewapp.silentsuite.io,http://localhost:3000,http://localhost:3001",
+        "https://app.silentsuite.io,http://localhost:3000,http://localhost:3001,silentsuite-desktop://app",
     )
     cors_origins = [origin.strip() for origin in cors_origins_env.split(",") if origin.strip()]
 
@@ -75,11 +93,16 @@ def create_application(prefix="", middlewares=[]):
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["Retry-After"],
     )
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.ALLOWED_HOSTS)
+    app.add_middleware(hosted.PlanScope)
+    app.add_middleware(ShareBoundary, owner_prefix=owner_share_prefix)
 
     for middleware in middlewares:
         app.add_middleware(middleware)
+
+    app.add_middleware(HostedBoundary, prefix=hosted_prefix)
 
     @app.on_event("startup")
     async def on_startup() -> None:
@@ -97,7 +120,7 @@ def create_application(prefix="", middlewares=[]):
 
     @app.exception_handler(CustomHttpException)
     async def custom_exception_handler(request: Request, exc: CustomHttpException):
-        return MsgpackResponse(status_code=exc.status_code, content=exc.as_dict)
+        return MsgpackResponse(status_code=exc.status_code, content=exc.as_dict, headers=exc.headers)
 
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(request: Request, exc: RequestValidationError):

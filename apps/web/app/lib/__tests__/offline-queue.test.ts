@@ -15,6 +15,7 @@ import {
   removeItemMutations,
   onCountChange,
   onEnqueue,
+  insertIfNoOutstanding,
   isOfflineError,
   isQueueFull,
   getStaleEntries,
@@ -393,6 +394,18 @@ describe('offline-queue', () => {
       }
     })
 
+    it('retains a plan-limited edit without spending retries, then replays it once', async () => {
+      await enqueue({ type: 'update', collectionType: 'contacts', content: 'saved', itemUid: 'u1' })
+      const refusal = Object.assign(new Error('This action exceeds your hosted plan.'), { name: 'PermissionDeniedError' })
+      for (let n = 0; n < 4; n++) await replay(async () => { throw refusal }, testGuard())
+      expect(await getAll()).toMatchObject([{ content: 'saved', status: 'pending', retryCount: 0 }])
+      const send = vi.fn(async () => ({ remoteMutationConfirmed: true as const }))
+      await replay(send, testGuard())
+      await replay(send, testGuard())
+      expect(send).toHaveBeenCalledTimes(1)
+      expect(await getAll()).toHaveLength(0)
+    })
+
     it('increments retryCount on failure, marks failed after MAX_RETRIES', async () => {
       await enqueue({ type: 'update', collectionType: 'contacts', content: 'x', itemUid: 'u1' })
 
@@ -489,17 +502,17 @@ describe('offline-queue', () => {
       const unsub = onCountChange((count) => counts.push(count))
 
       await enqueue({ type: 'create', collectionType: 'tasks', content: 'a' })
-      // Allow async notification to settle
-      await new Promise((r) => setTimeout(r, 10))
+      await vi.waitFor(() => expect(counts).toEqual([1]))
 
       await enqueue({ type: 'delete', collectionType: 'tasks', itemUid: 'u1' })
-      await new Promise((r) => setTimeout(r, 10))
-
-      expect(counts).toEqual([1, 2])
+      await vi.waitFor(() => expect(counts).toEqual([1, 2]))
       unsub()
+      const remaining = vi.fn()
+      const stop = onCountChange(remaining)
 
       await enqueue({ type: 'update', collectionType: 'tasks', content: 'b', itemUid: 'u2' })
-      await new Promise((r) => setTimeout(r, 10))
+      await vi.waitFor(() => expect(remaining).toHaveBeenCalledWith(3))
+      stop()
       // Should not receive notification after unsubscribe
       expect(counts).toEqual([1, 2])
     })
@@ -825,6 +838,21 @@ describe('offline-queue', () => {
       await new Promise((r) => setTimeout(r, 10))
       expect(calls).toHaveLength(1) // still 1, not 2
 
+      unsub()
+    })
+
+    it('tells listeners the kind of change and the item, never its content', async () => {
+      const entries: unknown[] = []
+      const unsub = onEnqueue((entry) => entries.push(entry))
+
+      await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: 'cal-1', content: 'PRIVATE EVENT BODY', itemUid: 'event-1' })
+      await insertIfNoOutstanding({ type: 'sealed-update', collectionType: 'notes', collectionUid: 'notes-1', itemUid: 'note-1', sealed: { iv: [1], ct: [2] }, rev: 1 }, testGuard())
+      await new Promise((r) => setTimeout(r, 10))
+
+      expect(entries).toEqual([
+        { type: 'update', collectionType: 'calendar', itemUid: 'event-1' },
+        { type: 'sealed-update', collectionType: 'notes', itemUid: 'note-1' },
+      ])
       unsub()
     })
   })

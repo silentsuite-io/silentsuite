@@ -29,17 +29,23 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
 import io.silentsuite.sync.resource.LocalTaskList
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.syncadapter.requestSync
+import io.silentsuite.sync.utils.TaskProviderHandling
 import io.silentsuite.sync.ui.AccountActivity
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.UnsyncedNotesEntry
 import io.silentsuite.sync.ui.WebViewActivity
 import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
+import io.silentsuite.sync.ui.webapp.WebCalendar
+import io.silentsuite.sync.ui.webapp.WebCalendarPrompts
 import io.silentsuite.sync.utils.NotificationUtils
 import java.util.UUID
 
 /** Resumes a durable setup row. It deliberately accepts no credentials or session extra. */
 class PostLoginSetupActivity : BaseActivity() {
+    // Eager: its result launcher and saved state must be registered before the screen starts.
+    private val webHomeSetupChoice = WebHomeSetupChoice(this)
     private val model: PostLoginSetupViewModel by viewModels()
     private lateinit var account: Account
     private lateinit var accountManager: AccountManager
@@ -260,12 +266,22 @@ class PostLoginSetupActivity : BaseActivity() {
             var keepDraining = true
             var decisions = 0
             while (keepDraining && decisions++ < MAX_SAFE_DECISIONS_PER_DRAIN) {
+                if (state() == PostLoginSetupState.ACCOUNT_CREATED && ownership() == PostLoginSetupOrchestrator.Ownership.EXACT) {
+                    val generation = accountCreationId ?: return@resumeSafeWork
+                    val row = io.silentsuite.sync.ui.ExactAccountIdentity(account.type, account.name, generation)
+                    if (!webHomeSetupChoice.ready(row, ::resumeSetupWork)) return@resumeSafeWork
+                }
                 val input = orchestrationInput()
                 val decision = PostLoginSetupOrchestrator.decide(input)
                 keepDraining = execute(input, decision)
             }
             render()
         }
+    }
+
+    override fun onDestroy() {
+        webHomeSetupChoice.close()
+        super.onDestroy()
     }
 
     private fun orchestrationInput(): PostLoginSetupOrchestrator.Input {
@@ -396,14 +412,14 @@ class PostLoginSetupActivity : BaseActivity() {
                 if (isFinishing) return false
                 val exact = exactAccount() ?: return true
                 val creationId = accountCreationId ?: return false
-                startActivity(AccountActivity.newIntent(this, exact, creationId))
+                startActivity(AccountActivity.newHomeIntent(this, exact, creationId))
                 if (exactAccount() == null) return false
                 finish()
                 false
             }
             PostLoginSetupOrchestrator.Decision.ClearOwnedRecordAndReturnToLogin -> {
                 model.clearUserDecision()
-                model.beginRecoveryRemoval()
+                beginRecoveryRemoval()
                 false
             }
             PostLoginSetupOrchestrator.Decision.ReturnToLogin -> {
@@ -412,9 +428,19 @@ class PostLoginSetupActivity : BaseActivity() {
             }
             PostLoginSetupOrchestrator.Decision.RemoveIncompleteAccount -> {
                 model.clearUserDecision()
-                model.beginRecoveryRemoval()
+                beginRecoveryRemoval()
                 false
             }
+        }
+    }
+
+    private fun beginRecoveryRemoval() {
+        val calendar = WebCalendar.get()
+        val row = runCatching { calendar.row(account) }.getOrNull()
+        if (row != null && row.creationId == accountCreationId && !calendar.allowsRemoval(row)) {
+            WebCalendarPrompts.endUse(this, row, onDelete = model::beginRecoveryRemoval)
+        } else {
+            model.beginRecoveryRemoval()
         }
     }
 
@@ -454,7 +480,9 @@ class PostLoginSetupActivity : BaseActivity() {
         if (exactAccount() == null) return true
         if (AccountSettings.initialSyncRequestId(accountManager, account) != requestId) return true
         try {
-            requestSync(applicationContext, account, explicitRequestId = requestId)
+            val creationId = accountCreationId ?: return false
+            SystemSyncPolicy(applicationContext).reconcile(account, creationId)
+            requestSync(applicationContext, account, explicitRequestId = requestId, userInitiated = false)
         } catch (_: Exception) {
             return false
         }
@@ -572,13 +600,17 @@ class PostLoginSetupActivity : BaseActivity() {
 
     private fun activeIntegrations(): Set<PostLoginSetupOrchestrator.Integration> =
         buildSet {
-            if (Constants.ETEBASE_TYPE_CALENDAR in model.integrationCollectionTypes) {
+            val modes = SystemSyncPolicy(applicationContext)
+            if (Constants.ETEBASE_TYPE_CALENDAR in model.integrationCollectionTypes &&
+                modes.allowsIntegration(account, SystemSyncPolicy.Type.CALENDAR)) {
                 add(PostLoginSetupOrchestrator.Integration.CALENDAR)
             }
-            if (Constants.ETEBASE_TYPE_ADDRESS_BOOK in model.integrationCollectionTypes) {
+            if (Constants.ETEBASE_TYPE_ADDRESS_BOOK in model.integrationCollectionTypes &&
+                modes.allowsIntegration(account, SystemSyncPolicy.Type.CONTACTS)) {
                 add(PostLoginSetupOrchestrator.Integration.CONTACTS)
             }
-            if (Constants.ETEBASE_TYPE_TASKS in model.integrationCollectionTypes) {
+            if (Constants.ETEBASE_TYPE_TASKS in model.integrationCollectionTypes &&
+                modes.allowsIntegration(account, SystemSyncPolicy.Type.TASKS)) {
                 add(PostLoginSetupOrchestrator.Integration.TASKS)
             }
         }
@@ -589,10 +621,14 @@ class PostLoginSetupActivity : BaseActivity() {
         PostLoginSetupOrchestrator.Integration.CALENDAR -> ContextualPermissionPlan.CALENDAR
         PostLoginSetupOrchestrator.Integration.CONTACTS -> ContextualPermissionPlan.CONTACTS
         PostLoginSetupOrchestrator.Integration.TASKS ->
-            listOf(ProviderName.OpenTasks, ProviderName.TasksOrg)
-                .filter { LocalTaskList.tasksProviderAvailable(this, it) }
-                .flatMap { it.permissions.toList() }
-                .distinct()
+            if (SystemSyncPolicy(applicationContext).hasManagedModes(account)) {
+                TaskProviderHandling.getWantedTaskSyncProvider(this)?.permissions?.toList().orEmpty()
+            } else {
+                listOf(ProviderName.OpenTasks, ProviderName.TasksOrg)
+                    .filter { LocalTaskList.tasksProviderAvailable(this, it) }
+                    .flatMap { it.permissions.toList() }
+                    .distinct()
+            }
     }
 
     private fun allPermissionsFor(

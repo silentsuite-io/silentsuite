@@ -200,13 +200,19 @@ constructor(internal val context: Context, internal val account: Account) {
         const val KEY_USERNAME = "user_name"
         private val KEY_WIFI_ONLY = "wifi_only"
         const val KEY_ETEBASE_SESSION = "etebase_session"
+        /** Session renewal grant bound to [KEY_ETEBASE_SESSION]'s token ([SessionGrant]). */
+        const val KEY_ETEBASE_REFRESH = "etebase_refresh_token"
         const val KEY_POST_LOGIN_SETUP_STATE = "post_login_setup_state_v1"
         const val KEY_CREATION_ID = "post_login_creation_id"
         const val KEY_LIMITED_INTEGRATIONS = "post_login_limited_integrations_v1"
         const val KEY_INITIAL_SYNC_REQUEST_ID = "post_login_initial_sync_request_id_v1"
         const val KEY_CONTEXTUAL_PERMISSION_DENIALS = "post_login_contextual_permission_denials_v1"
         const val KEY_NOTES_ENABLED = "notes_enabled_v1"
-        const val KEY_BIRTHDAYS_ENABLED = "birthdays_enabled_v1"
+        internal const val KEY_NOTES_EDITOR = "android_notes_editor_v1"
+        const val KEY_WEB_CALENDAR_ENABLED = "web_calendar_enabled_v1"
+        private const val KEY_WEB_HOME = "android_web_home_v1"
+        /** [io.silentsuite.sync.ui.setup.SharedSessionRows.MARKER] on rows created by the web sign-in. */
+        const val KEY_SESSION_SHARED = "web_shared_session_v1"
         const val KEY_WIDGETS_ENABLED = "home_screen_widgets_enabled_v1"
         const val KEY_COLLECTION_LIST_TYPES = "collection_list_types_v1"
         const val KEY_NOTES_AUTOMATIC_NETWORK = "notes_automatic_network_v1"
@@ -250,6 +256,28 @@ constructor(internal val context: Context, internal val account: Account) {
         fun writeVerified(accountManager: AccountManager, account: Account, key: String, value: String?): Boolean {
             accountManager.setUserData(account, key, value)
             return accountManager.getUserData(account, key) == value
+        }
+
+        /** A prior Web Calendar opt-in never supplies a home choice for this row. */
+        internal fun webHomeChoice(manager: AccountManager, account: Account, creationId: String): Boolean? =
+            when (manager.getUserData(account, KEY_WEB_HOME)) {
+                "$creationId:web" -> true
+                "$creationId:android" -> false
+                else -> null
+            }
+
+        /** The web-home choice as a creation field, written before ACCOUNT_CREATED by the web sign-in. */
+        internal fun webHomeChoiceField(creationId: String, enabled: Boolean): Pair<String, String> =
+            KEY_WEB_HOME to "$creationId:${if (enabled) "web" else "android"}"
+
+        internal fun writeWebHomeChoice(
+            manager: AccountManager, account: Account, creationId: String, enabled: Boolean,
+        ): Boolean = synchronized(io.silentsuite.sync.ui.setup.AccountCreationRegistry.ROW_LOCK) {
+            fun current() = io.silentsuite.sync.ui.setup.ExactAccountRouting.validate(
+                account, creationId, App.accountType, manager,
+            ) != null
+            current() && writeVerified(manager, account, KEY_WEB_HOME, "$creationId:${if (enabled) "web" else "android"}") &&
+                current() && webHomeChoice(manager, account, creationId) == enabled
         }
 
         fun setupState(accountManager: AccountManager, account: Account, bootstrapped: Boolean): PostLoginSetupState? =
@@ -318,6 +346,75 @@ constructor(internal val context: Context, internal val account: Account) {
         fun notesEnabled(accountManager: AccountManager, account: Account) =
             accountManager.getUserData(account, KEY_NOTES_ENABLED) == "true"
 
+        internal enum class NotesEditor { NATIVE, WEB, UNKNOWN }
+
+        private val notesProfileName = Regex("webapp-(?:v2-)?[0-9a-f]{32}")
+
+        internal fun decodeNotesEditor(creationId: String, value: String?): NotesEditor = when (value) {
+            null, "$creationId:native" -> NotesEditor.NATIVE
+            "$creationId:web" -> NotesEditor.WEB
+            else -> if (value.startsWith("$creationId:web:") &&
+                notesProfileName.matches(value.removePrefix("$creationId:web:")))
+                NotesEditor.WEB else NotesEditor.UNKNOWN
+        }
+
+        private fun readNotesEditor(manager: AccountManager, account: Account, creationId: String): Result<String?> =
+            runCatching {
+                fun current() = io.silentsuite.sync.ui.setup.ExactAccountRouting.validate(
+                    account, creationId, App.accountType, manager,
+                ) != null
+                check(current())
+                val value = manager.getUserData(account, KEY_NOTES_EDITOR)
+                check(current())
+                value
+            }
+
+        internal fun notesEditor(manager: AccountManager, account: Account, creationId: String): NotesEditor =
+            readNotesEditor(manager, account, creationId).fold(
+                { decodeNotesEditor(creationId, it) }, { NotesEditor.UNKNOWN },
+            )
+
+        internal fun notesOwnsWebProfile(
+            manager: AccountManager, account: Account, creationId: String, profile: String,
+        ): Boolean = readNotesEditor(manager, account, creationId).getOrNull() == "$creationId:web:$profile"
+
+        internal fun writeNotesEditor(
+            manager: AccountManager, account: Account, creationId: String, profile: String, target: NotesEditor,
+            enableNative: Boolean = false,
+        ): Boolean = synchronized(io.silentsuite.sync.ui.setup.AccountCreationRegistry.ROW_LOCK) {
+            val value = when (target) {
+                NotesEditor.WEB -> {
+                    if (!notesProfileName.matches(profile) || notesEditor(manager, account, creationId) != NotesEditor.NATIVE)
+                        return false
+                    "$creationId:web:$profile"
+                }
+                NotesEditor.NATIVE -> {
+                    if (!notesOwnsWebProfile(manager, account, creationId, profile)) return false
+                    // Choosing the Android editor opts this row into native Notes. The flag cannot
+                    // admit writers without the verified owner below.
+                    if (enableNative && !notesEnabled(manager, account) &&
+                        !writeNotesEnabled(manager, account, true)) return false
+                    if (!notesOwnsWebProfile(manager, account, creationId, profile)) return false
+                    "$creationId:native"
+                }
+                NotesEditor.UNKNOWN -> return false
+            }
+            writeVerified(manager, account, KEY_NOTES_EDITOR, value) &&
+                notesEditor(manager, account, creationId) == target
+        }
+
+        internal fun releaseDeletedNotesProfile(
+            manager: AccountManager, account: Account, creationId: String, profile: String,
+        ): Boolean {
+            val value = readNotesEditor(manager, account, creationId).getOrElse { return false }
+            return when {
+                decodeNotesEditor(creationId, value) == NotesEditor.UNKNOWN -> false
+                value == "$creationId:web:$profile" ->
+                    writeNotesEditor(manager, account, creationId, profile, NotesEditor.NATIVE)
+                else -> true
+            }
+        }
+
         /** Stores an explicit value both ways; clearing user data with null is not verifiable everywhere. */
         fun writeNotesEnabled(accountManager: AccountManager, account: Account, enabled: Boolean): Boolean =
             writeVerified(accountManager, account, KEY_NOTES_ENABLED, if (enabled) "true" else "false")
@@ -336,19 +433,6 @@ constructor(internal val context: Context, internal val account: Account) {
 
         fun writeNotesSyncNowNetwork(accountManager: AccountManager, account: Account, allowed: NotesNetworkPolicy.Allowed): Boolean =
             writeVerified(accountManager, account, KEY_NOTES_SYNC_NOW_NETWORK, allowed.name)
-
-        /**
-         * Per-account experimental Birthdays calendar opt-in. Absent means off, and so does a read that fails;
-         * turning it off leaves any Birthdays calendar on the server as it is.
-         */
-        fun birthdaysEnabled(accountManager: AccountManager, account: Account): Boolean = try {
-            accountManager.getUserData(account, KEY_BIRTHDAYS_ENABLED) == "true"
-        } catch (e: Exception) {
-            false
-        }
-
-        fun writeBirthdaysEnabled(accountManager: AccountManager, account: Account, enabled: Boolean): Boolean =
-            writeVerified(accountManager, account, KEY_BIRTHDAYS_ENABLED, if (enabled) "true" else "false")
 
         /** Experimental home-screen widgets: absent or unreadable consent means off. */
         fun widgetsEnabled(accountManager: AccountManager, account: Account): Boolean = try {

@@ -1,12 +1,14 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button, Input } from '@silentsuite/ui'
-import { accessActivityLog, type ActivityOwner } from '@/app/lib/data-cache'
-import { activityOwner } from '@/app/lib/sync-activity'
-import { type ActivityLog } from '@/app/lib/activity-log'
-import { DISPLAY_VERSION } from '@/app/lib/constants'
+import { accessReportActivity, type ActivityOwner } from '@/app/lib/data-cache'
+import { activityOwner, snapshotReportFailure, takeReportSelection } from '@/app/lib/sync-activity'
+import { ACTIVITY_DOMAINS } from '@/app/lib/activity-log'
+import type { WebSyncContext } from '@/app/lib/web-sync-context'
+import { DISPLAY_VERSION, MS_PER_HOUR } from '@/app/lib/constants'
 import { isCustomServer, isSelfHosted } from '@/app/lib/self-hosted'
 import { readRestoreDiagnostics } from '@/app/lib/sync-restore-diagnostics'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -23,8 +25,10 @@ import {
   codePoints,
   formatDiagnostics,
   formatReportText,
+  reportLinkCode,
   reportMailtoHref,
   type ReportKind,
+  type ReportLinkCode,
   type WebDiagnostics,
 } from '@/app/lib/problem-report'
 
@@ -37,29 +41,54 @@ function storedServerIsCustom(): boolean {
   }
 }
 
+/**
+ * Loading has settled once restore stopped, or the account loaded and the sync provider published
+ * a status other than "syncing" (after a failed discovery it first replays queued changes). A later
+ * routine poll shows "syncing" too, but by then a sync has succeeded in this tab.
+ */
+function loadSettled(): boolean {
+  const etebase = useEtebaseStore.getState()
+  const sync = useSyncStore.getState()
+  return etebase.restoreBlocked || (etebase.isInitialized && (sync.syncStatus !== 'syncing' || sync.lastSyncedAt != null))
+}
+
 /** Reads the current store values once; the result is frozen for the preview and the send. */
-function collectDiagnostics(): WebDiagnostics {
+function collectDiagnostics(linkCode: ReportLinkCode | undefined): WebDiagnostics {
   const sync = useSyncStore.getState()
   return buildWebDiagnostics({
     appVersion: DISPLAY_VERSION,
     userAgent: typeof navigator === 'undefined' ? undefined : navigator.userAgent,
     customServer: storedServerIsCustom(),
     isOnline: sync.isOnline,
+    // A blocked restore ends loading, but the sync status it leaves behind describes no account.
+    initialized: useEtebaseStore.getState().isInitialized && !useEtebaseStore.getState().restoreBlocked && loadSettled(),
     syncStatus: sync.syncStatus,
     syncError: sync.error,
     lastSyncedAt: sync.lastSyncedAt,
     domainLoadState: useEtebaseStore.getState().domainLoadState,
+    syncRunning: !!useEtebaseStore.getState().syncEngine,
     restoreSnapshot: readRestoreDiagnostics(),
     nowMs: Date.now(),
+    linkCode,
   })
 }
 
 type SendState = 'editing' | 'sending' | 'sent' | 'unconfirmed'
 
+const CLEAR_CHANNEL = 'silentsuite-report-log-cleared'
+
 const fieldClass =
   'w-full rounded-md border border-[rgb(var(--border))] bg-transparent px-3 py-2 text-sm text-[rgb(var(--foreground))] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-teal-500'
 
 export default function ReportProblemPage() {
+  return <Suspense><ReportForm /></Suspense>
+}
+
+function ReportForm() {
+  const query = useSearchParams().toString()
+  const lastQuery = useRef<string | null>(null)
+  const summaryEdited = useRef(false)
+  const activityEdited = useRef(false)
   const t = useTranslations('SettingsReport')
   const [kind, setKind] = useState<ReportKind>('problem')
   const [summary, setSummary] = useState('')
@@ -67,30 +96,68 @@ export default function ReportProblemPage() {
   const [contactEmail, setContactEmail] = useState('')
   const [includeDiagnostics, setIncludeDiagnostics] = useState(true)
   const [diagnostics, setDiagnostics] = useState<WebDiagnostics | null>(null)
-  const [activity, setActivity] = useState<{ owner: ActivityOwner; log: ActivityLog } | null>(null)
+  const [activity, setActivity] = useState<(Awaited<ReturnType<typeof accessReportActivity>> & { owner: ActivityOwner; failure?: WebSyncContext['failure'] }) | null>(null)
   const [includeActivity, setIncludeActivity] = useState(false)
   const [activityStatus, setActivityStatus] = useState<'loading' | 'ready' | 'unavailable' | 'clearing' | 'cleared' | 'clearFailed'>('loading')
   const accountFingerprint = useEtebaseStore(s => s.accountFingerprint)
   const initialized = useEtebaseStore(s => s.isInitialized)
   const guided = useRef(false)
+  const failureSelection = useRef<ReturnType<typeof takeReportSelection>>(undefined)
+  const [legacyOnly, setLegacyOnly] = useState(false)
   const formOwner = useRef<ActivityOwner | null>(null)
   const loadedOwner = useRef<ActivityOwner | null>(null)
   const [sendState, setSendState] = useState<SendState>('editing')
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
   const sendStarted = useRef(false)
+  const clearRevision = useRef(0)
+  // True while the shown snapshot was taken before loading settled: it then follows the stores until
+  // loading settles, and stays frozen from then on.
+  const [snapshotLoading, setSnapshotLoading] = useState(false)
+  // The code an error screen's or failed action's link named; read once from the URL.
+  const linkCode = useRef<ReportLinkCode | undefined>(undefined)
+  const takeSnapshot = () => {
+    setSnapshotLoading(!loadSettled())
+    return collectDiagnostics(linkCode.current)
+  }
+  const restoreBlocked = useEtebaseStore(s => s.restoreBlocked)
+  const domainLoadState = useEtebaseStore(s => s.domainLoadState)
+  const syncStatus = useSyncStore(s => s.syncStatus)
+  const lastSyncedAt = useSyncStore(s => s.lastSyncedAt)
 
   // Built from local state only (no network). Frozen when the preview is shown; Send uses it unchanged.
   // Collected after mount because the stores and storage exist only in the browser.
   useEffect(() => {
-    setDiagnostics(collectDiagnostics())
-    const reason = new URLSearchParams(window.location.search).get('reason')
-    if (reason === 'sync' || reason === 'domain') {
-      guided.current = true
-      setSummary(t(reason === 'sync' ? 'summarySync' : 'summaryDomain'))
-    }
-    // A locale change must not replace the user's edited summary.
+    linkCode.current = reportLinkCode(new URLSearchParams(window.location.search).get('code'))
+    setDiagnostics(takeSnapshot())
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('kind') === 'feature') chooseKind('feature')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    // A selection is single-use. Strict Mode and locale changes must not consume it twice.
+    if (lastQuery.current === query) return
+    lastQuery.current = query
+    const params = new URLSearchParams(query)
+    const reason = params.get('reason')
+    const linked = reason === 'sync' || reason === 'domain'
+    const selected = linked ? takeReportSelection(reason) : undefined
+    guided.current = linked && kind === 'problem'
+    failureSelection.current = selected
+    if (activity) {
+      const failure = linked ? snapshotReportFailure(selected, activity.owner, activity.clearedAt) : undefined
+      setActivity({ ...activity, failure })
+      if (!activityEdited.current) {
+        setIncludeActivity(guided.current && Boolean(failure || activity.history.length || activity.log.entries.length))
+      }
+      failureSelection.current = undefined
+    }
+    if (summaryEdited.current) return
+    const named = params.get('domains')?.split(',') ?? []
+    const domains = ACTIVITY_DOMAINS.filter(domain => named.includes(domain))
+    setSummary(reason === 'sync' ? t('summarySync') : reason === 'domain'
+      ? t('summaryDomain', { domain: domains.length === 1 ? domains[0]! : 'several' }) : '')
+  }, [query, activity, kind, t])
 
   useEffect(() => {
     if (loadedOwner.current?.isCurrent()) return
@@ -104,42 +171,101 @@ export default function ReportProblemPage() {
     }
     formOwner.current ??= owner
     setActivityStatus('loading')
-    void accessActivityLog(owner).then(log => {
+    void accessReportActivity(owner).then(recent => {
       if (!active || !owner.isCurrent()) return
       loadedOwner.current = owner
-      setActivity({ owner, log })
-      setIncludeActivity(guided.current && log.entries.length > 0)
+      const failure = snapshotReportFailure(failureSelection.current, owner, recent.clearedAt)
+      failureSelection.current = undefined
+      setActivity({ owner, ...recent, failure })
+      setIncludeActivity(guided.current && Boolean(failure || recent.history.length || recent.log.entries.length))
       guided.current = false
       setActivityStatus('ready')
     }).catch(() => { if (active) setActivityStatus('unavailable') })
     return () => { active = false }
   }, [accountFingerprint, initialized])
 
+  useEffect(() => {
+    if (!activity || typeof BroadcastChannel === 'undefined') return
+    let channel: BroadcastChannel
+    try {
+      channel = new BroadcastChannel(CLEAR_CHANNEL)
+    } catch {
+      return
+    }
+    let closed = false
+    channel.onmessage = async () => {
+      try {
+        const { clearedAt } = await accessReportActivity(activity.owner)
+        if (clearedAt === activity.clearedAt) return
+      } catch {
+        // Ownership or storage changed.
+      }
+      if (closed) return
+      setActivity(current => current === activity ? null : current)
+      if (loadedOwner.current === activity.owner) {
+        setIncludeActivity(false)
+        setActivityStatus('unavailable')
+      }
+    }
+    return () => { closed = true; channel.close() }
+  }, [activity])
+
   const clearActivity = async () => {
     if (!activity || !activity.owner.isCurrent()) return
+    clearRevision.current++
     setActivityStatus('clearing')
     try {
-      const log = await accessActivityLog(activity.owner, 'clear')
+      const cleared = await accessReportActivity(activity.owner, 'clear')
       if (!activity.owner.isCurrent()) return
-      setActivity({ owner: activity.owner, log })
+      setActivity({ owner: activity.owner, ...cleared })
       setIncludeActivity(false)
       setActivityStatus('cleared')
+      if (typeof BroadcastChannel !== 'undefined') {
+        try {
+          const channel = new BroadcastChannel(CLEAR_CHANNEL)
+          channel.postMessage(null)
+          channel.close()
+        } catch {
+          // Other tabs also check the clear watermark before sharing.
+        }
+      }
     } catch {
       if (activity.owner.isCurrent()) setActivityStatus('clearFailed')
     }
   }
 
+  // A snapshot taken while this tab was still loading holds only defaults. Take it again as loading
+  // progresses; the preview still shows exactly what Send, Email and Copy use.
+  useEffect(() => {
+    if (!snapshotLoading || !includeDiagnostics || sendState !== 'editing') return
+    setDiagnostics(takeSnapshot())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialized, restoreBlocked, domainLoadState, syncStatus, lastSyncedAt, sendState])
+
   const setInclude = (on: boolean) => {
     setIncludeDiagnostics(on)
-    setDiagnostics(on ? collectDiagnostics() : null)
+    setDiagnostics(on ? takeSnapshot() : null)
   }
 
+  const syncContext = useMemo<WebSyncContext | undefined>(() => {
+    if (kind !== 'problem' || !activity || (!activity.failure && !activity.history.length)) return
+    return {
+      version: 1,
+      ...(activity.failure && { failure: activity.failure }),
+      ...(activity.history.length > 0 && { history: activity.history }),
+    }
+  }, [activity, kind])
   const report = useMemo(
-    () => buildProblemReport({ kind, summary, description, contactEmail, activityLog: includeActivity ? activity?.log : null, diagnostics: includeDiagnostics ? diagnostics : null }),
-    [kind, summary, description, contactEmail, includeDiagnostics, diagnostics, activity, includeActivity],
+    () => buildProblemReport({ kind, summary, description, contactEmail,
+      syncContext: includeActivity ? syncContext : undefined,
+      activityLog: includeActivity ? activity?.log : null,
+      diagnostics: includeDiagnostics ? diagnostics : null }),
+    [kind, summary, description, contactEmail, includeDiagnostics, diagnostics, activity, includeActivity, syncContext],
   )
   // Before the mount effect runs, nothing can be sent, emailed or copied.
-  const ready = report.ok && activityStatus !== 'loading' && activityStatus !== 'clearing' && (!includeDiagnostics || diagnostics !== null)
+  const shareReady = !!report.payload && activityStatus !== 'loading' && activityStatus !== 'clearing' &&
+    (!includeDiagnostics || diagnostics !== null)
+  const ready = shareReady && report.ok && (!legacyOnly || !includeActivity)
   const locked = sendState !== 'editing'
 
   const chooseKind = (next: ReportKind) => {
@@ -151,9 +277,23 @@ export default function ReportProblemPage() {
     setInclude(next === 'problem')
   }
 
-  const canShare = () => {
-    if (!ready) return false
-    if (!formOwner.current || formOwner.current.isCurrent()) return true
+  const canShare = async () => {
+    if (!shareReady) return false
+    if (!formOwner.current || formOwner.current.isCurrent()) {
+      if (!includeActivity || !activity) return true
+      const revision = clearRevision.current
+      try {
+        const { clearedAt } = await accessReportActivity(activity.owner)
+        if (revision !== clearRevision.current) return false
+        const age = Math.floor(Date.now() / MS_PER_HOUR) - activity.asOfHour
+        const rows = [...activity.log.entries, ...(syncContext?.history ?? []),
+          ...(syncContext?.failure ? [syncContext.failure] : [])]
+        if (activity.owner.isCurrent() && clearedAt === activity.clearedAt && age >= 0 &&
+            rows.every(row => age + row.hours_ago < 168)) return true
+      } catch {
+        // The preview is unusable once ownership or storage can no longer be proved.
+      }
+    }
     setActivity(null)
     setIncludeActivity(false)
     setActivityStatus('unavailable')
@@ -161,8 +301,8 @@ export default function ReportProblemPage() {
   }
 
   const send = async () => {
-    if (!canShare() || !report.ok || sendStarted.current) return
-    // One request per report: no automatic retries, and no second Send after an unknown outcome.
+    if (!ready || !report.ok || !await canShare() || sendStarted.current) return
+    // Only a confirmed validation rejection permits another explicit Send.
     sendStarted.current = true
     setSendState('sending')
     const controller = new AbortController()
@@ -177,7 +317,15 @@ export default function ReportProblemPage() {
         referrerPolicy: 'no-referrer',
         signal: controller.signal,
       })
-      setSendState(response.status === 201 ? 'sent' : 'unconfirmed')
+      const rejection = response.status === 400 && (report.payload.activity_log || report.payload.sync_context)
+        ? await response.json() : null
+      if (rejection?.ok === false && rejection.error === 'invalid') {
+        sendStarted.current = false
+        setLegacyOnly(true)
+        setSendState('editing')
+      } else {
+        setSendState(response.status === 201 ? 'sent' : 'unconfirmed')
+      }
     } catch {
       setSendState('unconfirmed')
     } finally {
@@ -186,7 +334,7 @@ export default function ReportProblemPage() {
   }
 
   const copy = async () => {
-    if (!canShare() || !report.ok) return
+    if (!report.payload || !await canShare()) return
     try {
       if (!navigator.clipboard) throw new Error('Clipboard API unavailable')
       await navigator.clipboard.writeText(formatReportText(report.payload))
@@ -200,6 +348,8 @@ export default function ReportProblemPage() {
   const fieldError = (problem: string | undefined) =>
     problem === 'too_long' ? t('errors.tooLong') : problem === 'control_chars' ? t('errors.controlChars') : problem === 'invalid' ? t('errors.email') : null
   const errors = report.ok ? {} : report.errors
+  const activityCount = (activity?.log.entries.length ?? 0) + (syncContext?.history?.length ?? 0) + (syncContext?.failure ? 1 : 0)
+  const hasActivity = activityCount > 0
   const summaryError = fieldError(errors.summary)
   const descriptionError = fieldError(errors.description)
   const emailError = fieldError(errors.contactEmail)
@@ -214,13 +364,13 @@ export default function ReportProblemPage() {
 
   const emailAndCopy = (
     <>
-      <Button type="button" variant="secondary" size="sm" className="max-md:min-h-[44px]" disabled={!ready}
-        onClick={() => {
-          if (canShare() && report.ok) window.location.assign(reportMailtoHref(report.payload))
+      <Button type="button" variant="secondary" size="sm" className="max-md:min-h-[44px]" disabled={!shareReady}
+        onClick={async () => {
+          if (report.payload && await canShare()) window.location.assign(reportMailtoHref(report.payload))
         }}>
         {t('emailInstead')}
       </Button>
-      <Button type="button" variant="secondary" size="sm" className="max-md:min-h-[44px]" disabled={!ready} onClick={copy}>
+      <Button type="button" variant="secondary" size="sm" className="max-md:min-h-[44px]" disabled={!shareReady} onClick={copy}>
         {copyStatus === 'copied' ? t('copied') : copyStatus === 'failed' ? t('copyFailed') : t('copy')}
       </Button>
     </>
@@ -257,7 +407,7 @@ export default function ReportProblemPage() {
           <Input
             id="report-summary"
             value={summary}
-            onChange={(event) => setSummary(event.target.value)}
+            onChange={(event) => { summaryEdited.current = true; setSummary(event.target.value) }}
             aria-invalid={summaryError ? true : undefined}
             className="text-[rgb(var(--foreground))]"
           />
@@ -308,6 +458,7 @@ export default function ReportProblemPage() {
           {includeDiagnostics && diagnostics && (
             <div className="space-y-1">
               <p className="text-xs text-[rgb(var(--muted))]">{t('previewHint')}</p>
+              {snapshotLoading && <p className="text-xs text-[rgb(var(--muted))]">{t('previewLoading')}</p>}
               <pre
                 aria-label={t('previewLabel')}
                 data-testid="report-diagnostics-preview"
@@ -321,21 +472,22 @@ export default function ReportProblemPage() {
         <div className="space-y-2">
           <label className="flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" checked={includeActivity}
-              disabled={!activity?.log.entries.length || activityStatus === 'clearing'}
-              onChange={event => setIncludeActivity(event.target.checked)} />
-            {t('includeActivity', { count: activity?.log.entries.length ?? 0 })}
+              disabled={!hasActivity || activityStatus === 'clearing'}
+              onChange={event => { activityEdited.current = true; setIncludeActivity(event.target.checked) }} />
+            {t('includeActivity', { count: activityCount })}
           </label>
           <p className="text-xs">{t('timestampHint')}</p>
           {includeActivity && activity && (
             <div>
               <p id="activity-preview-label" className="text-xs">{t('activityPreview')}</p>
               <pre aria-labelledby="activity-preview-label" className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">
-                {JSON.stringify(activity.log, null, 2)}
+                {activity.log.entries.length > 0 && JSON.stringify(activity.log, null, 2)}
+                {syncContext && <>{activity.log.entries.length > 0 && '\n\n'}{JSON.stringify(syncContext, null, 2)}</>}
               </pre>
             </div>
           )}
           <Button type="button" size="sm" variant="secondary" onClick={clearActivity}
-            disabled={!activity?.log.entries.length || activityStatus === 'clearing'}>{t('clearLog')}</Button>
+            disabled={!hasActivity || activityStatus === 'clearing'}>{t('clearLog')}</Button>
           {activityStatus === 'unavailable' && <p role="status">{t('logUnavailable')}</p>}
           {activityStatus === 'cleared' && <p role="status">{t('logCleared')}</p>}
           {activityStatus === 'clearFailed' && <p role="alert">{t('logClearFailed')}</p>}
@@ -350,6 +502,7 @@ export default function ReportProblemPage() {
         </a>
       </p>
 
+      {legacyOnly && includeActivity && <p role="alert">{t('unsupportedActivity')}</p>}
       {sendState === 'unconfirmed' && (
         <p role="alert" className="text-sm text-amber-700 dark:text-amber-400">{t('unconfirmed')}</p>
       )}

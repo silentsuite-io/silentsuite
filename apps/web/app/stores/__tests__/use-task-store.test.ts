@@ -7,9 +7,10 @@ import { useTaskStore } from '../use-task-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useAuthStore } from '../use-auth-store'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
-import { _setEncryptedQueuePersistenceAvailableForTests, getAll } from '@/app/lib/offline-queue'
+import { _setEncryptedQueuePersistenceAvailableForTests, getAll, replay } from '@/app/lib/offline-queue'
 import { TEST_FINGERPRINT, bumpEpochWhenQueuePutRuns, enqueueCreateFromStore, expectOwnedQueueEntry, expectQuietQueueCommitCancellation, queueGuard, replayOwnedEntry, resetRealOfflineQueue } from './offline-queue-store-test-utils'
 import { EtebaseRequest, ReferenceServer, makeSavedNote } from './web744-sdk-fixture'
+import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
 
 // Set before any module reads it; restored after the file.
 const onLineDescriptor = vi.hoisted(() => {
@@ -24,6 +25,11 @@ afterAll(() => {
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 vi.mock('@/app/stores/use-toast-store', () => toastMock)
+const build = vi.hoisted(() => ({ android: false }))
+vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return build.android },
+}))
 
 // Mock the sync store to prevent side effects
 vi.mock('@/app/stores/use-sync-store', () => ({
@@ -388,6 +394,18 @@ describe('useTaskStore', () => {
     }
   })
 
+  it('stops importing tasks when the session ends between lists', async () => {
+    const createItemsBatch = vi.fn(async () => {
+      bumpAccountEpoch()
+      return ['saved']
+    })
+    useEtebaseStore.setState({ account: {}, accountFingerprint: TEST_FINGERPRINT, createItemsBatch } as any)
+    await expect(useTaskStore.getState().importTasks([
+      { title: 'One', listId: 'first' }, { title: 'Two', listId: 'second' },
+    ])).rejects.toMatchObject({ name: 'AccountBoundaryChangedError' })
+    expect(createItemsBatch).toHaveBeenCalledTimes(1)
+  })
+
   it('preserves completed state during task import', async () => {
     // Every record acknowledged, as an import that succeeds.
     const createItemsBatch = vi.fn(async (_type: string, items: { tempId: string }[]) => items.map((_, index) => `remote-task-${index}`))
@@ -452,6 +470,68 @@ describe('useTaskStore', () => {
         toastMock,
       )
     })
+
+    it('keeps a task created offline and says the delete failed when its queued delete does not commit on a full disk', async () => {
+      useTaskStore.setState({ tasks: [queuedTask()] })
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
+      try {
+        await expect(useTaskStore.getState().deleteTask('temp-task')).resolves.toBe(false)
+      } finally {
+        failure.restore()
+        errorSpy.mockRestore()
+      }
+
+      expect(failure.log).toHaveLength(1)
+      expect(failure.log[0]!.transactionErrorName).toBe('QuotaExceededError')
+      expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual(['temp-task'])
+      expect(toastMock.showErrorToast).toHaveBeenCalledExactlyOnceWith('Failed to delete task. Please try again.')
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it.each([
+      ['an edit', () => useTaskStore.getState().updateTask('temp-task', { title: 'Renamed' }), false],
+      ['a completion toggle', () => useTaskStore.getState().toggleComplete('temp-task'), undefined],
+    ] as const)('says %s of a task created offline was not saved when its queued update does not commit on a full disk', async (_change, change, settled) => {
+      useTaskStore.setState({ tasks: [queuedTask()] })
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
+      try {
+        await expect(change()).resolves.toBe(settled)
+      } finally {
+        failure.restore()
+        errorSpy.mockRestore()
+      }
+
+      expect(failure.log).toHaveLength(1)
+      expect(failure.log[0]!.transactionErrorName).toBe('QuotaExceededError')
+      expect(toastMock.showErrorToast).toHaveBeenCalledExactlyOnceWith('Failed to save task. Please try again.')
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it('shows a synced task again when deleteItem reports it was not deleted', async () => {
+      const { deleteItem } = acknowledgedAccount()
+      deleteItem.mockResolvedValue(false as never)
+      useEtebaseStore.setState({ itemCache: new Map([['remote-task', {}]]) } as any)
+      useTaskStore.setState({ tasks: [{ ...queuedTask('remote-task') }] })
+
+      await expect(useTaskStore.getState().deleteTask('remote-task')).resolves.toBe(false)
+
+      expect(deleteItem).toHaveBeenCalledExactlyOnceWith('tasks', 'remote-task')
+      expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual(['remote-task'])
+    })
+
+    it('leaves a synced task gone when the account changed while its delete ran', async () => {
+      const { deleteItem } = acknowledgedAccount()
+      deleteItem.mockImplementation(async () => { bumpAccountEpoch(); return false as never })
+      useEtebaseStore.setState({ itemCache: new Map([['remote-task', {}]]) } as any)
+      useTaskStore.setState({ tasks: [{ ...queuedTask('remote-task') }] })
+
+      await useTaskStore.getState().deleteTask('remote-task')
+
+      expect(deleteItem).toHaveBeenCalledOnce()
+      expect(useTaskStore.getState().tasks).toEqual([])
+    })
   })
 })
 
@@ -506,8 +586,106 @@ async function installReferenceAccount(collectionType: string, fault?: ChunkFaul
   } as any)
   const serverItems = async (): Promise<any[]> =>
     (await account.getCollectionManager().getItemManager(collection).list()).data.filter((item: any) => !item.isDeleted)
-  return { collection, batches, serverItems }
+  return { collection, batches, serverItems, server }
 }
+
+describe('Android task saves with the real queue and SDK', () => {
+  beforeEach(async () => {
+    resetStore()
+    build.android = true
+    await resetRealOfflineQueue()
+    _setEncryptedQueuePersistenceAvailableForTests(false)
+  })
+
+  afterEach(() => {
+    build.android = false
+    EtebaseRequest.default = originalRequest
+  })
+
+  it.each(['edit', 'completion'] as const)('rolls back a refused %s and keeps the saved SDK item', async (action) => {
+    const { server } = await installReferenceAccount('etebase.vtodo')
+    const task = await useTaskStore.getState().createTask({ title: 'Saved task' })
+    server.offline = true
+    if (action === 'edit') await expect(useTaskStore.getState().updateTask(task.id, { title: 'Refused' })).resolves.toBe(false)
+    else await useTaskStore.getState().toggleComplete(task.id)
+    expect(useTaskStore.getState().tasks).toEqual([task])
+    const cached = useEtebaseStore.getState().itemCache.get(task.id)
+    expect(deserializeTask(new TextDecoder().decode(await cached.getContent()))).toMatchObject({ title: 'Saved task', completed: false })
+    expect(await getAll(queueGuard())).toEqual([])
+  })
+
+  const races = [
+    { action: 'edit', newer: 'edit' },
+    { action: 'edit', newer: 'refresh' },
+    { action: 'completion', newer: 'edit' },
+    { action: 'completion', newer: 'refresh' },
+  ]
+  it.each(races)('does not undo a newer $newer when $action is refused late', async ({ action, newer }) => {
+    const { server } = await installReferenceAccount('etebase.vtodo')
+    const task = await useTaskStore.getState().createTask({ title: 'Saved task' })
+    const first = server.holdNext(isItemBatch)
+    const pending = action === 'edit'
+      ? useTaskStore.getState().updateTask(task.id, { title: 'Refused' })
+      : useTaskStore.getState().toggleComplete(task.id)
+    let updated
+    try {
+      await first.arrived
+      if (newer === 'edit') {
+        await expect(useTaskStore.getState().updateTask(task.id, { title: 'Newer edit', completed: false })).resolves.toBe('remote')
+      } else {
+        useTaskStore.getState().syncFromRemote([{ ...task, title: 'Newer refresh' }])
+      }
+      updated = useTaskStore.getState().tasks[0]
+    } finally {
+      first.release(true)
+      await pending
+    }
+    expect(useTaskStore.getState().tasks[0]).toBe(updated)
+    expect(updated).toMatchObject({ title: newer === 'edit' ? 'Newer edit' : 'Newer refresh', completed: false })
+    expect(await getAll(queueGuard())).toEqual([])
+  })
+
+  it('skips an earlier refused version when the edit based on it is also refused', async () => {
+    const { server } = await installReferenceAccount('etebase.vtodo')
+    const task = await useTaskStore.getState().createTask({ title: 'Saved task' })
+    const first = server.holdNext(isItemBatch)
+    const firstUpdate = useTaskStore.getState().updateTask(task.id, { title: 'First edit' })
+    await first.arrived
+    const second = server.holdNext(isItemBatch)
+    const secondUpdate = useTaskStore.getState().toggleComplete(task.id)
+    try {
+      await second.arrived
+      first.release(true)
+      await expect(firstUpdate).resolves.toBe(false)
+      expect(useTaskStore.getState().tasks[0]?.completed).toBe(true)
+    } finally {
+      first.release(true)
+      second.release(true)
+      await Promise.all([firstUpdate, secondUpdate])
+    }
+    expect(useTaskStore.getState().tasks).toEqual([task])
+  })
+
+  it('replays an offline task delete only for its fingerprint', async () => {
+    const { server, serverItems } = await installReferenceAccount('etebase.vtodo')
+    const task = await useTaskStore.getState().createTask({ title: 'Delete when online' })
+    server.offline = true
+    await expect(useTaskStore.getState().deleteTask(task.id)).resolves.toBe('queued')
+    expect(await getAll(queueGuard())).toMatchObject([{ collectionType: 'tasks', type: 'delete', itemUid: task.id }])
+
+    server.offline = false
+    const wrongOwner = queueGuard('wrong-fingerprint')
+    const execute = useEtebaseStore.getState().replayQueuedMutation
+    expect(await replay((entry, checkpoint) => execute(entry, wrongOwner, checkpoint), wrongOwner)).toEqual([])
+    expect(await serverItems()).toHaveLength(1)
+
+    const owner = queueGuard()
+    expect(await replay((entry, checkpoint) => execute(entry, owner, checkpoint), owner))
+      .toMatchObject([{ success: true }])
+    expect(await serverItems()).toEqual([])
+    expect(await getAll(owner)).toEqual([])
+  })
+})
 
 const settle = <T>(promise: Promise<T>) => promise.then((value) => ({ resolved: value }), (error: unknown) => ({ rejected: error }))
 const positions = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => from + index)

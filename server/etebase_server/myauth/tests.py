@@ -1,12 +1,10 @@
 """Basic smoke tests for the SilentSuite Etebase server."""
 
 import os
-import sys
 
 import django
 from django.conf import settings
-from django.test import Client
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 
 # Ensure Django is configured before any imports that need it
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "etebase_server.settings")
@@ -43,7 +41,7 @@ class URLRoutingTest(TestCase):
 
     def test_root_url_resolves(self):
         """Root URL should resolve (template may not exist in CI, just check routing)."""
-        from django.urls import resolve, Resolver404
+        from django.urls import Resolver404, resolve
 
         try:
             match = resolve("/")
@@ -53,7 +51,7 @@ class URLRoutingTest(TestCase):
 
     def test_admin_url_resolves(self):
         """Admin URL should resolve."""
-        from django.urls import resolve, Resolver404
+        from django.urls import Resolver404, resolve
 
         try:
             match = resolve("/admin/login/")

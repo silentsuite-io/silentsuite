@@ -2,11 +2,14 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import { WifiOff } from 'lucide-react'
+import { useTranslations } from 'next-intl'
 import { onEnqueue } from '@/app/lib/offline-queue'
+import { isOfflineToastQuietFor } from '@/app/lib/offline-save-notice'
 
 const TOAST_DURATION = 3000
 
 export function OfflineToast() {
+  const t = useTranslations('SharedSync')
   const [visible, setVisible] = useState(false)
   const [fadeOut, setFadeOut] = useState(false)
   const [trigger, setTrigger] = useState(0)
@@ -18,7 +21,9 @@ export function OfflineToast() {
   }, [])
 
   useEffect(() => {
-    const unsub = onEnqueue(() => {
+    const unsub = onEnqueue((entry) => {
+      // An open editor already says this edit is saved on this device (Notes); once is enough.
+      if (isOfflineToastQuietFor(entry)) return
       show()
     })
     return unsub
@@ -41,12 +46,12 @@ export function OfflineToast() {
 
   return (
     <div
-      className={`fixed bottom-4 left-1/2 z-50 -translate-x-1/2 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-slate-800 px-4 py-2.5 text-sm text-amber-200 shadow-lg transition-opacity duration-300 ${fadeOut ? 'opacity-0' : 'opacity-100'}`}
+      className={`pointer-events-auto self-center flex items-center gap-2 rounded-lg border border-amber-500/30 bg-slate-800 px-4 py-2.5 text-sm text-amber-200 shadow-lg transition-opacity duration-300 ${fadeOut ? 'opacity-0' : 'opacity-100'}`}
       role="status"
       aria-live="polite"
     >
       <WifiOff className="h-4 w-4 shrink-0 text-amber-400" />
-      Saved offline, will sync when connected
+      {t('savedOffline')}
     </div>
   )
 }

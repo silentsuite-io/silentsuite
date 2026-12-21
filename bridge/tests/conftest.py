@@ -25,6 +25,18 @@ from silentsuite_bridge.local_cache import db, models
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(autouse=True)
+def fresh_rendered_uids(monkeypatch):
+    """Start every test with an empty DAV UID cache.
+
+    Test stores reuse row ids and identity-keyed envelope bytes across tests,
+    which real Etebase envelopes never do.
+    """
+    from silentsuite_bridge.radicale import storage
+
+    monkeypatch.setattr(storage, "_RENDERED_UIDS", {})
+
+
+@pytest.fixture(autouse=True)
 def fresh_registry(monkeypatch):
     """Isolate the global ListenerRegistry per test.
 
@@ -65,6 +77,16 @@ def fresh_registry(monkeypatch):
     yield fresh
 
 
+@pytest.fixture(autouse=True)
+def no_client_identity_profile(monkeypatch):
+    """No client certificate unless a test configures one (see tests.mtls_fixtures)."""
+    from silentsuite_bridge import config
+
+    monkeypatch.setattr(config, "_mtls_resolved", True)
+    monkeypatch.setattr(config, "_mtls_profile", None)
+    monkeypatch.setattr(config, "_mtls_error", None)
+
+
 # ---------------------------------------------------------------------------
 # In-memory SQLite database
 # ---------------------------------------------------------------------------
@@ -86,6 +108,9 @@ def mem_db():
             models.DavSyncToken,
             models.DavUnresolvedItem,
             models.SchemaMigration,
+            models.ExternalDavAlias,
+            models.ExternalDavSubmission,
+            models.ExternalDavToken,
         ],
         safe=True,
     )

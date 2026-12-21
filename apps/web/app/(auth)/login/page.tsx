@@ -1,7 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
+import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
+import { KeptChangesNotice } from '@/app/components/KeptChangesNotice'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -13,21 +18,57 @@ import { AUTH_REFRESH_RETRY_MESSAGE, useAuthStore } from '@/app/stores/use-auth-
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { safeReturnTo } from '@/app/lib/login-return'
 import { androidBoundAccount, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
+import { adoptAndroidSession, androidSetupBridge, handOffSession } from '@/app/lib/android-setup'
 
-const loginSchema = z.object({
-  email: z.string().email('Please enter a valid email address'),
-  password: z.string().min(1, 'Password is required'),
-})
+type LoginFormData = { email: string; password: string }
 
-type LoginFormData = z.infer<typeof loginSchema>
+function DesktopLoginNotice() {
+  const t = useTranslations('DesktopLogin')
+  const { desktopAuthIssue, isLoading, checkDesktopAccount, logout } = useAuthStore()
+  if (!desktopAuthIssue) return null
+  if (desktopAuthIssue === 'notesKept') {
+    return <p role="status" className="text-sm text-[rgb(var(--foreground))]">{t('notesKept')}</p>
+  }
+
+  return (
+    <div className="space-y-2 rounded-md border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+      <p role="alert">{t(desktopAuthIssue)}</p>
+      {desktopAuthIssue === 'serverUnreachable' && !isIOSStore && <p>{t('connectionHelp')}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        {desktopAuthIssue === 'unfinished' && !isIOSStore && (
+          <DesktopBrowserLink href="/signup/" className="font-medium text-emerald-500 hover:underline">
+            {t('finishInBrowser')}
+          </DesktopBrowserLink>
+        )}
+        {desktopAuthIssue === 'accountMismatch' || desktopAuthIssue === 'unlockRequired' ? (
+          <Button type="button" variant="outline" disabled={isLoading} onClick={() => { void logout() }}>
+            {t('logOut')}
+          </Button>
+        ) : (
+          <Button type="button" variant="outline" disabled={isLoading} onClick={() => { void checkDesktopAccount() }}>
+            {t('checkAgain')}
+          </Button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+const ADOPT_TRIES = 5
+const ADOPT_RETRY_MS = 1_000
 
 export default function LoginPage() {
+  const t = useTranslations('Login')
+const loginSchema = z.object({
+    email: z.string().email(t('invalidEmail')),
+    password: z.string().min(1, t('requiredPassword')),
+  })
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { login, unlockEtebaseSession, restoreSession, fetchSubscription, isLoading, error, clearError, isAuthenticated } = useAuthStore()
+  const { login, unlockEtebaseSession, restoreSession, fetchSubscription, isLoading, error, clearError, isAuthenticated, signupUnfinished } = useAuthStore()
   const [serverUrl, setServerUrl] = useState('')
   const [isRetryingRestore, setIsRetryingRestore] = useState(false)
-  const [rememberDevice, setRememberDevice] = useState(false)
+  const [rememberDevice, setRememberDevice] = useState(isAndroidBundle)
   const isUnlock = searchParams.get('reason') === 'unlock'
   const isBillingReauth = searchParams.get('reason') === 'billing'
 
@@ -36,7 +77,7 @@ export default function LoginPage() {
     handleSubmit,
     setError,
     setValue,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema) as any,
     mode: 'onBlur',
@@ -58,11 +99,50 @@ export default function LoginPage() {
 
   // Inside the Android app this view belongs to one Android account.
   const [androidAccount, setAndroidAccount] = useState<string | null>(null)
+  // The Android sign-in screen: the new Android account always keeps its session, so the
+  // remember choice would have no effect there. It is replaced by a plain statement.
+  const [androidSetup, setAndroidSetup] = useState(false)
   useEffect(() => {
     const bound = androidBoundAccount()
     setAndroidAccount(bound)
     if (bound) setValue('email', bound)
+    setAndroidSetup(androidSetupBridge() !== null)
   }, [setValue])
+
+  // An account made by the Android web sign-in already holds the session: its empty web home
+  // takes a copy once instead of asking for the password again.
+  useEffect(() => {
+    // Wait for the startup restore: a remembered session always wins.
+    if (!isAndroidBundle || isAuthenticated || isUnlock || isLoading) return
+    const bound = androidBoundAccount()
+    if (!bound) return
+    // Android answers only once its page check has passed and the app is in front (a permission
+    // prompt pauses it). It sends focus when that changes; a few timed tries cover the rest.
+    // Android hands the session over at most once per page load, so retries never mint a second one.
+    let cancelled = false
+    let running = false
+    let tries = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const attempt = () => {
+      if (cancelled || running) return
+      running = true
+      clearTimeout(timer)
+      void adoptAndroidSession().then((adopted) => {
+        running = false
+        const state = useAuthStore.getState()
+        if (cancelled || state.isAuthenticated || state.isLoading) return
+        if (adopted) return login(bound, '', undefined, true, adopted)
+        if (++tries < ADOPT_TRIES) timer = setTimeout(attempt, ADOPT_RETRY_MS)
+      })
+    }
+    attempt()
+    window.addEventListener('focus', attempt)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      window.removeEventListener('focus', attempt)
+    }
+  }, [isAuthenticated, isUnlock, isLoading, login])
 
   // The automatic restore gave up on a transient refresh problem: offer the
   // same restore again, as the app runs it at startup. The form stays usable.
@@ -78,12 +158,39 @@ export default function LoginPage() {
     }
   }
 
+  // One Android handoff at a time: a second submission's begin would be refused while the
+  // first is admitted, and the first attempt would read that refusal and end its own session.
+  const setupInFlight = useRef(false)
+
   const onSubmit = async (data: LoginFormData) => {
+    // The Android sign-in screen: sign in once here and hand the session to the new account.
+    const setup = androidSetupBridge()
+    if (setup) {
+      if (setupInFlight.current) return
+      setupInFlight.current = true
+      try {
+        const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+        const result = await etebaseLogIn(data.email.trim(), data.password)
+        if (!result.accountFingerprint) throw new Error('fingerprint')
+        const outcome = await handOffSession(setup, {
+          username: data.email.trim(),
+          fingerprint: result.accountFingerprint,
+          savedSession: result.savedSession,
+        })
+        if (outcome === 'rejected') setError('email', { message: t('setupFailed') })
+      } catch {
+        // A cancelled 2FA step or wrong password: nothing was handed over.
+        setError('password', { message: t('setupSignInFailed') })
+      } finally {
+        setupInFlight.current = false
+      }
+      return
+    }
     if (!isLoginAllowedForAndroidAccount(data.email, androidAccount)) {
       setError('email', {
         message: androidAccount
-          ? `Sign in as ${androidAccount}, the account selected in the app.`
-          : 'Open this screen from the SilentSuite app.',
+          ? t('account', { account: androidAccount })
+          : t('open'),
       })
       return
     }
@@ -97,7 +204,10 @@ export default function LoginPage() {
       await login(data.email, data.password, normalizedUrl, useHostedBilling && rememberDevice)
     }
     // Read the store directly to avoid a stale closure over `error`.
-    if ((isUnlock || (isBillingReauth && useAuthStore.getState().isAuthenticated)) && !useAuthStore.getState().error) {
+    const state = useAuthStore.getState()
+    // Back at the 2FA code step signs nothing in: only a completed sign-in leaves this page.
+    if ((isUnlock || (isBillingReauth && state.isAuthenticated)) && !state.error && !state.signInCancelled
+      && (!isDesktopBundle || (state.isAuthenticated && !state.desktopAuthIssue))) {
       const returnTo = safeReturnTo(searchParams.get('returnTo'))
       router.replace(returnTo)
     }
@@ -107,19 +217,28 @@ export default function LoginPage() {
     <div className="max-w-md mx-auto space-y-6">
       <div className="space-y-2 text-center">
         <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">
-          {isUnlock ? 'Unlock this browser' : 'Welcome back'}
+          {isUnlock ? t('unlock') : t('welcome')}
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {isUnlock
-            ? 'Your encrypted data is safe. Sign in again to unlock it on this browser.'
-            : 'Log in to your encrypted workspace'}
+            ? t('unlockHint')
+            : t('hint')}
         </p>
       </div>
 
       <form className="space-y-4" onSubmit={handleSubmit(onSubmit)}>
+        {isDesktopBundle && <DesktopLoginNotice />}
+        {/* Changes kept when a session ended without Log out (#1267). */}
+        {!isDesktopBundle && !isAuthenticated && <KeptChangesNotice />}
         {error && (
           <div role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
             {error}
+            {/* Plain link: the typed email waits in memory, never in the URL. */}
+            {signupUnfinished && !isAndroidBundle && !isDesktopBundle && (
+              <Link href="/signup" className="mt-2 block font-medium text-emerald-500 hover:underline">
+                {t('continue')}
+              </Link>
+            )}
           </div>
         )}
 
@@ -131,7 +250,7 @@ export default function LoginPage() {
             disabled={isRetryingRestore || isLoading}
             className="w-full"
           >
-            {isRetryingRestore ? 'Retrying...' : 'Retry'}
+            {isRetryingRestore ? t('retrying') : t('retry')}
           </Button>
         )}
 
@@ -140,7 +259,7 @@ export default function LoginPage() {
             htmlFor="email"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Email address
+            {t('email')}
           </label>
           <Input
             id="email"
@@ -162,7 +281,7 @@ export default function LoginPage() {
             htmlFor="password"
             className="block text-sm font-medium text-[rgb(var(--foreground))]/80"
           >
-            Password
+            {t('password')}
           </label>
           <Input
             id="password"
@@ -177,7 +296,11 @@ export default function LoginPage() {
           )}
         </div>
 
-        {!serverUrl.trim() && (
+        {androidSetup && (
+          <p className="text-xs text-[rgb(var(--muted))]">{t('setupStaysSignedIn')}</p>
+        )}
+
+        {!serverUrl.trim() && !androidSetup && (
           <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/40 p-3 text-sm text-[rgb(var(--foreground))]/80">
             <input
               type="checkbox"
@@ -185,23 +308,23 @@ export default function LoginPage() {
               onChange={(e) => setRememberDevice(e.target.checked)}
               className="mt-0.5 h-4 w-4 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
             />
-            <span className="text-sm font-medium text-[rgb(var(--foreground))]/80">Keep me signed in on this device</span>
+            <span className="text-sm font-medium text-[rgb(var(--foreground))]/80">{t('remember')}</span>
           </label>
         )}
 
-        <Button type="submit" disabled={isLoading} className="w-full">
-          {isLoading ? 'Logging in...' : 'Log in'}
+        <Button type="submit" disabled={isLoading || (androidSetup && isSubmitting)} className="w-full">
+          {isLoading ? t('loggingIn') : t('login')}
         </Button>
 
         {/* Advanced Settings */}
         {!isAndroidBundle && <details className="group">
           <summary className="flex cursor-pointer items-center gap-2 text-xs text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors">
             <ChevronRight className="h-3 w-3 transition-transform group-open:rotate-90" />
-            Advanced Settings
+            {t('advanced')}
           </summary>
           <div className="mt-3 space-y-2">
             <label className="block text-xs text-[rgb(var(--muted))]">
-              Server URL
+              {t('server')}
             </label>
             <Input
               type="url"
@@ -211,17 +334,17 @@ export default function LoginPage() {
               className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))] text-xs"
             />
             <p className="text-[10px] text-[rgb(var(--muted))]">
-              Leave empty to use the default silentsuite.io server. Self-hosters: enter your own server URL.
+              {t('serverHint')}
             </p>
           </div>
         </details>}
       </form>
 
-      {!isAndroidBundle && <p className="text-center text-sm text-[rgb(var(--muted))]">
-        Don&apos;t have an account?{' '}
-        <Link href="/signup" className="text-emerald-500 hover:underline">
-          Sign up
-        </Link>
+      {!isAndroidBundle && !isIOSStore && <p className="text-center text-sm text-[rgb(var(--muted))]">
+        {t('signupHint')}{' '}
+        <DesktopBrowserLink href="/signup" className="text-emerald-500 hover:underline">
+          {t('signup')}
+        </DesktopBrowserLink>
       </p>}
     </div>
   )

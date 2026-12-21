@@ -12,7 +12,7 @@ first `docker compose up`.
 ## Use the installer
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/silent-suite/silentsuite/main/self-host/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh | bash
 ```
 
 The installer resolves a published release, verifies the bundle checksum, the
@@ -59,9 +59,8 @@ See the [Configuration Reference](./configuration.md) for all available options.
 
 ## A note on scope
 
-This installs a fresh instance. There is no supported cross-version update
-procedure yet; see [Updating](./updating.md) for what is and is not supported
-today.
+This installs a fresh instance. For a supported existing Compose installation,
+use the instructions under [Updating](./updating.md).
 
 ## Next Steps
 

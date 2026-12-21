@@ -1,36 +1,64 @@
 'use client'
 
 import { create } from 'zustand'
+import { parseHostedPlan, type HostedPlan } from '@/app/lib/hosted-plan'
+import { cancelMfaSignIns, captureMfaAttempt, mfaErrorFromSdk, mfaErrorMessage } from '@/app/lib/mfa'
+import { resolveLocale } from '@/i18n/locale'
+import { getMessagesForLocale } from '@/i18n/messages'
+import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
 import { classifyEndedHistory, parseAccountNotice, type AccountNotice, type EndedHistory } from '@/app/lib/account-notice'
 import { logger } from '@/app/lib/logger'
+import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { COOKIE_MAX_AGE_SELF_HOSTED, COOKIE_MAX_AGE_HOSTED } from '@/app/lib/constants'
-import { secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, migrateFromLocalStorage, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
-import { bindTabSession, readTabSessionOwner, removePersistentNames, removeTabMaterial, removeTabNames, setSessionScope } from '@/app/lib/session-scope'
-import { clearAll as clearLocalDataCache } from '@/app/lib/data-cache'
-import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearOtherAccounts as clearOtherAccountsOfflineQueue } from '@/app/lib/offline-queue'
+import { storedSessionIdentity, removeReplica, secureGet, secureSet, secureRemove, secureRemoveIfEqual, secureClear, secureClearIfSession, isStoredSessionRemoved, migrateFromLocalStorage, readStoredSessionForSignOut, SESSION_OWNER_KEY } from '@/app/lib/secure-storage'
+import { resetCalendarPreferencesInMemory, sessionScopeVersion, bindTabSession, NAME_STORE_KEYS, TAB_SESSION_KEY, readTabSessionOwner, removePersistentNames, removeTabMaterial, setSessionScope, getSessionScope, getDeviceOwner, readTabSession } from '@/app/lib/session-scope'
+import { carriesRenewalGrant, serverBase } from '@/app/lib/sync-session-identity'
+import { onSessionRotated } from '@/app/lib/session-renewal'
+import { clearAll as clearLocalDataCache, ensureFingerprint, readMeta as readLocalDataCacheMeta } from '@/app/lib/data-cache'
+import { clearAccount as clearAccountOfflineQueue, clearAll as clearOfflineQueue, clearExpiredSessionEnded, clearOtherAccounts as clearOtherAccountsOfflineQueue, getAll as getQueuedRecords, holdQueueForSessionEnd, REPLAY_LOCK_WAIT_MS, type SessionEndHold } from '@/app/lib/offline-queue'
+import { deleteExpiredKeptChanges, deleteKeptChanges, KEPT_CHANGES_MS, keepChanges, refreshKeptChanges, reportNotKept, type KeepingAccount } from '@/app/lib/kept-changes'
+import type { PageNoteText } from '@/app/stores/use-note-store'
+import { showErrorToast } from '@/app/stores/use-toast-store'
 import { androidBoundAccount, checkAndroidSession, isAndroidBundle, rememberAndroidLoginFingerprint } from '@/app/lib/android-bundle'
+import { clearIOSReminders } from '@/app/lib/ios-reminders'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { iosOfflinePrefix, offlineGeneration } from '@/app/lib/offline-generation'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+import {
+  checkDesktopIdentity, clearDesktopAdmission, DESKTOP_CHECK_INTERVAL_MS, desktopServerBase, markDesktopAdmission,
+  readDesktopAdmission, readDesktopSubscription, verifyDesktopPrincipal,
+  type DesktopAdmission, type DesktopPrincipal, type DesktopSubscription,
+} from '@/app/lib/desktop-auth'
+import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
 import { clearScheduledAlarms } from '@/app/lib/notification-alarms'
 import { createLoginSessionPersistenceDiagnostics } from '@/app/lib/sync-restore-diagnostics'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import {
   LOGOUT_GENERATION_KEY,
+  beginPendingSignOut,
   boundLogoutGeneration,
+  captureSessionBoundary,
+  ownsPendingSignOut,
+  readPendingSignOut,
+  retirePendingSignOut,
   readLogoutGeneration,
+  writeLogoutGeneration,
   bumpAccountEpoch,
   establishLogoutGeneration,
   getAccountEpoch,
   hasLostLogoutGeneration,
   isCurrentAccountEpoch,
+  AccountBoundaryChangedError,
   onLogoutElsewhere,
   releaseLogoutGeneration,
-  writeLogoutGeneration,
+  type PendingSignOut,
 } from '@/app/lib/account-epoch'
 import type * as EtebaseStoreModule from '@/app/stores/use-etebase-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { BillingResponseError, requestSignupPass, startSignupAnnualPayment, type AnnualOffer, type SignupPassAuthority } from '@/app/lib/billing-v2'
+import { BillingResponseError, isBillingProblem, requestSignupPass, startSignupAnnualPayment, type AnnualOffer, type SignupPassAuthority } from '@/app/lib/billing-v2'
 import type { OwnerSignupOptions } from '@/app/lib/etebase-auth'
 
 export interface User {
@@ -69,6 +97,7 @@ interface PendingSignup {
   noCardProvisionAttemptId?: string
   /** In-memory only; redirect storage must never attest a live session. */
   billingSessionUserId?: string
+  sessionBoundary?: () => boolean
   etebaseAccountReady?: boolean
   /** v1 remains readable only for a persisted historical redirect/retry. */
   billingContractVersion?: 1 | 2
@@ -147,7 +176,7 @@ function tupleForIdentity(previous: User | null, nextId: string | undefined) {
 }
 
 /** The informational notice, its expiry claim and the ended wording belong to one account generation. */
-const clearedAccountNotice = { accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null }
+const clearedAccountNotice = { hostedPlan: null, accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null }
 
 /**
  * One expiry refresh for an account generation and trial-end instant. `readSequence` is the
@@ -172,10 +201,21 @@ interface AuthState {
   isAuthenticated: boolean
   isLoading: boolean
   error: string | null
+  /** The last sign-in ended at the 2FA code step (Back): nothing was signed in, and no error to show. */
+  signInCancelled: boolean
+  /** Login found a valid encrypted account whose paid signup was never finished. */
+  signupUnfinished: boolean
+  desktopAuthIssue: DesktopAuthIssue | null
+  desktopReadOnly: boolean
+  desktopCheckAt: number | null
+  checkDesktopAccount: () => Promise<boolean>
+  /** Memory only, never a URL: the email typed at login, read once by the signup page. */
+  signupPrefillEmail: string | null
   pendingSignup: PendingSignup | null
   /** Checkpoint durability only, never payment or authenticated-session authority. */
   signupRecoveryDurability: 'none' | 'memory-only' | 'persisted'
   /** Published together with hostedAccess as one tuple. */
+  hostedPlan: HostedPlan
   subscriptionStatus: string | null
   hostedAccess: HostedAccess | null
   /** Informational only; published by an owned read and cleared on every reset or owned failure. */
@@ -194,16 +234,22 @@ interface AuthState {
   createEtebaseAccount: (email: string, password: string, serverUrl?: string, owner?: OwnerSignupOptions, signupAuthority?: SignupPassAuthority) => Promise<void>
   /** Historical signature retained for callers; fresh hosted v1 creation rejects. */
   signup: (planId: string, trialPath: string) => Promise<SignupResult>
-  provisionAnnualNoCard: (checkoutIntentToken: string) => Promise<void>
+  provisionAnnualNoCard: (authority: string | Extract<SignupPassAuthority, { kind: 'ownership' }>) => Promise<void>
   startAnnualSignupPayment: (checkoutIntentToken: string, provider: 'stripe' | 'btcpay', returnUrl: string, selectedInterval: AnnualOffer['billingInterval']) => Promise<SignupResult>
   /** Clear only this exact authority after Billing proved it terminal/cancelled. */
   clearPendingSignupPaymentRecovery: (identity: PaidSignupRecoveryRelease) => void
+  /** Billing released this exact earlier checkout: forget only its local recovery capability. */
+  retirePaidSignupRecoveryIdentity: (requestKey: string) => void
   finalizePaidSignup: () => Promise<SignupResult>
   /** Restore only session authority for an already completed signup receipt. */
   recoverCompletedSignupSession: (password?: string) => Promise<void>
   /** Call after the entire signup flow (including payment + vault) to finalize authentication. */
   completeSignup: () => void
-  login: (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => Promise<void>
+  login: (
+    email: string, password: string, serverUrl?: string, rememberDevice?: boolean,
+    /** A session the Android account handed to its empty web home, instead of signing in. */
+    adopted?: { savedSession: string; accountFingerprint: string },
+  ) => Promise<void>
   unlockEtebaseSession: (email: string, password: string, serverUrl?: string) => Promise<void>
   logout: () => Promise<void>
   invalidateAndroidSession: () => Promise<void>
@@ -341,8 +387,9 @@ class SignupRedirectCheckpoint {
     this.publishDurability('none')
   }
 
-  clear() {
-    this.resetMemory()
+  clear(publishDurability = true) {
+    this.current = null
+    if (publishDurability) this.publishDurability('none')
     try { sessionStorage.removeItem(REDIRECT_SIGNUP_STATE_KEY) } catch { /* Unavailable storage cannot block logout/completion. */ }
   }
 
@@ -394,6 +441,16 @@ class SignupRedirectCheckpoint {
     this.publishDurability(durability)
   }
 
+  /** Clear only a checkpoint that carries this exact payment recovery key. */
+  clearIfRequestKey(requestKey: string) {
+    // Memory and storage are checked separately: after a storage outage they can
+    // hold different attempts, and a successor must survive its predecessor's retirement.
+    if (this.current?.pendingSignup.paymentSessionRequestKey === requestKey) this.resetMemory()
+    if (this.read()?.pendingSignup.paymentSessionRequestKey === requestKey) {
+      try { sessionStorage.removeItem(REDIRECT_SIGNUP_STATE_KEY) } catch { /* best effort */ }
+    }
+  }
+
   restore(retain: boolean): RedirectSignupState | null {
     const data = this.read()
     if (!data || !this.live(data)) {
@@ -422,11 +479,11 @@ function isUtcTimestamp(value: unknown): value is string {
   return parsed.toISOString() === (value.includes('.') ? value : value.replace('Z', '.000Z'))
 }
 
-function isExactNoCardProvision(value: unknown, email: string): value is {
+function isExactNoCardProvision(value: unknown, email: string, free: boolean): value is {
   contractVersion: 2
   id: string
   email: string
-  provisioningStatus: 'trialing_no_card'
+  provisioningStatus: 'trialing_no_card' | 'active'
   emailVerified: true
   earlyAdopter: boolean
   rememberDevice: boolean
@@ -439,13 +496,18 @@ function isExactNoCardProvision(value: unknown, email: string): value is {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const data = value as Record<string, unknown>
   const expected = ['clientSecret', 'contractVersion', 'createdAt', 'cryptoCheckoutUrl', 'cryptoInvoiceId', 'cryptoInvoiceLookupToken', 'earlyAdopter', 'email', 'emailVerified', 'id', 'provisioningStatus', 'rememberDevice']
+  if (free) {
+    if (data.planId !== 'free') return false
+    expected.push('planId')
+    expected.sort()
+  }
   const keys = Object.keys(data).sort()
   return keys.length === expected.length
     && keys.every((key, index) => key === expected[index])
     && data.contractVersion === 2
     && typeof data.id === 'string' && UUID.test(data.id)
     && data.email === email
-    && data.provisioningStatus === 'trialing_no_card'
+    && data.provisioningStatus === (free ? 'active' : 'trialing_no_card')
     && data.emailVerified === true
     && typeof data.earlyAdopter === 'boolean'
     && typeof data.rememberDevice === 'boolean'
@@ -507,6 +569,8 @@ const HOSTED_ACTIVE_TAB_HEARTBEAT_MS = 5_000
 const HOSTED_ACTIVE_TAB_BROADCAST = 'silentsuite-hosted-session-tabs'
 const HOSTED_ACTIVE_TAB_PING_TIMEOUT_MS = 1000
 
+const SIGNUP_UNFINISHED_MESSAGE = "Your signup isn't finished, so there's no active account for this email yet. Continue signup to choose how to pay."
+const SIGNUP_NEEDS_SUPPORT_MESSAGE = 'This account needs a manual check before it can open. Email support@silentsuite.io.'
 const AUTH_RATE_LIMIT_MESSAGE =
   'Too many sign-in attempts. Please wait a few minutes before trying again. Your encrypted data is safe.'
 const AUTH_TEMPORARY_UNAVAILABLE_MESSAGE =
@@ -535,6 +599,25 @@ function refreshRetryDelayMs(value: string | null): number {
 
   if (!Number.isFinite(delay)) return fallback
   return Math.min(2_000, Math.max(250, delay))
+}
+
+// How long one session refresh or subscription read may take, body read
+// included, in hosted restore, subscription reads and the billing-unavailable
+// retry. A network that accepts a request and never answers would otherwise
+// keep the caller, and the startup spinner, waiting forever. The abort makes
+// fetch, or the body read, reject as a dropped connection does, and the caller
+// handles it as one, except that restore skips its sign-out cleanup after a
+// timeout; a server answer within the limit is unchanged.
+const REFRESH_TIMEOUT_MS = 15_000
+const SUBSCRIPTION_TIMEOUT_MS = 5_000
+
+/** Aborts `signal` at the deadline unless `end()` runs first. `end()` is idempotent. */
+function billingRequestDeadline(timeoutMs: number): { signal: AbortSignal; end: () => void } {
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException('Billing did not answer in time', 'TimeoutError'))
+  }, timeoutMs)
+  return { signal: controller.signal, end: () => clearTimeout(timer) }
 }
 
 const PAID_SIGNUP_RECOVERY_KEY = 'silentsuite-paid-signup-recovery'
@@ -682,6 +765,16 @@ function releaseExactPaidSignupRecoveryIdentity(release: PaidSignupRecoveryRelea
   return true
 }
 
+/** Remove the scope's identity only while it is still exactly this pair. */
+function retireExactPaidSignupRecoveryIdentity(scope: string, identity: PaidSignupRecoveryIdentity): boolean {
+  const registry = readPaidSignupRecoveryRegistry()
+  const stored = registry.identities[scope]
+  if (!stored || stored.requestKey !== identity.requestKey || stored.recoverySecret !== identity.recoverySecret) return false
+  delete registry.identities[scope]
+  writePaidSignupRecoveryRegistry(registry)
+  return true
+}
+
 function clearPaidSignupRecoveryIdentity(expectedRequestKey?: string) {
   if (!expectedRequestKey) {
     writePaidSignupRecoveryRegistry({ version: 1, identities: {} })
@@ -721,6 +814,7 @@ let hostedActiveTabHeartbeat: number | null = null
 let hostedActiveTabUnloadHooked = false
 
 interface HostedValidationMarker {
+  free?: boolean
   userId: string
   rememberDevice: boolean
   validatedAt: number
@@ -913,12 +1007,12 @@ function settleSessionMaterial(outcome: SessionOutcome): void {
  * that recorded no owner, is deleted (only while unchanged), so the unlock
  * banner asks for the password instead of opening another account.
  */
-async function dropForeignStoredSession(ownerId: string): Promise<void> {
+async function dropForeignStoredSession(ownerId: string, current: () => boolean): Promise<void> {
   try {
     const stored = await secureGet('etebase_session', { storedOnly: true })
-    if (!stored) return
-    if (await secureGet(SESSION_OWNER_KEY) === ownerId) return
-    await secureRemoveIfEqual('etebase_session', stored, { storedOnly: true })
+    if (!current() || !stored) return
+    if (await secureGet(SESSION_OWNER_KEY) === ownerId || !current()) return
+    await secureRemoveIfEqual('etebase_session', stored, { storedOnly: true, current })
   } catch (err) {
     logger.warn('[auth-store] Failed to check the stored session owner:', getSafeErrorDetails(err))
   }
@@ -932,11 +1026,12 @@ async function dropForeignStoredSession(ownerId: string): Promise<void> {
  * deleted only if still equal to the value read here, so a write that lands
  * after this read survives; reads never use it either way (secureGet).
  */
-async function dropDurableMaterialAfterConfirmedTabOnly(): Promise<void> {
+async function dropDurableMaterialAfterConfirmedTabOnly(current: () => boolean): Promise<void> {
+  if (!current()) return
   removePersistentNames()
   try {
     const stored = await secureGet('etebase_session', { storedOnly: true })
-    if (stored) await secureRemoveIfEqual('etebase_session', stored, { storedOnly: true })
+    if (stored && current()) await secureRemoveIfEqual('etebase_session', stored, { storedOnly: true, current })
   } catch (err) {
     // Best effort: reads never use the durable copy here, and the next
     // confirmed restore tries again. A failed cleanup never blocks sign-in.
@@ -944,11 +1039,31 @@ async function dropDurableMaterialAfterConfirmedTabOnly(): Promise<void> {
   }
 }
 
+// A closed worker cannot see localStorage. Remove its durable authority
+// when this marker goes away, unless a newer sign-in has already replaced it.
+function retireHostedReminders(expired = false) {
+  void import('@/app/lib/secure-storage').then(({ revokeHostedReminders }) =>
+    revokeHostedReminders(() => !localStorage.getItem(HOSTED_VALIDATION_REMEMBERED_KEY) || hostedAuthInvalidated(), expired)
+  ).catch(() => { /* The worker also enforces its sealed deadline. */ })
+}
+
+export function reminderDeadline(owner: string): number | null {
+  if (hostedAuthInvalidated()) {
+    if (!validationMarkerReadOnly) retireHostedReminders()
+    return null
+  }
+  const marker = readHostedValidationMarker()
+  if (!marker?.rememberDevice || marker.userId !== owner || !Number.isSafeInteger(marker.validatedAt)
+    || marker.validatedAt > Date.now()) return null
+  return marker.validatedAt + HOSTED_REMEMBERED_MARKER_TTL_MS
+}
+
 function clearHostedValidationMarkers() {
   if (typeof window === 'undefined') return
   try {
     sessionStorage.removeItem(HOSTED_VALIDATION_SESSION_KEY)
     localStorage.removeItem(HOSTED_VALIDATION_REMEMBERED_KEY)
+    retireHostedReminders()
     localStorage.removeItem(HOSTED_ACTIVE_TABS_KEY)
     localStorage.removeItem(HOSTED_VALIDATION_INITIALIZED_KEY)
     stopHostedActiveTabHeartbeat()
@@ -968,8 +1083,27 @@ function isWrongCredentials(err: Error, raw: string): boolean {
     || raw.includes('wrong password') || raw.includes('user not found')
 }
 
+/**
+ * A 2FA error from before the code step (server unavailable, lockout) in the
+ * page's language: the store has no React context, so it reads <html lang>.
+ */
+function mfaPageText(err: unknown): string | null {
+  const mfa = mfaErrorFromSdk(err)
+  if (mfa?.kind !== 'unavailable' && mfa?.kind !== 'locked') return null
+  const locale = resolveLocale(typeof document === 'undefined' ? undefined : document.documentElement.lang)
+  const messages = (getMessagesForLocale(locale) as { TwoFactor: Record<string, string> }).TwoFactor
+  return mfaErrorMessage(mfa, (key, values) => messages[key]!.replace(/\{(\w+)\}/g, (_, name: string) => values?.[name] ?? ''), locale)
+}
+
+/** The user left the 2FA code step (Back): an explicit outcome, not an error. */
+function isSignInCancelled(err: unknown): boolean {
+  return err instanceof Error && err.name === 'MfaLoginCancelled'
+}
+
 function authErrorMessage(err: unknown): string {
   if (!(err instanceof Error)) return 'Login failed'
+  const mfa = mfaPageText(err)
+  if (mfa) return mfa
   const raw = err.message.toLowerCase()
   if (isWrongCredentials(err, raw)) return 'Invalid email or password. Please try again.'
   if (raw.includes('not found') || raw.includes('404')) return 'No account found with this email. Please sign up first.'
@@ -982,9 +1116,23 @@ function authErrorMessage(err: unknown): string {
   return 'Login failed. Please try again.'
 }
 
+// A cached limit can restrict a validated offline session. It can never
+// grant Premium, restore a session, or extend the validation deadline.
+function rememberFreeLimit(id: string | undefined, free: boolean) {
+  const marker = readHostedValidationMarker()
+  if (!id || !marker || marker.userId !== id || !!marker.free === free) return
+  try {
+    const target = marker.rememberDevice ? localStorage : sessionStorage
+    const key = marker.rememberDevice ? HOSTED_VALIDATION_REMEMBERED_KEY : HOSTED_VALIDATION_SESSION_KEY
+    target.setItem(key, JSON.stringify({ ...marker, free: free || undefined }))
+  } catch { /* The in-memory plan stays authoritative. */ }
+}
+
 function markHostedValidation(userId: string, rememberDevice: boolean) {
   if (typeof window === 'undefined' || !userId) return
+  const previous = readHostedValidationMarker()
   const marker: HostedValidationMarker = { userId, rememberDevice, validatedAt: Date.now() }
+  if (previous?.userId === userId && previous.free === true) marker.free = true
   try {
     if (rememberDevice) {
       localStorage.removeItem(HOSTED_AUTH_INVALIDATED_KEY)
@@ -996,6 +1144,7 @@ function markHostedValidation(userId: string, rememberDevice: boolean) {
       localStorage.removeItem(HOSTED_AUTH_INVALIDATED_KEY)
       sessionStorage.setItem(HOSTED_VALIDATION_SESSION_KEY, JSON.stringify(marker))
       localStorage.removeItem(HOSTED_VALIDATION_REMEMBERED_KEY)
+      retireHostedReminders()
       startHostedActiveTabHeartbeat(userId)
     }
     localStorage.setItem(HOSTED_VALIDATION_INITIALIZED_KEY, 'true')
@@ -1003,6 +1152,10 @@ function markHostedValidation(userId: string, rememberDevice: boolean) {
     logger.warn('[auth-store] Failed to write hosted validation marker:', err)
   }
 }
+
+// Set only in the Android Background refresh document, which must leave sign-in storage as it
+// found it (B9): an expired or unreadable marker then reads as none and is left for the open app.
+let validationMarkerReadOnly = false
 
 function readHostedValidationMarker(): HostedValidationMarker | null {
   if (typeof window === 'undefined') return null
@@ -1017,13 +1170,15 @@ function readHostedValidationMarker(): HostedValidationMarker | null {
     const marker = JSON.parse(rememberedRaw) as HostedValidationMarker
     if (!marker.userId || marker.rememberDevice !== true) return null
     if (Date.now() - marker.validatedAt > HOSTED_REMEMBERED_MARKER_TTL_MS) {
+      if (validationMarkerReadOnly) return null
       localStorage.removeItem(HOSTED_VALIDATION_REMEMBERED_KEY)
+      retireHostedReminders(true)
       return null
     }
     return marker
   } catch (err) {
     logger.warn('[auth-store] Failed to read hosted validation marker:', err)
-    clearHostedValidationMarkers()
+    if (!validationMarkerReadOnly) clearHostedValidationMarkers()
     return null
   }
 }
@@ -1047,12 +1202,15 @@ function destroyEtebaseFor(owner: AccountBoundaryOwner, etebase: typeof EtebaseS
 
 /** Resolves false when `current` reports another operation now owns the boundary. */
 async function resetInMemoryAccountState(
-  reason: 'login' | 'logout' | 'invalid-hosted-auth',
+  reason: 'restore' | 'login' | 'logout' | 'invalid-hosted-auth',
   current: () => boolean = () => true,
   owner: AccountBoundaryOwner = { epoch: 0, etebaseDestroyed: false },
 ): Promise<boolean> {
   // Invalidate every account-scoped async publisher before clearing snapshots.
   owner.epoch = bumpAccountEpoch()
+  // What a session end could not keep is told on the sign-in page until the next sign-in or Log out.
+  if (reason !== 'invalid-hosted-auth') reportNotKept(null)
+  resetNoteContactLinks()
   owner.etebaseDestroyed = false
   try {
     const [
@@ -1089,6 +1247,7 @@ async function resetInMemoryAccountState(
     destroyEtebaseFor(owner, etebase)
     // Store subscribers run synchronously and may re-enter account setup, so
     // ownership is rechecked after every reset that can notify listeners.
+    const resetPreference = (reset: () => void) => reason === 'restore' ? resetCalendarPreferencesInMemory(reset) : reset()
     const resets = [
       () => useCalendarStore.setState({
         events: [],
@@ -1103,10 +1262,10 @@ async function resetInMemoryAccountState(
       () => useNoteStore.setState({ notes: [], syncStatus: 'synced' }),
       // Note obligations and editor registrations hold callbacks over draft text (#744).
       () => resetNoteLifecycle(),
-      () => useCalendarListStore.setState({
+      () => resetPreference(() => useCalendarListStore.setState({
         calendars: [{ id: 'default', name: 'Personal', color: '#10b981', visible: true }],
         defaultCalendarId: 'default',
-      }),
+      })),
       () => useTaskListStore.setState({
         lists: [{ id: 'default', name: 'My Tasks', color: '#3b82f6', visible: true }],
         activeListId: 'all',
@@ -1120,10 +1279,16 @@ async function resetInMemoryAccountState(
         activeListId: 'all',
       }),
       () => useLabelSuggestionsStore.getState().reset(),
-      () => useLabelColorStore.setState({ colors: {} }),
+      () => resetPreference(() => useLabelColorStore.setState({ colors: {} })),
       () => usePreferencesSyncStore.getState().destroy(),
       () => usePreferencesStore.getState().resetSyncedPreferences(),
     ]
+    if (reason === 'restore') {
+      resets.push(
+        () => { void useCalendarListStore.persist?.rehydrate() },
+        () => { void useLabelColorStore.persist?.rehydrate() },
+      )
+    }
     for (const reset of resets) {
       if (!current()) return false
       reset()
@@ -1147,14 +1312,425 @@ function clearSignupInProgressMarker() {
   }
 }
 
-async function clearLocalAuthMaterial(reason: 'logout' | 'invalid-hosted-auth', ownerCurrent?: (epoch: number) => boolean) {
+function clearDepartingSignup(publishDurability = true) {
+  signupRedirectCheckpoint.clear(publishDurability)
+  clearPaidSignupRecoveryIdentity()
+  if (typeof window === 'undefined') return
+  for (const key of ['silentsuite-signup-in-progress', 'silentsuite-pending-crypto-token',
+    'silentsuite-pending-crypto-invoice', 'silentsuite-pending-crypto-recovery-context', 'silentsuite-pending-crypto-return-to']) {
+    try { sessionStorage.removeItem(key) } catch { /* the in-memory checkpoint was already cleared */ }
+  }
+}
+
+const legacyAccountKeys = ['silentsuite-server-url', 'silentsuite-tasks', 'silentsuite-contacts', 'silentsuite-calendar', 'etebase_session']
+
+function clearPersistedAccountState(current: () => boolean, strict: boolean): boolean {
+  if (!current()) return false
+  let complete = true
+  const remove = (storage: 'localStorage' | 'sessionStorage', keys: readonly string[]) => {
+    for (const key of keys) {
+      if (!current()) return false
+      try {
+        window[storage].removeItem(key)
+        if (strict && window[storage].getItem(key) !== null) complete = false
+      } catch { complete = false }
+    }
+    return current()
+  }
+  stopHostedActiveTabHeartbeat()
+  if (!remove('localStorage', [...legacyAccountKeys, ...NAME_STORE_KEYS, HOSTED_VALIDATION_REMEMBERED_KEY, HOSTED_ACTIVE_TABS_KEY, HOSTED_VALIDATION_INITIALIZED_KEY])
+    || !remove('sessionStorage', [...NAME_STORE_KEYS, TAB_SESSION_KEY, HOSTED_VALIDATION_SESSION_KEY])) return false
+  try {
+    const invalidated = String(Date.now())
+    localStorage.setItem(HOSTED_AUTH_INVALIDATED_KEY, invalidated)
+    retireHostedReminders()
+    if (strict && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY) === null) complete = false
+  } catch { complete = false }
+  return complete && current()
+}
+
+/**
+ * The revision of an item the server last gave or confirmed to this page, while it holds the account's
+ * items (#1267). Not the item's etag: an edit or delete this page made, saved or not, gives the item a
+ * new revision of its own, which the server has only once that save succeeds.
+ */
+function itemRevisionInPage(accountFingerprint: string, itemUid: string): string | undefined {
+  const { accountFingerprint: open, itemCache } = useEtebaseStore.getState()
+  if (open !== accountFingerprint) return undefined
+  const saved = (itemCache.get(itemUid) as { encryptedItem?: { lastEtag?: unknown } } | undefined)?.encryptedItem?.lastEtag
+  return typeof saved === 'string' && saved.length > 0 ? saved : undefined
+}
+
+/** The account to seal kept changes with: the open one, else one restored from the stored session. */
+async function keepingAccount(current: () => boolean): Promise<{ account: KeepingAccount; accountFingerprint: string } | null> {
+  const { account, accountFingerprint } = useEtebaseStore.getState()
+  if (account && accountFingerprint) return { account: account as KeepingAccount, accountFingerprint }
+  // Signed out here, so only existence matters: this tab's copy, else the stored one.
+  const saved = await secureGet('etebase_session') ?? await secureGet('etebase_session', { storedOnly: true })
+  if (!saved || !current()) return null
+  // Account.restore only decodes the saved session; it makes no request.
+  const core = await import('@silentsuite/core')
+  const restored = await core.restoreSession('', saved)
+  if (!current()) return null
+  return { account: restored as unknown as KeepingAccount, accountFingerprint: core.getAccountFingerprint(restored) }
+}
+
+/**
+ * The account whose kept changes a session still stored here would open: its
+ * fingerprint, null when no session is stored, undefined when that cannot be
+ * told (then every kept change counts as opened by it).
+ */
+async function accountOfStoredSession(): Promise<string | null | undefined> {
+  try {
+    const saved = await secureGet('etebase_session') ?? await secureGet('etebase_session', { storedOnly: true })
+    if (!saved) return null
+    const core = await import('@silentsuite/core')
+    return core.getAccountFingerprint(await core.restoreSession('', saved))
+  } catch {
+    return undefined
+  }
+}
+
+/** What a session end's keep left: every queued change kept, some not, or the account boundary moved on. */
+type KeepOutcome = 'kept' | 'not-kept' | 'stale'
+
+let keepingAtSessionEnd: { epoch: number; kept: Promise<KeepOutcome> } | null = null
+
+/**
+ * What a sign-in in another tab changes on this device: the stored session, then the local data
+ * cache's owner, which its page binds next (#1267). The session as a digest only, to see that it
+ * changed. The owner is undefined when the cache cannot be read; null when the stored session cannot.
+ */
+type SignInState = { owner: string | null | undefined; stored: string | null } | null
+
+async function readSignInState(): Promise<SignInState> {
+  let owner: string | null | undefined
+  try {
+    owner = (await readLocalDataCacheMeta())?.accountFingerprint ?? null
+  } catch {
+    owner = undefined
+  }
+  try {
+    let stored = await secureGet('etebase_session', { storedOnly: true })
+    // That read gives null for a read that failed too, and for a copy that cannot be unwrapped. This
+    // check throws on a failed read; when it finds a copy, the first read may have failed: read again.
+    if (!stored && !(await isStoredSessionRemoved(() => true))) stored = await secureGet('etebase_session', { storedOnly: true })
+    return { owner, stored: stored ? digestOf(stored) : null }
+  } catch {
+    return null
+  }
+}
+
+/** A short digest of `text` (FNV-1a), to compare without keeping a copy. Not for secrecy. */
+function digestOf(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0
+  return `${text.length}:${hash.toString(16)}`
+}
+
+/** The device's sign-in state as the session end keeping for `epoch` began, before it held the queue. */
+type SignInAtKeep = { epoch: number; departing: string | null; state: Promise<SignInState> }
+let signInAtKeep: SignInAtKeep | null = null
+
+/** Reads the device's sign-in state as the session end of `epoch` begins, with the account it ends. */
+function readSignInAtKeep(epoch: number): SignInAtKeep {
+  const departing = useEtebaseStore.getState().accountFingerprint ?? null
+  signInAtKeep = { epoch, departing, state: isDesktopBundle ? Promise.resolve(null) : readSignInState() }
+  return signInAtKeep
+}
+
+/**
+ * The snapshot each keep began with: an end compares with the one of the keep it waited for, even
+ * after a 401 that stayed let a later keep read the device again.
+ */
+const signInOfKeep = new WeakMap<Promise<KeepOutcome>, SignInAtKeep>()
+
+/** Each session end's hold on the queue, by the account boundary it keeps for (#1267). */
+const sessionEndHolds = new Map<number, SessionEndHold>()
+
+/** Lets go of the queue a session end held from keeping its changes until it cleared them (#1267). */
+function releaseSessionEndHold(epoch: number): void {
+  sessionEndHolds.get(epoch)?.release()
+  sessionEndHolds.delete(epoch)
+}
+
+/** How many steps of a session end run for each account boundary (#1267). */
+const sessionEndSteps = new Map<number, number>()
+
+/**
+ * Runs one step of a session end of the boundary `epoch`. Two ends of one session can run at once
+ * (a 401 and a Billing rejection) and join one keep: its hold on the queue goes only once the last
+ * step that could still clear the queue has finished.
+ */
+async function asSessionEndStep<T>(epoch: number, step: () => Promise<T>): Promise<T> {
+  sessionEndSteps.set(epoch, (sessionEndSteps.get(epoch) ?? 0) + 1)
+  try {
+    return await step()
+  } finally {
+    const left = (sessionEndSteps.get(epoch) ?? 1) - 1
+    if (left > 0) sessionEndSteps.set(epoch, left)
+    else {
+      sessionEndSteps.delete(epoch)
+      releaseSessionEndHold(epoch)
+    }
+  }
+}
+
+/** The session stays after all (#1267): writes may add to the queue again. */
+async function reopenSessionEndHold(epoch: number): Promise<void> {
+  const hold = sessionEndHolds.get(epoch)
+  if (!hold) return
+  try {
+    await hold.reopen()
+  } catch (err) {
+    logger.warn('[auth-store] The queue could not reopen after a session end that did not end', getSafeErrorDetails(err))
+  } finally {
+    releaseSessionEndHold(epoch)
+  }
+}
+
+/** Shown when a refused session stays because note text only in the page could not be stored (#1267). */
+export const NOTE_TEXT_NOT_STORED_MESSAGE = 'The server refused this session, and this device could not store unsaved note text. You are still signed in: copy that text before you log out.'
+
+/** Shown when a refused session stays because its changes could not be kept for the next sign-in (#1267). */
+export const CHANGES_NOT_KEPT_MESSAGE = 'The server refused this session, and this device could not keep unsynced changes for your next sign-in, so you are still signed in. Logging out deletes them.'
+
+/**
+ * How long a session end that must end (Billing refused it, or a cleanup ends it) waits for a
+ * replay in another tab to let go of the queue before it gives up keeping (#1267): past this, its
+ * changes are deleted with the rest. A sync-server 401 stays signed in when it cannot keep, so it
+ * waits REPLAY_LOCK_WAIT_MS.
+ */
+export const SESSION_END_LOCK_WAIT_MS = 60_000
+
+/**
+ * Keeps this account's local changes before a session end without Log out
+ * clears them (#1267): note text only in the page goes to held records, then
+ * every queue record is sealed with the account's own Etebase key
+ * (kept-changes.ts). Runs once per account boundary; a later caller in the same
+ * boundary joins it, with the wait for the queue the first caller chose.
+ * Resolves 'not-kept' when a queued change could not be kept (no key on this
+ * device, the queue not held within `lockWaitMs`, or an error), 'stale' when
+ * the boundary moved on.
+ */
+function keepChangesAtSessionEnd(current: () => boolean, pageText: readonly PageNoteText[] = [], lockWaitMs = SESSION_END_LOCK_WAIT_MS): Promise<KeepOutcome> {
+  const epoch = getAccountEpoch()
+  if (keepingAtSessionEnd?.epoch === epoch) return keepingAtSessionEnd.kept
+  // Read first, unless a 401 already read it before the note text it holds: a sign-in in another tab
+  // from then on is seen before this end deletes what that sign-in owns.
+  const snapshot = signInAtKeep?.epoch === epoch ? signInAtKeep : readSignInAtKeep(epoch)
+  const kept = (async (): Promise<KeepOutcome> => {
+    await snapshot.state
+    try {
+      const notes = await import('@/app/stores/use-note-store')
+      if (!current()) return 'stale'
+      const held = await notes.holdNoteTextOnlyInPage(pageText)
+      if (!current()) return 'stale'
+      // Text storage did not take is not kept, and the sign-in page does not count it: it says so.
+      if (!held) reportNotKept('note-text')
+      const keeping = await keepingAccount(current)
+      if (!current()) return 'stale'
+      // Before an account opened in this page (a restore), the account ending is the one this keep seals with.
+      if (keeping && !snapshot.departing) snapshot.departing = keeping.accountFingerprint
+      // No key to seal with: only an empty queue loses nothing.
+      if (!keeping) return (await getQueuedRecords()).length > 0 ? 'not-kept' : 'kept'
+      // Held until the queue is cleared: no write from any tab lands between the keep and the clear,
+      // and none after it while the account is signed out here. Callers let go of it when they finish.
+      const hold = await holdQueueForSessionEnd(keeping.accountFingerprint, lockWaitMs)
+      if (!hold) {
+        // The lock was not granted in time, or this browser has no Web Locks: nothing is kept.
+        logger.warn('[auth-store] The queue could not be held to keep local changes at the session end')
+        return (await getQueuedRecords()).length > 0 ? 'not-kept' : 'kept'
+      }
+      sessionEndHolds.set(epoch, hold)
+      if (!current()) return 'stale'
+      await keepChanges({ ...keeping, current, hold, etagOf: (itemUid) => itemRevisionInPage(keeping.accountFingerprint, itemUid) })
+      return 'kept'
+    } catch (err) {
+      // An account change ends this keep. The same error while this boundary still holds is a write
+      // that threw, which aborts its transaction with no error: the changes were not kept.
+      if (!current()) return 'stale'
+      logger.warn('[auth-store] Local changes could not be kept at the session end', getSafeErrorDetails(err))
+      return 'not-kept'
+    }
+  })()
+  keepingAtSessionEnd = { epoch, kept }
+  signInOfKeep.set(kept, snapshot)
+  return kept
+}
+
+/**
+ * Reads the note text only in this page before a session end publishes the
+ * signed-out state, which closes every editor (#1267).
+ */
+async function readPageTextAtSessionEnd(): Promise<PageNoteText[]> {
+  try {
+    return (await import('@/app/stores/use-note-store')).readNoteTextOnlyInPage()
+  } catch {
+    return []
+  }
+}
+
+/**
+ * How long a session end without Log out waits for the hosted server to delete its session (#1267):
+ * it holds the queue of every tab until its clear, so a server that never answers is not waited for.
+ */
+export const SERVER_SESSION_DELETE_WAIT_MS = 5_000
+
+/**
+ * A session end without Log out (#1267): keeps the account's local changes
+ * first, then removes the hosted server session and clears this device's
+ * account material. Each step runs only while `signedOut(epoch)` holds.
+ */
+async function endSessionKeepingChanges(
+  context: string,
+  signedOut: (epoch: number) => boolean,
+  epoch: number,
+  pageText: readonly PageNoteText[] = [],
+  deleteServerSession = true,
+  endedDevice: EndedDevice | null = null,
+): Promise<void> {
+  // Another sign-in here since this end's keep began owns the server session, stored session, queue
+  // and cache now, or one is not ruled out when they cannot be read: this tab then ends in this tab
+  // only, and what it kept stays kept for its next sign-in. The session it ends still goes when it
+  // is stored as it was then. For an end another tab began (`endedDevice`), a device no longer as
+  // that end left it is another sign-in too, and only this tab's own stored session is removed for it.
+  let keep: SignInAtKeep | null = null
+  const replacedHere = async () => {
+    if (isDesktopBundle) return false
+    if (endedDevice && !await deviceStillEndedFor(endedDevice)) {
+      if (signedOut(epoch)) endInThisTabOnly()
+      // A sign-in of this account may have opened its queue before this keep held it, which marked
+      // the session ended again: that sign-in's writes may add to the queue.
+      if (await signedInAgainAs(endedDevice.fingerprint)) {
+        await sessionEndHolds.get(epoch)?.reopen().catch((err: unknown) => {
+          logger.warn('[auth-store] The queue could not reopen for a sign-in in another tab', getSafeErrorDetails(err))
+        })
+      }
+      // Only this tab's own session has its token: a sign-in since stores another.
+      if (endedDevice.token !== null) await removeStoredSessionWithToken(endedDevice.token)
+      return true
+    }
+    const atStart = keep ? await keep.state : null
+    const now = await readSignInState()
+    const ownerRead = now?.owner !== undefined && atStart?.owner !== undefined
+    if (now && atStart && ownerRead && (!now.owner || now.owner === atStart.owner) && (!now.stored || now.stored === atStart.stored)) return false
+    if (!signedOut(epoch)) return true
+    endInThisTabOnly()
+    if (now?.stored && now.stored === atStart?.stored) await removeEndedStoredSession(keep?.departing ?? null, now.stored)
+    return true
+  }
+  await asSessionEndStep(epoch, async () => {
+    // The page shows the sign-in page already: nothing more is downloaded or decrypted for it while
+    // its changes are kept. The account and the item revisions the keep reads stay until it ends.
+    if (signedOut(epoch)) useEtebaseStore.getState().syncEngine?.stop()
+    const keeping = keepChangesAtSessionEnd(() => signedOut(epoch), pageText)
+    keep = signInOfKeep.get(keeping) ?? null
+    await keeping
+    if (!signedOut(epoch) || await replacedHere()) return
+    if (deleteServerSession) {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), SERVER_SESSION_DELETE_WAIT_MS)
+      try {
+        await deleteHostedServerSession(context, controller.signal)
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    if (!signedOut(epoch) || await replacedHere()) return
+    if (!endedDevice) {
+      await clearLocalAuthMaterial('invalid-hosted-auth', signedOut)
+      return
+    }
+    // A sign-in in another tab removes the marker before it binds the cache: every step checks it. A
+    // sign-up or sign-in stores its session before it removes the marker: the secure-storage step leaves
+    // a session that is not this tab's. Once either stops the clear, it stays stopped, even after a later
+    // end's marker; its own new marker keeps it going. The clear moves the account boundary on as it
+    // resets this tab's state, so the boundary it stopped at is kept.
+    let stoppedAt: number | null = null
+    let storedElsewhere = false
+    await clearLocalAuthMaterial('invalid-hosted-auth', (boundary) => {
+      if (stoppedAt !== null || !signedOut(boundary)) return false
+      if (!storedElsewhere && hostedAuthInvalidated()) return true
+      stoppedAt = boundary
+      return false
+    }, {
+      // Only this tab's own stored session, or none, is cleared: checked again where it is cleared. One
+      // that cannot be decoded is not known to be its own. A storage failure throws, as secureClear's does,
+      // so the kept changes the stored session would open go next, unless it is now another's.
+      clearStoredSession: async (current) => {
+        const token = endedDevice.token
+        const own = async (session: string | null) => session === null
+          || (token !== null && await hasSessionToken(session, token).catch(() => false))
+        try {
+          if (!await secureClearIfSession(own, current)) storedElsewhere = true
+        } catch (err) {
+          if (await own(await secureGet('etebase_session', { storedOnly: true }))) throw err
+          logger.warn('[auth-store] Secure storage was not cleared during invalid-hosted-auth:', getSafeErrorDetails(err))
+          storedElsewhere = true
+        }
+      },
+    })
+    if (stoppedAt !== null && signedOut(stoppedAt)) endInThisTabOnly()
+  })
+}
+
+type ClearOptions = {
+  owner?: AccountBoundaryOwner
+  departingFingerprint?: string | null
+  keepLocalChanges?: boolean
+  retainOfflineData?: boolean
+  /** Clears secure storage in place of `secureClear` at a session end without Log out. */
+  clearStoredSession?: (current: () => boolean) => Promise<void>
+}
+
+async function clearLocalAuthMaterial(
+  reason: 'logout' | 'invalid-hosted-auth',
+  ownerCurrent?: (epoch: number) => boolean,
+  options: ClearOptions = {},
+): Promise<boolean> {
+  // The boundary whose session end's keep, joined below, holds the queue until its clear (#1267).
+  return asSessionEndStep(getAccountEpoch(), () => clearLocalAuthMaterialNow(reason, ownerCurrent, options))
+}
+
+async function clearLocalAuthMaterialNow(
+  reason: 'logout' | 'invalid-hosted-auth',
+  ownerCurrent?: (epoch: number) => boolean,
+  { owner = { epoch: getAccountEpoch(), etebaseDestroyed: false }, departingFingerprint = null, keepLocalChanges = true, retainOfflineData: retain = false, clearStoredSession }:
+    ClearOptions = {},
+): Promise<boolean> {
   // The reset assigns this cleanup's own invalidation token before yielding;
   // later teardown may only replace it with the token that teardown produced.
-  const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
   const current = () => !ownerCurrent || ownerCurrent(owner.epoch)
-  const signedInFingerprint = isAndroidBundle && reason === 'logout'
-    ? useEtebaseStore.getState().accountFingerprint
-    : null
+  const strict = reason === 'logout'
+  const retainOfflineData = !strict && retain
+  // The account whose session ends, read before its state is reset.
+  const departing = departingFingerprint ?? useEtebaseStore.getState().accountFingerprint
+  let complete = true
+  const clear = async (what: string, fn: () => Promise<unknown>): Promise<boolean> => {
+    if (!current()) return false
+    try {
+      await fn()
+      return true
+    } catch (err) {
+      complete = false
+      logger.warn(`[auth-store] Failed to clear ${what} during ${reason}:`, getSafeErrorDetails(err))
+      return false
+    }
+  }
+  // A session end without Log out keeps the account's changes, sealed with its
+  // own key, before any of them is cleared (#1267). Joins a seal already begun.
+  if (!strict && keepLocalChanges && !retainOfflineData) {
+    // What it could not keep is deleted below with the rest: the sign-in page says so. The Android
+    // app's bundle leaves those records queued, but the key and item copies they need go with the data
+    // cache, so they are lost there too.
+    if (await keepChangesAtSessionEnd(current) === 'not-kept' && current()) reportNotKept('changes')
+    if (!current()) return false
+  }
+  // Start removing the durable credential as soon as explicit sign-out takes
+  // ownership. The transaction rechecks even if another tab gets there first.
+  const credential = strict ? clear('secure storage', () => secureClear(current)) : null
+  if (!current()) { await credential; return false }
   // Clear decrypted account-scoped state before persistent cleanup. This is
   // required even when the next account's restore is only partially successful.
   // Continue clearing persistent credentials if a store module fails to load;
@@ -1164,91 +1740,152 @@ async function clearLocalAuthMaterial(reason: 'logout' | 'invalid-hosted-auth', 
   } catch {
     // resetInMemoryAccountState already emitted a reason-scoped error.
   }
-  if (!current()) return
+  if (!current()) { await credential; return false }
 
   if (!owner.etebaseDestroyed) {
     try {
       const etebase = await import('@/app/stores/use-etebase-store')
-      if (!current()) return
+      if (!current()) { await credential; return false }
       destroyEtebaseFor(owner, etebase)
     } catch (err) {
       logger.warn(`[auth-store] Failed to destroy Etebase store during ${reason}:`, err)
     }
   }
 
-  try {
-    if (!current()) return
-    await clearLocalDataCache()
-  } catch (err) {
-    logger.warn(`[auth-store] Failed to clear local data cache during ${reason}:`, err)
-  }
-
-  try {
-    if (!current()) return
-    if (!isAndroidBundle) await clearOfflineQueue()
-    else if (reason === 'logout') await clearAccountOfflineQueue(signedInFingerprint)
-  } catch (err) {
-    logger.warn(`[auth-store] Failed to clear offline queue during ${reason}:`, err)
-  }
-
-  try {
-    if (!current()) return
-    await clearScheduledAlarms()
-  } catch (err) {
-    logger.warn(`[auth-store] Failed to clear scheduled reminders during ${reason}:`, err)
-  }
-
-  if (!current()) return
-  signupRedirectCheckpoint.clear()
-  clearPaidSignupRecoveryIdentity()
-  if (typeof window !== 'undefined') {
-    for (const key of ['silentsuite-signup-in-progress', 'silentsuite-pending-crypto-token',
-      'silentsuite-pending-crypto-invoice', 'silentsuite-pending-crypto-recovery-context', 'silentsuite-pending-crypto-return-to']) {
-      try {
-        sessionStorage.removeItem(key)
-      } catch {
-        // Recovery capability clearing above remains authoritative in memory.
-      }
+  await credential
+  if (!retainOfflineData) await clear('local data cache', () => clearLocalDataCache(current))
+  // A session end without Log out keeps the record that the session ended, which refuses later writes.
+  if (!retainOfflineData && !isAndroidBundle) await clear('offline queue', () => clearOfflineQueue(current, !strict))
+  else if (strict) await clear('offline queue', () => clearAccountOfflineQueue(departingFingerprint, current))
+  await clear('scheduled reminders', () => clearScheduledAlarms(current))
+  // Log out deletes changes kept from an earlier session end, after its own count and confirmation.
+  if (strict) await clear('kept changes', () => deleteKeptChanges(current))
+  if (!current()) return false
+  if (!strict) {
+    clearDepartingSignup()
+    // A stored session that stays would open its account's kept changes, so they go with it:
+    // the departing account's, and those of the account the stored session names. When neither
+    // is known, every kept change goes. The sign-in page says changes were deleted.
+    if (!await clear('secure storage', () => clearStoredSession ? clearStoredSession(current) : secureClear(current))) {
+      await clear('kept changes', async () => {
+        let deleted = 0
+        try {
+          // After another tab's end, the clear found the stored session to be this tab's own or none: one
+          // read now is another sign-in's, so only the departing account's kept changes go.
+          const opens = clearStoredSession ? departing : await accountOfStoredSession()
+          if (opens === undefined || (opens === null && !departing)) {
+            deleted = await deleteKeptChanges(current)
+            return
+          }
+          for (const fingerprint of new Set([departing, opens])) {
+            if (fingerprint) deleted += await deleteKeptChanges(current, fingerprint)
+          }
+        } finally {
+          // Told unless a newer account boundary began here: the marker check may stop the clear meanwhile.
+          if (deleted > 0 && getAccountEpoch() === owner.epoch) reportNotKept('changes')
+        }
+      })
     }
+    void refreshKeptChanges()
   }
-
-  try {
-    if (!current()) return
-    await secureClear()
-  } catch (err) {
-    logger.warn(`[auth-store] Failed to clear secure storage during ${reason}:`, err)
-  }
-  if (!current()) return
-  localStorage.removeItem('silentsuite-server-url')
-  localStorage.removeItem('silentsuite-tasks')
-  localStorage.removeItem('silentsuite-contacts')
-  localStorage.removeItem('silentsuite-calendar')
-  localStorage.removeItem('silentsuite-calendar-lists')
-  localStorage.removeItem('silentsuite-task-lists')
-  localStorage.removeItem('silentsuite-contact-lists')
-  localStorage.removeItem('silentsuite-notebooks')
-  localStorage.removeItem('silentsuite-label-colors')
-  removeTabNames()
-  localStorage.removeItem('etebase_session')
-  clearHostedValidationMarkers()
-  localStorage.setItem(HOSTED_AUTH_INVALIDATED_KEY, String(Date.now()))
+  if (!clearPersistedAccountState(current, strict)) complete = false
 
   try {
     const { usePreferencesStore } = await import('@/app/stores/use-preferences-store')
-    if (!current()) return
+    if (!current()) return false
     usePreferencesStore.getState().resetSyncedPreferences()
   } catch (err) {
     logger.warn(`[auth-store] Failed to reset synced preferences during ${reason}:`, err)
   }
+  return complete && current()
+}
+
+const pendingCleanups = new Map<string, Promise<boolean>>()
+let lastIncompleteSignOut: string | null = null
+let departingAndroidQueue: { signOutId: string; fingerprint: string } | null = null
+let loginAttempt = 0
+
+function finishSignOutMarker(operation: PendingSignOut): boolean {
+  if (!retirePendingSignOut(operation)) return false
+  if (departingAndroidQueue?.signOutId === operation.id) departingAndroidQueue = null
+  return true
+}
+
+// The native account owns its schedule. A temporary web restore failure does not sign it out.
+function revokeAndroidReminders() {
+  if (!isAndroidBundle) return
+  const client = connectAndroidSettings()
+  if (client) void client.request({ operation: 'revokeReminders', args: {} })
+    .catch(() => {}).finally(() => client.close())
+}
+
+function androidFingerprintForSignOut(operation: PendingSignOut): string | null {
+  // After restart the retired account's fingerprint is unknown. Keep the
+  // Android queue unless the departing session proved which entries it owned.
+  return departingAndroidQueue?.signOutId === operation.id ? departingAndroidQueue.fingerprint : null
+}
+
+function finishPendingSignOut(operation: PendingSignOut): Promise<boolean> {
+  const inFlight = pendingCleanups.get(operation.id)
+  if (inFlight) return inFlight
+  const current = (epoch: number) => ownsPendingSignOut(operation) && useAuthStore.getState().user === null && getAccountEpoch() === epoch
+  const startingEpoch = getAccountEpoch()
+  // Register before teardown can notify subscribers. The first microtask still
+  // starts local cleanup independently of the departing server request.
+  const cleanup = Promise.resolve().then(async () => {
+    if (!current(startingEpoch)) return false
+    const departingFingerprint = androidFingerprintForSignOut(operation)
+    const complete = await clearLocalAuthMaterial('logout', current, { departingFingerprint }) && finishSignOutMarker(operation)
+    if (!complete && ownsPendingSignOut(operation)) lastIncompleteSignOut = operation.id
+    else if (lastIncompleteSignOut === operation.id) lastIncompleteSignOut = null
+    return complete
+  }).finally(() => { pendingCleanups.delete(operation.id) })
+  pendingCleanups.set(operation.id, cleanup)
+  return cleanup
+}
+
+/** Settle any departing sign-out before a replacement can save its session. */
+async function admitReplacement(boundary: () => boolean, stillAttempting: () => boolean, login?: { fingerprint: string | undefined }): Promise<void> {
+  const operation = readPendingSignOut()
+  const refused = () => new Error('Device cleanup incomplete')
+  if (operation === undefined || !stillAttempting()) throw refused()
+  if (operation && useAuthStore.getState().user !== null) {
+    syncAdminCookie(false)
+    const epoch = getAccountEpoch()
+    useAuthStore.setState({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+    if (!stillAttempting() || getAccountEpoch() !== epoch || useAuthStore.getState().user !== null) throw refused()
+  }
+  // An earlier attempt in this tab may have cleared credentials and then
+  // failed. Go straight to the verified takeover in that case, so the full
+  // departing queue wipe is not repeated ahead of the login owner's filter.
+  const joined = operation && (pendingCleanups.get(operation.id)
+    ?? (lastIncompleteSignOut === operation.id ? false : finishPendingSignOut(operation)))
+  if (operation && !await joined) {
+    const user = useAuthStore.getState().user
+    const epoch = getAccountEpoch()
+    const current = () => stillAttempting() && useAuthStore.getState().user === user && getAccountEpoch() === epoch && ownsPendingSignOut(operation)
+    if (!await isStoredSessionRemoved(current)) throw refused()
+    if (isAndroidBundle) await clearAccountOfflineQueue(androidFingerprintForSignOut(operation), current)
+    else if (login?.fingerprint) await clearOtherAccountsOfflineQueue(login.fingerprint, undefined, current)
+    else await clearOfflineQueue(current)
+    if (login?.fingerprint) await ensureFingerprint(login.fingerprint, undefined, current)
+    else await clearLocalDataCache(current)
+    await clearScheduledAlarms(current)
+    // That Log out deletes changes kept from an earlier session end, as it said it would.
+    await deleteKeptChanges(current)
+    if (!clearPersistedAccountState(current, true) || !finishSignOutMarker(operation)) throw refused()
+    if (lastIncompleteSignOut === operation.id) lastIncompleteSignOut = null
+  }
+  if (!stillAttempting() || !boundary()) throw refused()
 }
 
 /** Sync the is_admin cookie so Next.js middleware can guard /admin routes server-side. */
 function syncAdminCookie(isAdmin: boolean, rememberDevice = false) {
   if (typeof document === 'undefined') return
   const secure = window.location.protocol === 'https:' ? '; Secure' : ''
-  const isSH = typeof localStorage !== 'undefined' && !!localStorage.getItem('silentsuite-server-url')
-  const maxAge = (isSelfHosted || isSH) ? COOKIE_MAX_AGE_SELF_HOSTED : (rememberDevice ? COOKIE_MAX_AGE_HOSTED : null)
   if (isAdmin) {
+    const isSH = typeof localStorage !== 'undefined' && !!localStorage.getItem('silentsuite-server-url')
+    const maxAge = (isSelfHosted || isSH) ? COOKIE_MAX_AGE_SELF_HOSTED : (rememberDevice ? COOKIE_MAX_AGE_HOSTED : null)
     const maxAgePart = maxAge == null ? '' : `; max-age=${maxAge}`
     document.cookie = `is_admin=true; path=/${maxAgePart}; SameSite=Strict${secure}`
   } else {
@@ -1258,7 +1895,7 @@ function syncAdminCookie(isAdmin: boolean, rememberDevice = false) {
 
 async function deleteHostedServerSession(context: string, signal?: AbortSignal) {
   try {
-    await fetch(`${BILLING_API_URL}/auth/session`, { method: 'DELETE', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(signal ? { signal } : {}) })
+    await fetch(`${BILLING_API_URL}/auth/session`, { method: 'DELETE', credentials: 'include', keepalive: true, headers: { 'X-Requested-With': 'XMLHttpRequest' }, ...(signal ? { signal } : {}) })
   } catch (err) {
     logger.warn(`[auth-store] Failed to delete server session during ${context}:`, err)
   }
@@ -1267,6 +1904,67 @@ async function deleteHostedServerSession(context: string, signal?: AbortSignal) 
 interface DepartingSyncSession {
   serverUrl: string
   token: string
+  /** The renewal grant, used when the token is refused (another holder may have renewed it). */
+  grant?: string | null
+}
+
+interface DepartingCapture {
+  session: DepartingSyncSession
+  fingerprint: string | null
+  /** The latest durable session, read before sign-out cleanup can delete it. */
+  stored: Promise<string | null> | null
+}
+
+function captureSyncSession(): DepartingCapture | null {
+  try {
+    const account = useEtebaseStore.getState().account
+    if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
+      const grant = (account as { refreshToken?: unknown }).refreshToken
+      // A renewal in another tab rotates the durable copy only; this tab's copy rotates with this
+      // tab's account. The read is queued before any cleanup this sign-out starts afterwards.
+      const stored = getSessionScope() === 'device' ? readStoredSessionForSignOut(getDeviceOwner()) : null
+      return {
+        session: { serverUrl: account.serverUrl, token: account.authToken, grant: typeof grant === 'string' && grant ? grant : null },
+        fingerprint: useEtebaseStore.getState().accountFingerprint ?? null,
+        stored,
+      }
+    }
+  } catch {
+    // An unavailable store cannot prevent local sign-out.
+  }
+  return null
+}
+
+/**
+ * The pair to end on the server: the latest stored one when it is still this account on this
+ * server (another tab may have renewed it), else this tab's. A renewal still running elsewhere sees
+ * the pending sign-out at its commit and ends its own new session.
+ */
+async function latestDepartingSession(capture: DepartingCapture | null): Promise<DepartingSyncSession | null> {
+  if (!capture) return null
+  try {
+    const saved = capture.stored ? await capture.stored : null
+    if (!saved || !capture.fingerprint) return capture.session
+    const core = await import('@silentsuite/core')
+    const stored = await core.restoreSession('', saved)
+    if (!stored.authToken || core.getAccountFingerprint(stored) !== capture.fingerprint
+      || serverBase(stored.serverUrl) !== serverBase(capture.session.serverUrl)) return capture.session
+    return { serverUrl: stored.serverUrl, token: stored.authToken, grant: core.sessionRefreshToken(stored) }
+  } catch {
+    return capture.session
+  }
+}
+
+/** A desktop principal's pair to end on the server, with the renewal grant from its saved session. */
+async function principalDepartingSession(principal: { server: string; token: string; savedSession: string }): Promise<DepartingSyncSession> {
+  const session = { serverUrl: principal.server, token: principal.token }
+  try {
+    const core = await import('@silentsuite/core')
+    const saved = await core.restoreSession('', principal.savedSession)
+    return { ...session, grant: saved.authToken === principal.token ? core.sessionRefreshToken(saved) : null }
+  } catch {
+    return session
+  }
 }
 
 async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSignal): Promise<void> {
@@ -1277,17 +1975,22 @@ async function revokeSyncSession(session: DepartingSyncSession, signal: AbortSig
     endpoint.hash = ''
     // Account.logout in the pinned SDK drops the network promise. Use the same
     // endpoint with an immutable token snapshot, without mutating an SDK account.
-    await fetch(endpoint.toString(), {
-      method: 'POST', credentials: 'omit', signal,
-      headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', Authorization: `Token ${session.token}` },
+    const end = (authorization: string) => fetch(endpoint.toString(), {
+      method: 'POST', credentials: 'omit', signal, keepalive: true,
+      ...(isDesktopBundle ? { redirect: 'error' } : {}),
+      headers: { Accept: 'application/msgpack', 'Content-Type': 'application/msgpack', Authorization: authorization },
     })
+    const answer = await end(`Token ${session.token}`)
+    // A refused (expired) token: end the session with its renewal grant, so a copied grant dies too.
+    // Never over plain http to another host (such a sign-in is not renewable).
+    if (answer.status === 401 && session.grant && carriesRenewalGrant(session.serverUrl)) await end(`Refresh ${session.grant}`)
   } catch {
     // Never log the captured token, server URL or an error carrying request data.
     logger.warn('[auth-store] Could not end the departing sync server session')
   }
 }
 
-async function endExplicitServerSessions(session: DepartingSyncSession | null): Promise<void> {
+async function endExplicitServerSessions(departing: DepartingSyncSession | null | Promise<DepartingSyncSession | null>): Promise<void> {
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<void>(resolve => {
@@ -1296,8 +1999,8 @@ async function endExplicitServerSessions(session: DepartingSyncSession | null): 
   try {
     await Promise.race([
       Promise.allSettled([
-        session ? revokeSyncSession(session, controller.signal) : Promise.resolve(),
-        isSelfHosted ? Promise.resolve() : deleteHostedServerSession('logout', controller.signal),
+        Promise.resolve(departing).then(session => session ? revokeSyncSession(session, controller.signal) : undefined),
+        (isSelfHosted || isDesktopBundle) ? Promise.resolve() : deleteHostedServerSession('logout', controller.signal),
       ]),
       deadline,
     ])
@@ -1329,6 +2032,18 @@ export class HostedSignupRefusedError extends Error {
   }
 }
 
+/**
+ * Signup reached an Etebase account made by an earlier signup for this email,
+ * and the typed password does not open it. Nothing was written: the person
+ * can correct the password and continue the same signup.
+ */
+export class ExistingAccountPasswordError extends Error {
+  constructor() {
+    super('This email has an account from your earlier signup. Enter the password you chose then.')
+    this.name = 'ExistingAccountPasswordError'
+  }
+}
+
 /** Patched-SDK errors carry no status or server text we rely on; branch on the class name only. */
 function isSdkError(err: unknown, name: 'ConflictError' | 'PermissionDeniedError' | 'UnauthorizedError' | 'NotFoundError'): boolean {
   return err instanceof Error && err.name === name
@@ -1340,14 +2055,17 @@ function isSdkError(err: unknown, name: 'ConflictError' | 'PermissionDeniedError
  * Any other pass outcome signs up without a pass and lets the server decide.
  * A server 403 gets one fresh pass and one retry, then a generic refusal.
  */
-async function hostedEtebaseSignUp(email: string, password: string, serverUrl: string | undefined, authority: SignupPassAuthority | undefined) {
+async function hostedEtebaseSignUp(email: string, password: string, serverUrl: string | undefined, authority: SignupPassAuthority | undefined, current: () => boolean) {
   const { etebaseSignUp, etebaseLogIn } = await import('@/app/lib/etebase-auth')
   const logInExisting = async () => {
+    if (!current()) throw new Error('Signup was superseded.')
     try {
       return await etebaseLogIn(email, password, serverUrl)
     } catch (err) {
-      // Wrong password, or the SDK's own signup fallback refused (409/403): never a new account.
-      if (isSdkError(err, 'UnauthorizedError') || isSdkError(err, 'ConflictError')
+      // Wrong password for the earlier account: definitive, nothing written.
+      if (isSdkError(err, 'UnauthorizedError')) throw new ExistingAccountPasswordError()
+      // The SDK's own signup fallback refused (409/403): never a new account.
+      if (isSdkError(err, 'ConflictError')
         || isSdkError(err, 'PermissionDeniedError') || isSdkError(err, 'NotFoundError')) throw new Error(ACCOUNT_EXISTS_MESSAGE)
       throw err
     }
@@ -1356,6 +2074,7 @@ async function hostedEtebaseSignUp(email: string, password: string, serverUrl: s
     const outcome = authority
       ? await requestSignupPass({ fetcher: fetch, billingApiUrl: BILLING_API_URL, email, authority })
       : { kind: 'unavailable' as const }
+    if (!current()) throw new Error('Signup was superseded.')
     if (outcome.kind === 'name-taken') return logInExisting()
     try {
       return outcome.kind === 'pass'
@@ -1395,11 +2114,14 @@ async function establishSignupBillingSession(
   if (get().pendingSignup !== pending) throw new Error('Signup was superseded.')
   const expected = pending.provisionedUser
   if (!expected?.id) throw new Error(SIGNUP_SESSION_ERROR)
+  const boundary = pending.sessionBoundary ?? captureSessionBoundary()
   pending = { ...pending, billingSessionUserId: undefined }
   set({ pendingSignup: pending, isLoading: true, error: null })
   const assertCurrent = () => {
     if (get().pendingSignup !== pending) throw new Error('Signup was superseded.')
+    if (!boundary()) throw new Error(SIGNUP_SESSION_ERROR)
   }
+  const current = () => get().pendingSignup === pending && boundary()
   const matchesIdentity = (value: unknown): value is Record<string, unknown> => isRecord(value)
     && value.id === expected.id && typeof value.email === 'string'
     && value.email.trim().toLowerCase() === pending.email.trim().toLowerCase()
@@ -1430,13 +2152,13 @@ async function establishSignupBillingSession(
     // Billing confirmed the device choice: keep the session on this device only
     // now, and finish the write before completion can navigate away.
     if (profile.rememberDevice === true) {
-      await secureSet('etebase_session', savedSession, { persist: true, owner: expected.id })
+      await secureSet('etebase_session', savedSession, { persist: true, owner: expected.id, current })
     } else {
       bindTabSession(expected.id, savedSession)
-      await dropDurableMaterialAfterConfirmedTabOnly()
+      await dropDurableMaterialAfterConfirmedTabOnly(current)
     }
     assertCurrent()
-    set({ pendingSignup: { ...pending, billingSessionUserId: expected.id }, isLoading: false, error: null })
+    set({ pendingSignup: { ...pending, sessionBoundary: boundary, billingSessionUserId: expected.id }, isLoading: false, error: null })
   } catch (error) {
     if (get().pendingSignup === pending) set({ error: SIGNUP_SESSION_ERROR, isLoading: false })
     // Never turn session failure into a renewable checkout Problem or clear recovery.
@@ -1507,17 +2229,20 @@ async function readSubscription(
     return 'not-published'
   }
 
+  const deadline = billingRequestDeadline(SUBSCRIPTION_TIMEOUT_MS)
   try {
-    const res = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include' })
+    const res = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include', signal: deadline.signal })
     if (!owned()) return discarded()
     if (res.ok) {
       const data = await res.json()
       if (!owned()) return discarded()
+      rememberFreeLimit(originalUser?.id, data.hostedPlan === 'free')
       // A read started at or after the expiry claim's own read carries the claim's result.
       set({
         subscriptionStatus: data.status,
+        hostedPlan: parseHostedPlan(data.hostedPlan),
         hostedAccess: parseHostedAccess(data.hostedAccess),
-        accountNotice: parseAccountNotice(data.accountNotice),
+        accountNotice: data.hostedPlan === 'free' ? null : parseAccountNotice(data.accountNotice),
         accountNoticeCheckedAt: Date.now(),
         endedHistory: classifyEndedHistory(data),
         ...settleExpiryClaim(get().trialExpiryRefreshClaim, originalUser?.id, epoch, sequence, data),
@@ -1532,12 +2257,450 @@ async function readSubscription(
     if (!owned()) return discarded()
     const current = get().subscriptionStatus
     if (!current) {
-      set({ subscriptionStatus: 'billing_unavailable', hostedAccess: null, ...clearedAccountNotice })
+      const marker = readHostedValidationMarker()
+      const free = marker?.userId === originalUser?.id && marker?.free === true
+      set({ subscriptionStatus: 'billing_unavailable', hostedAccess: null, ...clearedAccountNotice, hostedPlan: free ? 'free' : null })
     } else {
       set({ accountNotice: null, ...failExpiryClaim(get().trialExpiryRefreshClaim, originalUser?.id, epoch, sequence) })
     }
+  } finally {
+    deadline.end()
   }
   return 'not-published'
+}
+
+type DesktopAuthIssue = 'notesKept' | 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'accountMismatch' | 'unlockRequired'
+type AuthGet = () => AuthState
+type AuthSet = (partial: Partial<AuthState>) => void
+const OFFLINE_RECHECK_MS = 60_000
+type DesktopAttempt = { offline?: boolean; principal: DesktopPrincipal; rememberDevice: boolean; previous: DesktopAdmission | null }
+type DesktopOperation = { signal: AbortSignal; owner: AccountBoundaryOwner; current: () => boolean }
+
+let desktopPending: DesktopAttempt | null = null
+let desktopActive: (DesktopAttempt & { marker: DesktopAdmission; epoch: number }) | null = null
+let desktopOperation: { controller: AbortController; result: Promise<boolean> } | null = null
+let desktopLogoutInProgress = false
+let desktopRetryAt = 0
+
+function runDesktopOperation(run: (op: DesktopOperation) => Promise<boolean>): Promise<boolean> {
+  if (desktopLogoutInProgress) return Promise.resolve(false)
+  if (desktopOperation) return desktopOperation.result
+  const controller = new AbortController()
+  const owner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
+  const generation = readLogoutGeneration()
+  const current = () => !controller.signal.aborted && isCurrentAccountEpoch(owner.epoch)
+    && readLogoutGeneration() === generation
+  const result = Promise.resolve().then(() => current()
+    ? run({ signal: controller.signal, owner, current })
+    : false).finally(() => {
+    if (desktopOperation?.controller === controller) desktopOperation = null
+  })
+  desktopOperation = { controller, result }
+  return result
+}
+
+// A renewal elsewhere in this app (SDK request, status proof, whoami) rotates the admitted
+// principal's token and saved session in place; its server identity is unchanged.
+onSessionRotated(({ serverUrl, fingerprint, from, token, saved }) => {
+  for (const principal of new Set([desktopActive?.principal, desktopPending?.principal])) {
+    if (!principal || principal.token !== from || principal.fingerprint !== fingerprint || serverBase(principal.server) !== serverUrl) continue
+    principal.token = token
+    principal.savedSession = saved
+  }
+})
+
+function desktopOwnerId(server: string, accountId: string): string {
+  return JSON.stringify([server, accountId])
+}
+
+export function iosOfflineDeadline(owner: string | null, server: string) {
+  const marker = readDesktopAdmission()
+  if (!marker?.rememberDevice || marker.server !== server || owner !== desktopOwnerId(server, marker.accountId)
+    || !Number.isSafeInteger(marker.validatedAt) || marker.validatedAt > Date.now()) return null
+  return marker.validatedAt + HOSTED_REMEMBERED_MARKER_TTL_MS
+}
+
+async function iosCopyIdentity(marker: DesktopAdmission, savedSession: string, profile: string) {
+  const prefix = iosOfflinePrefix()
+  const generation = offlineGeneration()
+  const owner = desktopOwnerId(marker.server, marker.accountId)
+  if (!prefix || !generation?.startsWith(prefix)) return null
+  const identity = await storedSessionIdentity(owner, savedSession, { server: marker.server, profile, generation })
+  if (!identity || String(identity.id) !== marker.accountId
+    || (iosOfflineDeadline(owner, marker.server) ?? 0) <= Date.now()) return null
+  return identity
+}
+
+async function clearIOSOfflineAccess(current: () => boolean) {
+  if (!isIOSStore || !current()) return
+  const removeCopy = async () => {
+    const generation = offlineGeneration()?.replace(/^(rebuild|deleting):/, '')
+    if (generation) await removeReplica(generation, current)
+  }
+  await Promise.allSettled([clearIOSReminders(current), removeCopy()])
+}
+
+function matchesDesktopAdmission(principal: DesktopPrincipal, marker: Pick<DesktopAdmission, 'server' | 'accountId'>): boolean {
+  return principal.server === marker.server && String(principal.identity.id) === marker.accountId
+}
+
+/** The sync engine restores exactly the session whose server and whoami were checked. */
+export function getAdmittedDesktopSession(): DesktopPrincipal | null {
+  const active = desktopActive
+  return active && useAuthStore.getState().isAuthenticated && isCurrentAccountEpoch(active.epoch)
+    ? active.principal
+    : null
+}
+
+async function checkDesktopSubscription(principal: DesktopPrincipal, op: DesktopOperation): Promise<DesktopSubscription> {
+  if (isSelfHosted || isCustomServer(principal.server)) {
+    return { kind: 'complete', status: 'active', hostedAccess: null, readOnly: false, notice: null }
+  }
+  if (Date.now() < desktopRetryAt) return { kind: 'rateLimited', retryAt: desktopRetryAt }
+  const result = await readDesktopSubscription(principal, op.signal, op.current)
+  if (op.current() && result.kind === 'rateLimited') desktopRetryAt = result.retryAt
+  return result
+}
+
+function desktopSubscriptionState(status: Extract<DesktopSubscription, { kind: 'complete' }>) {
+  return {
+    subscriptionStatus: status.status,
+    hostedPlan: parseHostedPlan(status.hostedPlan),
+    hostedAccess: status.hostedAccess,
+    accountNotice: status.hostedPlan === 'free' ? null : status.notice,
+    accountNoticeCheckedAt: Date.now(),
+    desktopReadOnly: status.readOnly,
+  }
+}
+
+async function admitDesktopAttempt(
+  attempt: DesktopAttempt,
+  op: DesktopOperation,
+  set: AuthSet,
+  restoreStoredSession = false,
+): Promise<boolean> {
+  const { principal, previous } = attempt
+  const { server, identity, fingerprint } = principal
+  const accountId = String(identity.id)
+  const owner = desktopOwnerId(server, accountId)
+  let status: DesktopSubscription = attempt.offline ? { kind: 'unavailable' } : await checkDesktopSubscription(principal, op)
+  if (!op.current()) return false
+  if (status.kind === 'transportFailure') {
+    // Read after the proof request: a renewal during it rotated the saved session.
+    if (restoreStoredSession && previous?.rememberDevice && await iosCopyIdentity(previous, principal.savedSession, fingerprint)) {
+      attempt.offline = true
+      status = { kind: 'unavailable' }
+    } else {
+      status = { kind: 'serverUnreachable' }
+    }
+  }
+  if (!op.current()) return false
+  // On iOS only the transport fallback verified against the installed copy
+  // may reopen a remembered session without a completed access check.
+  const degraded = previous && (isIOSStore ? attempt.offline : status.kind === 'unavailable' || status.kind === 'rateLimited')
+  if (status.kind !== 'complete' && !degraded) {
+    desktopPending = attempt
+    if (status.kind === 'unfinished' || status.kind === 'refused') {
+      clearDesktopAdmission()
+      // A definitive refusal voids prior admission, including on the next Check again.
+      desktopPending = isIOSStore ? null : { ...attempt, previous: null }
+      await clearIOSOfflineAccess(op.current)
+      if (!op.current()) return false
+    }
+    set({
+      isLoading: false,
+      desktopAuthIssue: status.kind === 'unfinished' || status.kind === 'serverUnreachable'
+        ? status.kind
+        : 'billingUnavailable',
+    })
+    return false
+  }
+
+  let { rememberDevice } = attempt
+  if (restoreStoredSession) {
+    settleSessionMaterial(rememberDevice ? { kind: 'device', owner } : { kind: 'tab', owner })
+    if (!op.current()) return false
+  } else {
+    if (!getAdmittedDesktopSession()) {
+      if (!(await resetInMemoryAccountState('login', op.current, op.owner)) || !op.current()) return false
+      await clearOtherAccountsOfflineQueue(fingerprint, { accountEpoch: op.owner.epoch, accountFingerprint: fingerprint }, op.current)
+      if (!op.current()) return false
+    }
+    await secureSet('etebase_session', principal.savedSession, { persist: rememberDevice, owner, identity, current: op.current })
+    if (!op.current()) return false
+    rememberDevice = getSessionScope() === 'device'
+    if (!rememberDevice) {
+      await dropDurableMaterialAfterConfirmedTabOnly(op.current)
+      if (!op.current()) return false
+    }
+  }
+
+  const selfHosted = isSelfHosted || isCustomServer(server)
+  const free = !selfHosted && (status.kind === 'complete' ? status.hostedPlan === 'free' : previous?.free === true)
+  const marker = { server, accountId, rememberDevice, free: free || undefined, validatedAt: status.kind === 'complete' ? Date.now() : previous!.validatedAt }
+  markDesktopAdmission(marker)
+  if (selfHosted) localStorage.setItem('silentsuite-server-url', server)
+  else localStorage.removeItem('silentsuite-server-url')
+  desktopPending = null
+  desktopActive = { ...attempt, rememberDevice, marker, epoch: op.owner.epoch }
+  establishLogoutGeneration(readLogoutGeneration())
+  set({
+    user: {
+      id: selfHosted ? 'self-hosted' : owner,
+      email: identity.username,
+      planId: selfHosted ? 'self-hosted' : null,
+      etebasePrincipal: accountId,
+      rememberDevice,
+    },
+    isAuthenticated: true, isLoading: false, error: null, desktopAuthIssue: null,
+    ...clearedAccountNotice,
+    ...(status.kind === 'complete' ? desktopSubscriptionState(status) : {
+      subscriptionStatus: 'billing_unavailable', hostedAccess: null, hostedPlan: free ? 'free' : null, desktopReadOnly: !!attempt.offline,
+    }),
+    desktopCheckAt: attempt.offline ? Date.now() + OFFLINE_RECHECK_MS
+      : selfHosted && !isIOSStore ? null : status.kind === 'rateLimited' ? status.retryAt : Date.now() + DESKTOP_CHECK_INTERVAL_MS,
+  })
+  return true
+}
+
+function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?: string, rememberDevice = false) {
+  return runDesktopOperation(async op => {
+    const active = desktopActive
+    const previous = active?.marker ?? readDesktopAdmission()
+    const hadPending = desktopPending?.principal
+    desktopPending = null
+    set({ isLoading: true, error: null, signInCancelled: false, desktopAuthIssue: null })
+    let fresh: DepartingSyncSession | null = null
+    let retained = false
+    try {
+      const server = desktopServerBase(serverUrl || previous?.server || ETEBASE_SERVER_URL)
+      if (previous && previous.server !== server) {
+        set({ isLoading: false, desktopAuthIssue: 'accountMismatch' })
+        return false
+      }
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      if (!op.current()) return false
+      const { savedSession, authToken } = await etebaseLogIn(email, password, server)
+      fresh = { serverUrl: server, token: authToken }
+      if (!op.current()) return false
+      const principal = await verifyDesktopPrincipal(server, savedSession, op.signal)
+      if (!op.current()) return false
+      if (!principal || principal === 'refused' || (previous && !matchesDesktopAdmission(principal, previous))) {
+        set({ isLoading: false, desktopAuthIssue: principal && principal !== 'refused' ? 'accountMismatch' : 'serverUnreachable' })
+        return false
+      }
+      const admitted = await admitDesktopAttempt({
+        principal,
+        rememberDevice: previous?.rememberDevice ?? (isSelfHosted || isCustomServer(server) || rememberDevice),
+        previous,
+      }, op, set)
+      retained = admitted || op.current()
+      return admitted
+    } catch (error) {
+      if (op.current() && isSignInCancelled(error)) {
+        set({ isLoading: false, signInCancelled: true })
+      } else if (op.current()) {
+        const message = authErrorMessage(error)
+        if (fresh || message === AUTH_TEMPORARY_UNAVAILABLE_MESSAGE) set({ isLoading: false, desktopAuthIssue: 'serverUnreachable' })
+        else set({ isLoading: false, error: message })
+      }
+      return false
+    } finally {
+      if (fresh && !retained) void endExplicitServerSessions(fresh)
+      if (hadPending && hadPending !== desktopActive?.principal) {
+        void endExplicitServerSessions(principalDepartingSession(hadPending))
+      }
+    }
+  })
+}
+
+function restoreDesktopSession(set: AuthSet) {
+  return runDesktopOperation(async op => {
+    if (getAdmittedDesktopSession()) return true
+    if (isIOSStore) {
+      const prefix = iosOfflinePrefix()
+      const generation = offlineGeneration()?.replace(/^(rebuild|deleting):/, '')
+      if (generation && (!prefix || !generation.startsWith(prefix))) {
+        await clearIOSOfflineAccess(op.current)
+        if (!op.current()) return false
+      }
+    }
+    const pending = desktopPending
+    const marker = pending?.previous ?? (pending ? null : readDesktopAdmission())
+    const expected = pending ? {
+      server: pending.principal.server,
+      accountId: String(pending.principal.identity.id),
+      rememberDevice: pending.rememberDevice,
+    } : marker
+    if (!expected) return false
+    set({ isLoading: true, error: null, desktopAuthIssue: null })
+    try {
+      const restoreStored = !pending
+      const savedSession = pending?.principal.savedSession ?? (marker?.rememberDevice
+        ? await secureGet('etebase_session', { storedOnly: true })
+        : readTabSession())
+      if (!op.current()) return false
+      if (!savedSession) {
+        set({ isLoading: false, desktopAuthIssue: 'unlockRequired' })
+        return false
+      }
+      let offline = false
+      const fallback = isIOSStore && restoreStored && marker?.rememberDevice
+        ? async (profile: string, username: string, current: string) => {
+          if (!op.current()) return null
+          // `current` is the saved session after any renewal during the whoami check.
+          const identity = await iosCopyIdentity(marker, current, profile)
+          if (!identity || identity.username !== username) return null
+          offline = true
+          return identity
+        } : undefined
+      const principal = await verifyDesktopPrincipal(expected.server, savedSession, op.signal, fallback)
+      if (!op.current()) return false
+      let mismatch = principal && principal !== 'refused' && !matchesDesktopAdmission(principal, expected)
+      if (fallback && principal && principal !== 'refused' && !offline && !mismatch) {
+        const owner = desktopOwnerId(expected.server, expected.accountId)
+        const stored = await storedSessionIdentity(owner, principal.savedSession)
+        if (!op.current()) return false
+        mismatch = !stored || stored.id !== principal.identity.id || stored.loginVersion !== principal.identity.loginVersion
+          || stored.username !== principal.identity.username
+      }
+      if (!principal || principal === 'refused' || mismatch) {
+        if (isIOSStore && principal) {
+          clearDesktopAdmission()
+          await clearIOSOfflineAccess(op.current)
+          if (!op.current()) return false
+        }
+        set({ isLoading: false, desktopAuthIssue: mismatch ? 'accountMismatch' : 'serverUnreachable' })
+        return false
+      }
+      return await admitDesktopAttempt({
+        principal, rememberDevice: expected.rememberDevice, previous: marker, offline,
+      }, op, set, restoreStored)
+    } catch {
+      if (op.current()) set({ isLoading: false, desktopAuthIssue: 'serverUnreachable' })
+      return false
+    }
+  })
+}
+
+// An involuntary refusal retires the regenerable copy and reminders. Unlike
+// explicit logout, it leaves the encrypted queue for the same account.
+async function retireDesktopSession(active: DesktopAttempt, op: DesktopOperation, set: AuthSet, issue: DesktopAuthIssue) {
+  clearDesktopAdmission()
+  desktopActive = null
+  desktopPending = isIOSStore ? null : { ...active, previous: null }
+  if (isIOSStore) {
+    // Revocation cannot wait for storage. Keep the editor mounted while its
+    // latest typing goes into the same sealed queue that survives sign-in.
+    set({ desktopReadOnly: true, desktopCheckAt: null })
+    const clearing = clearIOSOfflineAccess(op.current)
+    const notes = await import('@/app/stores/use-note-store').catch(() => null)
+    if (!op.current()) return false
+    let stored = false
+    try {
+      notes?.pauseNoteEditing(true)
+      const pageText = notes?.readNoteTextOnlyInPage() ?? []
+      const held = await holdPageTextBeforeSignOut(pageText)
+      await clearing
+      if (!op.current()) return false
+      // An in-flight save or another editor may have produced a newer draft.
+      stored = held && notes?.countNoteTextOnlyInPage() === 0
+      if (stored && pageText.some(({ id }) => notes?.getHeldNoteDraft(id))) issue = 'notesKept'
+    } catch {
+      // A failed read is not proof that the page holds no text.
+    } finally {
+      notes?.pauseNoteEditing(false)
+    }
+    if (!op.current()) return false
+    if (!stored) {
+      showErrorToast(NOTE_TEXT_NOT_STORED_MESSAGE)
+      return false
+    }
+  }
+  setSessionScope(null)
+  set({
+    user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null,
+    ...clearedAccountNotice, desktopReadOnly: true, desktopCheckAt: null,
+    desktopAuthIssue: issue,
+  })
+  if (!op.current()) return false
+  await resetInMemoryAccountState('invalid-hosted-auth', op.current, op.owner).catch(() => undefined)
+  return false
+}
+
+function refreshDesktopSubscription(set: AuthSet, get: AuthGet, manual = false) {
+  const active = desktopActive
+  if (!active && manual) return restoreDesktopSession(set)
+  return runDesktopOperation(async op => {
+    if (!active || getAdmittedDesktopSession() !== active.principal) return false
+    const { desktopCheckAt } = get()
+    if (desktopCheckAt === null) return true
+    if (!manual && Date.now() < desktopCheckAt && !(active.offline && navigator.onLine)) return false
+    const { server, accountId } = active.marker
+    let refused = !!active.offline && (iosOfflineDeadline(desktopOwnerId(server, accountId), server) ?? 0) <= Date.now()
+    // Self-hosted iPhones have no billing proof. Refresh the remembered
+    // validation only after whoami confirms the same login.
+    if ((active.offline || (isIOSStore && isCustomServer(server))) && !refused) {
+      const { token, identity } = active.principal
+      const current = await checkDesktopIdentity(server, token, op.signal, active.principal)
+      if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
+      if (current === 'unavailable' || current === 'invalid') {
+        set({ desktopCheckAt: Date.now() + OFFLINE_RECHECK_MS })
+        return false
+      }
+      refused = current === 'refused' || current.id !== identity.id || current.username !== identity.username
+        || current.loginVersion !== identity.loginVersion
+    }
+    const status: DesktopSubscription = refused ? { kind: 'refused' } : await checkDesktopSubscription(active.principal, op)
+    if (!op.current() || getAdmittedDesktopSession() !== active.principal) return false
+    if (status.kind === 'complete') {
+      active.offline = false
+      active.marker = { ...active.marker, free: status.hostedPlan === 'free' || undefined, validatedAt: Date.now() }
+      markDesktopAdmission(active.marker)
+      set({ ...desktopSubscriptionState(status), desktopCheckAt: Date.now() + DESKTOP_CHECK_INTERVAL_MS })
+      return true
+    }
+    if (status.kind === 'unfinished' || status.kind === 'refused') {
+      return retireDesktopSession(active, op, set, status.kind === 'unfinished' ? 'unfinished' : 'billingUnavailable')
+    }
+    set({ desktopCheckAt: status.kind === 'rateLimited' ? status.retryAt
+      : Date.now() + (active.offline ? OFFLINE_RECHECK_MS : DESKTOP_CHECK_INTERVAL_MS) })
+    return false
+  })
+}
+
+function cancelDesktopOperations() {
+  desktopOperation?.controller.abort()
+  desktopOperation = null
+  desktopPending = null
+  desktopActive = null
+}
+
+async function desktopLogout(set: AuthSet) {
+  if (desktopLogoutInProgress) return
+  desktopLogoutInProgress = true
+  const departing = desktopActive?.principal ?? desktopPending?.principal
+  cancelDesktopOperations()
+  clearDesktopAdmission()
+  const generation = writeLogoutGeneration()
+  establishLogoutGeneration(generation)
+  setSessionScope(null)
+  clearDepartingSignup(false)
+  set({
+    user: null, isAuthenticated: false, isLoading: true, pendingSignup: null, signupRecoveryDurability: 'none', error: null,
+    subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice,
+    desktopReadOnly: true, desktopCheckAt: null, desktopAuthIssue: null,
+  })
+  try {
+    await Promise.all([
+      // The principal follows this app's renewals, so its saved session holds the current grant.
+      endExplicitServerSessions(departing ? principalDepartingSession(departing) : null),
+      clearLocalAuthMaterial('logout', epoch => isCurrentAccountEpoch(epoch) && readLogoutGeneration() === generation),
+    ])
+  } finally {
+    desktopLogoutInProgress = false
+    if (readLogoutGeneration() === generation) set({ isLoading: false })
+  }
 }
 
 export const useAuthStore = create<AuthState>((set, get) => ({
@@ -1545,6 +2708,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isAuthenticated: false,
   isLoading: false,
   error: null,
+  signInCancelled: false,
+  signupUnfinished: false,
+  desktopAuthIssue: null,
+  desktopReadOnly: true,
+  desktopCheckAt: null,
+  checkDesktopAccount: () => isDesktopBundle ? refreshDesktopSubscription(set, get, true) : Promise.resolve(false),
+  signupPrefillEmail: null,
   pendingSignup: null,
   signupRecoveryDurability: 'none',
   subscriptionStatus: null,
@@ -1553,8 +2723,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   isDegraded: () => get().subscriptionStatus === 'billing_unavailable',
 
   isReadOnly: () => {
+    if (isDesktopBundle) return !getAdmittedDesktopSession() || get().desktopReadOnly
     if (isSelfHosted) return false
     if (get().user?.isAdmin) return false
+    if (get().hostedPlan === 'free') return false
     const status = get().subscriptionStatus
     // billing_unavailable = degraded mode → full access (our infra problem, not theirs)
     if (status === 'billing_unavailable') return false
@@ -1583,6 +2755,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         provisionedUser: undefined,
         provisionedSubscriptionStatus: undefined,
         billingSessionUserId: undefined,
+        sessionBoundary: undefined,
         noCardProvisionAttemptId: undefined,
       },
       error: null,
@@ -1591,13 +2764,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   createEtebaseAccount: signupSingleFlight(async (email: string, password: string, serverUrl?: string, owner?: OwnerSignupOptions, signupAuthority?: SignupPassAuthority) => {
     const existing = get().pendingSignup
+    const generation = captureSessionBoundary(false)
+    const boundary = captureSessionBoundary()
+    const current = () => get().pendingSignup === existing && !owner?.signal.aborted && boundary()
     if ((existing?.provisionedUser || existing?.etebaseAccountReady) && (existing.email !== email || existing.serverUrl !== serverUrl)) {
       throw new Error('Your account is already set up. Sign in with its original account details.')
     }
     set({ isLoading: true, error: null })
     const hosted = !owner && !isSelfHosted && !isCustomServer(serverUrl)
     try {
+      try {
+        await admitReplacement(boundary, () => get().pendingSignup === existing && !owner?.signal.aborted && generation())
+      } catch {
+        if (owner?.signal.aborted) throw new DOMException('Signup was cancelled.', 'AbortError')
+        throw new Error('Failed to create account')
+      }
       const { etebaseSignUp, etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      if (!current()) throw new Error('Signup was superseded.')
       let authResult: { authToken: string; savedSession: string }
       try {
         authResult = existing?.provisionedUser || existing?.etebaseAccountReady
@@ -1605,7 +2788,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           : owner
             ? await etebaseSignUp(email, password, serverUrl, owner)
             : hosted
-              ? await hostedEtebaseSignUp(email, password, serverUrl, signupAuthority)
+              ? await hostedEtebaseSignUp(email, password, serverUrl, signupAuthority, current)
               : await etebaseSignUp(email, password, serverUrl)
       } catch (signupErr) {
         // Owner-authorization failures and cancellations never fall back to login.
@@ -1617,20 +2800,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           throw signupErr
         }
         // Recover legacy abandoned signups where Etebase was created before payment.
+        if (!current()) throw new Error('Signup was superseded.')
         authResult = await etebaseLogIn(email, password, serverUrl)
       }
       const { savedSession } = authResult
       if (owner?.signal.aborted) throw new DOMException('Signup was cancelled.', 'AbortError')
-      if (get().pendingSignup !== existing) throw new Error('Signup was superseded.')
+      if (!current()) throw new Error('Signup was superseded.')
       if (!isSelfHosted && !isCustomServer(serverUrl)) clearHostedValidationMarkers()
       // Hosted: tab only until Billing confirms the device choice (establishSignupBillingSession).
-      await secureSet('etebase_session', savedSession, { persist: keepsSessionOnDevice(serverUrl, false) })
+      await secureSet('etebase_session', savedSession, { persist: keepsSessionOnDevice(serverUrl, false), current })
       if (owner?.signal.aborted) {
         // Undo only this operation's own write; a session saved by a newer operation stays.
-        await secureRemoveIfEqual('etebase_session', savedSession)
+        await secureRemoveIfEqual('etebase_session', savedSession, { current: boundary })
         throw new DOMException('Signup was cancelled.', 'AbortError')
       }
-      if (get().pendingSignup !== existing) throw new Error('Signup was superseded.')
+      if (!current()) throw new Error('Signup was superseded.')
       // Save the server selection only now that the account exists on it.
       if (typeof localStorage !== 'undefined') {
         if (serverUrl && (isSelfHosted || isCustomServer(serverUrl))) localStorage.setItem('silentsuite-server-url', serverUrl)
@@ -1648,11 +2832,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({
         // Hosted annual-v2 eligibility is server-authoritative and is returned only
         // by the closed provision/finalization responses. Do not infer it locally.
-        pendingSignup: { ...(reusablePending ?? {}), email, serverUrl, etebaseAccountReady: true, billingSessionUserId: undefined },
+        pendingSignup: { ...(reusablePending ?? {}), email, serverUrl, etebaseAccountReady: true, billingSessionUserId: undefined, sessionBoundary: boundary },
         isLoading: false,
       })
     } catch (err) {
-      if (isOwnerOperationFailure(err) || err instanceof HostedSignupRefusedError) {
+      // Back at the 2FA code step of an existing account: nothing was written, the form stays as it was.
+      if (isSignInCancelled(err)) {
+        if (get().pendingSignup === existing) set({ isLoading: false, signInCancelled: true })
+        throw err
+      }
+      if (isOwnerOperationFailure(err) || err instanceof HostedSignupRefusedError || err instanceof ExistingAccountPasswordError) {
         // Keep the typed error and its fixed message; never remap it as an account conflict.
         if (get().pendingSignup === existing) set({ error: err.message, isLoading: false })
         throw err
@@ -1673,34 +2862,43 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   }),
 
-  provisionAnnualNoCard: signupSingleFlight(async (checkoutIntentToken: string) => {
+  provisionAnnualNoCard: signupSingleFlight(async (authority: string | Extract<SignupPassAuthority, { kind: 'ownership' }>) => {
+    const free = typeof authority !== 'string'
+    const failure = free ? 'Billing did not confirm the Free account.' : 'Billing did not confirm the no-card annual trial.'
     const pending = get().pendingSignup
     if (!pending || isSelfHosted || isCustomServer(pending.serverUrl)) throw new Error('No hosted annual signup is ready to provision.')
     if (pending.provisionedUser) return establishSignupBillingSession(pending, get, set)
     const savedEtebaseSession = await secureGet('etebase_session')
-    if (!savedEtebaseSession) throw new Error('Create your account before starting the no-card trial.')
+    if (!savedEtebaseSession) throw new Error('Create your account before continuing.')
     if (get().pendingSignup !== pending) throw new Error('Signup was superseded.')
     const attemptId = crypto.randomUUID()
     set({ pendingSignup: { ...pending, noCardProvisionAttemptId: attemptId }, isLoading: true, error: null })
     try {
       const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
       const etebaseLinkProof = await issueBillingLinkProof(savedEtebaseSession)
-      const response = await fetch(`${BILLING_API_URL}/auth/provision/v2`, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify({ contractVersion: 2, checkoutIntentToken, etebaseLinkProof, wantsProductUpdates: pending.wantsProductUpdates === true, rememberDevice: pending.rememberDevice === true }) })
+      if (get().pendingSignup?.noCardProvisionAttemptId !== attemptId) throw new Error('Signup was superseded.')
+      const proof = free
+        ? { email: pending.email, requestId: authority.requestId, emailOwnershipToken: authority.emailOwnershipToken }
+        : { checkoutIntentToken: authority }
+      const response = await fetch(BILLING_API_URL + (free ? '/auth/signup/free' : '/auth/provision/v2'), {
+        method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ contractVersion: 2, ...proof, etebaseLinkProof, wantsProductUpdates: pending.wantsProductUpdates === true, rememberDevice: pending.rememberDevice === true }),
+      })
       const data = await response.json().catch(() => null)
       if (!response.ok) throw new BillingResponseError(
-        typeof (data as { detail?: unknown } | null)?.detail === 'string' ? (data as { detail: string }).detail : 'Billing did not confirm the no-card annual trial.',
+        typeof (data as { detail?: unknown } | null)?.detail === 'string' ? (data as { detail: string }).detail : failure,
         response.status,
         typeof (data as { type?: unknown } | null)?.type === 'string' ? (data as { type: string }).type : null,
       )
-      if (!isExactNoCardProvision(data, pending.email)) throw new Error('Billing did not confirm the no-card annual trial.')
+      if (!isExactNoCardProvision(data, pending.email, free) || (free && response.status !== 201)) throw new Error(failure)
       const current = get().pendingSignup
       if (!current || current.noCardProvisionAttemptId !== attemptId || current.email.trim().toLowerCase() !== pending.email.trim().toLowerCase()) throw new Error('Signup was superseded.')
-      const completed: PendingSignup = { ...current, noCardProvisionAttemptId: undefined, billingContractVersion: 2, earlyAdopter: data.earlyAdopter, provisionedUser: { id: data.id, planId: null, isAdmin: false }, provisionedSubscriptionStatus: data.provisioningStatus, rememberDevice: data.rememberDevice }
+      const completed: PendingSignup = { ...current, noCardProvisionAttemptId: undefined, billingContractVersion: 2, earlyAdopter: data.earlyAdopter, provisionedUser: { id: data.id, planId: free ? 'free' : null, isAdmin: false }, provisionedSubscriptionStatus: free ? 'none' : data.provisioningStatus, rememberDevice: data.rememberDevice }
       // Retain completion even if the separate cookie boundary fails.
       set({ pendingSignup: completed })
       await establishSignupBillingSession(completed, get, set)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not start the no-card annual trial.'
+      const message = err instanceof Error ? err.message : failure
       if (get().pendingSignup?.noCardProvisionAttemptId === attemptId) set({ error: message, isLoading: false }); throw err
     }
   }),
@@ -1710,28 +2908,52 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const pending = get().pendingSignup
     if (!pending || isSelfHosted || isCustomServer(pending.serverUrl)) throw new Error('No hosted annual checkout is ready.')
     const recoveryScope = paidSignupRecoveryScope(pending.email, pending.wantsProductUpdates, pending.rememberDevice)
-    const recovery = getOrCreatePaidSignupRecoveryIdentity(recoveryScope)
+    // Checkout can begin while local sign-out cleanup is pending. A later
+    // sign-out still supersedes this attempt and its recovery writes.
+    const generation = captureSessionBoundary(false)
+    let recovery = getOrCreatePaidSignupRecoveryIdentity(recoveryScope)
     const attemptId = crypto.randomUUID()
+    const stillAttempting = () => generation() && get().pendingSignup?.paidSignupAttemptId === attemptId
     set({ pendingSignup: { ...pending, paidSignupAttemptId: attemptId }, isLoading: true, error: null })
     try {
       const parsedReturnUrl = new URL(returnUrl, window.location.origin)
       if (parsedReturnUrl.origin !== window.location.origin) throw new Error('Annual signup return URL must stay on this origin.')
       const absoluteReturnUrl = parsedReturnUrl.toString()
-      // A lost start response is not evidence no payment authority exists.
-      // Attach the exact existing recovery identity before dispatch so the
-      // pending route can reconcile it without minting a replacement.
-      // Initialize before dispatch, even when this tab has never redirected.
-      // Flush the warning into the rendered UI before the next fallible operation.
-      flushSync(() => {
-        set({ pendingSignup: { ...pending, paidSignupAttemptId: attemptId,
-          billingContractVersion: 2, paymentSessionToken: recovery.recoverySecret,
-          paymentSessionRequestKey: recovery.requestKey, paymentMethod: provider } })
-        signupRedirectCheckpoint.save(get().pendingSignup!, selectedInterval)
-      })
-      const payment = await startSignupAnnualPayment({ fetcher: fetch, billingApiUrl: BILLING_API_URL, checkoutIntentToken, email: pending.email, requestKey: recovery.requestKey, recoverySecret: recovery.recoverySecret, wantsProductUpdates: pending.wantsProductUpdates === true, rememberDevice: pending.rememberDevice === true, returnUrl: absoluteReturnUrl })
+      const dispatch = (identity: PaidSignupRecoveryIdentity) => {
+        if (!stillAttempting()) throw new Error('Signup was superseded.')
+        // A lost start response is not evidence no payment authority exists.
+        // Attach the exact existing recovery identity before dispatch so the
+        // pending route can reconcile it without minting a replacement.
+        // Initialize before dispatch, even when this tab has never redirected.
+        // Flush the warning into the rendered UI before the next fallible operation.
+        flushSync(() => {
+          set({ pendingSignup: { ...pending, paidSignupAttemptId: attemptId,
+            billingContractVersion: 2, paymentSessionToken: identity.recoverySecret,
+            paymentSessionRequestKey: identity.requestKey, paymentMethod: provider } })
+          const current = get().pendingSignup
+          if (!current || !stillAttempting()) throw new Error('Signup was superseded.')
+          signupRedirectCheckpoint.save(current, selectedInterval)
+        })
+        if (!stillAttempting()) throw new Error('Signup was superseded.')
+        return startSignupAnnualPayment({ fetcher: fetch, billingApiUrl: BILLING_API_URL, checkoutIntentToken, email: pending.email, requestKey: identity.requestKey, recoverySecret: identity.recoverySecret, wantsProductUpdates: pending.wantsProductUpdates === true, rememberDevice: pending.rememberDevice === true, returnUrl: absoluteReturnUrl })
+      }
+      let payment: Awaited<ReturnType<typeof startSignupAnnualPayment>>
+      try {
+        payment = await dispatch(recovery)
+      } catch (err) {
+        // Billing names only the key just presented: its session was released by
+        // email proof. Retire exactly that pair, then start once with a fresh one.
+        if (!isBillingProblem(err, 409, 'payment-identity-retired')
+          || !stillAttempting()
+          || !retireExactPaidSignupRecoveryIdentity(recoveryScope, recovery)) throw err
+        signupRedirectCheckpoint.clearIfRequestKey(recovery.requestKey)
+        if (!stillAttempting()) throw new Error('Signup was superseded.')
+        recovery = getOrCreatePaidSignupRecoveryIdentity(recoveryScope)
+        payment = await dispatch(recovery)
+      }
       if (payment.kind !== provider) throw new Error('Billing returned the wrong payment provider.')
       const current = get().pendingSignup
-      if (!current || current.paidSignupAttemptId !== attemptId || paidSignupRecoveryScope(current.email, current.wantsProductUpdates, current.rememberDevice) !== recoveryScope) throw new Error('Signup was superseded.')
+      if (!current || !stillAttempting() || paidSignupRecoveryScope(current.email, current.wantsProductUpdates, current.rememberDevice) !== recoveryScope) throw new Error('Signup was superseded.')
       set({
         pendingSignup: {
           ...current,
@@ -1779,6 +3001,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         paidSignupAttemptId: undefined,
       },
     })
+  },
+
+  retirePaidSignupRecoveryIdentity: (requestKey) => {
+    // An empty key would clear every identity; only an exact key is retired.
+    if (!requestKey) return
+    clearPaidSignupRecoveryIdentity(requestKey)
+    signupRedirectCheckpoint.clearIfRequestKey(requestKey)
+    try {
+      const context = JSON.parse(sessionStorage.getItem('silentsuite-pending-crypto-recovery-context') ?? 'null') as { requestKey?: unknown } | null
+      if (context?.requestKey === requestKey) {
+        for (const key of ['silentsuite-pending-crypto-invoice', 'silentsuite-pending-crypto-token', 'silentsuite-pending-crypto-recovery-context', 'silentsuite-pending-crypto-return-to']) sessionStorage.removeItem(key)
+      }
+    } catch { /* Unreadable storage holds no usable capability. */ }
+    const pending = get().pendingSignup
+    if (pending?.paymentSessionRequestKey === requestKey && !pending.provisionedUser) {
+      set({ pendingSignup: { ...pending, paymentSessionToken: undefined, paymentSessionRequestKey: undefined, paymentMethod: undefined } })
+    }
   },
 
   signup: async (planId: string, trialPath: string) => {
@@ -1892,16 +3131,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (!pending?.provisionedUser) throw new Error('No completed signup is available to recover.')
     // Local-server completion never requires a hosted Billing session.
     if (isSelfHosted || isCustomServer(pending.serverUrl)) return
-    pending = { ...pending, billingSessionUserId: undefined }
-    set({ pendingSignup: pending, isLoading: true, error: null })
+    const generation = captureSessionBoundary(false)
+    const boundary = captureSessionBoundary()
+    pending = { ...pending, billingSessionUserId: undefined, sessionBoundary: password ? boundary : pending.sessionBoundary }
+    set({ pendingSignup: pending, isLoading: true, error: null, signInCancelled: false })
     try {
       if (password) {
         // Recover the existing account, never sign up or re-submit payment.
         const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
         const { savedSession } = await etebaseLogIn(pending.email, password, pending.serverUrl)
-        if (get().pendingSignup !== pending) throw new Error('Signup was superseded.')
+        const stillAttempting = () => get().pendingSignup === pending && generation()
+        const current = () => stillAttempting() && boundary()
+        await admitReplacement(boundary, stillAttempting)
+        if (!current()) throw new Error('Signup was superseded.')
         // Tab only; establishSignupBillingSession keeps it on the device once Billing confirms.
-        await secureSet('etebase_session', savedSession, { persist: false })
+        await secureSet('etebase_session', savedSession, { persist: false, current })
+        if (!current()) throw new Error('Signup was superseded.')
       }
       if (get().pendingSignup !== pending) throw new Error('Signup was superseded.')
       if (!await secureGet('etebase_session')) {
@@ -1909,9 +3154,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       await establishSignupBillingSession(pending, get, set)
     } catch (error) {
+      if (get().pendingSignup === pending && isSignInCancelled(error)) {
+        set({ isLoading: false, signInCancelled: true })
+        throw error
+      }
       if (get().pendingSignup === pending) {
         const message = password
-          ? 'Could not sign in. Check your existing account password and try again. Your payment will not be submitted again.'
+          ? mfaPageText(error) ?? 'Could not sign in. Check your existing account password and try again. Your payment will not be submitted again.'
           : error instanceof Error ? error.message : SIGNUP_SESSION_ERROR
         set({ error: message, isLoading: false })
         throw new Error(message)
@@ -1926,6 +3175,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       logger.warn('completeSignup called without provisioned data')
       return
     }
+    if (readPendingSignOut() !== null || (pending.sessionBoundary && !pending.sessionBoundary())) throw new Error('Signup was superseded.')
     if (!isSelfHosted && !isCustomServer(pending.serverUrl)
       && pending.billingSessionUserId !== pending.provisionedUser.id) {
       throw new Error('Your account is set up, but the Billing session is not confirmed. Retry to finish signing in.')
@@ -1940,10 +3190,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         // Signup completion must not be interrupted by unavailable tab storage.
       }
     }
+    // Only the confirmed hosted Free provisioning path produces this tuple.
+    const freeSignup = pending.billingContractVersion === 2 && pending.provisionedUser.planId === 'free'
+      && pending.provisionedSubscriptionStatus === 'none' && !isSelfHosted && !isCustomServer(pending.serverUrl)
     // Sync admin cookie so middleware allows /admin access
     syncAdminCookie(pending.provisionedUser.isAdmin, pending.rememberDevice === true)
     if (!isSelfHosted && !isCustomServer(pending.serverUrl)) {
       markHostedValidation(pending.provisionedUser.id, pending.rememberDevice === true)
+      rememberFreeLimit(pending.provisionedUser.id, freeSignup)
     }
     set({
       user: {
@@ -1961,27 +3215,51 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       pendingSignup: null,
       subscriptionStatus: pending.provisionedSubscriptionStatus ?? null,
       hostedAccess: null, ...clearedAccountNotice,
+      hostedPlan: freeSignup ? 'free' : null,
     })
+    if (freeSignup) void get().fetchSubscription()
   },
 
-  login: async (email: string, password: string, serverUrl?: string, rememberDevice?: boolean) => {
-    set({ isLoading: true, error: null })
+  login: async (email: string, password: string, serverUrl?: string, rememberDevice?: boolean, adopted?: { savedSession: string; accountFingerprint: string }) => {
+    if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl, rememberDevice); return }
+    const attempt = ++loginAttempt
+    const originalUser = get().user
+    const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
+    const generation = captureSessionBoundary(false)
+    const boundary = captureSessionBoundary()
+    const stillAttempting = () => attempt === loginAttempt && generation()
+    const mfaAttempt = captureMfaAttempt()
+    set({ isLoading: true, error: null, signInCancelled: false, signupUnfinished: false, signupPrefillEmail: null })
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
-      const { savedSession, accountFingerprint } = await etebaseLogIn(email, password, serverUrl)
+      const { savedSession, accountFingerprint } = adopted ?? await etebaseLogIn(email, password, serverUrl, mfaAttempt)
+      try {
+        await admitReplacement(boundary, stillAttempting, { fingerprint: accountFingerprint })
+      } catch {
+        throw new Error('Device cleanup incomplete')
+      }
+      // A successful Etebase login may be an account switch in the same browser
+      // profile. The offline queue holds item/collection UIDs and sealed
+      // custody. After the credentials are verified but before storing a new
+      // Etebase session, drop every record that does not belong to the account
+      // that just signed in, so queued work from one account cannot replay into
+      // another. The signing-in account keeps its own pending changes (e.g. a
+      // re-login after a Billing outage signed this tab out). Without a
+      // fingerprint the account is unknown, so the whole queue is cleared.
+      // Failed login attempts never reach this point.
       // Reset all decrypted account-scoped stores at the same verified account
       // boundary so a partial restore cannot retain the prior account's data.
-      await resetInMemoryAccountState('login')
-      // A later sign-in in this tab takes over from here.
-      const loginEpoch = getAccountEpoch()
+      owner.epoch = getAccountEpoch()
+      const current = () => stillAttempting() && boundary() && getAccountEpoch() === owner.epoch
+      if (!(await resetInMemoryAccountState('login', current, owner)) || !current()) return
       if (!isAndroidBundle) {
-        // A shared browser keeps only queue entries the new login can prove it owns.
-        if (accountFingerprint) await clearOtherAccountsOfflineQueue(accountFingerprint)
-        else await clearOfflineQueue()
+        if (accountFingerprint) await clearOtherAccountsOfflineQueue(accountFingerprint, undefined, current)
+        else await clearOfflineQueue(current)
       }
+      if (!current()) return
       if (!isSelfHosted && !isCustomServer(serverUrl)) clearHostedValidationMarkers()
       // Hosted: tab only until the token exchange confirms "Keep me signed in".
-      await secureSet('etebase_session', savedSession, { persist: keepsSessionOnDevice(serverUrl, false) })
+      await secureSet('etebase_session', savedSession, { persist: keepsSessionOnDevice(serverUrl, false), current })
       try {
         const persistedSession = await secureGet('etebase_session')
         createLoginSessionPersistenceDiagnostics({
@@ -1993,6 +3271,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } catch (diagErr) {
         logger.warn('[auth-store] Session persistence diagnostics failed', getSafeErrorDetails(diagErr))
       }
+      if (!current()) return
 
       if (isSelfHosted || isCustomServer(serverUrl)) {
         if (serverUrl) localStorage.setItem('silentsuite-server-url', serverUrl)
@@ -2014,48 +3293,60 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
       const etebaseLinkProof = await issueBillingLinkProof(savedSession, serverUrl)
+      if (!current()) return
       const res = await fetch(`${BILLING_API_URL}/auth/token-exchange`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({ etebaseLinkProof, rememberDevice: rememberDevice === true }),
         credentials: 'include',
-      })
+      }).catch(() => null)
+      if (!current()) return
 
-      if (res.status === 429) {
-        await clearLocalAuthMaterial('invalid-hosted-auth')
-        set({ isLoading: false, error: AUTH_RATE_LIMIT_MESSAGE }); return
+      if (!res || res.status === 429 || res.status >= 500) {
+        // Only a verified match may keep this device's cache and queued edits in place.
+        const meta = accountFingerprint ? await readLocalDataCacheMeta().catch(() => null) : null
+        if (!current()) return
+        const retainOfflineData = !!accountFingerprint && meta?.accountFingerprint === accountFingerprint
+        await clearLocalAuthMaterial('invalid-hosted-auth', current, { owner, retainOfflineData })
+        if (current()) set({ isLoading: false, error: res?.status === 429 ? AUTH_RATE_LIMIT_MESSAGE : AUTH_TEMPORARY_UNAVAILABLE_MESSAGE })
+        return
       }
       if (res.status === 404 || res.status === 409) {
-        await clearLocalAuthMaterial('invalid-hosted-auth')
+        const problem = await Promise.resolve().then(() => res.json()).catch(() => null)
+        if (!current()) return
+        const type = problem && typeof problem === 'object' ? (problem as { type?: unknown }).type : null
+        const isProblem = (code: string) => type === `https://api.silentsuite.io/errors/${code}`
+        await clearLocalAuthMaterial('invalid-hosted-auth', epoch => stillAttempting() && boundary() && getAccountEpoch() === epoch, { owner })
+        if (!current()) return
+        if (res.status === 404 && isProblem('user-not-found')) {
+          set({ isLoading: false, error: SIGNUP_UNFINISHED_MESSAGE, signupUnfinished: true, signupPrefillEmail: email }); return
+        }
+        if (res.status === 409 && isProblem('incomplete-signup')) {
+          set({ isLoading: false, error: SIGNUP_NEEDS_SUPPORT_MESSAGE }); return
+        }
         set({ isLoading: false, error: 'Account not fully set up. Please complete signup first.' }); return
       }
       if (!res.ok) {
-        await clearLocalAuthMaterial('invalid-hosted-auth')
+        await clearLocalAuthMaterial('invalid-hosted-auth', epoch => stillAttempting() && boundary() && getAccountEpoch() === epoch)
         set({ isLoading: false, error: 'Login failed. Please check your credentials.' }); return
       }
 
       const data = await res.json()
       const confirmedRememberDevice = data.rememberDevice === true
-      if (getAccountEpoch() !== loginEpoch) {
-        set({ isLoading: false })
-        return
-      }
+      if (!current()) return
       if (confirmedRememberDevice) {
-        await secureSet('etebase_session', savedSession, { persist: true, owner: data.id })
+        await secureSet('etebase_session', savedSession, { persist: true, owner: data.id, current })
       } else {
         bindTabSession(data.id, savedSession)
-        await dropDurableMaterialAfterConfirmedTabOnly()
+        await dropDurableMaterialAfterConfirmedTabOnly(current)
       }
       // A newer sign-in in this tab may have started while the session was saved.
-      if (getAccountEpoch() !== loginEpoch) {
-        set({ isLoading: false })
-        return
-      }
+      if (!current()) return
       const isAdmin = data.isAdmin === true
       syncAdminCookie(isAdmin, confirmedRememberDevice)
       markHostedValidation(data.id, confirmedRememberDevice)
       clearSignupInProgressMarker()
-      if (isAndroidBundle) rememberAndroidLoginFingerprint(loginEpoch, accountFingerprint)
+      if (isAndroidBundle) rememberAndroidLoginFingerprint(owner.epoch, accountFingerprint)
       set({
         user: { id: data.id, email: data.email ?? email, planId: data.planId ?? 'free', isAdmin, emailVerified: data.emailVerified ?? false, rememberDevice: data.rememberDevice === true, etebasePrincipal: parseEtebasePrincipal(data.etebasePrincipal), onboardedAt: data.onboardedAt ?? null },
         isAuthenticated: true,
@@ -2063,13 +3354,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         ...tupleForIdentity(get().user, data.id),
       })
     } catch (err) {
+      if (!stillAttempting()) return
+      if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
+    } finally {
+      // An unbound tab has no logout listener to release a cancelled sign-in.
+      if (attempt === loginAttempt && !generation() && get().user === originalUser
+        && getAccountEpoch() === owner.epoch && !get().pendingSignup && get().isLoading) {
+        set({ isLoading: false, signInCancelled: true })
+      }
     }
   },
 
   unlockEtebaseSession: async (email: string, password: string, serverUrl?: string) => {
-    set({ isLoading: true, error: null })
+    if (isDesktopBundle) { await desktopLogin(set, email, password, serverUrl); return }
+    set({ isLoading: true, error: null, signInCancelled: false })
     const unlockingUser = get().user
     // A Billing user's session lives on the hosted server only; a custom
     // server could hold an unrelated account under the same name or id.
@@ -2104,9 +3404,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
     const unlockEpoch = getAccountEpoch()
     const unlockGeneration = readLogoutGeneration()
+    // A Log out (here or in another tab) after this point opens no 2FA code step for this unlock.
+    const mfaAttempt = captureMfaAttempt()
+    const boundary = captureSessionBoundary()
+    const scope = sessionScopeVersion()
+    // Billing can refresh the same account while the password is being checked.
+    const current = () => {
+      const user = get().user
+      const sameOwner = user === unlockingUser || (hostedOwner && user?.id === unlockingUser.id
+        && user.email === currentEmail && (user.etebasePrincipal ?? null) === principal
+        && user.rememberDevice === unlockingUser.rememberDevice)
+      return sameOwner && getAccountEpoch() === unlockEpoch && readLogoutGeneration() === unlockGeneration && boundary()
+    }
     try {
       const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
-      const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl)
+      const { savedSession } = await etebaseLogIn(email, password, hostedOwner ? undefined : serverUrl, mfaAttempt)
       let identity: import('@/app/lib/session-scope').SessionIdentity | null = null
       if (principal !== null) {
         const { verifySessionPrincipal } = await import('@/app/lib/login-email-change')
@@ -2124,7 +3436,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       // The account changed while signing in (logout, another account): this
       // session belongs to nobody here any more.
-      if (get().user !== unlockingUser || getAccountEpoch() !== unlockEpoch || readLogoutGeneration() !== unlockGeneration) {
+      if (!current() || sessionScopeVersion() !== scope) {
         set({ isLoading: false })
         return
       }
@@ -2135,12 +3447,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         persist: keepsSessionOnDevice(serverUrl, unlockingUser?.rememberDevice),
         owner: unlockingUser?.id ?? null,
         ...(identity ? { identity } : {}),
+        current,
       })
+      if (!current()) return
       // Save the server selection only now that it has been verified.
       if (serverUrl) localStorage.setItem('silentsuite-server-url', serverUrl)
       else localStorage.removeItem('silentsuite-server-url')
       set({ isLoading: false })
     } catch (err) {
+      if (isSignInCancelled(err)) { set({ isLoading: false, signInCancelled: true }); return }
       const message = authErrorMessage(err)
       set({ isLoading: false, error: message })
     }
@@ -2153,47 +3468,52 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       signedOutElsewhere()
       return
     }
+    if (isDesktopBundle) return desktopLogout(set)
     const logoutEpoch = getAccountEpoch()
-    let departingSession: DepartingSyncSession | null = null
-    try {
-      const account = useEtebaseStore.getState().account
-      if (typeof account?.serverUrl === 'string' && typeof account?.authToken === 'string' && account.authToken) {
-        departingSession = { serverUrl: account.serverUrl, token: account.authToken }
-      }
-    } catch {
-      // An unavailable store cannot prevent local sign-out.
-    }
+    const departingSession = captureSyncSession()
     if (!isCurrentAccountEpoch(logoutEpoch)) return
+    const fingerprint = isAndroidBundle ? useEtebaseStore.getState().accountFingerprint : null
+    revokeAndroidReminders()
+    const operation = beginPendingSignOut()
+    departingAndroidQueue = fingerprint ? { signOutId: operation.id, fingerprint } : null
+    const departingEpoch = bumpAccountEpoch()
+    establishLogoutGeneration(operation.generation)
     // Stop rendering protected account data before any network request or
     // asynchronous storage cleanup can yield.
     syncAdminCookie(false)
-    set({ user: null, isAuthenticated: false, pendingSignup: null, isLoading: false, error: null, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+    clearDepartingSignup(false)
+    set({ user: null, isAuthenticated: false, pendingSignup: null, signupRecoveryDurability: 'none', isLoading: false, error: null, signupUnfinished: false, signupPrefillEmail: null, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
     // Synchronous subscribers can establish another account during publication.
-    if (get().user !== null || !isCurrentAccountEpoch(logoutEpoch)) return
-    // Tell other open tabs, and adopt the write so this tab's own cleanup is not taken for theirs.
-    establishLogoutGeneration(writeLogoutGeneration())
-    await endExplicitServerSessions(departingSession)
-
-    if (get().user !== null || !isCurrentAccountEpoch(logoutEpoch)) return
-    await clearLocalAuthMaterial('logout', epoch => get().user === null && getAccountEpoch() === epoch)
+    if (get().user !== null || getAccountEpoch() !== departingEpoch || !ownsPendingSignOut(operation)) return
+    const cleanup = finishPendingSignOut(operation)
+    await Promise.all([cleanup, endExplicitServerSessions(latestDepartingSession(departingSession))])
   },
 
   invalidateAndroidSession: async () => {
+    const generation = captureSessionBoundary()
     const { isAuthenticated, user } = get()
-    if (!isAndroidBundle || !isAuthenticated || checkAndroidSession(user?.email, androidBoundAccount()) !== 'mismatch') return
+    if (!isAndroidBundle || !isAuthenticated || !generation() || checkAndroidSession(user?.email, androidBoundAccount()) !== 'mismatch') return
+    const departingSession = captureSyncSession()
+    revokeAndroidReminders()
     const epoch = getAccountEpoch()
+    const signedOut = (expectedEpoch: number) => generation() && get().user === null && getAccountEpoch() === expectedEpoch
     syncAdminCookie(false)
     set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
-    if (get().user !== null || !isCurrentAccountEpoch(epoch)) return
-    await deleteHostedServerSession('invalid-hosted-auth')
-    if (get().user !== null || !isCurrentAccountEpoch(epoch)) return
-    await clearLocalAuthMaterial('invalid-hosted-auth', boundary => get().user === null && getAccountEpoch() === boundary)
+    if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
+    await endExplicitServerSessions(latestDepartingSession(departingSession))
+    if (!signedOut(epoch) || !isCurrentAccountEpoch(epoch)) return
+    // Another account's session in this account's view: its changes are not kept (#1267).
+    await clearLocalAuthMaterial('invalid-hosted-auth', signedOut, { keepLocalChanges: false })
   },
 
   refreshSession: async () => {
+    if (isDesktopBundle) return refreshDesktopSubscription(set, get)
     const originalUser = get().user
     const epoch = getAccountEpoch()
-    const current = () => getAccountEpoch() === epoch && get().user === originalUser
+    const generation = captureSessionBoundary()
+    const current = () => generation() && getAccountEpoch() === epoch && get().user === originalUser
+    const signedOut = (boundary: number) => generation() && get().user === null && getAccountEpoch() === boundary
+    if (!current()) return false
     const storedServerUrl = typeof window !== 'undefined' ? localStorage.getItem('silentsuite-server-url') : null
     if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) {
       settleSessionMaterial({ kind: 'device' })
@@ -2209,27 +3529,60 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return false
     }
 
-    if (typeof window !== 'undefined' && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) {
+    const invalidatedAt = typeof window !== 'undefined' ? localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY) : null
+    if (invalidatedAt) {
+      retireHostedReminders()
+      // A refused session that stays, its note text or changes not kept, stays signed in until Log
+      // out, as its message says: each save shows an error. A Log out in another tab ends this tab.
+      if (refusedSessionKeptSignedInEpoch === epoch && !hasLostLogoutGeneration()) return false
       // Signed out (here or in another tab): this tab's copy is no longer valid.
       removeTabMaterial()
+      // With no account signed in or open in this tab, or after a Log out in another tab, which ends
+      // this tab on its own, only this tab's state goes.
+      const { account: ownAccount, accountFingerprint: ownFingerprint } = useEtebaseStore.getState()
+      if (!originalUser || !ownAccount || !ownFingerprint || hasLostLogoutGeneration()) {
+        syncAdminCookie(false)
+        set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+        return false
+      }
+      // Otherwise its note text only in the page is read before the signed-out state closes the
+      // editors, and kept or named as at any end without Log out (#1267), sealed with the account open here.
+      // Only a session token proves a stored session is this tab's: without one, the device is not cleared.
+      const accountToken = (ownAccount as { authToken?: unknown }).authToken
+      const ownToken = typeof accountToken === 'string' && accountToken !== '' ? accountToken : null
+      const pageText = await readPageTextAtSessionEnd()
+      if (!current()) return false
       syncAdminCookie(false)
       set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+      if (!signedOut(epoch)) return false
+      // No Billing request: a sign-in or sign-up removes the marker only after its cookie is set, so
+      // the cookie may already be a newer session's. For the same reason the device's session, queue
+      // and cache are cleared only while they are still this tab's account's (deviceStillEndedFor).
+      try {
+        await endSessionKeepingChanges('invalid-hosted-auth', signedOut, epoch, pageText, false,
+          { invalidatedAt, token: ownToken, fingerprint: ownFingerprint })
+      } catch (err) {
+        // It still resolves false, as the Billing answer's end below does: the payment fetch and the email
+        // banner wait for the refresh, through the keep, and the banner's focus refresh does not catch.
+        logger.warn('[auth-store] The session end after another tab\'s could not finish', getSafeErrorDetails(err))
+      }
       return false
     }
 
     try {
-      const res = await fetch(`${BILLING_API_URL}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      const { response: res, revoked } = await refreshHostedSession(current)
       if (!current()) return false
       // Only treat the session as invalid on explicit auth failures. A 5xx
       // response or network blip would otherwise log out e.g. an unverified
       // user when the verify-banner re-checks on tab focus (see
       // EmailVerificationBanner).
       if (res.status === 401 || res.status === 403) {
+        const pageText = await readPageTextAtSessionEnd()
+        if (!current()) return false
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
-        await deleteHostedServerSession('refresh auth failure')
-        if (get().user !== null || getAccountEpoch() !== epoch) return false
-        await clearLocalAuthMaterial('invalid-hosted-auth', boundary => get().user === null && getAccountEpoch() === boundary)
+        if (!signedOut(epoch)) return false
+        await endSessionKeepingChanges('refresh auth failure', signedOut, epoch, pageText, !revoked)
         return false
       }
       if (!res.ok) {
@@ -2246,25 +3599,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const otherTab = refreshUnmarked && await hasLiveOtherHostedSessionTab(data.id)
         if (!current()) return false
         if (refreshUnmarked && !otherTab) {
+          const pageText = await readPageTextAtSessionEnd()
+          if (!current()) return false
           syncAdminCookie(false)
           set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
-          await deleteHostedServerSession('invalid-hosted-auth')
-          if (get().user !== null || getAccountEpoch() !== epoch) return false
-          await clearLocalAuthMaterial('invalid-hosted-auth', boundary => get().user === null && getAccountEpoch() === boundary)
+          if (!signedOut(epoch)) return false
+          await endSessionKeepingChanges('invalid-hosted-auth', signedOut, epoch, pageText)
           return false
         }
       }
       // Decide where this tab may read its session before anything is published.
       settleSessionMaterial(rememberDevice ? { kind: 'device', owner: data.id } : refreshUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
-      if (rememberDevice) await dropForeignStoredSession(data.id)
-      else await dropDurableMaterialAfterConfirmedTabOnly()
+      if (rememberDevice) await dropForeignStoredSession(data.id, current)
+      else await dropDurableMaterialAfterConfirmedTabOnly(current)
       if (!current()) return false
       const isAdmin = data.isAdmin === true
       if (get().user?.id !== data.id) {
         const owner: AccountBoundaryOwner = { epoch, etebaseDestroyed: false }
-        const owned = () => get().user === originalUser && getAccountEpoch() === owner.epoch
+        const owned = () => generation() && get().user === originalUser && getAccountEpoch() === owner.epoch
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
-        if (!(await resetInMemoryAccountState('login', owned, owner)) || !owned()) return false
+        if (!(await resetInMemoryAccountState('restore', owned, owner)) || !owned()) return false
       }
       syncAdminCookie(isAdmin, rememberDevice)
       markHostedValidation(data.id, rememberDevice)
@@ -2279,13 +3633,27 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   restoreSession: async () => {
+    if (isDesktopBundle) { await restoreDesktopSession(set); return }
+    // Changes kept at a session end are deleted 30 days later, at the next start, with the record
+    // that the session ended (#1267).
+    void deleteExpiredKeptChanges()
+    void clearExpiredSessionEnded(KEPT_CHANGES_MS).catch(() => undefined)
     // Every continuation belongs to the boundary this restore began in; only its
     // own reset may replace the token. Another account's arrival ends it silently.
     const originalUser = get().user
     const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
-    const current = () => get().user === originalUser && getAccountEpoch() === owner.epoch
-    const signedOut = () => get().user === null && getAccountEpoch() === owner.epoch
-    const clearSignedOut = () => clearLocalAuthMaterial('invalid-hosted-auth', boundary => get().user === null && getAccountEpoch() === boundary)
+    const generation = captureSessionBoundary()
+    const current = () => generation() && get().user === originalUser && getAccountEpoch() === owner.epoch
+    const signedOut = (epoch = owner.epoch) => generation() && get().user === null && getAccountEpoch() === epoch
+    const clearSignedOut = () => clearLocalAuthMaterial('invalid-hosted-auth', signedOut)
+
+    const pending = readPendingSignOut()
+    if (pending !== null || !current()) {
+      syncAdminCookie(false)
+      set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+      if (pending && get().user === null && getAccountEpoch() === owner.epoch) await finishPendingSignOut(pending)
+      return
+    }
 
     // Run one-time migration from localStorage to IndexedDB
     await migrateFromLocalStorage()
@@ -2315,6 +3683,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     if (typeof window !== 'undefined' && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) {
+      retireHostedReminders()
       // Signed out (here or in another tab): this tab's copy is no longer valid.
       removeTabMaterial()
       syncAdminCookie(false)
@@ -2322,14 +3691,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return
     }
 
+    const loginAtStart = loginAttempt
     set({ isLoading: true, error: null })
     let confirmedRefreshRetrySequence = false
+    // Each request below, and the body read that follows it, has its own deadline.
+    let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
-      let res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' },
-      })
+      let { response: res, revoked } = await refreshHostedSession(current, deadline.signal)
 
       // Three total requests; only this exact transient problem retries.
       for (let attempt = 1; ; attempt += 1) {
@@ -2340,6 +3708,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           if (confirmedRefreshRetrySequence) throw error
           return null
         })
+        deadline.end()
         if (!current()) return
         if (!isRecord(problem)
           || problem.type !== 'https://api.silentsuite.io/errors/refresh-unconfirmed'
@@ -2361,13 +3730,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current()) return
 
         try {
+          deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
           // Do not capture or replay a Cookie header. The browser attaches
           // whichever cookies it currently owns when each request starts.
-          res = await fetch(`${BILLING_API_URL}/auth/refresh`, {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'X-Requested-With': 'XMLHttpRequest' },
-          })
+          ;({ response: res, revoked } = await refreshHostedSession(current, deadline.signal))
         } catch {
           if (!current()) return
           set({ isLoading: false, error: AUTH_REFRESH_RETRY_MESSAGE })
@@ -2377,8 +3743,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       if (!current()) return
       if (!res.ok) confirmedRefreshRetrySequence = false
+      // The deadline covers the answer only: once it is read, a later error is not a timeout.
+      const data = res.ok ? await res.json() : null
+      deadline.end()
       if (res.ok) {
-        const data = await res.json()
         if (!current()) return
         confirmedRefreshRetrySequence = false
         const rememberDevice = data.rememberDevice === true
@@ -2392,20 +3760,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           if (unmarked && !otherTab) {
             syncAdminCookie(false)
             set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
-            await deleteHostedServerSession('invalid-hosted-auth')
             if (!signedOut()) return
-            await clearSignedOut()
+            await endSessionKeepingChanges('invalid-hosted-auth', signedOut, owner.epoch)
             return
           }
         }
         // Decide where this tab may read its session before anything is published.
         settleSessionMaterial(rememberDevice ? { kind: 'device', owner: data.id } : restoreUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: data.id })
-        if (rememberDevice) await dropForeignStoredSession(data.id)
-        else await dropDurableMaterialAfterConfirmedTabOnly()
+        if (rememberDevice) await dropForeignStoredSession(data.id, current)
+        else await dropDurableMaterialAfterConfirmedTabOnly(current)
         if (!current()) return
         const isAdmin = data.isAdmin === true
         // Recheck after resuming: microtasks queued by the reset run before this continuation.
-        if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('login', current, owner)) || !current())) return
+        if (get().user?.id !== data.id && (!(await resetInMemoryAccountState('restore', current, owner)) || !current())) return
         syncAdminCookie(isAdmin, rememberDevice)
         markHostedValidation(data.id, rememberDevice)
         set({
@@ -2427,11 +3794,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } else if (res.status === 401 || res.status === 403) {
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
-        await deleteHostedServerSession('restore auth failure')
         if (!signedOut()) return
-        await clearSignedOut()
+        await endSessionKeepingChanges('restore auth failure', signedOut, owner.epoch, [], !revoked)
       } else if (res.status === 429) {
         syncAdminCookie(false)
+        if (isAndroidBundle && androidBoundAccount() !== null) {
+          // A rate limit does not revoke the remembered session in this account's private profile.
+          settleSessionMaterial({ kind: 'signed-out' })
+          set({ user: null, isAuthenticated: false, isLoading: false, error: AUTH_REFRESH_RETRY_MESSAGE, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+          return
+        }
         set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
         // Signed out here: only existence matters, in this tab or in IndexedDB.
         const hasEtebaseSession = !!(await secureGet('etebase_session'))
@@ -2443,14 +3815,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } else if (res.status >= 400 && res.status < 500) {
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
-        await deleteHostedServerSession('restore auth failure')
         if (!signedOut()) return
-        await clearSignedOut()
+        await endSessionKeepingChanges('restore auth failure', signedOut, owner.epoch)
       } else {
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
       }
     } catch (err) {
+      // Read before any await below: the deadline fired while the request or its body read was pending.
+      const timedOut = deadline.signal.aborted
       if (confirmedRefreshRetrySequence) {
         if (!current()) return
         set({ isLoading: false, error: AUTH_REFRESH_RETRY_MESSAGE })
@@ -2471,7 +3844,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         ? (settleMarker.rememberDevice ? { kind: 'device', owner: settleMarker.userId } : { kind: 'tab', owner: settleMarker.userId })
         : settlePeer ? { kind: 'untrusted-tab' } : { kind: 'signed-out' })
       if (settleMarker?.rememberDevice) {
-        await dropForeignStoredSession(settleMarker.userId)
+        await dropForeignStoredSession(settleMarker.userId, current)
         if (!current()) return
       }
       // If a valid Etebase session exists, enter degraded mode instead of kicking the user out.
@@ -2491,6 +3864,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           isLoading: false,
           subscriptionStatus: 'billing_unavailable',
           hostedAccess: null, ...clearedAccountNotice,
+          hostedPlan: marker.free === true ? 'free' : null,
         })
       } else if (hasEtebaseSession && activeTabMarker) {
         set({
@@ -2502,19 +3876,35 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         })
       } else {
         syncAdminCookie(false)
+        const retryAndroidRestore = isAndroidBundle && androidBoundAccount() !== null
         set({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+        if (retryAndroidRestore && signedOut()) {
+          // Stay signed out until Billing verifies the profile on a later retry.
+          set({ error: AUTH_REFRESH_RETRY_MESSAGE })
+          return
+        }
+        // A request that ran out of time shows only a slow network, so it skips
+        // this cleanup: this tab is signed out and keeps its stored session and
+        // queued offline edits, as after a 5xx answer. A dropped connection clears.
         // Subscribers of that publication may establish another account; cleanup
         // invalidates the epoch before its own checks, so recheck first.
-        if (hasEtebaseSession && signedOut()) await clearSignedOut()
+        if (hasEtebaseSession && !timedOut && signedOut()) await clearSignedOut()
+      }
+    } finally {
+      deadline.end()
+      if (!generation() && originalUser === null && get().user === null && getAccountEpoch() === owner.epoch && loginAttempt === loginAtStart && !get().pendingSignup) {
+        set({ isLoading: false })
       }
     }
   },
 
   fetchSubscription: async () => {
+    if (isDesktopBundle) { await refreshDesktopSubscription(set, get); return }
     await readSubscription(set, get)
   },
 
   claimTrialExpiryRefresh: (trialEndsAt: string) => {
+    if (isDesktopBundle) { void refreshDesktopSubscription(set, get); return false }
     const user = get().user
     const epoch = getAccountEpoch()
     if (!user || !isCurrentAccountEpoch(epoch)) return false
@@ -2535,6 +3925,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   refreshStaleAccountNotice: () => {
+    if (isDesktopBundle) { void refreshDesktopSubscription(set, get); return }
     const checkedAt = get().accountNoticeCheckedAt
     if (!get().user || (checkedAt !== null && Date.now() - checkedAt <= ACCOUNT_NOTICE_MAX_AGE_MS)) return
     // Marked before the read so every visible countdown shares this one refresh.
@@ -2543,35 +3934,44 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   retryBillingConnection: async () => {
+    if (isDesktopBundle) return refreshDesktopSubscription(set, get, true)
+    const generation = captureSessionBoundary()
+    if (!generation()) return false
     const storedServerUrl = typeof window !== 'undefined' ? localStorage.getItem('silentsuite-server-url') : null
     if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) return true
 
-    if (typeof window !== 'undefined' && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) return false
+    if (typeof window !== 'undefined' && localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) {
+      retireHostedReminders()
+      return false
+    }
 
     // As in restoreSession: only this retry's own reset may replace its boundary token.
     const originalUser = get().user
     const owner: AccountBoundaryOwner = { epoch: getAccountEpoch(), etebaseDestroyed: false }
     // The live owner L is this retry's original user and boundary (generation-aware); the
     // refreshed identity S is only staged until both reads are valid.
-    const current = () => get().user === originalUser && isCurrentAccountEpoch(owner.epoch)
-    const signedOut = () => get().user === null && getAccountEpoch() === owner.epoch
-    const clearSignedOut = () => clearLocalAuthMaterial('invalid-hosted-auth', boundary => get().user === null && getAccountEpoch() === boundary)
+    const current = () => generation() && get().user === originalUser && isCurrentAccountEpoch(owner.epoch)
+    const signedOut = (epoch = owner.epoch) => generation() && get().user === null && getAccountEpoch() === epoch
 
+    // Each request below, and the body read that follows it, has its own deadline.
+    let deadline = billingRequestDeadline(REFRESH_TIMEOUT_MS)
     try {
       // Sequential: the refresh is validated before the subscription is read, and state is
       // applied only if BOTH succeed.
-      const refreshRes = await fetch(`${BILLING_API_URL}/auth/refresh`, { method: 'POST', credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } })
+      const { response: refreshRes, revoked } = await refreshHostedSession(current, deadline.signal)
       if (!current()) return false
       if (refreshRes.status === 401 || refreshRes.status === 403 || (refreshRes.status >= 400 && refreshRes.status < 500 && refreshRes.status !== 429)) {
+        const pageText = await readPageTextAtSessionEnd()
+        if (!current()) return false
         syncAdminCookie(false)
         set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
-        await deleteHostedServerSession('retry auth failure')
         if (!signedOut()) return false
-        await clearSignedOut()
+        await endSessionKeepingChanges('retry auth failure', signedOut, owner.epoch, pageText, !revoked)
         return false
       }
       if (!refreshRes.ok) return false
       const refreshData = await refreshRes.json()
+      deadline.end()
       if (!current()) return false
       const rememberDevice = refreshData.rememberDevice === true
       let retryUnmarked = false
@@ -2582,11 +3982,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const otherTab = unmarked && await hasLiveOtherHostedSessionTab(refreshData.id)
         if (!current()) return false
         if (unmarked && !otherTab) {
+          const pageText = await readPageTextAtSessionEnd()
+          if (!current()) return false
           syncAdminCookie(false)
           set({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
-          await deleteHostedServerSession('invalid-hosted-auth')
           if (!signedOut()) return false
-          await clearSignedOut()
+          await endSessionKeepingChanges('invalid-hosted-auth', signedOut, owner.epoch, pageText)
           return false
         }
       }
@@ -2596,7 +3997,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         if (!current() || !latest() || get().user?.id !== refreshData.id) return
         set({ ...failExpiryClaim(get().trialExpiryRefreshClaim, refreshData.id, owner.epoch, sequence) })
       }
-      const subRes = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include' }).catch(err => {
+      deadline = billingRequestDeadline(SUBSCRIPTION_TIMEOUT_MS)
+      const subRes = await fetch(`${BILLING_API_URL}/subscription`, { credentials: 'include', signal: deadline.signal }).catch(err => {
         failOwnedExpiryClaim()
         throw err
       })
@@ -2614,19 +4016,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // `owner` and checks request ownership at every checkpoint, so a newer read stops it
       // before any teardown; recheck after resuming, since microtasks queued by the reset run first.
       const ownedLatest = () => current() && latest()
-      if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('login', ownedLatest, owner)) || !ownedLatest())) return false
       settleSessionMaterial(rememberDevice ? { kind: 'device', owner: refreshData.id } : retryUnmarked ? { kind: 'untrusted-tab' } : { kind: 'tab', owner: refreshData.id })
-      if (rememberDevice) await dropForeignStoredSession(refreshData.id)
-      else await dropDurableMaterialAfterConfirmedTabOnly()
+      if (get().user?.id !== refreshData.id && (!(await resetInMemoryAccountState('restore', ownedLatest, owner)) || !ownedLatest())) return false
+      if (rememberDevice) await dropForeignStoredSession(refreshData.id, ownedLatest)
+      else await dropDurableMaterialAfterConfirmedTabOnly(ownedLatest)
       if (!ownedLatest()) return false
       syncAdminCookie(isAdmin, rememberDevice)
       markHostedValidation(refreshData.id, rememberDevice)
+      rememberFreeLimit(refreshData.id, subData.hostedPlan === 'free')
       set({
         user: { id: refreshData.id, email: refreshData.email ?? '', planId: refreshData.planId ?? 'free', isAdmin, emailVerified: refreshData.emailVerified ?? false, rememberDevice, etebasePrincipal: parseEtebasePrincipal(refreshData.etebasePrincipal), onboardedAt: refreshData.onboardedAt ?? null },
         isAuthenticated: true,
         subscriptionStatus: subData.status,
+        hostedPlan: parseHostedPlan(subData.hostedPlan),
         hostedAccess: parseHostedAccess(subData.hostedAccess),
-        accountNotice: parseAccountNotice(subData.accountNotice),
+        accountNotice: subData.hostedPlan === 'free' ? null : parseAccountNotice(subData.accountNotice),
         accountNoticeCheckedAt: Date.now(),
         endedHistory: classifyEndedHistory(subData),
         // After every ownership, reset and latest-read check above: this retry's own verified
@@ -2637,10 +4041,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch (err) {
       logger.warn('[auth-store] retryBillingConnection failed:', err)
       return false
+    } finally {
+      deadline.end()
     }
   },
 
   markOnboarded: async () => {
+    if (isDesktopBundle) return true
     const current = get().user
     if (!current) {
       // Defensive: nothing to update against. Caller should only invoke
@@ -2686,7 +4093,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setUser: (user: User | null) => set({ user, isAuthenticated: user !== null, ...tupleForIdentity(get().user, user?.id) }),
-  clearError: () => set({ error: null }),
+  clearError: () => set({ error: null, signupUnfinished: false }),
 
   saveSignupStateForRedirect: (selectedInterval) => {
     const pending = get().pendingSignup
@@ -2717,10 +4124,18 @@ function signedOutElsewhere(): void {
   // signed-out publication starts, until destroy() takes the boundary with the account.
   const epoch = getAccountEpoch()
   syncSignedOutElsewhereState()
-  void import('@/app/stores/use-etebase-store').then((etebase) => {
+  void import('@/app/stores/use-note-store').catch(() => null).then((notes) => {
     // Only the account bound under the lost generation, and only while no newer boundary began.
-    const state = etebase.useEtebaseStore.getState()
-    if (boundLogoutGeneration() !== generation || getAccountEpoch() !== epoch) return
+    const current = () => boundLogoutGeneration() === generation && getAccountEpoch() === epoch
+    if (!current()) return
+    try {
+      notes?.resetNoteLifecycle()
+      if (current()) notes?.useNoteStore.setState({ notes: [], syncStatus: 'synced' })
+    } catch {
+      logger.warn('[auth-store] Failed to clear notes after a logout elsewhere')
+    }
+    const state = useEtebaseStore.getState()
+    if (!current()) return
     // Without a published account there is nothing to tear down; the binding still ends here.
     if (!state.account) {
       releaseLogoutGeneration()
@@ -2732,18 +4147,300 @@ function signedOutElsewhere(): void {
       logger.warn('[auth-store] Failed to end an account signed out in another tab:', err)
     }
   }).catch((err) => {
-    logger.warn('[auth-store] Failed to load the Etebase store after a logout elsewhere:', err)
+    logger.warn('[auth-store] Failed to finish a logout elsewhere:', err)
   }).finally(() => {
     signedOutElsewhereInFlight = false
   })
 }
 
 function syncSignedOutElsewhereState() {
+  if (isDesktopBundle) {
+    cancelDesktopOperations()
+    useAuthStore.setState({ desktopCheckAt: null, desktopAuthIssue: null, desktopReadOnly: true, isLoading: false })
+  }
   stopHostedActiveTabHeartbeat()
   // This tab's session copy, names and read scope belong to the account that was signed out.
   removeTabMaterial()
   setSessionScope(null)
-  useAuthStore.setState({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+  useAuthStore.setState({ user: null, isAuthenticated: false, isLoading: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+}
+
+let syncRefusalEpoch: number | null = null
+/** The account boundary whose refused session stays: its note text or changes could not be kept, or another sign-in of the account replaced it. */
+let refusedSessionStaysEpoch: number | null = null
+/** The account boundary whose refused session stays signed in until Log out, as its message says: its note text or changes could not be kept. */
+let refusedSessionKeptSignedInEpoch: number | null = null
+
+/**
+ * The sync server answered 401 outside sign-in: the session token was revoked
+ * or expired (a password change elsewhere, for example). The session
+ * ends here, keeping the account's local changes as other involuntary ends do
+ * (#1267); on a hosted server the Billing session goes too, so the sign-in page
+ * says what was kept. When the note text or the changes cannot be kept, the
+ * session stays, as before. Returns true when that session end, or another session
+ * end without Log out, runs or already ran for this account, false when it
+ * does not apply (a request made for an earlier account, no account, a Log
+ * out under way, or the desktop app outside iOS). On iOS the editor stays
+ * read-only if this device cannot store its text, even after access is revoked.
+ */
+export function endSessionAfterSyncRefusal(accountEpoch = getAccountEpoch()): boolean {
+  if (typeof window === 'undefined') return false
+  const epoch = getAccountEpoch()
+  if (epoch !== accountEpoch || hasLostLogoutGeneration() || readPendingSignOut() !== null) return false
+  if (isDesktopBundle) {
+    const active = desktopActive
+    if (!isIOSStore || !active || getAdmittedDesktopSession() !== active.principal) return false
+    // A pending access refresh must not republish a marker after a sync 401.
+    cancelDesktopOperations()
+    clearDesktopAdmission()
+    void runDesktopOperation(op => retireDesktopSession(active, op, useAuthStore.setState, 'unlockRequired'))
+    return true
+  }
+  // Its note text or changes could not be kept, so this refused session stays, as before #1267:
+  // each refused write shows its own error, and the text stays in its editor.
+  if (refusedSessionStaysEpoch === epoch) return false
+  // A session end that keeps this account's changes already runs, and read the note text in this
+  // page before any save it refuses: that text goes with what it keeps. If the keep fails and the
+  // session stays, its message says the server refused the session; later writes show their own.
+  if (keepingAtSessionEnd?.epoch === epoch) return true
+  const state = useAuthStore.getState()
+  if (!state.user) return false
+  if (syncRefusalEpoch === epoch) return true
+  syncRefusalEpoch = epoch
+  readSignInAtKeep(epoch)
+  const generation = captureSessionBoundary()
+  const user = state.user
+  const signedOut = (boundary: number) => generation() && useAuthStore.getState().user === null && getAccountEpoch() === boundary
+  const stillSignedIn = () => generation() && useAuthStore.getState().user === user && getAccountEpoch() === epoch
+  const sameBoundary = () => generation() && getAccountEpoch() === epoch
+  void (async () => {
+    // Notes are read-only from before their text is read until the session ended or stays, so no
+    // typing comes after the text it keeps.
+    const notes = await import('@/app/stores/use-note-store').catch(() => null)
+    notes?.pauseNoteEditing(true)
+    try {
+      await asSessionEndStep(epoch, endRefusedSession)
+    } finally {
+      notes?.pauseNoteEditing(false)
+    }
+  })().catch((err) => {
+    logger.warn('[auth-store] Ending the refused session failed:', getSafeErrorDetails(err))
+  })
+  return true
+
+  async function endRefusedSession(): Promise<void> {
+    const pageText = await readPageTextAtSessionEnd()
+    // Note text only in this page goes to its sealed held record before the page signs out.
+    const stored = stillSignedIn() && await holdPageTextBeforeSignOut(pageText)
+    if (!stillSignedIn()) {
+      // Not ended after all: the next refusal tries again, with what the device holds then.
+      if (syncRefusalEpoch === epoch) syncRefusalEpoch = null
+      if (signInAtKeep?.epoch === epoch) signInAtKeep = null
+      return
+    }
+    const stay = (message: string) => {
+      refusedSessionStaysEpoch = epoch
+      refusedSessionKeptSignedInEpoch = epoch
+      if (syncRefusalEpoch === epoch) syncRefusalEpoch = null
+      // A later end of this session compares with what the device holds then.
+      if (signInAtKeep?.epoch === epoch) signInAtKeep = null
+      showErrorToast(message)
+    }
+    // Storage did not take that text: signing out would lose it, so the session stays.
+    if (!stored) return stay(NOTE_TEXT_NOT_STORED_MESSAGE)
+    // Kept while still signed in: from the keep's hold on, a save from any tab is refused rather
+    // than queued, and when the changes cannot be kept nothing was signed out or closed meanwhile.
+    const kept = await keepChangesAtSessionEnd(sameBoundary, pageText, REPLAY_LOCK_WAIT_MS)
+    // Another account boundary began, or another end of this session signed out and finishes it.
+    if (!sameBoundary() || kept === 'stale' || useAuthStore.getState().user === null) return
+    if (kept === 'not-kept') {
+      // Nothing is cleared, so the session stays with every change still on this device: queued,
+      // or kept before the keep failed and returned at the next start. Log out still counts and
+      // deletes them, and a later session end tries to keep them again.
+      await reopenSessionEndHold(epoch)
+      keepingAtSessionEnd = null
+      reportNotKept(null)
+      return stay(CHANGES_NOT_KEPT_MESSAGE)
+    }
+    useAuthStore.setState({ user: null, isAuthenticated: false, subscriptionStatus: null, hostedAccess: null, ...clearedAccountNotice })
+    if (!signedOut(epoch)) return
+    syncAdminCookie(false)
+    const storedServerUrl = localStorage.getItem('silentsuite-server-url')
+    const hosted = !isSelfHosted && !isCustomServer(storedServerUrl ?? undefined)
+    await endSessionKeepingChanges('sync refusal', signedOut, epoch, pageText, hosted)
+  }
+}
+
+/**
+ * Whether another sign-in replaced this tab's refused session since. Ending this session would delete
+ * the stored one and the device's queue and cache, which that sign-in uses. When the session stored
+ * in this browser is another token of the same account, this refused session stays, as before #1267,
+ * and each refused write shows its own error. When another account signed in on this device since,
+ * in any tab (its session stored, or the local data cache now that account's), this tab signs out in
+ * this tab only, as after a Log out in another tab: a write from this tab could replace that account's
+ * data (a cache bound to this account erases the other's). Note text only in this page is then not
+ * kept, and the sign-in page says so. When the local data cache cannot be read, the session ends, and
+ * its end clears nothing another sign-in could own. False when this tab already ends or keeps its
+ * session, or when no other sign-in is found.
+ */
+export async function refusedSessionWasReplaced(accountEpoch: number): Promise<boolean> {
+  if (isDesktopBundle || !useAuthStore.getState().user) return false
+  if (getAccountEpoch() !== accountEpoch || refusedSessionStaysEpoch === accountEpoch) return false
+  if (syncRefusalEpoch === accountEpoch || keepingAtSessionEnd?.epoch === accountEpoch) return false
+  const token = (useEtebaseStore.getState().account as { authToken?: unknown } | null)?.authToken
+  if (typeof token !== 'string' || !token) return false
+  const mine = useEtebaseStore.getState().accountFingerprint
+  // The account the local data cache belongs to, which every sign-in on this device sets, whether or
+  // not it stores its session. Unread, the session ends, and that end clears nothing another
+  // sign-in could own (endSessionKeepingChanges).
+  let cacheOwner: string | null | undefined
+  try {
+    cacheOwner = (await readLocalDataCacheMeta())?.accountFingerprint
+  } catch {
+    cacheOwner = undefined
+  }
+  let anotherAccount = Boolean(cacheOwner && mine && cacheOwner !== mine)
+  let anotherToken = false
+  if (!anotherAccount) {
+    try {
+      const saved = await secureGet('etebase_session', { storedOnly: true })
+      if (saved) {
+        // Account.restore only decodes the saved session; it makes no request.
+        const core = await import('@silentsuite/core')
+        const stored = await core.restoreSession('', saved)
+        // Read from the account's public key: no request.
+        anotherAccount = core.getAccountFingerprint(stored) !== mine
+        anotherToken = stored.authToken !== token
+      }
+    } catch {
+      // A stored session that cannot be decoded is no sign-in.
+    }
+  }
+  if (getAccountEpoch() !== accountEpoch) return false
+  // No other sign-in: this session ends.
+  if (!anotherAccount && !anotherToken) return false
+  if (syncRefusalEpoch === accountEpoch || keepingAtSessionEnd?.epoch === accountEpoch) return false
+  if (anotherAccount) {
+    syncRefusalEpoch = accountEpoch
+    const pageText = await readPageTextAtSessionEnd()
+    if (getAccountEpoch() !== accountEpoch || !useAuthStore.getState().user) return true
+    if (pageText.length > 0) reportNotKept('note-text')
+    endInThisTabOnly()
+    return true
+  }
+  refusedSessionStaysEpoch = accountEpoch
+  return true
+}
+
+/**
+ * Removes the stored session of an end that clears nothing else (#1267): only while it is the same
+ * write as when the end began and opens as the account that ended, never one a sign-in since stored.
+ */
+async function removeEndedStoredSession(departing: string | null, digest: string): Promise<void> {
+  if (!departing) return
+  try {
+    const saved = await secureGet('etebase_session', { storedOnly: true })
+    if (!saved || digestOf(saved) !== digest) return
+    const core = await import('@silentsuite/core')
+    // Account.restore only decodes the saved session; it makes no request.
+    if (core.getAccountFingerprint(await core.restoreSession('', saved)) !== departing) return
+    await secureRemoveIfEqual('etebase_session', saved, { storedOnly: true })
+  } catch (err) {
+    logger.warn('[auth-store] Failed to remove an ended session from this device:', getSafeErrorDetails(err))
+  }
+}
+
+/** Removes the stored session while it has `token`, which only this tab's own session has. */
+async function removeStoredSessionWithToken(token: string): Promise<void> {
+  try {
+    const saved = await secureGet('etebase_session', { storedOnly: true })
+    if (saved && await hasSessionToken(saved, token)) await secureRemoveIfEqual('etebase_session', saved, { storedOnly: true })
+  } catch (err) {
+    logger.warn('[auth-store] Failed to remove an ended session from this device:', getSafeErrorDetails(err))
+  }
+}
+
+/**
+ * The device as another tab's session end left it, read by a tab of the same account: the hosted-auth
+ * marker that end wrote, and this tab's session token and account.
+ */
+type EndedDevice = { invalidatedAt: string; token: string | null; fingerprint: string }
+
+/**
+ * Whether this device's session material is still only the account a tab ends after another tab's
+ * session end (`EndedDevice`): false once a sign-in removed or another end rewrote that marker, when a
+ * session other than this tab's is stored, when the local data cache belongs to another account, and
+ * when any of these cannot be read. A sign-up or sign-in in another tab stores its session before it
+ * removes the marker.
+ */
+async function deviceStillEndedFor({ invalidatedAt, token, fingerprint }: EndedDevice): Promise<boolean> {
+  // Account.restore can leave a session without a token: no token proves a stored one is this tab's.
+  if (token === null) return false
+  try {
+    if (localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY) !== invalidatedAt) return false
+    const owner = (await readLocalDataCacheMeta())?.accountFingerprint ?? null
+    if (owner !== null && owner !== fingerprint) return false
+    const saved = await secureGet('etebase_session', { storedOnly: true })
+    // No copy read: nothing at all is stored, or one is not ruled out (a failed read, a key replaced since).
+    if (!saved) return await isStoredSessionRemoved(() => true)
+    return await hasSessionToken(saved, token)
+  } catch {
+    return false
+  }
+}
+
+/** Whether a saved session has `token`: only this tab's own session has its token. Throws when it cannot be read. */
+async function hasSessionToken(saved: string, token: string): Promise<boolean> {
+  const core = await import('@silentsuite/core')
+  // Account.restore only decodes the saved session; it makes no request.
+  return (await core.restoreSession('', saved)).authToken === token
+}
+
+/** Whether the hosted-auth marker a session end writes is on this device; false when it cannot be read. */
+function hostedAuthInvalidated(): boolean {
+  try {
+    return localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY) !== null
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a sign-in of `fingerprint` here since another tab's session end removed that end's marker
+ * and bound the local data cache: false while it cannot be read. Another account's sign-in removes
+ * this account's queue records itself, so the queue stays closed for it.
+ */
+// Another account's sign-in removes that marker before it binds the cache. In between, a cache this
+// end's keep or an earlier failed clear left bound to `fingerprint` looks like its sign-in; nothing on
+// the device tells them apart for a sign-in that does not remember the device.
+async function signedInAgainAs(fingerprint: string): Promise<boolean> {
+  try {
+    return localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY) === null && (await readLocalDataCacheMeta())?.accountFingerprint === fingerprint
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Signs this tab out in this tab only, as after a Log out in another tab, when the device's session,
+ * queue and cache now belong to another sign-in here since.
+ */
+function endInThisTabOnly(): void {
+  syncSignedOutElsewhereState()
+  try {
+    useEtebaseStore.getState().destroy()
+  } catch (err) {
+    logger.warn('[auth-store] Failed to end a session beside another account:', getSafeErrorDetails(err))
+  }
+}
+
+/** Stores note text only in this page before a 401 signs it out; false when any of it was not stored. */
+async function holdPageTextBeforeSignOut(pageText: readonly PageNoteText[]): Promise<boolean> {
+  try {
+    return await (await import('@/app/stores/use-note-store')).holdNoteTextOnlyInPage(pageText)
+  } catch {
+    return false
+  }
 }
 
 /** Ends this tab's account when another tab logs out; the returned function stops watching. */
@@ -2767,8 +4464,43 @@ export function watchSignedOutElsewhere(): () => void {
   }
 }
 
+// Every session end clears the user: Log out, a logout in another tab, a refused or invalid session.
+// A 2FA code step still waiting then (an unlock, for example) closes without sending its code.
+useAuthStore.subscribe((state, previous) => {
+  if (previous.user && !state.user) cancelMfaSignIns()
+})
+
 useAuthStore.subscribe((state, previous) => {
   if (!state.pendingSignup) { signupRedirectCheckpoint.resetMemory(); return }
   if (state.pendingSignup === previous.pendingSignup) return
   signupRedirectCheckpoint.save(state.pendingSignup)
 })
+
+/**
+ * Android Background refresh: the local half of `restoreSession` for a remembered device (the
+ * path it takes when Billing cannot be reached), so the headless refresh document can pass the
+ * unchanged offline-copy admission. It makes no Billing request and has no path that clears
+ * material, ends a session or signs anyone out; anything unexpected simply refuses the run and
+ * the open app handles it as today.
+ */
+export function restoreBackgroundRefreshAuth(): boolean {
+  // For the rest of this document: the marker is read without retiring or clearing anything.
+  validationMarkerReadOnly = true
+  if (readPendingSignOut() !== null || useAuthStore.getState().isAuthenticated) return false
+  const storedServerUrl = localStorage.getItem('silentsuite-server-url')
+  if (isSelfHosted || isCustomServer(storedServerUrl ?? undefined)) {
+    setSessionScope('device')
+    useAuthStore.setState({ user: { id: 'self-hosted', email: '', planId: 'self-hosted', isAdmin: true, onboardedAt: null },
+      isAuthenticated: true, isLoading: false, subscriptionStatus: 'active', hostedAccess: null, ...clearedAccountNotice })
+    return true
+  }
+  const marker = readHostedValidationMarker()
+  if (!marker?.rememberDevice || localStorage.getItem(HOSTED_AUTH_INVALIDATED_KEY)) return false
+  setSessionScope('device', marker.userId)
+  useAuthStore.setState({
+    user: { id: marker.userId, email: '', planId: 'unknown', isAdmin: false, rememberDevice: true, onboardedAt: new Date().toISOString() },
+    isAuthenticated: true, isLoading: false, subscriptionStatus: 'billing_unavailable', hostedAccess: null,
+    ...clearedAccountNotice, hostedPlan: marker.free === true ? 'free' : null,
+  })
+  return true
+}

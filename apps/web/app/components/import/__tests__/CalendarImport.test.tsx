@@ -17,6 +17,11 @@ import { _setEncryptedQueuePersistenceAvailableForTests } from '@/app/lib/offlin
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 vi.mock('@/app/stores/use-toast-store', () => toastMock)
+const importReports = vi.hoisted(() => vi.fn())
+vi.mock('@/app/lib/sync-activity', async (importOriginal) => ({ ...(await importOriginal<object>()), recordWebImport: importReports }))
+/** The problem-report rows recorded so far: one per Import click, as the screen reports it. */
+const reportRows = () => importReports.mock.calls.map(([, service, outcome, retried, , error]) =>
+  [service, outcome, retried, (error as { name?: string } | undefined)?.name])
 
 const onImportComplete = vi.fn()
 const caveat = /may already be saved/i
@@ -85,6 +90,10 @@ function installCalendarAccount(options: {
     itemCollectionMap: new Map(),
     syncEngine: null,
   } as any)
+  // A loaded session: markers read. Tests that mark calendars replace this snapshot.
+  if (useBirthdayMarkerStore.getState().snapshot === null) {
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: [], retiredIds: [] } })
+  }
   return { created, batchCalls }
 }
 
@@ -106,11 +115,13 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     useCalendarListStore.setState({ calendars: [{ id: 'cal-work', name: 'Work', color: '#123456', visible: true }], defaultCalendarId: 'cal-work' })
     toastMock.showErrorToast.mockReset()
     onImportComplete.mockReset()
+    importReports.mockClear()
+    useBirthdayMarkerStore.setState({ snapshot: null })
   })
 
   describe('#738 never imports into a managed Birthdays calendar', () => {
     const markManaged = (uids: string[]) => useBirthdayMarkerStore.setState({
-      snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: uids },
+      snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: uids, retiredIds: [] },
     })
     afterEach(() => useBirthdayMarkerStore.setState({ snapshot: null }))
 
@@ -127,6 +138,42 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       await dropFiles([ics('Work', ['Event one', 'Event two'])])
 
       expect(screen.queryByText('Birthdays')).toBeNull()
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(2))
+      expect(account.batchCalls).toEqual([{ collectionUid: 'cal-work', summaries: ['Event one', 'Event two'], outcome: 'ok' }])
+    })
+
+    it('does not offer or default to a retired Birthdays calendar either', async () => {
+      useCalendarListStore.setState({
+        calendars: [
+          { id: 'bday-old', name: 'Old Birthdays', color: '#f59e0b', visible: true },
+          { id: 'cal-work', name: 'Work', color: '#123456', visible: true },
+        ],
+        defaultCalendarId: 'bday-old',
+      })
+      const account = installCalendarAccount({ existing: [{ uid: 'bday-old', name: 'Old Birthdays' }, { uid: 'cal-work', name: 'Work' }] })
+      useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: [], retiredIds: ['bday-old'] } })
+      await dropFiles([ics('Work', ['Event one', 'Event two'])])
+
+      expect(screen.queryByText('Old Birthdays')).toBeNull()
+      fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
+      await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(2))
+      expect(account.batchCalls).toEqual([{ collectionUid: 'cal-work', summaries: ['Event one', 'Event two'], outcome: 'ok' }])
+    })
+
+    it('falls back from a retired default past a read-only shared calendar to a writable one', async () => {
+      useCalendarListStore.setState({
+        calendars: [
+          { id: 'bday-old', name: 'Old Birthdays', color: '#f59e0b', visible: true, accessLevel: 1 },
+          { id: 'cal-shared', name: 'Shared', color: '#3b82f6', visible: true, accessLevel: 0 },
+          { id: 'cal-work', name: 'Work', color: '#123456', visible: true, accessLevel: 2 },
+        ],
+        defaultCalendarId: 'bday-old',
+      })
+      const account = installCalendarAccount({ existing: [{ uid: 'bday-old', name: 'Old Birthdays' }, { uid: 'cal-shared', name: 'Shared' }, { uid: 'cal-work', name: 'Work' }] })
+      useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'c3a-calendar-import', activeIds: [], retiredIds: ['bday-old'] } })
+      await dropFiles([ics('Work', ['Event one', 'Event two'])])
+
       fireEvent.click(await screen.findByRole('button', { name: 'Import 2 events' }))
       await waitFor(() => expect(onImportComplete).toHaveBeenCalledWith(2))
       expect(account.batchCalls).toEqual([{ collectionUid: 'cal-work', summaries: ['Event one', 'Event two'], outcome: 'ok' }])
@@ -261,6 +308,8 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
     const beta = account.created.find(({ name }) => name === 'Beta')!
     expect(account.batchCalls.slice(1)).toEqual([{ collectionUid: beta.uid, summaries: ['Beta one'], outcome: 'ok' }])
     expect(useCalendarStore.getState().events.map((event) => event.title)).toEqual(['Alpha one', 'Alpha two', 'Beta one'])
+    // One report row per click, matching the screen: part saved, then saved.
+    expect(reportRows()).toEqual([['calendar', 'partly_saved', false, undefined], ['calendar', 'saved', false, undefined]])
   })
 
   it('C3a-R8 events: when the first file\'s events are unconfirmed, retry reuses its created calendar and then imports the second file', async () => {
@@ -291,5 +340,7 @@ describe('C3a CalendarImport reports only acknowledged events and retries only t
       { collectionUid: alpha!.uid, summaries: ['Alpha one', 'Alpha two'], outcome: 'ok' },
       { collectionUid: beta!.uid, summaries: ['Beta one'], outcome: 'ok' },
     ])
+    // Not confirmed, with the batch failure kept for the cause, then one saved row for both calendars.
+    expect(reportRows()).toEqual([['calendar', 'uncertain', false, 'TypeError'], ['calendar', 'saved', false, undefined]])
   })
 })

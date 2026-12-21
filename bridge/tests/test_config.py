@@ -680,3 +680,167 @@ class TestParseServerHosts:
             )
         finally:
             restore_config(monkeypatch)
+
+
+# --- Client certificate profile -------------------------------------------------
+
+from silentsuite_bridge import config as _config  # noqa: E402
+from tests.mtls_fixtures import SERVER_URL, use_settings  # noqa: E402
+
+_PASSWORD_ENV = "SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD"
+_SENTINEL_PASSWORD = "sentinel-runtime-password"
+
+
+@pytest.mark.parametrize("environ, settings, expected", [
+    ({"SERVER_URL": SERVER_URL, "CERT": "/c.pem", "KEY": "/k.pem"}, {}, ("/c.pem", "/k.pem", None, True)),
+    ({"SERVER_URL": SERVER_URL, "PKCS12": "/d.p12"}, {}, (None, None, "/d.p12", True)),
+    ({}, {"clientCertServerUrl": SERVER_URL, "clientCertFile": "/c.pem", "clientKeyFile": "/k.pem"},
+     ("/c.pem", "/k.pem", None, False)),
+    ({}, {"clientCertServerUrl": SERVER_URL, "clientPkcs12File": "/d.p12"}, (None, None, "/d.p12", False)),
+    # Any environment key selects the environment profile as a whole.
+    ({"SERVER_URL": SERVER_URL, "PKCS12": "/env.p12"},
+     {"clientCertServerUrl": "https://other.example.test/", "clientCertFile": "/c.pem", "clientKeyFile": "/k.pem"},
+     (None, None, "/env.p12", True)),
+])
+def test_client_identity_profile_sources(tmp_path, monkeypatch, environ, settings, expected):
+    use_settings(monkeypatch, _config, tmp_path, settings, **environ)
+    profile = _config.client_identity_profile()
+    *paths, from_environment = expected
+    assert [profile.cert_file, profile.key_file, profile.pkcs12_file] == [
+        None if path is None else os.path.realpath(path) for path in paths
+    ]
+    assert profile.from_environment is from_environment
+    assert profile.password is None
+
+
+@pytest.mark.parametrize("environ, settings", [
+    ({"SERVER_URL": SERVER_URL}, {}),
+    ({"CERT": "/c.pem", "KEY": "/k.pem"}, {"clientCertServerUrl": SERVER_URL}),
+    ({"SERVER_URL": SERVER_URL, "CERT": "/c.pem"}, {"clientKeyFile": "/k.pem"}),
+    ({"SERVER_URL": SERVER_URL, "CERT": "/c.pem", "KEY": "/k.pem", "PKCS12": "/d.p12"}, {}),
+    ({"SERVER_URL": SERVER_URL, "PKCS12": ""}, {}),
+    ({"SERVER_URL": "http://dav.example.test/", "PKCS12": "/d.p12"}, {}),
+    ({"SERVER_URL": "https://user@dav.example.test/", "PKCS12": "/d.p12"}, {}),
+    ({"SERVER_URL": "https://dav.example.test/?x=1", "PKCS12": "/d.p12"}, {}),
+    ({}, {"clientCertServerUrl": SERVER_URL, "clientCertFile": "/c.pem"}),
+    ({}, {"clientCertServerUrl": SERVER_URL, "clientPkcs12File": 7}),
+    ({}, {"clientCertFile": "/c.pem", "clientKeyFile": "/k.pem"}),
+    # URLs urlsplit cannot parse are a settings error, not a crash.
+    ({"SERVER_URL": "https://dav.example.test:bad/", "PKCS12": "/d.p12"}, {}),
+    ({}, {"clientCertServerUrl": "https://[::1/", "clientPkcs12File": "/d.p12"}),
+    ({}, {"clientCertServerUrl": "https://dav.example.test:99999/", "clientPkcs12File": "/d.p12"}),
+])
+def test_client_identity_profile_refuses_partial_or_mixed(tmp_path, monkeypatch, environ, settings):
+    use_settings(monkeypatch, _config, tmp_path, settings, **environ)
+    for _ in range(2):  # The refusal is kept for the life of the process.
+        with pytest.raises(_config.ClientIdentityConfigError):
+            _config.client_identity_profile()
+
+
+def test_no_client_identity_profile(tmp_path, monkeypatch):
+    use_settings(monkeypatch, _config, tmp_path, {"syncInterval": 60})
+    assert _config.client_identity_profile() is None
+
+
+def test_unreadable_settings_refuse_instead_of_dropping_the_certificate(tmp_path, monkeypatch):
+    use_settings(monkeypatch, _config, tmp_path, {})
+    with open(_config.SETTINGS_FILE, "w") as handle:
+        handle.write("{not json")
+    with pytest.raises(_config.ClientIdentityConfigError, match="repair"):
+        _config.client_identity_profile()
+
+
+@pytest.mark.parametrize("environ, settings, accepted", [
+    ({"SERVER_URL": SERVER_URL, "PKCS12": "/d.p12"}, {}, True),
+    # The password alone unlocks a bundle from settings.json.
+    ({}, {"clientCertServerUrl": SERVER_URL, "clientPkcs12File": "/d.p12"}, True),
+    ({"SERVER_URL": SERVER_URL, "CERT": "/c.pem", "KEY": "/k.pem"}, {}, False),
+    ({}, {"clientCertServerUrl": SERVER_URL, "clientCertFile": "/c.pem", "clientKeyFile": "/k.pem"}, False),
+    ({}, {}, False),
+])
+def test_password_override_is_taken_out_of_the_environment(tmp_path, monkeypatch, environ, settings, accepted):
+    use_settings(monkeypatch, _config, tmp_path, settings, **environ)
+    monkeypatch.setenv(_PASSWORD_ENV, _SENTINEL_PASSWORD)
+    if accepted:
+        profile = _config.client_identity_profile()
+        assert profile.password == _SENTINEL_PASSWORD
+        assert _SENTINEL_PASSWORD not in repr(profile) and "d.p12" not in repr(profile)
+    else:
+        with pytest.raises(_config.ClientIdentityConfigError) as exc:
+            _config.client_identity_profile()
+        assert _SENTINEL_PASSWORD not in str(exc.value)
+    # Removed before any child process can start, also when the profile is refused.
+    assert _PASSWORD_ENV not in os.environ
+
+
+def test_unexpected_resolution_failure_is_kept_as_a_refusal(tmp_path, monkeypatch):
+    use_settings(monkeypatch, _config, tmp_path, {}, SERVER_URL=SERVER_URL, PKCS12="/d.p12")
+
+    def fail(*_):
+        raise RuntimeError("synthetic")
+
+    monkeypatch.setattr(_config, "_resolve_client_identity", fail)
+    for _ in range(2):  # Never read later as "no client certificate".
+        with pytest.raises(_config.ClientIdentityConfigError):
+            _config.client_identity_profile()
+
+
+_STARTUP_CHILD = """
+import os, sys, webbrowser
+from silentsuite_bridge import __main__ as bridge_main, config
+
+out = sys.argv[1]
+assert config.MTLS_PASSWORD_ENV not in os.environ
+assert config._mtls_password == sys.argv[2]
+try:
+    bridge_main._generate_localhost_certificate(os.path.join(out, "c.pem"), os.path.join(out, "k.pem"))
+except RuntimeError:
+    pass
+assert webbrowser.open("https://dav.example.test/")
+"""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in host tools are shell scripts")
+def test_password_override_leaves_the_environment_before_any_command(tmp_path):
+    """Loading Bridge takes the password out before setup helpers or a browser start."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    # openssl fails, so setup gives up; the browser succeeds, so no real one is tried.
+    for name, status in (("openssl", 1), ("browser", 0)):
+        tool = tools / name
+        tool.write_text(f'#!/bin/sh\nenv > "{out}/{name}.env"\nexit {status}\n')
+        tool.chmod(0o755)
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    env = {name: value for name, value in os.environ.items() if not name.startswith("SILENTSUITE_")}
+    if env.get("PYTHONPATH"):
+        src = src + os.pathsep + env["PYTHONPATH"]
+    env.update({
+        "PATH": str(tools) + os.pathsep + env.get("PATH", ""),
+        "PYTHONPATH": src,
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "SILENTSUITE_DATA_DIR": str(tmp_path / "data"),
+        "BROWSER": str(tools / "browser"),
+        _PASSWORD_ENV: _SENTINEL_PASSWORD,
+    })
+    result = subprocess.run(
+        [sys.executable, "-c", _STARTUP_CHILD, str(out), _SENTINEL_PASSWORD], env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    for name in ("openssl.env", "browser.env"):
+        child_env = (out / name).read_text()
+        assert _SENTINEL_PASSWORD not in child_env and _PASSWORD_ENV not in child_env
+
+
+def test_client_identity_profile_is_resolved_once(tmp_path, monkeypatch):
+    use_settings(monkeypatch, _config, tmp_path, {"clientCertServerUrl": SERVER_URL, "clientPkcs12File": "/d.p12"})
+    first = _config.client_identity_profile()
+    with open(_config.SETTINGS_FILE, "w") as handle:
+        json.dump({}, handle)
+    monkeypatch.setenv("SILENTSUITE_BRIDGE_MTLS_SERVER_URL", "https://other.example.test/")
+    assert _config.client_identity_profile() is first

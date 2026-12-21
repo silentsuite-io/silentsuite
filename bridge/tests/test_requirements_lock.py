@@ -28,23 +28,22 @@ LOCK_INPUTS = BRIDGE_ROOT / "requirements-lock.in"
 LOCK_OVERRIDES = BRIDGE_ROOT / "requirements-lock-overrides.txt"
 ETEBASE_BUILD_LOCK = BRIDGE_ROOT / "requirements-etebase-build.txt"
 ETEBASE_BUILD_INPUTS = BRIDGE_ROOT / "requirements-etebase-build.in"
-ETEBASE_SDIST = BRIDGE_ROOT / "requirements-etebase-sdist.txt"
 # build-system.requires of the etebase 0.32.0 sdist: maturin>=1.7,<2.0.
 ETEBASE_BUILD_SYSTEM = {"maturin"}
 ETEBASE_BUILD_COMMAND = (
     "uv pip compile requirements-etebase-build.in --python-platform x86_64-apple-darwin "
-    "--python-version 3.12 --only-binary :all: --generate-hashes -o requirements-etebase-build.txt"
+    "--python-version 3.15 --only-binary :all: --generate-hashes -o requirements-etebase-build.txt"
 )
 
 PYPROJECT_SOURCE = "silentsuite-bridge (pyproject.toml)"
 INPUTS_SOURCE = "-r requirements-lock.in"
 COMPILE_COMMAND = (
     "uv pip compile pyproject.toml requirements-lock.in --extra dev --extra tray "
-    "--overrides requirements-lock-overrides.txt --universal --python-version 3.12 "
+    "--overrides requirements-lock-overrides.txt --universal --python-version 3.15 "
     "--only-binary :all: --generate-hashes -o requirements-lock.txt"
 )
 
-# The five release lanes in .github/workflows/build-bridge.yml, all CPython 3.12.
+# The five release lanes in .github/workflows/build-bridge.yml, all CPython 3.15.3.
 RELEASE_LANES = {
     "linux-x86_64": {"sys_platform": "linux", "platform_system": "Linux", "platform_machine": "x86_64"},
     "linux-arm64": {"sys_platform": "linux", "platform_system": "Linux", "platform_machine": "aarch64"},
@@ -60,8 +59,8 @@ def lane_environment(lane: str) -> dict[str, str]:
         {
             "implementation_name": "cpython",
             "platform_python_implementation": "CPython",
-            "python_version": "3.12",
-            "python_full_version": "3.12.16",
+            "python_version": "3.15",
+            "python_full_version": "3.15.3",
             "os_name": "nt" if lane.startswith("windows") else "posix",
         }
     )
@@ -177,21 +176,19 @@ def drift_problems(data: dict) -> list[str]:
         if section == "build-system" and requirement not in lock_inputs:
             problems.append(f"build-system requirement {requirement} is not in requirements-lock.in as declared")
 
-    # The etebase override may only add the macOS arm64 exclusion.
-    (override,) = requirement_lines(LOCK_OVERRIDES)
-    etebase = [r for section, r in declared if section == "project" and canonicalize_name(r.name) == "etebase"]
-    if len(etebase) != 1:
-        problems.append("pyproject.toml must declare etebase exactly once")
-    else:
-        (etebase,) = etebase
-        if (
-            canonicalize_name(override.name) != "etebase"
-            or override.extras != etebase.extras
-            or override.specifier != etebase.specifier
-            or override.url != etebase.url
-            or etebase.marker is not None
-        ):
-            problems.append(f"requirements-lock-overrides.txt {override} does not keep pyproject's {etebase}")
+    # Only the Intel macOS lanes build these two inputs from a pinned sdist.
+    overrides = requirement_lines(LOCK_OVERRIDES)
+    if sorted(r.name for r in overrides) != ["cryptography", "etebase"]:
+        problems.append("Unexpected source-build overrides")
+    for override in overrides:
+        original = [r for section, r in declared if section == "project" and r.name == override.name]
+        if len(original) != 1 or original[0].marker or (
+            original[0].extras, original[0].specifier, original[0].url
+        ) != (override.extras, override.specifier, override.url):
+            problems.append(f"Lock override {override} does not preserve the project requirement")
+        for lane in RELEASE_LANES:
+            if override.marker is None or override.marker.evaluate(lane_environment(lane)) != (lane != "macos-x86_64"):
+                problems.append(f"Unexpected override scope on {lane}")
     return problems
 
 
@@ -215,11 +212,11 @@ def test_lock_matches_pyproject():
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        ('"vobject>=0.9.6"', '"vobject[extra]>=0.9.6"'),
+        ('"vobject>=0.9.6,<0.9.11"', '"vobject[extra]>=0.9.6,<0.9.11"'),
         ('requires = ["hatchling"]', 'requires = ["hatchling>=2"]'),
         ('"appdirs>=1.4.3",', '"appdirs>=1.4.3",\n    "click>=8",'),
-        ('"radicale==3.2.3"', '"radicale==3.2.4"'),
-        ('"etebase>=0.32.0,<0.33"', '"etebase>=0.32.1,<0.33"'),
+        ('"radicale==3.9.2"', '"radicale==3.9.3"'),
+        ('"etebase==0.32.0"', '"etebase==0.32.1"'),
         ('"ruff>=0.1.0",', ""),
         ('"pytest>=7.0"', "\"pytest>=7.0 ; sys_platform == 'linux'\""),
     ],
@@ -249,7 +246,7 @@ def test_each_release_lane_gets_exactly_one_pin_per_applicable_requirement():
             name = canonicalize_name(requirement.name)
             if requirement.marker is not None and not requirement.marker.evaluate({**environment, "extra": ""}):
                 continue
-            if lane == "macos-x86_64" and name == "etebase":
+            if lane == "macos-x86_64" and name in {"etebase", "cryptography"}:
                 # Built from the hash-pinned sdist on this lane instead.
                 assert name not in selected
                 continue
@@ -259,15 +256,16 @@ def test_each_release_lane_gets_exactly_one_pin_per_applicable_requirement():
         assert not ETEBASE_BUILD_SYSTEM & set(selected), lane
 
 
-def test_etebase_sdist_is_the_locked_etebase_version_pinned_by_hash():
-    text = ETEBASE_SDIST.read_text(encoding="utf-8")
+@pytest.mark.parametrize("package", ["etebase", "cryptography"])
+def test_intel_sdist_is_the_locked_version_pinned_by_hash(package):
+    text = (BRIDGE_ROOT / f"requirements-{package}-sdist.txt").read_text(encoding="utf-8")
     lines = [line for line in text.replace("\\\n", " ").splitlines() if line.strip() and not line.startswith("#")]
     assert len(lines) == 1, lines
     sdist = Requirement(lines[0].partition("--hash=")[0].strip())
-    assert canonicalize_name(sdist.name) == "etebase" and sdist.marker is None
+    assert canonicalize_name(sdist.name) == package and sdist.marker is None
     (specifier,) = sdist.specifier
     assert specifier.operator == "=="
-    assert {entry["version"] for entry in parse_lock() if entry["name"] == "etebase"} == {specifier.version}
+    assert {entry["version"] for entry in parse_lock() if entry["name"] == package} == {specifier.version}
     assert len(re.findall(r"--hash=sha256:[0-9a-f]{64}", text)) == 1
 
 

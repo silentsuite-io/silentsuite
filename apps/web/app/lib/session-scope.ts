@@ -7,8 +7,10 @@
  * when the tab closes (session restore can keep it longer), so this shrinks the
  * on-disk exposure rather than removing it.
  */
+import { offlineGeneration } from './offline-generation'
 import type { StateStorage } from 'zustand/middleware'
-import { readLogoutGeneration } from '@/app/lib/account-epoch'
+import { canUseSession, readLogoutGeneration } from '@/app/lib/account-epoch'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 
 /** This tab's copy of the Etebase session when the device is not remembered. */
 export const TAB_SESSION_KEY = 'silentsuite-tab-etebase-session'
@@ -22,6 +24,11 @@ export const TAB_SESSION_KEY = 'silentsuite-tab-etebase-session'
  */
 export type SessionScope = 'tab' | 'device' | null
 let sessionScope: SessionScope = null
+let scopeVersion = 0
+
+export function sessionScopeVersion() {
+  return scopeVersion
+}
 /**
  * For 'device': the Billing user the stored session must belong to, checked on
  * every read; null for self-hosted, which has no Billing owner.
@@ -43,15 +50,20 @@ const scopedStores = new Set<() => unknown>()
  * registers its rehydrate function, which runs whenever the scope moves to or
  * from 'device', so a remembered or self-hosted reload reads its saved names.
  */
-export function registerScopedStore(rehydrate: () => unknown): void {
+export function registerScopedStore(rehydrate: () => unknown) {
   scopedStores.add(rehydrate)
+  return () => { scopedStores.delete(rehydrate) }
 }
 
 export function setSessionScope(scope: SessionScope, owner: string | null = null): void {
   const previous = sessionScope
+  if (scope !== previous || owner !== deviceOwner) {
+    scopeVersion++
+    privateNames = null
+  }
   sessionScope = scope
   deviceOwner = scope === 'device' ? owner : null
-  if (previous === scope || (previous !== 'device' && scope !== 'device')) return
+  if (previous === scope || (!isDesktopBundle && previous !== 'device' && scope !== 'device')) return
   for (const rehydrate of scopedStores) {
     try {
       void rehydrate()
@@ -105,6 +117,7 @@ export const NAME_STORE_KEYS = [
   'silentsuite-contact-lists',
   'silentsuite-notebooks',
   'silentsuite-label-colors',
+  'silentsuite-calendar-views',
 ] as const
 
 function tabStorage(): Storage | null {
@@ -137,6 +150,7 @@ function readTabRecord(): TabSessionRecord | null {
     if (typeof record.session === 'string' && record.session
       && generation !== undefined && record.generation === generation
       && (record.owner === null || typeof record.owner === 'string')) {
+      if (!canUseSession(generation)) return null
       const identity = isSessionIdentity(record.identity) ? { identity: record.identity } : {}
       return { generation: record.generation, owner: record.owner, session: record.session, ...identity }
     }
@@ -171,12 +185,11 @@ export function readTabSessionOwner(): string | null {
  * Write this tab's copy, replacing any earlier one. The old copy is removed
  * first, so a failed write never leaves it readable.
  */
-export function writeTabSession(value: string, owner: string | null = null, identity: SessionIdentity | null = null): void {
+export function writeTabSession(value: string, owner: string | null, identity: SessionIdentity | null, generation: string | null | undefined): void {
+  if (generation === undefined || !canUseSession(generation)) return
   removeTabSession()
   const storage = tabStorage()
   if (!storage) throw new Error('Tab storage is not available')
-  const generation = currentLogoutGeneration()
-  if (generation === undefined) throw new Error('The logout generation is not readable')
   const record: TabSessionRecord = { generation, owner, session: value, ...(identity ? { identity } : {}) }
   storage.setItem(TAB_SESSION_KEY, JSON.stringify(record))
 }
@@ -250,6 +263,63 @@ export function removeTabNames(): void {
   }
 }
 
+// Zustand and calendar views require synchronous reads. Only the admitted
+// account can supply an in-memory view of its encrypted preferences.
+type PrivateNames = {
+  current: () => boolean
+  values: Map<string, string>
+  save: (name: string, value: string | null) => void
+}
+let privateNames: PrivateNames | null = null
+
+export function publishPrivateNames(names: PrivateNames) {
+  if (!names.current()) return
+  privateNames = names
+  for (const rehydrate of scopedStores) {
+    if (!names.current()) return
+    void rehydrate()
+  }
+  window.dispatchEvent(new Event('silentsuite-calendar-views'))
+}
+
+function calendarPreference(name: string) {
+  return !isDesktopBundle && (name === 'silentsuite-calendar-lists' || name === 'silentsuite-label-colors')
+}
+
+function preferenceOwner() {
+  return sessionScope === 'device' ? deviceOwner : readTabSessionOwner()
+}
+
+// Offline migration reads plaintext directly and must apply the same owner check.
+export function admittedPreference(name: string, raw: string | null): string | null {
+  if (!raw || !calendarPreference(name)) return raw
+  if (!sessionScope) return null
+  const owner = preferenceOwner()
+  if (sessionScope === 'tab' && !owner) return null
+  try {
+    return (JSON.parse(raw).owner ?? null) === owner ? raw : null
+  } catch {
+    return null
+  }
+}
+
+export function ownedPreference(name: string, value: string, owner: string | null) {
+  return owner && calendarPreference(name) ? JSON.stringify({ ...JSON.parse(value), owner }) : value
+}
+
+// Zustand persists setState synchronously. An account reset must clear memory
+// without replacing the incoming account's saved choices with empty defaults.
+let resettingPreferences = false
+export function resetCalendarPreferencesInMemory(reset: () => void) {
+  const previous = resettingPreferences
+  resettingPreferences = true
+  try {
+    reset()
+  } finally {
+    resettingPreferences = previous
+  }
+}
+
 /**
  * zustand storage for stores holding decrypted names: localStorage only while
  * this tab's session scope is 'device', sessionStorage otherwise (including
@@ -258,9 +328,11 @@ export function removeTabNames(): void {
  */
 export const tabScopedStateStorage: StateStorage = {
   getItem: (name) => {
+    if (isDesktopBundle && sessionScope === null) return null
     const target = sessionScope === 'device' ? deviceStorage() : tabStorage()
     try {
-      return target?.getItem(name) ?? null
+      if (offlineGeneration()) return privateNames?.current() ? privateNames.values.get(name) ?? null : null
+      return admittedPreference(name, target?.getItem(name) ?? null)
     } catch {
       return null
     }
@@ -270,7 +342,20 @@ export const tabScopedStateStorage: StateStorage = {
     const target = onDevice ? deviceStorage() : tabStorage()
     const other = onDevice ? tabStorage() : deviceStorage()
     try {
+      if (resettingPreferences && calendarPreference(name)) return
+      if (offlineGeneration()) {
+        if (privateNames?.current()) privateNames.save(name, value)
+        return
+      }
+      if (calendarPreference(name)) {
+        if (!sessionScope) return
+        const owner = preferenceOwner()
+        if (sessionScope === 'tab' && !owner) return
+        value = ownedPreference(name, value, owner)
+      }
       target?.setItem(name, value)
+      // Another tab can opt in between the first check and setItem.
+      if (offlineGeneration()) target?.removeItem(name)
     } catch {
       // Quota or unavailable storage: the in-memory store stays authoritative.
     }
@@ -281,6 +366,7 @@ export const tabScopedStateStorage: StateStorage = {
     }
   },
   removeItem: (name) => {
+    if (privateNames?.current()) privateNames.save(name, null)
     for (const storage of [tabStorage(), deviceStorage()]) {
       try {
         storage?.removeItem(name)

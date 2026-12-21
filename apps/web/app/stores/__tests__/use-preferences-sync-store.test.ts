@@ -1,8 +1,9 @@
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createSyncedPreferences, serializePreferences } from '@silentsuite/core'
 import { useEtebaseStore } from '../use-etebase-store'
 import { usePreferencesStore } from '../use-preferences-store'
-import { usePreferencesSyncStore } from '../use-preferences-sync-store'
+import { saveNoteChoice, usePreferencesSyncStore } from '../use-preferences-sync-store'
 import { AccountBoundaryChangedError, bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 
 vi.mock('@/app/stores/use-toast-store', () => ({
@@ -74,6 +75,39 @@ describe('usePreferencesSyncStore', () => {
       status: 'unavailable',
       integrity: 'unavailable',
     })
+  })
+
+  it('persists note choices in an encrypted conditional transaction, reloads and refuses stale choices', async () => {
+    const epoch = getAccountEpoch()
+    const collection = { uid: 'prefs', accessLevel: 1, stoken: 'snapshot', item: {} }
+    const rows: { uid: string; content: string }[] = []
+    const item = { uid: 'selection', content: '', setContent(content: string) { this.content = content } }
+    const transaction = vi.fn(async () => { rows.push({ uid: item.uid, content: item.content }) })
+    const manager = {
+      getMemberManager: () => ({ list: async () => ({ done: true, data: [{ username: 'owner' }] }) }),
+      getItemManager: () => ({ create: async () => item, transaction }),
+    }
+    useEtebaseStore.setState({
+      account: { user: { username: 'owner' }, getCollectionManager: () => manager },
+      collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [collection] },
+      refreshCollection: vi.fn(async () => rows) as any,
+    })
+    useFreeSelection.setState({ epoch, usage: {
+      revision: 2, storagePercent: 32, ownedCollections: ['prefs'], editableCollections: ['prefs'], incomingCollections: [],
+    } })
+    try {
+      await usePreferencesSyncStore.getState().initialize()
+      expect(await saveNoteChoice(['n1', 'n2'])).toBe(true)
+      expect(transaction).toHaveBeenCalledWith([item], [collection.item], { stoken: 'snapshot' })
+      useFreeSelection.setState({ notes: null, noteRevision: undefined })
+      await usePreferencesSyncStore.getState().initialize(true)
+      expect(useFreeSelection.getState().notes).toEqual(['n1', 'n2'])
+      expect(await saveNoteChoice(['n3'], 'old')).toBe(false)
+      expect(transaction).toHaveBeenCalledTimes(1)
+      expect(useFreeSelection.getState().notes).toEqual(['n1', 'n2'])
+    } finally {
+      useFreeSelection.setState(useFreeSelection.getInitialState(), true)
+    }
   })
 
   it('initializes read-only when no remote preferences collection exists', async () => {
@@ -375,8 +409,8 @@ describe('usePreferencesSyncStore', () => {
     const pushed = await usePreferencesSyncStore.getState().pushNow()
 
     expect(pushed).toBe(true)
-    expect(createCollection).toHaveBeenCalledWith('preferences', 'Preferences')
-    expect(createItem).toHaveBeenCalledWith('preferences', expect.stringContaining('timeFormat'), 'silentsuite-preferences', 'prefs-col')
+    expect(createCollection).toHaveBeenCalledWith('preferences', 'Preferences', undefined, undefined)
+    expect(createItem).toHaveBeenCalledWith('preferences', expect.stringContaining('timeFormat'), 'silentsuite-preferences', 'prefs-col', undefined, undefined, undefined)
     expect(usePreferencesSyncStore.getState().remoteItemUid).toBe('pref-1')
   })
 
@@ -503,5 +537,81 @@ describe('usePreferencesSyncStore', () => {
 
     expect(pushed).toBe(false)
     expect(createItem).not.toHaveBeenCalled()
+  })
+
+  function setUpCanonicalItem(onRead: () => void, onWrite: () => void = () => {}) {
+    const remote = createSyncedPreferences({ timeFormat: '12h' }, { timeFormat: 10 }, 10)
+    let serverContent = serializePreferences(remote)
+    const refreshCollection = vi.fn(async () => {
+      onRead()
+      return [{ uid: 'pref-1', content: serverContent }]
+    })
+    const updateItem = vi.fn(async (_type: string, uid: string, content: string) => {
+      serverContent = content
+      useEtebaseStore.setState({ itemCache: new Map([[uid, mockItem(uid, content)]]) })
+      onWrite()
+    })
+    usePreferencesStore.getState().setTimeFormat('24h')
+    useEtebaseStore.setState({
+      account: { id: 'account' } as any,
+      collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [{ uid: 'prefs-col' }] as any[] },
+      itemCache: new Map([['pref-1', mockItem('pref-1', serverContent)]]),
+      itemTypeMap: new Map([['pref-1', 'preferences']]),
+      itemCollectionMap: new Map([['pref-1', 'prefs-col']]),
+      updateItem: updateItem as any,
+      refreshCollection: refreshCollection as any,
+    })
+    authorizeWrites()
+    return { refreshCollection, updateItem }
+  }
+
+  it('pushNow retries once when a periodic read starts during its read', async () => {
+    let overlap = true
+    const { refreshCollection, updateItem } = setUpCanonicalItem(() => {
+      if (overlap) usePreferencesSyncStore.getState().beginRemoteRead()
+      overlap = false
+    })
+
+    await expect(usePreferencesSyncStore.getState().pushNow()).resolves.toBe(true)
+
+    expect(refreshCollection).toHaveBeenCalledTimes(2)
+    expect(updateItem).toHaveBeenCalledTimes(1)
+    expect(updateItem.mock.calls[0]?.[2]).toContain('24h')
+  })
+
+  it('pushNow reports a write that saved while a periodic read started, without writing again', async () => {
+    let overlap = true
+    const { refreshCollection, updateItem } = setUpCanonicalItem(() => {}, () => {
+      if (overlap) usePreferencesSyncStore.getState().beginRemoteRead()
+      overlap = false
+    })
+
+    await expect(usePreferencesSyncStore.getState().pushNow()).resolves.toBe(true)
+
+    expect(refreshCollection).toHaveBeenCalledTimes(2)
+    expect(updateItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('pushNow does not retry for another account after a switch during its read', async () => {
+    const { refreshCollection, updateItem } = setUpCanonicalItem(() => {
+      usePreferencesSyncStore.getState().beginRemoteRead()
+      bumpAccountEpoch()
+    })
+
+    await expect(usePreferencesSyncStore.getState().pushNow()).resolves.toBe(false)
+
+    expect(refreshCollection).toHaveBeenCalledTimes(1)
+    expect(updateItem).not.toHaveBeenCalled()
+  })
+
+  it('pushNow gives up after a second overlapping read', async () => {
+    const { refreshCollection, updateItem } = setUpCanonicalItem(() => {
+      usePreferencesSyncStore.getState().beginRemoteRead()
+    })
+
+    await expect(usePreferencesSyncStore.getState().pushNow()).resolves.toBe(false)
+
+    expect(refreshCollection).toHaveBeenCalledTimes(2)
+    expect(updateItem).not.toHaveBeenCalled()
   })
 })

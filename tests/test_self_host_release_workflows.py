@@ -1147,8 +1147,8 @@ def assert_hash_locked_bridge_install(script: str) -> None:
 def test_bridge_build_tools_are_installed_from_the_hash_pinned_requirements():
     build = load(BRIDGE_BUILD_WORKFLOW)["jobs"]["build"]
     native = step_named(build, "Install dependencies (native)")["run"]
-    qemu = step_named(build, "Build + smoke test (QEMU arm64)")["with"]["run"]
-    for script in (native, qemu):
+    arm = step_named(build, "Build + smoke test (Linux arm64)")["run"]
+    for script in (native, arm):
         assert_hash_locked_bridge_install(script)
 
     # macOS x86_64 builds etebase from its hash-pinned PyPI sdist, after the lock,
@@ -1184,6 +1184,20 @@ def test_bridge_build_tools_are_installed_from_the_hash_pinned_requirements():
     )
 
 
+def test_intel_cryptography_build_checks_openssl_before_extraction():
+    script = (ROOT / "bridge/scripts/build_intel_cryptography.sh").read_text()
+    assert re.search(r"^digest=[a-f0-9]{64}$", script, re.MULTILINE)
+    assert script.index("shasum -a 256 -c -") < script.index("tar -xzf")
+    assert 'OPENSSL_DIR="$openssl_dir" OPENSSL_STATIC=1' in script
+    assert '[[ "$linked" == "OpenSSL $version "* ]]' in script
+
+
+def test_shared_caldav_fixtures_trigger_bridge_tests():
+    triggers = load(BRIDGE_TEST_LINUX_WORKFLOW)["on"]
+    for event in ("push", "pull_request"):
+        assert "tests/fixtures/external-caldav/**" in triggers[event]["paths"]
+
+
 def test_bridge_dependencies_come_from_the_hash_locked_requirements():
     names = hashed_pin_names(BRIDGE_LOCK)
     # The runtime core, the tray extra and the build backend are all locked.
@@ -1197,17 +1211,25 @@ def test_bridge_dependencies_come_from_the_hash_locked_requirements():
 
 def test_bridge_build_container_inputs_are_pinned_and_verified():
     build = load(BRIDGE_BUILD_WORKFLOW)["jobs"]["build"]
-    qemu_setup = step_named(build, "Set up QEMU")["with"]
-    assert DIGEST_PINNED_IMAGE.match(qemu_setup.get("image", "")), qemu_setup
-    assert qemu_setup.get("cache-image") == "false"
+    matrix = build["strategy"]["matrix"]["include"]
+    arm = next(job for job in matrix if job["os-label"] == "linux-arm64")
+    assert arm["runner"] == "ubuntu-22.04-arm"
 
-    container = step_named(build, "Build + smoke test (QEMU arm64)")["with"]
-    assert DIGEST_PINNED_IMAGE.match(container["image"]), container["image"]
-    script = container["run"]
-    # etebase is an abi3 wheel from the lock, so nothing is downloaded or compiled
-    # in the container; PyInstaller still needs objdump from binutils.
-    assert "rustup" not in script and "cargo" not in script and "curl" not in script
-    assert "apt-get install -y --no-install-recommends binutils" in script
+    step = step_named(build, "Build + smoke test (Linux arm64)")
+    assert DIGEST_PINNED_IMAGE.fullmatch(step["env"]["ARM_IMAGE"])
+    script = step["run"]
+    assert 'test "$(uname -m)" = aarch64' in script
+    assert "--platform linux/arm64" in script and '"$ARM_IMAGE" -s' in script
+    # Verify the pinned installer before it runs, then build and check the SDK
+    # inside the same container used to package the binary.
+    verify = script.index("sha256sum --check --strict")
+    assert re.search(r'[a-f0-9]{64}  \$RUST_INSTALLER', script[:verify])
+    install = script.index('"$RUST_INSTALLER" -y')
+    source_build = script.index("bash scripts/build_linux_etebase.sh")
+    package = script.index("pyinstaller silentsuite-bridge.spec")
+    check = script.index("check_frozen_etebase.py dist/silentsuite-bridge --verify-linux-openssl")
+    tls_check = script.index("python scripts/check_linux_etebase_tls.py")
+    assert verify < install < source_build < package < check < tls_check
 
 
 ALLOWED_RELEASE_SECRETS = {
@@ -1594,7 +1616,7 @@ def test_web_native_producer_and_alias_loop_are_admission_bound():
     assert "for component in server web; do" in merge
     assert 'IMAGE_NAME="$WEB_IMAGE_NAME"' in merge
     assert 'AMD64_DIGEST="$WEB_AMD64_DIGEST"' in merge and 'ARM64_DIGEST="$WEB_ARM64_DIGEST"' in merge
-    assert RELEASE["env"]["WEB_IMAGE_NAME"] == "ghcr.io/silent-suite/silentsuite-web-selfhost"
+    assert RELEASE["env"]["WEB_IMAGE_NAME"] == "ghcr.io/silentsuite-io/silentsuite-web-selfhost"
 
 
 def test_paired_asset_is_verified_before_upload_and_attachment():

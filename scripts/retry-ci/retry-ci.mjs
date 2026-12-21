@@ -16,13 +16,13 @@
 import { pathToFileURL } from 'node:url'
 
 export const CONTRIBUTOR_ID = 313311150 // intigenesis
-export const REPOSITORY = 'silent-suite/silentsuite'
+export const REPOSITORY = 'silentsuite-io/silentsuite'
 export const REPOSITORY_ID = 1186208712
 export const BASE_REF = 'main'
 export const COMMAND = '/retry-ci'
 
 // CI workflows that run for fork pull requests to main. preview-web.yml
-// (preview deploy), commit-metadata.yml (policy check) and
+// (PR image build), commit-metadata.yml (policy check) and
 // ci-umbrel-candidate.yml (skips forks) are deliberately absent, as is every
 // workflow added later until it is listed here. A failed run is retried as a
 // whole with rerun-failed-jobs, which includes the jobs that depend on the

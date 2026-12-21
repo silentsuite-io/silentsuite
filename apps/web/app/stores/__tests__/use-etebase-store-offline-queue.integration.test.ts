@@ -3,7 +3,7 @@
 // runs in node like the web744 suites; navigator.onLine keeps the browser's online default.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { _setEncryptedQueuePersistenceAvailableForTests, enqueue, getAll, getPendingCount, replay } from '@/app/lib/offline-queue'
+import { _setEncryptedQueuePersistenceAvailableForTests, clearFailed, enqueue, getAll, getFailedCount, getPendingCount, replay, retryFailed } from '@/app/lib/offline-queue'
 import {
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
@@ -45,6 +45,8 @@ import { useTaskStore } from '../use-task-store'
 import { useAuthStore } from '../use-auth-store'
 import { useNoteStore } from '../use-note-store'
 import { useNotebookStore } from '../use-notebook-store'
+import { projectBirthdayMarkers, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
+import { birthdayMarkerContent } from '@silentsuite/core'
 
 // These tests exercise real fake-IndexedDB transactions and remote-replay
 // reconciliation. Leave headroom for heavily loaded CI/review workers so a
@@ -75,7 +77,13 @@ function setAccount(options: {
     isInitialized: true,
     syncEngine: null,
   } as any)
+  markBirthdayMarkersRead()
   return manager
+}
+
+/** Markers read for the current account; only `retiredIds` are (retired) Birthdays calendars. */
+function markBirthdayMarkersRead(retiredIds: string[] = []) {
+  useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: TEST_FINGERPRINT, activeIds: [], retiredIds } })
 }
 
 function setNoteAccount(items: { uid: string; collectionUid: string; item: any }[] = []) {
@@ -161,6 +169,77 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     coreMock.deleteItem.mockReset()
     coreMock.listItems.mockReset().mockResolvedValue({ items: [], stoken: null, done: true })
     toastMock.showErrorToast.mockReset()
+    markBirthdayMarkersRead()
+  })
+
+  it('never sends a queued calendar edit into a Birthdays calendar and leaves it for Retry or Discard', async () => {
+    const content = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:own-1\r\nEND:VEVENT\r\nEND:VCALENDAR'
+    setAccount({
+      collections: [collection('col-1'), collection('col-bday')],
+      items: [{ uid: 'item-1', collectionUid: 'col-bday', item: cachedItem('item-1') }],
+    })
+    markBirthdayMarkersRead(['col-bday'])
+    await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: 'col-bday', itemUid: 'item-1', content }, queueGuard())
+    await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'col-bday', content, tempId: 'temp-1' }, queueGuard())
+    await enqueue({ type: 'move', collectionType: 'calendar', collectionUid: 'col-1', targetCollectionUid: 'col-bday', itemUid: 'item-2', content }, queueGuard())
+
+    await expect(useSyncStore.getState().replayOfflineQueue()).resolves.toBe(0)
+
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect(coreMock.updateItem).not.toHaveBeenCalled()
+    expect(coreMock.listItems).not.toHaveBeenCalled()
+    expect((await getAll(queueGuard())).map(entry => entry.status)).toEqual(['failed', 'failed', 'failed'])
+  })
+
+  it('keeps a queued calendar edit pending until the Birthdays markers are read', async () => {
+    const content = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:own-2\r\nEND:VEVENT\r\nEND:VCALENDAR'
+    setAccount()
+    useBirthdayMarkerStore.setState({ snapshot: null })
+    await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'col-1', content, tempId: 'temp-2' }, queueGuard())
+
+    await expect(useSyncStore.getState().replayOfflineQueue()).resolves.toBe(0)
+
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    const [entry] = await getAll(queueGuard())
+    expect(entry).toMatchObject({ status: 'pending', retryCount: 0 })
+  })
+
+  it('keeps a queued calendar edit pending while its marker is unreadable, then leaves it for Retry once it reads as retired', async () => {
+    const content = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:own-3\r\nEND:VEVENT\r\nEND:VCALENDAR'
+    setAccount({ collections: [collection('col-1'), collection('col-bday')] })
+    useBirthdayMarkerStore.setState({ snapshot: null })
+    const scope = { epoch: getAccountEpoch(), fingerprint: TEST_FINGERPRINT, isCurrent: () => true }
+    const marker = vi.fn(async (): Promise<string> => { throw offlineError() })
+    const markedCalendars = [{ uid: 'col-1', getContent: async () => '' }, { uid: 'col-bday', getContent: marker }]
+    await projectBirthdayMarkers(scope, markedCalendars)
+    expect(useBirthdayMarkerStore.getState().snapshot).toMatchObject({ retiredIds: [], unreadableIds: ['col-bday'] })
+    await enqueue({ type: 'create', collectionType: 'calendar', collectionUid: 'col-bday', content, tempId: 'temp-3' }, queueGuard())
+
+    await expect(useSyncStore.getState().replayOfflineQueue()).resolves.toBe(0)
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect((await getAll(queueGuard()))[0]).toMatchObject({ status: 'pending', retryCount: 0 })
+
+    marker.mockResolvedValue(birthdayMarkerContent('retired'))
+    await projectBirthdayMarkers(scope, markedCalendars)
+    await expect(useSyncStore.getState().replayOfflineQueue()).resolves.toBe(0)
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect(coreMock.listItems).not.toHaveBeenCalled()
+    expect((await getAll(queueGuard()))[0]).toMatchObject({ status: 'failed' })
+  })
+
+  it('keeps a queued calendar edit pending for a calendar discovered after the last marker read', async () => {
+    const content = 'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:own-4\r\nEND:VEVENT\r\nEND:VCALENDAR'
+    setAccount({ collections: [collection('col-1'), collection('col-new')] })
+    useBirthdayMarkerStore.setState({
+      snapshot: { epoch: getAccountEpoch(), fingerprint: TEST_FINGERPRINT, activeIds: [], retiredIds: [], unreadableIds: [], readIds: ['col-1'] },
+    })
+    await enqueue({ type: 'move', collectionType: 'calendar', collectionUid: 'col-1', targetCollectionUid: 'col-new', itemUid: 'item-4', content }, queueGuard())
+
+    await expect(useSyncStore.getState().replayOfflineQueue()).resolves.toBe(0)
+
+    expect(coreMock.createItem).not.toHaveBeenCalled()
+    expect(coreMock.listItems).not.toHaveBeenCalled()
+    expect((await getAll(queueGuard()))[0]).toMatchObject({ status: 'pending', retryCount: 0 })
   })
 
   it('persists and replays an offline favorite update from a cold cache without plaintext queue content', async () => {
@@ -1420,7 +1499,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     const slot = new Date('2026-06-03T09:00:00Z')
     let server: ReferenceServer
     let writes: { collection: string; route: string }[]
-    let loseResponse: 'source' | 'target' | null
+    let loseResponse: 'source' | 'target' | 'unsent' | null
     let blockSourceRead = false
     let online = true
 
@@ -1467,6 +1546,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
         if (blockSourceRead && method === 'get' && collection === source.uid && parts[4] === 'item') throw offlineError()
         if (method !== 'post' || (route !== 'transaction' && route !== 'batch')) return server.handle(url, options)
         writes.push({ collection, route })
+        if (loseResponse === 'unsent') throw offlineError()
         const response = await server.handle(url, options)
         if (loseResponse === 'source' && collection === source.uid && route === 'transaction') throw offlineError()
         if (loseResponse === 'target' && collection === target.uid && route === 'batch') throw offlineError()
@@ -1491,6 +1571,58 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     afterEach(() => {
       EtebaseRequest.default = originalRequest
       Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
+    })
+
+    it.each(['normal', 'copy', 'conflict', 'copy-conflict'])('encrypts an existing event edit offline and syncs it on reconnect (%s)', async mode => {
+      const { core, opened, source, list, sourceItem, manager } = await setupSeries()
+      const retireOfflineBase = vi.fn()
+      const conflict = mode.endsWith('conflict')
+      const copy = mode.startsWith('copy')
+      if (copy) useEtebaseStore.setState({ offlineReplayBlocked: false, retireOfflineBase })
+      coreMock.listItems.mockImplementation(core.listItems)
+      const title = 'Private offline edit'
+      const request = EtebaseRequest.default
+      coreMock.updateItem.mockImplementation(core.updateItem)
+      online = false
+      EtebaseRequest.default = async () => { throw offlineError() }
+      await useCalendarStore.getState().updateEvent(opened.id, { title })
+
+      expect(await getAll(queueGuard())).toMatchObject([
+        { type: 'update', collectionType: 'calendar', itemUid: opened.id, collectionUid: source.uid, expectedEtag: opened.revision },
+      ])
+      expect(JSON.stringify(await getAll(queueGuard()))).not.toContain(title)
+      expect(JSON.stringify(await readRawCacheItems())).not.toContain(title)
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+
+      EtebaseRequest.default = request
+      online = true
+      if (conflict) {
+        const newer = sourceItem._clone()
+        await newer.setContent(core.serializeCalendarEvent({ ...opened, title: 'Remote edit' }))
+        await manager.batch([newer])
+      }
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(await getPendingCount(queueGuard())).toBe(0)
+      if (conflict) {
+        // Keep the edit available until the user chooses Discard in the sync banner.
+        expect(await getFailedCount(queueGuard())).toBe(1)
+        await retryFailed(queueGuard())
+        expect(await getPendingCount(queueGuard())).toBe(1)
+        await useSyncStore.getState().replayOfflineQueue()
+        expect(await getFailedCount(queueGuard())).toBe(1)
+        await clearFailed(queueGuard())
+      }
+      expect(await getAll(queueGuard())).toHaveLength(0)
+      expect(retireOfflineBase).toHaveBeenCalledTimes(copy && !conflict ? 1 : 0)
+      // No poll yet. Discard must still remove the offline text from the view.
+      const saved = useEtebaseStore.getState().itemCache.get(opened.id)
+      expect(useCalendarStore.getState().events).toMatchObject([{
+        id: opened.id, title: conflict ? opened.title : title, revision: saved.etag,
+      }])
+      const events = await list(source)
+      expect(events).toHaveLength(1)
+      expect(events[0].uid).toBe(opened.id)
+      expect(new TextDecoder().decode(await events[0].getContent())).toContain('SUMMARY:' + (conflict ? 'Remote edit' : title))
     })
 
     it.each(['offline', 'queued-delete'] as const)('leaves both the series and the queue alone when %s', async (reason) => {
@@ -1542,6 +1674,24 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       await run()
       expect(writes.filter((write) => write.collection === source.uid && write.route === 'transaction')).toHaveLength(loseTarget ? 1 : 2)
       expect(moveItem).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([false, true])('releases a missing copy after refreshing the draft (other edit %s)', async (otherEdit) => {
+      const { core, opened, source, manager, sourceItem, list } = await setupSeries()
+      const edit = (title: string, base = opened) =>
+        useCalendarStore.getState().updateRecurringEvent(opened.id, { title }, 'this', slot, base)
+      loseResponse = 'unsent'
+      await expect(edit('First')).resolves.toBe('unconfirmed')
+      loseResponse = null
+      if (otherEdit) {
+        const newer = sourceItem._clone()
+        await newer.setContent(core.serializeCalendarEvent({ ...opened, title: 'Updated elsewhere' }))
+        await manager.batch([newer])
+      }
+      await expect(edit('Second')).resolves.toBe('failed')
+      const refreshed = useCalendarStore.getState().events[0]!
+      await expect(edit('Second', refreshed)).resolves.toBe('saved')
+      expect(await list(source)).toHaveLength(2)
     })
 
     it('reconciles the exact source transaction on retry after losing its response and the first read', async () => {

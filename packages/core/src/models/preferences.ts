@@ -4,8 +4,14 @@ export const SYNCED_PREFERENCE_KEYS = [
   'defaultReminder',
   'defaultTimezone',
   'dateFormat',
+  'feedbackPromptFirstSeenAt',
+  'feedbackPromptLastShownAt',
+  'feedbackPromptOff',
   'dayStartHour',
   'dayEndHour',
+  'lastSeenReleaseNotes',
+  'tasksCompletedExpanded',
+  'tasksCancelledExpanded',
 ] as const;
 
 export type SyncedPreferenceKey = typeof SYNCED_PREFERENCE_KEYS[number];
@@ -21,8 +27,18 @@ export interface SyncedPreferenceValues {
   defaultReminder: DefaultReminder;
   defaultTimezone: string;
   dateFormat: DateFormat;
+  /** When this account first ran a client with the feedback card (ms), 0 if never. */
+  feedbackPromptFirstSeenAt: number;
+  /** When the feedback card last appeared on any device (ms), 0 if never. */
+  feedbackPromptLastShownAt: number;
+  /** "Don't ask again" was chosen. */
+  feedbackPromptOff: boolean;
   dayStartHour: DayBoundaryHour;
   dayEndHour: DayBoundaryHour;
+  lastSeenReleaseNotes: string;
+  // Whether the Completed and Cancelled sections of the Tasks page are open.
+  tasksCompletedExpanded: boolean;
+  tasksCancelledExpanded: boolean;
 }
 
 export interface VersionedPreference<T> {
@@ -39,8 +55,14 @@ export interface SyncedPreferencesV1 {
     defaultReminder: VersionedPreference<DefaultReminder>;
     defaultTimezone: VersionedPreference<string>;
     dateFormat: VersionedPreference<DateFormat>;
+    feedbackPromptFirstSeenAt: VersionedPreference<number>;
+    feedbackPromptLastShownAt: VersionedPreference<number>;
+    feedbackPromptOff: VersionedPreference<boolean>;
     dayStartHour: VersionedPreference<DayBoundaryHour>;
     dayEndHour: VersionedPreference<DayBoundaryHour>;
+    lastSeenReleaseNotes: VersionedPreference<string>;
+    tasksCompletedExpanded: VersionedPreference<boolean>;
+    tasksCancelledExpanded: VersionedPreference<boolean>;
   };
 }
 
@@ -52,8 +74,14 @@ export const DEFAULT_SYNCED_PREFERENCES: SyncedPreferenceValues = {
   defaultReminder: '15',
   defaultTimezone: 'UTC',
   dateFormat: 'system',
+  feedbackPromptFirstSeenAt: 0,
+  feedbackPromptLastShownAt: 0,
+  feedbackPromptOff: false,
   dayStartHour: 7,
   dayEndHour: 23,
+  lastSeenReleaseNotes: '',
+  tasksCompletedExpanded: false,
+  tasksCancelledExpanded: false,
 };
 
 const DEFAULT_TIMESTAMPS: SyncedPreferenceTimestamps = {
@@ -62,8 +90,14 @@ const DEFAULT_TIMESTAMPS: SyncedPreferenceTimestamps = {
   defaultReminder: 0,
   defaultTimezone: 0,
   dateFormat: 0,
+  feedbackPromptFirstSeenAt: 0,
+  feedbackPromptLastShownAt: 0,
+  feedbackPromptOff: 0,
   dayStartHour: 0,
   dayEndHour: 0,
+  lastSeenReleaseNotes: 0,
+  tasksCompletedExpanded: 0,
+  tasksCancelledExpanded: 0,
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -103,10 +137,18 @@ function dateFormat(value: unknown, fallback: DateFormat): DateFormat {
     : fallback
 }
 
+function epochMs(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
 function dayBoundaryHour(value: unknown, fallback: DayBoundaryHour): DayBoundaryHour {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 24
     ? value as DayBoundaryHour
     : fallback;
+}
+
+function flag(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
 }
 
 function normalizeDayBounds(start: DayBoundaryHour, end: DayBoundaryHour): { dayStartHour: DayBoundaryHour; dayEndHour: DayBoundaryHour } {
@@ -128,7 +170,13 @@ function valuesWithDefaults(values: Partial<SyncedPreferenceValues> = {}): Synce
     defaultReminder: defaultReminder(values.defaultReminder, DEFAULT_SYNCED_PREFERENCES.defaultReminder),
     defaultTimezone: defaultTimezone(values.defaultTimezone, DEFAULT_SYNCED_PREFERENCES.defaultTimezone),
     dateFormat: dateFormat(values.dateFormat, DEFAULT_SYNCED_PREFERENCES.dateFormat),
+    feedbackPromptFirstSeenAt: epochMs(values.feedbackPromptFirstSeenAt),
+    feedbackPromptLastShownAt: epochMs(values.feedbackPromptLastShownAt),
+    feedbackPromptOff: values.feedbackPromptOff === true,
     ...dayBounds,
+    lastSeenReleaseNotes: typeof values.lastSeenReleaseNotes === 'string' ? values.lastSeenReleaseNotes : '',
+    tasksCompletedExpanded: flag(values.tasksCompletedExpanded, DEFAULT_SYNCED_PREFERENCES.tasksCompletedExpanded),
+    tasksCancelledExpanded: flag(values.tasksCancelledExpanded, DEFAULT_SYNCED_PREFERENCES.tasksCancelledExpanded),
   };
 }
 
@@ -144,8 +192,15 @@ export function createSyncedPreferences(
     defaultReminder: timestamp(timestamps.defaultReminder, now),
     defaultTimezone: timestamp(timestamps.defaultTimezone, now),
     dateFormat: timestamp(timestamps.dateFormat, now),
+    // An unset feedback field carries no write, so it never outranks another device's value.
+    feedbackPromptFirstSeenAt: timestamp(timestamps.feedbackPromptFirstSeenAt, normalizedValues.feedbackPromptFirstSeenAt ? now : 0),
+    feedbackPromptLastShownAt: timestamp(timestamps.feedbackPromptLastShownAt, normalizedValues.feedbackPromptLastShownAt ? now : 0),
+    feedbackPromptOff: timestamp(timestamps.feedbackPromptOff, normalizedValues.feedbackPromptOff ? now : 0),
     dayStartHour: timestamp(timestamps.dayStartHour, now),
     dayEndHour: timestamp(timestamps.dayEndHour, now),
+    lastSeenReleaseNotes: timestamp(timestamps.lastSeenReleaseNotes, normalizedValues.lastSeenReleaseNotes ? now : 0),
+    tasksCompletedExpanded: timestamp(timestamps.tasksCompletedExpanded, now),
+    tasksCancelledExpanded: timestamp(timestamps.tasksCancelledExpanded, now),
   };
   const updatedAt = Math.max(...SYNCED_PREFERENCE_KEYS.map((key) => normalizedTimestamps[key]));
 
@@ -158,8 +213,14 @@ export function createSyncedPreferences(
       defaultReminder: { value: normalizedValues.defaultReminder, updatedAt: normalizedTimestamps.defaultReminder },
       defaultTimezone: { value: normalizedValues.defaultTimezone, updatedAt: normalizedTimestamps.defaultTimezone },
       dateFormat: { value: normalizedValues.dateFormat, updatedAt: normalizedTimestamps.dateFormat },
+      feedbackPromptFirstSeenAt: { value: normalizedValues.feedbackPromptFirstSeenAt, updatedAt: normalizedTimestamps.feedbackPromptFirstSeenAt },
+      feedbackPromptLastShownAt: { value: normalizedValues.feedbackPromptLastShownAt, updatedAt: normalizedTimestamps.feedbackPromptLastShownAt },
+      feedbackPromptOff: { value: normalizedValues.feedbackPromptOff, updatedAt: normalizedTimestamps.feedbackPromptOff },
       dayStartHour: { value: normalizedValues.dayStartHour, updatedAt: normalizedTimestamps.dayStartHour },
       dayEndHour: { value: normalizedValues.dayEndHour, updatedAt: normalizedTimestamps.dayEndHour },
+      lastSeenReleaseNotes: { value: normalizedValues.lastSeenReleaseNotes, updatedAt: normalizedTimestamps.lastSeenReleaseNotes },
+      tasksCompletedExpanded: { value: normalizedValues.tasksCompletedExpanded, updatedAt: normalizedTimestamps.tasksCompletedExpanded },
+      tasksCancelledExpanded: { value: normalizedValues.tasksCancelledExpanded, updatedAt: normalizedTimestamps.tasksCancelledExpanded },
     },
   };
 }
@@ -174,8 +235,17 @@ export function normalizeSyncedPreferences(input: unknown): SyncedPreferencesV1 
   const reminderField = isRecord(fields.defaultReminder) ? fields.defaultReminder : {};
   const timezoneField = isRecord(fields.defaultTimezone) ? fields.defaultTimezone : {};
   const dateFormatField = isRecord(fields.dateFormat) ? fields.dateFormat : {};
+  const feedbackFirstSeenField = isRecord(fields.feedbackPromptFirstSeenAt) ? fields.feedbackPromptFirstSeenAt : {};
+  const feedbackLastShownField = isRecord(fields.feedbackPromptLastShownAt) ? fields.feedbackPromptLastShownAt : {};
+  const feedbackOffField = isRecord(fields.feedbackPromptOff) ? fields.feedbackPromptOff : {};
   const dayStartHourField = isRecord(fields.dayStartHour) ? fields.dayStartHour : {};
   const dayEndHourField = isRecord(fields.dayEndHour) ? fields.dayEndHour : {};
+  // An older client that rewrites the item drops this field, so a browser without a
+  // local copy may show the release notes once more. Accepted on purpose: unknown
+  // fields are not preserved.
+  const seen = isRecord(fields.lastSeenReleaseNotes) ? fields.lastSeenReleaseNotes : {};
+  const tasksCompletedField = isRecord(fields.tasksCompletedExpanded) ? fields.tasksCompletedExpanded : {};
+  const tasksCancelledField = isRecord(fields.tasksCancelledExpanded) ? fields.tasksCancelledExpanded : {};
 
   return createSyncedPreferences(
     {
@@ -184,10 +254,16 @@ export function normalizeSyncedPreferences(input: unknown): SyncedPreferencesV1 
       defaultReminder: defaultReminder(reminderField.value, DEFAULT_SYNCED_PREFERENCES.defaultReminder),
       defaultTimezone: defaultTimezone(timezoneField.value, DEFAULT_SYNCED_PREFERENCES.defaultTimezone),
       dateFormat: dateFormat(dateFormatField.value, DEFAULT_SYNCED_PREFERENCES.dateFormat),
+      lastSeenReleaseNotes: typeof seen.value === 'string' ? seen.value : '',
       ...normalizeDayBounds(
         dayBoundaryHour(dayStartHourField.value, DEFAULT_SYNCED_PREFERENCES.dayStartHour),
         dayBoundaryHour(dayEndHourField.value, DEFAULT_SYNCED_PREFERENCES.dayEndHour),
       ),
+      feedbackPromptFirstSeenAt: epochMs(feedbackFirstSeenField.value),
+      feedbackPromptLastShownAt: epochMs(feedbackLastShownField.value),
+      feedbackPromptOff: feedbackOffField.value === true,
+      tasksCompletedExpanded: flag(tasksCompletedField.value, DEFAULT_SYNCED_PREFERENCES.tasksCompletedExpanded),
+      tasksCancelledExpanded: flag(tasksCancelledField.value, DEFAULT_SYNCED_PREFERENCES.tasksCancelledExpanded),
     },
     {
       timeFormat: timestamp(timeFormatField.updatedAt, rootUpdatedAt),
@@ -195,8 +271,20 @@ export function normalizeSyncedPreferences(input: unknown): SyncedPreferencesV1 
       defaultReminder: timestamp(reminderField.updatedAt, rootUpdatedAt),
       defaultTimezone: timestamp(timezoneField.updatedAt, rootUpdatedAt),
       dateFormat: timestamp(dateFormatField.updatedAt, rootUpdatedAt),
+      // Older clients drop these fields when saving another preference. Without a field
+      // timestamp they must not outrank a value another device recorded.
+      feedbackPromptFirstSeenAt: timestamp(feedbackFirstSeenField.updatedAt, 0),
+      feedbackPromptLastShownAt: timestamp(feedbackLastShownField.updatedAt, 0),
+      feedbackPromptOff: timestamp(feedbackOffField.updatedAt, 0),
       dayStartHour: timestamp(dayStartHourField.updatedAt, rootUpdatedAt),
       dayEndHour: timestamp(dayEndHourField.updatedAt, rootUpdatedAt),
+      // Older clients omit this field when saving another preference.
+      lastSeenReleaseNotes: timestamp(seen.updatedAt, 0),
+      // These fields were added after the format shipped. Older app versions rewrite the item
+      // without them, so a missing field counts as never set (0), not as set at the item's
+      // updatedAt, which would let such a rewrite reset the value on every device.
+      tasksCompletedExpanded: timestamp(tasksCompletedField.updatedAt, 0),
+      tasksCancelledExpanded: timestamp(tasksCancelledField.updatedAt, 0),
     },
     0,
   );
@@ -210,8 +298,14 @@ export function getSyncedPreferenceValues(preferences: SyncedPreferencesV1): Syn
     defaultReminder: normalized.fields.defaultReminder.value,
     defaultTimezone: normalized.fields.defaultTimezone.value,
     dateFormat: normalized.fields.dateFormat.value,
+    feedbackPromptFirstSeenAt: normalized.fields.feedbackPromptFirstSeenAt.value,
+    feedbackPromptLastShownAt: normalized.fields.feedbackPromptLastShownAt.value,
+    feedbackPromptOff: normalized.fields.feedbackPromptOff.value,
     dayStartHour: normalized.fields.dayStartHour.value,
     dayEndHour: normalized.fields.dayEndHour.value,
+    lastSeenReleaseNotes: normalized.fields.lastSeenReleaseNotes.value,
+    tasksCompletedExpanded: normalized.fields.tasksCompletedExpanded.value,
+    tasksCancelledExpanded: normalized.fields.tasksCancelledExpanded.value,
   };
 }
 
@@ -223,9 +317,25 @@ export function getSyncedPreferenceTimestamps(preferences: SyncedPreferencesV1):
     defaultReminder: normalized.fields.defaultReminder.updatedAt,
     defaultTimezone: normalized.fields.defaultTimezone.updatedAt,
     dateFormat: normalized.fields.dateFormat.updatedAt,
+    feedbackPromptFirstSeenAt: normalized.fields.feedbackPromptFirstSeenAt.updatedAt,
+    feedbackPromptLastShownAt: normalized.fields.feedbackPromptLastShownAt.updatedAt,
+    feedbackPromptOff: normalized.fields.feedbackPromptOff.updatedAt,
     dayStartHour: normalized.fields.dayStartHour.updatedAt,
     dayEndHour: normalized.fields.dayEndHour.updatedAt,
+    lastSeenReleaseNotes: normalized.fields.lastSeenReleaseNotes.updatedAt,
+    tasksCompletedExpanded: normalized.fields.tasksCompletedExpanded.updatedAt,
+    tasksCancelledExpanded: normalized.fields.tasksCancelledExpanded.updatedAt,
   };
+}
+
+// Dismissing an older release in another tab cannot undo a newer dismissal.
+function compareReleases(left: string, right: string): number {
+  const [a = '', preA] = left.split('-');
+  const [b = '', preB] = right.split('-');
+  const order = a.localeCompare(b, 'en', { numeric: true });
+  if (order) return order;
+  if (!preA || !preB) return Number(!preA) - Number(!preB);
+  return preA.localeCompare(preB, 'en', { numeric: true });
 }
 
 export function mergeSyncedPreferences(preferences: SyncedPreferencesV1[]): SyncedPreferencesV1 {
@@ -238,7 +348,10 @@ export function mergeSyncedPreferences(preferences: SyncedPreferencesV1[]): Sync
 
     for (const key of SYNCED_PREFERENCE_KEYS) {
       const incoming = normalized.fields[key];
-      if (incoming.updatedAt >= nextTimestamps[key]) {
+      const order = key === 'lastSeenReleaseNotes'
+        ? compareReleases(normalized.fields.lastSeenReleaseNotes.value, nextValues.lastSeenReleaseNotes)
+        : 0;
+      if (order > 0 || (order === 0 && incoming.updatedAt >= nextTimestamps[key])) {
         nextValues[key] = incoming.value as never;
         nextTimestamps[key] = incoming.updatedAt;
       }

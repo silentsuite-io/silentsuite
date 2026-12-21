@@ -12,11 +12,9 @@ FROM python:3.12-alpine@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca252
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV PIP_NO_CACHE_DIR=1
 
-# No apk layer: every runtime dependency resolves to a pure-Python or
-# musllinux wheel, so nothing is compiled here and no Alpine repository is
-# consulted. --require-hashes pins the exact bytes of every distribution and
-# --only-binary=:all: forbids the sdist fallback that would reintroduce a
-# toolchain and mutable source resolution.
+# Every Python dependency resolves to a pure-Python or musllinux wheel, so
+# nothing is compiled here. --require-hashes pins the exact bytes of every
+# distribution, and --only-binary=:all: forbids the sdist fallback.
 #
 # server/requirements.txt also records the manylinux x86_64 hashes the glibc CI
 # runner needs. That cannot widen this build: pip's supported tags under musl
@@ -26,26 +24,55 @@ ENV PIP_NO_CACHE_DIR=1
 COPY server/requirements.txt /requirements.txt
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /requirements.txt
 
+# Alpine 3.24 fixes CVE-2026-107494 in OpenSSL 3.5.10-r0, CVE-2026-140044 in
+# BusyBox 1.37.0-r32 and CVE-2026-124747 in r35, the 2026 krb5 advisories in krb5-libs 1.22.3-r0,
+# CVE-2026-119373/119374/119379 in SQLite 3.54.1-r0 and CVE-2026-119586 in r1. Keep the signed packages in
+# a separate stage until the official Python base includes the fixes.
+# Pin each architecture to its published revision at or above those minimums.
+FROM scratch AS alpine-apks
+ADD --checksum=sha256:a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r35.apk /amd64/busybox.apk
+ADD --checksum=sha256:be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r35.apk /amd64/busybox-binsh.apk
+ADD --checksum=sha256:80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r35.apk /amd64/ssl_client.apk
+ADD --checksum=sha256:4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f5904c817 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcrypto3-3.5.10-r0.apk /amd64/libcrypto3.apk
+ADD --checksum=sha256:f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libssl3-3.5.10-r0.apk /amd64/libssl3.apk
+ADD --checksum=sha256:c5a1ead1ac402f4afe3974f4d10c2de3d29bd48c04bfb62501202c88dccc1b37 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/krb5-libs-1.22.4-r0.apk /amd64/krb5-libs.apk
+ADD --checksum=sha256:62a785ac27234323eff314f85dde8ab5f90b5a85874d7823e796707a77b209e5 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-libs-3.54.1-r1.apk /amd64/sqlite-libs.apk
+ADD --checksum=sha256:98d432c13f7dfcfa0e8d2c5d7e10a4f7a8d82149fb29cf22ca717b94fd96c6c9 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-1.37.0-r35.apk /arm64/busybox.apk
+ADD --checksum=sha256:85d13cc9ae34f3d91be5faa35887691a8297cc88df1c0cafde5a9ee10850b238 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-binsh-1.37.0-r35.apk /arm64/busybox-binsh.apk
+ADD --checksum=sha256:f4b4e14d4497ae214c77ecd3b2a0715819f00dcd4034d6a41cc7a0273a3c7349 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/ssl_client-1.37.0-r35.apk /arm64/ssl_client.apk
+ADD --checksum=sha256:98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libcrypto3-3.5.10-r0.apk /arm64/libcrypto3.apk
+ADD --checksum=sha256:48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libssl3-3.5.10-r0.apk /arm64/libssl3.apk
+ADD --checksum=sha256:7f2a9e3f392569faa3c74fe97d4349cc69052e1036c4a0b39d528431e027425d https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/krb5-libs-1.22.4-r0.apk /arm64/krb5-libs.apk
+ADD --checksum=sha256:16c0b81b2fc1ef923a95cdc483d938c6a0450c650b03f8c4d8ac313f2bf348d7 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/sqlite-libs-3.54.1-r1.apk /arm64/sqlite-libs.apk
+
 # --- Production stage ---
 FROM python:3.12-alpine@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7
 
+ARG TARGETARCH
 ARG VCS_REF
 LABEL org.opencontainers.image.revision=$VCS_REF
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV PYTHONUNBUFFERED=1
 
+# Let apk verify Alpine signatures and record the upgrades in its package DB.
+RUN --network=none --mount=type=bind,from=alpine-apks,source=/,target=/mnt/apks \
+    apk add --no-network --repositories-file /dev/null \
+    "/mnt/apks/${TARGETARCH}/busybox.apk" "/mnt/apks/${TARGETARCH}/busybox-binsh.apk" \
+    "/mnt/apks/${TARGETARCH}/ssl_client.apk" \
+    "/mnt/apks/${TARGETARCH}/libcrypto3.apk" "/mnt/apks/${TARGETARCH}/libssl3.apk" \
+    "/mnt/apks/${TARGETARCH}/krb5-libs.apk" "/mnt/apks/${TARGETARCH}/sqlite-libs.apk"
+
 # Copy installed packages from builder. The musllinux wheels vendor their own
-# shared libraries (libpq, libffi, libsodium), so the runtime stage needs no
-# Alpine packages either.
+# shared libraries (libpq, libffi, libsodium).
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
 # Nothing in the runtime image runs pip; drop the installer the base ships.
 RUN python -m pip uninstall --yes pip
 
-# Create non-root user
-RUN addgroup -S etebase && adduser -S etebase -G etebase
+# The published v0.5.24 updater uses this identity for its read-only key check.
+RUN addgroup -S -g 102 etebase && adduser -S -u 101 -G etebase etebase
 
 # Copy application code
 COPY server/ /app
@@ -55,11 +82,21 @@ RUN mkdir -p /data /data/media /data/static && \
     chmod +x /app/docker/entrypoint.sh && \
     chown -R etebase:etebase /app /data
 
+# Package init and the verified updater invoke this helper with an isolated Python.
+COPY --chmod=0555 server/docker/upgrade-volume-owner.py /usr/local/libexec/upgrade-volume-owner
+
 WORKDIR /app
 
 # Run as non-root
 USER etebase
 
 EXPOSE 3735
+
+# Probes only in the opt-in setup mode (ETEBASE_SELF_HOST_SETUP=true) and reports healthy
+# without a request otherwise, so existing deployments see no new probe or verdict.
+# Packages that declare their own health check override this. The start period covers
+# the setup mode's wait for PostgreSQL.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=5 \
+    CMD ["python", "-I", "/app/docker/healthcheck.py"]
 
 ENTRYPOINT ["/app/docker/entrypoint.sh"]

@@ -2,18 +2,22 @@
 
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from etebase import etebase_python
 
+from silentsuite_bridge.radicale import storage
 from silentsuite_bridge.radicale.storage import (
     SyncThread,
     refresh_sync_thread,
     start_sync_thread,
     stop_sync_thread,
 )
+from tests.dav_fixtures import dav_world  # noqa: F401
+from tests.test_macos_dav_discovery import USERNAME
 
 
 class TestSyncThread:
@@ -40,25 +44,6 @@ class TestSyncThread:
         assert first_generation == 1
         assert second_generation == first_generation
         assert t.generation_status(first_generation)["state"] == "pending"
-
-    def test_request_sync_skips_when_recent(self):
-        t = SyncThread("user@test.com")
-        t.last_sync = time.time()  # just synced
-        t.request_sync()
-        assert not t.forced_sync  # should NOT force because < SYNC_MINIMUM
-
-    def test_request_sync_forces_when_stale(self):
-        t = SyncThread("user@test.com")
-        t.last_sync = time.time() - 9999  # very old
-        t.request_sync()
-        assert t.forced_sync
-
-    def test_request_sync_forces_when_no_last_sync(self):
-        t = SyncThread("user@test.com")
-        t.last_sync = None
-        t.request_sync()
-        # request_sync only fires if last_sync is truthy and stale
-        assert not t.forced_sync
 
     def test_wait_for_sync_returns_immediately_when_done(self):
         t = SyncThread("user@test.com")
@@ -103,6 +88,54 @@ class TestSyncThread:
         assert t._force_sync.is_set()
 
 
+@pytest.mark.parametrize(
+    ("state", "error_code"),
+    [("succeeded", None), ("failed", "DavUnresolvedItemsError")],
+)
+def test_calendar_read_burst_respects_sync_cooldown(dav_world, monkeypatch, state, error_code):
+    worker = SyncThread(USERNAME)
+    now = 100.0
+    monkeypatch.setattr(storage, "start_sync_thread", lambda user: worker)
+    monkeypatch.setattr(storage, "time", SimpleNamespace(time=time.time, monotonic=lambda: now))
+    monkeypatch.setattr(storage, "SYNC_MINIMUM", 30)
+    for calendar in ("work", "personal"):
+        dav_world.add_collection(uid=calendar, kind="etebase.vevent", name=calendar)
+
+    def read_calendars():
+        for calendar in ("work", "personal"):
+            result = dav_world.request("PROPFIND", f"/{USERNAME}/{calendar}/")
+            assert result.status == 207
+            assert calendar.encode() in result.body
+
+    read_calendars()
+    assert worker.generation_status(1)["state"] == "pending"
+    generation, _ = worker._begin_generation()
+    assert generation == 1
+    now += 45
+    read_calendars()
+    assert worker.generation_status(2) is None
+
+    worker._complete_generation(generation, state, time.time(), error_code)
+    for _ in range(5):
+        read_calendars()
+    now += 29
+    read_calendars()
+    assert worker.generation_status(2) is None
+
+    now += 1
+    read_calendars()
+    assert worker.generation_status(2)["state"] == "pending"
+    assert worker.generation_status(3) is None
+
+
+def test_force_sync_can_queue_immediately_after_failed_attempt():
+    worker = SyncThread("user@test.com")
+    generation, _ = worker._begin_generation()
+    worker._complete_generation(generation, "failed", time.time(), "DavUnresolvedItemsError")
+
+    assert worker.force_sync() == generation + 1
+
+
 class TestSyncThreadRun:
     """Test the SyncThread.run() loop with mocked etesync."""
 
@@ -128,6 +161,39 @@ class TestSyncThreadRun:
             mock_etesync.sync.assert_called()
             # Thread should still be alive (looping)
             assert t.is_alive()
+        finally:
+            t.stop()
+            t.join(1)
+
+    @patch("silentsuite_bridge.radicale.storage.etesync_for_user")
+    @patch("silentsuite_bridge.radicale.storage.update_status")
+    @patch("silentsuite_bridge.radicale.storage.log_sync_event")
+    def test_run_skips_turned_off_birthdays_calendar_in_count(self, mock_log, mock_status, mock_etesync_ctx):
+        """The dashboard counts the calendars DAV discovery lists: a retired Birthdays one is hidden."""
+
+        def journal(col_type, content=b""):
+            return MagicMock(col_type=col_type, col=MagicMock(content=content))
+
+        retired = b'{"type":"silentsuite.birthdays","v":1,"state":"retired"}'
+        active = b'{"type":"silentsuite.birthdays","v":1,"state":"active"}'
+        mock_etesync = MagicMock()
+        mock_etesync.list.return_value = [
+            journal("etebase.vevent"),
+            journal("etebase.vevent", active),
+            journal("etebase.vevent", retired),
+            journal("etebase.vcard"),
+        ]
+        mock_etesync_ctx.return_value.__enter__ = MagicMock(return_value=(mock_etesync, False))
+        mock_etesync_ctx.return_value.__exit__ = MagicMock(return_value=False)
+
+        t = SyncThread("user@test.com", daemon=True)
+        t.interval = 0.05
+        t.start()
+        try:
+            time.sleep(0.2)
+            mock_status.assert_any_call(
+                "connected", collections={"calendars": 2, "contacts": 1, "tasks": 0}, account="user@test.com"
+            )
         finally:
             t.stop()
             t.join(1)
@@ -349,6 +415,8 @@ def _run_one_failed_generation(mock_status, mock_etesync_ctx, error):
         assert t.wait_for_generation(generation, timeout=2) is True
         status = t.generation_status(generation)
         assert status["state"] == "failed"
+        mock_etesync.sync.assert_called_once_with()
+        mock_etesync.etebase.fetch_token.assert_not_called()
         assert mock_status.call_args.args == ("error",)
         assert mock_status.call_args.kwargs["account"] == "user@test.com"
         return status["error_code"], mock_status.call_args.kwargs["error"]
@@ -389,6 +457,7 @@ class TestSyncAuthRefusal:
             (etebase_python.Error("You do not have permission to perform this action."), "Error"),
             (etebase_python.Error("Wrong password for user."), "Error"),
             (etebase_python.Error("Temporary server error"), "Error"),
+            (etebase_python.Error("Invalid stoken."), "Error"),
             (etebase_python.Error("invalid token."), "Error"),
             (RuntimeError("Invalid token."), "RuntimeError"),
             (ConnectionError("Unauthorized"), "ConnectionError"),

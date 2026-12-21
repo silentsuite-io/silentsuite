@@ -1,8 +1,20 @@
+import { typedCollection } from '@/app/stores/__tests__/discovery-sdk-fixture'
 import 'fake-indexeddb/auto'
-import { act, render, waitFor } from '@testing-library/react'
+import { StrictMode, useLayoutEffect } from 'react'
+import { useContactStore } from '@/app/stores/use-contact-store'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import ReportProblemPage from '@/app/(app)/settings/report/page'
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(window.location.search) }))
+import { PartialLoadBanner } from '@/app/components/partial-load-banner'
+import { SyncIndicator } from '@/app/components/SyncIndicator'
+import { activityOwner, establishReportSelection, takeReportSelection } from '@/app/lib/sync-activity'
+import { useAuthStore } from '@/app/stores/use-auth-store'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { enqueue, getAll } from '@/app/lib/offline-queue'
 import {
+  accessActivityLog,
+  accessReportActivity,
   _resetForTests as resetDataCache,
   _setEncryptedCacheAvailableForTests,
   _setEnvelopeKeyForTests,
@@ -14,7 +26,7 @@ import { TEST_FINGERPRINT, queueGuard, resetRealOfflineQueue } from '@/app/store
 // another page load. SyncProvider, the Etebase store, the sync store and the
 // offline queue (fake-indexeddb) are real. Only the session restore, fingerprint,
 // live SyncEngine and the Etebase SDK account (the transport boundary) are fakes.
-const engineControl = vi.hoisted(() => ({ instances: [] as any[] }))
+const engineControl = vi.hoisted(() => ({ instances: [] as any[], real: false }))
 const coreMock = vi.hoisted(() => {
   class FakeSyncEngine {
     trackCollection = vi.fn()
@@ -29,7 +41,7 @@ const coreMock = vi.hoisted(() => {
     resume = vi.fn()
     syncNow = vi.fn(async () => {})
     getStatus = vi.fn(() => 'synced' as const)
-    constructor() {
+    constructor(_options: unknown, readonly reportPollResult: (success: boolean) => void) {
       engineControl.instances.push(this)
     }
   }
@@ -42,10 +54,18 @@ const coreMock = vi.hoisted(() => {
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 const sentryMock = vi.hoisted(() => ({ captureException: vi.fn() }))
 
-vi.mock('@silentsuite/core', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@silentsuite/core')>(),
-  ...coreMock,
-}))
+vi.mock('@silentsuite/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@silentsuite/core')>()
+  return {
+    ...actual, ...coreMock,
+    deserializeContact: vi.fn(actual.deserializeContact),
+    SyncEngine: class {
+      constructor(...args: ConstructorParameters<typeof actual.SyncEngine>) {
+        return engineControl.real ? new actual.SyncEngine(...args) : new coreMock.SyncEngine(args[0], args[1]!)
+      }
+    },
+  }
+})
 vi.mock('@/app/lib/secure-storage', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/secure-storage')>(),
   secureGet: vi.fn(async () => 'raw-session'),
@@ -57,14 +77,11 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
     getState: () => ({ initialize: vi.fn(async () => {}), seedFromVisibleItems: vi.fn(), recordUsage: vi.fn() }),
   },
 }))
-vi.mock('@/app/stores/use-preferences-sync-store', () => ({
-  usePreferencesSyncStore: {
-    getState: () => ({ initialize: vi.fn(async () => {}), loadFromRemote: vi.fn(async () => {}) }),
-  },
-}))
-
+import { secureGet } from '@/app/lib/secure-storage'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
+import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { SyncProvider } from '../sync-provider'
 
@@ -73,6 +90,7 @@ vi.setConfig({ testTimeout: 15_000 })
 const CALENDAR = 'etebase.vevent'
 const TASKS = 'etebase.vtodo'
 const CONTACTS = 'etebase.vcard'
+const PREFERENCES = 'silentsuite.preferences'
 const NOTES = 'etebase.md.note'
 const VISIBLE = ['calendar', 'tasks', 'contacts', 'notes'] as const
 
@@ -95,8 +113,11 @@ const EDITED_CONTENT = vtodo('Edited while offline')
  * network request in the real SDK rejects with a browser-style fetch failure
  * while `transport.reachable` is false.
  */
-function fakeServer() {
-  const transport = { reachable: true }
+function fakeServer({ trackCursors = false, calendarUids = ['calendar-1'] } = {}) {
+  const transport = {
+    reachable: true, discoveryFails: false,
+    unreadableItems: new Set<string>(), failedCollections: new Set<string>(), failedMetadata: new Set<string>(), missingMetadata: new Set<string>(),
+  }
   const request = async <T,>(respond: () => T): Promise<T> => {
     if (!transport.reachable) throw new TypeError('Failed to fetch')
     return respond()
@@ -108,44 +129,96 @@ function fakeServer() {
     uploaded.set(uid, initial)
     const item = {
       uid,
+      etag: 'server-revision',
+      encryptedItem: { lastEtag: 'server-revision' },
       isDeleted: false,
-      getContent: async () => content,
+      getContent: async () => {
+        if (transport.unreadableItems.has(uid)) throw new Error('synthetic private event')
+        return content
+      },
       setContent: async (next: string) => { content = next },
       getMeta: () => meta,
       setMeta: (next: Record<string, unknown>) => { meta = next },
       delete: () => { item.isDeleted = true },
+      _clone: () => ({
+        uid,
+        getContent: item.getContent,
+        setContent: item.setContent,
+        encryptedItem: { lastEtag: 'server-revision' },
+        isDeleted: false,
+        delete() { this.isDeleted = true },
+      }),
     }
     return item
   }
-  const collection = (uid: string) => ({ uid, isDeleted: false, getMeta: () => ({ name: uid }) })
+  const collection = (uid: string) => ({ uid, accessLevel: 1, isDeleted: false, getMeta: () => ({ name: uid }) })
   const collectionsByType: Record<string, any[]> = {
-    [CALENDAR]: [collection('calendar-1')],
+    [CALENDAR]: calendarUids.map(collection),
     [TASKS]: [collection('tasks-1')],
     [CONTACTS]: [collection('contacts-1')],
     [NOTES]: [],
+    [PREFERENCES]: [collection('preferences-1')],
   }
   const itemsByCollection = new Map<string, any[]>([['tasks-1', [makeItem('task-1', SERVER_CONTENT)]]])
 
-  const list = vi.fn((type: string) => request(() => ({ data: collectionsByType[type] ?? [], stoken: 'end', done: true })))
+  const list = vi.fn((requested: string | string[]) => request(() => {
+    if (transport.discoveryFails && [requested].flat().includes(CALENDAR)) throw new Error('Collection discovery unavailable')
+    return { data: [requested].flat().flatMap(type =>
+      (collectionsByType[type] ?? []).map(col => typedCollection(col, type))), stoken: 'end', done: true }
+  }))
   const create = vi.fn(async (type: string) => collection(`created-${type}`))
   const upload = vi.fn((created: any) => request(() => { void created }))
   const batch = vi.fn((items: any[]) => request(async () => {
     for (const item of items) uploaded.set(item.uid, await item.getContent())
   }))
+  const transaction = vi.fn((items: { uid: string; isDeleted: boolean; getContent(): Promise<string> }[]) => request(async () => {
+    for (const item of items) {
+      if (item.isDeleted) uploaded.delete(item.uid)
+      else uploaded.set(item.uid, await item.getContent())
+    }
+  }))
+  const revisions = new Map<string, number>()
+  const listItems = vi.fn((uid: string, stoken?: string) => request(() => {
+    if (transport.failedCollections.has(uid)) throw new TypeError('Failed to fetch')
+    const revision = revisions.get(uid)
+    const cursor = trackCursors ? (revision ? `${uid}-cursor-${revision}` : `${uid}-cursor`) : null
+    return {
+      data: stoken && stoken === cursor ? [] : itemsByCollection.get(uid) ?? [],
+      stoken: cursor,
+      done: true,
+    }
+  }))
   const manager = {
     list,
     create,
     upload,
-    fetch: vi.fn((uid: string) => request(() => Object.values(collectionsByType).flat().find((entry) => entry.uid === uid))),
+    fetch: vi.fn((uid: string) => request(() => {
+      if (transport.missingMetadata.has(uid)) throw Object.assign(new Error('Collection is missing'), { name: 'NotFoundError' })
+      if (transport.failedMetadata.has(uid)) throw new TypeError('Failed to fetch collection metadata')
+      return Object.values(collectionsByType).flat().find((entry) => entry.uid === uid)
+    })),
     getItemManager: (owner: { uid: string }) => ({
-      list: vi.fn(() => request(() => ({ data: itemsByCollection.get(owner.uid) ?? [], stoken: null, done: true }))),
+      list: ({ stoken }: { stoken?: string } = {}) => listItems(owner.uid, stoken),
       create: vi.fn(async (_meta: unknown, content: string) => makeItem(`created-item-${uploaded.size}`, content)),
       batch,
+      transaction,
     }),
   }
   const account = { getCollectionManager: () => manager }
   coreMock.restoreSession.mockResolvedValue(account)
-  return { transport, list, create, upload, batch, uploadedContent: (uid: string) => uploaded.get(uid) }
+  return { transport, list, fetch: manager.fetch, listItems, create, upload, batch, transaction,
+    setCalendarEvent: (calendarUid = 'calendar-1', uid = 'event-1', title = 'Server event') => {
+      if (itemsByCollection.has(calendarUid)) revisions.set(calendarUid, (revisions.get(calendarUid) ?? 0) + 1)
+      itemsByCollection.set(calendarUid, [makeItem(uid, [
+        'BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', `UID:logical-${uid}`,
+        'DTSTART:20260601T120000Z', 'DTEND:20260601T130000Z', `SUMMARY:${title}`,
+        'END:VEVENT', 'END:VCALENDAR',
+      ].join('\r\n'))])
+    },
+    setContact: (uid = 'contact-1') => {
+      itemsByCollection.set('contacts-1', [makeItem(uid, ['BEGIN:VCARD', 'VERSION:3.0', 'FN:Server contact', 'END:VCARD'].join('\r\n'))])
+    },
+    uploadedContent: (uid: string) => uploaded.get(uid) }
 }
 
 function visibleDomainState() {
@@ -167,11 +240,42 @@ describe('SyncProvider network initialization with a queued offline change (#748
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
     useSyncStore.setState(useSyncStore.getInitialState(), true)
     useTaskStore.setState({ tasks: [] })
+    useCalendarStore.setState({ events: [] })
+    usePreferencesSyncStore.getState().destroy()
     coreMock.restoreSession.mockReset()
     coreMock.getAccountFingerprint.mockReset().mockReturnValue(TEST_FINGERPRINT)
     toastMock.showErrorToast.mockReset()
     sentryMock.captureException.mockReset()
     engineControl.instances.length = 0
+    engineControl.real = false
+  })
+
+  it.each(['startup', 'reconcile'])('replays queued edits after offline access retires during %s', async phase => {
+    const server = fakeServer()
+    const resumeModule = await import('@/app/lib/offline-resume')
+    const { OFFLINE_GENERATION } = await import('@/app/lib/offline-generation')
+    let current = phase !== 'startup'
+    const resume = vi.spyOn(resumeModule, 'resumeOfflineCopy').mockImplementation(async account =>
+      new resumeModule.OfflineResume(account, {
+        current: () => current, profile: TEST_FINGERPRINT, generation: 'test', seal: vi.fn(), open: vi.fn(),
+      }))
+    const read = vi.spyOn(resumeModule.OfflineResume.prototype, 'read').mockResolvedValue(null)
+    localStorage.setItem(OFFLINE_GENERATION, 'test')
+    try {
+      await useEtebaseStore.getState().initialize({ onEngineReady: () => {} })
+      expect(resume).toHaveBeenCalledOnce()
+      await queuedEdit()
+      current = false
+      await useEtebaseStore.getState().reconcileCollections()
+      await useSyncStore.getState().replayOfflineQueue()
+      expect(server.uploadedContent('task-1')).toBe(EDITED_CONTENT)
+      expect(await getAll(queueGuard())).toEqual([])
+    } finally {
+      useEtebaseStore.getState().destroy()
+      localStorage.removeItem(OFFLINE_GENERATION)
+      read.mockRestore()
+      resume.mockRestore()
+    }
   })
 
   it('control: a healthy initialization replays the queued change during startup', async () => {
@@ -197,7 +301,8 @@ describe('SyncProvider network initialization with a queued offline change (#748
     }
   })
 
-  it('replays the queued change once the transport recovers after a failed initial collection discovery', async () => {
+  it.each([false, true])('replays the queued change after discovery recovers (real engine %s)', async (real) => {
+    engineControl.real = real
     const server = fakeServer()
     server.transport.reachable = false
     const onLine = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
@@ -206,10 +311,11 @@ describe('SyncProvider network initialization with a queued offline change (#748
     const { unmount } = render(<SyncProvider><div /></SyncProvider>)
     try {
       // Reload while the server is unreachable: the session restores, discovery fails.
-      await waitFor(() => expect(useSyncStore.getState().lastSyncedAt).not.toBeNull())
+      await waitFor(() => expect(useSyncStore.getState()).toMatchObject({ syncStatus: 'offline', partialLoad: true }))
+      expect(useSyncStore.getState().lastSyncedAt).toBeNull()
       const failed = useEtebaseStore.getState()
       expect(coreMock.restoreSession).toHaveBeenCalledTimes(1)
-      expect(server.list).toHaveBeenCalledTimes(1)
+      expect(server.list).toHaveBeenCalledWith([CALENDAR, TASKS, CONTACTS, NOTES])
       expect(failed.account).toBeTruthy()
       expect(failed.accountFingerprint).toBe(TEST_FINGERPRINT)
       expect(failed.isInitialized).toBe(true)
@@ -239,8 +345,11 @@ describe('SyncProvider network initialization with a queued offline change (#748
       expect(useSyncStore.getState().isOnline).toBe(true)
       expect(useEtebaseStore.getState().collections.tasks.map((entry: any) => entry.uid)).toEqual(['tasks-1'])
       expect(useEtebaseStore.getState().itemCache.has('task-1')).toBe(true)
-      expect(engineControl.instances).toHaveLength(1)
-      expect(engineControl.instances[0].start).toHaveBeenCalledTimes(1)
+      if (real) expect(useEtebaseStore.getState().syncEngine?.appliesSnapshots).toBe(true)
+      else {
+        expect(engineControl.instances).toHaveLength(1)
+        expect(engineControl.instances[0].start).toHaveBeenCalledTimes(1)
+      }
       expect(server.create).not.toHaveBeenCalled()
       expect(sentryMock.captureException).not.toHaveBeenCalled()
 
@@ -251,8 +360,499 @@ describe('SyncProvider network initialization with a queued offline change (#748
       }, { timeout: 3_000 })
       expect(useSyncStore.getState().pendingQueueCount).toBe(0)
     } finally {
+      useEtebaseStore.getState().syncEngine?.stop()
       unmount()
       onLine.mockRestore()
     }
   })
+
+  it('delivers an eligible conditional delete by UID while collection discovery fails', async () => {
+    const server = fakeServer()
+    server.transport.discoveryFails = true
+    await enqueue({
+      type: 'delete', collectionType: 'tasks', collectionUid: 'tasks-1', itemUid: 'task-1', expectedEtag: 'server-revision',
+    }, queueGuard())
+
+    const { unmount } = render(<SyncProvider><div /></SyncProvider>)
+    try {
+      await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('error'))
+      expect(useEtebaseStore.getState().syncEngine).toBeNull()
+      await waitFor(() => expect(server.transaction).toHaveBeenCalledTimes(1))
+      expect(server.transaction).toHaveBeenCalledWith(
+        [expect.objectContaining({ uid: 'task-1', encryptedItem: { lastEtag: 'server-revision' }, isDeleted: true })],
+        undefined,
+      )
+      expect(server.uploadedContent('task-1')).toBeUndefined()
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    } finally {
+      unmount()
+    }
+  })
+
+  it('delivers a queued edit when a separate reconcile starts the missing engine', async () => {
+    const server = fakeServer()
+    server.transport.discoveryFails = true
+    await queuedEdit()
+
+    const { unmount } = render(<SyncProvider><div /></SyncProvider>)
+    try {
+      await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('error'))
+      expect(useEtebaseStore.getState().syncEngine).toBeNull()
+      expect(await getAll(queueGuard())).toEqual([
+        expect.objectContaining({ itemUid: 'task-1', status: 'pending', retryCount: 0 }),
+      ])
+
+      server.transport.discoveryFails = false
+      await act(() => useEtebaseStore.getState().reconcileCollections())
+      expect(engineControl.instances).toHaveLength(1)
+
+      await waitFor(async () => {
+        expect(server.uploadedContent('task-1')).toBe(EDITED_CONTENT)
+        expect(await getAll(queueGuard())).toEqual([])
+      })
+      expect(server.batch).toHaveBeenCalledTimes(1)
+      expect(useSyncStore.getState().pendingQueueCount).toBe(0)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('leaves sync idle without recording success when the local session is missing', async () => {
+    vi.mocked(secureGet).mockResolvedValueOnce(null)
+    const { unmount } = render(<SyncProvider><div /></SyncProvider>)
+    try {
+      await waitFor(() => expect(useEtebaseStore.getState().restoreBlocked).toBe(true))
+      await waitFor(() => expect(useSyncStore.getState()).toMatchObject({ syncStatus: 'synced', lastSyncedAt: null }))
+      expect(coreMock.restoreSession).not.toHaveBeenCalled()
+      expect(engineControl.instances).toHaveLength(0)
+    } finally {
+      unmount()
+    }
+  })
+
+  it('retries failed discovery while the browser remains online', async () => {
+    const server = fakeServer()
+    server.transport.discoveryFails = true
+    await queuedEdit()
+    const timeout = vi.spyOn(globalThis, 'setTimeout')
+    const cleared = vi.spyOn(globalThis, 'clearTimeout')
+    const { unmount } = render(<StrictMode><SyncProvider><div /></SyncProvider></StrictMode>)
+    try {
+      await waitFor(() => expect(useSyncStore.getState()).toMatchObject({
+        syncStatus: 'error', isOnline: true, partialLoad: true, lastSyncedAt: null,
+      }))
+      expect(useEtebaseStore.getState().syncEngine).toBeNull()
+
+      // Discovery retries wait 30 s, then 60 s, then 120 s. Match the exact
+      // delay: the listing's own 30 s page timeout also schedules timers.
+      const retryTimers = (delay: number) => timeout.mock.calls.flatMap(([, ms], index) => ms === delay ? [index] : [])
+      const scheduledRetry = (delay: number) => {
+        const index = timeout.mock.calls.findLastIndex(([, ms]) => ms === delay)
+        expect(index).toBeGreaterThanOrEqual(0)
+        clearTimeout(timeout.mock.results[index]?.value)
+        act(() => (timeout.mock.calls[index]?.[0] as () => void)())
+      }
+
+      server.list.mockClear()
+      scheduledRetry(30_000)
+      act(() => useSyncStore.getState().simulateSyncCycle())
+      await waitFor(() => expect(server.list).toHaveBeenCalledTimes(1))
+      await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('error'))
+      expect(useSyncStore.getState().lastSyncedAt).toBeNull()
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+
+      server.transport.discoveryFails = false
+      // The 30 s retry failed too: exactly one 60 s retry is pending.
+      expect(retryTimers(60_000)).toHaveLength(1)
+      scheduledRetry(60_000)
+      await waitFor(() => expect(useSyncStore.getState()).toMatchObject({
+        syncStatus: 'synced', isOnline: true, partialLoad: false,
+      }))
+      expect(engineControl.instances).toHaveLength(1)
+      // The 60 s retry scheduled the next (120 s) one; recovery cleared it.
+      const next = retryTimers(120_000)
+      expect(next).toHaveLength(1)
+      expect(cleared).toHaveBeenCalledWith(timeout.mock.results[next[0]!]?.value)
+      expect(useSyncStore.getState().lastSyncedAt).toBeInstanceOf(Date)
+      expect(useTaskStore.getState().tasks.map((task) => [task.id, task.title])).toEqual([['task-1', 'Edited while offline']])
+      expect(server.batch).toHaveBeenCalledTimes(1)
+      expect(await getAll(queueGuard())).toEqual([])
+      expect(usePreferencesSyncStore.getState().status).toBe('ready')
+    } finally {
+      unmount()
+      timeout.mockRestore()
+      cleared.mockRestore()
+    }
+  })
+
+  it('keeps applying a healthy calendar’s deltas while another tracked calendar is missing', async () => {
+    engineControl.real = true
+    const server = fakeServer({ trackCursors: true, calendarUids: ['calendar-1', 'calendar-2'] })
+    server.setCalendarEvent('calendar-1', 'event-1', 'Cached event')
+    server.setCalendarEvent('calendar-2', 'event-2', 'Original title')
+    const { unmount } = render(<SyncProvider><div /></SyncProvider>)
+    try {
+      await waitFor(() => expect(useEtebaseStore.getState().isInitialized).toBe(true))
+      const engine = useEtebaseStore.getState().syncEngine
+      expect(visibleDomainState().calendar).toBe('loaded')
+      expect(engine.getStoken('calendar-1')).toBe('calendar-1-cursor')
+      expect(engine.getStoken('calendar-2')).toBe('calendar-2-cursor')
+      const outcome = vi.fn()
+
+      server.transport.missingMetadata.add('calendar-1')
+      server.fetch.mockClear()
+      await act(() => engine.syncNow(outcome))
+
+      server.setCalendarEvent('calendar-2', 'event-2', 'Updated remotely')
+      server.listItems.mockClear()
+      await act(() => engine.syncNow(outcome))
+
+      expect(outcome.mock.calls).toEqual([[false], [false]])
+      expect(server.fetch.mock.calls.filter(([uid]) => uid === 'calendar-1')).toHaveLength(2)
+      expect(server.listItems.mock.calls.filter(([uid]) => uid === 'calendar-2')).toEqual([['calendar-2', 'calendar-2-cursor']])
+      expect(engine.getStoken('calendar-1')).toBe('calendar-1-cursor')
+      expect(engine.getStoken('calendar-2')).toBe('calendar-2-cursor-1')
+      expect(useCalendarStore.getState().events.map(({ id, title }) => [id, title])).toEqual([
+        ['event-1', 'Cached event'], ['event-2', 'Updated remotely'],
+      ])
+      expect(visibleDomainState().calendar).toBe('loaded')
+      expect(useSyncStore.getState()).toMatchObject({ partialLoad: false, partialLoadDomainCount: 0 })
+    } finally {
+      unmount()
+      useEtebaseStore.getState().syncEngine?.stop()
+    }
+  })
+
+  it('shows a report link after Sync now fails to fetch calendar metadata and clears the warning after a healthy poll', async () => {
+    engineControl.real = true
+    const server = fakeServer({ trackCursors: true })
+    server.setCalendarEvent()
+    const previousAuth = useAuthStore.getState().isAuthenticated
+    useAuthStore.setState({ isAuthenticated: true })
+    const mounted = renderWithIntl(<SyncProvider><div onClick={event => {
+      if ((event.target as Element).closest('a')) event.preventDefault()
+    }}><SyncIndicator /><PartialLoadBanner /></div></SyncProvider>)
+    try {
+      await waitFor(() => expect(useEtebaseStore.getState().isInitialized).toBe(true))
+      await waitFor(() => expect(usePreferencesSyncStore.getState().status).toBe('ready'))
+      const engine = useEtebaseStore.getState().syncEngine
+      expect(engine.getStoken('calendar-1')).toBe('calendar-1-cursor')
+      expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+
+      server.transport.failedMetadata.add('calendar-1')
+      server.transport.failedCollections.add('preferences-1')
+      fireEvent.click(mounted.getByRole('button', { name: 'Sync now' }))
+      await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('error'))
+      expect(visibleDomainState()).toEqual({ calendar: 'failed', tasks: 'loaded', contacts: 'loaded', notes: 'loaded' })
+      expect(useSyncStore.getState()).toMatchObject({ partialLoad: true, partialLoadDomainCount: 1 })
+      expect(usePreferencesSyncStore.getState().status).toBe('failed')
+      expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+      expect(engine.getStoken('calendar-1')).toBe('calendar-1-cursor')
+      expect(mounted.getByRole('link', { name: 'Report this problem' })).toHaveAttribute('href', '/settings/report?reason=domain&domains=calendar')
+      await waitFor(async () => {
+        const owner = activityOwner()
+        expect(owner).toBeTruthy()
+        expect((await accessActivityLog(owner!)).entries).toEqual(expect.arrayContaining([
+          expect.objectContaining({ code: 'calendar_load_failed', count: 1 }),
+        ]))
+        expect((await accessReportActivity(owner!)).history).toContainEqual(
+          expect.objectContaining({ kind: 'failed', stage: 'download', reason: 'download_failed', service: 'calendar' }),
+        )
+      })
+      fireEvent.click(mounted.getByRole('link', { name: 'Report this problem' }))
+      window.history.replaceState(null, '', '/settings/report?reason=domain&domains=calendar')
+      const report = renderWithIntl(<ReportProblemPage />)
+      const preview = await report.findByLabelText('Activity log that will be included')
+      const selected = {
+        kind: 'failed', hours_ago: 0, stage: 'download', reason: 'download_failed', service: 'calendar',
+      }
+      expect(preview.textContent).toContain(JSON.stringify(selected, null, 2).split('\n').slice(1, -1).map(line => '  ' + line).join('\n'))
+      expect(preview.textContent).not.toContain('calendar-1')
+
+      server.transport.failedMetadata.clear()
+      server.transport.failedCollections.clear()
+      server.listItems.mockClear()
+      await act(() => engine.syncNow())
+      await waitFor(() => expect(usePreferencesSyncStore.getState().status).toBe('ready'))
+      expect(useSyncStore.getState()).toMatchObject({ syncStatus: 'synced', partialLoad: false, partialLoadDomainCount: 0 })
+      expect(visibleDomainState()).toEqual({ calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: 'loaded' })
+      expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+      expect(server.listItems.mock.calls.filter(([uid]) => uid === 'calendar-1')).toEqual([['calendar-1', undefined]])
+      expect(server.listItems.mock.calls.filter(([uid]) => uid === 'tasks-1')).toEqual([['tasks-1', 'tasks-1-cursor']])
+      expect(server.listItems.mock.calls.filter(([uid]) => uid === 'contacts-1')).toEqual([['contacts-1', 'contacts-1-cursor']])
+      expect(mounted.queryByRole('link', { name: 'Report this problem' })).toBeNull()
+      await waitFor(async () => expect((await accessReportActivity(activityOwner()!)).history).toContainEqual(
+        expect.objectContaining({ kind: 'recovered', stage: 'download', service: 'calendar' }),
+      ))
+      expect(preview.textContent).not.toContain('recovered')
+      report.unmount()
+
+      server.listItems.mockClear()
+      await act(() => engine.syncNow())
+      expect(server.listItems.mock.calls.filter(([uid]) => uid === 'calendar-1')).toEqual([['calendar-1', 'calendar-1-cursor']])
+      expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+    } finally {
+      window.history.replaceState(null, '', '/')
+      mounted.unmount()
+      useEtebaseStore.getState().syncEngine?.stop()
+      useAuthStore.setState({ isAuthenticated: previousAuth })
+    }
+  })
+
+  it('keeps session failure evidence only once the same authenticated generation binds its cache', async () => {
+    fakeServer()
+    coreMock.restoreSession.mockRejectedValueOnce(new Error('synthetic private session detail'))
+    const previousAuth = useAuthStore.getState().isAuthenticated
+    useAuthStore.setState({ isAuthenticated: true })
+    try {
+      await act(() => useEtebaseStore.getState().initialize())
+      expect(activityOwner()).toBeNull()
+      await act(() => useEtebaseStore.getState().initialize())
+      await waitFor(async () => {
+        const { history } = await accessReportActivity(activityOwner()!)
+        expect(history.filter(row => row.stage === 'session')).toEqual([
+          expect.objectContaining({ kind: 'failed', stage: 'session', reason: 'session_failed' }),
+          expect.objectContaining({ kind: 'recovered', stage: 'session' }),
+        ])
+        expect(JSON.stringify(history)).not.toContain('synthetic private session detail')
+      })
+    } finally {
+      useEtebaseStore.getState().syncEngine?.stop()
+      useAuthStore.setState({ isAuthenticated: previousAuth })
+    }
+  })
+
+  it('records an apply failure after a real engine download without including the error or item', async () => {
+    engineControl.real = true
+    const server = fakeServer({ trackCursors: true })
+    server.setCalendarEvent()
+    const previousAuth = useAuthStore.getState().isAuthenticated
+    useAuthStore.setState({ isAuthenticated: true })
+    const mounted = renderWithIntl(<SyncProvider><PartialLoadBanner /></SyncProvider>)
+    try {
+      await waitFor(() => expect(useEtebaseStore.getState().isInitialized).toBe(true))
+      server.setCalendarEvent('calendar-1', 'event-1', 'Synthetic update')
+      server.transport.unreadableItems.add('event-1')
+      const engine = useEtebaseStore.getState().syncEngine
+      await act(() => engine.syncNow())
+      await waitFor(async () => {
+        const { history } = await accessReportActivity(activityOwner()!)
+        expect(history).toContainEqual(expect.objectContaining({
+          kind: 'failed', stage: 'apply', reason: 'apply_failed', service: 'calendar',
+        }))
+        expect(JSON.stringify(history)).not.toMatch(/event-1|synthetic private event/)
+      })
+    } finally {
+      mounted.unmount()
+      useEtebaseStore.getState().syncEngine?.stop()
+      useAuthStore.setState({ isAuthenticated: previousAuth })
+    }
+  })
+
+  it('records a startup parse failure in the history only, with its cause and without content', async () => {
+    const server = fakeServer()
+    server.setContact()
+    const core = await import('@silentsuite/core')
+    const parse = vi.mocked(core.deserializeContact)
+    const original = parse.getMockImplementation()
+    parse.mockImplementation(() => { throw new Error('synthetic private contact') })
+    const previousAuth = useAuthStore.getState().isAuthenticated
+    useAuthStore.setState({ isAuthenticated: true })
+    const mounted = renderWithIntl(<SyncProvider><PartialLoadBanner /></SyncProvider>)
+    try {
+      await waitFor(() => expect(useEtebaseStore.getState().isInitialized).toBe(true))
+      await waitFor(async () => {
+        const { history } = await accessReportActivity(activityOwner()!)
+        expect(history).toContainEqual(expect.objectContaining({
+          kind: 'failed', stage: 'apply', reason: 'apply_failed', service: 'contacts', cause: 'other',
+        }))
+        expect(JSON.stringify(history)).not.toMatch(/synthetic private contact|contact-1/)
+      })
+      // As before, an unapplied startup load marks the list failed, and a guided report does not
+      // select this history row.
+      expect(useEtebaseStore.getState().domainLoadState.contacts).toBe('failed')
+      establishReportSelection('domain', ['contacts'])
+      expect(takeReportSelection('domain')).toBeUndefined()
+    } finally {
+      parse.mockImplementation(original!)
+      mounted.unmount()
+      useEtebaseStore.getState().syncEngine?.stop()
+      useAuthStore.setState({ isAuthenticated: previousAuth })
+    }
+  })
+
+  it('recovers a failed initial calendar snapshot and preference read on the next real engine poll', async () => {
+    engineControl.real = true
+    const server = fakeServer()
+    server.setCalendarEvent()
+    server.transport.failedCollections.add('calendar-1')
+    server.transport.failedCollections.add('preferences-1')
+    const { unmount } = render(<SyncProvider><div /></SyncProvider>)
+    try {
+      await waitFor(() => expect(useEtebaseStore.getState().isInitialized).toBe(true))
+      await waitFor(() => expect(usePreferencesSyncStore.getState().status).toBe('failed'))
+      expect(useSyncStore.getState()).toMatchObject({ partialLoad: true, partialLoadDomainCount: 1 })
+      expect(useCalendarStore.getState().events).toEqual([])
+
+      server.transport.failedCollections.clear()
+      await act(() => useEtebaseStore.getState().syncEngine.syncNow())
+      await waitFor(() => expect(usePreferencesSyncStore.getState().status).toBe('ready'))
+      expect(useSyncStore.getState()).toMatchObject({ partialLoad: false, partialLoadDomainCount: 0 })
+      expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+    } finally {
+      unmount()
+      useEtebaseStore.getState().syncEngine?.stop()
+    }
+  })
+
+  it('recovers failed calendar and preference reads on a successful poll without change events', async () => {
+    const server = fakeServer()
+    server.setCalendarEvent()
+    const { unmount } = render(<SyncProvider><div /></SyncProvider>)
+    try {
+      await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('synced'))
+      await waitFor(() => expect(usePreferencesSyncStore.getState().status).toBe('ready'))
+      expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+
+      server.transport.failedCollections.add('calendar-1')
+      server.transport.failedCollections.add('preferences-1')
+      act(() => useSyncStore.getState().simulateSyncCycle())
+      await waitFor(() => expect(useSyncStore.getState()).toMatchObject({ syncStatus: 'synced', partialLoadDomainCount: 1 }))
+      expect(usePreferencesSyncStore.getState().status).toBe('failed')
+      expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+
+      server.listItems.mockClear()
+      act(() => engineControl.instances[0].reportPollResult(false))
+      expect(server.listItems).not.toHaveBeenCalled()
+
+      server.transport.failedCollections.clear()
+      act(() => {
+        engineControl.instances[0].reportPollResult(true)
+        engineControl.instances[0].reportPollResult(true)
+      })
+      await waitFor(() => expect(useSyncStore.getState().partialLoad).toBe(false))
+      await waitFor(() => expect(usePreferencesSyncStore.getState().status).toBe('ready'))
+      expect(useCalendarStore.getState().events.map((event) => event.id)).toEqual(['event-1'])
+      expect(server.listItems.mock.calls.map(([uid]) => uid).sort()).toEqual(['calendar-1', 'preferences-1'])
+
+      act(() => engineControl.instances[0].reportPollResult(true))
+      expect(server.listItems).toHaveBeenCalledTimes(2)
+    } finally {
+      unmount()
+    }
+  })
+
+})
+
+function ContactTitle({ painted }: { painted: (name: string) => void }) {
+  const name = useContactStore(s => s.contacts.find(c => c.id === '500')?.displayName ?? '')
+  useLayoutEffect(() => { painted(name) }, [name, painted])
+  return <output>{name}</output>
+}
+
+describe('real engine and provider over an in-memory SDK server', () => {
+  it('starts from the last snapshot page, applies a between-snapshot edit and only parses the next changed row', async () => {
+    await resetRealOfflineQueue()
+    await resetDataCache()
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    useSyncStore.setState(useSyncStore.getInitialState(), true)
+    useContactStore.setState({contacts: []})
+    engineControl.real = true
+    const core = await import('@silentsuite/core')
+    const parse = vi.mocked(core.deserializeContact)
+    parse.mockClear()
+    const counts = { full: 0, content: 0 }
+    const contact = (id: number, title: string) => ({
+      uid: String(id), isDeleted: false, etag: title, encryptedItem: {lastEtag: title},
+      getMeta: () => ({}), getContent: async () => {
+        counts.content++
+        return ['BEGIN:VCARD', 'VERSION:3.0', 'FN:' + title, 'N:' + title + ';;;;', 'END:VCARD'].join('\r\n')
+      },
+    })
+    const rows = Array.from({length: 1000}, (_, i) => contact(i, 'Original ' + i))
+    const types = [CALENDAR, TASKS, CONTACTS, NOTES]
+    let revision = 0
+    let pollStart = 0
+    const bookCursors: (string | undefined)[] = []
+    const makeCollection = (uid: string) => typedCollection({uid, getMeta: () => ({name: uid})}, uid)
+    const manager = {
+      list: async (request: string | string[]) => ({data: [request].flat().filter(type => types.includes(type)).map(makeCollection), done: true}),
+      fetch: async (uid: string) => makeCollection(uid),
+      getItemManager: (col: {uid: string}) => ({
+        list: async ({stoken}: {stoken?: string}) => {
+          if (col.uid !== CONTACTS) return {data: [], stoken: 'empty', done: true}
+          bookCursors.push(stoken)
+          if (!stoken) {
+            counts.full++
+            return {data: rows.slice(0, 500), stoken: 'next-page', done: false}
+          }
+          if (stoken === 'next-page') {
+            const last = rows.slice(500)
+            // The other client edits the book after this response has been composed.
+            const baselineRevision = revision
+            if (revision === 0) {
+              rows[500] = contact(500, 'Between snapshot and poll')
+              revision = 1
+            }
+            return {data: last, stoken: 'rev' + baselineRevision, done: true}
+          }
+          pollStart = performance.now()
+          return {data: stoken === 'rev' + revision ? [] : [rows[500]], stoken: 'rev' + revision, done: true}
+        },
+      }),
+    }
+    coreMock.restoreSession.mockResolvedValue({getCollectionManager: () => manager})
+    coreMock.getAccountFingerprint.mockReturnValue(TEST_FINGERPRINT)
+    const commits = new Map<string, number>()
+    const painted = (name: string) => { commits.set(name, performance.now()) }
+    const mounted = render(<SyncProvider><ContactTitle painted={painted}/></SyncProvider>)
+    try {
+      await waitFor(() => expect(mounted.getByText('Between snapshot and poll')).toBeTruthy())
+      await waitFor(() => expect(useEtebaseStore.getState().isInitialized).toBe(true))
+      expect(bookCursors).toEqual([undefined, 'next-page', 'rev0'])
+      expect(parse).toHaveBeenCalledTimes(1001)
+      const engine = useEtebaseStore.getState().syncEngine!
+      const full = counts.full
+      const samples = []
+      const timed = process.env.SS_SYNC_TIMING === '1'
+      for (let i = 0; i < (timed ? 3 : 1); i++) {
+        const name = 'Second client edit ' + i
+        const content = counts.content
+        parse.mockClear()
+        const edited = performance.now()
+        rows[500] = contact(500, name)
+        revision++
+        if (timed) {
+          await waitFor(() => expect(mounted.getByText(name)).toBeTruthy(), {timeout: 35000, interval: 100})
+        } else {
+          await act(async () => { await engine.syncNow() })
+          expect(mounted.getByText(name)).toBeTruthy()
+        }
+        expect(counts.full).toBe(full)
+        expect(counts.content - content).toBe(1)
+        expect(parse).toHaveBeenCalledTimes(1)
+        samples.push({pollToDomMs: commits.get(name)! - pollStart, secondClientToDomMs: commits.get(name)! - edited})
+      }
+      if (timed) process.stdout.write('SYNC_DOM_TIMINGS ' + JSON.stringify(samples) + '\n')
+      await act(async () => { await engine.syncNow() })
+      expect(parse).toHaveBeenCalledTimes(1)
+      expect(counts.full).toBe(full)
+      engine.stop()
+      mounted.unmount()
+      useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+      useContactStore.setState({contacts: []})
+      const priorLists = bookCursors.length
+      const next = render(<SyncProvider><ContactTitle painted={painted}/></SyncProvider>)
+      try {
+        await waitFor(() => expect(useEtebaseStore.getState().isInitialized).toBe(true))
+        expect(bookCursors.slice(priorLists)).toEqual([undefined, 'next-page', 'rev' + revision])
+        expect(counts.full).toBe(full + 1)
+      } finally { next.unmount() }
+    } finally {
+      useEtebaseStore.getState().syncEngine?.stop()
+      mounted.unmount()
+      engineControl.real = false
+    }
+  }, 110000)
 })

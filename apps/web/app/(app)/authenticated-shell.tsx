@@ -1,5 +1,6 @@
 'use client'
 
+import { FreePlanSync } from '@/app/components/free-plan'
 import { useTranslations } from 'next-intl'
 import { Sidebar } from '@/app/components/sidebar'
 import { RightSidebarSlot } from '@/app/components/right-sidebar'
@@ -10,14 +11,23 @@ import { RestoreBlockedBanner } from '@/app/components/restore-blocked-banner'
 import { PartialLoadBanner } from '@/app/components/partial-load-banner'
 import { PendingSyncBanner } from '@/app/components/PendingSyncBanner'
 import { OfflineToast } from '@/app/components/OfflineToast'
+import { ReleaseNotesDialog } from '@/app/components/release-notes-dialog'
 import { ToastContainer } from '@/app/components/Toast'
+import { FeedbackPrompt } from '@/app/components/feedback-prompt'
 import { EmailVerificationBanner } from '@/app/components/EmailVerificationBanner'
 import { SyncProvider } from '@/app/providers/sync-provider'
+import { AndroidReminderProvider } from '@/app/providers/android-reminder-provider'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { IOSReminders } from '@/app/providers/ios-reminders'
 import { NotificationProvider } from '@/app/providers/notification-provider'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { isSelfHosted } from '@/app/lib/self-hosted'
+import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
 
 export default function AuthenticatedShell({ children }: { children: React.ReactNode }) {
+  const Delivery = isAndroidBundle ? AndroidReminderProvider : NotificationProvider
   const t = useTranslations('Navigation')
   const readOnly = useAuthStore((s) => s.isReadOnly())
   const degraded = useAuthStore((s) => s.isDegraded())
@@ -28,8 +38,12 @@ export default function AuthenticatedShell({ children }: { children: React.React
 
   return (
       <SyncProvider key={userId}>
-        <NotificationProvider>
-          <div className="flex h-screen bg-[rgb(var(--background))]">
+        <Delivery>
+          <FreePlanSync />
+          {isIOSStore && <IOSReminders />}
+          {!isAndroidBundle && <ExternalSharingPublisher />}
+          {/* dvh follows the visible window; vh (the window with the URL bar hidden) stays the baseline for engines without dvh. */}
+          <div className="flex h-screen supports-[height:1dvh]:h-dvh bg-[rgb(var(--background))]">
             {/* Skip navigation link for keyboard/screen reader users */}
             <a
               href="#main-content"
@@ -40,7 +54,7 @@ export default function AuthenticatedShell({ children }: { children: React.React
             <Sidebar />
             <div className="flex flex-1 flex-col min-w-0">
               <Header />
-              <EmailVerificationBanner />
+              {!isDesktopBundle && <EmailVerificationBanner />}
               <RestoreBlockedBanner />
               <PartialLoadBanner />
               {!isSelfHosted && degraded && <DegradedModeBanner />}
@@ -52,10 +66,13 @@ export default function AuthenticatedShell({ children }: { children: React.React
             </div>
             <RightSidebarSlot />
             <BottomNav />
-            <OfflineToast />
-            <ToastContainer />
+            <FeedbackPrompt />
+            <ToastContainer>
+              <OfflineToast />
+            </ToastContainer>
+            <ReleaseNotesDialog />
           </div>
-        </NotificationProvider>
+        </Delivery>
       </SyncProvider>
   )
 }

@@ -91,7 +91,8 @@ class BirthdayGenerationFenceRuntimeTest {
         var primary: Throwable? = null
         try {
             // Server side, through the pinned SDK: one private active Birthdays calendar holding a
-            // generated leftover and an ordinary event, and no address book at all.
+            // generated leftover and an ordinary event, and no address book at all. Its active marker is what turns
+            // Birthdays on: the sync's collection refresh publishes it to the account's cache before the hook runs.
             val colMgr = server.collectionManager
             val calendar = colMgr.create(Constants.ETEBASE_TYPE_CALENDAR, ItemMetadata().apply { this.name = "Birthdays" }, MARKER_ACTIVE)
             colMgr.upload(calendar)
@@ -108,8 +109,6 @@ class BirthdayGenerationFenceRuntimeTest {
             HttpClient.testInterceptor = fake
             check(manager.addAccountExplicitly(Account(name, type), null, Bundle().apply {
                 putString(AccountSettings.KEY_CREATION_ID, oldGeneration)
-                // The experimental Birthdays calendar is a per-account opt-in, off by default.
-                putString(AccountSettings.KEY_BIRTHDAYS_ENABLED, "true")
             }))
             val original = checkNotNull(currentRow(name, type)) { "the original row is listed" }
             assertEquals("the original row carries its generation from creation", oldGeneration,
@@ -117,7 +116,7 @@ class BirthdayGenerationFenceRuntimeTest {
             for (authority in TaskProvider.TASK_PROVIDERS.map { it.authority } + CalendarContract.AUTHORITY) {
                 ContentResolver.setIsSyncable(original, authority, 0)
             }
-            ContentResolver.setIsSyncable(original, App.addressBooksAuthority, 1)
+            awaitSyncManagerKnows(original)
             AccountSettings.setUserData(manager, original, URI(fake.baseUrl), username)
             AccountSettings(context, original).etebaseSession = session
             assertEquals("the original's stored username is the SDK user", username, AccountSettings(context, original).username())
@@ -154,14 +153,18 @@ class BirthdayGenerationFenceRuntimeTest {
             assertTrue("the original generation's row was removed", removeExactGeneration(name, type, oldGeneration))
             check(manager.addAccountExplicitly(Account(name, type), null, Bundle().apply {
                 putString(AccountSettings.KEY_CREATION_ID, newGeneration)
-                // The experimental Birthdays calendar is a per-account opt-in, off by default.
-                putString(AccountSettings.KEY_BIRTHDAYS_ENABLED, "true")
                 putString(AccountSettings.KEY_SETTINGS_VERSION, AccountSettings.CURRENT_VERSION.toString())
             }))
             val replacement = checkNotNull(currentRow(name, type)) { "the replacement row is listed" }
             assertEquals("the replacement row carries its generation from creation", newGeneration,
                 manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
+            // The always-syncable adapter can still be initializing a newly added row.
+            // Keep this wait well inside the held request's 60 s lifetime.
+            waitUntil("address books to initialize for the replacement", timeoutMillis = 10_000) {
+                ContentResolver.getIsSyncable(replacement, App.addressBooksAuthority) >= 0
+            }
             for (authority in adapterAuthorities) ContentResolver.setIsSyncable(replacement, authority, 0)
+            val afterDisable = ContentResolver.getIsSyncable(replacement, App.addressBooksAuthority)
             val new = store.identity(replacement, newGeneration)
             assertEquals("the replacement's status identity is its generation's", new, store.identity(replacement))
             assertNotEquals("the two generations have distinct status identities", old, new)
@@ -176,6 +179,7 @@ class BirthdayGenerationFenceRuntimeTest {
             assertTrue("nothing was written into the calendar before the release",
                 fake.requests.none { it.substringBefore('?') == transactionPath })
             assertEquals("no upload before the release", depsAtRelease, fake.uploadDeps.size)
+            val beforeRelease = ContentResolver.getIsSyncable(replacement, App.addressBooksAuthority)
             hold.release()
             waitUntil("the original generation's parent run to close its attempt", diagnostics = { statusDiagnostics(old) }) {
                 store.status(old, SyncStatusStore.Service.CONTACTS).activeAttemptId == null
@@ -190,8 +194,7 @@ class BirthdayGenerationFenceRuntimeTest {
                 manager.getUserData(replacementNow, AccountSettings.KEY_CREATION_ID))
             assertEquals("the replacement's contacts status is untouched", SyncStatusStore.Status(),
                 store.status(new, SyncStatusStore.Service.CONTACTS))
-            assertEquals("the replacement stays unsyncable for address books", 0,
-                ContentResolver.getIsSyncable(replacementNow, App.addressBooksAuthority))
+            val afterRun = ContentResolver.getIsSyncable(replacementNow, App.addressBooksAuthority)
 
             val itemMgr = colMgr.getItemManager(colMgr.fetch(calendar.uid))
             assertFalse("GENERATION_FENCE: nothing is written after the generation was replaced",
@@ -206,6 +209,8 @@ class BirthdayGenerationFenceRuntimeTest {
             assertEquals("the calendar root did not move", rootBefore, after.etag)
             assertEquals("the active marker is kept", MARKER_ACTIVE, String(after.content, Charsets.UTF_8))
             assertEquals("no collection is created or removed", collections, fake.collectionUids())
+            assertEquals("the replacement stays unsyncable for address books " +
+                "[afterDisable=$afterDisable beforeRelease=$beforeRelease]", 0, afterRun)
         } catch (t: Throwable) {
             primary = t
         }
@@ -272,7 +277,8 @@ class BirthdayGenerationFenceRuntimeTest {
         val holds = ArrayList<FakeEtebaseServer.Hold>()
         var primary: Throwable? = null
         try {
-            // Server side, through the pinned SDK: the parent hook's fixture.
+            // Server side, through the pinned SDK: the parent hook's fixture. Its active marker turns Birthdays on once
+            // the sync's collection refresh has published it to the account's cache.
             val colMgr = server.collectionManager
             val calendar = colMgr.create(Constants.ETEBASE_TYPE_CALENDAR, ItemMetadata().apply { this.name = "Birthdays" }, MARKER_ACTIVE)
             colMgr.upload(calendar)
@@ -290,8 +296,6 @@ class BirthdayGenerationFenceRuntimeTest {
             HttpClient.testInterceptor = fake
             check(manager.addAccountExplicitly(Account(name, type), null, Bundle().apply {
                 putString(AccountSettings.KEY_CREATION_ID, generation)
-                // The experimental Birthdays calendar is a per-account opt-in, off by default.
-                putString(AccountSettings.KEY_BIRTHDAYS_ENABLED, "true")
             }))
             val row = checkNotNull(currentRow(name, type)) { "the account row is listed" }
             assertEquals("the row carries its generation from creation", generation,
@@ -299,7 +303,7 @@ class BirthdayGenerationFenceRuntimeTest {
             for (authority in TaskProvider.TASK_PROVIDERS.map { it.authority } + CalendarContract.AUTHORITY) {
                 ContentResolver.setIsSyncable(row, authority, 0)
             }
-            ContentResolver.setIsSyncable(row, App.addressBooksAuthority, 1)
+            awaitSyncManagerKnows(row)
             AccountSettings.setUserData(manager, row, URI(fake.baseUrl), username)
             AccountSettings(context, row).etebaseSession = session
             assertEquals("the stored username is the SDK user", username, AccountSettings(context, row).username())
@@ -449,6 +453,20 @@ class BirthdayGenerationFenceRuntimeTest {
         itemMgr.batch(arrayOf(item))
         return item
     }
+
+    /**
+     * Waits until the platform's sync manager knows the new account. It learns of accounts from the
+     * accounts-changed broadcast, and a manual request whose job starts before then is dropped without
+     * a sync and is not retried ("account doesn't exist" in a verbose SyncManager log). The address-books
+     * adapter is always syncable: once the sync manager knows the account, it sets the account's unknown
+     * state to syncable, asynchronously (SyncManager.scheduleSync, after the adapter's
+     * onUnsyncableAccount). Nothing requests a sync, turns on automatic sync or sets the authority
+     * syncable for the account before this wait, so that write shows the sync manager knows it.
+     */
+    private fun awaitSyncManagerKnows(account: Account) =
+        waitUntil("the sync manager to know the account") {
+            ContentResolver.getIsSyncable(account, App.addressBooksAuthority) > 0
+        }
 
     /** Content-free state of one generation's CONTACTS status, for a timeout message only. */
     private fun statusDiagnostics(identity: SyncStatusStore.MainIdentity): String = try {

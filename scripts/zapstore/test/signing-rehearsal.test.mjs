@@ -15,7 +15,7 @@ import { bytesToHex, conversationKey, decrypt, encrypt, hexToBytes } from '../li
 import { BunkerConversation, KIND_NOSTR_CONNECT, MAX_UPLOAD_AUTH_LIFETIME_SECONDS, READ_ONLY_METHODS, requireUploadAuthTemplate, UPLOAD_AUTH_METHODS } from '../lib/nip46.mjs'
 import { rehearseUploadAuthorization, unpreimageableHash, uploadAuthTemplate } from '../lib/upload-auth.mjs'
 import { runSigningRehearsal, verifySignedReleaseSet } from '../lib/signing-rehearsal.mjs'
-import { requireManualRehearsal, requireManualSigningRehearsal, requireProtectedSchedule, SIGNING_REHEARSAL_WORKFLOW_PATH } from '../lib/dispatch.mjs'
+import { requireManualRehearsal, requireManualSigningRehearsal, requireProtectedAutomaticRun, SIGNING_REHEARSAL_WORKFLOW_PATH } from '../lib/dispatch.mjs'
 import { eventId, verifyEvent } from '../lib/nostr.mjs'
 import { zspArgs, zspEnv } from '../lib/zsp.mjs'
 
@@ -41,11 +41,12 @@ function signAs(event, sec) {
 // ---------------------------------------------------------------- admission
 
 test('signing rehearsal admission: only a main workflow_dispatch of its own file; other admissions refuse it', () => {
-  const repository = 'silent-suite/silentsuite'
+  const repository = 'silentsuite-io/silentsuite'
   const sha = 'c'.repeat(40)
   const base = { eventName: 'workflow_dispatch', ref: 'refs/heads/main', workflowRef: `${repository}/${SIGNING_REHEARSAL_WORKFLOW_PATH}@refs/heads/main`, sha, workflowSha: sha, repository }
   assert.deepEqual(requireManualSigningRehearsal(base), { revision: sha })
   const refusals = [
+    [{ eventName: 'workflow_run' }, /is not workflow_dispatch/],
     [{ eventName: 'schedule' }, /is not workflow_dispatch/],
     [{ eventName: 'repository_dispatch' }, /is not workflow_dispatch/],
     [{ ref: 'refs/heads/feat' }, /is not refs\/heads\/main/],
@@ -58,7 +59,7 @@ test('signing rehearsal admission: only a main workflow_dispatch of its own file
   ]
   for (const [override, pattern] of refusals) assert.throws(() => requireManualSigningRehearsal({ ...base, ...override }), pattern, JSON.stringify(override))
   assert.throws(() => requireManualRehearsal(base), /GITHUB_WORKFLOW_REF/, 'the assessment rehearsal refuses the signing file')
-  assert.throws(() => requireProtectedSchedule({ ...base, eventName: 'schedule' }), /zapstore-publish\.yml/, 'the scheduled admission refuses the signing file')
+  assert.throws(() => requireProtectedAutomaticRun({ ...base, eventName: 'schedule' }), /zapstore-publish\.yml/, 'the scheduled admission refuses the signing file')
 })
 
 function run(command, extraArgs = [], env = {}) {
@@ -74,8 +75,8 @@ test('cli admit-signing-rehearsal emits only the revision; select-signing-releas
   const git = (...a) => execFileSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example' } })
   git('init', '-q'); writeFileSync(join(dir, 'a.txt'), 'a\n'); git('add', 'a.txt'); git('commit', '-q', '-m', 'one')
   const head = git('rev-parse', 'HEAD').trim()
-  const ref = `silent-suite/silentsuite/${SIGNING_REHEARSAL_WORKFLOW_PATH}@refs/heads/main`
-  const base = { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'silent-suite/silentsuite', GITHUB_WORKFLOW_REF: ref, GITHUB_SHA: head, GITHUB_WORKFLOW_SHA: head }
+  const ref = `silentsuite-io/silentsuite/${SIGNING_REHEARSAL_WORKFLOW_PATH}@refs/heads/main`
+  const base = { GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', GITHUB_REPOSITORY: 'silentsuite-io/silentsuite', GITHUB_WORKFLOW_REF: ref, GITHUB_SHA: head, GITHUB_WORKFLOW_SHA: head }
   const ok = run('admit-signing-rehearsal', ['--workspace', dir], { ...base, ZAPSTORE_AUTOMATION_ENABLED: 'enabled' })
   assert.equal(ok.status, 0, ok.stderr)
   assert.equal(ok.outputs, `revision=${head}\n`)

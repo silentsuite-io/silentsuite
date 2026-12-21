@@ -8,10 +8,11 @@ import { splitCalendarItem, generateRetainedComponent, foldRetainedLine, topLeve
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
-import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
+import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar/shown'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
+import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { isSnapshotApplied, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
@@ -129,21 +130,10 @@ function buildCalendarIcs(vcomponents: string[]): string {
   ].join('\r\n')
 }
 
-/** UTF-8 byte order mark. The serializer emits vCard 3.0, which (unlike 4.0)
- * does not imply a charset; a downloaded file has no MIME charset either, so
- * some importers guess a legacy encoding. The BOM is an in-band UTF-8 hint
- * added only to exported files — never to individual cards or synced data. */
-const UTF8_BOM = new Uint8Array([0xef, 0xbb, 0xbf])
-
-/** Build the bytes of a multi-card .vcf file: UTF-8 BOM, then each card
- * terminated by CRLF as the vCard grammar requires. No cards → empty file. */
+// Apple Contacts rejects a leading UTF-8 BOM before BEGIN:VCARD.
+// Use the same CRLF-terminated UTF-8 bytes for downloads and ZIP entries.
 function buildContactsVcf(vcomponents: string[]): Uint8Array {
-  if (vcomponents.length === 0) return new Uint8Array(0)
-  const body = new TextEncoder().encode(vcomponents.map((card) => `${card}\r\n`).join(''))
-  const bytes = new Uint8Array(UTF8_BOM.length + body.length)
-  bytes.set(UTF8_BOM)
-  bytes.set(body, UTF8_BOM.length)
-  return bytes
+  return new TextEncoder().encode(vcomponents.map((card) => `${card}\r\n`).join(''))
 }
 
 /** Serialize each item independently and skip the ones that throw, so a single
@@ -243,9 +233,11 @@ export default function ExportPage() {
   const tNotes = useTranslations('Notes')
   const tasks = useTaskStore((s) => s.tasks)
   const contacts = useContactStore((s) => s.contacts)
-  const events = useCalendarStore((s) => s.events)
+  // What the user sees is what exports: nothing from a hidden Birthdays calendar, and only
+  // generated birthdays from an active one.
+  const events = useShownEventsOf(useCalendarStore((s) => s.events))
 
-  const calendars = useCalendarListStore((s) => s.calendars)
+  const calendars = useShownCalendars()
   const taskLists = useTaskListStore((s) => s.lists)
   const contactLists = useContactListStore((s) => s.lists)
 
@@ -255,15 +247,17 @@ export default function ExportPage() {
   const itemTypeMap = useEtebaseStore((s) => s.itemTypeMap)
   const itemCollectionMap = useEtebaseStore((s) => s.itemCollectionMap)
   const notebookLists = useNotebookStore((s) => s.lists)
+  const defaultNotebookId = useNotebookStore((s) => s.activeListId)
   const queuedChanges = useSyncStore((s) => s.pendingQueueCount + s.failedQueueCount + s.heldQueueCount)
 
   const notebooks = useMemo(() => {
     const names = new Map(notebookLists.map((list) => [list.id, list.name]))
-    return (noteCollections as { uid: string }[]).map((collection) => ({
+    const listed = (noteCollections as { uid: string }[]).map((collection) => ({
       id: collection.uid,
       name: names.get(collection.uid) ?? '',
     }))
-  }, [noteCollections, notebookLists])
+    return sortNotebooksForDisplay(listed, defaultNotebookId)
+  }, [noteCollections, notebookLists, defaultNotebookId])
   const hasNotebooks = notebooks.length > 0
 
   // The counts shown come from the items this device listed. The export lists

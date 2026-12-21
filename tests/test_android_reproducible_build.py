@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import json
 import re
+import runpy
 import subprocess
 import sys
 import zipfile
@@ -32,6 +34,11 @@ ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = ROOT / "android/scripts/reproducible-build-contract.sh"
 CONSCRYPT_SCRIPT = ROOT / "android/scripts/build-conscrypt-android-r28.sh"
 ETEBASE_SCRIPT = ROOT / "android/scripts/build-etebase-client-16kb.sh"
+ETEBASE_RS_PATCH = ROOT / "android/scripts/etebase-rs-chunk-index.patch"
+ETEBASE_RS_MAC_PATCH = ROOT / "android/scripts/etebase-rs-collection-mac.patch"
+ETEBASE_JAVA_MAC_PATCH = ROOT / "android/scripts/etebase-java-collection-mac.patch"
+APP_COLLECTION_CRYPTO = ROOT / "android/app/src/main/java/com/etebase/client/CollectionCrypto.java"
+ETEBASE_RS_PATCH_TESTS = ROOT / "android/scripts/test-etebase-rs-patch.sh"
 COMPARISON = ROOT / "scripts/verify-android-build-reproducibility.py"
 BOUNDARY_CHECKER = ROOT / "scripts/check-android-signing-boundary.py"
 ROOT_GRADLE = ROOT / "android/build.gradle"
@@ -43,6 +50,7 @@ PINNED_JDK_JAVA_VERSION = "17.0.20.1"
 PINNED_JDK_IMPLEMENTOR_VERSION = "Temurin-17.0.20.1+1"
 PINNED_RUST_TOOLCHAIN = "1.98.0"
 PINNED_FLAPIGEN_COMMIT = "d2fbb9bd8ecb4ead986c295bffcfe889d9f47e8c"
+PINNED_ETEBASE_RS_COMMIT = "b3aad3e01fd602f3547e0af82d3bf1b5701b79a2"
 CANONICAL_ROOT = "/tmp/silentsuite-reproducible-build"
 VIRTUAL_ROOT = "/silentsuite-build"
 REBUILD_JOB = "rebuild-fdroid-environment"
@@ -463,8 +471,8 @@ def test_etebase_build_pins_the_rust_toolchain_and_remaps_every_host_path():
     assert 'ss_prefix_map_pairs "$NDK_DIR" "$CARGO_HOME" "$ETEBASE_SOURCE"' in script
     # The cc crate reads the hyphenated target spelling, which is not a shell
     # identifier and therefore cannot be `export`ed.
-    assert '"CFLAGS_$target=${CC_PREFIX_FLAGS[*]}"' in script
-    assert '"TARGET_CFLAGS=${CC_PREFIX_FLAGS[*]}"' in script
+    assert '"CFLAGS_$target=${CC_PREFIX_FLAGS[*]} $clang_target"' in script
+    assert '"TARGET_CFLAGS=${CC_PREFIX_FLAGS[*]} $clang_target"' in script
 
 
 def test_etebase_rustflags_are_reversed_because_rustc_keeps_the_last_match():
@@ -529,6 +537,348 @@ def test_etebase_flapigen_patch_fails_closed_when_the_cache_moves(tmp_path: Path
 
     assert result.returncode != 0
     assert "no longer known to be ordered" in result.stderr
+
+
+# ── Etebase: the etebase-rs chunk-index fix (etebase-rs #52) ─────────────
+
+
+def etebase_rs_fixture(tmp_path: Path, commit: str) -> Path:
+    source = tmp_path / "etebase-java"
+    source.mkdir()
+    (source / "Cargo.toml").write_text(
+        '[dependencies]\n'
+        f'etebase = {{ git = "https://github.com/etesync/etebase-rs", rev = "{commit}", default-features = false }}\n'
+        '\n[patch."https://github.com/tasn/flapigen-rs"]\n'
+        'flapigen = { path = "/flapigen/macroslib" }\n',
+        encoding="utf-8",
+    )
+    (source / "Cargo.lock").write_text(
+        '[[package]]\nname = "etebase"\nversion = "0.1.0"\n'
+        f'source = "git+https://github.com/etesync/etebase-rs?rev={PINNED_ETEBASE_RS_COMMIT}#{PINNED_ETEBASE_RS_COMMIT}"\n'
+        '\n[[package]]\nname = "log"\n',
+        encoding="utf-8",
+    )
+    return source
+
+
+def test_etebase_build_applies_the_etebase_rs_fix_before_building():
+    script = read(ETEBASE_SCRIPT)
+
+    assert f'ETEBASE_RS_EXPECTED_COMMIT="{PINNED_ETEBASE_RS_COMMIT}"' in script
+    assert 'if [[ "$etebase_rs_commit" != "$ETEBASE_RS_EXPECTED_COMMIT" ]]; then' in script
+    assert 'if [[ "$etebase_rs_patch_sha256" != "$ETEBASE_RS_PATCH_SHA256" ]]; then' in script
+    apply = script.index('git -C "$ETEBASE_RS_SOURCE" apply "$ETEBASE_RS_PATCH"')
+    assert script.index('if [[ "$etebase_rs_patch_sha256"') < apply
+    assert apply < script.index('cargo "+$SILENTSUITE_RELEASE_RUST_TOOLCHAIN" build')
+    # The dependency is redirected to the patched checkout, still built --locked.
+    assert '[patch."https://github.com/etesync/etebase-rs"]' in script
+
+
+def test_etebase_build_rebuilds_every_shipped_abi():
+    """The fix has to reach 32-bit devices too, not only the 16 KB-bound 64-bit ABIs."""
+    script = read(ETEBASE_SCRIPT)
+
+    assert "ABIS=(arm64-v8a armeabi-v7a x86 x86_64)" in script
+    assert "TARGETS=(aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android)" in script
+    assert (
+        "CLANGS=(aarch64-linux-android21-clang armv7a-linux-androideabi21-clang "
+        "i686-linux-android21-clang x86_64-linux-android21-clang)"
+    ) in script
+
+
+def test_etebase_c_flags_end_with_the_ndk_wrappers_own_target():
+    """cc 1.0.58 knows the r21 wrapper names only and adds a bare --target for
+    the r28 32-bit ones, which drops API level 21. The wrapper's own target has
+    to come last in the flags the crate appends after its own."""
+    script = read(ETEBASE_SCRIPT)
+
+    assert 'clang_target="--target=${clang%-clang}"' in script
+    for name in ("CFLAGS_$target", "CFLAGS_$target_underscored", "TARGET_CFLAGS"):
+        assert f'"{name}=${{CC_PREFIX_FLAGS[*]}} $clang_target" \\' in script
+    expansion = subprocess.run(
+        ["bash", "-c", 'for clang in "$@"; do echo "--target=${clang%-clang}"; done', "bash",
+         "armv7a-linux-androideabi21-clang", "i686-linux-android21-clang"],
+        check=True, capture_output=True, text=True,
+    )
+    assert expansion.stdout.split() == [
+        "--target=armv7a-linux-androideabi21",
+        "--target=i686-linux-android21",
+    ]
+
+
+def test_etebase_rs_patch_matches_the_hash_the_build_checks():
+    pinned = re.findall(r'^ETEBASE_RS_PATCH_SHA256="([0-9a-f]{64})"$', read(ETEBASE_SCRIPT), re.M)
+
+    assert pinned == [hashlib.sha256(ETEBASE_RS_PATCH.read_bytes()).hexdigest()]
+
+
+@pytest.mark.parametrize(
+    ("patch", "pin"),
+    [(ETEBASE_RS_MAC_PATCH, "ETEBASE_RS_MAC_PATCH_SHA256"), (ETEBASE_JAVA_MAC_PATCH, "ETEBASE_JAVA_MAC_PATCH_SHA256")],
+)
+def test_etebase_collection_mac_patches_match_the_hashes_the_build_checks(patch: Path, pin: str):
+    pinned = re.findall(rf'^{pin}="([0-9a-f]{{64}})"$', read(ETEBASE_SCRIPT), re.M)
+
+    assert pinned == [hashlib.sha256(patch.read_bytes()).hexdigest()]
+
+
+def test_etebase_build_applies_the_collection_mac_patches_after_the_fix_and_before_building():
+    script = read(ETEBASE_SCRIPT)
+
+    fix = script.index('git -C "$ETEBASE_RS_SOURCE" apply "$ETEBASE_RS_PATCH"')
+    rs_check = script.index('require_sha256 "$ETEBASE_RS_MAC_PATCH" "$ETEBASE_RS_MAC_PATCH_SHA256"')
+    rs_apply = script.index('git -C "$ETEBASE_RS_SOURCE" apply "$ETEBASE_RS_MAC_PATCH"')
+    java_check = script.index('require_sha256 "$ETEBASE_JAVA_MAC_PATCH" "$ETEBASE_JAVA_MAC_PATCH_SHA256"')
+    java_apply = script.index('git -C "$ETEBASE_SOURCE" apply "$ETEBASE_JAVA_MAC_PATCH"')
+    build = script.index('cargo "+$SILENTSUITE_RELEASE_RUST_TOOLCHAIN" build')
+    assert fix < rs_check < rs_apply < java_check < java_apply < build
+
+
+def test_etebase_rs_collection_mac_patch_adds_the_mac_and_carries_its_tests():
+    patch = read(ETEBASE_RS_MAC_PATCH)
+
+    assert re.findall(r"^diff --git a/(\S+) b/", patch, re.M) == ["src/encrypted_models.rs", "src/service.rs"]
+    assert "+    pub fn calculate_mac(&self, msg: &[u8]) -> Result<Vec<u8>> {\n+        self.0.calculate_mac(msg)" in patch
+    assert "+    pub fn calculate_mac(&self, msg: &[u8]) -> Result<Vec<u8>> {\n+        self.cm.calculate_mac(msg)" in patch
+    tests = re.findall(r"^\+    fn (\w+)\(\) \{$", patch, re.M)
+    assert tests == ["calculate_mac_matches_etebase_js", "calculate_mac_does_not_depend_on_the_version"]
+    assert patch.count("+    #[test]\n") == len(tests)
+    assert "run_patch_tests collection_mac_tests 2" in read(ETEBASE_RS_PATCH_TESTS)
+    # The same label the web client pins with (packages/core/src/etebase/collection-key-pins.ts).
+    assert 'const LABEL: &[u8] = b"silentsuite.collection-key-pin.v1";' in patch
+    assert "'silentsuite.collection-key-pin.v1'" in read(ROOT / "packages/core/src/etebase/collection-key-pins.ts")
+    # LGPL-2.1 section 2(b): each changed file says it was changed, and when.
+    assert patch.count("+// Changed for SilentSuite on 2026-12-09 (android/scripts/etebase-rs-collection-mac.patch):") == 2
+
+
+def test_etebase_java_collection_mac_patch_binds_the_class_the_app_carries():
+    patch = read(ETEBASE_JAVA_MAC_PATCH)
+
+    assert re.findall(r"^diff --git a/(\S+) b/", patch, re.M) == ["src/java_glue.rs.in"]
+    assert "+foreign_class!(class CollectionCrypto {" in patch
+    assert "+    fn collection_calculate_mac(col: &Collection, message: &[u8]) -> Result<Vec<u8>>; alias calculateMac;" in patch
+    assert "+// Changed for SilentSuite on 2026-12-09 (android/scripts/etebase-java-collection-mac.patch):" in patch
+    carried = read(APP_COLLECTION_CRYPTO)
+    assert carried.startswith("package com.etebase.client;\n")
+    assert "private static native byte[] do_calculateMac(long col, byte[] message);" in carried
+
+
+GENERATED_COLLECTION_CRYPTO = """// Automatically generated by flapigen
+package com.etebase.client;
+import androidx.annotation.NonNull;
+
+public final class CollectionCrypto {
+
+    public static byte [] calculateMac(@NonNull Collection col, @NonNull byte [] message) {
+        long a0 = col.mNativeObj;
+        byte [] ret = do_calculateMac(a0, message);
+        JNIReachabilityFence.reachabilityFence1(col);
+        return ret;
+    }
+    private static native byte [] do_calculateMac(long col, byte [] message);
+
+    private CollectionCrypto() {}
+}"""
+
+
+def test_etebase_build_accepts_the_apps_copy_of_the_generated_native_method(tmp_path: Path):
+    check = block_containing(read(ETEBASE_SCRIPT), "the binding declares")
+    generated = tmp_path / "CollectionCrypto.java"
+    generated.write_text(GENERATED_COLLECTION_CRYPTO, encoding="utf-8")
+
+    result = run_block(check, str(generated), str(APP_COLLECTION_CRYPTO))
+
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("declaration", "error"),
+    [
+        ("private static native byte [] do_calculateMac(long col, long message);", "but the binding declares"),
+        ("private static native byte [] do_calculateMac(long col);", "but the binding declares"),
+        ("", "expected one native do_calculateMac"),
+    ],
+)
+def test_etebase_build_refuses_an_app_copy_that_differs_from_the_binding(tmp_path: Path, declaration: str, error: str):
+    check = block_containing(read(ETEBASE_SCRIPT), "the binding declares")
+    generated = tmp_path / "CollectionCrypto.java"
+    generated.write_text(GENERATED_COLLECTION_CRYPTO.replace(
+        "private static native byte [] do_calculateMac(long col, byte [] message);", declaration), encoding="utf-8")
+
+    result = run_block(check, str(generated), str(APP_COLLECTION_CRYPTO))
+
+    assert result.returncode != 0
+    assert error in result.stderr
+
+
+def test_etebase_rs_patch_fixes_the_write_and_the_read_and_carries_its_tests():
+    patch = read(ETEBASE_RS_PATCH)
+
+    assert re.findall(r"^diff --git a/(\S+) b/", patch, re.M) == ["src/encrypted_models.rs"]
+    # Write: no index is overwritten at a shuffled position; every original
+    # position maps to its chunk among the kept ones.
+    assert "-                            indices[i] = *previous_index;" in patch
+    assert "+                .map(|shuffled_index| kept_indices[shuffled_index])" in patch
+    # Read: an index outside the stored chunks is an error.
+    assert "-                        .map(|index| &decrypted_chunks[index])" in patch
+    assert '+                            None => return Err(Error::Encryption("Got an invalid chunk index")),' in patch
+    tests = re.findall(r"^\+    fn (\w+)\(\) \{$", patch, re.M)
+    assert tests == [
+        "repeated_chunks_are_read_back",
+        "repeated_chunks_point_at_one_stored_chunk",
+        "content_without_repeated_chunks_is_unchanged",
+        "invalid_chunk_index_is_an_error",
+    ]
+    assert patch.count("+    #[test]\n") == len(tests)
+    assert "run_patch_tests chunk_index_tests 4" in read(ETEBASE_RS_PATCH_TESTS)
+    # LGPL-2.1 section 2(b): the changed file says it was changed, and when.
+    assert " // SPDX-License-Identifier: LGPL-2.1-only\n+//\n+// Changed for SilentSuite on 2026-12-07" in patch
+
+
+def test_etebase_rs_redirect_points_cargo_at_the_patched_checkout(tmp_path: Path):
+    redirect = block_containing(read(ETEBASE_SCRIPT), "already patches etebase-rs")
+    source = etebase_rs_fixture(tmp_path, PINNED_ETEBASE_RS_COMMIT)
+    patched = tmp_path / "etebase-rs"
+
+    result = run_block(redirect, str(patched), str(source), PINNED_ETEBASE_RS_COMMIT)
+
+    assert result.returncode == 0, result.stderr
+    manifest = read(source / "Cargo.toml")
+    assert manifest.endswith(f'\n[patch."https://github.com/etesync/etebase-rs"]\netebase = {{ path = "{patched}" }}\n')
+    assert '[patch."https://github.com/tasn/flapigen-rs"]' in manifest
+    lock = read(source / "Cargo.lock")
+    assert "etesync/etebase-rs" not in lock
+    assert 'name = "etebase"\nversion = "0.1.0"\n\n[[package]]\nname = "log"\n' in lock
+
+
+def test_etebase_rs_redirect_fails_closed_when_the_pin_moves(tmp_path: Path):
+    redirect = block_containing(read(ETEBASE_SCRIPT), "already patches etebase-rs")
+    source = etebase_rs_fixture(tmp_path, "0" * 40)
+    manifest_before = read(source / "Cargo.toml")
+    lock_before = read(source / "Cargo.lock")
+
+    result = run_block(redirect, str(tmp_path / "etebase-rs"), str(source), PINNED_ETEBASE_RS_COMMIT)
+
+    assert result.returncode != 0
+    assert "expected exactly one pinned etebase-rs dependency" in result.stderr
+    assert read(source / "Cargo.toml") == manifest_before
+    assert read(source / "Cargo.lock") == lock_before
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ("lock", "expected exactly one locked etebase-rs source"),
+        ("manifest", "the upstream manifest already patches etebase-rs"),
+    ],
+)
+def test_etebase_rs_redirect_leaves_both_files_alone_when_it_refuses(tmp_path: Path, change: str, error: str):
+    redirect = block_containing(read(ETEBASE_SCRIPT), "already patches etebase-rs")
+    source = etebase_rs_fixture(tmp_path, PINNED_ETEBASE_RS_COMMIT)
+    if change == "lock":
+        lock = source / "Cargo.lock"
+        lock.write_text(read(lock).replace(f"?rev={PINNED_ETEBASE_RS_COMMIT}#", "?rev=" + "0" * 40 + "#"), encoding="utf-8")
+    else:
+        manifest = source / "Cargo.toml"
+        manifest.write_text(read(manifest) + '\n[patch."https://github.com/etesync/etebase-rs"]\n', encoding="utf-8")
+    manifest_before = read(source / "Cargo.toml")
+    lock_before = read(source / "Cargo.lock")
+
+    result = run_block(redirect, str(tmp_path / "etebase-rs"), str(source), PINNED_ETEBASE_RS_COMMIT)
+
+    assert result.returncode != 0
+    assert error in result.stderr
+    assert read(source / "Cargo.toml") == manifest_before
+    assert read(source / "Cargo.lock") == lock_before
+
+
+ETEBASE_FIX_MARKER = b"Got an invalid chunk index"
+ETEBASE_MAC_EXPORT = b"Java_com_etebase_client_CollectionCrypto_do_1calculateMac"
+REBUILT = ETEBASE_FIX_MARKER + b" " + ETEBASE_MAC_EXPORT
+
+
+def etebase_repack_fixture(tmp_path: Path, rebuilt: dict[str, bytes]) -> tuple[Path, Path, Path]:
+    original = tmp_path / "client-2.3.2.aar"
+    with zipfile.ZipFile(original, "w") as archive:
+        archive.writestr("classes.jar", b"classes")
+        for abi in ("arm64-v8a", "armeabi-v7a", "x86", "x86_64"):
+            archive.writestr(f"jni/{abi}/libetebase_android.so", b"upstream " + abi.encode())
+    native = tmp_path / "native"
+    for abi, payload in rebuilt.items():
+        (native / "jni" / abi).mkdir(parents=True)
+        (native / "jni" / abi / "libetebase_android.so").write_bytes(payload)
+    return original, native, tmp_path / "out.aar"
+
+
+def test_etebase_repack_replaces_every_shipped_copy_with_a_fixed_one(tmp_path: Path):
+    repack = block_containing(read(ETEBASE_SCRIPT), "built without the etebase-rs fix")
+    abis = ("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+    original, native, out = etebase_repack_fixture(
+        tmp_path, {abi: b"elf " + abi.encode() + b" " + REBUILT for abi in abis}
+    )
+
+    result = run_block(repack, str(original), str(native), str(out))
+
+    assert result.returncode == 0, result.stderr
+    with zipfile.ZipFile(out) as archive:
+        for abi in abis:
+            assert REBUILT in archive.read(f"jni/{abi}/libetebase_android.so")
+        assert archive.read("classes.jar") == b"classes"
+
+
+@pytest.mark.parametrize(
+    ("rebuilt", "error"),
+    [
+        # A copy left as upstream's (here the 32-bit ones) keeps the bug.
+        ({"arm64-v8a": REBUILT, "x86_64": REBUILT},
+         "not rebuilt: ['jni/armeabi-v7a/libetebase_android.so', 'jni/x86/libetebase_android.so']"),
+        # A rebuilt copy whose reader is not the fixed one.
+        ({"arm64-v8a": REBUILT, "armeabi-v7a": b"stock reader " + ETEBASE_MAC_EXPORT, "x86": REBUILT,
+          "x86_64": REBUILT},
+         "built without the etebase-rs fix: ['jni/armeabi-v7a/libetebase_android.so']"),
+        # A rebuilt copy without the collection MAC binding.
+        ({"arm64-v8a": REBUILT, "armeabi-v7a": REBUILT, "x86": ETEBASE_FIX_MARKER, "x86_64": REBUILT},
+         "built without CollectionCrypto.calculateMac: ['jni/x86/libetebase_android.so']"),
+    ],
+)
+def test_etebase_repack_fails_closed_without_the_fix_in_every_copy(tmp_path: Path, rebuilt: dict[str, bytes], error: str):
+    repack = block_containing(read(ETEBASE_SCRIPT), "built without the etebase-rs fix")
+    original, native, out = etebase_repack_fixture(tmp_path, rebuilt)
+
+    result = run_block(repack, str(original), str(native), str(out))
+
+    assert result.returncode != 0
+    assert error in result.stderr
+    assert not out.exists()
+
+
+def test_ci_runs_the_etebase_rs_patch_tests_after_building_it():
+    producer = workflow(CI_WORKFLOW)["jobs"]["etebase-16kb"]
+    runs = [str(step.get("run", "")).strip() for step in producer["steps"]]
+
+    build = runs.index("scripts/build-etebase-client-16kb.sh")
+    assert runs.index("scripts/test-etebase-rs-patch.sh") == build + 1
+    patch_tests = read(ETEBASE_RS_PATCH_TESTS)
+    assert 'test --locked -p etebase --lib "$filter"' in patch_tests
+    assert "run_patch_tests chunk_index_tests 4" in patch_tests
+    assert "run_patch_tests collection_mac_tests 2" in patch_tests
+    # A filter that matches nothing passes, so the script checks the count.
+    assert '"^test result: ok\\. $expected_tests passed; 0 failed"' in patch_tests
+    # It tests the checkout the build used: the pinned revision with exactly
+    # these patches applied, in the build's order, and the manifest pointing at it.
+    assert 'git -C "$ETEBASE_RS_SOURCE" rev-parse HEAD' in patch_tests
+    assert (
+        'ETEBASE_RS_PATCHES=("$SCRIPT_DIR/etebase-rs-chunk-index.patch" "$SCRIPT_DIR/etebase-rs-collection-mac.patch")'
+        in patch_tests
+    )
+    assert """[[ "$changed" == $' M src/encrypted_models.rs\\n M src/service.rs' ]]""" in patch_tests
+    assert 'etebase = { path = \\"$ETEBASE_RS_SOURCE\\" }' in patch_tests
+    # The patched files must be exactly the pinned source with the patches
+    # applied, with no edit outside their hunks.
+    assert 'git -C "$ETEBASE_RS_SOURCE" archive "$expected_commit" src | tar -x -C "$expected"' in patch_tests
+    assert 'diff -r "$expected/src" "$ETEBASE_RS_SOURCE/src"' in patch_tests
+    checks = patch_tests.index('diff -r "$expected/src" "$ETEBASE_RS_SOURCE/src"')
+    assert checks < patch_tests.index('cargo "+$SILENTSUITE_RELEASE_RUST_TOOLCHAIN" test')
 
 
 def test_conscrypt_build_drops_the_debug_information_the_build_id_hashes():
@@ -738,6 +1088,9 @@ def test_gate_compares_two_independent_builds_and_blocks_signing():
     # be signed must not be defined by the tree being released.
     assert '"$GITHUB_WORKSPACE/scripts/verify-android-build-reproducibility.py"' in comparison
     assert "--reference" in comparison and "--candidate" in comparison
+    assert '--aab "$GITHUB_WORKSPACE/release-lane/app-release.aab"' in comparison
+    assert '--web-bundle "$GITHUB_WORKSPACE/fdroid-rebuild/webapp"' in comparison
+    assert '--check-web-home-enabled "$ANDROID_HOME/build-tools/36.0.0/dexdump"' in comparison
     assert (
         gate_steps["Check out the trusted controller revision"]["with"]["ref"] == "${{ github.sha }}"
     )
@@ -759,6 +1112,72 @@ def test_release_and_ci_release_assemblies_use_the_pinned_compiler():
         == "scripts/reproducible-build-contract.sh provision-jdk"
     )
     assert "-PrequireReproducibleJdk=true" in ci_steps["Build debug APK and unsigned release APK/AAB"]["run"]
+
+
+def test_release_producers_build_web_assets_outside_signing():
+    jobs = workflow(RELEASE_WORKFLOW)["jobs"]
+    ubuntu = steps(jobs["build-unsigned-release"])["Build the reproducible web bundle"]
+    debian = steps(jobs[REBUILD_JOB])["Build the reproducible web bundle"]
+    ci = steps(workflow(CI_WORKFLOW)["jobs"]["build-pr"])
+    drill = workflow(DRILL_WORKFLOW)["jobs"]
+    assert ci["Build the reproducible web bundle"] == ubuntu
+    assert steps(drill["build-unsigned-ubuntu"])["Build the reproducible web bundle"] == ubuntu
+    assert steps(drill[REBUILD_JOB])["Build the reproducible web bundle"] == debian
+    assert ubuntu["run"] == "bash android/scripts/build-web-bundle.sh"
+    assert "runuser -u nobody" in debian["run"]
+    assert "build-web-bundle.sh" not in yaml.safe_dump(jobs["sign-release"])
+    assert "--check-web-assets" in ci["Verify the web bundle in the APKs and AAB"]["run"]
+
+
+def test_debian_gradle_can_read_the_bundle_inputs_in_the_mounted_checkout():
+    safe_directory = (
+        'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"'
+    )
+    for path in (RELEASE_WORKFLOW, DRILL_WORKFLOW):
+        rebuild = steps(workflow(path)["jobs"][REBUILD_JOB])
+        assert safe_directory in rebuild["Build the reproducible web bundle"]["run"]
+        assert (
+            f"{safe_directory} \\\n./gradlew assembleRelease --no-daemon"
+            in rebuild["Build the unsigned release APK"]["run"]
+        )
+
+
+def test_web_assets_comparator_requires_the_same_manifest_payload_and_notices(tmp_path):
+    bundle = tmp_path / "webapp"
+    (bundle / "files").mkdir(parents=True)
+    payload = b"fixture"
+    digest = hashlib.sha256(payload).hexdigest()
+    name = f"files/{digest}.txt"
+    manifest = {"files": {"/fixture.txt": {"asset": name, "sha256": digest}}}
+    entries = {"manifest.json": json.dumps(manifest).encode(), name: payload,
+               "LICENSE-AGPL-3.0.txt": b"AGPL", "OFL.txt": b"OFL", "THIRD-PARTY-NOTICES.txt": b"notices"}
+    for entry, content in entries.items():
+        (bundle / entry).write_bytes(content)
+    apk = tmp_path / "test.apk"
+    aab = tmp_path / "test.aab"
+
+    def archive(target, prefix, data):
+        with zipfile.ZipFile(target, "w") as output:
+            for entry, content in data.items():
+                output.writestr(f"{prefix}assets/webapp/{entry}", content)
+
+    cmd = [sys.executable, str(COMPARISON), "--reference", str(apk), "--candidate", str(apk),
+           "--aab", str(aab), "--web-bundle", str(bundle)]
+    archive(apk, "", entries)
+    archive(aab, "base/", entries)
+    result = subprocess.run(cmd, text=True, capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    for missing in entries:
+        archive(aab, "base/", {entry: data for entry, data in entries.items() if entry != missing})
+        result = subprocess.run(cmd, text=True, capture_output=True)
+        assert result.returncode == 1
+        assert f"base/assets/webapp/{missing}" in result.stdout
+
+    archive(aab, "base/", {**entries, name: b"changed"})
+    result = subprocess.run(cmd, text=True, capture_output=True)
+    assert result.returncode == 1
+    assert f"base/assets/webapp/{name}" in result.stdout
 
 
 # ── the gate cannot be softened without failing the policy check ─────────
@@ -909,6 +1328,40 @@ def test_drill_comparison_runs_the_trusted_verifier_on_both_builds():
     assert '"$GITHUB_WORKSPACE/scripts/verify-android-build-reproducibility.py"' in run
     assert "ubuntu-build/app-release-unsigned.apk" in run
     assert "fdroid-rebuild/app-release-unsigned.apk" in run
+    assert '--check-web-home-enabled "$ANDROID_HOME/build-tools/36.0.0/dexdump"' in run
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("000110: 1200 |0000: const/4 v0, #int 0 // #0\n000112: 0f00 |0001: return v0", [False]),
+        ("000110: 1210 |0000: const/4 v0, #int 1 // #1\n000112: 0f00 |0001: return v0", [True]),
+        ("000110: 1200 |0000: const/4 v0, #int 0 // #0\n000112: 0f01 |0001: return v1", None),
+        ("", None),
+    ],
+)
+def test_compiled_web_home_flag_reads_the_exact_constant_return(body, expected):
+    parser = runpy.run_path(str(COMPARISON))["compiled_web_home_values"]
+    dump = [
+        "  Class descriptor  : 'Lio/silentsuite/sync/ui/webapp/WebHomeBuildFlag;'",
+        "      name          : 'compiledEnabled'",
+        "      type          : '()Z'",
+        *body.splitlines(),
+        "      catches       : (none)",
+    ]
+    if expected is None:
+        with pytest.raises(ValueError):
+            parser(dump)
+    else:
+        assert parser(dump) == expected
+
+
+def test_android_ci_checks_the_release_apk_and_aab_gate():
+    ci = workflow(CI_WORKFLOW)
+    command = steps(ci["jobs"]["build-pr"])["Verify the web bundle in the APKs and AAB"]["run"]
+    # The version in the preceding SDK-level step's env is out of scope here.
+    assert '--check-web-home-enabled "$ANDROID_HOME/build-tools/36.0.0/dexdump"' in command
+    assert "--check-web-assets app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab" in command
 
 
 def test_signing_boundary_accepts_the_reviewed_drill():

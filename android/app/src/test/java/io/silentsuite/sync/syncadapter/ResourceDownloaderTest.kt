@@ -1,11 +1,13 @@
 package io.silentsuite.sync.syncadapter
 
+import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.syncadapter.ContactsSyncManager.ResourceDownloader
 import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.logging.HttpLoggingInterceptor
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
@@ -21,7 +23,9 @@ import java.io.File
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import java.util.logging.Handler
 import java.util.logging.Level
+import java.util.logging.LogRecord
 import java.util.logging.Logger
 
 class ResourceDownloaderTest {
@@ -128,6 +132,15 @@ class ResourceDownloaderTest {
     }
 
     @Test
+    fun syncParsesContactsWithoutADownloader() {
+        val sync = File("src/main/java/io/silentsuite/sync/syncadapter/ContactsSyncManager.kt")
+            .readText().substringBefore("class ResourceDownloader")
+        val reads = sync.lines().filter { "Contact.fromReader(" in it }
+        assertTrue(reads.isNotEmpty())
+        reads.forEach { assertTrue(it, it.contains(", null)")) }
+    }
+
+    @Test
     fun photoDownloadsAlwaysCheckAddressesAndDoNotLogTheUrl() {
         val downloader = File("src/main/java/io/silentsuite/sync/syncadapter/ContactsSyncManager.kt").readText()
         // Only tests turn the check off.
@@ -184,14 +197,40 @@ class ResourceDownloaderTest {
     }
 
     @Test
-    fun networkLoggingCanBeLeftOffEvenWhenVerbose() {
-        val verbose = Logger.getAnonymousLogger().apply { level = Level.FINEST }
-        fun hasLogging(networkLogging: Boolean) =
-                HttpClient.Builder(null, null, verbose, networkLogging = networkLogging).build().use { client ->
-                    client.okHttpClient.interceptors.any { it is HttpLoggingInterceptor }
+    fun verboseNetworkLoggingOnlyRecordsMethodAndStatusAndCanBeDisabled() {
+        val messages = mutableListOf<String>()
+        val verbose = Logger.getAnonymousLogger().apply {
+            level = Level.FINEST
+            useParentHandlers = false
+            addHandler(object : Handler() {
+                override fun publish(record: LogRecord) { messages += record.message }
+                override fun flush() = Unit
+                override fun close() = Unit
+            })
+        }
+        val request = Request.Builder()
+            .url(server.url("/private-path?token=private-query"))
+            .header("Authorization", "private-header")
+            .post("private-request-body".toRequestBody())
+            .build()
+        fun runRequest(networkLogging: Boolean) {
+            server.enqueue(MockResponse().setBody("private-response-body"))
+            HttpClient.Builder(logger = verbose, networkLogging = networkLogging).build().use { client ->
+                client.okHttpClient.newCall(request).execute().use { response ->
+                    assertEquals("private-response-body", response.body!!.string())
                 }
-        assertTrue(hasLogging(networkLogging = true))
-        assertFalse(hasLogging(networkLogging = false))
+            }
+            assertEquals("private-request-body", server.takeRequest().body.readUtf8())
+        }
+        runRequest(networkLogging = true)
+        val expectedMessages = if (BuildConfig.DEBUG)
+            listOf("HTTP POST request", "HTTP POST response 200")
+        else
+            emptyList()
+        assertEquals(expectedMessages, messages)
+        messages.clear()
+        runRequest(networkLogging = false)
+        assertTrue(messages.isEmpty())
     }
 
     @Test

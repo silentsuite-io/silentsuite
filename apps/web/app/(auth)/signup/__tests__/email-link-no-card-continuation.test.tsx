@@ -2,6 +2,7 @@ import { emailOwnershipToken as signedEmailProof, checkoutIntentToken as signedC
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { BillingResponseError, type AnnualDisclosure } from '@/app/lib/billing-v2'
+import { referralsAvailable } from '@/app/lib/hosted-referrals'
 import SignupPage from '../page'
 import VerificationCallbackPage from '../verify-email/page'
 import { StrictMode } from 'react'
@@ -38,6 +39,10 @@ const authState = {
 // The imperative store view the Back modal reads and releases through.
 const storeState: { pendingSignup: Record<string, unknown> | null } = { pendingSignup: { paymentSessionRequestKey: requestId } }
 
+vi.mock('@/app/lib/hosted-referrals', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/hosted-referrals')>(),
+  referralsAvailable: vi.fn(async () => false),
+}))
 vi.mock('@/app/stores/use-auth-store', () => {
   function useAuthStore<T>(selector: (state: typeof authState) => T): T { return selector(authState) }
   useAuthStore.getState = () => ({
@@ -68,7 +73,8 @@ function tooManyCancels(body: unknown, retryAfter: string) {
 }
 vi.mock('@/app/stores/use-etebase-store', () => ({ normalizeServerUrl: (value: string) => value }))
 vi.mock('@/app/lib/config', () => ({ BILLING_API_URL: 'https://billing.test' }))
-vi.mock('@/app/lib/self-hosted', () => ({ isSelfHosted: false, isCustomServer: (url?: string) => url === 'https://sync.example.test' }))
+const selfHosted = vi.hoisted(() => ({ value: false }))
+vi.mock('@/app/lib/self-hosted', () => ({ get isSelfHosted() { return selfHosted.value }, isCustomServer: (url?: string) => url === 'https://sync.example.test' }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/app/components/stripe-payment-form', () => ({ default: ({ submitLabel, mode, onSuccess }: { submitLabel: string; mode: string; onSuccess: () => void }) => <button data-testid="card-submit" data-mode={mode} onClick={onSuccess}>{submitLabel}</button> }))
 const trackInPageCheckoutReturned = vi.hoisted(() => vi.fn())
@@ -85,7 +91,98 @@ describe('email-link seven-day no-card continuation', () => {
     sessionStorage.clear()
     localStorage.clear()
     storeState.pendingSignup = { paymentSessionRequestKey: requestId }
+    selfHosted.value = false
     window.history.replaceState({}, '', '/signup')
+  })
+
+  it.each(['link', 'typed'] as const)('sends a %s invitation only in the verification body and clears it on Back', async source => {
+    const code = 'ABCDEFGHIJKLMNOP'
+    if (source === 'link') sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({ code, expiresAt: Date.now() + 60_000 }))
+    vi.mocked(referralsAvailable).mockResolvedValueOnce(true)
+    const send = vi.fn(async () => new Response('{}', { status: 202 }))
+    vi.stubGlobal('fetch', send)
+    render(<StrictMode><SignupPage /></StrictMode>)
+    const field = await screen.findByLabelText('Invitation code (optional)')
+    if (source === 'typed') {
+      fireEvent.change(field, { target: { value: 'bad' } })
+      expect(field).toHaveAttribute('aria-invalid', 'true')
+      fireEvent.change(field, { target: { value: code.toLowerCase() } })
+    }
+    expect(field).toHaveValue(code)
+    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'invited@example.test' } })
+    const next = screen.getByRole('button', { name: /^continue$/i })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    await screen.findByText(/Check your email and open/)
+    expect(send.mock.calls).toHaveLength(1)
+    expect(send).toHaveBeenCalledWith('https://billing.test/auth/signup-email-verifications/v2', expect.objectContaining({
+      method: 'POST', redirect: 'error', body: expect.stringContaining(`"referralCode":"${code}"`),
+    }))
+    expect(JSON.stringify([localStorage, sessionStorage, window.history.state, window.location.href])).not.toContain(code)
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByLabelText('Invitation code (optional)')).toHaveValue('')
+  })
+
+  it('keeps a linked invitation through a temporary availability failure', async () => {
+    sessionStorage.setItem('silentsuite-signup-invite', JSON.stringify({ code: 'ABCDEFGHIJKLMNOP', expiresAt: Date.now() + 60_000 }))
+    vi.mocked(referralsAvailable).mockResolvedValueOnce(null).mockResolvedValueOnce(true)
+    render(<SignupPage />)
+    const retry = await screen.findByRole('button', { name: 'Retry invitation' })
+    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'friend@example.test' } })
+    expect(screen.getByRole('button', { name: /^continue$/i })).toBeDisabled()
+    fireEvent.click(retry)
+    expect(await screen.findByLabelText('Invitation code (optional)')).toHaveValue('ABCDEFGHIJKLMNOP')
+    expect(screen.getByRole('button', { name: /^continue$/i })).toBeEnabled()
+  })
+
+  it('resends a referred signup from a replacement tab without the invitation or a new request ID', async () => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { requestId, email: 'buyer@example.test', hasReferral: true, wantsProductUpdates: false,
+        rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/consume')
+      ? Response.json({}, { status: 400 }) : new Response('{}', { status: 202 })))
+    window.history.replaceState({}, '', `/signup?token=expired-token&request_id=${requestId}`)
+    render(<SignupPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /^Send a new link to/ }))
+    await screen.findByText(/Check your email and open/)
+    const send = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/auth/signup-email-verifications/v2'))!
+    expect(JSON.parse(String(send[1]?.body))).toEqual({ contractVersion: 2, email: 'buyer@example.test', requestId })
+    expect(JSON.parse(localStorage.getItem('silentsuite-signup-email-proof')!)[requestId].hasReferral).toBe(true)
+  })
+
+  it('lets a verified buyer continue when Billing declines the submitted code', async () => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { requestId, email: 'buyer@example.test', hasReferral: true, wantsProductUpdates: false,
+        rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/consume')
+      ? Response.json({ contractVersion: 2, emailOwnershipToken: signedEmailProof, expiresAt: '2099-01-01T00:00:00Z', referralDays: 0 })
+      : String(input).endsWith('/auth/signup/free') ? Response.json({ available: false }) : Response.json({ ...offer, referralDays: 0 })))
+    window.history.replaceState({}, '', `/signup?token=test-token&request_id=${requestId}`)
+    render(<SignupPage />)
+    expect(await screen.findByText(/We couldn’t apply the invitation/)).toBeVisible()
+    expect(screen.getByLabelText(/^password$/i)).toBeVisible()
+    expect(screen.getByRole('link', { name: /start again with another code/ })).toHaveAttribute('href', '/signup')
+  })
+
+  it('lets the buyer clear an unaccepted invitation and submit a fresh signup', async () => {
+    vi.mocked(referralsAvailable).mockResolvedValueOnce(true)
+    const send = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 409 }))
+      .mockResolvedValueOnce(new Response('{}', { status: 202 }))
+    vi.stubGlobal('fetch', send)
+    render(<SignupPage />)
+    const field = await screen.findByLabelText('Invitation code (optional)')
+    fireEvent.change(field, { target: { value: 'ABCDEFGHIJKLMNOP' } })
+    fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'retry@example.test' } })
+    const next = screen.getByRole('button', { name: /^continue$/i })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Check the code or clear it')
+    fireEvent.change(await screen.findByLabelText('Invitation code (optional)'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
+    await screen.findByText(/Check your email and open/)
+    expect(JSON.parse(send.mock.calls[1][1].body)).not.toHaveProperty('referralCode')
   })
 
   it('shows a single email field and retires sent-link context on Back', async () => {
@@ -96,13 +193,14 @@ describe('email-link seven-day no-card continuation', () => {
     const next = screen.getByRole('button', { name: /^continue$/i })
     await waitFor(() => expect(next).toBeEnabled())
     fireEvent.click(next)
-    const message = await screen.findByText('Check your email and open the verification link in this browser. Then choose your password.')
+    const message = await screen.findByText('Check your email and open the link within 15 minutes. Then choose your password.')
     const panel = screen.getByRole('region', { name: 'Email verification' })
     expect(panel).toContainElement(message)
     expect(panel).toContainElement(screen.getByRole('button', { name: /^back$/i }))
     expect(panel).toHaveClass('flex', 'flex-col', 'items-center', 'justify-center')
     expect(screen.queryByText('Account setup')).not.toBeInTheDocument()
-    expect(screen.getAllByText('Finish')).toHaveLength(2)
+    expect(screen.getByText(/Step 2 of 3.*Confirm email/i)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/premium|payment|trial|\bplan\b/i)
     expect(screen.queryByLabelText(/^email$/i)).not.toBeInTheDocument()
     expect(localStorage.getItem('silentsuite-signup-email-proof')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
@@ -162,6 +260,311 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.getByText(/Email confirmed/)).toBeVisible()
   })
 
+  it('continues to the existing trial options when older Billing returns 404 for Free discovery', async () => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'legacy@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      if (String(input).endsWith('/consume')) return Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      if (String(input).endsWith('/auth/signup/free')) return new Response('Not Found', { status: 404 })
+      return Response.json(offer)
+    }))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<SignupPage />)
+    fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
+    expect(screen.queryByRole('button', { name: 'Retry Free availability' })).not.toBeInTheDocument()
+    const next = screen.getByRole('button', { name: /continue to trial options/i })
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+    await screen.findByRole('heading', { name: /choose your free trial/i })
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+  })
+
+  it('retries discovery without offering payment or spending the link twice', async () => {
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'new@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      if (String(input).endsWith('/consume')) return Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      if (String(input).endsWith('/auth/signup/free')) return ++attempts === 1 ? new Response('{}', { status: 503 }) : Response.json({ available: true })
+      return Response.json(offer)
+    }))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<SignupPage />)
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn’t check whether Free signup/)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Free availability' }))
+    await screen.findByRole('button', { name: 'Create account' })
+    expect(document.body).not.toHaveTextContent(/premium|payment|trial/i)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+    expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+  })
+
+  it('creates Free with verified ownership after acknowledgement, without an offer or checkout', async () => {
+    storeState.pendingSignup = null
+    const email = 'free@example.test'
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email, requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => String(input).endsWith('/consume')
+      ? Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' })
+      : Response.json({ available: String(input).endsWith('/auth/signup/free') })))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<StrictMode><SignupPage /></StrictMode>)
+    fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
+    expect(document.body).not.toHaveTextContent(/premium|payment|trial|\bplan\b/i)
+    expect(screen.getAllByText('Confirm email').length).toBeGreaterThan(0)
+    const complete = screen.getByRole('button', { name: 'Create account' })
+    expect(complete).toBeDisabled()
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /cannot recover my password/i }))
+    await waitFor(() => expect(complete).toBeEnabled())
+    fireEvent.click(complete)
+    const authority = { kind: 'ownership', requestId, emailOwnershipToken: ownershipToken }
+    await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledWith(authority))
+    expect(authState.createEtebaseAccount).toHaveBeenCalledWith(email, 'ValidPass1', undefined, undefined, authority)
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledTimes(1), { timeout: 4000 })
+  })
+
+  /** An upfront Premium quote that is still valid, unless the test says otherwise. */
+  function quoteResponse(extra: Record<string, unknown> = {}) {
+    return Response.json({ ...offer, premiumUpfront: true, offer: { ...offer.offer, expiresAt: new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z'), ...extra } })
+  }
+
+  function quotes() {
+    return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/offers/v2'))
+  }
+
+  async function reachChoice(upfront = true, referred = false, quote?: () => Response | Promise<Response>) {
+    storeState.pendingSignup = null
+    localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+      [requestId]: { email: 'new@example.test', requestId, hasReferral: referred, wantsProductUpdates: false,
+        rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
+    }))
+    vi.stubGlobal('fetch', vi.fn(async input => {
+      if (String(input).endsWith('/consume')) return Response.json({ contractVersion: 2, emailOwnershipToken: ownershipToken,
+        expiresAt: '2099-01-01T00:00:00Z', ...(referred && { referralDays: 30 }) })
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: true, premiumUpfront: true })
+      if (String(input).endsWith('/activate')) return Response.json({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent,
+        expiresAt: '2099-01-01T00:00:00Z', disclosure: { ...noCardDisclosure, kind: 'charge_now', firstChargeAmountMinor: 3600,
+          renewalAmountMinor: 3600, autoRenew: true, trialEndsAt: null, refundWindowDays: 14, periodEndRule: 'confirmation_plus_1_utc_calendar_year', entitlementEndsAt: null } })
+      if (quote) return quote()
+      return Response.json({ ...offer, offer: { ...offer.offer, expiresAt: '2099-01-01T00:00:00Z' },
+        ...(upfront && { premiumUpfront: true }), ...(referred && { referralDays: 0 }) })
+    }))
+    window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+    render(<SignupPage />)
+    await enterPasswordAndContinue()
+    expect(await screen.findByRole('heading', { name: 'Choose your plan' })).toBeVisible()
+    expect(screen.getByTestId('signup-mobile-step-label')).toHaveTextContent('Step 4 of 4: Plan')
+    if (quote) return screen.getByRole('button', { name: 'Get Premium now' })
+    // Each plan lists what it includes beside its own button.
+    expect(screen.getByRole('region', { name: 'Free' })).toHaveTextContent('One notebook with up to 10 notes')
+    expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('Create encrypted shares')
+    // The plan screen quotes Premium so its price shows; the quote reserves nothing.
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(String(vi.mocked(fetch).mock.calls[2][0])).not.toMatch(/activate/)
+    if (upfront) {
+      expect(await screen.findByText('Billed €36 a year.')).toBeVisible()
+      expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('€3/month')
+    } else expect(screen.queryByText(/Billed .* a year/)).toBeNull()
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+    return screen.getByRole('button', { name: 'Get Premium now' })
+  }
+
+  /** The password screen only sets the password; the plan is chosen on the next screen. */
+  async function enterPasswordAndContinue() {
+    fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
+    expect(screen.queryByRole('button', { name: /get premium now|continue for free/i })).toBeNull()
+    expect(screen.queryByRole('radio')).toBeNull()
+    const next = screen.getByRole('button', { name: 'Continue' })
+    expect(next).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /cannot recover my password/i }))
+    await waitFor(() => expect(next).toBeEnabled())
+    fireEvent.click(next)
+  }
+
+  function activations() {
+    return vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/activate'))
+  }
+
+  it('chooses Free on its own plan screen after the password and creates the account without checkout', async () => {
+    await reachChoice()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByLabelText(/^password$/i)).toHaveValue('ValidPass1')
+    await enterPasswordAndContinue()
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue for free' }))
+    await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
+    expect(authState.createEtebaseAccount).toHaveBeenCalledWith('new@example.test', 'ValidPass1', undefined, undefined,
+      { kind: 'ownership', requestId, emailOwnershipToken: ownershipToken })
+    // Only the price quote from the first visit; returning to the plan does not quote again.
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(activations()).toHaveLength(0)
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+    await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledTimes(1), { timeout: 4000 })
+  })
+
+  it('asks for one Premium quote when the customer goes back and returns while it loads', async () => {
+    let release!: (response: Response) => void
+    await reachChoice(true, false, () => new Promise(resolve => { release = resolve }))
+    expect(screen.queryByText(/Billed .* a year/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await enterPasswordAndContinue()
+    await screen.findByRole('heading', { name: 'Choose your plan' })
+    expect(quotes()).toHaveLength(1)
+    release(quoteResponse())
+    expect(await screen.findByText('Billed €36 a year.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Get Premium now' }))
+    await screen.findByRole('heading', { name: 'Choose how to pay' })
+    expect(quotes()).toHaveLength(1)
+    expect(activations()).toHaveLength(0)
+  })
+
+  it('replaces an expired Premium quote when the customer returns to the plan screen', async () => {
+    let count = 0
+    await reachChoice(true, false, () => quoteResponse(count++ ? { planId: 'standard_annual', customerClass: 'standard',
+      annualAmountMinor: 4800, monthlyEquivalentMinor: 400, providers: ['stripe'], offerToken: 'signed-offer-2' } : {}))
+    expect(await screen.findByText('Billed €36 a year.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    const later = Date.now() + 120_000
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later)
+    try {
+      await enterPasswordAndContinue()
+      expect(await screen.findByText('Billed €48 a year.')).toBeVisible()
+      expect(screen.getByRole('region', { name: /^Premium/ })).toHaveTextContent('€4/month')
+      expect(quotes()).toHaveLength(2)
+      fireEvent.click(screen.getByRole('button', { name: 'Get Premium now' }))
+      await screen.findByRole('heading', { name: 'Choose how to pay' })
+      expect(quotes()).toHaveLength(2)
+      expect(activations()).toHaveLength(0)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('never shows or opens a Premium quote that arrives expired', async () => {
+    const button = await reachChoice(true, false, () => quoteResponse({ expiresAt: '2000-01-01T00:00:00Z' }))
+    await waitFor(() => expect(quotes()).toHaveLength(1))
+    await act(() => new Promise(resolve => setTimeout(resolve, 20)))
+    expect(screen.queryByText(/Billed .* a year/)).toBeNull()
+    fireEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Premium is unavailable right now. Try again or continue for free.')
+    expect(quotes()).toHaveLength(2)
+    expect(screen.getByRole('heading', { name: 'Choose your plan' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Choose how to pay' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Continue for free' })).toBeEnabled()
+    expect(activations()).toHaveLength(0)
+  })
+
+  it('asks again when the quote Get Premium now waited for arrives expired', async () => {
+    let release!: (response: Response) => void
+    let count = 0
+    const button = await reachChoice(true, false, () => count++
+      ? quoteResponse({ planId: 'standard_annual', customerClass: 'standard', annualAmountMinor: 4800, monthlyEquivalentMinor: 400, providers: ['stripe'], offerToken: 'signed-offer-2' })
+      : new Promise(resolve => { release = resolve }))
+    fireEvent.click(button)
+    release(quoteResponse({ expiresAt: '2000-01-01T00:00:00Z' }))
+    await screen.findByRole('heading', { name: 'Choose how to pay' })
+    expect(quotes()).toHaveLength(2)
+    expect(screen.getByRole('button', { name: /^pay by card/i })).toHaveTextContent('€48.00')
+    expect(activations()).toHaveLength(0)
+  })
+
+  it('opens the payment methods on Get Premium now without creating an account or starting a payment', async () => {
+    fireEvent.click(await reachChoice())
+    await screen.findByRole('heading', { name: 'Choose how to pay' })
+    expect(screen.getByRole('button', { name: /^pay by card/i })).toHaveTextContent('€36.00 now')
+    expect(screen.getByRole('button', { name: /with bitcoin/i })).toBeVisible()
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(activations()).toHaveLength(0)
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: /back to plan selection/i }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue for free' }))
+    await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+  })
+
+  it('rejects a trial offer after Get Premium now and keeps Free available', async () => {
+    fireEvent.click(await reachChoice(false))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Premium is unavailable/)
+    expect(screen.getByRole('button', { name: 'Continue for free' })).toBeEnabled()
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+  })
+
+  it('returns from payment methods to the plan and password screens and reflects declined invitation evidence', async () => {
+    fireEvent.click(await reachChoice(true, true))
+    await screen.findByRole('heading', { name: 'Choose how to pay' })
+    fireEvent.click(screen.getByRole('button', { name: /back to plan selection/i }))
+    await screen.findByRole('heading', { name: 'Choose your plan' })
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByText(/couldn’t apply the invitation/)).toBeVisible()
+    expect(screen.getByLabelText(/^password$/i)).toHaveValue('ValidPass1')
+  })
+
+  it('rechecks retained payment authority before creating Free', async () => {
+    await reachChoice()
+    storeState.pendingSignup = { paymentSessionRequestKey: requestId }
+    fireEvent.click(screen.getByRole('button', { name: 'Continue for free' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/existing selection/)
+    expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
+    expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
+  })
+
+  /** Premium card choice whose account step meets an earlier account's password. */
+  async function premiumPasswordError() {
+    fireEvent.click(await reachChoice())
+    authState.createEtebaseAccount.mockRejectedValueOnce(Object.assign(new Error('Use your existing password'), { name: 'ExistingAccountPasswordError' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^pay by card/i }))
+    expect(await screen.findByText('Use your existing password')).toBeVisible()
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+    await enterPasswordAndContinue()
+    await screen.findByRole('heading', { name: 'Choose your plan' })
+    expect(screen.getByRole('button', { name: 'Continue for free' })).toBeDisabled()
+  }
+
+  it('reopens the owned card selection after a wrong-password recovery and retries it without a new reservation', async () => {
+    await premiumPasswordError()
+    authState.startAnnualSignupPayment.mockResolvedValueOnce({ clientSecret: null })
+    fireEvent.click(screen.getByRole('button', { name: 'Return to current selection' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry card payment' }))
+    await waitFor(() => expect(authState.startAnnualSignupPayment).toHaveBeenCalledTimes(1))
+    expect(authState.startAnnualSignupPayment).toHaveBeenCalledWith(signedCheckoutIntent, 'stripe', expect.any(String), expect.anything())
+    expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(2)
+    expect(activations()).toHaveLength(1)
+    expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
+  })
+
+  it('keeps Free unavailable when the reserved Premium selection refuses cancellation', async () => {
+    await premiumPasswordError()
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ type: 'https://api.silentsuite.io/errors/authority-in-progress' }, { status: 409 }))
+    fireEvent.click(screen.getByRole('button', { name: /cancel selection/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/not cancelled/)
+    expect(screen.queryByRole('button', { name: 'Continue for free' })).toBeNull()
+    expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+  })
+
+  it('locks Free after a Premium password error until cancellation is confirmed', async () => {
+    await premiumPasswordError()
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('response lost')).mockResolvedValueOnce(Response.json({
+      contractVersion: 2, requestId, checkoutIntentJti: 'a2c4f872-01b7-4176-8325-522486b20cae', state: 'released',
+    }))
+    fireEvent.click(screen.getByRole('button', { name: /cancel selection/i }))
+    await screen.findByText(/Cancellation is not confirmed/)
+    expect(screen.queryByRole('button', { name: 'Continue for free' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry cancellation' }))
+    const free = await screen.findByRole('button', { name: 'Continue for free' })
+    await waitFor(() => expect(free).toBeEnabled())
+    fireEvent.click(free)
+    await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
+    expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
+  })
+
   it('requires the password acknowledgement before no-card creation, then does not ask twice', async () => {
     await reachPlanScreen()
     fireEvent.click(screen.getByRole('button', { name: /7-day free trial/i }))
@@ -180,9 +583,11 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.queryByRole('checkbox', { name: /cannot recover my password/i })).not.toBeInTheDocument()
   })
 
-  it('ignores a delayed email response after Back and rejects the retired link', async () => {
+  it('ignores a delayed email response after Back and retires the link at Billing', async () => {
     let deliver!: (response: Response) => void
-    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { deliver = resolve })))
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => String(input).endsWith('/retire')
+      ? Promise.resolve(new Response('{"contractVersion":2}', { status: 202 }))
+      : new Promise<Response>((resolve) => { deliver = resolve })))
     render(<SignupPage />)
     fireEvent.change(screen.getByLabelText(/^email$/i), { target: { value: 'late@example.test' } })
     const next = screen.getByRole('button', { name: /^continue$/i })
@@ -192,14 +597,22 @@ describe('email-link seven-day no-card continuation', () => {
     const context = JSON.parse(localStorage.getItem('silentsuite-signup-email-proof')!)
     const retiredRequest = Object.keys(context)[0]
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
+    // Retirement waits for the in-flight request, so it cannot overtake the issue.
+    const retireUrl = 'https://billing.test/auth/signup-email-verifications/v2/retire'
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input) === retireUrl)).toBe(false)
     await act(async () => deliver(new Response('{}', { status: 202 })))
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(retireUrl, expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ contractVersion: 2, email: 'late@example.test', requestId: retiredRequest }),
+    })))
     expect(screen.getByLabelText(/^email$/i)).toBeInTheDocument()
     expect(screen.queryByText(/Check your email and open/)).not.toBeInTheDocument()
     cleanup()
+    // This browser no longer knows the signup, so the link asks for the address
+    // and spends nothing on load; Billing has retired it.
     window.history.replaceState({}, '', `/signup?token=old-token&request_id=${retiredRequest}`)
     vi.stubGlobal('fetch', vi.fn())
     render(<SignupPage />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('could not be matched')
+    expect(await screen.findByRole('heading', { name: 'Confirm your email address' })).toBeInTheDocument()
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -249,7 +662,7 @@ describe('email-link seven-day no-card continuation', () => {
       return prior(input, init)
     }))
     if (back === 'app') fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
-    else await traverseHistory('back')
+    else await pressBrowserHistory('back', { step: 'plan', view: 'confirm' })
     await screen.findByRole('heading', { name: /choose your free trial/i })
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/cancel'))).toHaveLength(1)
     act(() => window.dispatchEvent(new PopStateEvent('popstate', { state: oldCheckpoint })))
@@ -258,6 +671,19 @@ describe('email-link seven-day no-card continuation', () => {
     await chooseFreeTrial()
     expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(1)
     expect(authState.prepareSignupDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('Back at the 2FA code step of an existing account shows no error and keeps the confirmation usable', async () => {
+    const confirm = await openConfirmation()
+    authState.createEtebaseAccount.mockRejectedValueOnce(Object.assign(new Error('Two-factor sign-in was cancelled.'), { name: 'MfaLoginCancelled' }))
+    fireEvent.click(confirm)
+    await waitFor(() => expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(confirm).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/cancelled/i)).not.toBeInTheDocument()
+    expect(authState.provisionAnnualNoCard).not.toHaveBeenCalled()
+    fireEvent.click(confirm)
+    await waitFor(() => expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(2))
   })
 
   it('keeps the exact selection when Back cancellation is not confirmed', async () => {
@@ -300,24 +726,27 @@ describe('email-link seven-day no-card continuation', () => {
     let deliver!: (response: Response) => void
     let replacement = ''
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response('{}', { status: 400 })
+      if (String(input).endsWith('/retire')) return new Response('{"contractVersion":2}', { status: 202 })
       replacement = JSON.parse(String(init?.body)).requestId
       if (mode === 'inflight') return new Promise<Response>((resolve) => { deliver = resolve })
       return new Response('{}', { status: 202 })
     }))
     window.history.replaceState({}, '', `/signup?token=old&request_id=${requestId}`)
     render(<SignupPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Request a new verification email' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Send a new link to/ }))
     if (mode === 'acknowledged') await screen.findByText(/Check your email and open/)
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
     if (mode === 'inflight') await act(async () => deliver(new Response('{}', { status: 202 })))
     expect(screen.getByLabelText(/^email$/i)).toBeVisible()
     expect(localStorage.getItem('silentsuite-signup-email-proof') ?? '').not.toContain(replacement)
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/retire'))).toBe(true))
     cleanup()
     window.history.replaceState({}, '', `/signup?token=abandoned&request_id=${replacement}`)
     vi.stubGlobal('fetch', vi.fn())
     render(<SignupPage />)
-    expect(await screen.findByRole('alert')).toHaveTextContent('could not be matched')
+    expect(await screen.findByRole('heading', { name: 'Confirm your email address' })).toBeInTheDocument()
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -667,7 +1096,7 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.queryByText(/copied Bitcoin address cannot be revoked/)).not.toBeInTheDocument()
     window.dispatchEvent(new Event('pagehide'))
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/cancel'))).toHaveLength(0)
-    await traverseHistory('back')
+    await pressBrowserHistory('back', { step: 'plan', view: 'crypto' })
     const dialog = await screen.findByRole('dialog', { name: 'Cancel this cryptocurrency payment?' })
     expect(dialog).toHaveTextContent('Only continue if you haven’t sent cryptocurrency for this payment. This checkout will be cancelled. Do not send Bitcoin, Lightning or Monero to its old payment details.')
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
@@ -689,9 +1118,9 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.queryByText(/webhook|secret/i)).not.toBeInTheDocument()
     expect(screen.queryByText('Copy payment details')).not.toBeInTheDocument()
     expect(screen.getByText(/€36.00 now for one year/)).toBeVisible()
-    await traverseHistory('back')
+    await pressBrowserHistory('back', { step: 'plan', view: 'confirm' })
     expect(screen.queryByLabelText(/^email$/i)).not.toBeInTheDocument()
-    await traverseHistory('forward')
+    await pressBrowserHistory('forward', { step: 'plan', view: 'confirm' })
     const retry = await screen.findByRole('button', { name: /^retry cryptocurrency payment$/i })
     fireEvent.click(retry)
     await waitFor(() => expect(authState.startAnnualSignupPayment).toHaveBeenCalledTimes(2))
@@ -831,37 +1260,67 @@ describe('email-link seven-day no-card continuation', () => {
     // and exits the act scope instead of leaving it open for every later render. Cleaned up on every outcome.
     let onPopState: (() => void) | undefined
     let deadline: ReturnType<typeof setTimeout> | undefined
+    const pushState = window.history.pushState
+    const pushes = vi.spyOn(window.history, 'pushState')
     const observed = new Promise<void>((resolve, reject) => {
       onPopState = () => resolve()
       window.addEventListener('popstate', onPopState, { once: true })
+      // jsdom runs the traversal on a later timer tick and silently drops it when the page pushes an entry first,
+      // so a push before popstate fails now with its cause instead of waiting out the bound below.
+      pushes.mockImplementation(function (this: History, ...args: Parameters<History['pushState']>) {
+        pushState.apply(this, args)
+        reject(new Error(`the page called history.pushState() before popstate for history.${direction}() arrived; jsdom drops a queued traversal on pushState()`))
+      })
       deadline = setTimeout(() => reject(new Error(`popstate for history.${direction}() never arrived`)), 1000)
     })
     try {
       await act(async () => { window.history[direction](); await observed })
     } finally {
+      pushes.mockRestore()
       clearTimeout(deadline)
       if (onPopState) window.removeEventListener('popstate', onPopState)
     }
   }
 
+  /** Waits until the page's history checkpoint names the screen on display. */
+  async function waitForCheckpoint(shown: { step: string; view: string }) {
+    // The page records each screen with history.pushState() or replaceState() from a passive effect, which React can
+    // still hold after the screen renders. Reading the checkpoint, or pressing Back, before that write lands races it.
+    await waitFor(() => expect(window.history.state?.silentsuiteSignup, 'history checkpoint of the screen on display').toMatchObject(shown))
+  }
+
+  /** Browser Back or Forward from a screen whose history checkpoint the page has already recorded. */
+  async function pressBrowserHistory(direction: 'back' | 'forward', leaving: { step: string; view: string }) {
+    await waitForCheckpoint(leaving)
+    await traverseHistory(direction)
+  }
+
   /** Mount through a verified email link, choose the password once and reach plan selection. */
-  async function reachPlanScreen(checkoutToken = signedCheckoutIntent, selectedDisclosure?: AnnualDisclosure) {
+  async function reachPlanScreen(checkoutToken = signedCheckoutIntent, selectedDisclosure?: AnnualDisclosure, referred = false, upfront = false) {
+    const benefit = referred ? { referralDays: 30 } : {}
     localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
       [requestId]: { email: 'expiry@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
     }))
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const requestedProvider = init?.body ? JSON.parse(String(init.body)).provider : undefined
-      if (String(input).endsWith('/consume')) return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' }))
-      if (String(input).endsWith('/activate')) return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken: checkoutToken, expiresAt: '2099-01-01T00:00:00Z', disclosure: selectedDisclosure ?? (requestedProvider === 'none' ? noCardDisclosure : requestedProvider === 'btcpay' ? { ...noCardDisclosure, kind: 'prepaid', firstChargeAmountMinor: 3600, trialEndsAt: null, prepaid: true, refundWindowDays: 30, periodEndRule: 'confirmation_plus_1_utc_calendar_year', entitlementEndsAt: null } : { ...noCardDisclosure, kind: 'card_trial', firstChargeAmountMinor: 3600, renewalAmountMinor: 3600, firstChargeAt: noCardDisclosure.trialEndsAt, cancelBy: noCardDisclosure.trialEndsAt, autoRenew: true, refundWindowDays: 30, periodEndRule: 'first_charge_plus_1_utc_calendar_year', renewalAt: '2099-09-10T12:00:00Z', entitlementEndsAt: '2099-09-10T12:00:00Z' }) }))
-      return new Response(JSON.stringify(offer))
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false, ...(upfront && { premiumUpfront: true }) })
+      if (String(input).endsWith('/consume')) return new Response(JSON.stringify({ ...benefit, contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' }))
+      if (String(input).endsWith('/activate')) return new Response(JSON.stringify({ ...benefit, ...(referred && requestedProvider === 'stripe' ? { referralEntitlementEndsAt: '2099-10-10T12:00:00Z' } : {}), contractVersion: 2, checkoutIntentToken: checkoutToken, expiresAt: '2099-01-01T00:00:00Z', disclosure: selectedDisclosure ?? (requestedProvider === 'none' ? noCardDisclosure : requestedProvider === 'btcpay' ? { ...noCardDisclosure, kind: 'prepaid', firstChargeAmountMinor: 3600, trialEndsAt: null, prepaid: true, refundWindowDays: 30, periodEndRule: 'confirmation_plus_1_utc_calendar_year', entitlementEndsAt: null } : { ...noCardDisclosure, kind: 'card_trial', firstChargeAmountMinor: 3600, renewalAmountMinor: 3600, firstChargeAt: noCardDisclosure.trialEndsAt, cancelBy: noCardDisclosure.trialEndsAt, autoRenew: true, refundWindowDays: 30, periodEndRule: 'first_charge_plus_1_utc_calendar_year', renewalAt: '2099-09-10T12:00:00Z', entitlementEndsAt: '2099-09-10T12:00:00Z' }) }))
+      return Response.json({ ...offer, ...benefit, ...(upfront && { premiumUpfront: true }) })
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<SignupPage />)
     await screen.findByRole('heading', { name: 'Choose your password' })
     fireEvent.change(screen.getByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
-    const next = screen.getByRole('button', { name: /continue to trial options/i })
+    const next = screen.getByRole('button', { name: upfront ? 'Continue to payment methods' : /continue to trial options/i })
     await waitFor(() => expect(next).toBeEnabled())
     fireEvent.click(next)
+    if (upfront) {
+      await screen.findByRole('heading', { name: 'Choose how to pay' })
+      expect(screen.queryByText(/trial/i)).not.toBeInTheDocument()
+      expect(screen.getByText(/14-day money-back guarantee from your first payment/i)).toBeVisible()
+      return
+    }
     await screen.findByRole('heading', { name: /choose your free trial/i })
     expect(screen.queryByText('Annual access only. Exact price and renewal terms are confirmed by Billing before checkout.')).not.toBeInTheDocument()
     // The first choice screen carries no price or annual wording; each card only says whether it needs a card.
@@ -871,6 +1330,18 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.getByRole('button', { name: /30-day free trial/i })).toHaveTextContent('Card required. No charge for 30 days.')
     expect(screen.getByRole('button', { name: /7-day free trial/i })).toHaveTextContent('No card needed.')
   }
+
+  it('binds the referred offer to signed verification and displays Billing’s extended card-trial date once', async () => {
+    await reachPlanScreen(signedCheckoutIntent, undefined, true)
+    const read = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/auth/offers/v2'))!
+    expect(JSON.parse(String(read[1]?.body))).toEqual({ contractVersion: 2, email: 'expiry@example.test', requestId, emailOwnershipToken: signedEmailProof })
+    expect(screen.getByText(/invitation adds 30 days/i)).toBeVisible()
+    authState.startAnnualSignupPayment.mockResolvedValue({ clientSecret: 'seti_fixture' })
+    await choosePaymentMethod('stripe')
+    expect(await screen.findByText(/paid term ends on 10 October 2099/)).toBeVisible()
+    expect(screen.getByText(/€36.00 per year after the trial, renews yearly/)).toBeVisible()
+    expect(JSON.stringify([localStorage, sessionStorage])).not.toContain(signedEmailProof)
+  })
 
   /** Tick the password-loss acknowledgement and return its enabled action. */
   async function acknowledgePasswordKey() {
@@ -919,13 +1390,18 @@ describe('email-link seven-day no-card continuation', () => {
     const disclosure: AnnualDisclosure = {
       kind, annualAmountMinor: 3600, firstChargeAmountMinor: 3600, renewalAmountMinor: 3600,
       monthlyEquivalentMinor: 300, currency: 'EUR', trialEndsAt: null, firstChargeAt: null,
-      cancelBy: null, cancelByInclusive: false, autoRenew: true, prepaid: false, refundWindowDays: 30,
+      cancelBy: null, cancelByInclusive: false, autoRenew: true, prepaid: false, refundWindowDays: kind === 'charge_now' ? 14 : 30,
       bonusDays: 0, periodEndRule: 'confirmation_plus_1_utc_calendar_year', renewalAt: null, entitlementEndsAt: null,
       ...(kind === 'card_trial' ? { trialEndsAt: '2099-09-10T12:00:00Z', firstChargeAt: '2099-09-10T12:00:00Z', cancelBy: '2099-09-10T12:00:00Z', periodEndRule: 'first_charge_plus_1_utc_calendar_year', renewalAt: '2100-09-10T12:00:00Z', entitlementEndsAt: '2100-09-10T12:00:00Z' } : {}),
     }
-    await reachPlanScreen(signedCheckoutIntent, disclosure)
+    await reachPlanScreen(signedCheckoutIntent, disclosure, false, kind === 'charge_now')
     authState.startAnnualSignupPayment.mockResolvedValue({ clientSecret: kind === 'card_trial' ? 'seti_fixture' : 'pi_fixture' })
-    await choosePaymentMethod('stripe')
+    if (kind === 'card_trial') await choosePaymentMethod('stripe')
+    else {
+      const card = screen.getByRole('button', { name: /^pay by card for/i })
+      expect(card).toHaveTextContent('€36.00 now')
+      fireEvent.click(card)
+    }
     const submit = await screen.findByTestId('card-submit')
     expect(screen.queryByText(/early_annual|Plan ID|Confirm annual terms|Review your|Continue to card setup/)).not.toBeInTheDocument()
     expect(submit).toHaveAttribute('data-mode', kind === 'card_trial' ? 'setup' : 'payment')
@@ -935,7 +1411,9 @@ describe('email-link seven-day no-card continuation', () => {
     expect(screen.getAllByText(/Secured by Stripe/)).toHaveLength(1)
     expect(screen.getByRole('link', { name: 'Problems with payment?' })).toHaveAttribute('href', 'mailto:support@silentsuite.io')
     if (kind === 'charge_now') {
-      // The method screen's requested card trial is never repeated once Billing discloses an immediate charge.
+      expect(screen.getByText(/14-day money-back guarantee from your first payment/i)).toBeVisible()
+      const activation = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith('/activate'))!
+      expect(JSON.parse(String(activation[1]?.body))).toMatchObject({ premiumUpfront: true, trialPath: 'immediate', behavior: 'immediate_card' })
       expect(screen.queryByText(/€0 today|No charge today|after.*trial|30-day trial|Start.*free trial/i)).not.toBeInTheDocument()
       expect(screen.getByText(/€36\.00 now by card/)).toHaveTextContent('one year of access')
     } else {
@@ -1217,6 +1695,7 @@ describe('email-link seven-day no-card continuation', () => {
       [requestId]: { email: 'retry@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() + 60_000 },
     }))
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z' }))
       if (String(input).endsWith('/activate')) return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: '2099-01-01T00:00:00Z', disclosure: noCardDisclosure }))
       return new Response(JSON.stringify(offer))
@@ -1231,9 +1710,9 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(next).toBeEnabled())
     fireEvent.click(next)
     await screen.findByRole('heading', { name: /choose your free trial/i })
-    await traverseHistory('back')
+    await pressBrowserHistory('back', { step: 'plan', view: 'cards' })
     await screen.findByRole('heading', { name: 'Choose your password' })
-    await traverseHistory('forward')
+    await pressBrowserHistory('forward', { step: 'verifiedAccount', view: 'cards' })
     await screen.findByRole('heading', { name: /choose your free trial/i })
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /back/i }))
@@ -1242,7 +1721,7 @@ describe('email-link seven-day no-card continuation', () => {
     fireEvent.click(screen.getByRole('button', { name: /continue to trial options/i }))
     await chooseFreeTrial()
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
-    await traverseHistory('back')
+    await pressBrowserHistory('back', { step: 'plan', view: 'confirm' })
     expect(await screen.findByRole('alert')).toHaveTextContent('Cancellation is not confirmed')
     fireEvent.click(screen.getByRole('button', { name: 'Continue current selection' }))
     fireEvent.click(await acknowledgePasswordKey())
@@ -1286,6 +1765,7 @@ describe('email-link seven-day no-card continuation', () => {
     let consumptions = 0
     let offers = 0
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) {
         consumptions += 1
         if (consumptions > 1) return new Response('{}', { status: 400 })
@@ -1301,7 +1781,7 @@ describe('email-link seven-day no-card continuation', () => {
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<StrictMode><SignupPage /></StrictMode>)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry loading trial options' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry loading signup options' }))
     expect(await screen.findByRole('heading', { name: 'Choose your password' })).toBeInTheDocument()
     expect(consumptions).toBe(1)
     expect(offers).toBe(2)
@@ -1318,6 +1798,7 @@ describe('email-link seven-day no-card continuation', () => {
     let consumptions = 0
     const requests: { email: string; requestId: string }[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) {
         consumptions += 1
         if (failure === 'lost-response') throw new TypeError('Network failed after commit')
@@ -1331,7 +1812,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<StrictMode><SignupPage /></StrictMode>)
-    fireEvent.click(await screen.findByRole('button', { name: 'Request a new verification email' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Send a new link to/ }))
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Check your email'))
     expect(consumptions).toBe(1)
     expect(requests).toHaveLength(1)
@@ -1353,6 +1834,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     let resolveOffer!: (value: Response) => void
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response(JSON.stringify({
         contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2099-01-01T00:00:00Z',
       }))
@@ -1360,7 +1842,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     const view = render(<SignupPage />)
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
     expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument()
     view.unmount()
     await act(async () => { resolveOffer(new Response(JSON.stringify(offer))) })
@@ -1376,6 +1858,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     let nextId = ''
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (String(input).endsWith('/consume')) return new Response('{}', { status: 400 })
       nextId = JSON.parse(String(init?.body)).requestId
       // The emailed link may arrive even though this response never does.
@@ -1384,7 +1867,7 @@ describe('email-link seven-day no-card continuation', () => {
     }))
     window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
     render(<SignupPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Request a new verification email' }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Send a new link to/ }))
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Check your inbox'))
     expect(nextId).not.toBe(requestId)
     expect(localStorage.getItem('silentsuite-signup-email-proof')).toContain(nextId)
@@ -1403,6 +1886,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(offer))
       if (url.endsWith('/auth/offers/v2/activate')) {
         return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z'), disclosure: noCardDisclosure }))
@@ -1434,7 +1918,7 @@ describe('email-link seven-day no-card continuation', () => {
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledWith(signedCheckoutIntent))
     expect(authState.createEtebaseAccount).toHaveBeenCalledWith('customer@example.test', 'ValidPass1', undefined, undefined, { kind: 'intent', checkoutIntentToken: expect.any(String) })
     expect(window.location.search).toContain('return_to=silentsuite')
-    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(fetch).toHaveBeenCalledTimes(4)
     expect(localStorage.getItem('silentsuite-signup-email-proof') ?? '').not.toContain('ValidPass1')
   })
 
@@ -1450,6 +1934,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(offer))
       if (url.endsWith('/auth/offers/v2/activate')) {
         return new Response(JSON.stringify({ contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: new Date(Date.now() + 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z'), disclosure: noCardDisclosure }))
@@ -1488,7 +1973,7 @@ describe('email-link seven-day no-card continuation', () => {
 
     render(<SignupPage />)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/verification link/i)
+    expect(await screen.findByRole('alert')).toHaveTextContent("This link can't be used.")
     expect(fetch).not.toHaveBeenCalled()
     expect(Object.keys(JSON.parse(localStorage.getItem('silentsuite-signup-email-proof') ?? '{}'))).toEqual(expect.arrayContaining([requestId, otherRequestId]))
   })
@@ -1504,7 +1989,7 @@ describe('email-link seven-day no-card continuation', () => {
 
     render(<SignupPage />)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(/verification link/i)
+    expect(await screen.findByRole('heading', { name: 'Confirm your email address' })).toBeInTheDocument()
     expect(fetch).not.toHaveBeenCalled()
     const remainingContexts = JSON.parse(localStorage.getItem('silentsuite-signup-email-proof') ?? '{}')
     expect(remainingContexts).not.toHaveProperty(requestId)
@@ -1520,8 +2005,8 @@ describe('email-link seven-day no-card continuation', () => {
     render(<SignupPage />)
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/verification link/i)
-    expect(alert).toHaveTextContent(/request a new/i)
+    expect(alert).toHaveTextContent("This link can't be used.")
+    expect(alert).toHaveTextContent(/get a new link/i)
     // No email is known here, so the token must not be spent guessing one.
     expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes('/consume'))).toBe(false)
     // The account form stays available as the recovery path.
@@ -1557,6 +2042,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(standardOffer))
       if (url.endsWith('/auth/offers/v2/activate')) {
         return new Response(JSON.stringify({
@@ -1641,6 +2127,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) {
         offerReads += 1
         return new Response(JSON.stringify(offerReads === 1 ? offer : standardOffer))
@@ -1713,6 +2200,7 @@ describe('email-link seven-day no-card continuation', () => {
       if (url.endsWith('/auth/signup-email-verifications/v2/consume')) {
         return new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
       }
+      if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
       if (url.endsWith('/auth/offers/v2')) {
         offerReads += 1
         return new Response(JSON.stringify(offerReads === 1 ? offer : standardOffer))
@@ -1758,6 +2246,16 @@ describe('email-link seven-day no-card continuation', () => {
     await expect(traversal).rejects.toThrow('popstate for history.back() never arrived')
   })
 
+  it('HISTORY_ISOLATION_PROBE rejects a traversal cancelled by a pushState() at once, naming the push', async ({ onTestFinished }) => {
+    // Deterministic drop: the stubbed method queues no traversal and pushes an entry, as a checkpoint effect that
+    // lands after Back would. The helper must name the push; without the spy it would reject "never arrived" at 1 s.
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => window.history.pushState(window.history.state, ''))
+    onTestFinished(() => back.mockRestore())
+    const traversal = traverseHistory('back')
+    expect(back).toHaveBeenCalledTimes(1)
+    await expect(traversal).rejects.toThrow('the page called history.pushState() before popstate for history.back() arrived')
+  })
+
   it('HISTORY_ISOLATION_PROBE commits an ordinary render after the preceding traversal probe', () => {
     render(<p>HISTORY_ISOLATION_PROBE render committed</p>)
     expect(screen.getByText('HISTORY_ISOLATION_PROBE render committed')).toBeInTheDocument()
@@ -1772,6 +2270,7 @@ describe('email-link seven-day no-card continuation', () => {
       await waitFor(() => expect(next).toBeEnabled())
       fireEvent.click(next)
       await screen.findByText(/Check your email and open/)
+      await waitForCheckpoint({ step: 'account', view: 'sent' })
     }
     const sentRequests = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls
       .filter(([input]) => String(input).endsWith('/auth/signup-email-verifications/v2'))
@@ -1785,7 +2284,9 @@ describe('email-link seven-day no-card continuation', () => {
         await submitEmail(fetchMock)
         const panel = screen.getByRole('region', { name: 'Email verification' })
         expect(panel).toHaveTextContent('We sent a link to first@example.test.')
-        expect(panel).toHaveTextContent('Not there? Check your spam folder. The link expires in 15 minutes.')
+        expect(panel).toHaveTextContent('Check your email and open the link within 15 minutes. Then choose your password.')
+        expect(panel).toHaveTextContent("If you open it on another device, you'll finish signing up there and can log in here afterwards.")
+        expect(panel).toHaveTextContent('Not there? Check your spam folder.')
         const resend = screen.getByRole('button', { name: 'Resend email in 3:00' })
         expect(resend).toBeDisabled()
         fireEvent.click(resend)
@@ -1808,6 +2309,105 @@ describe('email-link seven-day no-card continuation', () => {
       }
     })
 
+    it('retires the delivered link and the refused replacement on Back, retrying a failed retirement', async () => {
+      let sends = 0
+      let retireFailures = 1
+      const retireUrl = 'https://billing.test/auth/signup-email-verifications/v2/retire'
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === retireUrl) {
+          if (retireFailures-- > 0) throw new TypeError('offline')
+          return new Response('{"contractVersion":2}', { status: 202 })
+        }
+        sends += 1
+        return sends === 1
+          ? new Response('{}', { status: 202 })
+          : new Response(JSON.stringify(COARSE_429), { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '600' } })
+      })
+      const start = Date.now()
+      const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+      try {
+        await submitEmail(fetchMock)
+        now.mockReturnValue(start + 3 * 60_000)
+        fireEvent.click(await screen.findByRole('button', { name: 'Resend email' }, { timeout: 2000 }))
+        await screen.findByText(/A new verification email could not be confirmed/)
+      } finally {
+        now.mockRestore()
+      }
+      const [first, second] = sentRequests(fetchMock)
+      fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
+      const retired = () => fetchMock.mock.calls.filter(([input]) => String(input) === retireUrl)
+        .map(([, init]) => JSON.parse(String((init as RequestInit).body)).requestId as string)
+      await waitFor(() => expect(new Set(retired())).toEqual(new Set([first.requestId, second.requestId])))
+      // One of the two attempts failed; it is retried until Billing acknowledges it.
+      await waitFor(() => expect(retired()).toHaveLength(3), { timeout: 5000 })
+    })
+
+    it('finishes a retirement left unacknowledged by an offline Back after a reload', async () => {
+      const retireUrl = 'https://billing.test/auth/signup-email-verifications/v2/retire'
+      await submitEmail(vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) === retireUrl) throw new TypeError('offline')
+        return new Response('{}', { status: 202 })
+      }))
+      const [sent] = sentRequests(vi.mocked(fetch))
+      fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
+      await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input) === retireUrl)).toBe(true))
+      cleanup()
+      const online = vi.fn(async () => new Response('{"contractVersion":2}', { status: 202 }))
+      vi.stubGlobal('fetch', online)
+      render(<SignupPage />)
+      await waitFor(() => expect(online).toHaveBeenCalledWith(retireUrl, expect.objectContaining({
+        body: JSON.stringify({ contractVersion: 2, email: 'first@example.test', requestId: sent.requestId }),
+      })))
+      await waitFor(() => expect(Object.keys(localStorage).filter(key => key.startsWith('silentsuite-signup-link-retirement:'))).toEqual([]))
+    })
+
+    it('keeps another tab\'s pending retirement when one is acknowledged, and drops expired or malformed ones unsent', async () => {
+      const other = '7823121e-8f4a-45ac-a217-82ba93209ca2'
+      const expired = '2b1f0c9e-3d4a-4e5b-8c6d-7e8f9a0b1c2d'
+      localStorage.setItem(`silentsuite-signup-link-retirement:${requestId}`, JSON.stringify({ email: 'a@example.test', requestId, expiresAt: Date.now() + 60_000 }))
+      localStorage.setItem(`silentsuite-signup-link-retirement:${expired}`, JSON.stringify({ email: 'old@example.test', requestId: expired, expiresAt: Date.now() - 1 }))
+      const malformed = ['5c6d7e8f-9a0b-4c1d-8e2f-3a4b5c6d7e8f', '6d7e8f9a-0b1c-4d2e-9f3a-4b5c6d7e8f9a']
+      localStorage.setItem(`silentsuite-signup-link-retirement:${malformed[0]}`, `{"email":"x@example.test","requestId":"${malformed[0]}","expiresAt":1e400}`)
+      localStorage.setItem(`silentsuite-signup-link-retirement:${malformed[1]}`, JSON.stringify({ email: '', requestId: malformed[1], expiresAt: Date.now() + 60_000 }))
+      const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body))
+        if (body.requestId === requestId) {
+          // Another tab records its own pending retirement meanwhile.
+          localStorage.setItem(`silentsuite-signup-link-retirement:${other}`, JSON.stringify({ email: 'b@example.test', requestId: other, expiresAt: Date.now() + 60_000 }))
+        }
+        return new Response('{"contractVersion":2}', { status: 202 })
+      })
+      vi.stubGlobal('fetch', fetchMock)
+      render(<SignupPage />)
+      await waitFor(() => expect(localStorage.getItem(`silentsuite-signup-link-retirement:${requestId}`)).toBeNull())
+      expect(localStorage.getItem(`silentsuite-signup-link-retirement:${other}`)).not.toBeNull()
+      expect(localStorage.getItem(`silentsuite-signup-link-retirement:${expired}`)).toBeNull()
+      const retired = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).requestId)
+      for (const id of [expired, ...malformed]) {
+        expect(retired).not.toContain(id)
+        expect(localStorage.getItem(`silentsuite-signup-link-retirement:${id}`)).toBeNull()
+      }
+    })
+
+    it('keeps a live pending retirement when its last attempt fails after the page closes', async () => {
+      const key = `silentsuite-signup-link-retirement:${requestId}`
+      // A fixed clock keeps the link one second from expiry however slow the runner is.
+      const start = Date.now()
+      const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+      try {
+        localStorage.setItem(key, JSON.stringify({ email: 'a@example.test', requestId, expiresAt: start + 1_000 }))
+        let reject!: (error: Error) => void
+        vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((_resolve, fail) => { reject = fail })))
+        const { unmount } = render(<SignupPage />)
+        await waitFor(() => expect(fetch).toHaveBeenCalled())
+        unmount()
+        await act(async () => reject(new TypeError('offline')))
+        expect(localStorage.getItem(key)).not.toBeNull()
+      } finally {
+        now.mockRestore()
+      }
+    })
+
     it('waits as long as billing asks after a refused resend', async () => {
       let sends = 0
       const fetchMock = vi.fn(async () => {
@@ -1825,9 +2425,173 @@ describe('email-link seven-day no-card continuation', () => {
         expect(await screen.findByText(/A new verification email could not be confirmed/)).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Resend email in 10:00' })).toBeDisabled()
         expect(sentRequests(fetchMock)).toHaveLength(2)
+        // A reload after the refusal must not claim a link was sent or shorten the wait.
+        await waitFor(() => expect(window.history.state.silentsuiteSignup.request).toBeUndefined())
+        cleanup()
+        render(<SignupPage />)
+        expect(await screen.findByRole('heading', { name: 'Continue your signup safely' })).toBeInTheDocument()
+        expect(screen.queryByRole('region', { name: 'Email verification' })).not.toBeInTheDocument()
+        expect(sentRequests(fetchMock)).toHaveLength(2)
       } finally {
         now.mockRestore()
       }
+    })
+
+    it('keeps the waiting screen after a reload while the same request is unexpired, and resumes the cooldown', async () => {
+      const fetchMock = vi.fn(async () => new Response('{}', { status: 202 }))
+      const start = Date.now()
+      const now = vi.spyOn(Date, 'now').mockReturnValue(start)
+      try {
+        await submitEmail(fetchMock)
+        now.mockReturnValue(start + 60_000)
+        cleanup()
+        render(<SignupPage />)
+        const panel = await screen.findByRole('region', { name: 'Email verification' })
+        expect(panel).toHaveTextContent('We sent a link to first@example.test.')
+        expect(screen.getByRole('button', { name: 'Resend email in 2:00' })).toBeDisabled()
+        expect(screen.queryByRole('heading', { name: 'Continue your signup safely' })).not.toBeInTheDocument()
+        expect(screen.queryByText(/Your password and email verification were not saved/)).not.toBeInTheDocument()
+        // A reload sends nothing; the original link stays the only one.
+        expect(sentRequests(fetchMock)).toHaveLength(1)
+
+        now.mockReturnValue(start + 3 * 60_000)
+        fireEvent.click(await screen.findByRole('button', { name: 'Resend email' }, { timeout: 2000 }))
+        await waitFor(() => expect(sentRequests(fetchMock)).toHaveLength(2))
+        await screen.findByRole('button', { name: 'Resend email in 3:00' })
+        // A reload after a resend names the replacement request.
+        cleanup()
+        render(<SignupPage />)
+        expect(await screen.findByRole('region', { name: 'Email verification' })).toHaveTextContent('We sent a link to first@example.test.')
+        expect(window.history.state.silentsuiteSignup.request).toBe(sentRequests(fetchMock)[1].requestId)
+        expect(sentRequests(fetchMock)).toHaveLength(2)
+      } finally {
+        now.mockRestore()
+      }
+    })
+
+    it.each([
+      ['expired', () => vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 16 * 60_000)],
+      ['started setup', () => { sessionStorage.setItem(`silentsuiteSignup:${window.history.state.silentsuiteSignup.journey}`, 'setup'); return null }],
+    ] as const)('shows recovery after a reload when the waiting request is %s', async (_case, change) => {
+      const fetchMock = vi.fn(async () => new Response('{}', { status: 202 }))
+      let clock: { mockRestore: () => void } | null = null
+      try {
+        await submitEmail(fetchMock)
+        clock = change()
+        cleanup()
+        render(<SignupPage />)
+        expect(await screen.findByRole('heading', { name: 'Continue your signup safely' })).toBeInTheDocument()
+        expect(screen.queryByRole('region', { name: 'Email verification' })).not.toBeInTheDocument()
+        expect(sentRequests(fetchMock)).toHaveLength(1)
+      } finally {
+        clock?.mockRestore()
+      }
+    })
+  })
+
+  describe('a link opened where this browser does not know the signup', () => {
+    const consumeUrl = 'https://billing.test/auth/signup-email-verifications/v2/consume'
+    const consumeCalls = () => vi.mocked(fetch).mock.calls
+      .filter(([input]) => String(input) === consumeUrl)
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as { email: string; token: string })
+    const verified = () => new Response(JSON.stringify({ contractVersion: 2, emailOwnershipToken: ownershipToken, expiresAt: '2026-08-11T12:05:00Z' }))
+    function stubBilling(consume: (body: { email: string }) => Response | Promise<Response>) {
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url === consumeUrl) return consume(JSON.parse(String(init?.body)))
+        if (url.endsWith('/auth/signup/free')) return Response.json({ available: false })
+      if (url.endsWith('/auth/offers/v2')) return new Response(JSON.stringify(offer))
+        if (url.endsWith('/auth/signup-email-verifications/v2')) return new Response('{}', { status: 202 })
+        return new Response('{}', { status: 404 })
+      }))
+    }
+    async function typeAddress(email: string) {
+      fireEvent.change(await screen.findByLabelText(/^email$/i), { target: { value: email } })
+      fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
+    }
+
+    it('spends nothing on load, then continues with the address the person types', async () => {
+      stubBilling(() => verified())
+      window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+      render(<StrictMode><SignupPage /></StrictMode>)
+      expect(await screen.findByRole('heading', { name: 'Confirm your email address' })).toBeInTheDocument()
+      expect(screen.getByText("Didn't start signing up for SilentSuite? Close this page. Nothing has been created.")).toBeInTheDocument()
+      expect(fetch).not.toHaveBeenCalled()
+      expect(window.location.search).not.toContain('link-token')
+      expect(JSON.stringify([localStorage, sessionStorage, window.history.state])).not.toContain('link-token')
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Keep me signed in on this device' }))
+      await typeAddress(' Phone@Example.test ')
+      expect(await screen.findByRole('heading', { name: 'Choose your password' })).toBeInTheDocument()
+      expect(consumeCalls()).toEqual([{ contractVersion: 2, email: 'phone@example.test', token: 'link-token' }])
+      const offerCall = vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/auth/offers/v2'))!
+      expect(JSON.parse(String(offerCall[1]?.body))).toMatchObject({ email: 'phone@example.test', requestId })
+      expect(authState.prepareSignupDraft).toHaveBeenCalledWith('phone@example.test', false, true)
+    })
+
+    it('refuses without saying why, lets the person try another address, and spends nothing on a mismatch', async () => {
+      stubBilling(({ email }) => email === 'right@example.test' ? verified() : new Response('{}', { status: 400 }))
+      window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+      render(<SignupPage />)
+      await typeAddress('wrong@example.test')
+      expect(await screen.findByRole('heading', { name: "This link can't be used" })).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent("Either the address doesn't match the one this link was sent to, or the link has run out. A link works for 15 minutes, only once, and only the newest link you asked for works.")
+      expect(screen.getByRole('button', { name: 'Send a new link to wrong@example.test' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Try another address' }))
+      await typeAddress('right@example.test')
+      expect(await screen.findByRole('heading', { name: 'Choose your password' })).toBeInTheDocument()
+      expect(consumeCalls().map(call => call.email)).toEqual(['wrong@example.test', 'right@example.test'])
+    })
+
+    it('sends a new link to the typed address and waits for it in this browser', async () => {
+      stubBilling(() => new Response('{}', { status: 400 }))
+      window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+      render(<SignupPage />)
+      await typeAddress('late@example.test')
+      fireEvent.click(await screen.findByRole('button', { name: 'Send a new link to late@example.test' }))
+      await screen.findByText(/Check your email and open/)
+      const send = vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/auth/signup-email-verifications/v2'))!
+      const body = JSON.parse(String(send[1]?.body))
+      // The link's request may carry an invitation this browser cannot see; Billing decides.
+      expect(body).toEqual({ contractVersion: 2, email: 'late@example.test', requestId })
+    })
+
+    it('stays on the restart path on a self-hosted installation', async () => {
+      selfHosted.value = true
+      vi.stubGlobal('fetch', vi.fn())
+      window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+      render(<SignupPage />)
+      expect(await screen.findByRole('alert')).toHaveTextContent("This link can't be used.")
+      expect(screen.queryByRole('heading', { name: 'Confirm your email address' })).not.toBeInTheDocument()
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('retries after a connection failure with the same address and link', async () => {
+      let attempts = 0
+      stubBilling(() => { attempts += 1; if (attempts === 1) throw new TypeError('offline'); return verified() })
+      window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+      render(<SignupPage />)
+      await typeAddress('flaky@example.test')
+      expect(await screen.findByText("Couldn't reach SilentSuite. Check your connection and try again.")).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(await screen.findByRole('heading', { name: 'Choose your password' })).toBeInTheDocument()
+      expect(consumeCalls()).toEqual([
+        { contractVersion: 2, email: 'flaky@example.test', token: 'link-token' },
+        { contractVersion: 2, email: 'flaky@example.test', token: 'link-token' },
+      ])
+    })
+
+    it('uses the address this browser saved even when its own clock calls the link expired, and says the link ran out', async () => {
+      localStorage.setItem('silentsuite-signup-email-proof', JSON.stringify({
+        [requestId]: { email: 'saved@example.test', requestId, wantsProductUpdates: false, rememberDevice: false, returnTo: null, expiresAt: Date.now() - 1_000 },
+      }))
+      stubBilling(() => new Response('{}', { status: 400 }))
+      window.history.replaceState({}, '', `/signup?token=link-token&request_id=${requestId}`)
+      render(<SignupPage />)
+      expect(await screen.findByRole('heading', { name: 'This link has run out' })).toBeInTheDocument()
+      expect(screen.getByRole('alert')).toHaveTextContent('A link works for 15 minutes, only once, and only the newest link you asked for works. Send yourself a new one to carry on.')
+      expect(screen.queryByRole('button', { name: 'Try another address' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Send a new link to saved@example.test' })).toBeInTheDocument()
+      expect(consumeCalls()).toEqual([{ contractVersion: 2, email: 'saved@example.test', token: 'link-token' }])
     })
   })
 })

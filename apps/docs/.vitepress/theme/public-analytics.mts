@@ -11,10 +11,12 @@ export const REGISTERED_DOCS_PATHS = new Set([
   '/contributing/code-conventions', '/contributing/dev-setup', '/contributing/pull-request-guide',
   '/contributing/testing', '/self-hosting', '/self-hosting/admin-dashboard',
   '/self-hosting/architecture', '/self-hosting/backup-and-restore', '/self-hosting/configuration',
-  '/self-hosting/manual-setup', '/self-hosting/netbird', '/self-hosting/quick-start', '/self-hosting/requirements',
+  '/self-hosting/casaos', '/self-hosting/dokploy',
+  '/self-hosting/manual-setup', '/self-hosting/mtls', '/self-hosting/nas', '/self-hosting/netbird', '/self-hosting/quick-start',
+  '/self-hosting/requirements', '/self-hosting/umbrel', '/self-hosting/yunohost',
   '/self-hosting/troubleshooting', '/self-hosting/uninstalling', '/self-hosting/updating',
   '/user-guide', '/user-guide/calendar', '/user-guide/collections', '/user-guide/contacts', '/user-guide/encryption-explained',
-  '/user-guide/faq', '/user-guide/getting-started', '/user-guide/notes', '/user-guide/notes-server-sees',
+  '/user-guide/connected-calendars', '/user-guide/external-sharing', '/user-guide/faq', '/user-guide/getting-started', '/user-guide/notes', '/user-guide/notes-server-sees',
   '/user-guide/reporting-a-problem', '/user-guide/tasks', '/user-guide/apps',
   '/user-guide/apps/android', '/user-guide/apps/dav-bridge', '/user-guide/apps/evolution',
   '/user-guide/apps/gnome', '/user-guide/apps/ios', '/user-guide/apps/kde',
@@ -168,15 +170,15 @@ const ANDROID_DESTINATIONS: Readonly<Record<string, DocsOutboundEvent>> = {
     event: 'Android Download Click',
     props: { surface: 'docs_android', channel: 'fdroid' },
   },
-  'obtainium://add/https://github.com/silent-suite/silentsuite': {
+  'obtainium://add/https://github.com/silentsuite-io/silentsuite': {
     event: 'Android Download Click',
     props: { surface: 'docs_android', channel: 'obtainium' },
   },
-  'https://github.com/silent-suite/silentsuite/releases/latest': {
+  'https://github.com/silentsuite-io/silentsuite/releases/latest': {
     event: 'Android Download Click',
     props: { surface: 'docs_android', channel: 'github_release' },
   },
-  'https://github.com/silent-suite/silentsuite/tree/main/android': {
+  'https://github.com/silentsuite-io/silentsuite/tree/main/android': {
     event: 'GitHub Click',
     props: { surface: 'docs_android', channel: 'repository' },
   },

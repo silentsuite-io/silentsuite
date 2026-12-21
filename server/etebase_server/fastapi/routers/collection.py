@@ -1,18 +1,29 @@
 import os
 import typing as t
+from datetime import timedelta
+from functools import cached_property
 
 from asgiref.sync import sync_to_async
 from django.core import exceptions as django_exceptions
 from django.core.files.base import ContentFile
-from django.db import IntegrityError, transaction
-from django.db.models import Q, QuerySet
+from django.db import IntegrityError, connection, transaction
+from django.db.models import Prefetch as OrmPrefetch, Q, QuerySet, prefetch_related_objects
+from django.utils import timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, status
 
 from etebase_server.django import models
 from etebase_server.myauth.models import UserType
 
+from .. import hosted
 from ..db_hack import django_db_cleanup_decorator
-from ..dependencies import AuthData, get_auth_data, get_collection, get_collection_queryset, get_item_queryset
+from ..dependencies import (
+    AuthData,
+    current_revision_prefetch,
+    get_auth_data,
+    get_collection,
+    get_collection_queryset,
+    get_item_queryset,
+)
 from ..exceptions import HttpError, PermissionDenied, ValidationError, transform_validation_error
 from ..msgpack import MsgpackRequest, MsgpackResponse, MsgpackRoute
 from ..redis import redisw
@@ -132,8 +143,14 @@ class CollectionOut(CollectionCommon):
     item: CollectionItemOut
 
     @classmethod
-    def from_orm_context(cls: t.Type["CollectionOut"], obj: models.Collection, context: Context) -> "CollectionOut":
-        member: models.CollectionMember = obj.members.get(user=context.user)
+    def from_orm_context(
+        cls: t.Type["CollectionOut"],
+        obj: models.Collection,
+        context: Context,
+        member: t.Optional[models.CollectionMember] = None,
+    ) -> "CollectionOut":
+        if member is None:
+            member = obj.members.get(user=context.user)
         collection_type = member.collectionType
         assert obj.main_item is not None
         ret = cls(
@@ -254,7 +271,16 @@ def collection_list_common(
     )
     new_stoken = new_stoken_obj and new_stoken_obj.uid
     context = Context(user, prefetch)
-    data: t.List[CollectionOut] = [CollectionOut.from_orm_context(item, context) for item in result]
+    prefetch_related_objects(
+        result,
+        OrmPrefetch(
+            "members",
+            queryset=models.CollectionMember.objects.filter(user=user).select_related("collectionType"),
+            to_attr="request_memberships",
+        ),
+        current_revision_prefetch("main_item__revisions"),
+    )
+    data = [CollectionOut.from_orm_context(item, context, item.request_memberships[0]) for item in result]
 
     ret = CollectionListResponse(data=data, stoken=new_stoken, done=done)
 
@@ -289,7 +315,7 @@ def verify_collection_admin(
 def has_write_access(
     collection: models.Collection = Depends(get_collection), user: UserType = Depends(get_authenticated_user)
 ):
-    member = collection.members.get(user=user)
+    member = get_object_or_404(collection.members, user=user)
     if member.accessLevel == models.AccessLevels.READ_ONLY:
         raise PermissionDenied("no_write_access", "You need write access to write to this collection")
 
@@ -330,28 +356,69 @@ def collection_list(
     return MsgpackResponse(collection_list_common(queryset, user, stoken, limit, prefetch))
 
 
-def process_revisions_for_item(item: models.CollectionItem, revision_data: CollectionItemRevisionInOut):
+class _BatchChunks:
+    """Load once under the collection lock, only if a revision reaches chunk processing."""
+
+    def __init__(self, collection: models.Collection, items: t.List[CollectionItemIn]):
+        self.collection = collection
+        self.items = items
+
+    @cached_property
+    def by_uid(self) -> t.Optional[t.Dict[str, models.CollectionItemChunk]]:
+        # Bound both the extra memory and SQL parameters. Unusual identifiers must
+        # still reach the database in item order, and only for non-replayed items.
+        if sum(len(item.content.chunks) for item in self.items) > MAX_BULK_ITEMS:
+            return None
+        max_length = models.CollectionItemChunk._meta.get_field("uid").max_length
+        uids = set()
+        for item in self.items:
+            for uid, _ in item.content.chunks:
+                if len(uid) > max_length or not uid.isascii() or "\x00" in uid:
+                    return None
+                uids.add(uid)
+        return {chunk.uid: chunk for chunk in self.collection.chunks.filter(uid__in=uids)}
+
+
+def process_revisions_for_item(
+    item: models.CollectionItem,
+    revision_data: CollectionItemRevisionInOut,
+    files=None,
+    *,
+    batch_chunks: t.Optional[_BatchChunks] = None,
+):
     chunks_objs = []
 
     revision = models.CollectionItemRevision(**revision_data.dict(exclude={"chunks"}), item=item)
     revision.validate_unique()  # Verify there aren't any validation issues
 
+    existing = batch_chunks.by_uid if batch_chunks and revision_data.chunks else None
     for chunk in revision_data.chunks:
         uid = chunk[0]
         # Chunk uids are only unique per collection, so never match another collection's chunk.
-        chunk_obj = item.collection.chunks.filter(uid=uid).first()
+        chunk_obj = existing.get(uid) if existing is not None else item.collection.chunks.filter(uid=uid).first()
         content = chunk[1] if len(chunk) > 1 else None
         # If the chunk already exists in this collection we assume it's fine. Otherwise, we upload it.
         if chunk_obj is None:
             if content is not None:
                 chunk_obj = models.CollectionItemChunk(uid=uid, collection=item.collection)
-                chunk_obj.chunkFile.save("IGNORED", ContentFile(content))
+                chunk_obj.byte_size = len(content)
+                if files is None:
+                    chunk_obj.chunkFile.save("IGNORED", ContentFile(content), save=False)
+                elif uid in files:
+                    chunk_obj.chunkFile = files[uid]
+                else:
+                    raise hosted.unavailable()
                 chunk_obj.save()
+                if existing is not None:
+                    existing[uid] = chunk_obj
             else:
                 raise ValidationError(
                     "chunk_no_content", "Tried to create a new chunk without content", field=item.uid
                 )
 
+        if chunk_obj.staged_until is not None:
+            chunk_obj.staged_until = None
+            chunk_obj.save(update_fields=["staged_until"])
         chunks_objs.append(chunk_obj)
 
     stoken = models.Stoken.objects.create()
@@ -364,7 +431,7 @@ def process_revisions_for_item(item: models.CollectionItem, revision_data: Colle
 
 
 def _create(data: CollectionIn, user: UserType):
-    with models.stoken_write_transaction():
+    with hosted.write(user.pk, data.item.uid, creating=True, items=[data.item]) as files:
         if data.item.etag is not None:
             raise ValidationError("bad_etag", "etag is not null")
         instance = models.Collection(uid=data.item.uid, owner=user)
@@ -384,7 +451,7 @@ def _create(data: CollectionIn, user: UserType):
         instance.save()
 
         try:
-            process_revisions_for_item(main_item, data.item.content)
+            process_revisions_for_item(main_item, data.item.content, files)
         except django_exceptions.ValidationError as e:
             transform_validation_error("content", e)
 
@@ -417,7 +484,14 @@ def collection_get(
     return MsgpackResponse(CollectionOut.from_orm_context(obj, Context(user, prefetch)))
 
 
-def item_create(item_model: CollectionItemIn, collection: models.Collection, validate_etag: bool):
+def item_create(
+    item_model: CollectionItemIn,
+    collection: models.Collection,
+    validate_etag: bool,
+    files=None,
+    *,
+    batch_chunks: t.Optional[_BatchChunks] = None,
+):
     """Function that's called when this serializer creates an item"""
     etag = item_model.etag
     revision_data = item_model.content
@@ -452,7 +526,7 @@ def item_create(item_model: CollectionItemIn, collection: models.Collection, val
             current_revision.save()
 
         try:
-            process_revisions_for_item(instance, revision_data)
+            process_revisions_for_item(instance, revision_data, files, batch_chunks=batch_chunks)
         except django_exceptions.ValidationError as e:
             transform_validation_error("content", e)
 
@@ -513,9 +587,7 @@ async def item_list_subscription_ticket(
     """Get an authentication ticket that can be used with the websocket endpoint"""
     # Reuse the scoped lookup without a second authentication dependency (and
     # token renewal). Keep all ORM work on the synchronous thread.
-    collection = await sync_to_async(
-        lambda: get_collection(collection_uid, get_collection_queryset(auth_data.user))
-    )()
+    collection = await sync_to_async(get_collection)(collection_uid, auth_data.user)
     return MsgpackResponse(await get_ticket(TicketRequest(collection=collection.uid), auth_data))
 
 
@@ -530,9 +602,10 @@ def item_bulk_common(
     if len(data.items) > MAX_BULK_ITEMS or len(data.deps or ()) > MAX_BULK_ITEMS:
         raise HttpError("too_many_items", "Request has too many items.", status_code=status.HTTP_400_BAD_REQUEST)
 
-    queryset = get_collection_queryset(user)
-    with models.stoken_write_transaction():
-        collection_object = queryset.select_for_update().get(uid=uid)
+    queryset = models.Collection.objects.filter(members__user=user)
+    with hosted.write(user.pk, uid, items=data.items) as files:
+        collection_object = get_object_or_404(queryset.select_for_update(), uid=uid)
+        has_write_access(collection_object, user)
 
         if stoken and stoken != collection_object.stoken:
             raise HttpError("stale_stoken", "Stoken is too old", status_code=status.HTTP_409_CONFLICT)
@@ -546,10 +619,15 @@ def item_bulk_common(
         data.validate_db(collection_object)
 
         errors: t.List[HttpError] = []
+        batch_chunks = None
+        if len(data.items) > 1 and connection.vendor in ("postgresql", "sqlite"):
+            batch_chunks = _BatchChunks(collection_object, data.items)
         for item in data.items:
             try:
-                item_create(item, collection_object, validate_etag)
+                item_create(item, collection_object, validate_etag, files, batch_chunks=batch_chunks)
             except ValidationError as e:
+                # The item savepoint may have rolled back newly cached chunks.
+                batch_chunks = None
                 errors.append(e)
 
         if len(errors) > 0:
@@ -687,10 +765,31 @@ def item_batch(
 
 
 @sync_to_async
-def chunk_save(chunk_uid: str, collection: models.Collection, content_file: ContentFile):
-    chunk_obj = models.CollectionItemChunk(uid=chunk_uid, collection=collection)
-    chunk_obj.chunkFile.save("IGNORED", content_file)
-    chunk_obj.save()
+@django_db_cleanup_decorator
+def chunk_save(chunk_uid: str, collection: models.Collection, content_file: ContentFile, user: UserType):
+    chunk_obj = models.CollectionItemChunk(uid=chunk_uid, collection=collection, byte_size=content_file.size)
+    if hosted.enabled():
+        with hosted.write(user.pk, collection.uid, upload=(chunk_uid, content_file.read())) as files:
+            locked = get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
+            has_write_access(locked, user)
+            if locked.chunks.filter(uid=chunk_uid).exists():
+                raise IntegrityError
+            chunk_obj.staged_until = timezone.now() + timedelta(hours=24)
+            chunk_obj.chunkFile = files[chunk_uid]
+            chunk_obj.save()
+            return chunk_obj
+
+    # Stage outside the lock. A duplicate upload may have a different storage name.
+    chunk_obj.chunkFile.save("IGNORED", content_file, save=False)
+    staged_name = chunk_obj.chunkFile.name
+    try:
+        with transaction.atomic():
+            locked = get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
+            has_write_access(locked, user)
+            chunk_obj.save()
+    except Exception:
+        chunk_obj.chunkFile.storage.delete(staged_name)
+        raise
     return chunk_obj
 
 
@@ -703,6 +802,7 @@ async def chunk_update(
     request: Request,
     chunk_uid: str,
     collection: models.Collection = Depends(get_collection),
+    user: UserType = Depends(get_authenticated_user),
 ):
     # IGNORED FOR NOW: col_it = get_object_or_404(col.items, uid=collection_item_uid)
     if isinstance(request, MsgpackRequest):
@@ -712,7 +812,7 @@ async def chunk_update(
 
     content_file = ContentFile(body)
     try:
-        await chunk_save(chunk_uid, collection, content_file)
+        await chunk_save(chunk_uid, collection, content_file, user)
     except IntegrityError:
         raise HttpError("chunk_exists", "Chunk already exists.", status_code=status.HTTP_409_CONFLICT)
 

@@ -9,6 +9,7 @@ Usage:
 """
 
 import contextlib
+import datetime as dt
 import errno
 import ipaddress
 import logging
@@ -32,7 +33,9 @@ logger = logging.getLogger("silentsuite-bridge")
 _ACCOUNT_ACTION_FLAGS = (
     "--login",
     "--manual-login",
+    "--external-calendar",
     "--list-accounts",
+    "--reset-dav-password",
     "--logout",
     "--remove-account",
 )
@@ -40,14 +43,15 @@ _RADICALE_SERVER_APPLICATION_LOCK = threading.Lock()
 
 # Every option main() reads. Keep in step with the handlers below and --help.
 _FLAG_OPTIONS = frozenset({
-    "--help", "-h", "--version", "--check-update", "--self-update",
-    "--login", "--manual-login", "--list-accounts", "--install-autostart",
+    "--help", "-h", "--version", "--dashboard-url", "--check-update", "--self-update",
+    "--login", "--manual-login", "--list-accounts", "--external-calendar", "--install-autostart",
     "--remove-autostart", "--no-tray", "--background",
     "--background-child",  # internal: the windowless copy --background starts
     "--setup-macos-apple-accounts", "--replace-existing",
+    "--save-client-certificate-password", "--forget-client-certificate-password",
 })
 _VALUE_OPTIONS = frozenset({
-    "--server", "--logout", "--remove-account", "--dns-san", "--ip-san",
+    "--server", "--logout", "--remove-account", "--reset-dav-password", "--dns-san", "--ip-san",
 })
 
 
@@ -74,6 +78,19 @@ def _unknown_option(args):
         else:
             return arg.split("=", 1)[0] if arg.startswith("--") else arg
     return None
+
+
+class BridgeLogFileHandler(logging.FileHandler):
+    """Append to a log file, creating it with owner-only permissions."""
+
+    def _open(self):
+        return open(
+            self.baseFilename,
+            self.mode,
+            encoding=self.encoding,
+            errors=self.errors,
+            opener=lambda path, flags: os.open(path, flags, 0o600),
+        )
 
 
 DESKTOP_LOG_FILENAME = "silentsuite-bridge.log"
@@ -117,8 +134,20 @@ def configure_logging(default_log_file=None):
     if sys.stderr is not None:
         handlers.append(logging.StreamHandler(sys.stderr))
 
+    log_warning = None
     if config.LOG_FILE:
-        handlers.append(logging.FileHandler(config.LOG_FILE))
+        try:
+            handlers.append(BridgeLogFileHandler(config.LOG_FILE, encoding="utf-8"))
+        except OSError:
+            from .windows_background import default_log_file as fallback_log_file
+
+            fallback = fallback_log_file()
+            try:
+                os.makedirs(config.DATA_DIR, mode=0o700, exist_ok=True)
+                handlers.append(BridgeLogFileHandler(fallback, encoding="utf-8"))
+                log_warning = "Configured log file unavailable; writing to the data directory instead"
+            except OSError:
+                log_warning = "Log files unavailable; writing to standard error instead"
     elif default_log_file:
         try:
             handlers.append(logging.FileHandler(default_log_file, encoding="utf-8"))
@@ -133,6 +162,8 @@ def configure_logging(default_log_file=None):
         format=log_format,
         handlers=handlers,
     )
+    if log_warning:
+        logger.warning(log_warning)
 
     # Dependency DEBUG records can include SQL parameters, URLs, headers,
     # account identifiers, sync tokens, and DAV metadata. They must not inherit
@@ -164,6 +195,10 @@ def build_radicale_configuration():
     web_type = "silentsuite_bridge.web" if config.is_dashboard_enabled() else "none"
     server_cfg = {
         "hosts": config.SERVER_HOSTS,
+        # The SQL-backed Bridge supports punctuation in account identifiers.
+        # Radicale still checks control characters and safe principal components.
+        "validate_user_value": "none",
+        "validate_path_value": "none",
     }
     if config.SSL_ENABLED:
         server_cfg["ssl"] = True
@@ -473,11 +508,65 @@ def _prepare_server_start(open_browser=True):
     from .accounts import resume_pending_cache_cleanups
 
     resume_pending_cache_cleanups()
+    _reconcile_client_certificate_password()
     return check_credentials(open_browser=open_browser)
+
+
+def _reconcile_client_certificate_password():
+    from .etebase_transport import reconcile_saved_password
+    from .external_host_store import StoreError
+
+    try:
+        reconcile_saved_password()
+    except StoreError as exc:
+        # Fixed text: never a path or secret. Sign-in retries before any reuse.
+        logger.warning("Saved client certificate password: %s", exc)
+
+
+def _client_certificate_password_command(action) -> int:
+    """Save (after checking it opens the configured bundle) or forget the PKCS#12 password."""
+    from .etebase_transport import ClientIdentityError, _server_key, load_client_identity
+    from .external_host_store import (
+        StoreError,
+        forget_client_certificate_password,
+        save_client_certificate_password,
+    )
+
+    try:
+        if action == "forget":
+            # Works without settings: the entry name depends on the data directory only.
+            forget_client_certificate_password()
+            print("The saved client certificate password was removed.")
+            return 0
+        try:
+            profile = config.client_identity_profile()
+        except config.ClientIdentityConfigError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if profile is None or not profile.pkcs12_file:
+            print("Error: No PKCS#12 client certificate is configured.", file=sys.stderr)
+            return 1
+        import getpass
+
+        password = getpass.getpass("PKCS#12 password: ")
+        if not password:
+            print("Error: No password entered.", file=sys.stderr)
+            return 1
+        _, _, fingerprint = load_client_identity(profile, password)
+        save_client_certificate_password(_server_key(profile.server_url), fingerprint, password)
+    except ClientIdentityError as exc:
+        print(f"Error: {exc.user_message}", file=sys.stderr)
+        return 1
+    except StoreError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print("Password saved in the operating system credential store. Restart Bridge to use it.")
+    return 0
 
 
 def _initial_status_check():
     """Run an initial Etebase sync and update dashboard status at startup."""
+    from . import birthdays
     from .radicale.creds import Credentials
     from .radicale.etesync_cache import etesync_for_user
     from .web import log_sync_event, update_status
@@ -497,6 +586,9 @@ def _initial_status_check():
                 etesync.sync()
                 collections = {"calendars": 0, "contacts": 0, "tasks": 0}
                 for col in etesync.list():
+                    # Count what DAV discovery lists: a turned-off Birthdays calendar is hidden.
+                    if birthdays.is_retired_birthdays_collection(col.col):
+                        continue
                     if col.col_type == "etebase.vevent":
                         collections["calendars"] += 1
                     elif col.col_type == "etebase.vcard":
@@ -791,6 +883,62 @@ def _cert_and_key_match(cert_path: str, key_path: str) -> bool:
     return bool(cert.stdout.strip()) and cert.stdout == key.stdout
 
 
+_CERT_WARNING = dt.timedelta(days=30)
+
+
+def _read_certificate(path):
+    from cryptography import x509
+
+    try:
+        with open(path, "rb") as cert:
+            return x509.load_pem_x509_certificate(cert.read())
+    except (OSError, ValueError):
+        return None
+
+
+def _certificate_warning_timer():
+    cert = _read_certificate(config.SSL_CERT_FILE)
+    if cert is None:
+        logger.warning("Could not check the Bridge TLS certificate expiry date.")
+        return None
+    remaining = cert.not_valid_after_utc - dt.datetime.now(dt.UTC)
+    message = "The Bridge TLS certificate expires within 30 days or has expired. Renew it and restart Bridge."
+    if remaining <= _CERT_WARNING:
+        logger.warning(message)
+        return None
+    delay = (remaining - _CERT_WARNING).total_seconds()
+    timer = threading.Timer(min(delay, threading.TIMEOUT_MAX), logger.warning, args=(message,))
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def _check_localhost_certificate(path):
+    from cryptography import x509
+
+    cert = _read_certificate(path)
+    if cert is None:
+        raise RuntimeError("Could not check the existing certificate. Check the certificate file before reuse.")
+    now = dt.datetime.now(dt.UTC)
+    if cert.not_valid_after_utc <= now:
+        problem = "The certificate has expired."
+    elif cert.not_valid_after_utc <= now + _CERT_WARNING:
+        problem = "The certificate expires within 30 days."
+    else:
+        try:
+            names = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+            if "localhost" in (name.lower() for name in names.get_values_for_type(x509.DNSName)):
+                return
+        except x509.ExtensionNotFound:
+            pass
+        problem = "The certificate does not cover localhost."
+    raise RuntimeError(
+        f"{problem} To replace it, run silentsuite-bridge --setup-macos-apple-accounts "
+        "--dns-san localhost --replace-existing. Include any other names and IP addresses you need. "
+        "Trust the new certificate in your DAV clients and restart Bridge."
+    )
+
+
 def _ensure_macos_localhost_certificate(cert_path: str, key_path: str) -> str:
     """Reuse existing cert/key if both are readable, else regenerate both.
 
@@ -798,6 +946,7 @@ def _ensure_macos_localhost_certificate(cert_path: str, key_path: str) -> str:
     a stale cert with a fresh key (or vice versa).
     """
     if _cert_and_key_readable(cert_path, key_path):
+        _check_localhost_certificate(cert_path)
         return "reused"
     _generate_localhost_certificate(cert_path, key_path)
     return "generated"
@@ -852,8 +1001,9 @@ def setup_macos_apple_accounts(dns_names=(), ip_addresses=(), replace_existing=F
         return 1
 
     custom_sans_requested = bool(dns_names or ip_addresses)
-    if custom_sans_requested:
+    if custom_sans_requested or replace_existing:
         print("Requested certificate SANs:")
+        print("  DNS: localhost")
         for name in dns_names:
             print(f"  DNS: {name}")
         for address in ip_addresses:
@@ -909,17 +1059,17 @@ def setup_macos_apple_accounts(dns_names=(), ip_addresses=(), replace_existing=F
         print("Next steps:")
         print("  1. In Keychain Access, add the certificate to your login keychain.")
         print("     Set Trust > Secure Sockets Layer (SSL) to Always Trust.")
-        print("  2. Restart the bridge: silentsuite-bridge")
+        print("  2. If Bridge starts at login, run this in Terminal.")
+        print("       launchctl kickstart -k gui/$(id -u)/io.silentsuite.bridge")
+        print("     For a manual start, stop it with Ctrl+C and run silentsuite-bridge again.")
         print(f"  3. Open the dashboard: {config.local_base_url()}/")
+        print("     Copy the CalDAV/CardDAV URL with the port, account path and final slash.")
         print("  4. System Settings > Internet Accounts > Add Account > Other >")
-        print("     CalDAV/CardDAV Account > Advanced:")
-        print(f"       - Server Address: localhost (or 127.0.0.1), Port: {config.LISTEN_PORT}")
-        print("       - Use SSL: checked")
-        print("       - User Name: your account email")
-        print("       - Password: your account password")
-        print("       - Server Path: /your@email.com/ (or the dashboard DAV URL)")
-        print("  5. If CalDAV fails, add CardDAV first to trigger certificate trust,")
-        print("     then retry CalDAV.")
+        print("     CardDAV Account > Manual")
+        print("       - Server Address: paste the full HTTPS DAV URL you copied")
+        print("       - User Name: your SilentSuite account email")
+        print("       - Password: your Bridge DAV password")
+        print("  5. Click Sign In. Once Contacts syncs, repeat for CalDAV Account > Manual.")
         return 0
 
     # Non-Darwin: do not silently persist sslEnabled=true.
@@ -937,8 +1087,10 @@ def setup_macos_apple_accounts(dns_names=(), ip_addresses=(), replace_existing=F
     print()
     print("macOS setup steps (run on the Mac that hosts the bridge):")
     print("  1. Trust this certificate in Keychain with SSL set to Always Trust.")
-    print("  2. Enable SSL as above, restart the bridge, and open the dashboard URL printed at startup.")
-    print("  3. Use Apple Internet Accounts > Advanced with Use SSL checked.")
+    print("  2. Enable SSL as above, restart Bridge on the Mac that runs it, and open the dashboard URL printed at startup.")
+    print("  3. In Internet Accounts, choose CardDAV Account > Manual, then repeat for CalDAV.")
+    print("     Paste the full HTTPS DAV URL from the dashboard into Server Address.")
+    print("     Use your SilentSuite account email and Bridge DAV password.")
     return 0
 
 
@@ -1031,11 +1183,21 @@ def run_server():
     # Start account workers without blocking DAV/dashboard startup on provider I/O.
     _start_sync_threads()
 
+    from .external_host import start_polling
+
+    stop_external = start_polling()
+
+    from .session_renewal import start_logout_retries
+
+    # Unconfirmed server sign-outs, including ones a CLI sign-out left: now, then hourly.
+    stop_logout_retries = start_logout_retries()
+
     # Start system tray (non-blocking)
     tray = None
     if "--no-tray" not in sys.argv:
         tray = start_tray()
 
+    warning = _certificate_warning_timer() if config.SSL_ENABLED else None
     try:
         _serve_radicale_with_bridge_application(configuration)
     except KeyboardInterrupt:
@@ -1053,6 +1215,11 @@ def run_server():
             if tray:
                 tray.update_state("error", "Bridge crashed")
         sys.exit(1)
+    finally:
+        if warning is not None:
+            warning.cancel()
+        stop_external.set()
+        stop_logout_retries.set()
 
 
 def _serve_radicale_with_bridge_application(
@@ -1061,7 +1228,7 @@ def _serve_radicale_with_bridge_application(
 ) -> None:
     """Run Radicale once with the Bridge's adapted server stack.
 
-    Radicale 3.2.3 reads Application, RequestHandler, ParallelHTTPServer, and
+    Radicale reads Application, RequestHandler, ParallelHTTPServer, and
     ParallelHTTPSServer as module globals at call time (see serve() lines
     266-310).  This wrapper replaces all four with bridge-owned subclasses,
     resets the ListenerRegistry, and passes ``shutdown_socket`` through to
@@ -1274,22 +1441,32 @@ def main(flavor="cli"):
     if flavor == "desktop" and sys.platform == "linux" and getattr(sys, "frozen", False):
         bundle_library_path = os.environ.get("LD_LIBRARY_PATH")
     _restore_host_library_path()
+    if sys.argv[1:2] == ["agent"]:
+        from .agent_pair import main as agent_main
+
+        sys.exit(agent_main(sys.argv[2:]))
+
     # --help/-h before anything else (including update flags)
     if "--help" in sys.argv or "-h" in sys.argv:
         print(f"SilentSuite Bridge v{__version__}")
         print("E2EE CalDAV/CardDAV sync daemon\n")
         print("Usage: silentsuite-bridge [OPTIONS]\n")
+        print("  agent pair --help     Request access to shared collections without signing in\n")
         print("While the bridge runs, its dashboard (default http://localhost:37358/) shows")
         print("the status and DAV URLs and has Report a problem.\n")
         print("Options:")
         print("  --help, -h            Show this help message and exit")
         print("  --version             Show version and exit")
+        print("  --dashboard-url       Print the configured loopback dashboard URL and exit")
         print("  --check-update        Check for a newer release (no mutation)")
         print("  --self-update         Download, verify, and install the latest")
         print("                        release (requires a frozen release binary)")
         print("  --login               Add or re-authenticate an account")
         print("  --list-accounts       List configured bridge accounts")
-        print("  --logout ACCOUNT      Remove local credentials; keep cache")
+        print("  --reset-dav-password ACCOUNT")
+        print("                        Generate a replacement DAV password for that account")
+        print("  --external-calendar   Connect or manage a work calendar on this Bridge")
+        print("  --logout ACCOUNT      Sign out locally and keep the local cache")
         print("  --remove-account ACCOUNT")
         print("                        Remove credentials plus that account's cache")
         print("  --server URL          Etebase server URL (for self-hosters)")
@@ -1309,6 +1486,11 @@ def main(flavor="cli"):
         print("  --dns-san HOST        Add a DNS name to the certificate (repeatable)")
         print("  --ip-san ADDRESS      Add an IP address to the certificate (repeatable)")
         print("  --replace-existing    Confirm replacing an existing certificate")
+        print("  --save-client-certificate-password")
+        print("                        Check and save the password of the configured PKCS#12")
+        print("                        client certificate in the operating system credential store")
+        print("  --forget-client-certificate-password")
+        print("                        Remove that saved password")
         print()
         print("Environment variables:")
         print("  SILENTSUITE_SERVER_URL       Etebase server URL")
@@ -1327,7 +1509,29 @@ def main(flavor="cli"):
         print("  SILENTSUITE_BRIDGE_SSL       Enable HTTPS for the bridge listener (opt-in)")
         print("  SILENTSUITE_BRIDGE_SSL_CERT  Path to the SSL certificate file")
         print("  SILENTSUITE_BRIDGE_SSL_KEY   Path to the SSL private key file")
+        print("  SILENTSUITE_BRIDGE_MTLS_SERVER_URL, _MTLS_CERT and _MTLS_KEY, or _MTLS_PKCS12")
+        print("                              Client certificate for one self-hosted server")
+        print("  SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD")
+        print("                              Password of that PKCS#12 file for this run only")
         sys.exit(0)
+
+    if "--external-calendar" in sys.argv:
+        if sys.argv[1:] != ["--external-calendar"]:
+            print("Run --external-calendar on its own. Enter credentials at the prompt.", file=sys.stderr)
+            sys.exit(2)
+        from .external_host import cli
+
+        sys.exit(cli())
+
+    for flag, action in (
+        ("--save-client-certificate-password", "save"),
+        ("--forget-client-certificate-password", "forget"),
+    ):
+        if flag in sys.argv:
+            if sys.argv[1:] != [flag]:
+                print(f"Run {flag} on its own. Enter the password at the prompt.", file=sys.stderr)
+                sys.exit(2)
+            sys.exit(_client_certificate_password_command(action))
 
     unknown = _unknown_option(sys.argv[1:])
     if unknown is not None:
@@ -1339,6 +1543,19 @@ def main(flavor="cli"):
         print(f"SilentSuite Bridge v{__version__}")
         sys.exit(0)
 
+    if "--dashboard-url" in sys.argv:
+        try:
+            config.validate_network_config()
+        except config.NetworkConfigError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
+        listener = config.requested_dashboard_listener()
+        if listener is not None:
+            base_url = config.listener_base_url(listener["host"], listener["port"])
+            print(f"{base_url}/.web/")
+        sys.exit(0)
+
+    # Reject contradictory update flags
     has_check = "--check-update" in sys.argv
     has_self = "--self-update" in sys.argv
 
@@ -1397,11 +1614,11 @@ def main(flavor="cli"):
             sys.exit(1)
         sys.exit(0)
 
-    # Handle --server before anything that uses config.ETEBASE_SERVER_URL
+    # Apply the startup override before restoring accounts or signing in.
     if "--server" in sys.argv:
         idx = sys.argv.index("--server")
         if idx + 1 < len(sys.argv):
-            config.ETEBASE_SERVER_URL = sys.argv[idx + 1]
+            config.ETEBASE_STARTUP_SERVER_URL = config.ETEBASE_SERVER_URL = sys.argv[idx + 1]
             # Provenance for the dashboard: the CLI destination outranks the
             # environment and the saved default, and is not editable there.
             config.SERVER_URL_CLI = sys.argv[idx + 1]
@@ -1498,8 +1715,19 @@ def main(flavor="cli"):
         if signed_out:
             print("Signed out, local copy kept:")
             for user in signed_out:
-                print(f"- {user} (remove with: silentsuite-bridge --remove-account {user})")
+                print(f"- {user}")
+            print("To remove a local copy, run silentsuite-bridge --remove-account ACCOUNT.")
+            print("Replace ACCOUNT with the email address, quoted for your shell.")
         sys.exit(0)
+
+    if "--reset-dav-password" in sys.argv:
+        idx = sys.argv.index("--reset-dav-password")
+        if idx + 1 >= len(sys.argv) or sys.argv[idx + 1].startswith("--"):
+            print("Error: --reset-dav-password requires an account argument")
+            sys.exit(1)
+        from .auth_cli import reset_dav_password
+
+        sys.exit(reset_dav_password(sys.argv[idx + 1]))
 
     if "--logout" in sys.argv:
         idx = sys.argv.index("--logout")
@@ -1511,7 +1739,11 @@ def main(flavor="cli"):
 
         result = logout_account(sys.argv[idx + 1])
         if result.existed:
-            print(f"Logged out {result.username}. Local cache was retained.")
+            print(f"Logged out {result.username} on this computer. Local cache was retained.")
+            if result.server_logout == "pending":
+                from .accounts import SERVER_LOGOUT_PENDING
+
+                print(SERVER_LOGOUT_PENDING)
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:
@@ -1528,15 +1760,28 @@ def main(flavor="cli"):
 
         result = remove_account(sys.argv[idx + 1])
         if result.existed:
+            # Claim deleted credentials only when they were: not for a signed-out account's
+            # cache, and not while a server credential is kept for the retry.
+            claim = result.credentials_deleted
             if result.cache_cleanup == "deferred":
                 print(
                     f"Removed {result.username}. Credentials were deleted; local cache "
                     "cleanup is deferred until the active sync exits."
+                    if claim else
+                    f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
                 )
             elif result.cache_cleared:
-                print(f"Removed {result.username}. Credentials and local cache were deleted.")
-            else:
+                print(f"Removed {result.username}. " + (
+                    "Credentials and local cache were deleted." if claim else "Local cache was deleted."
+                ))
+            elif claim:
                 print(f"Removed {result.username}. Credentials were deleted; no cache rows were found.")
+            else:
+                print(f"Removed {result.username}. No cache rows were found.")
+            if result.server_logout == "pending":
+                from .accounts import SERVER_LOGOUT_PENDING
+
+                print(SERVER_LOGOUT_PENDING)
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:

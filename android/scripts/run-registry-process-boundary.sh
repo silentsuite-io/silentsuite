@@ -11,6 +11,9 @@
 # process that made it: a slot minted in one process is refused in the next. Its steps have their
 # own test class, output and exact inventory, run before the registry's, and end with a cleanup step.
 #
+# An interrupted device sign-out of the web home runs first, with its own class, output and inventory: each
+# step ends its process, and the next real app start must ask again or finish only the cleanup.
+#
 # Last, the app upgrade migrations get their own in-place reinstall of the same APK: an older app
 # version is stored, the APK is installed over the existing data, and the first app process after it
 # must find the migration done (own class, output and inventory). They run after the registry steps
@@ -31,16 +34,20 @@ notes_class="io.silentsuite.sync.ui.NotesRemovalProcessBoundaryRuntimeTest"
 notes_output="app/build/outputs/androidTest-results/notes-removal-process-boundary"
 upgrade_class="io.silentsuite.sync.AppUpgradeProcessBoundaryRuntimeTest"
 upgrade_output="app/build/outputs/androidTest-results/app-upgrade-boundary"
+web_calendar_class="io.silentsuite.sync.ui.webapp.WebCalendarProcessBoundaryRuntimeTest"
+device_class="io.silentsuite.sync.ui.webapp.DeviceSignOutProcessBoundaryRuntimeTest"
+device_output="app/build/outputs/androidTest-results/device-sign-out-process-boundary"
 
 command -v timeout >/dev/null 2>&1
-rm -rf -- "${output}" "${notes_output}" "${upgrade_output}"
-mkdir -p -- "${output}" "${notes_output}" "${upgrade_output}"
+rm -rf -- "${output}" "${notes_output}" "${upgrade_output}" "${device_output}"
+mkdir -p -- "${output}" "${notes_output}" "${upgrade_output}" "${device_output}"
 
 # The inventories are written on every exit path, so an early failure is recorded, not absent.
 write_inventory() {
   status=$?
   trap - EXIT
   python3 "${script_dir}/check-notes-removal-process-boundary.py" "${notes_output}" "${api_level}" || status=1
+  python3 "${script_dir}/check-device-sign-out-process-boundary.py" "${device_output}" "${api_level}" || status=1
   python3 "${script_dir}/check-app-upgrade-boundary.py" "${upgrade_output}" "${api_level}" || status=1
   python3 "${script_dir}/check-registry-process-boundary.py" "${output}" "${api_level}" || status=1
   exit "${status}"
@@ -95,27 +102,98 @@ run_notes_step() {
       -e class "${notes_class}#${method}" \
       "${component}" > "${notes_output}/${step}.txt" 2>&1 || command_status=$?
   printf '%s\n' "${command_status}" > "${notes_output}/${step}.exit"
-  tr -d '\r' < "${notes_output}/${step}.txt" | tail -n 5
+  tr -d '\r' < "${notes_output}/${step}.txt"
 }
 
 # An app upgrade step: the same separate invocation in a terminated app process, recorded for its own
 # checker. A failure there fails the lane through the inventory, never the steps after it.
 run_upgrade_step() {
   local step="$1" method="$2" command_status=0
+  shift 2
   terminate_app_process || command_status=$?
   timeout --signal=TERM --kill-after=10s 300s \
     adb shell am instrument -w -r \
-      -e class "${upgrade_class}#${method}" \
+      -e class "${upgrade_class}#${method}" "$@" \
       "${component}" > "${upgrade_output}/${step}.txt" 2>&1 || command_status=$?
   printf '%s\n' "${command_status}" > "${upgrade_output}/${step}.exit"
+  # The transcripts are not uploaded: a failure's message and first frames go to the job log.
+  tr -d '\r' < "${upgrade_output}/${step}.txt" | sed -n '/^INSTRUMENTATION_STATUS: stack=/,+12p'
   tr -d '\r' < "${upgrade_output}/${step}.txt" | tail -n 5
+}
+
+# A device sign-out step: its own terminated app process, recorded for its own checker. A failure fails the
+# lane through the inventory and never stops the steps after it.
+run_device_step() {
+  local step="$1" method="$2" command_status=0
+  terminate_app_process || command_status=$?
+  timeout --signal=TERM --kill-after=10s 300s \
+    adb shell am instrument -w -r \
+      -e class "${device_class}#${method}" \
+      "${component}" > "${device_output}/${step}.txt" 2>&1 || command_status=$?
+  printf '%s\n' "${command_status}" > "${device_output}/${step}.exit"
+  tr -d '\r' < "${device_output}/${step}.txt" | tail -n 5
+  # The step transcripts are not uploaded: print a failure's stack into the job log.
+  if [ "${command_status}" != 0 ] || grep -q 'FAILURES!!!' "${device_output}/${step}.txt"; then
+    tr -d '\r' < "${device_output}/${step}.txt" | grep -A 25 -m 1 'INSTRUMENTATION_STATUS: stack=' || true
+  fi
 }
 
 install_times() {
   adb shell dumpsys package "${package}" | tr -d '\r' | grep -E '^\s*(firstInstallTime|lastUpdateTime)=' | sed 's/^\s*//'
 }
 
-# Notes first: the registry's last pair leaves an unreadable registry behind.
+# Each process must report exactly the named method's successful completion.
+run_checked_step() {
+  local class="$1" method="$2" transcript
+  shift 2
+  terminate_app_process
+  transcript="$(timeout --signal=TERM --kill-after=10s 300s adb shell am instrument -w -r \
+    "$@" -e class "${class}#${method}" "${component}")"
+  printf '%s\n' "${transcript}" | tr -d '\r'
+  if ! python3 - "${class}" "${method}" "${transcript}" <<'PY'
+import sys
+class_name, method, transcript = sys.argv[1:]
+lines = [line.strip() for line in transcript.replace("\r", "").splitlines()]
+for field, expected in (("class", class_name), ("test", method)):
+    prefix = f"INSTRUMENTATION_STATUS: {field}="
+    assert {line.removeprefix(prefix) for line in lines if line.startswith(prefix)} == {expected}
+assert [line for line in lines if line.startswith("INSTRUMENTATION_STATUS_CODE: ")] == [
+    "INSTRUMENTATION_STATUS_CODE: 1", "INSTRUMENTATION_STATUS_CODE: 0"]
+assert "INSTRUMENTATION_CODE: -1" in lines and "OK (1 test)" in lines
+PY
+  then
+    adb logcat -d -t 1500 | grep -F 'Web calendar operation failed (' || true
+    return 1
+  fi
+}
+
+# An interrupted device sign-out asks again or finishes only its cleanup, across real app starts.
+run_device_step step01 killAfterMarkerBeforeRemoval
+run_device_step step02 nextStartKeepsRowAndMarkerAndForgetsTheWebPart
+run_device_step step03 killAfterRemovalBeforeProfileWipe
+run_device_step step04 nextStartFinishesCleanupOnlyForTheExactGeneration
+run_device_step step05 sameNameReplacementAfterKillIsNeverTouched
+run_device_step step06 authenticatorAllowanceInOneProcessNeverRevokesFromAnother
+run_device_step step07 killAfterNotesClearBeforeRemoval
+run_device_step step08 nextStartKeepsTheRowAndTheNotesClearingMarker
+run_device_step step09 killAfterProfileDeleteBeforeCleanup
+run_device_step step10 nextStartFinishesCleanupWithoutWipingAgain
+run_device_step step11 laterColdStartSeesProfileGoneAndDropsTheRecord
+# A server sign-out retry: none on a normal start, and a stored one survives a killed process.
+run_device_step step12 normalStartKeepsNoServerSignOutRetry
+run_device_step step13 explicitRemovalAgainstAClosedPortStoresTheRetry
+run_device_step step14 retryRecordsWrittenThenKilled
+run_device_step step15 nextStartSendsOnlyTheRemovedGenerationsCredential
+run_device_step step16 refusedRemovalAndA401LeaveNoRetry
+
+# The profile writer leaves an unanswered choice and a separate confirmed deletion.
+# The following processes run the real Application startup sweeper.
+run_checked_step "${web_calendar_class}" recordsAnOpenChoiceAndAConfirmedDeletionBeforeProcessDeath
+run_checked_step "${web_calendar_class}" nextStartupKeepsUnconfirmedDataAndDeletesTheConfirmedProfile
+run_checked_step "${web_calendar_class}" laterStartupConfirmsTheProfileIsGoneAndClearsTheDeletionRecord
+run_checked_step "${web_calendar_class}" confirmedDeletionOfTheNotesProfileRestoresNativeCustodyOnItsExactRow
+
+# Notes runs before the registry's last pair leaves an unreadable registry behind.
 run_notes_step control controlRemovesTheRowWithASlotMintedInTheSameProcess
 run_notes_step write writerMintsAnAllowanceAndStopsBeforeTheAnswer
 run_notes_step read readerInAFreshProcessIsRefusedWithTheSameVerdictAndFingerprint
@@ -154,14 +232,26 @@ install_times > "${output}/reinstall-after.txt"
 
 run_step reinstall-read readerRecoversLegacyPaddedEveryPhaseInFreshProcess
 
-# Last: a value no decoder accepts is seeded and must still be unreadable and unchanged after a
-# restart. It runs after every other step so no later writer can inherit that state.
-run_step malformed-write writerSeedsMalformedRegistryValue
-run_step malformed-read readerKeepsMalformedRegistryUnreadableAndUntouchedInFreshProcess
+# The linked-calendar reader checks the package's original install and update times and the
+# writer's persisted account, discovery cursor and CalendarProvider event across this reinstall.
+linked_class="io.silentsuite.sync.syncadapter.LostBatchAnswerDuplicateRuntimeTest"
+linked_method="anExistingInstallDiscoversLinkedCalendarsFromAnOldCursorAndKeepsNativeRows"
+run_checked_step "${linked_class}" "${linked_method}" -e linkedDiscoveryPhase write
+terminate_app_process
+sleep 2
+timeout --signal=TERM --kill-after=10s 300s adb install -r "${apk}" | tr -d '\r' | grep -Fx Success
+run_checked_step "${linked_class}" "${linked_method}" -e linkedDiscoveryPhase read
 
 # App upgrade: an old stored version and an account, the calendar and contacts permissions revoked, an
 # in-place reinstall, the first process after it, then the permissions granted and a fresh process.
-run_upgrade_step seed seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade
+run_upgrade_step tester-seed seedsAnIndependentWebNotesTesterProfileBeforeReinstall
+# Background refresh: a web-home row with an offline copy and a stored reminder schedule. This APK has no web
+# bundle, and a start without one keeps the profile and drops the schedule, so the refresh steps and every app
+# process between them get the fixture bundle before Application.onCreate, as a released build has the real one.
+# Before the old-version seed: an app start after it with the permissions granted would finish the migration.
+bundle_at_start=(-e webFixtureBundleAtStart true)
+run_upgrade_step refresh-seed seedsABackgroundRefreshRowWithAnOfflineCopyAndAReminderScheduleBeforeReinstall "${bundle_at_start[@]}"
+run_upgrade_step seed seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade "${bundle_at_start[@]}"
 upgrade_permissions="android.permission.READ_CALENDAR android.permission.WRITE_CALENDAR android.permission.READ_CONTACTS android.permission.WRITE_CONTACTS"
 # Granted first, so the revoke starts from a known state on every API level.
 set_upgrade_permissions() {
@@ -181,8 +271,56 @@ sleep 2
 timeout --signal=TERM --kill-after=10s 300s adb install -r "${apk}" > "${upgrade_output}/upgrade-install.txt" 2>&1 || upgrade_status=$?
 printf '%s\n' "${upgrade_status}" > "${upgrade_output}/upgrade-install.exit"
 install_times > "${upgrade_output}/upgrade-after.txt"
-run_upgrade_step revoked withoutCalendarAndContactsPermissionsTheAppStartsAndKeepsTheOldVersion
+run_upgrade_step revoked withoutCalendarAndContactsPermissionsTheAppStartsAndKeepsTheOldVersion "${bundle_at_start[@]}"
 permission_status=0
 set_upgrade_permissions grant > "${upgrade_output}/grant.txt" 2>&1 || permission_status=$?
 printf '%s\n' "${permission_status}" > "${upgrade_output}/grant.exit"
-run_upgrade_step check afterTheGrantTheUpgradeMigrationCompletesInAFreshProcess
+run_upgrade_step check afterTheGrantTheUpgradeMigrationCompletesInAFreshProcess "${bundle_at_start[@]}"
+run_upgrade_step refresh-check afterTheUpgradeTheOfflineCopyAndScheduleRemainAndBackgroundRefreshRunsWithoutLosingThem "${bundle_at_start[@]}"
+run_upgrade_step tester-check theTesterProfileKeepsWebNotesCustodyDuringAReinstallWithoutTheBundle
+
+# Last: a value no decoder accepts is seeded and must still be unreadable and unchanged after a
+# restart. It runs after every other step, the app upgrade ones included, so no later step inherits
+# that state: with it every app start fails the post-login bootstrap closed and opens no web home.
+run_step malformed-write writerSeedsMalformedRegistryValue
+run_step malformed-read readerKeepsMalformedRegistryUnreadableAndUntouchedInFreshProcess
+
+
+# API 35 additionally uses an actual predecessor code tree. Its APK shares this job's test signer.
+# The APK being upgraded starts with a real provider row and OS switches set in its own process.
+if [[ "${api_level}" == 35 && -n "${GITHUB_WORKSPACE:-}" ]]; then
+  prior_apk="${GITHUB_WORKSPACE}/system-sync-predecessor/android/app/build/outputs/apk/debug/app-debug.apk"
+  test -s "${prior_apk}"
+  candidate_apk="${apk}"
+  sha256sum "${prior_apk}" "${candidate_apk}"
+  terminate_app_process
+  adb uninstall "${package}"
+  adb install -g "${prior_apk}"
+  mapfile -t test_apks < <(find app/build/outputs/apk/androidTest/debug -maxdepth 1 -name '*.apk' -print)
+  [[ "${#test_apks[@]}" -eq 1 ]]
+  adb install -r "${test_apks[0]}"
+  run_checked_step io.silentsuite.sync.syncadapter.SystemSyncPriorInstallRuntimeTest seedCalendarAndAndroidSwitchesOnThePriorBuild
+  run_checked_step "${upgrade_class}" priorBuildStoresPendingNativeNotes
+  system_sync_before="$(install_times)"
+  terminate_app_process
+  sleep 2
+  system_sync_install="$(timeout --signal=TERM --kill-after=10s 300s adb install -r "${candidate_apk}")"
+  system_sync_after="$(install_times)"
+  python3 - "${script_dir}" "${system_sync_before}" "${system_sync_install}" "${system_sync_after}" <<'PY_SYNC'
+import importlib.util
+import pathlib
+import sys
+
+script, before, install, after = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("check_upgrade", pathlib.Path(script) / "check-app-upgrade-boundary.py")
+checker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(checker)
+if problem := checker.install_problem(before, install, after):
+    raise SystemExit(problem)
+print("System sync fixture: in-place APK install verified")
+PY_SYNC
+  run_checked_step io.silentsuite.sync.syncadapter.SystemSyncUpgradeRuntimeTest upgradedRowPreservesExistingSwitchesAndCanPauseCalendar
+  run_checked_step io.silentsuite.sync.syncadapter.SystemSyncUpgradeRuntimeTest signingInAgainKeepsTheUpgradedRowAndPendingEdit
+  run_checked_step io.silentsuite.sync.syncadapter.SystemSyncUpgradeRuntimeTest freshProcessRetainsThePauseUntilExplicitReenable
+  run_checked_step "${upgrade_class}" existingNativeNotesKeepTheirPendingTextAndNativeCustodyAfterUpgrade
+fi

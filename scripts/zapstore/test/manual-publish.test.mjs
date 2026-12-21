@@ -16,7 +16,7 @@ import { join, resolve } from 'node:path'
 
 const here = resolve(new URL('.', import.meta.url).pathname)
 const cli = join(here, '..', 'cli.mjs')
-const REPOSITORY = 'silent-suite/silentsuite'
+const REPOSITORY = 'silentsuite-io/silentsuite'
 const MANUAL_REF = `${REPOSITORY}/.github/workflows/zapstore-manual-publish.yml@refs/heads/main`
 const SCHEDULE_REF = `${REPOSITORY}/.github/workflows/zapstore-publish.yml@refs/heads/main`
 const REHEARSAL_REF = `${REPOSITORY}/.github/workflows/zapstore-rehearsal.yml@refs/heads/main`
@@ -187,6 +187,7 @@ test('cli admit-manual-publish refuses every other trigger, ref, definition and 
   const { dir, head } = tempRepo()
   const cases = [
     ['schedule', { GITHUB_EVENT_NAME: 'schedule' }, /is not workflow_dispatch/],
+    ['signal', { GITHUB_EVENT_NAME: 'workflow_run' }, /is not workflow_dispatch/],
     ['schedule with the production definition', { GITHUB_EVENT_NAME: 'schedule', GITHUB_WORKFLOW_REF: SCHEDULE_REF }, /is not workflow_dispatch/],
     ['repository_dispatch', { GITHUB_EVENT_NAME: 'repository_dispatch' }, /is not workflow_dispatch/],
     ['release', { GITHUB_EVENT_NAME: 'release' }, /is not workflow_dispatch/],

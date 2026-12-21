@@ -1108,6 +1108,8 @@ class PostLoginSetupRuntimeTest {
             putString(AccountSettings.KEY_USERNAME, username)
             putString(AccountSettings.KEY_URI, uri)
             putString(AccountSettings.KEY_ETEBASE_SESSION, session)
+            // The retired per-account Birthdays opt-in of earlier builds, turned on.
+            putString(LEGACY_BIRTHDAYS_FLAG, "true")
         }
         // Legacy child row: main-account name/type and URL, but no child creation ID or main identity.
         val legacyChild = Bundle().apply {
@@ -1161,6 +1163,7 @@ class PostLoginSetupRuntimeTest {
 
             val creationId = manager.getUserData(account, AccountSettings.KEY_CREATION_ID)
             assertTrue("Legacy row did not receive a creation ID", !creationId.isNullOrBlank())
+            assertEquals(null, manager.getUserData(account, AccountSettings.KEY_WEB_CALENDAR_ENABLED))
             assertEquals(PostLoginSetupState.RECOVERY_REQUIRED.name,
                 manager.getUserData(account, AccountSettings.KEY_POST_LOGIN_SETUP_STATE))
             assertEquals(PostLoginSetupState.RECOVERY_REQUIRED, AccountSettings.setupState(manager, account, true))
@@ -1169,6 +1172,9 @@ class PostLoginSetupRuntimeTest {
             assertEquals("1", manager.getUserData(account, AccountSettings.KEY_SETTINGS_VERSION))
             assertEquals(session, manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION))
             assertEquals(childBefore, childUserData(manager, child))
+            // The old Birthdays flag is neither read nor migrated nor cleared: the account's synced calendar marker
+            // is the setting now, and startup writes nothing for it.
+            assertEquals("true", manager.getUserData(account, LEGACY_BIRTHDAYS_FLAG))
             assertTrue(account in manager.getAccountsByType(App.accountType))
             assertTrue(child in manager.getAccountsByType(App.addressBookAccountType))
 
@@ -1376,6 +1382,8 @@ class PostLoginSetupRuntimeTest {
     }
 
     private companion object {
+        /** The account data key of the retired per-account Birthdays opt-in; no app code reads or writes it any more. */
+        const val LEGACY_BIRTHDAYS_FLAG = "birthdays_enabled_v1"
         const val INITIAL_SYNC_REQUEST_ID_KEY = "post_login_initial_sync_request_id_v1"
     }
 }

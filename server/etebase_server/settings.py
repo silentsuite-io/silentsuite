@@ -16,6 +16,7 @@ import re
 
 from django.core.exceptions import ImproperlyConfigured
 
+from . import self_host_setup
 from .utils import get_secret_from_file, signup_mode
 
 
@@ -66,6 +67,27 @@ ETEBASE_OWNER_PASSWORD = os.environ.get("ETEBASE_OWNER_PASSWORD", "")
 # Hosted only: every signup must carry a one-time pass Billing obtained from
 # POST /api/v1/billing/signup-pass/ (in the X-SilentSuite-Registration-Token header). Off by default.
 ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED = env_flag("ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED")
+# Optional recipient-facing CalDAV shares. Require a configured HTTPS origin
+# and an explicit assertion that ingress does not log or cache private traffic.
+ETEBASE_OUTBOUND_CALDAV_ENABLED = env_flag("ETEBASE_OUTBOUND_CALDAV_ENABLED")
+ETEBASE_OUTBOUND_CALDAV_SAFE_INGRESS = env_flag("ETEBASE_OUTBOUND_CALDAV_SAFE_INGRESS")
+ETEBASE_OUTBOUND_CALDAV_ORIGIN = os.environ.get("ETEBASE_OUTBOUND_CALDAV_ORIGIN", "")
+ETEBASE_OUTBOUND_CALDAV_PAIRING_ENABLED = env_flag("ETEBASE_OUTBOUND_CALDAV_PAIRING_ENABLED")
+ETEBASE_OUTBOUND_CALDAV_GRANTS_V2_ENABLED = env_flag("ETEBASE_OUTBOUND_CALDAV_GRANTS_V2_ENABLED")
+ETEBASE_OUTBOUND_CALDAV_WEB_ORIGIN = os.environ.get("ETEBASE_OUTBOUND_CALDAV_WEB_ORIGIN")
+ETEBASE_HOSTED_CALDAV_ENABLED = env_flag("ETEBASE_HOSTED_CALDAV_ENABLED")
+ETEBASE_HOSTED_CALDAV_SAFE_INGRESS = env_flag("ETEBASE_HOSTED_CALDAV_SAFE_INGRESS")
+ETEBASE_HOSTED_CALDAV_ISOLATED_EGRESS = env_flag("ETEBASE_HOSTED_CALDAV_ISOLATED_EGRESS")
+ETEBASE_HOSTED_CALDAV_DESKTOP = env_flag("ETEBASE_HOSTED_CALDAV_DESKTOP")
+ETEBASE_HOSTED_CALDAV_ORIGIN = os.environ.get("ETEBASE_HOSTED_CALDAV_ORIGIN", "")
+ETEBASE_HOSTED_CALDAV_WEB_ORIGIN = os.environ.get("ETEBASE_HOSTED_CALDAV_WEB_ORIGIN", "")
+ETEBASE_HOSTED_CALDAV_KEYRING = os.environ.get("ETEBASE_HOSTED_CALDAV_KEYRING", "")
+ETEBASE_HOSTED_CALDAV_DEPLOYMENT = os.environ.get("ETEBASE_HOSTED_CALDAV_DEPLOYMENT", "")
+ETEBASE_HOSTED_CALDAV_ACCESS_ORIGIN = os.environ.get("ETEBASE_HOSTED_CALDAV_ACCESS_ORIGIN", "")
+ETEBASE_HOSTED_CALDAV_ACCESS_TOKEN_FILE = os.environ.get("ETEBASE_HOSTED_CALDAV_ACCESS_TOKEN_FILE", "")
+# Only trust X-Forwarded-For when an operator explicitly says the server is
+# behind a proxy that overwrites the header.
+ETEBASE_BEHIND_PROXY = env_flag("ETEBASE_BEHIND_PROXY")
 # Largest accepted request body in bytes: authentication and billing-link routes, then all other
 # MsgpackRoute (sync API) routes. The owner-login router and Django admin are not covered.
 ETEBASE_MAX_AUTH_REQUEST_BYTES = env_byte_limit("ETEBASE_MAX_AUTH_REQUEST_BYTES", 65536, 65536, 1073741824)
@@ -95,6 +117,8 @@ INSTALLED_APPS = [
     "etebase_server.myauth.apps.MyauthConfig",
     "etebase_server.django.apps.DjangoEtebaseConfig",
     "etebase_server.django.token_auth.apps.TokenAuthConfig",
+    "etebase_server.outbound_caldav",
+    "etebase_server.hosted_caldav",
 ]
 
 MIDDLEWARE = [
@@ -250,6 +274,15 @@ if "DJANGO_MEDIA_ROOT" in os.environ:
 if env_flag("ETEBASE_DISABLE_SIGNUP"):
     ETEBASE_CREATE_USER_FUNC = "etebase_server.django.utils.create_user_blocked"
 
+# MFA secrets are encrypted with a separately managed, base64url-encoded
+# 32-byte key.  Do not derive this from SECRET_KEY: operators must be able to
+# rotate and restore the MFA key independently.
+ETEBASE_MFA_ENCRYPTION_KEY = os.environ.get("ETEBASE_MFA_ENCRYPTION_KEY")
+# Enrollment is opt-in.  This flag must never disable enforcement for an
+# account that already has a confirmed factor.
+ETEBASE_MFA_ENROLLMENT_ENABLED = env_flag("ETEBASE_MFA_ENROLLMENT_ENABLED")
+ETEBASE_MFA_ISSUER = os.environ.get("ETEBASE_MFA_ISSUER", "SilentSuite")
+
 # ──────────────────────────────────────────────────────────────────────
 # Production HTTPS and secure-cookie defaults (SEC-R7.8)
 #
@@ -269,8 +302,29 @@ if not DEBUG:
     SECURE_REFERRER_POLICY = "same-origin"
 
 # Only set the proxy SSL header when explicitly behind a trusted reverse proxy.
-if os.environ.get("ETEBASE_BEHIND_PROXY", "").lower() in ("1", "true", "yes"):
+if ETEBASE_BEHIND_PROXY:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+# Opt-in configuration from environment variables (ETEBASE_SELF_HOST_SETUP=true), for packages
+# that can only pass variables and volumes. It replaces the database, allowed hosts, file
+# locations and signup credentials from any configuration file; without the switch nothing
+# here runs. See self_host_setup.py.
+if self_host_setup.enabled():
+    try:
+        _setup = self_host_setup.settings_from_env()
+    except self_host_setup.SetupError as error:
+        raise ImproperlyConfigured(str(error)) from None
+    DATABASES = {"default": _setup["database"]}
+    ALLOWED_HOSTS = _setup["allowed_hosts"]
+    # Same derivation as the [allowed_hosts] section of the configuration file.
+    CSRF_TRUSTED_ORIGINS = ["https://" + host for host in ALLOWED_HOSTS] + ["http://" + host for host in ALLOWED_HOSTS]
+    SECRET_FILE = _setup["secret_file"]
+    SECRET_KEY = _setup["secret_key"]
+    STATIC_ROOT = _setup["static_root"]
+    MEDIA_ROOT = _setup["media_root"]
+    ETEBASE_OWNER_PASSWORD = _setup["owner_password"]
+    ETEBASE_REGISTRATION_TOKEN = _setup["registration_token"]
+    del _setup
 
 # Make an `etebase_server_settings` module available to override settings.
 try:

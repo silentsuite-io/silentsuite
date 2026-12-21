@@ -1,0 +1,71 @@
+# Mutual TLS end to end for the desktop Bridge (not a required check).
+#
+# tests/mtls runs the self-hosting guide's Caddy client authentication, with a leaf
+# allowlist, in front of a throwaway self-host server built from this commit
+# (bridge/scripts/sdk_continuity/server.sh). The proxy must refuse a missing, removed
+# and untrusted device and admit the allowed one; then a real Bridge with a PKCS#12
+# identity from settings.json signs in through the dashboard and syncs a CalDAV event
+# in both directions (bridge/scripts/mtls_dav.py).
+#
+# The Android side of the same fixture runs in build-android.yml (mtls-runtime).
+# Synthetic certificates and account only; no secrets, nothing releasable.
+name: Mutual TLS
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/mtls/**'
+      - 'bridge/**'
+      - 'Dockerfile.server'
+      - '.github/workflows/mtls.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bridge:
+    name: Bridge through a client-certificate proxy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        id: python
+        with:
+          python-version: '3.15.3'
+
+      - name: Bridge with its locked dependencies
+        run: bash bridge/scripts/sdk_continuity/stack.sh BRIDGE_PY "$RUNNER_TEMP/venv" "${{ steps.python.outputs.python-path }}" bridge
+
+      - name: Synthetic certificates
+        run: |
+          echo "MTLS_P12_PASSWORD=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          echo "MTLS_CERTS=$RUNNER_TEMP/mtls" >> "$GITHUB_ENV"
+
+      - name: Self-host server and Caddy
+        run: |
+          bash tests/mtls/certs.sh "$MTLS_CERTS"
+          bash bridge/scripts/sdk_continuity/server.sh start "$RUNNER_TEMP/server"
+          bash tests/mtls/caddy.sh start "$MTLS_CERTS"
+          bash tests/mtls/caddy.sh check "$MTLS_CERTS"
+
+      - name: Bridge DAV round trip through the proxy
+        run: |
+          mkdir -p "$RUNNER_TEMP/work"
+          "$BRIDGE_PY" bridge/scripts/mtls_dav.py "$MTLS_CERTS" "$RUNNER_TEMP/work"
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker logs ss-mtls-caddy 2>&1 | tail -n 80 || true
+          docker logs ss-server 2>&1 | tail -n 80 || true
+          tail -n 200 "$RUNNER_TEMP/work/bridge.log" 2>/dev/null || true

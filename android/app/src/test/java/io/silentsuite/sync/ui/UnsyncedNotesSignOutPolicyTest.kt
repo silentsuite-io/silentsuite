@@ -23,8 +23,8 @@ class UnsyncedNotesSignOutPolicyTest {
         File("src/main/java/io/silentsuite/sync/ui/$name").readText().replace("\r\n", "\n")
 
     /** The text of the string resource [name] in the default resources. */
-    private fun stringText(name: String): String =
-        Regex("<string name=\"$name\">(.*?)</string>").find(File("src/main/res/values/strings.xml").readText())
+    private fun stringText(name: String, directory: String = "values"): String =
+        Regex("<string name=\"$name\">(.*?)</string>").find(File("src/main/res/$directory/strings.xml").readText())
             ?.groupValues?.get(1) ?: throw AssertionError("no string $name")
 
     /** What follows [start] in [text], up to the first closing brace at [indent]: one function or block. */
@@ -132,7 +132,8 @@ class UnsyncedNotesSignOutPolicyTest {
         assertTrue("the accepted discard confirms what its dialog showed, then asks for the sign-out",
             branch.contains("signOutModel.confirmNotesDiscard(next.shown)") &&
                 branch.indexOf("confirmNotesDiscard") < branch.indexOf("signOutModel.begin()"))
-        assertEquals("a sign-out is asked for in three places: the plain question, the accepted discard, Retry", 3,
+        assertEquals("a sign-out is asked for in four places: the plain question, the accepted discard, Retry, and the " +
+            "web home's device sign-out", 4,
             Regex("signOutModel\\.begin\\(\\)").findAll(activity).count())
     }
 
@@ -175,9 +176,10 @@ class UnsyncedNotesSignOutPolicyTest {
                 closed.indexOf("recreate()") > closed.indexOf("signOutOnly && state is"))
 
         val model = source("AndroidCurrentAccountSignOut.kt")
-        assertTrue("a refusal does not count as a started sign-out", model.contains(
+        assertTrue("neither the Notes refusal nor the web veto counts as a started sign-out", model.contains(
             "fun hasStarted() = coordinator?.state?.let {\n        it !is CurrentAccountSignOutState.Idle && " +
-                "it !is CurrentAccountSignOutState.Refused\n    } == true"))
+                "it !is CurrentAccountSignOutState.Refused &&\n" +
+                "            it !is CurrentAccountSignOutState.WebCalendarBlocked\n    } == true"))
         assertTrue("the screen's acknowledgment reaches the coordinator",
             model.contains("internal fun acknowledgeRefusal() { coordinator?.acknowledgeRefusal() }"))
         assertTrue("the screen's confirmation reaches the coordinator for the owner's exact account",
@@ -247,6 +249,15 @@ class UnsyncedNotesSignOutPolicyTest {
             "plurals.notes_sign_out_unsynced", "plurals.notes_discard_text")) {
             assertEquals(name, 1, Regex("R\\.${name.replace(".", "\\.")}\\b").findAll(fragment).count())
         }
+        // The title that says sign out is only on the dialog that signs out; a discard that does not uses its own.
+        val signOutTitle = Regex("R\\.string\\.notes_discard_title\\b")
+        val titled = File("src/main/java").walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .filter { signOutTitle.containsMatchIn(it.readText()) }.map { it.name }.toList()
+        assertEquals(listOf("UnsyncedNotesDialogFragment.kt"), titled)
+        assertTrue(stringText("notes_discard_title", "values-de").contains("auf diesem Gerät abmelden"))
+        assertFalse(stringText("notes_discard_changes_title", "values-de").contains("abmelden"))
+        val other = stringText("notes_discard_changes_title")
+        assertFalse(other, other.contains("sign", ignoreCase = true))
     }
 
     @Test fun `the words for a store that could not be listed say that nothing will be deleted, never discard`() {
@@ -312,6 +323,8 @@ class UnsyncedNotesSignOutPolicyTest {
                 plain.contains(".setMessage(R.string.account_delete_confirmation_text)"))
         assertTrue("the plain question's own button asks for the sign-out", plain.contains(
             ".setPositiveButton(R.string.navigation_drawer_logout) { _, _ ->\n                signOutModel.begin()\n"))
+        // Sign-out now also ends the server session, so the text must not claim it stays valid.
+        assertTrue(stringText("account_delete_confirmation_text").let { it.contains("Your server data is kept.") && !it.contains("server session") })
         val answer = body(activity, "internal fun onUnsyncedNotesAnswer(")
         assertTrue("an answer for another account is reported as an end without a sign-out", answer.contains(
             "if (signOutModel.identity() != identity) {\n            $hook\n            return\n        }"))

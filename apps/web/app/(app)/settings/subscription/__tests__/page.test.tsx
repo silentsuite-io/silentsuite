@@ -1,10 +1,11 @@
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { checkoutIntentToken as signedCheckoutIntent } from '@/src/__tests__/fixtures/annual-authority'
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, cleanup, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { emulateInert, type InertEmulation } from '@/app/lib/__tests__/inert-test-utils'
 import { useAuthStore } from '@/app/stores/use-auth-store'
-import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import SubscriptionPage from '../page'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 
@@ -151,6 +152,45 @@ describe('SubscriptionPage billing recovery CTAs', () => {
   afterEach(() => {
     inert.restore()
     vi.useRealTimers()
+  })
+
+  it.each([true, false])('keeps Free upgrades visible with trial eligibility %s', async canStartFreeTrial => {
+    seedAccount(ACCOUNT_A)
+    mockSubscription({
+      status: 'expired', hostedPlan: 'free', canStartFreeTrial, plan: 'free', planLabel: 'Free', renewalDate: null,
+      capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
+    })
+    useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+      revision: 0, storagePercent: 32, ownedCollections: [], editableCollections: [], incomingCollections: [],
+    } })
+    try {
+      render(<SubscriptionPage />)
+      expect(await screen.findByText('32% of your free storage is used.')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Upgrade to Premium' })).toBeInTheDocument()
+      expect(Boolean(screen.queryByRole('button', { name: 'Try Premium for 7 days' }))).toBe(canStartFreeTrial)
+      expect(screen.queryByText(/read-only|cancel subscription|trial ended|MB|MiB/i)).not.toBeInTheDocument()
+    } finally {
+      cleanup()
+      seedAccount(null)
+      useFreeSelection.setState(useFreeSelection.getInitialState())
+    }
+  })
+
+  it('labels referral Premium on an account without a subscription as Premium', async () => {
+    seedAccount(ACCOUNT_A)
+    mockSubscription({
+      status: 'none', hostedPlan: 'premium', plan: 'free', planLabel: 'Free', renewalDate: null,
+      billingDate: { kind: 'access_until', at: '2027-02-01T00:00:00.000Z' },
+      capabilities: { ...baseSubscription.capabilities, canStartPaidSubscription: true },
+    })
+    try {
+      render(<SubscriptionPage />)
+      expect(await screen.findByText('Premium')).toBeInTheDocument()
+      expect(screen.queryByText('No Subscription')).not.toBeInTheDocument()
+    } finally {
+      cleanup()
+      seedAccount(null)
+    }
   })
 
   it('shows choose payment for active no-card trials without making cancel the only action', async () => {
@@ -499,7 +539,8 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     const dialog = await screen.findByRole('dialog', { name: /choose how to pay/i })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
     expect(dialog).toHaveAttribute('aria-describedby')
-    expect(dialog.parentElement?.previousElementSibling).toHaveAttribute('aria-hidden', 'true')
+    expect(opener.closest('[inert]')).toHaveAttribute('aria-hidden', 'true')
+    expect(dialog.closest('[inert]')).toBeNull()
     await screen.findByRole('button', { name: /continue to card payment/i })
     await waitFor(() => expect(document.activeElement).toHaveTextContent(/continue to card payment/i))
 
@@ -846,6 +887,7 @@ describe('SubscriptionPage billing recovery CTAs', () => {
     render(<SubscriptionPage />)
 
     await screen.findByText(/subscription will be cancelled/i)
+    expect(screen.queryByText(/what made you cancel/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /reactivate/i })).not.toBeInTheDocument()
   })
 })
@@ -989,6 +1031,8 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     await confirmCancellation()
     const dialog = screen.getByRole('dialog', { name: /cancel your subscription/i })
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Cancellation could not be completed.')
+    // Billing's own explanation is something to act on, not a failure to report.
+    expect(within(dialog).queryByRole('link', { name: 'Report this problem' })).not.toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: /^cancel subscription$/i })).toBeEnabled()
     fireEvent.click(within(dialog).getByRole('button', { name: /keep subscription/i }))
     fireEvent.click(screen.getByRole('button', { name: /^cancel subscription$/i }))
@@ -1006,6 +1050,8 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     render(<SubscriptionPage />)
     await confirmCancellation()
     expect(await within(screen.getByRole('dialog')).findByRole('alert')).toHaveTextContent('An unexpected error occurred. Check your connection and try again.')
+    expect(within(screen.getByRole('dialog')).getByRole('link', { name: 'Report this problem' }))
+      .toHaveAttribute('href', '/settings/report?code=subscription_failed')
   })
 
   it('clears cancellation errors before retry and keeps the existing success refresh', async () => {
@@ -1017,6 +1063,7 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     await confirmCancellation()
     const dialog = screen.getByRole('dialog')
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Try again.')
+    expect(screen.queryByText(/what made you cancel/i)).not.toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: /^cancel subscription$/i }))
     expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
     retry.release(json({}))
@@ -1324,6 +1371,9 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     await confirmCancellation()
 
     expect(await screen.findByText(/subscription will be cancelled/i)).toBeInTheDocument()
+    expect(screen.getByText(/what made you cancel/i)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Email feedback' }))
+      .toHaveAttribute('href', 'mailto:support@silentsuite.io?subject=Subscription%20feedback')
     expect(calls.cancels).toBe(1)
     expect(calls.gets).toBeGreaterThanOrEqual(2)
     expect(screen.queryByRole('dialog', { name: /cancel your subscription/i })).not.toBeInTheDocument()

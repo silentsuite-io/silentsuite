@@ -40,6 +40,7 @@ SIGNING_SECRETS = {
 }
 WORKFLOW_DIR = Path(".github/workflows")
 # The signing lane. Reachable only through workflow_call from the controller.
+STORE_RELEASE_SIGNAL = WORKFLOW_DIR / "store-release-signal.yml"
 ROOT_WORKFLOW = WORKFLOW_DIR / "release-android.yml"
 # Unprivileged Android CI. It keeps the same structural policy job and Conscrypt
 # producer, and must never regain a release-producing job.
@@ -92,6 +93,7 @@ DRILL_SHARED_REBUILD_STEPS = (
     "Provision the pinned reproducible JDK",
     "Build 16 KB-aligned Etebase client AAR",
     "Build Conscrypt with Android NDK r28",
+    "Build the reproducible web bundle",
     "Build the unsigned release APK",
     "Stage the independently rebuilt APK",
 )
@@ -529,16 +531,16 @@ EXPECTED_CONTROLLER_ANDROID_JOB_SHA256 = "8caa709d1d1680daff0e2e53438072c113c265
 EXPECTED_CONTROLLER_READINESS_JOB_SHA256 = "b1ebaab82df3634d071533f54a6ea43c510ad608b93ec940c9eeb17364f9f7f0"
 EXPECTED_READINESS_WORKFLOW_SHA256 = "f3331dd191728bb497a0df8b88df9cc4426da9fba40b8d0a1c20b912f50c0d4f"
 EXPECTED_READINESS_JOB_SHA256 = "debdf8eab733402d4ebb98b30ab5c3b5e93c7f78f14aa959669fe6308f9510bb"
-EXPECTED_UNSIGNED_JOB_SHA256 = "97cfc880945b8d1cc0c60f877c271efdf63d4d9d4b9dffe4a29bf588b2182c29"
+EXPECTED_UNSIGNED_JOB_SHA256 = "e09964cf2f091b60f877279f0f4aa5d19270ce1346fcea0f709b12443b5c288b"
 # Same treatment for the one job that can write a release. It carries the write
 # credential, the attachment helper and the umbrella lock, so every byte of it
 # is reviewed.
 EXPECTED_ATTACHMENT_JOB_SHA256 = "a7ca21a04a0f403520773be23fb89aa9a39b6ebc91c74d970dc23f8312be5a0e"
 # The reproducibility contract's two jobs, pinned like every other job whose
 # removal or weakening would let an unreproducible build reach the keystore.
-EXPECTED_REBUILD_JOB_SHA256 = "0ace4ed71ba7dc904ff984c8f56fd189a8d8a22d43e68c4c98d99ffec99319f8"
-EXPECTED_DRILL_WORKFLOW_SHA256 = "1439bb21ca262db01194b61bb56429712a55dad955508c30846f4311ff6ed460"
-EXPECTED_REPRODUCIBILITY_GATE_JOB_SHA256 = "9af962149c7ec149d87360d8cee00ff92261eb494bbc2a28d65ec2feedeaec19"
+EXPECTED_REBUILD_JOB_SHA256 = "aaa253263c1bf407699e8c480f3b349c70eb89072a42d620f4ce584dcfd850fd"
+EXPECTED_DRILL_WORKFLOW_SHA256 = "aa0cbeb4efa4c759c45764ae4a954daa58d4a924875f995962c8163dab82e94c"
+EXPECTED_REPRODUCIBILITY_GATE_JOB_SHA256 = "aba71873f38dc2dfa251ae25b2fd5155b7a4c7b2a73a3aae9861c426d8b76884"
 EXPECTED_CONTROLLER_ADMIT_SHA256 = "6423d79810b64d292382c9bccab15a7b0ed342a6ff6e7272972502a868a3d958"
 # The helpers those jobs execute. Hashing the step is not enough: the step text
 # is stable while the file it runs is what reaches the network and the API.
@@ -546,13 +548,13 @@ EXPECTED_IDENTITY_HELPER_SHA256 = "855c557e36e8fb55979e6877b02808d1ed0e40dafb9e8
 EXPECTED_ATTACHMENT_HELPER_SHA256 = "f37f415e7ec9439fe2e16c7e68a32a7ff0f8927de77eb2266480549e93aca875"
 EXPECTED_ARTIFACT_ADMISSION_SHA256 = "5c810ac880a6f91c334dc108c456927a70dbbbd6284016f14fd11a4ea01c4b4e"
 EXPECTED_SIGNING_HELPER_SHA256 = "6e36285e5837ac13eb8ef20e1a34d07eb88b857c1acaffbaff6af458ed94ade5"
-EXPECTED_REPRODUCIBILITY_HELPER_SHA256 = "f968f9cb21cbcab1bdb65d624727514579c3daca7b3b1722234383e08447c767"
+EXPECTED_REPRODUCIBILITY_HELPER_SHA256 = "19b5e6af7b77ab8b4721b6d5447e93513765eb57715a595bbe63fdf2ffb6d844"
 EXPECTED_KEYSTORE_HELPER_SHA256 = "b9b0c8046a85209754c5e206b9cc1778036d2366d0709caf9a60fbf741f5c9b6"
 EXPECTED_READINESS_HELPER_SHA256 = "066b64d487cc9fd23d2c947c801cb663c6b40f4fb42b22dffc8d0cc49c87e763"
 EXPECTED_BRIDGE_STAGING_HELPER_SHA256 = "b9dd8980fa763c485caa5ac999b2ba9f9d187a9545e02e3cc580425fc223e0b6"
 EXPECTED_UMBREL_INPUT_SHA256 = {
-    "scripts/umbrel_release_contract.py": "b0e214f08f2a91d369dbcdd4fae8eff6aeef149eef3df012af35db9997535181",
-    "contracts/umbrel-images.schema.json": "c29c8405fde8491cdcda799649e5f9b106dfcb2af4280da62e446e650a5be627",
+    "scripts/umbrel_release_contract.py": "a9ff5d4f7c6a4af9ef16ba1f8f8de0569795c5539ffb147fc9c514435fd0712f",
+    "contracts/umbrel-images.schema.json": "94f8e87f3c94cbbc57d92cfd034a08cc7a2d9f07156a95711ebb9fb22d9215ef",
     "scripts/umbrella_release_contract.py": "7d16d249ccaeed8cff512110ae7c15ec8ec03810872a588ed6f8aac5f5a1759f",
 }
 # The Conscrypt producer exists twice: unprivileged CI builds it from the
@@ -1150,10 +1152,24 @@ def check_control_plane(
 ) -> None:
     """The release authority: where it is loaded from, and what it may reach."""
 
-    # 1. Nothing anywhere is triggered by a tag push. This is what makes "no
-    #    tag-sourced workflow code can obtain a privilege" a structural fact
-    #    rather than a per-job argument.
+    # GitHub loads release definitions from the tag. Only this constant,
+    # credential-free notification may run there.
+    if loaded.get(STORE_RELEASE_SIGNAL) != {
+        "name": "Store Release Signal",
+        "on": {"release": {"types": ["published"]}},
+        "permissions": {},
+        "jobs": {"signal": {
+            "runs-on": "ubuntu-24.04",
+            "steps": [{"run": 'echo "GitHub release published"'}],
+        }},
+    }:
+        violations.append(f"{STORE_RELEASE_SIGNAL} must be the exact credential-free release signal")
+
     for relative, workflow in loaded.items():
+        events = workflow.get("on")
+        has_release = events == "release" or (isinstance(events, (dict, list)) and "release" in events)
+        if relative != STORE_RELEASE_SIGNAL and has_release:
+            violations.append(f"{relative} must not subscribe to release outside the store signal")
         push = triggers(workflow).get("push")
         if isinstance(push, Mapping) and "tags" in push:
             violations.append(

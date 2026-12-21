@@ -2,11 +2,11 @@
 
 ## General
 
-New hosted billing is annual only: Early Adopter access is **€36 annually (€3 per month, billed annually)**, while future Standard access is **€48 annually (€4 per month, billed annually)**. Choose a **7-day no-card trial with no automatic charge** or a **30-day card-backed trial**. Billing displays the exact annual charge date and cancellation deadline; cancel before that deadline. Card and prepaid Bitcoin annual payments include a 30-day refund promise. Self-hosting remains free with every feature unlocked.
+New hosted billing is annual only: Early Adopter access is **€36 annually (€3 per month, billed annually)**, while future Standard access is **€48 annually (€4 per month, billed annually)**. Choose a **7-day no-card trial with no automatic charge** or a **30-day card-backed trial**. Billing displays the exact annual charge date and cancellation deadline; cancel before that deadline. Annual payments by card or prepaid with Bitcoin, Lightning, or Monero include a 30-day refund promise. Self-hosting remains free with every feature unlocked.
 
 ### What is SilentSuite?
 
-SilentSuite is a privacy-focused, end-to-end encrypted sync service for calendar, contacts, tasks, and notes. Your data is encrypted on your device before it reaches the server. The server never sees plaintext, not even collection names. It can see how many items each collection holds and how often each one changes, but not what is in them.
+SilentSuite syncs calendars, contacts, tasks and notes with end-to-end encryption by default. With [External sharing](./external-sharing.md), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ### Is SilentSuite free?
 
@@ -17,7 +17,7 @@ SilentSuite offers a hosted service with paid plans to fund development. Self-ho
 SilentSuite currently supports the web, Android, and compatible desktop clients. iOS is listed separately below as roadmap work:
 
 - **Web:** The web app is live at [app.silentsuite.io](https://app.silentsuite.io). It also has experimental [Notes](./notes.md).
-- **Android:** A dedicated Android sync adapter is available from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android), Obtainium, Zapstore, and [GitHub Releases](https://github.com/silent-suite/silentsuite/releases). It also has experimental notes.
+- **Android:** A dedicated Android sync adapter is available from [Google Play](https://play.google.com/store/apps/details?id=io.silentsuite.android), [F-Droid](https://f-droid.org/packages/io.silentsuite.android), Obtainium, Zapstore, and [GitHub Releases](https://github.com/silentsuite-io/silentsuite/releases). It also has experimental notes.
 - **iOS:** Planned. Native iOS sync is not supported yet, and the scope and timing of a native app haven't been decided. The EteSync iOS app does not work with silentsuite.io accounts. The web app works in an iOS browser but does not sync with native iOS Calendar, Contacts, or Reminders.
 - **Desktop:** Use the [SilentSuite Bridge](./apps/dav-bridge.md) with supported CalDAV/CardDAV apps (Thunderbird, macOS Calendar, GNOME Calendar, and more). The Bridge does not sync notes.
 
@@ -25,7 +25,7 @@ SilentSuite currently supports the web, Android, and compatible desktop clients.
 
 ### Can SilentSuite read my data?
 
-No. All data is encrypted on your device before it reaches the server. The server only stores encrypted blobs. Even if compelled by a court order, SilentSuite cannot produce plaintext data because it does not have the encryption keys.
+Not by default. Even if compelled by a court order, SilentSuite cannot produce the plaintext of records you haven't shared through External sharing because it does not have the encryption keys. If you use [External sharing](./external-sharing.md), the server can read the collections you share or, for scheduling, your combined busy times and bookings. [Revoke the share](./external-sharing.md#stop-sharing) to delete its readable copy and login.
 
 ### What encryption does SilentSuite use?
 
@@ -37,7 +37,7 @@ No. Your encryption keys are derived from your password, and the server never ha
 
 ### Are imports and exports also private?
 
-Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so their contents never reach the server in plaintext. Notes are exported the same way: they are decrypted and written as Markdown files in your browser.
+Yes. Both happen entirely in your browser: `.ics` and `.vcf` files are parsed and encrypted (or decrypted and written out) locally, so the import and export tools do not send plaintext to the server. Notes are exported the same way: they are decrypted and written as Markdown files in your browser.
 
 ## Apps & Devices
 
@@ -47,15 +47,19 @@ Use the same channel for install and updates:
 
 - **Google Play:** recommended if you installed from Play and want Play-managed updates.
 - **F-Droid:** the [official F-Droid package](https://f-droid.org/packages/io.silentsuite.android). Release timing can differ from GitHub Releases.
-- **Obtainium / Zapstore / GitHub Releases:** independent channels for open app-store installation, GitHub-managed updates, or direct APK downloads. In *Settings → Mobile*, the QR code opens the [Android installation guide](https://docs.silentsuite.io/user-guide/apps/android), while the separate APK link opens the latest GitHub Release.
+- **Obtainium / Zapstore / GitHub Releases:** independent channels for open app-store installation, GitHub-managed updates, or direct APK downloads. In *Settings → Mobile app*, the QR code opens the [Android installation guide](https://docs.silentsuite.io/user-guide/apps/android), while the separate APK link opens the latest GitHub Release.
 
 ### How does the desktop Bridge work?
 
-It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desktop clients such as Thunderbird, Calendar on macOS and Evolution connect to that local address. The Bridge encrypts and decrypts against your silentsuite.io or self-hosted account, so plaintext stays on your computer. Install commands are in **Settings → Desktop** in the web app; see [SilentSuite Bridge](./apps/dav-bridge.md).
+It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desktop clients such as Thunderbird, Calendar on macOS and Evolution connect to that local address. The Bridge encrypts and decrypts against your silentsuite.io or self-hosted account, so local DAV access does not require External sharing. Install commands are in **Settings → Desktop bridge** in the web app; see [SilentSuite Bridge](./apps/dav-bridge.md).
 
 ### Will offline edits sync when I reconnect?
 
-Yes. The web app works offline: encrypted changes queue while you are offline and sync when you reconnect. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them.
+It depends on the change. The web app queues some edits, such as marking a contact as a favorite, in encrypted storage and retries them when you reconnect. You cannot create a task offline. If the app reports that the save failed, try again when you are online. If the browser cannot store a change, for example because the disk is full, the change is not queued, and the web app says that it failed. Logging out deletes changes that have not synced yet, so **Log out** first says how many there are and offers to sync them.
+
+For Notes in the web app, edits to a note that is already open queue this way and are sent when you reconnect, unless the note changed somewhere else in the meantime. On the hosted service with "Keep me signed in on this device" off, they can be lost if you close the tab before they are sent. Creating a note, moving one, saving one as a copy and deleting a notebook need a connection. See [Offline](./notes.md#offline) in the Notes guide.
+
+To read your data after a reload without a connection, turn on the [offline copy](./apps/web.md#keep-an-offline-copy-experimental) (Experimental) first. The copy opens read-only, so you can't add or change anything until the server has answered.
 
 ### Why do I see a certificate mismatch when switching Android install channels?
 
@@ -80,4 +84,8 @@ A Linux server with Docker, 1 GB RAM minimum, a domain name, and a reverse proxy
 
 ### Can one account use both a self-hosted server and the hosted service?
 
-No. An account belongs to a single server, which you pick when you sign up. To move later, export from one and import into the other.
+No. An account belongs to a single server, which you pick when you sign up. To move later, use the web app: on the old server, export each calendar, task list, and address book under **Settings → Export**, then import each file under **Settings → Import** on the new one.
+
+If you import your contacts and turn on **Birthdays** on the new server, skip the old Birthdays calendar file. SilentSuite generates those events from contacts, so importing the file too can give you duplicate birthdays.
+
+SilentSuite cannot import notes, so notes do not move this way. Before you leave the old server, export your notebooks as Markdown files under **Settings → Export** to keep a copy ([Notes](./notes.md#export)). To have a note on the new server, [turn on Notes](./notes.md#turn-on-notes) there, [create the note](./notes.md#create-a-note), type its title, and paste in the text that follows the header at the top of its file.

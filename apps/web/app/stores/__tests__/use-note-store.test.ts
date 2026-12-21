@@ -1,13 +1,20 @@
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { describe, it, expect, beforeEach, onTestFinished, vi } from 'vitest'
 import type { Note } from '@silentsuite/core'
 import { useNoteStore } from '../use-note-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useNotebookStore } from '../use-notebook-store'
 import { useAuthStore } from '../use-auth-store'
-import { AccountBoundaryChangedError, bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { AccountBoundaryChangedError, bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 
 const toastMock = vi.hoisted(() => ({ showErrorToast: vi.fn() }))
 vi.mock('@/app/stores/use-toast-store', () => toastMock)
+// A refused session token ends the session in the auth store (#1267); here only that it was asked to.
+const refusal = vi.hoisted(() => ({ endSessionOnSyncRefusal: vi.fn(async (err: unknown) => (err as { name?: string } | null)?.name === 'UnauthorizedError') }))
+vi.mock('@/app/lib/sync-session-refusal', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/sync-session-refusal')>(),
+  endSessionOnSyncRefusal: refusal.endSessionOnSyncRefusal,
+}))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -96,6 +103,27 @@ describe('useNoteStore', () => {
   })
 
   describe('createNote', () => {
+    it('keeps excess notes readable, permits a local edit choice and restores access on Premium', async () => {
+      const createItem = vi.fn()
+      etebase({ createItem })
+      const notes = Array.from({ length: 11 }, (_, i) => ({ ...note('n' + i), revision: null }))
+      useNoteStore.setState({ notes })
+      useAuthStore.setState({ hostedPlan: 'free', subscriptionStatus: 'expired' })
+      onTestFinished(() => {
+        useAuthStore.setState({ hostedPlan: null })
+        useFreeSelection.setState(useFreeSelection.getInitialState())
+      })
+      const store = useNoteStore.getState()
+      await expect(store.createNote()).rejects.toThrow('10 notes')
+      expect(createItem).not.toHaveBeenCalled()
+      expect(notes.filter(store.canWriteNote)).toHaveLength(0)
+      useFreeSelection.setState({ epoch: getAccountEpoch(), notes: ['n9'] })
+      expect(notes.filter(store.canWriteNote).map(row => row.id)).toEqual(['n9'])
+      expect(useNoteStore.getState().notes).toHaveLength(11)
+      useAuthStore.setState({ hostedPlan: 'premium', subscriptionStatus: 'active' })
+      expect(notes.filter(store.canWriteNote)).toHaveLength(11)
+    })
+
     it('creates the Etebase item with the body as content and the title/mtime as item meta', async () => {
       const createItem = vi.fn(async () => 'remote-note')
       etebase({ createItem })
@@ -265,7 +293,22 @@ describe('useNoteStore', () => {
 
       await expect(useNoteStore.getState().updateNote('note-1', { content: 'x' })).resolves.toBe(false)
 
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Failed to save note. Please try again.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not saved: the server did not confirm the change. Your text is still here.')
+      errorSpy.mockRestore()
+    })
+
+    it('reports false with no try-again toast when the sync server refuses the session (#1267)', async () => {
+      const unauthorized = Object.assign(new Error('synthetic refusal'), { name: 'UnauthorizedError' })
+      etebase({ updateItem: vi.fn(async () => { throw unauthorized }), itemCache: new Map([['note-1', {}]]) })
+      useNoteStore.setState({ notes: [note('note-1')] })
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      toastMock.showErrorToast.mockClear()
+
+      await expect(useNoteStore.getState().updateNote('note-1', { content: 'x' })).resolves.toBe(false)
+
+      // The session ends instead, and the sign-in page says what was kept.
+      expect(refusal.endSessionOnSyncRefusal).toHaveBeenCalledWith(unauthorized)
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
       errorSpy.mockRestore()
     })
 
@@ -388,7 +431,7 @@ describe('useNoteStore', () => {
       moveItem.mockRejectedValueOnce(new Error('boom'))
       const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
       await expect(useNoteStore.getState().moveNote('note-1', 'notes-2')).resolves.toBeNull()
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Failed to move note. Please try again.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.')
       expect(useNoteStore.getState().notes).toEqual([original])
       errorSpy.mockRestore()
     })
@@ -663,7 +706,7 @@ describe('useNoteStore', () => {
 
       await expect(result).resolves.toBe(false)
       expect(useNoteStore.getState().notes).toEqual([original])
-      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Failed to delete note. Please try again.')
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith('Note not deleted: the delete could not be completed. The note is still in your list.')
       errorSpy.mockRestore()
     })
   })

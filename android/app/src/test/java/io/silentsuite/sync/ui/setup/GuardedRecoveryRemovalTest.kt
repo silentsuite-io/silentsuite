@@ -131,10 +131,11 @@ class GuardedRecoveryRemovalTest {
             "allows = { hold -> GuardedRecoveryRemoval.allowsOnDevice(appContext, account, hold) },\n" +
             "                        exact = { GuardedRecoveryRemoval.exactOnDevice(appContext, account, creationId) },"))
         // Its removal never asks the authenticator, so it takes the refusal notification away itself.
-        assertTrue(begin, begin.contains("remove = { done ->\n" +
-            "                            val cleared = NotesRemovalNotice.clearAfter(appContext, done)\n" +
-            "                            AndroidCompat.removeAccount(manager, account, cleared)\n"))
+        assertTrue(begin, begin.substringAfter("remove = { done ->", "").contains(
+            "val cleared = NotesRemovalNotice.clearAfter(appContext, done)\n" +
+            "                            AndroidCompat.removeAccount(manager, account, creationId, cleared)\n"))
         assertEquals("the one removal of the row is the guarded one", 1,
             Regex("""AndroidCompat\.removeAccount\(""").findAll(model).count())
+        assertFalse("recovery delegates session capture to removal", model.contains("SessionRenewal."))
     }
 }

@@ -20,18 +20,42 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "turbo.json"
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - "self-host/umbrel/**"
+      - "scripts/umbrel-candidate-*"
+      - "tests/test_self_host_umbrel_release.py"
+      - "tests/test_self_host_web_image_materials.py"
+      - ".github/workflows/ci-umbrel-candidate.yml"
+      - "Dockerfile.web"
+      - "Dockerfile.server"
+      - ".dockerignore"
+      - "apps/web/**"
+      - "packages/**"
+      - "server/**"
+      - "patches/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
 
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: umbrel-candidate-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   candidate:
     name: Umbrel development candidate (${{ matrix.arch }})
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 75
     strategy:
@@ -45,11 +69,11 @@ jobs:
             arch: arm64
             runner: ubuntu-24.04-arm
     env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       PLATFORM: ${{ matrix.platform }}
       ARCH: ${{ matrix.arch }}
-      WEB_IMAGE: 127.0.0.1:5000/silentsuite-web:dev-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}
-      SERVER_IMAGE: 127.0.0.1:5000/silentsuite-server:dev-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}
+      WEB_IMAGE: 127.0.0.1:5000/silentsuite-web:dev-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}
+      SERVER_IMAGE: 127.0.0.1:5000/silentsuite-server:dev-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}
 
     steps:
       - name: Checkout exact pull-request head
@@ -90,7 +114,7 @@ jobs:
           sbom: false
           tags: ${{ env.WEB_IMAGE }}
           build-args: |
-            VCS_REF=${{ github.event.pull_request.head.sha }}
+            VCS_REF=${{ github.event.pull_request.head.sha || github.sha }}
             NEXT_PUBLIC_SELF_HOSTED=true
             NEXT_PUBLIC_ETEBASE_SERVER_URL=
             NEXT_PUBLIC_OWNER_REGISTRATION=true
@@ -109,7 +133,7 @@ jobs:
           sbom: false
           tags: ${{ env.SERVER_IMAGE }}
           build-args: |
-            VCS_REF=${{ github.event.pull_request.head.sha }}
+            VCS_REF=${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Inspect image identities and revisions
         run: |
@@ -169,7 +193,7 @@ jobs:
           document = {
               "kind": "silentsuite-umbrel-development-candidate",
               "repository": env["REPOSITORY"],
-              "pull_request": int(env["PULL_REQUEST"]),
+              "pull_request": int(env["PULL_REQUEST"]) if env["PULL_REQUEST"] else None,
               "revision": env["HEAD_SHA"],
               "platform": env["PLATFORM"],
               "web": {
@@ -194,10 +218,12 @@ jobs:
           (cd "$out" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
           (cd "$out" && sha256sum --check SHA256SUMS)
 
+      # Main pushes only check the candidate; the archive is kept for pull requests.
       - name: Upload development candidate archive
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: umbrel-development-candidate-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}
+          name: umbrel-development-candidate-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/umbrel-candidate-${{ matrix.arch }}
           include-hidden-files: true
           if-no-files-found: error

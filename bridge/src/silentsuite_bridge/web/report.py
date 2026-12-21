@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
-from .. import tls
+from .. import activity, sync_reports, tls
 
 REPORT_URL = "https://silentsuite.io/api/report"
 _ALLOWED_HOSTS = frozenset({"silentsuite.io"})
@@ -48,6 +48,9 @@ CONTACT_MAX_CHARS = 254
 OUTCOME_SENT = "sent"
 OUTCOME_FAILED = "failed"
 OUTCOME_UNKNOWN = "unknown"
+OUTCOME_UNSUPPORTED_SYNC_CONTEXT = "unsupported_sync_context"
+OUTCOME_UNSUPPORTED_ATTACHMENT = "unsupported_attachment"
+NO_DESCRIPTION = "(No description provided)"
 
 KINDS = ("problem", "feature")
 
@@ -317,13 +320,69 @@ def _clean_text(value, label, max_chars, max_bytes):
     return text
 
 
-def build_payload(request):
+def validate_sync_context(value):
+    invalid = ReportError("Sync history is not valid. Open the report again from the dashboard.")
+    if (
+        not isinstance(value, dict)
+        or set(value) - {"version", "failure", "history"}
+        or type(value.get("version")) is not int
+        or value["version"] != 1
+        or not {"failure", "history"} & value.keys()
+    ):
+        raise invalid
+    try:
+        cleaned = {"version": 1}
+        if "failure" in value:
+            cleaned["failure"] = sync_reports.validate_entry(value["failure"])
+        if "history" in value:
+            history = value["history"]
+            if not isinstance(history, list) or not 1 <= len(history) <= sync_reports.LIMIT:
+                raise ValueError
+            cleaned["history"] = [sync_reports.validate_entry(row, history=True) for row in history]
+        return cleaned
+    except ValueError:
+        raise invalid from None
+
+
+def validate_activity_log(value):
+    invalid = ReportError("Bridge activity details are not valid. Open the report again.")
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"version", "entries"}
+        or type(value["version"]) is not int
+        or value["version"] != 1
+        or not isinstance(value["entries"], list)
+        or not 1 <= len(value["entries"]) <= activity.LIMIT
+    ):
+        raise invalid
+    entries = []
+    for row in value["entries"]:
+        if not isinstance(row, dict) or set(row) != {"hours_ago", "code", "app_version", "count"}:
+            raise invalid
+        age, code, version, count = (row[key] for key in ("hours_ago", "code", "app_version", "count"))
+        if not (
+            type(age) is int and 0 <= age < activity.RETENTION_HOURS
+            and _is_one_of(code, activity.CODES)
+            and isinstance(version, str) and _APP_VERSION_RE.fullmatch(version)
+            and type(count) is int and 1 <= count <= 255
+        ):
+            raise invalid
+        entries.append({"hours_ago": age, "code": code, "app_version": version, "count": count})
+    return {"version": 1, "entries": entries}
+
+
+def build_payload(request, *, sync_context=None, activity_log=None, guided=False):
     """Validate the page's request object and return the v1 report payload."""
     if not isinstance(request, dict) or not set(request) <= _REQUEST_KEYS:
         raise ReportError("The report could not be read; reload the page and try again.")
     kind = request.get("kind")
     if not _is_one_of(kind, KINDS):
         raise ReportError("Choose Problem or Feature request.")
+    description = request.get("description")
+    if guided and kind == "problem" and isinstance(description, str) and not description.strip(" \t\r\n"):
+        # Keep the existing character validation for explicit text.
+        if not _CONTROL_RE.search(description.replace("\r\n", "\n")):
+            description = NO_DESCRIPTION
     payload = {
         "schema": 1,
         "kind": kind,
@@ -332,7 +391,7 @@ def build_payload(request):
             request.get("summary"), "Summary", SUMMARY_MAX_CHARS, SUMMARY_MAX_BYTES,
         ),
         "description": _clean_text(
-            request.get("description"), "Description", DESCRIPTION_MAX_CHARS, DESCRIPTION_MAX_BYTES,
+            description, "Description", DESCRIPTION_MAX_CHARS, DESCRIPTION_MAX_BYTES,
         ),
     }
     contact = request.get("contact_email")
@@ -348,6 +407,12 @@ def build_payload(request):
     diagnostics = request.get("diagnostics")
     if diagnostics is not None:
         payload["diagnostics"] = validate_diagnostics(diagnostics)
+    if sync_context is not None:
+        if kind != "problem":
+            raise ReportError("Sync history can only be included in problem reports.")
+        payload["sync_context"] = validate_sync_context(sync_context)
+    if activity_log is not None:
+        payload["activity_log"] = validate_activity_log(activity_log)
     return payload
 
 
@@ -410,7 +475,10 @@ def _read_capped(response, limit):
     return data
 
 
-def send_report(body, *, url=REPORT_URL, transport=None, timeout=SEND_TIMEOUT):
+def send_report(
+    body, *, url=REPORT_URL, transport=None, timeout=SEND_TIMEOUT,
+    has_sync_context=False, has_activity=False,
+):
     """POST one report body exactly once; return sent, failed or unknown.
 
     ``failed`` means the relay answered with a definite non-success status;
@@ -438,23 +506,26 @@ def send_report(body, *, url=REPORT_URL, transport=None, timeout=SEND_TIMEOUT):
         try:
             response = opener.open(request, timeout=timeout)
         except urllib.error.HTTPError as err:
-            _close(err)
-            return OUTCOME_FAILED
+            response = err
         except Exception:
             return OUTCOME_UNKNOWN
 
     try:
         try:
-            status = int(getattr(response, "status", 0) or 0)
+            status = int(getattr(response, "status", getattr(response, "code", 0)) or 0)
         except (TypeError, ValueError):
             return OUTCOME_UNKNOWN
-        if status != 201:
+        if status != 201 and not ((has_sync_context or has_activity) and status == 400):
             return OUTCOME_FAILED
         try:
             data = _read_capped(response, MAX_RESPONSE_BYTES)
             reply = json.loads(data) if data is not None else None
         except Exception:
             return OUTCOME_UNKNOWN
+        if status == 400:
+            if isinstance(reply, dict) and reply.get("ok") is False and reply.get("error") == "invalid":
+                return OUTCOME_UNSUPPORTED_ATTACHMENT if has_activity else OUTCOME_UNSUPPORTED_SYNC_CONTEXT
+            return OUTCOME_FAILED
         if isinstance(reply, dict) and reply.get("ok") is True:
             return OUTCOME_SENT
         return OUTCOME_UNKNOWN

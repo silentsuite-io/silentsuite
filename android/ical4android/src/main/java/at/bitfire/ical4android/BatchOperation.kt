@@ -10,13 +10,28 @@ package at.bitfire.ical4android
 
 import android.content.*
 import android.net.Uri
+import android.os.Parcel
 import android.os.RemoteException
 import android.os.TransactionTooLargeException
 import java.util.*
 import java.util.logging.Level
 
+class ProviderRowTooLargeException : CalendarStorageException("Provider row exceeds the transaction limit")
+
+// Leave room for Binder framing. Splitting a batch cannot make an individual row smaller.
+fun checkProviderRow(row: android.os.Parcelable) {
+    val parcel = Parcel.obtain()
+    try {
+        row.writeToParcel(parcel, 0)
+        if (parcel.dataSize() > 900 * 1024) throw ProviderRowTooLargeException()
+    } finally {
+        parcel.recycle()
+    }
+}
+
 class BatchOperation(
-        private val providerClient: ContentProviderClient
+        private val providerClient: ContentProviderClient,
+        private val atomic: Boolean = false
 ) {
 
     private val queue = LinkedList<CpoBuilder>()
@@ -31,10 +46,12 @@ class BatchOperation(
     }
 
     fun commit(): Int {
+        // Check every row before any prefix can commit, including deletes in an update.
+        for (operation in queue) checkProviderRow(operation.build())
         var affected = 0
         if (!queue.isEmpty())
             try {
-                if (Ical4Android.log.isLoggable(Level.FINE)) {
+                if (!atomic && Ical4Android.log.isLoggable(Level.FINE)) {
                     Ical4Android.log.log(Level.FINE, "Committing ${queue.size} operations:")
                     for ((idx, op) in queue.withIndex())
                         Ical4Android.log.log(Level.FINE, "#$idx: ${op.build()}")
@@ -85,7 +102,7 @@ class BatchOperation(
 
             System.arraycopy(partResults, 0, results, start, partResults.size)
         } catch(e: TransactionTooLargeException) {
-            if (end <= start + 1)
+            if (atomic || end <= start + 1)
                 // only one operation, can't be split
                 throw CalendarStorageException("Can't transfer data to content provider (data row too large)")
 
@@ -128,10 +145,11 @@ class BatchOperation(
             val type: Type
     ) {
 
-        enum class Type { INSERT, UPDATE, DELETE }
+        enum class Type { INSERT, UPDATE, DELETE, ASSERT }
 
         companion object {
 
+            fun newAssert(uri: Uri, count: Int) = CpoBuilder(uri, Type.ASSERT).apply { expectedCount = count }
             fun newInsert(uri: Uri) = CpoBuilder(uri, Type.INSERT)
             fun newUpdate(uri: Uri) = CpoBuilder(uri, Type.UPDATE)
             fun newDelete(uri: Uri) = CpoBuilder(uri, Type.DELETE)
@@ -139,6 +157,7 @@ class BatchOperation(
         }
 
 
+        private var expectedCount: Int? = null
         var selection: String? = null
         var selectionArguments: Array<String>? = null
 
@@ -171,11 +190,13 @@ class BatchOperation(
 
         fun build(): ContentProviderOperation {
             val builder = when (type) {
+                Type.ASSERT -> ContentProviderOperation.newAssertQuery(uri)
                 Type.INSERT -> ContentProviderOperation.newInsert(uri)
                 Type.UPDATE -> ContentProviderOperation.newUpdate(uri)
                 Type.DELETE -> ContentProviderOperation.newDelete(uri)
             }
 
+            expectedCount?.let(builder::withExpectedCount)
             if (selection != null)
                 builder.withSelection(selection, selectionArguments)
 

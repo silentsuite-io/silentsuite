@@ -53,6 +53,7 @@ EMULATOR_JOBS = (
     "account-recreation-runtime",
     "color-parity-evidence",
     "registry-process-boundary",
+    "mtls-runtime",
 )
 GRADLE_RESTORE = {
     "name": "Restore Gradle cache",
@@ -70,6 +71,7 @@ GRADLE_RESTORE_JOBS = (
     "account-recreation-runtime",
     "color-parity-evidence",
     "registry-process-boundary",
+    "mtls-runtime",
 )
 ARTIFACT = "etebase-16kb-${{ github.sha }}"
 STAGING = "${{ runner.temp }}/etebase-16kb-artifact"
@@ -303,21 +305,24 @@ def _load(path: Path) -> dict:
 
 
 # The focused runtime job: an API 36 launcher-recovery shard directly after API 36 first-run-setup, ledger
-# size floors (android/scripts/run-focused-runtime-tests.sh keeps the exact counts), and one emulator
-# hardware profile, on the API 29 account-dashboard row only, passed by the focused emulator step only.
+# size floors (android/scripts/run-focused-runtime-tests.sh keeps the exact counts), and the API 29
+# phone profiles passed by the focused emulator step only.
 RUNTIME_LEDGER_JOB = "account-recreation-runtime"
 RUNTIME_LEDGER_MATRIX_ANCHOR = {"api-level": 36, "arch": "x86_64", "shard": "first-run-setup"}
 RUNTIME_LEDGER_MATRIX_ROW = {"api-level": 36, "arch": "x86_64", "shard": "launcher-recovery"}
 RUNTIME_LEDGER_COUNT_LINES = (
-    "expected_sizes={'29:mixed':1,'29:account-dashboard':39,'29:first-run-setup':20,'29:status-routes':134,'29:sibling-routes':48,'35:all':242,'36:account-dashboard':33,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':48,'36:status-routes':134}\n",
-    "if len(canonical) < 242 or len(expected) < expected_sizes[key]:\n"
+    "expected_sizes={'29:mixed':1,'29:account-dashboard':40,'29:first-run-setup':20,'29:status-routes':194,'29:sibling-routes':91,'35:all':346,'36:account-dashboard':34,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':91,'36:status-routes':194}\n",
+    "if len(canonical) < 346 or len(expected) < expected_sizes[key]:\n"
     "  raise SystemExit(f'bad expected ledger size for {key}: canonical={len(canonical)} expected={len(expected)}')\n",
     "missing=expected-set(counts)\n"
     "if missing: raise SystemExit(f'missing {sorted(missing)}')\n",
     "'29:account-dashboard':(owned('36:account-dashboard')|owned('36:launcher-recovery'))-mixed,\n",
     "elif key in {'36:account-dashboard','36:first-run-setup','36:launcher-recovery','36:sibling-routes','36:status-routes'}:\n",
 )
-RUNTIME_PROFILE_MATRIX_ROW = {"api-level": 29, "arch": "x86", "shard": "account-dashboard"}
+RUNTIME_PROFILE_MATRIX_ROWS = [
+    {"api-level": 29, "arch": "x86", "shard": "account-dashboard"},
+    {"api-level": 29, "arch": "x86", "shard": "status-routes"},
+]
 RUNTIME_PROFILE_KEY = "avd-profile"
 RUNTIME_PROFILE_VALUE = "pixel"
 RUNTIME_PROFILE_STEP_ID = "focused-runtime"
@@ -366,9 +371,8 @@ def test_runtime_job_keeps_its_ledger_floors_shard_and_profile(candidate):
     for line in RUNTIME_LEDGER_COUNT_LINES:
         assert owners[0]["run"].count(line) == 1, line
 
-    profiled = dict(RUNTIME_PROFILE_MATRIX_ROW, **{RUNTIME_PROFILE_KEY: RUNTIME_PROFILE_VALUE})
-    assert include.count(profiled) == 1
-    assert sum(RUNTIME_PROFILE_KEY in row for row in include) == 1
+    profiled = [dict(row, **{RUNTIME_PROFILE_KEY: RUNTIME_PROFILE_VALUE}) for row in RUNTIME_PROFILE_MATRIX_ROWS]
+    assert [row for row in include if RUNTIME_PROFILE_KEY in row] == profiled
     key, value = RUNTIME_PROFILE_INPUT
     runners = [step for step in job["steps"] if step.get("id") == RUNTIME_PROFILE_STEP_ID]
     assert len(runners) == 1 and runners[0]["with"][key] == value
@@ -395,9 +399,7 @@ def test_dependency_gate_is_exactly_specified(candidate):
 
 
 def test_build_pr_uses_the_preinstalled_python_strategy(candidate):
-    """build-pr sets up no Python and installs no packages; its helpers run as
-    `python3 scripts/...` on the runner's preinstalled interpreter. This does not
-    pin or prove one interpreter version: hosted CI must run every helper."""
+    """build-pr uses the runner's preinstalled Python and reviewed helper paths."""
     job = candidate["jobs"]["build-pr"]
     steps = job["steps"]
     assert [step.get("name") for step in steps if _uses(step).startswith(SETUP_PYTHON)] == []
@@ -409,7 +411,10 @@ def test_build_pr_uses_the_preinstalled_python_strategy(candidate):
     ]
     assert [line for line in operative if any(marker in line for marker in STATIC_PROVISIONING_MARKERS)] == []
     invocations = _python_invocations(job)
-    assert invocations and all(line.startswith("python3 scripts/") for line in invocations), invocations
+    bundle_verifier = "python3 ../scripts/verify-android-build-reproducibility.py \\"
+    # Debug checks web assets. Release also checks the compiled web-home gate.
+    assert invocations.count(bundle_verifier) == 2, invocations
+    assert all(line.startswith("python3 scripts/") or line == bundle_verifier for line in invocations), invocations
 
 
 def test_release_unsigned_build_shares_the_preinstalled_python_strategy():
@@ -635,10 +640,29 @@ def test_only_android_build_inputs_start_the_build_jobs(candidate):
 
     detect = next(step for step in jobs[CHANGES_JOB]["steps"] if step.get("id") == "detect")["run"]
     assert "-- android .github/workflows/build-android.yml" in detect
-    # Debug builds package the web bundle, so the web app and its install inputs build too.
+    # Both variants package the web bundle, so the web app and its install inputs build too.
     assert "apps/web packages patches package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc" in detect
-    assert jobs[CHANGES_JOB]["outputs"] == {"android": "${{ steps.detect.outputs.android }}"}
+    # The unit tests read the Notes Markdown vectors in place, so a change to them alone builds and tests too
+    # (docs/contributing/notes-markdown.md, "Changing the profile"), from both triggers and the detector.
+    assert "LICENSE scripts/verify-android-build-reproducibility.py contracts/notes-markdown tests/fixtures/external-caldav \\\n    tests/mtls ||" in detect
+    for event in ("push", "pull_request"):
+        triggers = candidate.get("on", candidate.get(True))
+        assert triggers[event]["paths"].count("contracts/notes-markdown/**") == 1, event
+        assert triggers[event]["paths"].count("tests/fixtures/external-caldav/**") == 1, event
+    assert jobs[CHANGES_JOB]["outputs"] == {
+        "android": "${{ steps.detect.outputs.android }}",
+        "mtls": "${{ steps.detect.outputs.mtls }}",
+    }
     assert jobs[CHANGES_JOB]["permissions"] == {"contents": "read"}
+
+
+# Changed paths that also start the mutual TLS emulator lane; other Android changes do not.
+MTLS_INPUTS = {
+    ".github/workflows/build-android.yml",
+    "tests/mtls/Caddyfile",
+    "android/app/src/main/java/io/silentsuite/sync/EtebaseClientCertificates.kt",
+    "android/app/src/androidTest/java/io/silentsuite/sync/mtls/MtlsRuntimeTest.kt",
+}
 
 
 @pytest.mark.parametrize(
@@ -654,6 +678,16 @@ def test_only_android_build_inputs_start_the_build_jobs(candidate):
         ("patches/example.patch", "true"),
         ("pnpm-lock.yaml", "true"),
         (".npmrc", "true"),
+        ("LICENSE", "true"),
+        ("scripts/verify-android-build-reproducibility.py", "true"),
+        ("contracts/notes-markdown/v1-vectors.json", "true"),
+        ("tests/fixtures/external-caldav/wire-v1.json", "true"),
+        # The mutual TLS lane's inputs also start it (MTLS_INPUTS).
+        ("tests/mtls/Caddyfile", "true"),
+        ("android/app/src/main/java/io/silentsuite/sync/EtebaseClientCertificates.kt", "true"),
+        ("android/app/src/androidTest/java/io/silentsuite/sync/mtls/MtlsRuntimeTest.kt", "true"),
+        # Another contract, which Android does not read.
+        ("contracts/umbrel-images.schema.json", "false"),
         ("apps/docs/index.md", "false"),
         ("docs/android/notes.md", "false"),
         (".github/workflows/ci.yml", "false"),
@@ -687,7 +721,8 @@ def test_change_detector_matches_android_paths_git_would_quote(candidate, tmp_pa
         env={**env, "EVENT_NAME": "pull_request", "BEFORE": "", "GITHUB_OUTPUT": str(output)},
     )
     assert result.returncode == 0, result.stderr
-    assert output.read_text() == f"android={expected}\n"
+    mtls = "true" if changed in MTLS_INPUTS else "false"
+    assert output.read_text() == f"android={expected}\nmtls={mtls}\n"
 
 
 def test_gradle_jobs_restore_but_never_save_the_gradle_cache(candidate):

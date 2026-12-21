@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.etebase
 
+import io.silentsuite.sync.HostedPlan
 import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -147,6 +148,10 @@ class InvitationsListFragment : ListFragment(), AdapterView.OnItemClickListener 
                         completeFixtureAction(applicationContext, identity, invitation, RuntimeInvitationAction.ACCEPT)
                         return@setPositiveButton
                     }
+                    if (HostedPlan.forId(identity.creationId).free.value?.incoming?.isNotEmpty() == true) {
+                        Toast.makeText(applicationContext, R.string.hosted_incoming, Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
+                    }
                     val accountHolder = model.value!!
                     val account = accountHolder.account
                     invitationsModel.accept(applicationContext, identity, accountHolder, invitation.realInvitation()!!) { result ->
@@ -155,7 +160,7 @@ class InvitationsListFragment : ListFragment(), AdapterView.OnItemClickListener 
                                 activity?.finish()
                                 return@onSuccess
                             }
-                            requestSync(applicationContext, account, forceCollectionRefresh = true)
+                            requestSync(applicationContext, account, forceCollectionRefresh = true, userInitiated = false)
                             Toast.makeText(applicationContext, R.string.invitations_accept_success_syncing, Toast.LENGTH_LONG).show()
                             activity?.finish()
                         }.onFailure {

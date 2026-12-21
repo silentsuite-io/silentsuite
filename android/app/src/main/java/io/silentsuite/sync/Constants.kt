@@ -23,6 +23,7 @@ object Constants {
     const val NOTIFICATION_NOTES_SYNC = 14
     const val NOTIFICATION_PERMISSIONS = 20
     const val NOTIFICATION_NOTES_REMOVAL_REFUSED = 30
+    const val NOTIFICATION_CLIENT_CERTIFICATE = 31
 
     val webUri: Uri = Uri.parse("https://silentsuite.io/")
     val webAppUri: Uri = Uri.parse("https://app.silentsuite.io/")
@@ -38,7 +39,7 @@ object Constants {
     val etebaseDashboardPrefix: Uri = Uri.parse("https://dashboard.silentsuite.io/user/partner/")
     val contactUri: Uri = webUri.buildUpon().appendEncodedPath("about/#contact").build()
     val registrationUrl: Uri = webUri.buildUpon().appendEncodedPath("accounts/signup/").build()
-    val reportIssueUri: Uri = Uri.parse("https://github.com/silent-suite/silentsuite/issues")
+    val reportIssueUri: Uri = Uri.parse("https://github.com/silentsuite-io/silentsuite/issues")
     val feedbackUri: Uri = reportIssueUri
     val pricing: Uri = webUri.buildUpon().appendEncodedPath("pricing/").build()
     val dashboard: Uri = webUri.buildUpon().appendEncodedPath("dashboard/").build()
@@ -53,7 +54,7 @@ object Constants {
 
     val PRODID_BASE = "-//SilentSuite//${BuildConfig.APPLICATION_ID}/${BuildConfig.VERSION_NAME}"
 
-    val DEFAULT_SYNC_INTERVAL = 4 * 3600  // 4 hours
+    val DEFAULT_SYNC_INTERVAL = 3600  // 1 hour
     val DEFAULT_RETRY_DELAY = 30L * 60  // 30 minutes
 
     const val KEY_ACCOUNT = "account"
@@ -79,6 +80,7 @@ object Constants {
         ETEBASE_TYPE_ADDRESS_BOOK,
         ETEBASE_TYPE_CALENDAR,
         ETEBASE_TYPE_TASKS,
-        ETEBASE_TYPE_NOTES
+        ETEBASE_TYPE_NOTES,
+        io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE
     )
 }

@@ -78,10 +78,14 @@ vi.mock('../MarkdownEditor', () => ({
 }))
 
 import NotesPage from '../page'
-import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, replay } from '@/app/lib/offline-queue'
-import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
-import { bumpAccountEpoch } from '@/app/lib/account-epoch'
-import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { chooseNoteAction } from './note-actions'
+import { OfflineToast } from '@/app/components/OfflineToast'
+import { useSyncStore } from '@/app/stores/use-sync-store'
+import { _resetForTests as resetOfflineQueue, getAll, insertIfNoOutstanding, remove, replay } from '@/app/lib/offline-queue'
+import { _resetForTests as resetDataCache, sealQueuePayload } from '@/app/lib/data-cache'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
+import { _resetDeletedNotebooksForTests, useEtebaseStore } from '@/app/stores/use-etebase-store'
 import {
   getMountedNoteEditor,
   getNoteObligation,
@@ -121,12 +125,14 @@ function ui() {
   return within(document.body)
 }
 
-function renderNotesPage({ strict = false } = {}) {
+function renderNotesPage({ strict = false, withToast = false } = {}) {
   const container = document.body.appendChild(document.createElement('div'))
   const root = harness.createRoot(container)
   const page = (
     <NextIntlClientProvider locale="en" messages={messages}>
       <NotesPage />
+      {/* The shared toast, as the app shell mounts it beside every page. */}
+      {withToast && <OfflineToast />}
     </NextIntlClientProvider>
   )
   act(() => {
@@ -165,7 +171,8 @@ async function serverTitle(account: any, collection: any, uid: string): Promise<
 
 const titleBox = () => ui().getByRole('textbox', { name: 'Note title' }) as HTMLInputElement
 const bodyBox = () => ui().getByRole('textbox', { name: 'Note body' }) as HTMLTextAreaElement
-const saveStatus = () => ui().getByRole('status')
+// The visible save state; only failures and recoveries go to the announcer.
+const saveStatus = () => ui().getByTestId('note-save-state')
 
 function storedNote(uid: string): any {
   return useNoteStore.getState().notes.find((note) => note.id === uid)
@@ -235,9 +242,13 @@ describe('#744 the rendered note editor saves only through its captured base', (
     while (mounted.length > 0) mounted.pop()!.unmount()
     // Unmount flushes finish against this case's reference server, never the real transport.
     await settle()
+    // A notebook list reconcile a case started ends before the next case resets the stores under it.
+    await _resetDeletedNotebooksForTests()
     EtebaseRequest.default = originalRequest
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
     useNoteStore.setState({ notes: [] })
+    useFreeSelection.setState(useFreeSelection.getInitialState())
+    useAuthStore.setState({ hostedPlan: null })
   })
 
   afterAll(() => {
@@ -297,14 +308,14 @@ describe('#744 the rendered note editor saves only through its captured base', (
   const isTransaction = (method: string, path: string) => method === 'post' && path.endsWith('item/transaction')
 
   /** A second writable notebook, known to the server and to this context. */
-  async function addNotebook(account: any) {
-    const target = await account.getCollectionManager().create('etebase.md.note', { name: 'Target 849', mtime: 1 }, '')
+  async function addNotebook(account: any, name = 'Target 849') {
+    const target = await account.getCollectionManager().create('etebase.md.note', { name, mtime: 1 }, '')
     target.encryptedCollection.__markSaved()
     server.seed(target, [])
     act(() => {
       const { collections } = useEtebaseStore.getState()
       useEtebaseStore.setState({ collections: { ...collections, notes: [...collections.notes, target] } } as any)
-      useNotebookStore.setState((state: any) => ({ lists: [...state.lists, { id: target.uid, name: 'Target 849', color: '#fff', visible: true, accessLevel: 2 }] }))
+      useNotebookStore.setState((state: any) => ({ lists: [...state.lists, { id: target.uid, name, color: '#fff', visible: true, accessLevel: 2 }] }))
     })
     return target
   }
@@ -313,6 +324,11 @@ describe('#744 the rendered note editor saves only through its captured base', (
     method === 'post' && path.includes(collection.uid) && path.endsWith('item/transaction')
   )
   const notebookPicker = () => ui().getByRole('combobox', { name: 'Notebook' }) as HTMLSelectElement
+  /** Chooses the notebook and presses Move: choosing alone moves nothing. */
+  const moveTo = (notebookId: string) => {
+    fireEvent.change(notebookPicker(), { target: { value: notebookId } })
+    fireEvent.click(ui().getByRole('button', { name: 'Move' }))
+  }
   const movedCopy = (target: any) => useNoteStore.getState().notes.find((note: any) => note.notebookId === target.uid)
 
   /** A second saved note in the seeded notebook, known to the server and to this context. */
@@ -586,7 +602,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       .toEqual([1, 2, 'Queued second 744', item.etag, 1])
 
     expect(successor?.base?.digest).toBe(firstPayload?.base?.digest)
-    expect(saveStatus()).toHaveTextContent('Saved')
+    expect(saveStatus().textContent).toBe('Saved on this device. Waiting to sync.')
     server.offline = false
     const guard = queueGuard()
     await replay((queued, checkpoint) => useEtebaseStore.getState().replayQueuedMutation(queued, guard, checkpoint), guard)
@@ -777,10 +793,111 @@ describe('#744 the rendered note editor saves only through its captured base', (
     expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
   })
 
+  /** Another device deletes the notebook: the server now holds its tombstone. */
+  async function deleteNotebookElsewhere(account: any, collection: any) {
+    const gone = await account.getCollectionManager().fetch(collection.uid)
+    gone.delete()
+    server.replaceCollection(gone)
+  }
+
+  const copyTargetPicker = () => ui().getByRole('combobox', { name: 'Notebook for the copy' }) as HTMLSelectElement
+
+  it('says why typing into a notebook deleted elsewhere was not saved, and copies it into a notebook the user picks', async () => {
+    const { account, collection, item } = await openSavedNote()
+    const target = await addNotebook(account)
+    await deleteNotebookElsewhere(account, collection)
+    fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+    hideTab()
+    await settle()
+
+    expect(saveStatus()).toHaveTextContent('Not saved')
+    expect(ui().getByTestId('note-notice')).toHaveTextContent("This note's notebook is no longer available to this account, so your text was not saved.")
+    expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
+    // The save that found it deleted takes it off the list; the typing stays, read-only.
+    await vi.waitFor(() => expect(useNotebookStore.getState().lists.map((list) => list.id)).toEqual([target.uid]))
+    await settle()
+    expect([titleBox().value, titleBox().readOnly]).toEqual([DRAFT_TITLE, true])
+    // Nothing is copied until the user picks the notebook, which may be shared with others.
+    expect(Array.from(copyTargetPicker().options).map((option) => [option.value, option.text])).toEqual([['', 'Choose a notebook'], [target.uid, 'Target 849']])
+    const copyButton = ui().getByRole('button', { name: 'Save as a copy' })
+    expect(copyButton).toBeDisabled()
+    expect(ui().queryByRole('button', { name: 'Show newer version' })).toBeNull()
+
+    fireEvent.change(copyTargetPicker(), { target: { value: target.uid } })
+    expect(copyButton).not.toBeDisabled()
+    fireEvent.click(copyButton)
+    await settle()
+
+    expect(movedCopy(target)?.title).toBe(`${DRAFT_TITLE} (conflicted copy)`)
+    expect(titleBox().value).toBe(`${DRAFT_TITLE} (conflicted copy)`)
+    expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
+  })
+
+  it('says where an earlier copy may already be when another notebook is picked for the text, and sends nothing there', async () => {
+    const { account, collection } = await openSavedNote()
+    const first = await addNotebook(account, 'First pick')
+    const second = await addNotebook(account, 'Second pick')
+    await deleteNotebookElsewhere(account, collection)
+    fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+    hideTab()
+    await settle()
+    await vi.waitFor(() => expect(useNotebookStore.getState().lists.map((list) => list.id)).toEqual([first.uid, second.uid]))
+    await settle()
+    // The copy lands in the notebook picked first, but its response is lost.
+    let lose = true
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await server.handle(url, options)
+      const path = new URL(url).pathname.split('/').filter(Boolean).join('/')
+      if (lose && isTransaction(String(options?.method ?? 'get').toLowerCase(), path)) {
+        lose = false
+        throw new TypeError('Network request failed')
+      }
+      return response
+    }
+    const titlesIn = async (notebook: any): Promise<string[]> => (await account.getCollectionManager().getItemManager(notebook).list()).data
+      .filter((candidate: any) => !candidate.isDeleted)
+      .map((candidate: any) => candidate.getMeta().name)
+    fireEvent.change(copyTargetPicker(), { target: { value: first.uid } })
+    fireEvent.click(ui().getByRole('button', { name: 'Save as a copy' }))
+    await settle()
+    expect(await titlesIn(first)).toEqual([`${DRAFT_TITLE} (conflicted copy)`])
+    const sent = server.transactions.length
+
+    fireEvent.change(copyTargetPicker(), { target: { value: second.uid } })
+    fireEvent.click(ui().getByRole('button', { name: 'Save as a copy' }))
+    await settle()
+
+    const notice = ui().getByTestId('note-notice')
+    expect(notice).toHaveTextContent('Not copied: an earlier copy of this text may already be in First pick.')
+    // The decrypted name, in the message and in the menu, stays out of browser page translation.
+    const named = within(notice).getAllByText('First pick')
+    expect(named.map((element) => [element.tagName, element.getAttribute('translate')])).toEqual([['SPAN', 'no'], ['OPTION', 'no']])
+    expect(server.transactions).toHaveLength(sent)
+    expect(await titlesIn(second)).toEqual([])
+    expect(titleBox().value).toBe(DRAFT_TITLE)
+  })
+
+  it('offers no copy when no other notebook can take the text of a note whose notebook was deleted elsewhere', async () => {
+    const { account, collection } = await openSavedNote()
+    await deleteNotebookElsewhere(account, collection)
+    fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+    hideTab()
+    await settle()
+    // The last notebook leaves; the notebook list then shows only its placeholder, which takes no writes.
+    await vi.waitFor(() => expect(useEtebaseStore.getState().collections.notes).toHaveLength(0))
+    await settle()
+
+    expect([titleBox().value, titleBox().readOnly]).toEqual([DRAFT_TITLE, true])
+    // The notice says how to get a notebook for the copy, not to choose from an empty menu.
+    expect(ui().getByTestId('note-notice')).toHaveTextContent('To save it as a copy, add a notebook or show a hidden one, then choose it below.')
+    expect(Array.from(copyTargetPicker().options).map((option) => option.value)).toEqual([''])
+    expect(ui().getByRole('button', { name: 'Save as a copy' })).toBeDisabled()
+  })
+
   it('#744 keeps typing that began while a delete of the open note was in flight', async () => {
     await openSavedNote()
     const deleting = server.holdNext(isTransaction)
-    fireEvent.click(ui().getAllByRole('button', { name: /delete/i })[0]!)
+    chooseNoteAction('Delete note…', ui())
     const deleteButtons = ui().getAllByRole('button', { name: /delete/i })
     fireEvent.click(deleteButtons[deleteButtons.length - 1]!)
     await deleting.arrived
@@ -800,7 +917,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
     // A clean note saves nothing first, so the first source transaction is the move's delete.
     const sourceDelete = server.holdNext(isSourceTransaction(collection))
 
-    fireEvent.change(notebookPicker(), { target: { value: target.uid } })
+    moveTo(target.uid)
     await sourceDelete.arrived
     expect([titleBox().readOnly, bodyBox().readOnly, notebookPicker().disabled]).toEqual([true, true, true])
 
@@ -809,7 +926,8 @@ describe('#744 the rendered note editor saves only through its captured base', (
     const moved = movedCopy(target)
     expect([notebookPicker().value, titleBox().readOnly, bodyBox().readOnly, saveStatus().textContent]).toEqual([target.uid, false, false, ''])
     expect(ui().getAllByRole('button', { name: new RegExp(BASE_TITLE) })).toHaveLength(1)
-    expect(server.transactions.length - before).toBe(1)
+    // The copy, which depends on the target notebook as read, and the source delete: no save.
+    expect(server.transactions.length - before).toBe(2)
     expect(await serverText(account, target, moved!.id)).toBe(BASE_BODY)
   })
 
@@ -822,7 +940,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
     const target = await addNotebook(account)
     const sourceDelete = server.holdNext(isSourceTransaction(collection))
 
-    fireEvent.change(notebookPicker(), { target: { value: target.uid } })
+    moveTo(target.uid)
     await sourceDelete.arrived
     fireEvent.click(ui().getByRole('button', { name: new RegExp(OTHER_TITLE) }))
     await settle()
@@ -887,7 +1005,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       fireEvent.click(baseRow())
       await settle()
       expect(ui().queryByRole('textbox', { name: 'Note title' })).toBeNull()
-      expect(saveStatus()).toHaveTextContent('Saving your last changes to this note…')
+      expect(ui().getByRole('status')).toHaveTextContent('Saving your last changes to this note…')
       expect(document.querySelector('[aria-busy="true"]')?.getAttribute('translate')).toBe('no')
 
       closing.release(false)
@@ -979,7 +1097,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       hideTab()
       await settle()
 
-      expect(saveStatus()).toHaveTextContent('Saved')
+      expect(saveStatus().textContent).toBe('Saved')
       expect(await getAll(queueGuard())).toEqual([])
       expect(beforeUnloadPrevented()).toBe(false)
     })
@@ -1030,6 +1148,79 @@ describe('#744 the rendered note editor saves only through its captured base', (
       expect(await getAll(queueGuard())).toEqual([])
     })
 
+    it('after a reload, asks again before newer text goes onto an earlier copy in another notebook', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      const first = await addNotebook(account, 'First pick')
+      renderNotesPage()
+      fireEvent.click(baseRow())
+      await settle()
+      // The note's own notebook reads as unreadable (a 404, as a lost share would) until the
+      // reload; the copy lands in the notebook the user picks, but its response is lost.
+      const ownRead = new RegExp(`^api/v1/collection/${collection.uid}$`)
+      let missing = true
+      let lose = false
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const [method, path] = requestOf(url, options)
+        if (missing && method === 'get' && ownRead.test(path)) return respond(404, { detail: 'Not found.' })
+        const response = await server.handle(url, options)
+        if (lose && isTransaction(method, path)) {
+          lose = false
+          throw new TypeError('Network request failed')
+        }
+        return response
+      }
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+      hideTab()
+      await settle()
+      expect(saveStatus()).toHaveTextContent('Not saved')
+      lose = true
+      fireEvent.change(copyTargetPicker(), { target: { value: first.uid } })
+      fireEvent.click(ui().getByRole('button', { name: 'Save as a copy' }))
+      await settle()
+      expect(ui().getByTestId('note-notice')).toHaveTextContent('Not copied: the server did not confirm the copy.')
+
+      // A reload: the page closes (a real reload runs no closing save, so the notebook stays
+      // unreadable until then), and opens again with the note's own notebook listed and live.
+      while (mounted.length > 0) mounted.pop()!.unmount()
+      await settle()
+      missing = false
+      await _resetDeletedNotebooksForTests()
+      act(() => {
+        const { collections } = useEtebaseStore.getState()
+        useEtebaseStore.setState({ collections: { ...collections, notes: [collection, first] } } as any)
+        useNotebookStore.setState({
+          lists: [{ id: collection.uid, name: 'Notebook 744', color: '#fff', visible: true, accessLevel: 2 }, { id: first.uid, name: 'First pick', color: '#fff', visible: true, accessLevel: 2 }],
+        } as any)
+      })
+      resetNoteLifecycle()
+      renderNotesPage()
+      await settle()
+      expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
+      fireEvent.click(baseRow())
+      await settle()
+      expect([titleBox().value, saveStatus().textContent]).toEqual([DRAFT_TITLE, 'Not saved'])
+      // The note's own notebook takes a copy, so no notebook is asked for yet.
+      expect(ui().queryByRole('combobox', { name: 'Notebook for the copy' })).toBeNull()
+      const sent = server.transactions.length
+
+      fireEvent.click(ui().getByRole('button', { name: 'Save as a copy' }))
+      await settle()
+
+      // Nothing goes onto the earlier copy until the user picks its notebook again.
+      expect(ui().getByTestId('note-notice')).toHaveTextContent('Not copied: an earlier copy of this text may already be in First pick.')
+      expect(server.transactions).toHaveLength(sent)
+      expect(copyTargetPicker().value).toBe('')
+      expect(ui().getByRole('button', { name: 'Save as a copy' })).toBeDisabled()
+
+      fireEvent.change(copyTargetPicker(), { target: { value: first.uid } })
+      fireEvent.click(ui().getByRole('button', { name: 'Save as a copy' }))
+      await settle()
+
+      expect(titleBox().value).toBe(`${DRAFT_TITLE} (conflicted copy)`)
+      expect(movedCopy(first)?.title).toBe(`${DRAFT_TITLE} (conflicted copy)`)
+      expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    })
+
     it('reopens text whose save failed with an error after a reload, and saves it', async () => {
       const { account, collection, item } = await seedSavedNote()
       await addOtherNote(account, collection, item)
@@ -1058,7 +1249,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       hideTab()
       await settle()
 
-      expect(saveStatus()).toHaveTextContent('Saved')
+      expect(saveStatus().textContent).toBe('Saved')
       expect(await serverTitle(account, collection, item.uid)).toBe(DRAFT_TITLE)
       expect(await getAll(queueGuard())).toEqual([])
     })
@@ -1140,6 +1331,46 @@ describe('#744 the rendered note editor saves only through its captured base', (
       }
     }
 
+    it.each([[9, 9], [10, 10], [9, 10]])('Free conflict copy with %i local and %i server notes', async (local, remote) => {
+      const { account, collection, item } = await refusedDraft()
+      const manager = account.getCollectionManager().getItemManager(collection)
+      const extra = await Promise.all(Array.from({ length: remote - 2 }, (_, i) =>
+        manager.create({ name: 'Extra ' + i, mtime: 1 }, 'extra')))
+      await manager.transaction(extra)
+      const original = storedNote(item.uid)
+      act(() => {
+        useNoteStore.setState(({ notes }) => ({
+          notes: [...notes, ...extra.slice(0, local - 2).map(row => ({
+            ...original, id: row.uid, uid: row.uid, title: row.getMeta().name,
+          }))],
+        }))
+        useFreeSelection.setState({ epoch: getAccountEpoch(), usage: {
+          revision: 1, storagePercent: 0, ownedCollections: [collection.uid],
+          editableCollections: [collection.uid], incomingCollections: [],
+        } })
+        useAuthStore.setState({ hostedPlan: 'free' })
+      })
+      const before = server.transactions.length
+      fireEvent.click(copyButton())
+      await settle()
+      if (remote === 10) {
+        expect(server.transactions).toHaveLength(before)
+        expect(ui().getByText(/Free includes 10 notes/)).toBeTruthy()
+        expect([titleBox().value, bodyBox().value]).toEqual([DRAFT_TITLE, BASE_BODY])
+        expect((await getAll(queueGuard())).map(record => record.itemUid)).toEqual([item.uid])
+        const last = extra[extra.length - 1]
+        last.delete()
+        await manager.transaction([last])
+        act(() => useNoteStore.setState(({ notes }) => ({ notes: notes.filter(note => note.id !== last.uid) })))
+        fireEvent.click(copyButton())
+        await settle()
+      }
+      expect(await serverCopies(account, collection)).toHaveLength(1)
+      expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+      expect([titleBox().value, bodyBox().value]).toEqual([COPY_TITLE, BASE_BODY])
+      await expect(useNoteStore.getState().createNote()).rejects.toThrow('10 notes')
+    })
+
     it('offers Save as a copy with the reason, and makes one conflicted copy in the notebook on a double click', async () => {
       const { account, collection, item } = await refusedDraft()
       expect(ui().getByText(/^This note changed somewhere else after you started editing/)).toBeTruthy()
@@ -1212,7 +1443,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       const copies = await serverCopies(account, collection)
       expect(copies).toHaveLength(1)
       expect(new TextDecoder().decode(await copies[0].getContent())).toBe('TYPED AFTER LOST COPY 1113')
-      expect(saveStatus()).toHaveTextContent('Saved')
+      expect(saveStatus().textContent).toBe('Saved')
     })
 
     it('confirms a copy that landed and changed elsewhere without overwriting it', async () => {
@@ -1525,7 +1756,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       hideTab()
       await settle()
 
-      expect(saveStatus()).toHaveTextContent('Saved')
+      expect(saveStatus().textContent).toBe('Saved')
       const fresh = await account.getCollectionManager().getItemManager(collection).fetch(item.uid)
       expect(fresh.getMeta()).toMatchObject({ name: 'After the newer version 1113', color: '#123456' })
       expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
@@ -1964,6 +2195,459 @@ describe('#744 the rendered note editor saves only through its captured base', (
 
       expect([titleBox().value, bodyBox().value]).toEqual([SAVED_TITLE, PEER_BODY])
       expect(storedNote(item.uid)).toMatchObject({ content: PEER_BODY, revision: peerItem.etag })
+    })
+  })
+
+  describe('an edit queued on this device', () => {
+    const QUEUED_TITLE = 'Queued on this device 278'
+    const OFFLINE_LABEL = 'Saved on this device. Waiting for a connection.'
+    const ONLINE_LABEL = 'Saved on this device. Waiting to sync.'
+    const TOAST = 'Saved offline, will sync when connected'
+
+    const queuedRow = () => ui().getByRole('button', { name: new RegExp(`^(${BASE_TITLE}|${QUEUED_TITLE})`) })
+    const otherRow = () => ui().getByRole('button', { name: new RegExp(OTHER_TITLE) })
+    const label = () => saveStatus().textContent
+    const announced = () => ui().getByTestId('note-save-announcement').textContent
+    const isCollectionRead = (collection: any) => (method: string, path: string) => method === 'get' && path.endsWith(`collection/${collection.uid}`)
+
+    afterEach(() => {
+      act(() => useSyncStore.setState({ isOnline: true }))
+    })
+
+    /** The connection drops: the browser says so, and the server cannot be reached. */
+    function goOffline() {
+      act(() => useSyncStore.setState({ isOnline: false }))
+      server.offline = true
+    }
+
+    /** As the sync handler does: lists the notebook from the server and hands the rows to the note store. */
+    async function syncNotes(collection: any) {
+      const core = await import('@silentsuite/core')
+      await useEtebaseStore.getState().refreshCollection('notes', collection.uid)
+      const items = await useEtebaseStore.getState().fetchAllItems('notes')
+      const rows = items.map((item) => ({ ...core.noteFromEtebaseItem(item.uid, item.content, item.meta, item.collectionUid), revision: item.revision }))
+      act(() => useNoteStore.getState().syncFromRemote(rows))
+    }
+
+    async function queuedEntries() {
+      return (await getAll(queueGuard())).map((entry) => `${entry.type}:${entry.itemUid}${entry.held ? `:held ${entry.held}` : ''}`)
+    }
+
+    /** Writes one queue record straight into IndexedDB, as an older version of the app could have. */
+    async function putRawQueueRecord(record: Record<string, unknown>) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('silentsuite-offline-queue')
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('mutations', 'readwrite')
+          tx.objectStore('mutations').put(record)
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => reject(tx.error)
+        })
+      } finally {
+        db.close()
+      }
+    }
+
+    /** Changes the queue record without notifying this tab, writing IndexedDB directly. */
+    async function changeInAnotherTab(itemUid: string, change: object) {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('silentsuite-offline-queue')
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('mutations', 'readwrite')
+          const store = tx.objectStore('mutations')
+          const all = store.getAll()
+          all.onsuccess = () => {
+            for (const record of all.result) if (record.itemUid === itemUid) store.put({ ...record, ...change })
+          }
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => reject(tx.error)
+        })
+      } finally {
+        db.close()
+      }
+    }
+
+    async function replayQueue() {
+      const guard = queueGuard()
+      await replay((queued, checkpoint) => useEtebaseStore.getState().replayQueuedMutation(queued, guard, checkpoint), guard)
+      await settle()
+    }
+
+    /** The open note's title edited offline and queued on this device. */
+    async function queueTitleEdit() {
+      goOffline()
+      fireEvent.change(titleBox(), { target: { value: QUEUED_TITLE } })
+      hideTab()
+      await settle()
+    }
+
+    it('says the edit is saved on this device and waiting for a connection, then Saved once the server has it', async () => {
+      const { account, collection, item } = await openSavedNote()
+      await queueTitleEdit()
+      // The store queued the edit.
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      // Online again, the edit still waits until the queue sends it: the server has the base.
+      server.offline = false
+      act(() => useSyncStore.setState({ isOnline: true }))
+      expect(await serverTitle(account, collection, item.uid)).toBe(BASE_TITLE)
+      expect(label()).toBe(ONLINE_LABEL)
+      await replayQueue()
+      expect(await serverTitle(account, collection, item.uid)).toBe(QUEUED_TITLE)
+      expect(await queuedEntries()).toEqual([])
+      // Accepted, but this page has not read the server's copy yet.
+      expect(label()).toBe(ONLINE_LABEL)
+
+      await syncNotes(collection)
+      await settle()
+
+      expect(label()).toBe('Saved')
+      expect(titleBox().value).toBe(QUEUED_TITLE)
+    })
+
+    it('still says so after switching to another note and back, and not after a reload', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      const view = renderNotesPage()
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      fireEvent.click(otherRow())
+      await settle()
+      expect([titleBox().value, label()]).toEqual([OTHER_TITLE, ''])
+
+      fireEvent.click(queuedRow())
+      await settle()
+      expect(titleBox().value).toBe(QUEUED_TITLE)
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      // A reload lists the note from the display cache: a new row, with no revision.
+      view.unmount()
+      act(() => useNoteStore.setState((state) => ({ notes: state.notes.map((note) => ({ ...note })) })))
+      renderNotesPage()
+      fireEvent.click(queuedRow())
+      await settle()
+      expect(titleBox().value).toBe(QUEUED_TITLE)
+      expect(label()).toBe('')
+    })
+
+    it('stops saying the edit waits once replay holds it, because the note changed elsewhere', async () => {
+      const { account, collection, item } = await openSavedNote()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      server.offline = false
+      act(() => useSyncStore.setState({ isOnline: true }))
+      await peerWritesA(account, collection, item)
+      await replayQueue()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
+      expect(await serverText(account, collection, item.uid)).toBe(PEER_BODY)
+      expect(titleBox().value).toBe(QUEUED_TITLE)
+      expect(label()).toBe('')
+    })
+
+    it('says nothing when the note is opened again after its queued edit was discarded', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage()
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+      fireEvent.click(otherRow())
+      await settle()
+      const [record] = await getAll(queueGuard())
+      await act(async () => { await remove(record!.id, queueGuard()) })
+
+      fireEvent.click(queuedRow())
+      // Not even for a moment before the queue is read.
+      expect([titleBox().value, label()]).toEqual([QUEUED_TITLE, ''])
+      await settle()
+
+      expect(await queuedEntries()).toEqual([])
+      expect(label()).toBe('')
+    })
+
+    it('restores the queued label on undo and clears it for replacement text on return and reopen', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage()
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+      fireEvent.change(titleBox(), { target: { value: QUEUED_TITLE + 'x' } })
+      expect(label()).toBe('Unsaved changes')
+      fireEvent.change(titleBox(), { target: { value: QUEUED_TITLE } })
+      await settle()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      const [record] = await getAll(queueGuard())
+      const payload = await openRawStub(record)
+      payload.body.content += ' replacement'
+      const sealed = await sealQueuePayload(JSON.stringify(payload), `${FINGERPRINT}|notes|${item.uid}`, queueGuard().accountEpoch)
+      expect(sealed).not.toBeNull()
+      await changeInAnotherTab(item.uid, { sealed })
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      document.dispatchEvent(new harness.window.Event('visibilitychange'))
+      await settle()
+      expect(label()).toBe('')
+      // This tab's text is no longer what waits: the other tab's edit typed on it does. The page
+      // shows the server's copy, which is the row the edit was typed on, as a listing would.
+      expect([titleBox().value, bodyBox().value]).toEqual([BASE_TITLE, BASE_BODY])
+      fireEvent.click(otherRow())
+      await settle()
+      fireEvent.click(queuedRow())
+      await settle()
+      expect([titleBox().value, bodyBox().value, label()]).toEqual([BASE_TITLE, BASE_BODY, ''])
+    })
+
+    it('stops saying the edit waits when this tab is shown again and another tab held it', async () => {
+      const { item } = await openSavedNote()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      // Another tab's replay holds the record: the queue changes, and this tab's listeners hear nothing.
+      await changeInAnotherTab(item.uid, { held: 'base-changed' })
+      await settle()
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}:held base-changed`])
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      document.dispatchEvent(new harness.window.Event('visibilitychange'))
+      await settle()
+
+      expect(label()).toBe('')
+    })
+
+    it('keeps the typed text when this tab is shown again and the waiting edit cannot be read', async () => {
+      const { item } = await openSavedNote()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      // Another tab's change leaves a record that opens but is no note edit: nothing shows which text waits.
+      const sealed = await sealQueuePayload(JSON.stringify({ v: 9, kind: 'note' }), `${FINGERPRINT}|notes|${item.uid}`, queueGuard().accountEpoch)
+      expect(sealed).not.toBeNull()
+      await changeInAnotherTab(item.uid, { sealed })
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
+      document.dispatchEvent(new harness.window.Event('visibilitychange'))
+      await settle()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect([titleBox().value, bodyBox().value]).toEqual([QUEUED_TITLE, BASE_BODY])
+    })
+
+    it('stops saying the edit waits once it is discarded', async () => {
+      const { item } = await openSavedNote()
+      await queueTitleEdit()
+      const [record] = await getAll(queueGuard())
+      expect(record).toMatchObject({ type: 'sealed-update', itemUid: item.uid })
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      await act(async () => { await remove(record!.id, queueGuard()) })
+      await settle()
+
+      expect(await queuedEntries()).toEqual([])
+      expect(label()).toBe('')
+    })
+
+    it('shows nothing, not Saved, when the server copy that comes in has other text', async () => {
+      const { account, collection, item } = await openSavedNote()
+      await queueTitleEdit()
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      server.offline = false
+      const peerItem = await peerWritesA(account, collection, item)
+      refreshFromServer(item.uid, peerItem, { title: BASE_TITLE, content: PEER_BODY })
+      await settle()
+
+      expect([titleBox().value, bodyBox().value]).toEqual([BASE_TITLE, PEER_BODY])
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe('')
+    })
+
+    it('reads out the queued state when it ends a failed save', async () => {
+      const { collection, item } = await openSavedNote()
+      // A server error on the write, not a refusal or a lost connection.
+      const transport = EtebaseRequest.default
+      EtebaseRequest.default = async (url: string, options: any) => {
+        const method = String(options?.method ?? 'get').toLowerCase()
+        if (isTransaction(method, new URL(url).pathname.split('/').filter(Boolean).join('/'))) return respond(500, { detail: 'Server error' })
+        return transport(url, options)
+      }
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+      hideTab()
+      await settle()
+      EtebaseRequest.default = transport
+      expect([label(), announced()]).toEqual(['Not saved', 'Not saved'])
+
+      // The kept text's record goes, as when the banner discards it, so the next save can queue.
+      const [held] = await getAll(queueGuard())
+      expect(held).toMatchObject({ itemUid: item.uid })
+      await act(async () => { await remove(held!.id, queueGuard()) })
+      await queueTitleEdit()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect([label(), announced()]).toEqual([OFFLINE_LABEL, OFFLINE_LABEL])
+
+      // The failure was read out as ended; the Saved that follows the sync is shown, not read out
+      // again, not even for one render: every text the live region held is recorded.
+      const region = ui().getByTestId('note-save-announcement')
+      const texts: string[] = []
+      const collect = (records: MutationRecord[]) => {
+        for (const record of records) {
+          if (record.oldValue !== null) texts.push(record.oldValue)
+          if (record.type === 'characterData') texts.push((record.target as Text).data)
+          for (const node of [...record.addedNodes, ...record.removedNodes]) texts.push(node.textContent ?? '')
+        }
+      }
+      const observer = new harness.window.MutationObserver(collect)
+      observer.observe(region, { subtree: true, childList: true, characterData: true, characterDataOldValue: true })
+      server.offline = false
+      act(() => useSyncStore.setState({ isOnline: true }))
+      await replayQueue()
+      await syncNotes(collection)
+      await settle()
+      collect(observer.takeRecords())
+      observer.disconnect()
+      expect([label(), announced(), region.isConnected]).toEqual(['Saved', '', true])
+      // The observer saw the region change: the reason read out again once the connection returned.
+      expect(texts).toContain(ONLINE_LABEL)
+      expect(texts).not.toContain('Saved')
+    })
+
+    it('says Saved after the sync for an edit queued with a blank title, which the server lists as Untitled', async () => {
+      const { account, collection, item } = await openSavedNote()
+      goOffline()
+      fireEvent.change(titleBox(), { target: { value: '' } })
+      hideTab()
+      await settle()
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      server.offline = false
+      act(() => useSyncStore.setState({ isOnline: true }))
+      await replayQueue()
+      await syncNotes(collection)
+      await settle()
+
+      // The server has the blank title itself; only the list shows it as Untitled.
+      expect(await serverTitle(account, collection, item.uid)).toBe('')
+      expect(storedNote(item.uid)?.title).toBe('Untitled')
+      expect(label()).toBe('Saved')
+    })
+
+    it('stops saying the edit waits when only an entry that replay never sends is left', async () => {
+      const { collection, item } = await openSavedNote()
+      await queueTitleEdit()
+      const [sealed] = await getAll(queueGuard())
+      // A content-free update that an older version of the app wrote: replay leaves it for the user.
+      await putRawQueueRecord({
+        id: 'legacy-278', type: 'update', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid,
+        createdAt: 1, retryCount: 0, status: 'pending', accountFingerprint: FINGERPRINT,
+      })
+      expect(label()).toBe(OFFLINE_LABEL)
+
+      await act(async () => { await remove(sealed!.id, queueGuard()) })
+      await settle()
+
+      expect((await getAll(queueGuard())).map((entry) => entry.id)).toEqual(['legacy-278'])
+      expect(label()).toBe('')
+    })
+
+    it('shows no "Saved offline" toast for the edit its editor shows as saved on this device', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage({ withToast: true })
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe(OFFLINE_LABEL)
+      expect(ui().queryByText(TOAST)).toBeNull()
+    })
+
+    it('shows no toast in Strict Mode, where the editor effects run twice', async () => {
+      const { item } = await seedSavedNote()
+      renderNotesPage({ strict: true, withToast: true })
+      fireEvent.click(queuedRow())
+      await settle()
+      await queueTitleEdit()
+
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(label()).toBe(OFFLINE_LABEL)
+      expect(ui().queryByText(TOAST)).toBeNull()
+    })
+
+    it('shows no toast for text the open editor keeps as Not saved', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      renderNotesPage({ withToast: true })
+      fireEvent.click(queuedRow())
+      await settle()
+      fireEvent.change(titleBox(), { target: { value: DRAFT_TITLE } })
+      await peerWritesA(account, collection, item)
+      hideTab()
+      await settle()
+
+      // The refused text is kept in a record of the queue, which notified the toast.
+      expect((await getAll(queueGuard())).map((entry) => entry.itemUid)).toEqual([item.uid])
+      expect(label()).toBe('Not saved')
+      expect(ui().queryByText(TOAST)).toBeNull()
+    })
+
+    it('still shows the toast for an edit saved as its editor closes, which no editor shows', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage({ withToast: true })
+      fireEvent.click(otherRow())
+      await settle()
+      goOffline()
+      fireEvent.change(titleBox(), { target: { value: 'Other note queued 278' } })
+
+      // Switching notes closes this editor; its last save runs after it is gone.
+      fireEvent.click(queuedRow())
+      await settle()
+
+      expect(titleBox().value).toBe(BASE_TITLE)
+      expect((await queuedEntries()).length).toBe(1)
+      expect(ui().getByText(TOAST)).toBeTruthy()
+    })
+
+    it('shows the toast when the editor closes while its save is still on its way', async () => {
+      const { account, collection, item } = await seedSavedNote()
+      await addOtherNote(account, collection, item)
+      renderNotesPage({ withToast: true })
+      fireEvent.click(queuedRow())
+      await settle()
+      fireEvent.change(titleBox(), { target: { value: QUEUED_TITLE } })
+      const read = server.holdNext(isCollectionRead(collection))
+      hideTab()
+      await read.arrived
+      expect(ui().queryByText(TOAST)).toBeNull()
+
+      fireEvent.click(otherRow())
+      // The connection is lost on that save's notebook read, after its editor closed.
+      act(() => useSyncStore.setState({ isOnline: false }))
+      read.release(true)
+      await settle()
+
+      expect(titleBox().value).toBe(OTHER_TITLE)
+      expect(await queuedEntries()).toEqual([`sealed-update:${item.uid}`])
+      expect(ui().getByText(TOAST)).toBeTruthy()
     })
   })
 })

@@ -3,6 +3,8 @@ package io.silentsuite.sync.syncadapter
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
+import io.silentsuite.sync.externalcaldav.ReplicaMembership
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.etebase.client.FetchOptions
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.Constants
@@ -33,6 +35,34 @@ internal object CollectionListRefresh {
     private const val PAGE_ATTEMPTS = 3
 
     val collectionLastFetchMap = ConcurrentHashMap<String, Long>()
+
+    /**
+     * How many times [forgetRecentListing] ran, for each key of [collectionLastFetchMap]. A count rather than a time, so
+     * a clock set back cannot make a listing look as if it started after a forget.
+     */
+    private val forgets = ConcurrentHashMap<String, Long>()
+
+    /**
+     * For each key of [collectionLastFetchMap], how many forgets [forgets] counted when the listing it holds started.
+     * The burst window reuses that listing only while no forget ran since ([reusableListing]), also when the listing
+     * ended after one.
+     */
+    private val forgetsAtListing = ConcurrentHashMap<String, Long>()
+
+    /** The burst window's key: one per account generation. */
+    private fun listingKey(accountName: String, creationId: String?) = "$accountName\u0000${creationId.orEmpty()}"
+
+    /**
+     * The next refresh of account [accountName]'s generation [creationId] lists the server, also inside the burst
+     * window, rather than reuse a listing that started before this call. For a change the server may hold while the
+     * cache may not: a notebook delete that failed once sent, or after a fetch found the notebook deleted, while the
+     * cache holds the notebook live, where a Notes run that reused an older listing would push the kept text into it.
+     */
+    fun forgetRecentListing(accountName: String, creationId: String?) {
+        val key = listingKey(accountName, creationId)
+        forgets.merge(key, 1L) { counted, one -> counted + one }
+        collectionLastFetchMap.remove(key)
+    }
 
     /**
      * One lock per account generation, held for a whole refresh including its list requests, so
@@ -68,9 +98,14 @@ internal object CollectionListRefresh {
         // The burst window belongs to one account generation, so a same-name account that
         // replaced this one is never skipped because the old one listed a moment ago. Nor does it
         // wait for the old one's request: that run's writes are refused once its generation is gone.
-        val fetchKey = "${account.name}\u0000${creationId.orEmpty()}"
+        val fetchKey = listingKey(account.name, creationId)
         synchronized(refreshLocks.getOrPut(fetchKey) { Any() }) {
             guard.check()
+            val directory = etebaseLocalCache.replicaDirectory(requireNotNull(settings.uri?.toHttpUrlOrNull()).toString(), creationId)
+            val colMgr by lazy { EtebaseLocalCache.getEtebase(context, httpClient, settings).collectionManager }
+            fun retireConfirmed(links: ReplicaMembership) = links.retireIfPermitted(context, account) { colMgr }
+            // Replay accepted evidence even when the next network listing fails or is suppressed.
+            guard.write(etebaseLocalCache) { ReplicaMembership(directory).use(::retireConfirmed) }
             val manager = AccountManager.get(context)
             if (forceRefresh) {
                 // Reuse the durable discovery policy: until a full listing completes, its type
@@ -87,14 +122,15 @@ internal object CollectionListRefresh {
             }
             val discoveryChanged = AccountSettings.collectionListTypes(manager, account) != discoveryTypesKey
             val now = System.currentTimeMillis()
-            val lastCollectionsFetch = collectionLastFetchMap[fetchKey] ?: 0
+            // Counted before this listing starts: a forget from here on keeps the window from reusing it.
+            val forgetsAtStart = forgets[fetchKey] ?: 0L
+            val lastCollectionsFetch =
+                reusableListing(collectionLastFetchMap[fetchKey], forgetsAtListing[fetchKey], forgetsAtStart)
             if (!forceRefresh && !discoveryChanged && abs(now - lastCollectionsFetch) <= CACHE_AGE_MILLIS) {
                 return@synchronized
             }
             guard.check()
 
-            val etebase = EtebaseLocalCache.getEtebase(context, httpClient, settings)
-            val colMgr = etebase.collectionManager
             if (discoveryChanged) {
                 Logger.log.info("Full collection discovery is pending; running a full collection list refresh")
             }
@@ -122,13 +158,20 @@ internal object CollectionListRefresh {
                     synchronized(etebaseLocalCache) {
                         guard.write(etebaseLocalCache) {
                             if (etebaseLocalCache.collectionWrites() != writesBefore) return@write
+                            // The whole page passes its key pins before any of it is written, or the
+                            // refresh fails with nothing of it cached and the cursor still before it.
+                            etebaseLocalCache.admitCollections(colMgr, colList.data.toList())
                             written = true
-                            for (col in colList.data) {
-                                etebaseLocalCache.collectionSet(colMgr, col)
-                            }
-
-                            for (col in colList.removedMemberships) {
-                                etebaseLocalCache.collectionUnset(colMgr, col.uid())
+                            ReplicaMembership(directory).use { links ->
+                                for (col in colList.data) {
+                                    links.listed(colMgr, col)
+                                    etebaseLocalCache.collectionSet(colMgr, col)
+                                }
+                                for (col in colList.removedMemberships) {
+                                    links.confirmRemoval(etebaseLocalCache, colMgr, col.uid())
+                                    etebaseLocalCache.collectionUnset(colMgr, col.uid())
+                                }
+                                if (colList.removedMemberships.isNotEmpty() || colList.data.isNotEmpty()) retireConfirmed(links)
                             }
 
                             colList.stoken?.let { etebaseLocalCache.saveStoken(it) }
@@ -165,11 +208,20 @@ internal object CollectionListRefresh {
                         "Could not confirm completed collection discovery"
                     }
                     collectionLastFetchMap[fetchKey] = now
+                    forgetsAtListing[fetchKey] = forgetsAtStart
                 }
             }
         }
     }
 }
+
+/**
+ * The start of the last listing, [last], while the burst window may reuse it, else 0: a listing is reused only while no
+ * [CollectionListRefresh.forgetRecentListing] ran since it started, that is while the forgets counted when it started,
+ * [forgetsThen], are all there are, [forgetsNow].
+ */
+internal fun reusableListing(last: Long?, forgetsThen: Long?, forgetsNow: Long): Long =
+    last?.takeIf { (forgetsThen ?: 0L) == forgetsNow } ?: 0L
 
 /** Local edits exhausted the bounded page attempts; this refresh did not complete. */
 internal class CollectionRefreshIncompleteException : Exception("Collection refresh is incomplete")

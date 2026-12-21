@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest'
 import type { CalendarEvent } from '@silentsuite/core'
 import { deserializeCalendarEvent, serializeCalendarEvent } from '@silentsuite/core'
-import { expandEventRecurrence, fromVEvent } from '@silentsuite/core'
+import { expandEventRecurrence, fromVEvent, parseICalDateValue } from '@silentsuite/core'
 import { EventDialog, formatEventDateInput, formatEventTimeInput, parseEventDateInput, parseEventTimeInput } from '../EventDialog'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
@@ -254,6 +254,25 @@ describe('EventDialog edit calendar selection', () => {
     expect(parseEventDateInput('2026/31/02', 'YYYY/MM/DD')).toBeNull()
   })
 
+  it('keeps the browser region for the System locale date format', () => {
+    // An en-GB browser with the app in English: the browser default locale formats the date.
+    const language = vi.spyOn(navigator, 'language', 'get').mockReturnValue('en-GB')
+    const toLocaleDateString = Date.prototype.toLocaleDateString
+    const dateFormat = vi.spyOn(Date.prototype, 'toLocaleDateString').mockImplementation(function (this: Date, locales, options) {
+      return toLocaleDateString.call(this, locales ?? 'en-GB', options)
+    })
+    try {
+      // All-day events are local-midnight Dates (parseICalDateValue); a UTC-midnight fixture shows the previous day west of UTC.
+      const startDate = parseICalDateValue('20261206').date
+      const endDate = parseICalDateValue('20261207').date
+      renderWithIntl(<EventDialog mode="edit" event={makeEvent({ allDay: true, startDate, endDate })} onClose={mocks.onClose} />)
+      expect(screen.getByText('Sun, 6 Dec 2026')).toBeInTheDocument()
+    } finally {
+      language.mockRestore()
+      dateFormat.mockRestore()
+    }
+  })
+
   it('renders event dialog date controls as preference-formatted text fields', () => {
     mocks.preferences.dateFormat = 'DD.MM.YYYY'
 
@@ -265,6 +284,17 @@ describe('EventDialog edit calendar selection', () => {
     expect(screen.getByLabelText('End date')).toHaveAttribute('inputmode', 'text')
     expect(screen.getByLabelText('Start date')).toHaveValue('01.06.2026')
     expect(screen.getByLabelText('End date')).toHaveValue('02.06.2026')
+  })
+
+  it.each([true, false])('keeps the day span when moving a start date either way (allDay=%s)', (allDay) => {
+    mocks.preferences.dateFormat = 'YYYY/MM/DD'
+    const event = makeEvent({ allDay, startDate: new Date('2026-06-05T00:00:00Z'), endDate: new Date('2026-06-07T00:00:00Z') })
+    renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+    const start = screen.getByLabelText('Start date')
+    fireEvent.change(start, { target: { value: '2026/06/01' } })
+    expect(screen.getByLabelText('End date')).toHaveValue(allDay ? '2026/06/02' : '2026/06/03')
+    fireEvent.change(start, { target: { value: '2026/06/09' } })
+    expect(screen.getByLabelText('End date')).toHaveValue(allDay ? '2026/06/10' : '2026/06/11')
   })
 
   it('normalizes typed preference-formatted dates on blur and saves ISO-backed dates', async () => {
@@ -470,6 +500,16 @@ describe('EventDialog edit calendar selection', () => {
         }),
       )
     })
+  })
+
+  it('lets the user cancel a single event deletion without closing the editor', () => {
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+    fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))
+    expect(screen.getByRole('dialog', { name: 'Delete event?' })).toBeVisible()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Delete event?' })).toBeNull()
+    expect(mocks.deleteEvent).not.toHaveBeenCalled()
+    expect(mocks.onClose).not.toHaveBeenCalled()
   })
 
   it('deletes only the selected recurring occurrence when This event is chosen', async () => {
@@ -1081,6 +1121,7 @@ describe('EventDialog saved after a sync refreshed the event', () => {
     expect(screen.queryByRole('dialog', { name: 'Edit recurring event' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /Delete event/ }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Delete event?' })).getByRole('button', { name: 'Delete event' }))
     expect(mocks.deleteEvent).toHaveBeenCalledWith(opened.id)
     expect(mocks.deleteRecurringEvent).not.toHaveBeenCalled()
     expect(mocks.updateRecurringEvent).not.toHaveBeenCalled()
@@ -1492,7 +1533,7 @@ describe('saving a scoped recurring edit', () => {
 
   it.each([
     ['retry-online', 'Connect and let your calendar sync before saving this change.'],
-    ['failed', 'Event not saved. Please try again.'],
+    ['failed', 'Event not saved. Copy your changes, then close and reopen the event before editing again.'],
   ])('keeps the opened revision and the draft on %s', async (outcome, message) => {
     mocks.updateRecurringEvent.mockResolvedValue(outcome)
     const view = renderWithIntl(<EventDialog mode="edit" event={opened} onClose={mocks.onClose} />)

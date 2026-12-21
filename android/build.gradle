@@ -64,6 +64,18 @@ allprojects {
                 includeModule("org.conscrypt", "conscrypt-android")
             }
         }
+        // Emulator jobs resolve the same test-host dependencies concurrently on shared runners.
+        // AGP resolves each Unified Test Platform component in its own configuration.
+        // Use its list so that fetching the next component doesn't hit the same rate limit.
+        if (System.getenv('GITHUB_ACTIONS') == 'true') {
+            maven {
+                url = uri('https://maven-central.storage-download.googleapis.com/maven2/')
+                content {
+                    def testRunnerComponents = com.android.build.gradle.internal.testing.utp.UtpDependency.values()
+                    onlyForConfigurations(*testRunnerComponents*.configurationName)
+                }
+            }
+        }
         mavenCentral()
         // JitPack builds artifacts from GitHub on request, so it may serve only the
         // one module that is not published to Maven Central or Google.

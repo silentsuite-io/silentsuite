@@ -246,15 +246,20 @@ class UnsyncedNotesRemovalContractTest {
             sources.filterValues { alias.containsMatchIn(it) && named.containsMatchIn(it) }.keys.map { it.name })
     }
 
-    @Test fun `only the guard asks a removal check, and the files that act on its verdict delete nothing`() {
-        // An absent answer is one check, which a removal of that account alone may take as nothing to lose: no other
-        // code asks a removal check or names that answer, so no clear, discard or sweep can take it for gone.
-        val asking = listOf("PendingNotesRemovalGuard.kt", "PendingNotesStore.kt")
-        assertEquals(asking, naming(Regex("""\bremovalCheck\b""")))
-        assertEquals(asking, naming(Regex("""\bUnlistedAbsent\b""")))
-        // Only the two questions that decide a removal hold the checked stores' saves back: a hold is made by a call
-        // or a constructor reference (Kotlin's or Java's), either in backticks or not.
-        assertEquals(listOf("GuardedRecoveryRemoval.kt", "NotesRemovalAnswer.kt"),
+    @Test fun `only account removal and Notes custody may hold and check a store`() {
+        // Account removal alone may accept an absent answer. A Notes handoff requires Clean and
+        // checks recovery before committing while the hold is still active.
+        assertEquals(listOf("NativeNotesCustody.kt", "PendingNotesRemovalGuard.kt", "PendingNotesStore.kt"),
+            naming(Regex("""\bremovalCheck\b""")))
+        assertEquals(listOf("PendingNotesRemovalGuard.kt", "PendingNotesStore.kt"),
+            naming(Regex("""\bUnlistedAbsent\b""")))
+        val custody = code(File(ui, "../notes/NativeNotesCustody.kt"))
+        val clean = custody.indexOf("store.removalCheck(hold) != PendingNotesStore.RemovalCheck.Clean")
+        val recovery = custody.indexOf("!store.handoffRecoveryClear()")
+        val commit = custody.indexOf("commit()")
+        val release = custody.indexOf("hold.release()")
+        assertTrue(clean >= 0 && clean < recovery && recovery < commit && commit < release)
+        assertEquals(listOf("GuardedRecoveryRemoval.kt", "NativeNotesCustody.kt", "NotesRemovalAnswer.kt"),
             naming(Regex("""\bRemovalHold`?\s*(\(\s*\)|::\s*new\b)|::\s*`?RemovalHold\b""")))
         // Every file whose code names the guard, so a file that starts to use it, by any call, reference or import,
         // shows here.
@@ -426,7 +431,8 @@ class UnsyncedNotesRemovalContractTest {
         // Every file whose code names the allowance, so a file that starts to use it shows here; of these, the answer
         // alone asks it, by a call or a function reference.
         assertEquals(listOf("NotesRemovalAllowance.kt", "NotesRemovalAnswer.kt", "NotesRemovalDialogFragment.kt",
-            "NotesRemovalOffer.kt", "UnsyncedNotesFragment.kt"), naming(Regex("""\bNotesRemovalAllowance\b""")))
+            "NotesRemovalOffer.kt", "UnsyncedNotesFragment.kt", "WebCalendarRemoval.kt"),
+            naming(Regex("""\bNotesRemovalAllowance\b""")))
         assertEquals(listOf("NotesRemovalAnswer.kt"), naming(Regex("""NotesRemovalAllowance\b[^\n]*""" +
             """(\.\s*`?answer`?\s*\(|::\s*`?answer\b)|allowance`?\s*(\.\s*`?answer`?\s*\(|::\s*`?answer\b)""")))
         // Any member it is named with is one of these: its nested types and the process instance.
@@ -441,7 +447,7 @@ class UnsyncedNotesRemovalContractTest {
             """(?!`?\s*\.\s*`?(Counts|Fingerprint|FolderStat|Key|Mint|Shown)\b)""")
         val reaching = sources.filterValues { reach.containsMatchIn(it) }
         assertEquals(listOf("NotesRemovalAllowance.kt", "NotesRemovalAnswer.kt", "NotesRemovalDialogFragment.kt",
-            "NotesRemovalOffer.kt"), reaching.keys.map { it.name }.sorted())
+            "NotesRemovalOffer.kt", "WebCalendarRemoval.kt"), reaching.keys.map { it.name }.sorted())
         assertEquals(listOf("NotesRemovalAllowance.kt", "NotesRemovalAnswer.kt"),
             reaching.filterValues { Regex("""\banswer\b""").containsMatchIn(it) }.keys.map { it.name }.sorted())
         // The allowance names its answer once, where it declares it, so no member of its own hands it on under another
@@ -473,15 +479,19 @@ class UnsyncedNotesRemovalContractTest {
         assertEquals("one log line, with no name",
             listOf("Logger.log.info(\"Notes removal answer: \$verdict, allowed \$allowed\")"),
             answer.lines().filter { "Logger." in it }.map { it.trim() })
-        // The authenticator answers through it alone, with a result and never an intent: the whole override is this.
+        // The authenticator asks Notes only after the web calendar admits removal, never returning an intent.
         val authenticator = code(File(main, "io/silentsuite/sync/syncadapter/AccountAuthenticatorService.kt"))
         val override = authenticator.substringAfter("override fun getAccountRemovalAllowed(", "")
             .substringBefore("\n    }\n")
-        assertEquals("response: AccountAuthenticatorResponse?, account: Account?): Bundle =\n" +
+        assertTrue(override.startsWith("response: AccountAuthenticatorResponse?, account: Account?): Bundle =\n" +
             "            Bundle(1).apply {\n" +
-            "                putBoolean(AccountManager.KEY_BOOLEAN_RESULT, " +
-            "NotesRemovalAnswer.allowedOnDevice(context, account))\n" +
-            "            }", override.trimEnd())
+            "                val allowed = WebCalendarRemoval.allowsSystemRemoval(context, account) {\n" +
+            "                    NotesRemovalAnswer.allowedOnDevice(context, account)\n" +
+            "                }\n"))
+        assertFalse("the allowance cannot end the session", override.contains("SessionRenewal."))
+        // An allowed removal only notes the row's session in memory; it ends once that exact row is gone.
+        assertTrue(override.contains("if (allowed) io.silentsuite.sync.DepartingSession.allowedRemoval(context, account)"))
+        assertTrue(override.trimEnd().endsWith("putBoolean(AccountManager.KEY_BOOLEAN_RESULT, allowed)\n            }"))
         assertEquals(1, Regex("""NotesRemovalAnswer\.""").findAll(authenticator).count())
         // And no other code asks the device's answer, so only Android's own question gets it.
         assertEquals(listOf("AccountAuthenticatorService.kt", "NotesRemovalAnswer.kt"),

@@ -22,15 +22,17 @@ import secrets
 import socket
 import sys
 import threading
+import time
 import urllib.parse
 import webbrowser
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from etebase import Account, Client
 from etebase import etebase_python as _etebase_sdk
 
-from . import config
+from . import activity, config, etebase_transport
 from .accounts import store_authenticated_account
+from .local_cache import CacheServerIdentityError
 from .privacy_logging import log_bounded_failure
 
 logger = logging.getLogger("silentsuite-bridge.auth")
@@ -42,6 +44,7 @@ class AuthenticatedAccount:
 
     username: str
     server_url: str
+    dav_password: str | None = field(default=None, repr=False)
 
 
 class AuthenticationError(Exception):
@@ -69,18 +72,9 @@ _WRONG_CREDENTIALS_DETAILS = frozenset(
 # 5xx (gateway or server down) without a readable detail.
 _UNREACHABLE_PREFIXES = ("error sending request", "request or response body error")
 _UNREACHABLE_DETAILS = frozenset({"Temporary server error", "Server error"})
-# Replies that cannot come from a SilentSuite server: a 404 without detail, a
-# redirect, an HTTP error without an Etebase error body, or a body that does
-# not decode as msgpack (serde's decode error texts).
-_NOT_SILENTSUITE_DETAILS = frozenset({"NotFound", "Got a redirect - should never happen"})
-_NOT_SILENTSUITE_PREFIXES = (
-    "invalid type: ",
-    "invalid value: ",
-    "invalid length ",
-    "missing field ",
-    "unknown field ",
-    "unknown variant ",
-)
+# Replies that cannot come from a SilentSuite server are recognized by
+# ``etebase_transport.is_not_silentsuite_reply``, which the relayed sign-in
+# also uses to keep that classification.
 
 
 def _auth_error_message(exc):
@@ -90,45 +84,173 @@ def _auth_error_message(exc):
     not from a SilentSuite server each get their own text. Anything else,
     including server details the bridge does not know, gets a neutral one.
     """
+    if isinstance(exc, (etebase_transport.ClientCertificateError, etebase_transport.MfaError)):
+        return exc.user_message
     if isinstance(exc, _etebase_sdk.Error):
         error_text = str(exc)
         if error_text in _WRONG_CREDENTIALS_DETAILS:
             return WRONG_CREDENTIALS_MESSAGE
         if error_text in _UNREACHABLE_DETAILS or error_text.startswith(_UNREACHABLE_PREFIXES):
             return UNREACHABLE_MESSAGE
-        if (
-            error_text in _NOT_SILENTSUITE_DETAILS
-            or error_text.startswith(_NOT_SILENTSUITE_PREFIXES)
-            or (error_text.startswith("HTTP error ") and error_text.endswith("Detail: 'null'"))
-        ):
+        if etebase_transport.is_not_silentsuite_reply(error_text):
             return NOT_SILENTSUITE_MESSAGE
     return SIGN_IN_FAILED_MESSAGE
 
 
-def authenticate_and_store_account(email, password, server_url=None):
-    """Authenticate with Etebase and persist one bridge account."""
+def _record_sign_in_failure(exc, message=None):
+    if isinstance(exc, etebase_transport.ClientCertificateError):
+        code = "sign_in_failed_certificate"
+    else:
+        code = {
+            WRONG_CREDENTIALS_MESSAGE: "sign_in_failed_credentials",
+            UNREACHABLE_MESSAGE: "sign_in_failed_unreachable",
+            NOT_SILENTSUITE_MESSAGE: "sign_in_failed_not_silentsuite",
+        }.get(message, "sign_in_failed_other")
+    activity.observe(code)
+
+
+def authenticate_and_store_account(email, password, server_url=None, mfa=None):
+    """Authenticate with Etebase and persist one bridge account.
+
+    Raises ``etebase_transport.MfaRequired`` when a 2FA code is needed; pass
+    it as ``mfa=(method, code)`` on the next call.
+    """
     email = (email or "").strip()
     server_url = (server_url or "").strip() or config.ETEBASE_SERVER_URL
     if not email or not password:
         raise ValueError("Email and password are required.")
 
     try:
-        client = Client("silentsuite-bridge", server_url)
-        etebase = Account.login(client, email, password)
+        stored_session = etebase_transport.login_session(Account, Client, server_url, email, password, mfa)
+    except etebase_transport.MfaRequired:
+        raise
     except Exception as exc:
-        raise AuthenticationError(_auth_error_message(exc)) from exc
+        message = _auth_error_message(exc)
+        _record_sign_in_failure(exc, message)
+        raise AuthenticationError(message) from exc
 
-    result = store_authenticated_account(
-        email,
-        password,
-        etebase.save(None),
-        server_url,
-    )
+    try:
+        result = store_authenticated_account(email, stored_session, server_url)
+    except Exception as exc:
+        _record_sign_in_failure(exc)
+        raise
     # Update the process default only after account validation and persistence.
     if server_url != config.ETEBASE_SERVER_URL:
         config.ETEBASE_SERVER_URL = server_url
     logger.info("Authentication successful")
-    return AuthenticatedAccount(username=result.username, server_url=server_url)
+    return AuthenticatedAccount(result.username, server_url, result.dav_password)
+
+MFA_WINDOW_SECONDS = 300
+_MFA_METHODS = frozenset({"totp", "recovery"})
+_pending_lock = threading.Lock()
+# attempt id -> _PendingSignIn. Memory only: a browser sign-in that needs a
+# code keeps its password here until its 2FA window ends, so each code can
+# be sent with a fresh login. A timer drops it at the deadline even if no
+# further request arrives.
+_pending_sign_ins = {}
+
+
+@dataclass(frozen=True)
+class PendingMfa:
+    """A browser sign-in waiting for a 2FA code."""
+
+    attempt: str
+    error: str | None = None
+
+
+@dataclass
+class _PendingSignIn:
+    email: str
+    password: str = field(repr=False)
+    server_url: str
+    deadline: float
+    owner: object
+    timer: threading.Timer = field(repr=False)
+
+
+def _drop(attempt):
+    """Remove one pending sign-in; the caller holds ``_pending_lock``."""
+    pending = _pending_sign_ins.pop(attempt, None)
+    if pending is not None:
+        pending.timer.cancel()
+    return pending
+
+
+def _expire(attempt):
+    with _pending_lock:
+        _drop(attempt)
+
+
+def _hold_for_mfa(email, password, server_url, deadline, owner, error=None):
+    """Keep a sign-in for its next code under a new attempt id, until ``deadline``."""
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise AuthenticationError(etebase_transport.MfaError("mfa_challenge_expired").user_message)
+    attempt = secrets.token_urlsafe(24)
+    timer = threading.Timer(remaining, _expire, (attempt,))
+    timer.daemon = True
+    with _pending_lock:
+        _pending_sign_ins[attempt] = _PendingSignIn(email, password, server_url, deadline, owner, timer)
+        try:
+            timer.start()
+        except BaseException:
+            # Without its timer the entry could outlive the 2FA window.
+            del _pending_sign_ins[attempt]
+            raise
+    return PendingMfa(attempt, error)
+
+
+def _take(attempt, owner):
+    """Remove and return a live pending sign-in that belongs to ``owner``."""
+    now = time.monotonic()
+    with _pending_lock:
+        for key in [key for key, pending in _pending_sign_ins.items() if pending.deadline <= now]:
+            _drop(key)
+        pending = _pending_sign_ins.get(attempt) if isinstance(attempt, str) else None
+        if pending is None or pending.owner is not owner:
+            return None
+        return _drop(attempt)
+
+
+def sign_in(email, password, server_url=None, owner=None):
+    """Return the account, or ``PendingMfa`` when a 2FA code is needed.
+
+    ``owner`` scopes the attempt to one sign-in page (None for the dashboard).
+    """
+    # Resolve the server once, so every code goes to the server that asked for it.
+    server_url = (server_url or "").strip() or config.ETEBASE_SERVER_URL
+    try:
+        return authenticate_and_store_account(email, password, server_url)
+    except etebase_transport.MfaRequired:
+        return _hold_for_mfa(email, password, server_url, time.monotonic() + MFA_WINDOW_SECONDS, owner)
+
+
+def continue_sign_in(attempt, method, code, owner=None):
+    """Send a 2FA code for a pending sign-in; another ``PendingMfa`` means try again."""
+    pending = _take(attempt, owner)
+    if pending is None:
+        raise AuthenticationError(etebase_transport.MfaError("mfa_challenge_expired").user_message)
+    retry = (pending.email, pending.password, pending.server_url, pending.deadline, owner,
+             etebase_transport.MFA_INVALID_MESSAGE)
+    code = code.strip() if isinstance(code, str) else ""
+    if method not in _MFA_METHODS or not code or len(code) > 64:
+        return _hold_for_mfa(*retry)
+    try:
+        return authenticate_and_store_account(pending.email, pending.password, pending.server_url, (method, code))
+    except etebase_transport.MfaRequired:
+        return _hold_for_mfa(*retry)
+
+
+def cancel_sign_in(attempt, owner=None):
+    _take(attempt, owner)
+
+
+def clear_pending_sign_ins(owner):
+    """Forget every pending sign-in of one sign-in page, e.g. when it closes."""
+    with _pending_lock:
+        for key in [key for key, pending in _pending_sign_ins.items() if pending.owner is owner]:
+            _drop(key)
+
 
 # Simple HTML auth page
 AUTH_PAGE_HTML = """<!DOCTYPE html>
@@ -184,7 +306,7 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             font-size: 14px;
             color: #ccc;
         }
-        input[type="email"], input[type="password"], input[type="url"] {
+        input[type="email"], input[type="password"], input[type="url"], input[type="text"] {
             width: 100%;
             padding: 12px 14px;
             background: #111;
@@ -226,6 +348,17 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
             font-size: 14px;
             display: none;
         }
+        .link-btn {
+            width: auto;
+            padding: 0;
+            margin-top: 14px;
+            margin-right: 16px;
+            background: none;
+            color: #aaa;
+            font-size: 14px;
+            font-weight: 400;
+            text-decoration: underline;
+        }
         .spinner {
             display: none;
             text-align: center;
@@ -266,7 +399,23 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
 
             <button type="submit" id="submitBtn">Sign In</button>
         </form>
+        <form id="mfaForm" hidden>
+            <h1>Two-factor authentication</h1>
+            <p class="subtitle" id="mfaHint">Enter the 6-digit code from your authenticator app.</p>
+            <label for="mfaCode">2FA code</label>
+            <input type="text" id="mfaCode" name="code" required autocomplete="one-time-code"
+                   inputmode="numeric" maxlength="64">
+            <button type="submit" id="mfaSubmit">Verify</button>
+            <button type="button" class="link-btn" id="mfaSwitch">Use a recovery code</button>
+            <button type="button" class="link-btn" id="mfaBack">Back</button>
+        </form>
         <div class="spinner" id="spinner">Authenticating...</div>
+        <div id="davPasswordResult" hidden>
+            <h1>Save your DAV password</h1>
+            <p>Use this password in your calendar and contacts apps. Save it now. The bridge only shows it when it is generated.</p>
+            <p><code id="davPassword"></code></p>
+            <button type="button" id="finishLogin">Continue to app setup</button>
+        </div>
     </div>
     <script>
         const form = document.getElementById('loginForm');
@@ -274,33 +423,153 @@ AUTH_PAGE_HTML = """<!DOCTYPE html>
         const spinner = document.getElementById('spinner');
         const errorDiv = document.getElementById('error');
 
-        form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            errorDiv.style.display = 'none';
-            btn.disabled = true;
-            spinner.style.display = 'block';
+        const mfaForm = document.getElementById('mfaForm');
+        const mfaCode = document.getElementById('mfaCode');
+        const mfaSubmit = document.getElementById('mfaSubmit');
+        let mfaAttempt = '';
+        let mfaMethod = 'totp';
+        const serverName = document.querySelector('.server-info code');
+        const defaultServer = serverName.textContent;
 
-            const data = new URLSearchParams(new FormData(form));
+        function setMfaMethod(method) {
+            mfaMethod = method;
+            const recovery = method === 'recovery';
+            document.getElementById('mfaHint').textContent = recovery
+                ? 'Enter one of your recovery codes.'
+                : 'Enter the 6-digit code from your authenticator app.';
+            document.getElementById('mfaSwitch').textContent = recovery
+                ? 'Use a code from your app instead'
+                : 'Use a recovery code';
+            mfaCode.inputMode = recovery ? 'text' : 'numeric';
+            mfaCode.autocomplete = recovery ? 'off' : 'one-time-code';
+            mfaCode.placeholder = recovery ? 'XXXX-XXXX-XXXX-XXXX' : '';
+            mfaCode.value = '';
+            if (!mfaForm.hidden) mfaCode.focus();
+        }
+
+        function showSignIn(message) {
+            mfaAttempt = '';
+            mfaForm.hidden = true;
+            // Forget the entered code and start the next code step from the app code.
+            setMfaMethod('totp');
+            serverName.textContent = defaultServer;
+            form.style.display = '';
+            btn.disabled = false;
+            mfaSubmit.disabled = false;
+            if (message) {
+                errorDiv.textContent = message;
+                errorDiv.style.display = 'block';
+            }
+        }
+
+        document.getElementById('mfaSwitch').addEventListener('click', () => {
+            errorDiv.style.display = 'none';
+            setMfaMethod(mfaMethod === 'totp' ? 'recovery' : 'totp');
+        });
+        // Closing the tab at the code step forgets the password at once; the
+        // server-side timer is the fallback if this request is lost. Use a
+        // cors-mode fetch, not a beacon: Firefox sends a beacon with
+        // "Origin: null" under this page's no-referrer policy, which the
+        // server refuses.
+        window.addEventListener('pagehide', () => {
+            if (mfaAttempt) {
+                fetch('/auth/mfa', {
+                    method: 'POST',
+                    keepalive: true,
+                    body: new URLSearchParams({csrf_token: form.csrf_token.value, attempt: mfaAttempt, cancel: '1'})
+                }).catch(() => {});
+            }
+        });
+        document.getElementById('mfaBack').addEventListener('click', () => {
+            const data = new URLSearchParams({csrf_token: form.csrf_token.value, attempt: mfaAttempt, cancel: '1'});
+            fetch('/auth/mfa', {method: 'POST', body: data}).catch(() => {});
+            errorDiv.style.display = 'none';
+            showSignIn('');
+        });
+
+        function setBusy(busy) {
+            document.getElementById('mfaSwitch').disabled = busy;
+            document.getElementById('mfaBack').disabled = busy;
+        }
+
+        async function submitSignIn(path, data, button) {
+            errorDiv.style.display = 'none';
+            button.disabled = true;
+            setBusy(true);
+            spinner.style.display = 'block';
             try {
-                const resp = await fetch('/auth', {
+                const resp = await fetch(path, {
                     method: 'POST',
                     body: data
                 });
                 const result = await resp.json();
-                if (result.success) {
-                    window.location.href = result.redirect;
-                } else {
-                    errorDiv.textContent = result.error;
-                    errorDiv.style.display = 'block';
-                    btn.disabled = false;
+                if (result.mfaRequired) {
                     spinner.style.display = 'none';
+                    form.password.value = '';
+                    form.style.display = 'none';
+                    mfaForm.hidden = false;
+                    button.disabled = false;
+                    if (!mfaAttempt) {
+                        setMfaMethod('totp');
+                        // Show the server this code goes to, also when Advanced changed it.
+                        // Read the submitted value: the field stays editable while waiting.
+                        serverName.textContent = (data.get('server_url') || '').trim() || defaultServer;
+                    }
+                    mfaAttempt = result.attempt;
+                    if (result.error) {
+                        errorDiv.textContent = result.error;
+                        errorDiv.style.display = 'block';
+                        mfaCode.value = '';
+                        mfaCode.focus();
+                    }
+                } else if (result.success) {
+                    mfaAttempt = '';
+                    mfaForm.hidden = true;
+                    mfaCode.value = '';
+                    form.reset();
+                    // The callback listener can close as soon as this response arrives.
+                    const showSetup = () => {
+                        const page = new Blob([result.setupPage], {type: 'text/html;charset=utf-8'});
+                        window.location.replace(URL.createObjectURL(page));
+                    };
+                    if (result.davPassword) {
+                        form.style.display = 'none';
+                        spinner.style.display = 'none';
+                        document.getElementById('davPassword').textContent = result.davPassword;
+                        document.getElementById('davPasswordResult').hidden = false;
+                        document.getElementById('finishLogin').addEventListener('click', () => {
+                            document.getElementById('davPassword').textContent = '';
+                            showSetup();
+                        }, { once: true });
+                    } else {
+                        showSetup();
+                    }
+                } else {
+                    spinner.style.display = 'none';
+                    showSignIn(result.error);
                 }
             } catch (err) {
                 errorDiv.textContent = 'Connection error: ' + err.message;
                 errorDiv.style.display = 'block';
-                btn.disabled = false;
+                // Never leave a code on screen after a failed attempt.
+                mfaCode.value = '';
+                button.disabled = false;
                 spinner.style.display = 'none';
+            } finally {
+                setBusy(false);
             }
+        }
+
+        form.addEventListener('submit', (e) => {
+            e.preventDefault();
+            submitSignIn('/auth', new URLSearchParams(new FormData(form)), btn);
+        });
+        mfaForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const data = new URLSearchParams({
+                csrf_token: form.csrf_token.value, attempt: mfaAttempt, method: mfaMethod, code: mfaCode.value
+            });
+            submitSignIn('/auth/mfa', data, mfaSubmit);
         });
     </script>
 </body>
@@ -517,7 +786,7 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
                         <li>Click the <strong>+</strong> (Add) button to create a new profile.</li>
                         <li>Select <strong>Generic CalDAV/CardDAV</strong> as the profile type.</li>
                         <li>Set the <strong>DAV URL</strong> to: <code>BRIDGE_URL</code></li>
-                        <li>Enter your <strong>account email</strong> as the username and your <strong>account password</strong>.</li>
+                        <li>Enter your <strong>account email</strong> as the username and your <strong>Bridge DAV password</strong>.</li>
                         <li>Choose the Outlook folder to sync with (e.g. your default Calendar).</li>
                         <li>Click <strong>Test or discover settings</strong> to verify the connection.</li>
                         <li>Click <strong>OK</strong> to save. For contacts, create a second profile with the same URL and select your Contacts folder.</li>
@@ -534,7 +803,7 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
                         <li>Right-click in the calendar list on the left and select <strong>New Calendar...</strong></li>
                         <li>Choose <strong>On the Network</strong> and click <strong>Next</strong>.</li>
                         <li>Select <strong>CalDAV</strong> format and enter the URL: <code>BRIDGE_URL</code></li>
-                        <li>When prompted, enter your <strong>account email</strong> and <strong>password</strong>.</li>
+                        <li>When prompted, enter your <strong>account email</strong> and your <strong>Bridge DAV password</strong>.</li>
                         <li>Thunderbird will discover your calendars. Select the ones you want and click <strong>Subscribe</strong>.</li>
                         <li>For contacts: open the <strong>Address Book</strong>, click <strong>New Address Book</strong> &gt; <strong>Add CardDAV Address Book</strong>.</li>
                         <li>Enter the same URL: <code>BRIDGE_URL</code> and your credentials.</li>
@@ -551,7 +820,7 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
                         <li>Open <strong>System Settings</strong> (or System Preferences on older macOS) and go to <strong>Internet Accounts</strong>.</li>
                         <li>Click <strong>Add Other Account...</strong> then select <strong>CalDAV Account</strong>.</li>
                         <li>Set the Account Type to <strong>Manual</strong>.</li>
-                        <li>Enter your <strong>account email</strong> as the username, your <strong>password</strong>, and the server address: <code>BRIDGE_URL</code></li>
+                        <li>Enter your <strong>account email</strong> as the username, your <strong>Bridge DAV password</strong>, and the server address: <code>BRIDGE_URL</code></li>
                         <li>Click <strong>Sign In</strong>. macOS Calendar will discover your calendars automatically.</li>
                         <li>To add contacts: repeat steps 1-2 but choose <strong>CardDAV Account</strong> and enter the same server URL and credentials.</li>
                     </ol>
@@ -567,7 +836,7 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
                         <li>Click <strong>Other</strong> (on GNOME 46+ you may see a dedicated <strong>CalDAV / CardDAV</strong> option).</li>
                         <li>Select <strong>CalDAV</strong> or <strong>GNOME Online Account (WebDAV)</strong>.</li>
                         <li>Enter the URL: <code>BRIDGE_URL</code></li>
-                        <li>Enter your <strong>account email</strong> as the username and your <strong>password</strong>.</li>
+                        <li>Enter your <strong>account email</strong> as the username and your <strong>Bridge DAV password</strong>.</li>
                         <li>Toggle on <strong>Calendar</strong> and <strong>Contacts</strong>.</li>
                         <li>GNOME Calendar and GNOME Contacts will both discover your data automatically.</li>
                     </ol>
@@ -583,7 +852,7 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
                         <li>Open <strong>Evolution</strong> and go to <strong>Edit &gt; Accounts</strong> (or <strong>File &gt; New &gt; Calendar</strong>).</li>
                         <li>Click <strong>Add</strong> and choose <strong>CalDAV</strong> as the type.</li>
                         <li>Enter the URL: <code>BRIDGE_URL</code></li>
-                        <li>Enter your <strong>account email</strong> and <strong>password</strong>.</li>
+                        <li>Enter your <strong>account email</strong> and your <strong>Bridge DAV password</strong>.</li>
                         <li>Click <strong>Find Calendars</strong> to discover available collections, then select the ones you want.</li>
                         <li>For contacts: go to <strong>File &gt; New &gt; Address Book</strong>, choose <strong>CardDAV</strong>, and enter the same URL and credentials.</li>
                     </ol>
@@ -662,7 +931,14 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
 
     @staticmethod
     def _valid_csrf(provided, expected):
-        return bool(provided) and bool(expected) and hmac.compare_digest(provided, expected)
+        return bool(expected) and isinstance(provided, str) and provided.isascii() and hmac.compare_digest(provided, expected)
+
+    def end_headers(self):
+        if self.command == "GET":
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
 
     def _expected_host(self):
         host, port = self.server.server_address[:2]
@@ -708,10 +984,20 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(html.encode())
         elif self.path.startswith("/success"):
-            email = getattr(self.server, "authenticated_email", "") or ""
-            if not email:
+            page = self._success_page()
+            if page is None:
                 self.send_error(404)
                 return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(page.encode())
+        else:
+            self.send_error(404)
+
+    def _success_page(self):
+        email = getattr(self.server, "authenticated_email", None)
+        if email:
             # Use the registry's bound listeners for the DAV URL, preferring
             # loopback and falling back to a bound remote literal. Only before
             # serving has been attempted do we fall back to the configured
@@ -722,12 +1008,12 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
             registry = get_registry()
             base = registry.dav_base_url(config.SSL_ENABLED)
             if base is not None:
-                bridge_url = f"{base}/{email}/"
+                bridge_url = config.account_dav_url(base, email)
             elif registry.is_started or registry.is_stopped:
                 bridge_url = "DAV URL unavailable: no usable listener is bound."
             else:
                 base = config.local_base_url()
-                bridge_url = f"{base}/{email}/"
+                bridge_url = config.account_dav_url(base, email)
             if config.is_dashboard_enabled():
                 from .radicale.server import get_registry
 
@@ -774,25 +1060,28 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
             page = page.replace("BRIDGE_URL", html_mod.escape(bridge_url))
             page = page.replace("DASHBOARD_URL", html_mod.escape(dashboard_url))
             page = page.replace("DASHBOARD_BOOKMARK", dashboard_bookmark)
-
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.end_headers()
-            self.wfile.write(page.encode())
-
-            # Signal auth complete after a short delay to ensure page renders
-            threading.Timer(1.0, self._signal_complete).start()
-        else:
-            self.send_error(404)
+            return page
+        return None
 
     def do_POST(self):
         if not self._trusted_request(state_changing=True):
             self.send_error(403)
             return
-        if self.path == "/auth":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(content_length).decode()
-            params = urllib.parse.parse_qs(body)
+        if self.path in {"/auth", "/auth/mfa"}:
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+                if content_length < 0:
+                    raise ValueError("Negative request length")
+                if content_length > 64 * 1024:
+                    self._json_response(413, {"success": False, "error": "Sign-in request is too large."})
+                    return
+                body = self.rfile.read(content_length)
+                if len(body) != content_length:
+                    raise ValueError("Incomplete request")
+                params = urllib.parse.parse_qs(body.decode(), max_num_fields=16)
+            except ValueError:
+                self._json_response(400, {"success": False, "error": "Invalid authentication request."})
+                return
             email = params.get("email", [""])[0].strip()
             password = params.get("password", [""])[0]
             server_url = params.get("server_url", [config.ETEBASE_SERVER_URL])[0].strip()
@@ -804,8 +1093,18 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
                 })
                 return
 
+            attempt = params.get("attempt", [""])[0]
+            if self.path == "/auth/mfa" and params.get("cancel"):
+                cancel_sign_in(attempt, self.server)
+                self._json_response(200, {"success": False, "cancelled": True})
+                return
             try:
-                result = authenticate_and_store_account(email, password, server_url)
+                if self.path == "/auth/mfa":
+                    result = continue_sign_in(
+                        attempt, params.get("method", [""])[0], params.get("code", [""])[0], self.server,
+                    )
+                else:
+                    result = sign_in(email, password, server_url, self.server)
             except ValueError as exc:
                 log_bounded_failure(
                     logger,
@@ -815,7 +1114,10 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
                 )
                 self._json_response(400, {
                     "success": False,
-                    "error": "Invalid authentication request.",
+                    "error": (
+                        str(exc) if isinstance(exc, CacheServerIdentityError)
+                        else "Invalid authentication request."
+                    ),
                 })
                 return
             except AuthenticationError as exc:
@@ -843,21 +1145,33 @@ class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
                 })
                 return
 
+            if isinstance(result, PendingMfa):
+                self._json_response(200, {
+                    "success": False,
+                    "mfaRequired": True,
+                    "attempt": result.attempt,
+                    "error": result.error,
+                })
+                return
+
             # Store the email and server URL for the success handler
             self.server.authenticated_email = result.username
             self.server.authenticated_server_url = result.server_url
 
-            redirect_url = "/success"
-            self._json_response(200, {
-                "success": True,
-                "redirect": redirect_url,
-            })
+            try:
+                response = {"success": True, "setupPage": self._success_page()}
+                if result.dav_password is not None:
+                    response["davPassword"] = result.dav_password
+                self._json_response(200, response)
+            finally:
+                self._signal_complete()
         else:
             self.send_error(404)
 
     def _json_response(self, code, data):
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(json.dumps(data).encode())
 
@@ -943,6 +1257,8 @@ def browser_login(running_bridge=False):
         return None
     finally:
         server.shutdown()
+        server.server_close()
+        clear_pending_sign_ins(server)
 
     email = server.authenticated_email
     if email:

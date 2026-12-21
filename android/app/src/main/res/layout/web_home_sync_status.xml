@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<android.widget.Button xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="@dimen/touch_target_min"
+    android:paddingHorizontal="@dimen/spacing_16"
+    android:paddingVertical="@dimen/spacing_8"
+    android:gravity="start|center_vertical"
+    android:background="@color/semantic_system_bar"
+    android:elevation="@dimen/elevation_resting"
+    android:stateListAnimator="@null"
+    android:foreground="@drawable/web_home_status_feedback"
+    android:drawableEnd="@drawable/widget_month_next"
+    android:drawableTint="@color/semantic_on_system_bar"
+    android:drawablePadding="@dimen/spacing_8"
+    android:textColor="@color/semantic_on_system_bar"
+    android:textAllCaps="false"
+    android:textSize="14sp"
+    android:visibility="gone" />

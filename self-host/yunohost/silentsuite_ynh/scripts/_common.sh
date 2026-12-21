@@ -5,14 +5,14 @@
 #=================================================
 
 # shellcheck disable=SC2034  # read through ${!name} in _silentsuite_image_ref
-# Released v0.5.20-beta images, pinned per architecture. These digests are the
+# Released v0.5.26-beta images, pinned per architecture. These digests are the
 # amd64Digest/arm64Digest values of the release asset umbrel-images.json.
-server_repo="ghcr.io/silent-suite/silentsuite-server"
-server_digest_amd64="sha256:74e078a5d01b565152db6abe5ecb3ed7a3148055c8835e7128e636ef53bc5253"
-server_digest_arm64="sha256:b7fdd0494cd709366c7648bfa1976721ef12829af44a56ab5a0c8ede789266cb"
-web_repo="ghcr.io/silent-suite/silentsuite-web-selfhost"
-web_digest_amd64="sha256:3793c9e037c26d7b7e396cafd903362047aa8b7e2c6c6479eaa3d78d93bd0ef1"
-web_digest_arm64="sha256:f67dab2687f3fb3632606ce695cdeb770e61870ee45cb4039042b2f600b3c7d7"
+server_repo="ghcr.io/silentsuite-io/silentsuite-server"
+server_digest_amd64="sha256:c55c69853a4211fba4b1f704151c8b853ff3a838f72da5f639e9485e50131f7e"
+server_digest_arm64="sha256:3ecb4f2663c7a537f090d303f76f5c50ce39c2284f9400acc9910c77509e032c"
+web_repo="ghcr.io/silentsuite-io/silentsuite-web-selfhost"
+web_digest_amd64="sha256:bbb03b11e42f8e3ad925778ebcc3f649f0f1bee54a04e7f4e74494674cee8700"
+web_digest_arm64="sha256:fff82b00e80d951ebf211679b4644147cbc2caf66f86f34caf3a8662c97ec451"
 
 # Transient identity and directory for the download, removed after each fetch.
 fetch_user="silentsuite-fetch"
@@ -31,21 +31,23 @@ _silentsuite_image_ref() {
     echo "${!repo}@${!digest}"
 }
 
-_silentsuite_cleanup_fetch() {
-    rm -rf "$fetch_root"
-    if id -u "$fetch_user" >/dev/null 2>&1; then
-        userdel "$fetch_user"
-    fi
-}
+# Scope cleanup to this download. A previous installation or a local
+# administrator may already own either name.
+_silentsuite_install_images() (
+    mkdir -m 0700 "$fetch_root" || ynh_die "Fetch directory already exists or cannot be created"
+    trap 'rmdir "$fetch_root"' EXIT
+    useradd --system --user-group --no-create-home --home-dir /nonexistent \
+        --shell /usr/sbin/nologin "$fetch_user" || ynh_die "Cannot create the temporary fetch account"
+    trap 'rm -rf "$fetch_root"; userdel "$fetch_user"' EXIT
+    _silentsuite_fetch_images
+    _silentsuite_promote_images
+)
 
 # Download both images by digest and unpack them as a system user created for this
 # fetch only, in a directory only root and that user can reach. skopeo checks every
 # digest, umoci applies the layers inside the tree. (Not DynamicUser: it forbids the
 # setgid bits umoci restores from the image; they are cleared after promotion.)
 _silentsuite_fetch_images() {
-    _silentsuite_cleanup_fetch
-    useradd --system --user-group --no-create-home --home-dir /nonexistent \
-        --shell /usr/sbin/nologin "$fetch_user"
     install -d -m 0710 -o root -g "$fetch_user" "$fetch_root"
     install -d -m 0700 -o "$fetch_user" -g "$fetch_user" "$fetch_dir"
 
@@ -68,7 +70,6 @@ FETCH
         -p ReadWritePaths="$fetch_dir" -p Environment=HOME="$fetch_dir" \
         /bin/sh "$fetch_root/fetch.sh" \
         "server=$(_silentsuite_image_ref server)" "web=$(_silentsuite_image_ref web)"; then
-        _silentsuite_cleanup_fetch
         ynh_die "Could not fetch and verify the SilentSuite images"
     fi
 
@@ -82,7 +83,14 @@ FETCH
 
 # Move the fetched trees into $install_dir, keeping the current ones as *.old.
 _silentsuite_promote_images() {
-    local tree
+    local tree path
+    # Check every prefix before swapping either tree. No fetch processes remain.
+    for path in server server/etc server/etc/etebase-server \
+        web web/app web/app/apps web/app/apps/web web/app/apps/web/.next web/app/apps/web/.next/cache; do
+        if [ -L "$fetch_dir/$path" ] || { [ -e "$fetch_dir/$path" ] && [ ! -d "$fetch_dir/$path" ]; }; then
+            ynh_die "Invalid image directory: $path"
+        fi
+    done
     for tree in server web; do
         chown -R -h root:root "$fetch_dir/$tree"
         ynh_safe_rm "$install_dir/$tree.old"
@@ -93,7 +101,6 @@ _silentsuite_promote_images() {
     done
     # Mount points for the units (see conf/*.service).
     mkdir -p "$install_dir/server/etc/etebase-server" "$install_dir/web/app/apps/web/.next/cache"
-    _silentsuite_cleanup_fetch
     ynh_print_info "silentsuite: image trees swapped"
 }
 

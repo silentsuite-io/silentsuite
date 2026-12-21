@@ -9,10 +9,17 @@ export {
   getAccountFingerprint,
   changePassword,
   signLoginEmailChange,
+  signMfaAction,
+  isMfaRequiredError,
+  encodeMfaRequest,
+  decodeMfaResponse,
   encodeLoginEmailChangeRequest,
   logout,
+  refreshSession,
+  sessionRefreshToken,
+  setSessionRenewer,
 } from './etebase/client.js';
-export type { LoginEmailChangeSignature } from './etebase/client.js';
+export type { LoginEmailChangeSignature, MfaFactor, LogInOptions, RenewedSession } from './etebase/client.js';
 
 // Etebase constants
 export {
@@ -22,6 +29,8 @@ export {
   COLLECTION_TYPE_NOTES,
   COLLECTION_TYPE_PREFERENCES,
   COLLECTION_TYPE_LABEL_INDEX,
+  COLLECTION_TYPE_NOTE_CONTACT_LINKS,
+  COLLECTION_TYPE_SHARING_APPROVALS,
 } from './etebase/constants.js';
 export type { CollectionType } from './etebase/constants.js';
 
@@ -43,6 +52,7 @@ export {
   updateCollectionMeta,
   deleteCollection,
   createItem,
+  prepareItem,
   listItems,
   updateItem,
   deleteItem,
@@ -55,6 +65,8 @@ export {
   deleteItemIfUnchanged,
   deleteCollectionIfUnchanged,
 } from './etebase/collections.js';
+export { CollectionKeyPinError, collectionKeyFingerprints, admitCollections, setCollectionKeyPinStore } from './etebase/collection-key-pins.js';
+export type { CollectionKeyPins, CollectionKeyPinStore } from './etebase/collection-key-pins.js';
 export type { CollectionMeta, CollectionMetaUpdate, ConditionalDeleteResult, ConditionalUpdateResult, ItemListResponse, ScopedCalendarItems } from './etebase/collections.js';
 
 // Sharing / invitations
@@ -81,7 +93,7 @@ export type {
 } from './etebase/sharing.js';
 
 // Sync engine
-export { SyncEngine } from './etebase/sync.js';
+export { SyncEngine, SyncListingTooLargeError, SyncPageDeferred, SyncReadTimeoutError, type AcceptedSyncPage, type SyncPageConsumer } from './etebase/sync.js';
 export type { StokenAdvanceEvent } from './etebase/sync.js';
 
 // Calendar event model
@@ -96,6 +108,45 @@ export {
   occurrenceEnd,
 } from './models/calendar-event.js';
 export type { CalendarEvent } from './models/calendar-event.js';
+
+// Email invitations for one event
+export {
+  INVITATION_MARKER,
+  MAX_INVITATION_GUESTS,
+  normalizeMailbox,
+  mailboxKey,
+  distinctMailboxes,
+  readInvitation,
+  isInvitedEvent,
+  canManageInvitation,
+  withInvitation,
+  invitationStamp,
+  invitationTimeForm,
+  assertInvitable,
+  buildInvitationIcs,
+  generateVTimezone,
+  overrideRecurrenceId,
+  overrideBlockAt,
+  occurrenceInvitation,
+  allInvitedGuests,
+  withOccurrenceOverride,
+  invitationOverrides,
+  plannedDeliveries,
+  isGuestVisiblePatch,
+  GUEST_VISIBLE_FIELDS,
+  InvitationUnsupportedError,
+  invitationSequence,
+  overridesMovedWith,
+  applyGuestChanges,
+} from './models/event-invitation.js';
+export type {
+  InvitationState,
+  InvitationRevision,
+  InvitationMethod,
+  InvitationIcsInput,
+  InvitationOverride,
+  InvitationDelivery,
+} from './models/event-invitation.js';
 
 // Task model
 export {
@@ -123,6 +174,10 @@ export {
   deserializeNote,
 } from './models/note.js';
 export type { Note } from './models/note.js';
+
+export { noteContactPairKey } from './models/note-contact-link.js';
+export type { NoteContactPair, NoteContactRef } from './models/note-contact-link.js';
+export { createNoteContactLinkTransport } from './etebase/note-contact-links.js';
 
 // Model types
 export type { DateRange, Priority, SortOrder } from './models/types.js';
@@ -237,3 +292,13 @@ export type {
 } from './birthdays/birthday-calendar.js';
 
 export { WINDOWS_TO_IANA } from './utils/windows-zones.js';
+
+export { EXTERNAL_CALDAV_TYPE, decodeUnfoldedCalendar, readReplicaRecord } from './etebase/external-caldav-wire.js';
+export type { ReplicaRecord, TemporalValue } from './etebase/external-caldav-wire.js';
+export { readReplicaCalendar, projectReplicaEvent, prepareReplicaIntent, reviewReplicaOperation, projectPendingUpdate, operationFrame } from './etebase/external-caldav-client.js';
+export type { ReplicaEvent, ReplicaOperation, ReplicaSnapshot } from './etebase/external-caldav-client.js';
+
+export { expandGridEventsForRange, expandEventsForRange, overriddenOccurrence, isDetachedCancellation } from './models/event-occurrences.js';
+export type { DisplayEvent, DisplayEventExpansion } from './models/event-occurrences.js';
+export { reminderOccurrences, checkOverdue, taskAlarms, cancelledReminderIds } from './models/reminders.js';
+export type { ReminderOccurrence } from './models/reminders.js';

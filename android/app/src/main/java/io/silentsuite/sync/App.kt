@@ -26,8 +26,10 @@ import at.bitfire.ical4android.TaskProvider.Companion.TASK_PROVIDERS
 import at.bitfire.vcard4android.ContactsStorageException
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.ui.settings.AppPreferences
+import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.utils.HintManager
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.utils.TaskProviderHandling
@@ -35,6 +37,7 @@ import io.silentsuite.sync.utils.TaskProviderHandling
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.util.*
 
@@ -48,7 +51,8 @@ class App : Application() {
         StrictMode.enableDefaults()
         initPrefVersion()
 
-        NotificationUtils.createChannels(this)
+        // Below Android 13, background strings read directly from the service context use the device language.
+        NotificationUtils.createChannels(ContextCompat.getContextForLanguage(this))
 
         appName = getString(R.string.app_name)
         accountType = getString(R.string.account_type)
@@ -64,8 +68,13 @@ class App : Application() {
         // Raw, synchronous bootstrap makes pre-existing rows safe before login can create one.
         // The process owner records its typed outcome for the blocked-startup report.
         postLoginBootstrapSucceeded = io.silentsuite.sync.ui.setup.PostLoginStartupChecks.runAtLaunch(this)
+        WebCalendar.start(this)
+        DepartingSession.start(this)
+        ServerSignOutRetry.start(this)
+        io.silentsuite.sync.ui.webapp.DeviceSignOut.finishIfRowGone(this)
+        io.silentsuite.sync.ui.webapp.ReminderDelivery.rebuild(this)
 
-        loadLanguage()
+        clearLegacyLanguage()
         loadTheme()
 
         // don't block UI for some background checks
@@ -81,10 +90,29 @@ class App : Application() {
                 // check whether a tasks app is currently installed
                 TaskProviderHandling.updateTaskSync(this@App, it)
             }
+            observeSystemSyncSettings()
         }
 
         // Removes Notes stores of gone accounts only if clean or covered by a confirmed discard, off the main thread.
         io.silentsuite.sync.ui.NotesStartupSweep.launchIn(applicationScope, this)
+    }
+
+    private suspend fun observeSystemSyncSettings() {
+        val changes = Channel<Unit>(Channel.CONFLATED)
+        val listener = ContentResolver.addStatusChangeListener(
+            ContentResolver.SYNC_OBSERVER_TYPE_SETTINGS or ContentResolver.SYNC_OBSERVER_TYPE_ACTIVE or
+                ContentResolver.SYNC_OBSERVER_TYPE_PENDING
+        ) { changes.trySend(Unit) }
+        try {
+            changes.trySend(Unit)
+            val manager = AccountManager.get(this)
+            val policy = SystemSyncPolicy(this)
+            while (changes.receiveCatching().isSuccess) {
+                manager.getAccountsByType(accountType).forEach { policy.reconcileManaged(it) }
+            }
+        } finally {
+            ContentResolver.removeStatusChangeListener(listener)
+        }
     }
 
     override fun attachBaseContext(base: Context) {
@@ -96,9 +124,8 @@ class App : Application() {
         androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(AppPreferences(this).themeMode)
     }
 
-    private fun loadLanguage() {
-        // The app ships English strings only, so there is no language setting any more.
-        // Clear a locale saved by older builds: users could no longer see or undo it.
+    private fun clearLegacyLanguage() {
+        // Older builds stored a separate override. AppCompat owns the current language choice.
         val preferences = AppPreferences(this)
         if (preferences.forcedLanguage != DEFAULT_LANGUAGE)
             preferences.forcedLanguage = DEFAULT_LANGUAGE

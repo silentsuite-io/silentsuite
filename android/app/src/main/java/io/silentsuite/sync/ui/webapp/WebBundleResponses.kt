@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+
+package io.silentsuite.sync.ui.webapp
+
+import android.webkit.WebResourceResponse
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+
+/** Responses for files of the bundled web app, shared by the web home and the web sign-in. */
+internal object WebBundleResponses {
+    fun bundled(
+        bundle: WebAppBundle, path: String, status: Int, reason: String,
+        decorate: (InputStream) -> InputStream = { it },
+    ): WebResourceResponse {
+        val file = bundle.file(path) ?: return empty(404, "Not Found")
+        val headers = HashMap<String, String>()
+        headers["X-Content-Type-Options"] = "nosniff"
+        headers["Referrer-Policy"] = "no-referrer"
+        headers["Cache-Control"] = "no-store"
+        file.contentSecurityPolicy?.let { headers["Content-Security-Policy"] = it }
+        val stream = try { bundle.open(file) } catch (_: Exception) { return empty(404, "Not Found") }
+        return WebResourceResponse(file.contentType, if (isText(file.contentType)) "utf-8" else null, status, reason, headers, decorate(stream))
+    }
+
+    private fun isText(contentType: String) =
+        contentType.startsWith("text/") || contentType == "application/json" || contentType == "image/svg+xml"
+
+    fun blocked() = empty(403, "Forbidden")
+
+    fun empty(status: Int, reason: String) = WebResourceResponse(
+        "text/plain", "utf-8", status, reason,
+        mapOf("Content-Security-Policy" to "default-src 'none'", "Cache-Control" to "no-store"),
+        ByteArrayInputStream(ByteArray(0)),
+    )
+}

@@ -3,21 +3,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays, Tag } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { LabelEditor } from '@/app/components/LabelEditor'
 import { useCalendarStore, type CalendarSaveError, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { showErrorToast } from '@/app/stores/use-toast-store'
+import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { isConnectedId } from '@/app/lib/connected-calendar-id'
+import { useConnectedCalendars } from '@/app/stores/connected-calendars'
+import { useHostedEvents } from '@/app/stores/hosted-events'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
+import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
+import { BirthdayContactLink } from './BirthdayContactLink'
 import { RecurrencePicker } from './RecurrencePicker'
 import { RecurrenceScopeDialog, type RecurrenceScope } from './RecurrenceScopeDialog'
 import type { CalendarEvent, DateFormat, VAlarm } from '@silentsuite/core'
 import { resolveTimeZone, buildAlarmTrigger, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, parseAlarmTriggerMinutes, validStartWallClock } from '@silentsuite/core'
 import { useNotifications } from '@/app/providers/notification-provider'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
-import { dateFormatExample, formatDate, formatEventDateInput, parseEventDateInput } from '@/app/lib/date'
+import { dateFormatExample, formatDate, formatEventDateInput, formatLocale, parseEventDateInput } from '@/app/lib/date'
 import { canWriteCollection, findItemCollection } from '@/app/lib/collection-access'
 import { Globe } from 'lucide-react'
 import {
@@ -31,14 +36,51 @@ import {
 } from '@/app/lib/tz'
 import { inclusiveAllDayEndDate } from '../lib/all-day'
 import { overriddenOccurrence } from '../lib/calendar-grid-events'
+import {
+  allInvitedGuests,
+  applyGuestChanges,
+  fromVEvent,
+  canManageInvitation,
+  invitationSequence,
+  invitationStamp,
+  invitationTimeForm,
+  isGuestVisiblePatch,
+  isInvitedEvent,
+  mailboxKey,
+  normalizeMailbox,
+  occurrenceInvitation,
+  overrideBlockAt,
+  readInvitation,
+  withInvitation,
+  type InvitationState,
+} from '@silentsuite/core'
+import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
+import { readEventInvitationExperiment, useInvitationAccess } from '@/app/lib/event-invitations/access'
+import { showInvitationFollowUp } from '@/app/lib/event-invitations/follow-up'
+import { currentUsage } from '@/app/lib/hosted-plan'
+import { fetchInvitationCapability, type HostedInvitationCapability } from '@/app/lib/event-invitations/hosted'
+import { nextRevision, prepareDeliveries, sameGuests, type DeliverySpec, type PreparedInvitations } from '@/app/lib/event-invitations/prepare'
+import { InviteGuestsField } from './InviteGuestsField'
+import { InvitationSendPanel } from './InvitationSendPanel'
+
+const NO_INVITATION: InvitationState = { managed: false, organizer: null, guests: [], sequence: 0, stamp: null }
+
+/**
+ * Whether guest addresses may be stored in `calendar`: one this account administers that is not a
+ * share it received. The hosted service lists received shares; elsewhere admin access is the
+ * evidence, as on the Sharing page.
+ */
+function privateCalendar(calendar: { id: string; accessLevel?: number } | undefined): boolean {
+  return calendar?.accessLevel === 1 && !currentUsage()?.incomingCollections.includes(calendar.id)
+}
 
 // ---------------------------------------------------------------------------
 // Time formatting (respects user preference)
 // ---------------------------------------------------------------------------
 
-function makeFormatTime(hour12: boolean, tz: string) {
+function makeFormatTime(hour12: boolean, tz: string, locale: string) {
   return function formatTime(date: Date): string {
-    return date.toLocaleTimeString('en-US', {
+    return date.toLocaleTimeString(locale, {
       hour: 'numeric',
       minute: '2-digit',
       hour12,
@@ -46,8 +88,10 @@ function makeFormatTime(hour12: boolean, tz: string) {
     })
   }
 }
+import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { ReportFailureLink } from '@/app/components/report-failure-link'
 
 type EventTimeFormat = '12h' | '24h'
 
@@ -155,13 +199,6 @@ function normalizeAlarmMinutes(value: string): string | null {
   return String(minutes)
 }
 
-function alarmLabel(value: string): string {
-  if (value === '0') return 'At start'
-  if (value === '60') return '1 hour before'
-  if (value === '1440') return '1 day before'
-  return `${value} minutes before`
-}
-
 function alarmToVAlarm(minutes: string, title: string): VAlarm | null {
   const normalized = normalizeAlarmMinutes(minutes)
   if (!normalized) return null
@@ -177,6 +214,8 @@ interface AlarmRow {
   initial: string | null
   source?: VAlarm
 }
+
+const NO_ALARMS: VAlarm[] = []
 
 function alarmRow(alarm: VAlarm): AlarmRow {
   const param = (key: string) => alarm.triggerParams?.[key]?.replace(/^"(.*)"$/, '$1').toUpperCase()
@@ -202,10 +241,10 @@ function formatDateForInput(date: Date, tz: string | undefined): string {
   return formatDateForInputInZone(date, resolveTimeZone(tz) ?? 'UTC')
 }
 
-function formatDateForDisplay(date: Date, tz: string | undefined): string {
+function formatDateForDisplay(date: Date, tz: string | undefined, locale: string): string {
   const pref = usePreferencesStore.getState().dateFormat
   if (pref === 'system') {
-    return date.toLocaleDateString(undefined, {
+    return date.toLocaleDateString(formatLocale(locale), {
       weekday: 'short',
       month: 'short',
       day: 'numeric',
@@ -214,7 +253,7 @@ function formatDateForDisplay(date: Date, tz: string | undefined): string {
     })
   }
 
-  const weekday = date.toLocaleDateString(undefined, { weekday: 'short', ...(tz ? { timeZone: resolveTimeZone(tz) ?? 'UTC' } : {}) })
+  const weekday = date.toLocaleDateString(formatLocale(locale), { weekday: 'short', ...(tz ? { timeZone: resolveTimeZone(tz) ?? 'UTC' } : {}) })
   const datePart = formatDate(date, pref)
   return `${weekday} ${datePart}`
 }
@@ -280,14 +319,10 @@ function shiftWallInputs(series: WallInputs, from: WallInputs, to: WallInputs): 
   return { startDate, startTime, endDate, endTime }
 }
 
-const UNCONFIRMED_SAVE = "Couldn't confirm this event was saved. If it appears in your calendar after the next sync, don't add it again."
-
-/** The message shown beside a kept draft. Only a create that was never sent is called unsaved. */
-function createFailureMessage(err: unknown): string | null {
+/** The message (CalendarEditor key) shown beside a kept draft. Only a create that was never sent is called unsaved. */
+function createFailureMessage(err: unknown): 'unconfirmedSave' | 'notSaved' | null {
   if (!(err instanceof Error) || err.name !== 'CalendarSaveError') return null
-  return (err as CalendarSaveError).unconfirmed
-    ? UNCONFIRMED_SAVE
-    : 'Event not saved. Please try again.'
+  return (err as CalendarSaveError).unconfirmed ? 'unconfirmedSave' : 'notSaved'
 }
 
 // ---------------------------------------------------------------------------
@@ -321,6 +356,9 @@ export function EventDialog({
   const isManagedEvent = mode === 'edit' && Boolean(event?.calendarId && managedCalendarIds.includes(event.calendarId))
   const notifications = useNotifications()
   const t = useTranslations('Labels')
+  const te = useTranslations('CalendarEditor')
+  const tr = useTranslations('CalendarEditorReminders')
+  const locale = useLocale()
   const defaultReminder = usePreferencesStore((s) => s.defaultReminder)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
@@ -351,6 +389,20 @@ export function EventDialog({
     () => (isRecurring && instanceDate ? overriddenOccurrence(event, instanceDate) : undefined),
     [isRecurring, event, instanceDate],
   )
+  // The same date as stored on its own: its reminders and retained lines are that date's, not the
+  // series'. The form starts from them and the store keeps them (an empty reminder list included).
+  const ownOverride = useMemo(() => {
+    const block = isRecurring ? overrideBlockAt(event, effectiveInstanceDate) : undefined
+    if (!block) return undefined
+    try {
+      return fromVEvent(block.join('\r\n'))
+    } catch {
+      return undefined
+    }
+    // The dialog's event and date do not change while it is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const openedAlarms = (ownOverride ?? event)?.alarms ?? NO_ALARMS
   const occurrence = useMemo(() => {
     if (!isEdit || !instanceDate) return undefined
     if (overridden) return overridden
@@ -424,7 +476,7 @@ export function EventDialog({
     formEvent ? (formEvent.categories ?? []) : [],
   )
   const [alarms, setAlarms] = useState<AlarmRow[]>(() => {
-    if (isEdit) return (event.alarms ?? []).map(alarmRow)
+    if (isEdit) return openedAlarms.map(alarmRow)
     return defaultReminder !== 'none' ? [{ value: defaultReminder, initial: defaultReminder }] : []
   })
 
@@ -437,7 +489,7 @@ export function EventDialog({
   // A floating event keeps its wall clock until its zone is changed (which makes it zoned).
   const inputZone = floatingZone && timezone === (formEvent?.timezone ?? defaultTimezone) ? floatingZone : timezone
   const formTz: string | undefined = allDay ? undefined : inputZone
-  const formatTime = makeFormatTime(timeFormat !== '24h', formTz ?? userTz)
+  const formatTime = makeFormatTime(timeFormat !== '24h', formTz ?? userTz, locale)
   const allTimezones = timezoneOptions(timezone)
 
   useEffect(() => {
@@ -457,11 +509,21 @@ export function EventDialog({
   }, [dateFormat])
 
   // Calendar selection
-  const listedCalendars = useCalendarListStore((s) => s.calendars)
+  const listedCalendars = useShownCalendars()
   // Only ordinary calendars can be chosen (or defaulted to) for a user event.
+  const bridge = useConnectedCalendars(s => s.calendars)
+  const hosted = useHostedEvents(s => s.calendars)
+  const connectedCalendars = useMemo(() => [...bridge, ...hosted], [bridge, hosted])
+  const hostedLink = useHostedEvents(s => s.events.find(e => e.id === event?.id)?.linked)
+  const linked = useConnectedCalendars(s => s.events.find(e => e.id === event?.id)?.linked) ?? hostedLink
+  const proposal = useConnectedCalendars(s => s.proposals.find(p => p.calendarId + ':' + p.body.eventUid === event?.id))
+  const isConnected = isEdit && isConnectedId(event.calendarId)
   const calendarLists = useMemo(
-    () => listedCalendars.filter((calendar) => !managedCalendarIds.includes(calendar.id)),
-    [listedCalendars, managedCalendarIds],
+    () => [
+      ...listedCalendars.filter((calendar) => !managedCalendarIds.includes(calendar.id)),
+      ...connectedCalendars.filter(calendar => !isEdit || calendar.id === event?.calendarId),
+    ],
+    [listedCalendars, managedCalendarIds, connectedCalendars, isEdit, event?.calendarId],
   )
   const managedCalendar = isManagedEvent
     ? listedCalendars.find((calendar) => calendar.id === event?.calendarId)
@@ -475,20 +537,90 @@ export function EventDialog({
   // event's own calendar stays listed so it always shows.
   const writableCalendars = useMemo(() => calendarLists.filter(canWriteCollection), [calendarLists])
   const eventCalendar = isEdit ? findItemCollection(calendarLists, event.calendarId) : undefined
-  const pickerCalendars = eventCalendar && !writableCalendars.includes(eventCalendar)
+  const pickerCalendars = isConnected ? (eventCalendar ? [eventCalendar] : []) : eventCalendar && !writableCalendars.includes(eventCalendar)
     ? [eventCalendar, ...writableCalendars]
     : writableCalendars
   // An event in a calendar shared read-only opens read-only, as when the subscription has ended.
-  const calendarWritable = canWriteCollection(isEdit ? eventCalendar : findItemCollection(calendarLists, selectedCalendarId))
+  const target = isConnectedId(selectedCalendarId) ? connectedCalendars.find(c => c.id === selectedCalendarId)
+    : findItemCollection(listedCalendars.filter(c => !managedCalendarIds.includes(c.id)), selectedCalendarId)
+  const calendarWritable = isConnected ? !!linked?.update : canWriteCollection(isEdit ? eventCalendar : target)
   const canWrite = canWriteAccount && calendarWritable && !isManagedEvent
 
+  const hostedCreate = !isEdit && selectedCalendarId?.startsWith('caldav:hosted:')
+  const canDelete = isConnected ? canWriteAccount && !!linked?.delete : canWrite
+
+  // ---------------------------------------------------------------------------
+  // Email invitations (Settings › Experimental). Only events in a calendar this account owns, so
+  // shared readers never see guest addresses, and never events organized elsewhere.
+  // ---------------------------------------------------------------------------
+  const ti = useTranslations('EventInvitations')
+  const inviteAccess = useInvitationAccess()
+  const inviteHosted = inviteAccess.kind === 'on' && inviteAccess.hosted
+  const inviteDevice = inviteAccess.kind === 'on' && inviteAccess.device
+  const userEmail = useAuthStore((s) => s.user?.email)
+  const userId = useAuthStore((s) => s.user?.id ?? null)
+  // Both where the event is and where it is saved to: a move must not carry guests into a share.
+  const ownCalendar = !isConnectedId(selectedCalendarId) && privateCalendar(target)
+    && (!isEdit || privateCalendar(eventCalendar))
+  const inviteEligible = inviteAccess.kind !== 'off' && canWrite && !isConnected && !hostedCreate && !isManagedEvent
+    && ownCalendar && (!isEdit || canManageInvitation(event))
+  const openedInvitation = useMemo(
+    () => !isEdit ? NO_INVITATION : isRecurring ? occurrenceInvitation(event, effectiveInstanceDate) : readInvitation(event),
+    // The dialog's event and occurrence do not change while it is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+  const [guests, setGuests] = useState<string[]>(openedInvitation.guests)
+  const [hostedCapability, setHostedCapability] = useState<HostedInvitationCapability | null | undefined>(undefined)
+  const [typedOrganizer, setTypedOrganizer] = useState('')
+  const [sendPlan, setSendPlan] = useState<PreparedInvitations | null>(null)
+  const askHosted = inviteEligible && inviteHosted
+  const userMailbox = normalizeMailbox(userEmail ?? '')
+  // The hosted service answers for the session its cookie holds, which may be another account's:
+  // its sender counts only when it is the signed-in account's own address.
+  const ownSender = (capability: HostedInvitationCapability | null | undefined): capability is HostedInvitationCapability =>
+    !!capability && !!userMailbox && mailboxKey(capability.organizer) === mailboxKey(userMailbox)
   useEffect(() => {
-    if (isEdit || writableCalendars.length === 0) return
+    // Hosted Premium only: never asked with the switch off, on Free, self-hosted or custom servers.
+    if (!askHosted) return
+    let cancelled = false
+    void fetchInvitationCapability(createAuthenticatedPaymentFetch(userId, openedEpoch, readEventInvitationExperiment))
+      .then((capability) => { if (!cancelled) setHostedCapability(ownSender(capability) ? capability : null) })
+    return () => { cancelled = true }
+    // ownSender reads only userMailbox.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askHosted, userId, openedEpoch, userMailbox])
+  // A saved invitation keeps its organizer; a new one is the verified sender, else the account address.
+  const organizer = (openedInvitation.managed ? openedInvitation.organizer : null)
+    ?? hostedCapability?.organizer ?? userMailbox ?? normalizeMailbox(typedOrganizer)
+  const hostedSend = inviteHosted && ownSender(hostedCapability) && !!organizer
+    && mailboxKey(hostedCapability.organizer) === mailboxKey(organizer)
+  const canSendInvitations = hostedSend || inviteDevice
+  // A series with guests is an invitation even from a date every guest was removed from: "All
+  // events" must still count up and tell the series' guests.
+  const inviting = inviteEligible && inviteAccess.kind === 'on'
+    && (openedInvitation.guests.length > 0 || guests.length > 0 || (isRecurring && readInvitation(event).guests.length > 0))
+  const inviteNotice = (() => {
+    if (!inviteEligible || inviteAccess.kind !== 'on' || guests.length === 0) return null
+    try {
+      invitationTimeForm({ allDay, timezone: allDay ? undefined : timezone, floating: formEvent?.floating && timezone === (formEvent.timezone ?? defaultTimezone) ? true : undefined })
+    } catch {
+      return ti('chooseTimeZone')
+    }
+    if (openedInvitation.managed && hostedCapability && !hostedSend && !inviteDevice) return ti('organizerChanged')
+    if (hostedCapability === null && !inviteDevice) return ti('unavailable')
+    return null
+  })()
+
+  useEffect(() => {
+    if (isEdit || isConnectedId(selectedCalendarId) || writableCalendars.length === 0) return
     if (writableCalendars.some((calendar) => calendar.id === selectedCalendarId)) return
+    const nativeTargets = writableCalendars.filter(calendar => !isConnectedId(calendar.id))
+    if (!nativeTargets.length) return
     setSelectedCalendarId(
-      writableCalendars.some((calendar) => calendar.id === defaultCalendarId)
+      nativeTargets.some((calendar) => calendar.id === defaultCalendarId)
         ? defaultCalendarId
-        : writableCalendars[0]!.id,
+        : nativeTargets[0]!.id,
     )
   }, [writableCalendars, defaultCalendarId, isEdit, selectedCalendarId])
 
@@ -507,9 +639,13 @@ export function EventDialog({
     seriesPatch?: Partial<CalendarEvent>
     /** The same changes applied to the series' own slot of the occurrence, for "this and future". */
     futurePatch?: Partial<CalendarEvent>
+    /** The change involves guests: "this and future" is not offered, and guests may be told. */
+    invite?: boolean
   } | null>(null)
 
+  const [confirmDelete, setConfirmDelete] = useState(false)
   useAndroidOverlayBack(true, onClose)
+  useAndroidOverlayBack(confirmDelete, () => setConfirmDelete(false))
   useAndroidOverlayBack(scopeDialog !== null, () => setScopeDialog(null))
 
   // Refs
@@ -543,6 +679,7 @@ export function EventDialog({
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
+        if (confirmDelete) return
         if (scopeDialog) {
           setScopeDialog(null)
           return
@@ -552,7 +689,7 @@ export function EventDialog({
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [onClose, scopeDialog])
+  }, [onClose, scopeDialog, confirmDelete])
 
   // ---------------------------------------------------------------------------
   // Build date objects from form state
@@ -591,13 +728,52 @@ export function EventDialog({
     [endFromInputs, endDate, endTime],
   )
 
+  /**
+   * After an invitation change was saved: only a write the server acknowledged opens the send step.
+   * A queued (offline) save says so; the event is opened again to send once it has synced.
+   */
+  const finishInvitation = useCallback((acknowledged: boolean, spec: DeliverySpec, detached = false) => {
+    if (!isCurrentAccountEpoch(openedEpoch)) return
+    const plan = prepareDeliveries(spec)
+    if (plan.deliveries.length === 0 || !canSendInvitations) {
+      onClose()
+      return
+    }
+    if (!acknowledged) {
+      showWarningToast(ti('savedNotSent'))
+      onClose()
+      return
+    }
+    if (detached) {
+      // A delete has already closed this editor (the event left the calendar before the server
+      // answered): the cancellations are offered by the calendar page instead.
+      showInvitationFollowUp({ plan, hosted: hostedSend, device: inviteDevice, epoch: openedEpoch })
+      onClose()
+      return
+    }
+    setSendPlan(plan)
+  }, [openedEpoch, canSendInvitations, onClose, ti, hostedSend, inviteDevice])
+
+  /** Send the saved invitation as it is again (after an offline save, or to a guest who lost it). */
+  const sendAgain = () => {
+    if (!isEdit || !openedInvitation.managed || !openedInvitation.organizer || !openedInvitation.stamp) return
+    // A date with its own invitation is sent as that date; otherwise the event or whole series.
+    const block = isRecurring ? overrideBlockAt(event, effectiveInstanceDate) : undefined
+    const occurrence = !!block && block.some((line) => /^X-SILENTSUITE-INVITE:1$/i.test(line))
+    finishInvitation(true, {
+      organizer: openedInvitation.organizer, sequence: Math.max(openedInvitation.sequence, invitationSequence(event)), stamp: openedInvitation.stamp,
+      current: occurrence ? { event: formEvent!, series: event, recurrenceId: effectiveInstanceDate } : { event },
+      before: [], after: openedInvitation.guests, guestVisibleChange: false,
+    })
+  }
+
   // ---------------------------------------------------------------------------
   // Save handler
   // ---------------------------------------------------------------------------
 
   const handleSave = useCallback(async () => {
     // A generated birthday is read-only; its shown dates are the clicked occurrence, not edits.
-    if (isManagedEvent) return
+    if (isManagedEvent || !isCurrentAccountEpoch(openedEpoch)) return
     if (!canWrite || !title.trim() || saving) return
     if (startDateError || endDateError) return
 
@@ -668,16 +844,27 @@ export function EventDialog({
         const eventAlarms: VAlarm[] = alarms
           .map((row) => rowAlarm(row, title))
           .filter((a): a is VAlarm => a !== null)
-        if (eventAlarms.length !== event.alarms.length || eventAlarms.some((alarm, i) => alarm !== event.alarms[i])) {
+        if (!hostedLink && (eventAlarms.length !== openedAlarms.length || eventAlarms.some((alarm, i) => alarm !== openedAlarms[i]))) {
           patch.alarms = eventAlarms
         }
 
         // Times are compared with what the form opened with: the clicked occurrence, or the event.
         const formPatch = { ...patch, ...timePatch(formEvent!, initialInputs, typed) }
+        const guestsChanged = inviting && !sameGuests(openedInvitation.guests, guests)
+        // Guest addresses never move into a calendar others can read, with the switch on or off.
+        if (patch.calendarId !== undefined && !privateCalendar(target)
+          && (isInvitedEvent(event) || allInvitedGuests(event).length > 0 || guests.length > 0)) {
+          setSaveError(ti('sharedCalendar'))
+          return
+        }
 
-        if (Object.keys(formPatch).length === 0) {
+        if (Object.keys(formPatch).length === 0 && !guestsChanged) {
           // No changes — just close
           onClose()
+          return
+        }
+        if (inviting && !organizer) {
+          setSaveError(ti('organizerNeeded'))
           return
         }
 
@@ -686,7 +873,7 @@ export function EventDialog({
           // and times, so "all events" and "this and future" take only the other changes.
           const fieldPatch = Object.fromEntries(Object.entries(patch)
             .filter(([key]) => key !== 'allDay' && key !== 'timezone' && key !== 'floating')) as Partial<CalendarEvent>
-          setScopeDialog({ mode: 'edit', pendingPatch: formPatch, seriesPatch: fieldPatch, futurePatch: fieldPatch })
+          setScopeDialog({ mode: 'edit', pendingPatch: formPatch, seriesPatch: fieldPatch, futurePatch: fieldPatch, invite: inviting })
           setSaving(false)
           return
         }
@@ -706,16 +893,38 @@ export function EventDialog({
             futurePatch = { ...patch, ...timePatch(slot, slotInitial, shiftWallInputs(slotInitial, initialInputs, typed)) }
           }
           // Show scope dialog for recurring events
-          setScopeDialog({ mode: 'edit', pendingPatch: formPatch, seriesPatch, futurePatch })
+          setScopeDialog({ mode: 'edit', pendingPatch: formPatch, seriesPatch, futurePatch, invite: inviting })
           setSaving(false)
           return
         }
 
-        await updateEvent(event.id, formPatch)
+        if (inviting) {
+          // The guests are told only after the server acknowledged exactly this revision.
+          const visible = isGuestVisiblePatch(formPatch)
+          const revision = nextRevision({ ...openedInvitation, sequence: invitationSequence(event) }, organizer!, guests, visible)
+          const invitePatch = { ...formPatch, unknownProperties: withInvitation(event.unknownProperties, revision) }
+          const acknowledged = await updateEvent(event.id, invitePatch)
+          finishInvitation(acknowledged, {
+            organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
+            current: { event: { ...event, ...invitePatch } }, previous: { event },
+            before: openedInvitation.guests, after: guests, guestVisibleChange: visible,
+          })
+          return
+        }
+
+        if (isConnected) await updateEvent(event.id, formPatch, event)
+        else await updateEvent(event.id, formPatch)
       } else {
         const { start, effectiveEnd } = resolveTimes(undefined, initialInputs, typed)
+        const invitingNew = inviting && guests.length > 0
+        if (invitingNew && !organizer) {
+          setSaveError(ti('organizerNeeded'))
+          return
+        }
+        const revision = invitingNew ? nextRevision(NO_INVITATION, organizer!, guests, false) : null
+        let created: StoredCalendarEvent
         try {
-          await createEvent({
+          created = await createEvent({
             title: title.trim(),
             description: description.trim() || undefined,
             location: location.trim() || undefined,
@@ -726,25 +935,39 @@ export function EventDialog({
             categories,
             timezone,
             calendarId: selectedCalendarId,
-            alarms: alarms
+            alarms: hostedCreate ? [] : alarms
               .map((row) => rowAlarm(row, title))
               .filter((a): a is VAlarm => a !== null),
+            ...(revision ? { unknownProperties: withInvitation(undefined, revision) } : {}),
           })
         } catch (err) {
           // A create that was not saved keeps the dialog and its input, with the outcome shown.
           const message = createFailureMessage(err)
           if (message === null) throw err
-          setSaveError(message)
+          setSaveError(te(message))
+          return
+        }
+        if (revision) {
+          // A create resolves with a revision only once the server acknowledged it.
+          finishInvitation(typeof created.revision === 'string' && created.revision.length > 0, {
+            organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
+            current: { event: created }, before: [], after: guests, guestVisibleChange: false,
+          })
           return
         }
       }
 
-      onClose()
+      if (isCurrentAccountEpoch(openedEpoch)) onClose()
+    } catch (error) {
+      if (!isConnected && !isConnectedId(selectedCalendarId)) throw error
+      if (isCurrentAccountEpoch(openedEpoch)) setSaveError(error instanceof Error ? error.message : te('couldNotSave'))
     } finally {
       setSaving(false)
     }
   }, [
     isManagedEvent,
+    openedEpoch,
+    isConnected, hostedCreate, hostedLink,
     title,
     description,
     location,
@@ -752,6 +975,7 @@ export function EventDialog({
     recurrenceRule,
     categories,
     alarms,
+    openedAlarms,
     selectedCalendarId,
     timezone,
     defaultTimezone,
@@ -779,22 +1003,51 @@ export function EventDialog({
     createEvent,
     updateEvent,
     onClose,
+    te,
+    ti,
+    inviting,
+    guests,
+    organizer,
+    openedInvitation,
+    finishInvitation,
+    target,
   ])
 
   // ---------------------------------------------------------------------------
   // Delete handler
   // ---------------------------------------------------------------------------
 
-  const handleDelete = useCallback(() => {
-    if (!isEdit || !canWrite) return
+  const handleDelete = useCallback(async () => {
+    if (!isEdit || !canDelete || !isCurrentAccountEpoch(openedEpoch)) return
 
+    const cancelling = inviteEligible && inviteAccess.kind === 'on' && isInvitedEvent(event)
     if (isRecurringNow) {
-      setScopeDialog({ mode: 'delete' })
+      setScopeDialog({ mode: 'delete', invite: cancelling })
+    } else if (cancelling) {
+      // Former guests are told only after the server acknowledged the delete.
+      const state = readInvitation(event)
+      setSaving(true)
+      try {
+        const acknowledged = await deleteEvent(event.id)
+        finishInvitation(acknowledged, {
+          organizer: state.organizer!, sequence: invitationSequence(event) + 1, stamp: invitationStamp(new Date()),
+          current: { event }, before: state.guests, after: [], guestVisibleChange: true, deleted: true,
+        }, true)
+      } catch {
+        if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('deletionNotSaved'))
+      } finally {
+        setSaving(false)
+      }
     } else {
-      void deleteEvent(event.id)
-      onClose()
+      try {
+        if (isConnected) await deleteEvent(event.id, event)
+        else void deleteEvent(event.id)
+        if (isCurrentAccountEpoch(openedEpoch)) onClose()
+      } catch {
+        if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('deletionNotSaved'))
+      }
     }
-  }, [isEdit, canWrite, isRecurringNow, event, deleteEvent, onClose])
+  }, [isEdit, canDelete, isConnected, openedEpoch, isRecurringNow, event, deleteEvent, onClose, te, inviteEligible, inviteAccess.kind, finishInvitation])
 
   // ---------------------------------------------------------------------------
   // Scope dialog confirm / cancel
@@ -804,15 +1057,123 @@ export function EventDialog({
     async (scope: RecurrenceScope) => {
       if (!scopeDialog || !isEdit || savingScope.current || !isCurrentAccountEpoch(openedEpoch)) return
       // The calendar may have turned read-only while the scope choice was open.
-      if (!canWrite) {
+      if (scopeDialog.mode === 'delete' ? !canDelete : !canWrite) {
         setScopeDialog(null)
         return
       }
 
-      if (scopeDialog.mode === 'delete') {
-        void deleteRecurringEvent(event.id, scope, effectiveInstanceDate)
+      if (scopeDialog.mode === 'delete' && scopeDialog.invite && scope !== 'this_and_future') {
         setScopeDialog(null)
-        onClose()
+        savingScope.current = true
+        setSaving(true)
+        try {
+          const series = readInvitation(event)
+          const stamp = invitationStamp(new Date())
+          if (scope === 'all') {
+            const acknowledged = await deleteRecurringEvent(event.id, 'all', effectiveInstanceDate)
+            finishInvitation(acknowledged, {
+              organizer: series.organizer!, sequence: invitationSequence(event) + 1, stamp,
+              current: { event }, before: allInvitedGuests(event), after: [], guestVisibleChange: true, deleted: true,
+            }, true)
+          } else {
+            // One date removed: the series counts up and keeps its guests; that date is cancelled.
+            const occurrence = occurrenceInvitation(event, effectiveInstanceDate)
+            const sequence = Math.max(invitationSequence(event), occurrence.sequence) + 1
+            const masterPatch = {
+              unknownProperties: withInvitation(event.unknownProperties, { organizer: series.organizer!, guests: series.guests, sequence, stamp }),
+            }
+            const acknowledged = await deleteRecurringEvent(event.id, 'this', effectiveInstanceDate, undefined, masterPatch)
+            finishInvitation(acknowledged, {
+              organizer: series.organizer!, sequence, stamp,
+              current: { event: formEvent!, series: event, recurrenceId: effectiveInstanceDate },
+              before: occurrence.guests, after: [], guestVisibleChange: true, deleted: true,
+            }, true)
+          }
+        } catch {
+          if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('seriesDeletionNotSaved'))
+        } finally {
+          savingScope.current = false
+          setSaving(false)
+        }
+      } else if (scopeDialog.mode === 'delete') {
+        setScopeDialog(null)
+        try {
+          if (isConnected) await deleteRecurringEvent(event.id, scope, effectiveInstanceDate, event)
+          else void deleteRecurringEvent(event.id, scope, effectiveInstanceDate)
+          if (isCurrentAccountEpoch(openedEpoch)) onClose()
+        } catch {
+          if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('seriesDeletionNotSaved'))
+        }
+      } else if (scopeDialog.mode === 'edit' && scopeDialog.pendingPatch && scopeDialog.invite && scope !== 'this_and_future') {
+        setScopeDialog(null)
+        savingScope.current = true
+        setSaving(true)
+        setSaveError(null)
+        try {
+          if (scope === 'all') {
+            // The whole series: one UID, its rule and exclusions, and its changed dates.
+            const patch = scopeDialog.seriesPatch ?? scopeDialog.pendingPatch
+            const series = readInvitation(event)
+            // Opened on one date with its own guests: the series' list changes by the same steps.
+            const seriesGuests = applyGuestChanges(series.guests, openedInvitation.guests, guests)
+            const visible = isGuestVisiblePatch(patch)
+            const revision = nextRevision({ ...series, sequence: invitationSequence(event) }, organizer!, seriesGuests, visible)
+            const invitePatch = { ...patch, unknownProperties: withInvitation(event.unknownProperties, revision) }
+            const result = await updateRecurringEvent(event.id, invitePatch, 'all', effectiveInstanceDate)
+            // This item, not another calendar's copy with the same UID.
+            const saved = useCalendarStore.getState().events.find((e) => e.id === event.id) ?? { ...event, ...invitePatch }
+            finishInvitation(result === 'saved', {
+              organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
+              current: { event: saved }, previous: { event }, before: series.guests, after: seriesGuests, guestVisibleChange: visible,
+            })
+          } else if (isInvitedEvent(event)) {
+            // One date of an invited series: a same-UID override with its own guests (RECURRENCE-ID).
+            const patch = scopeDialog.pendingPatch
+            const visible = isGuestVisiblePatch(patch)
+            const revision = nextRevision({ ...openedInvitation, sequence: invitationSequence(event) }, organizer!, guests, visible)
+            // keepEmpty: a date every guest was removed from stays managed, so the series' guests
+            // are not counted as invited to it again.
+            // Built on the date's own retained lines when it has an override: the series' would
+            // replace them in the store.
+            const ownLines = (ownOverride ?? formEvent!).unknownProperties
+            const invitePatch = { ...patch, unknownProperties: withInvitation(ownLines, { ...revision, keepEmpty: true }) }
+            const result = await updateRecurringEvent(event.id, invitePatch, 'this', effectiveInstanceDate, event)
+            if (result !== 'saved' && result !== 'queued') {
+              if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te(result === 'retry-online' ? 'connectBeforeSaving' : 'reopenToEdit'))
+              return
+            }
+            const occurrence = { ...formEvent!, ...invitePatch, uid: event.uid, recurrenceRule: null, exceptions: [] }
+            finishInvitation(result === 'saved', {
+              organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
+              current: { event: occurrence, series: event, recurrenceId: effectiveInstanceDate },
+              previous: { event: formEvent!, series: event, recurrenceId: effectiveInstanceDate },
+              before: openedInvitation.guests, after: guests, guestVisibleChange: visible,
+            })
+          } else {
+            // The first invitation to one date: that date becomes its own event with a new UID.
+            const uid = crypto.randomUUID()
+            const revision = nextRevision(NO_INVITATION, organizer!, guests, false)
+            const invitePatch = { ...scopeDialog.pendingPatch, uid, unknownProperties: withInvitation(undefined, revision) }
+            const result = await updateRecurringEvent(event.id, invitePatch, 'this', effectiveInstanceDate, event)
+            if (result !== 'saved') {
+              if (isCurrentAccountEpoch(openedEpoch)) {
+                setSaveError(te(result === 'retry-online' ? 'connectBeforeSaving' : result === 'unconfirmed' ? 'unconfirmedSave' : 'reopenToEdit'))
+              }
+              return
+            }
+            const saved = useCalendarStore.getState().events.find((e) => e.uid === uid)
+              ?? { ...formEvent!, ...invitePatch, recurrenceRule: null, exceptions: [], overrides: undefined, overridesForm: undefined }
+            finishInvitation(true, {
+              organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
+              current: { event: saved }, before: [], after: guests, guestVisibleChange: false,
+            })
+          }
+        } catch {
+          if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('notSaved'))
+        } finally {
+          savingScope.current = false
+          setSaving(false)
+        }
       } else if (scopeDialog.mode === 'edit' && scopeDialog.pendingPatch) {
         const patch = scope === 'all'
           ? (scopeDialog.seriesPatch ?? scopeDialog.pendingPatch)
@@ -824,7 +1185,7 @@ export function EventDialog({
         const seriesUntouched = scope !== 'this' && Object.keys(patch).length === 0
         const chosenScope = seriesUntouched ? 'this' : scope
         setScopeDialog(null)
-        if (chosenScope === 'all') {
+        if (chosenScope === 'all' && !isConnected) {
           void updateRecurringEvent(event.id, patch, chosenScope, effectiveInstanceDate)
           onClose()
           return
@@ -840,16 +1201,16 @@ export function EventDialog({
           if (!isCurrentAccountEpoch(openedEpoch)) return
           if (result === 'saved' || result === 'move-unconfirmed') {
             if (result === 'move-unconfirmed') {
-              showErrorToast('The edit was saved in the original calendar. The move could not be confirmed.')
+              showErrorToast(te('moveUnconfirmed'))
             }
             onClose()
           } else if (result === 'retry-online') {
-            setSaveError('Connect and let your calendar sync before saving this change.')
+            setSaveError(te('connectBeforeSaving'))
           } else {
-            setSaveError(result === 'unconfirmed' ? UNCONFIRMED_SAVE : 'Event not saved. Please try again.')
+            setSaveError(te(result === 'unconfirmed' ? 'unconfirmedSave' : 'reopenToEdit'))
           }
         } catch {
-          if (isCurrentAccountEpoch(openedEpoch)) setSaveError('Event not saved. Please try again.')
+          if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te('notSaved'))
         } finally {
           savingScope.current = false
           setSaving(false)
@@ -860,12 +1221,21 @@ export function EventDialog({
       scopeDialog,
       isEdit,
       canWrite,
+      canDelete,
+      isConnected,
       event,
       openedEpoch,
       effectiveInstanceDate,
       updateRecurringEvent,
       deleteRecurringEvent,
       onClose,
+      te,
+      formEvent,
+      guests,
+      organizer,
+      openedInvitation,
+      ownOverride,
+      finishInvitation,
     ],
   )
 
@@ -883,20 +1253,20 @@ export function EventDialog({
       setStartDateInput(value)
       const parsedDate = parseEventDateInput(value, dateFormat)
       if (!parsedDate) {
-        setStartDateError(`Use ${dateFormatExample(dateFormat)} format`)
+        setStartDateError(te('dateFormatHint', { example: dateFormatExample(dateFormat) }))
         return
       }
 
       setStartDateError(null)
       setStartDate(parsedDate)
-      // If end date is before start date, push it forward
-      if (parsedDate > endDate) {
-        setEndDate(parsedDate)
-        setEndDateInput(formatEventDateInput(parsedDate, dateFormat))
-        setEndDateError(null)
-      }
+      // Shift both dates by the same number of calendar days, including across DST.
+      const delta = civilOf(parsedDate, '00:00') - civilOf(startDate, '00:00')
+      const [nextEnd] = civilInputs(civilOf(endDate, '00:00') + delta)
+      setEndDate(nextEnd)
+      setEndDateInput(formatEventDateInput(nextEnd, dateFormat))
+      setEndDateError(null)
     },
-    [dateFormat, endDate],
+    [dateFormat, startDate, endDate, te],
   )
 
   const handleStartTimeChange = useCallback(
@@ -924,13 +1294,13 @@ export function EventDialog({
     setEndDateInput(value)
     const parsedDate = parseEventDateInput(value, dateFormat)
     if (!parsedDate) {
-      setEndDateError(`Use ${dateFormatExample(dateFormat)} format`)
+      setEndDateError(te('dateFormatHint', { example: dateFormatExample(dateFormat) }))
       return
     }
 
     setEndDateError(null)
     setEndDate(parsedDate)
-  }, [dateFormat])
+  }, [dateFormat, te])
 
   const handleEndTimeChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value
@@ -979,19 +1349,26 @@ export function EventDialog({
   // Subtitle text
   // ---------------------------------------------------------------------------
 
+  const alarmLabel = (value: string): string => {
+    if (value === '0') return tr('atStart')
+    if (value === '60') return tr('hourBefore')
+    if (value === '1440') return tr('dayBefore')
+    return tr('minutesBefore', { count: Number(value) })
+  }
+
   const subtitle = (() => {
     if (allDay) {
-      const sd = formatDateForDisplay(buildStartDate(), undefined)
+      const sd = formatDateForDisplay(buildStartDate(), undefined, locale)
       // buildEndDate returns iCal-exclusive next-day midnight; subtract a day for human display.
-      const ed = formatDateForDisplay(inclusiveAllDayEndDate(buildEndDate()), undefined)
+      const ed = formatDateForDisplay(inclusiveAllDayEndDate(buildEndDate()), undefined, locale)
       return startDate === endDate ? sd : `${sd} – ${ed}`
     }
     const s = buildStartDate()
     const e = buildEndDate()
     if (startDate === endDate) {
-      return `${formatDateForDisplay(s, formTz)}, ${formatTime(s)} – ${formatTime(e)}`
+      return `${formatDateForDisplay(s, formTz, locale)}, ${formatTime(s)} – ${formatTime(e)}`
     }
-    return `${formatDateForDisplay(s, formTz)}, ${formatTime(s)} – ${formatDateForDisplay(e, formTz)}, ${formatTime(e)}`
+    return `${formatDateForDisplay(s, formTz, locale)}, ${formatTime(s)} – ${formatDateForDisplay(e, formTz, locale)}, ${formatTime(e)}`
   })()
 
   // ---------------------------------------------------------------------------
@@ -1000,7 +1377,7 @@ export function EventDialog({
 
   const canSave = title.trim().length > 0 && !startDateError && !endDateError
   const datePlaceholder = dateFormatExample(dateFormat)
-  const focusRing = 'focus:outline-none focus:ring-2 focus:ring-emerald-500/80 focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
+  const focusRing = 'focus:outline-none focus:ring-2 focus:ring-emerald-500/[var(--accent-soft-alpha)] focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
   const fieldClass = `min-h-11 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3.5 py-2.5 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors placeholder:text-[rgb(var(--muted))] hover:border-emerald-500/40 focus:border-emerald-500 ${focusRing}`
   const compactFieldClass = `min-h-10 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors hover:border-emerald-500/40 focus:border-emerald-500 ${focusRing}`
   const disabledClass = !canWrite ? 'opacity-60 cursor-not-allowed' : ''
@@ -1026,7 +1403,7 @@ export function EventDialog({
         <div
           ref={dialogRef}
           role="dialog"
-          aria-label={isManagedEvent ? 'Birthday' : isEdit ? 'Edit event' : 'New event'}
+          aria-label={isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : te('newEvent')}
           aria-modal="true"
           tabIndex={-1}
           className="flex h-full w-full flex-col overflow-hidden focus:outline-none bg-[rgb(var(--background))] text-[rgb(var(--foreground))] shadow-2xl shadow-black/25 pb-[env(safe-area-inset-bottom)] sm:h-auto sm:max-h-[88vh] sm:w-full sm:max-w-2xl sm:rounded-3xl sm:border sm:border-[rgb(var(--border))] dark:shadow-black/60"
@@ -1043,51 +1420,71 @@ export function EventDialog({
                 onClick={onClose}
                 className={`shrink-0 rounded-full border border-transparent px-3 py-2 text-sm font-medium text-[rgb(var(--muted))] transition-colors hover:border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] ${focusRing}`}
               >
-                {isManagedEvent ? 'Close' : 'Cancel'}
+                {isManagedEvent || sendPlan ? te('close') : te('cancel')}
               </button>
 
               <div className="flex min-w-0 flex-1 flex-col items-center px-1 text-center">
                 <span className="text-base font-semibold tracking-tight text-[rgb(var(--foreground))]">
-                  {isManagedEvent ? 'Birthday' : isEdit ? 'Edit event' : 'New event'}
+                  {isManagedEvent ? te('birthday') : isEdit ? te('editEvent') : te('newEvent')}
                 </span>
                 <span className="mt-0.5 max-w-full truncate text-xs text-[rgb(var(--muted))] sm:text-sm">
                   {subtitle}
                 </span>
               </div>
 
-              {isManagedEvent ? (
+              {isManagedEvent || sendPlan ? (
                 <span className="w-[4.25rem] shrink-0" aria-hidden="true" />
               ) : (
               <button
                 onClick={() => void handleSave()}
                 disabled={!canSave || saving || !canWrite}
                 className={`shrink-0 rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-emerald-950/20 transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`}
-                title={!canWriteAccount ? 'Subscription required' : !calendarWritable ? 'This calendar is read-only' : undefined}
+                title={!canWriteAccount ? te('subscriptionRequired') : !calendarWritable ? te('calendarReadOnly') : undefined}
               >
-                {saving ? 'Saving…' : 'Done'}
+                {saving ? te('saving') : te('done')}
               </button>
               )}
             </div>
             {saveError && (
-              <p className="mt-2 text-center text-xs text-red-500" role="alert">
-                {saveError}
-              </p>
+              <>
+                <p className="mt-2 text-center text-xs text-red-500" role="alert">
+                  {saveError}
+                </p>
+                {/* Being offline is not a failure to report. */}
+                {saveError !== te('connectBeforeSaving') && (
+                  <div className="text-center"><ReportFailureLink code="event_save_failed" newTab /></div>
+                )}
+              </>
             )}
           </div>
 
           {/* Body — scrollable */}
           <div className="flex-1 overflow-y-auto overscroll-contain">
+            {sendPlan ? (
+              <div className="px-4 py-5 sm:px-6 sm:py-6">
+                <InvitationSendPanel plan={sendPlan} hosted={hostedSend} device={inviteDevice} epoch={openedEpoch} onDone={onClose} />
+              </div>
+            ) : (
             <div className="flex flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6">
+              {hostedCreate && <p className="text-sm text-[rgb(var(--muted))]">This event will sync to the provider without reminders. SilentSuite can read it.</p>}
+              {isConnected && (
+                <div className="text-sm text-[rgb(var(--muted))]">
+                  {!proposal && linked && <span>{te('confirmedByProvider')} · </span>}
+                  {linked?.scheduled ? te('scheduledViewOnly') : !linked?.update && !linked?.delete ? te('connectedViewOnly') : te('connectedEvent')}
+                  {linked?.participants.map((participant, i) => <p key={i}>{participant}</p>)}
+                </div>
+              )}
               {isManagedEvent && (
-                <p className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2 text-sm text-[rgb(var(--muted))]">
-                  This birthday comes from your contacts. Edit the contact to change it.
-                </p>
+                <div className="space-y-1 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-2 text-sm text-[rgb(var(--muted))]">
+                  <p>{te('birthdayFromContacts')}</p>
+                  <BirthdayContactLink eventUid={event?.uid ?? ''} />
+                </div>
               )}
               {/* Details */}
               <section className={`${sectionClass} space-y-4`}>
                 <div className="flex items-center gap-2">
                   <Pencil className={iconClass} />
-                  <span className={sectionTitleClass}>Details</span>
+                  <span className={sectionTitleClass}>{te('details')}</span>
                 </div>
 
                 <input
@@ -1096,8 +1493,8 @@ export function EventDialog({
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   onKeyDown={handleTitleKeyDown}
-                  placeholder="Event title"
-                  aria-label="Event title"
+                  placeholder={te('eventTitle')}
+                  aria-label={te('eventTitle')}
                   readOnly={!canWrite}
                   className={`w-full ${fieldClass} text-base font-medium ${disabledClass}`}
                 />
@@ -1109,8 +1506,8 @@ export function EventDialog({
                       type="text"
                       value={location}
                       onChange={(e) => setLocation(e.target.value)}
-                      placeholder="Add location"
-                      aria-label="Event location"
+                      placeholder={te('addLocation')}
+                      aria-label={te('eventLocation')}
                       readOnly={!canWrite}
                       className={`min-w-0 flex-1 bg-transparent text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] ${focusRing} ${disabledClass}`}
                     />
@@ -1123,7 +1520,7 @@ export function EventDialog({
                       <LabelEditor
                         labels={categories}
                         onChange={setCategories}
-                        disabled={!canWrite}
+                        disabled={!canWrite || isConnected || hostedCreate}
                         source="calendar"
                         aria-label={t('eventLabels')}
                       />
@@ -1132,11 +1529,35 @@ export function EventDialog({
                   )}
                 </div>
 
+                {inviteEligible && (
+                  <InviteGuestsField
+                    guests={guests}
+                    onChange={setGuests}
+                    premium={inviteAccess.kind === 'premium'}
+                    disabled={saving}
+                    organizer={organizer}
+                    notice={inviteNotice}
+                    onSendAgain={isEdit && openedInvitation.managed && openedInvitation.guests.length > 0
+                      && sameGuests(openedInvitation.guests, guests) && !!event.revision && canSendInvitations
+                      ? sendAgain : undefined}
+                  />
+                )}
+                {inviteEligible && inviteAccess.kind === 'on' && guests.length > 0 && !organizer && (
+                  <input
+                    type="email"
+                    value={typedOrganizer}
+                    onChange={(e) => setTypedOrganizer(e.target.value)}
+                    placeholder={ti('yourEmail')}
+                    aria-label={ti('yourEmail')}
+                    className={`w-full ${fieldClass}`}
+                  />
+                )}
+
                 {isManagedEvent && managedCalendar && (
                   <div className="flex flex-col gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-3">
                     <div className="flex items-center gap-2">
                       <CalendarDays className={iconClass} />
-                      <span className="text-sm font-medium text-[rgb(var(--foreground))]">Calendar</span>
+                      <span className="text-sm font-medium text-[rgb(var(--foreground))]">{te('calendar')}</span>
                     </div>
                     <div className="flex flex-wrap gap-2 pl-0 sm:pl-6">
                       <span
@@ -1154,13 +1575,14 @@ export function EventDialog({
                   <div className="flex flex-col gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 px-3 py-3">
                     <div className="flex items-center gap-2">
                       <CalendarDays className={iconClass} />
-                      <span className="text-sm font-medium text-[rgb(var(--foreground))]">Calendar</span>
+                      <span className="text-sm font-medium text-[rgb(var(--foreground))]">{te('calendar')}</span>
                     </div>
                     <div className="flex flex-wrap gap-2 pl-0 sm:pl-6">
                       {pickerCalendars.map((cal) => (
                         <button
                           key={cal.id}
                           type="button"
+                          disabled={!isEdit && cal.id.startsWith('caldav:hosted:') && (!!recurrenceRule || categories.length > 0)}
                           onClick={() => setSelectedCalendarId(cal.id)}
                           className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${focusRing} ${
                             selectedCalendarId === cal.id
@@ -1186,24 +1608,24 @@ export function EventDialog({
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <Clock className={iconClass} />
-                    <span className={sectionTitleClass}>Schedule</span>
+                    <span className={sectionTitleClass}>{te('schedule')}</span>
                   </div>
                   <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[rgb(var(--border))] bg-[rgb(var(--background))]/70 px-3 py-2 text-sm font-medium text-[rgb(var(--foreground))] transition-colors hover:border-emerald-500/40">
                     <input
                       type="checkbox"
                       checked={allDay}
                       onChange={handleAllDayToggle}
-                      disabled={!canWrite}
+                      disabled={!canWrite || isConnected}
                       className={`h-4 w-4 rounded border-[rgb(var(--border))] accent-emerald-500 ${disabledClass}`}
                     />
-                    All day
+                    {te('allDay')}
                   </label>
                 </div>
 
                 <div className="grid gap-3">
                   <div className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-3">
                     <div className="grid gap-2 sm:grid-cols-[5rem_minmax(0,1fr)_7.5rem] sm:items-center">
-                      <span className="text-sm font-medium text-[rgb(var(--muted))]">Starts</span>
+                      <span className="text-sm font-medium text-[rgb(var(--muted))]">{te('starts')}</span>
                       <div>
                         <input
                           type="text"
@@ -1212,7 +1634,7 @@ export function EventDialog({
                           value={startDateInput}
                           onChange={handleStartDateChange}
                           onBlur={handleStartDateBlur}
-                          aria-label="Start date"
+                          aria-label={te('startDate')}
                           aria-invalid={startDateError ? 'true' : undefined}
                           aria-describedby={startDateError ? 'start-date-error' : undefined}
                           readOnly={!canWrite}
@@ -1233,7 +1655,7 @@ export function EventDialog({
                           value={startTimeInput}
                           onChange={handleStartTimeChange}
                           onBlur={handleStartTimeBlur}
-                          aria-label="Start time"
+                          aria-label={te('startTime')}
                           readOnly={!canWrite}
                           className={`w-full ${compactFieldClass} ${disabledClass}`}
                         />
@@ -1243,7 +1665,7 @@ export function EventDialog({
 
                   <div className="rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-3">
                     <div className="grid gap-2 sm:grid-cols-[5rem_minmax(0,1fr)_7.5rem] sm:items-center">
-                      <span className="text-sm font-medium text-[rgb(var(--muted))]">Ends</span>
+                      <span className="text-sm font-medium text-[rgb(var(--muted))]">{te('ends')}</span>
                       <div>
                         <input
                           type="text"
@@ -1252,7 +1674,7 @@ export function EventDialog({
                           value={endDateInput}
                           onChange={handleEndDateChange}
                           onBlur={handleEndDateBlur}
-                          aria-label="End date"
+                          aria-label={te('endDate')}
                           aria-invalid={endDateError ? 'true' : undefined}
                           aria-describedby={endDateError ? 'end-date-error' : undefined}
                           readOnly={!canWrite}
@@ -1273,7 +1695,7 @@ export function EventDialog({
                           value={endTimeInput}
                           onChange={handleEndTimeChange}
                           onBlur={handleEndTimeBlur}
-                          aria-label="End time"
+                          aria-label={te('endTime')}
                           readOnly={!canWrite}
                           className={`w-full ${compactFieldClass} ${disabledClass}`}
                         />
@@ -1288,7 +1710,7 @@ export function EventDialog({
                     <RecurrencePicker
                       value={recurrenceRule}
                       onChange={setRecurrenceRule}
-                      disabled={!canWrite}
+                      disabled={!canWrite || isConnected || hostedCreate}
                       allDay={allDay}
                       // The zone the saved series expands in: the event's own (a floating or UTC
                       // anchor included) unless the zone is changed or an all-day event turns timed.
@@ -1306,8 +1728,8 @@ export function EventDialog({
                       <select
                         value={timezone}
                         onChange={(e) => setTimezone(e.target.value)}
-                        disabled={!canWrite}
-                        aria-label="Event timezone"
+                        disabled={!canWrite || isConnected}
+                        aria-label={te('eventTimezone')}
                         className={`min-w-0 flex-1 ${compactFieldClass} ${disabledClass}`}
                       >
                         {allTimezones.map((tz) => (
@@ -1315,10 +1737,13 @@ export function EventDialog({
                         ))}
                       </select>
                     </div>
-                    {!resolveTimeZone(timezone) && <p className="text-xs text-[rgb(var(--muted))]">Time zone not recognised. Times are shown as a UTC approximation; the original zone is kept.</p>}
+                    {!resolveTimeZone(timezone) && <p className="text-xs text-[rgb(var(--muted))]">{te('timezoneUnrecognised')}</p>}
                     {timezone !== userTz && (
                       <span className="block pl-7 text-xs leading-relaxed text-[rgb(var(--muted))]">
-                        Event anchored in {shortTimezoneLabel(resolveTimeZone(timezone) ?? 'UTC', buildStartDate())}; your calendar shows {shortTimezoneLabel(userTz, buildStartDate())}.
+                        {te('timezoneAnchored', {
+                          eventZone: shortTimezoneLabel(resolveTimeZone(timezone) ?? 'UTC', buildStartDate()),
+                          displayZone: shortTimezoneLabel(userTz, buildStartDate()),
+                        })}
                       </span>
                     )}
                   </div>
@@ -1326,32 +1751,32 @@ export function EventDialog({
               </section>
 
               {/* Reminders */}
-              <section className={`${sectionClass} space-y-3`}>
+              {!hostedCreate && <section className={`${sectionClass} space-y-3`}>
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2">
                     <Bell className={iconClass} />
-                    <span className={sectionTitleClass}>Reminders</span>
+                    <span className={sectionTitleClass}>{tr('title')}</span>
                   </div>
-                  {canWrite && (
+                  {canWrite && !isConnected && (
                     <button
                       type="button"
                       onClick={() => setAlarms((prev) => [...prev, { value: '15', initial: '15' }])}
                       className={`rounded-full border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400 ${focusRing}`}
                     >
-                      + Add
+                      {tr('add')}
                     </button>
                   )}
                 </div>
 
                 {alarms.length === 0 && (
                   <div className="rounded-xl border border-dashed border-[rgb(var(--border))] bg-[rgb(var(--background))]/45 px-3 py-3 text-sm text-[rgb(var(--muted))]">
-                    No reminders
+                    {tr('none')}
                   </div>
                 )}
 
                 {alarms.map((row, i) => {
                   const alarm = row.value
-                  if (alarm === null) return <p key={i} className="text-sm text-[rgb(var(--muted))]">Imported reminder kept unchanged; edit it in its original calendar app.</p>
+                  if (alarm === null) return <p key={i} className="text-sm text-[rgb(var(--muted))]">{tr('importedKept')}</p>
                   const isCustomAlarm = !isPresetAlarm(alarm)
                   return (
                   <div key={i} className="flex flex-col gap-2 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--background))]/60 p-2 sm:flex-row sm:items-start">
@@ -1362,17 +1787,17 @@ export function EventDialog({
                         next[i] = { ...next[i]!, value: e.target.value === 'custom' ? '10' : e.target.value }
                         setAlarms(next)
                       }}
-                      disabled={!canWrite}
-                      aria-label={`Reminder ${i + 1}`}
+                      disabled={!canWrite || isConnected}
+                      aria-label={tr('reminderNumber', { number: i + 1 })}
                       className={`min-w-0 flex-1 ${compactFieldClass} ${disabledClass}`}
                     >
-                      <option value="0">At start</option>
-                      <option value="5">5 minutes before</option>
-                      <option value="15">15 minutes before</option>
-                      <option value="30">30 minutes before</option>
-                      <option value="60">1 hour before</option>
-                      <option value="1440">1 day before</option>
-                      <option value="custom">Custom…</option>
+                      <option value="0">{tr('atStart')}</option>
+                      <option value="5">{tr('minutesBefore', { count: 5 })}</option>
+                      <option value="15">{tr('minutesBefore', { count: 15 })}</option>
+                      <option value="30">{tr('minutesBefore', { count: 30 })}</option>
+                      <option value="60">{tr('hourBefore')}</option>
+                      <option value="1440">{tr('dayBefore')}</option>
+                      <option value="custom">{tr('custom')}</option>
                     </select>
                     {isCustomAlarm && (
                       <label className="flex min-w-0 flex-1 items-center gap-2 text-sm text-[rgb(var(--muted))] sm:max-w-[14rem]">
@@ -1392,11 +1817,11 @@ export function EventDialog({
                             next[i] = { ...next[i]!, value: normalizeAlarmMinutes(e.target.value) ?? '15' }
                             setAlarms(next)
                           }}
-                          aria-label={`Custom reminder ${i + 1} minutes before`}
-                          readOnly={!canWrite}
+                          aria-label={tr('customMinutesLabel', { number: i + 1 })}
+                          readOnly={!canWrite || isConnected}
                           className={`w-24 ${compactFieldClass} ${disabledClass}`}
                         />
-                        minutes before
+                        {tr('minutesBeforeUnit')}
                       </label>
                     )}
                     {!isCustomAlarm && (
@@ -1405,9 +1830,9 @@ export function EventDialog({
                     <button
                       type="button"
                       onClick={() => setAlarms((prev) => prev.filter((_, j) => j !== i))}
-                      disabled={!canWrite}
+                      disabled={!canWrite || isConnected}
                       className={`self-start rounded-full p-2 text-[rgb(var(--muted))] transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`}
-                      aria-label="Remove reminder"
+                      aria-label={tr('remove')}
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1418,61 +1843,80 @@ export function EventDialog({
                 {alarms.length > 0 && notifications.permission === 'default' && (
                   <div className="flex flex-col gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
                     <span className="text-sm text-amber-700 dark:text-amber-300">
-                      Allow notifications to get reminders in this browser
+                      {tr('allowPrompt')}
                     </span>
                     <button
                       type="button"
                       onClick={() => void notifications.requestPermission()}
                       className={`rounded-full bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-amber-600 ${focusRing}`}
                     >
-                      Allow
+                      {tr('allow')}
                     </button>
                   </div>
                 )}
-              </section>
+              </section>}
 
               {/* Description */}
               <section className={`${sectionClass} space-y-3`}>
                 <div className="flex items-center gap-2">
                   <AlignLeft className={iconClass} />
-                  <span className={sectionTitleClass}>Notes</span>
+                  <span className={sectionTitleClass}>{te('notes')}</span>
                 </div>
                 <textarea
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Add description"
-                  aria-label="Event description"
+                  placeholder={te('addDescription')}
+                  aria-label={te('eventDescription')}
                   rows={4}
                   readOnly={!canWrite}
                   className={`w-full resize-none ${fieldClass} ${disabledClass}`}
                 />
               </section>
 
-              {isEdit && canWrite && (
+              {isEdit && canDelete && (
                 <section className="rounded-2xl border border-red-500/20 bg-red-500/5 p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
-                      <h3 className="text-sm font-semibold text-red-600 dark:text-red-400">Delete event</h3>
-                      <p className="mt-1 text-xs text-[rgb(var(--muted))]">Remove this event from the selected calendar.</p>
+                      <h3 className="text-sm font-semibold text-red-600 dark:text-red-400">{te('deleteEventHeading')}</h3>
+                      <p className="mt-1 text-xs text-[rgb(var(--muted))]">{te('deleteEventDescription')}</p>
                     </div>
                     <button
-                      onClick={handleDelete}
+                      onClick={() => isRecurringNow ? void handleDelete() : setConfirmDelete(true)}
                       className={`inline-flex items-center justify-center gap-2 rounded-full border border-red-500/30 px-4 py-2 text-sm font-semibold text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400 ${focusRing}`}
                     >
                       <Trash2 className="h-4 w-4" />
-                      Delete event
+                      {te('deleteEvent')}
                     </button>
                   </div>
                 </section>
               )}
             </div>
+            )}
           </div>
         </div>
       </div>
 
+      {confirmDelete && isEdit && (
+        <div className="relative z-[202]">
+          <ConfirmDialog
+            title={te('confirmDeleteTitle')}
+            message={te('confirmDeleteMessage', { title: event.title })}
+            messageTranslate="no"
+            confirmLabel={te('deleteEvent')}
+            onCancel={() => setConfirmDelete(false)}
+            onConfirm={() => {
+              setConfirmDelete(false)
+              void handleDelete()
+            }}
+          />
+        </div>
+      )}
+
       {/* RecurrenceScopeDialog for recurring events */}
       {scopeDialog && (
         <RecurrenceScopeDialog
+          allowSingle={!isConnected || (scopeDialog.mode === 'edit' && !!overridden)}
+          allowSplit={!isConnected && !scopeDialog.invite && !isInvitedEvent(event!)}
           mode={scopeDialog.mode}
           onConfirm={handleScopeConfirm}
           onCancel={handleScopeCancel}

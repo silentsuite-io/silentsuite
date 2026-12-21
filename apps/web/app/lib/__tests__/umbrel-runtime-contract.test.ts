@@ -97,7 +97,7 @@ describe('Umbrel candidate archive delivery', () => {
     const inputs = (upload?.with ?? {}) as Record<string, unknown>
     expect(inputs['include-hidden-files'], 'hidden files must be delivered').toBe(true)
     expect(inputs.path, 'upload path stays scoped to the candidate dir').toBe('${{ runner.temp }}/umbrel-candidate-${{ matrix.arch }}')
-    expect(inputs.name).toBe('umbrel-development-candidate-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}')
+    expect(inputs.name).toBe('umbrel-development-candidate-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}')
     expect(inputs['if-no-files-found']).toBe('error')
     expect(inputs['retention-days']).toBe(7)
   })

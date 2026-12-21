@@ -25,7 +25,9 @@ SELF_HOSTING = SELF_HOST / "SELF-HOSTING.md"
 
 POSTGRES_IMAGE = "postgres@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e"
 MANAGED_IMAGE = "${SILENTSUITE_SERVER_IMAGE:?Set by the verified SilentSuite installer or updater}"
-IMAGE_REPOSITORY = "ghcr.io/silent-suite/silentsuite-server"
+# Releases up to v0.5.24-beta stay in the first namespace; later ones use the second.
+IMAGE_REPOSITORIES = ("ghcr.io/silent-suite/silentsuite-server", "ghcr.io/silentsuite-io/silentsuite-server")
+IMAGE_REPOSITORY_PATTERN = "(?:" + "|".join(re.escape(name) for name in IMAGE_REPOSITORIES) + ")"
 
 REQUIRED_SERVER_ENVIRONMENT = {
     "SUPER_USER",
@@ -36,6 +38,8 @@ REQUIRED_SERVER_ENVIRONMENT = {
     "TRUSTED_PROXY_IPS",
     "ETEBASE_MAX_AUTH_REQUEST_BYTES",
     "ETEBASE_MAX_REQUEST_BYTES",
+    "ETEBASE_MFA_ENROLLMENT_ENABLED",
+    "ETEBASE_MFA_ENCRYPTION_KEY",
 }
 
 # Operator-adjustable request-body limits and their documented defaults (bytes).
@@ -127,6 +131,25 @@ def test_request_limits_plumbed_with_documented_defaults():
         assert environment.get(name) == f"${{{name}:-{default}}}", name
 
 
+def test_mfa_settings_default_to_off_with_no_key():
+    # update.sh accepts these entries arriving on an older installation only
+    # with exactly these defaults, so changing them breaks existing upgrades.
+    environment = COMPOSE_DOCUMENT["services"]["server"]["environment"]
+    assert environment["ETEBASE_MFA_ENROLLMENT_ENABLED"] == "${ETEBASE_MFA_ENROLLMENT_ENABLED:-false}"
+    assert environment["ETEBASE_MFA_ENCRYPTION_KEY"] == "${ETEBASE_MFA_ENCRYPTION_KEY:-}"
+    updater = (SELF_HOST / "update.sh").read_text(encoding="utf-8")
+    assert '["ETEBASE_MFA_ENROLLMENT_ENABLED", "ETEBASE_MFA_ENCRYPTION_KEY"] as $mfa' in updater
+    assert '== ["false", ""]' in updater
+
+
+def test_configuration_docs_document_mfa_settings():
+    text = CONFIGURATION_DOC.read_text(encoding="utf-8")
+    assert "| `ETEBASE_MFA_ENROLLMENT_ENABLED` | No | `false` |" in text
+    assert "| `ETEBASE_MFA_ENCRYPTION_KEY` | For 2FA | empty |" in text
+    assert "## Multi-factor authentication" in text
+    assert "experimental" in text.split("## Multi-factor authentication", 1)[1].split("\n## ", 1)[0]
+
+
 def test_env_example_documents_request_limits():
     text = ENV_EXAMPLE.read_text(encoding="utf-8")
     for name, default in REQUEST_LIMIT_DEFAULTS.items():
@@ -178,7 +201,7 @@ def test_no_tracked_self_host_file_hard_codes_a_server_image_digest():
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
-        for match in re.finditer(rf"{re.escape(IMAGE_REPOSITORY)}@sha256:[0-9a-f]{{64}}", text):
+        for match in re.finditer(rf"{IMAGE_REPOSITORY_PATTERN}@sha256:[0-9a-f]{{64}}", text):
             offenders.append(f"{path.name}: {match.group(0)[:80]}")
     assert offenders == [], "the server image digest is release data, not source"
 
@@ -189,7 +212,7 @@ def test_no_tracked_self_host_file_makes_a_mutable_tag_the_runtime_authority():
         if not path.is_file():
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
-            if re.search(rf"{re.escape(IMAGE_REPOSITORY)}:[A-Za-z0-9._-]+", line):
+            if re.search(rf"{IMAGE_REPOSITORY_PATTERN}:[A-Za-z0-9._-]+", line):
                 offenders.append(f"{path.name}: {line.strip()[:100]}")
     assert offenders == [], "the server image must always be selected by digest"
 
@@ -250,7 +273,8 @@ def test_installer_writes_the_immutable_index_digest_into_env():
     installer = INSTALLER.read_text(encoding="utf-8")
     assert 'SERVER_IMAGE="${IMAGE_REPOSITORY}@${INDEX_DIGEST}"' in installer
     assert "SILENTSUITE_SERVER_IMAGE=$SERVER_IMAGE" in installer
-    assert f'IMAGE_REPOSITORY="{IMAGE_REPOSITORY}"' in installer
+    for repository in IMAGE_REPOSITORIES:
+        assert f'IMAGE_REPOSITORY="{repository}"' in installer
 
 
 # ── Override compatibility ────────────────────────────────────────────
@@ -326,13 +350,13 @@ def test_effective_config_check_uses_only_placeholder_values():
     assert "sha256:" + "0" * 64 in source
 
 
-def test_the_guide_does_not_offer_an_unsafe_cross_version_upgrade_procedure():
-    """Cross-version upgrading is deferred; the guide must say so, not improvise."""
+def test_the_guide_uses_the_verified_cross_version_upgrade_procedure():
+    """Direct maintenance commands bypass the updater's verification."""
 
     guide = SELF_HOSTING.read_text(encoding="utf-8")
     upgrade_section = guide.split("## Upgrading to a new version", 1)[1].split("\n## ", 1)[0]
-    assert "not supplied yet" in upgrade_section
-    assert "Re-running `install.sh` is **not** the upgrade path" in upgrade_section
+    assert "./update.sh upgrade --version" in upgrade_section
+    assert "update.sh upgrade --install-dir" in upgrade_section
     assert "--stage-only" in upgrade_section, "staging a release stays a safe, non-mutating action"
     for unsafe in ("docker volume rm", "docker compose down", "manage.py migrate", "curl -fsSL"):
-        assert unsafe not in upgrade_section, f"the deferred upgrade section must not script {unsafe!r}"
+        assert unsafe not in upgrade_section, f"the upgrade section must not script {unsafe!r}"

@@ -1,7 +1,8 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
 import { useEffect, useRef, useState } from 'react'
-import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -11,16 +12,14 @@ import { Input } from '@silentsuite/ui'
 import { useAuthStore, type User } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
+import { withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
-import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { SignOutDialog } from '@/app/components/SignOutDialog'
-import {
-  captureSignOutAccount,
-  isSignOutAccountCurrent,
-  readLocalOnlyChanges,
-  type LocalOnlyChanges,
-  type SignOutAccount,
-} from '@/app/lib/local-only-changes'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
+import { useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
+import { MfaCodeField, mfaFactor, useMfaErrorText, useReauthFailureText } from '@/app/components/mfa-code-field'
+import { mfaErrorFromSdk, reauthFailure, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
+import { captureAccountOwner, classifyAccountMode, isAccountOwner, readStoredServerUrl, type AccountMode } from './account-mode'
 import {
   buildRestoreDiagnosticsCopyText,
   canExposeRestoreDiagnosticsCopy,
@@ -30,38 +29,6 @@ import {
 // ---------------------------------------------------------------------------
 // Account mode for this session
 // ---------------------------------------------------------------------------
-
-/**
- * 'hosted': a SilentSuite-hosted account with a billing session.
- * 'local': an account on a self-hosted server, either from a self-hosted build
- * or from the hosted web app connected to a custom server. Billing has no
- * account for it.
- * 'unresolved': not known yet (before mount, no user, unreadable storage).
- * Account actions that touch billing are only offered for 'hosted'.
- */
-type AccountMode = 'hosted' | 'local' | 'unresolved'
-
-const SERVER_URL_KEY = 'silentsuite-server-url'
-
-/** The stored custom server URL; undefined when storage cannot be read. */
-function readStoredServerUrl(): string | null | undefined {
-  try {
-    if (typeof window === 'undefined') return undefined
-    return window.localStorage.getItem(SERVER_URL_KEY)
-  } catch {
-    return undefined
-  }
-}
-
-function classifyAccountMode(user: User | null | undefined): AccountMode {
-  if (isSelfHosted) return 'local'
-  if (!user) return 'unresolved'
-  // Only local-server login, refresh and signup paths set this marker.
-  if (user.id === 'self-hosted') return 'local'
-  const stored = readStoredServerUrl()
-  if (stored === undefined) return 'unresolved'
-  return isCustomServer(stored ?? undefined) ? 'local' : 'hosted'
-}
 
 /**
  * The Etebase server for this session's account, or null when it cannot be
@@ -76,24 +43,6 @@ function resolveAccountServerUrl(mode: AccountMode): string | null {
   if (stored === undefined) return null
   if (isSelfHosted) return stored || ETEBASE_SERVER_URL
   return stored && isCustomServer(stored) ? stored : null
-}
-
-/** The account an action started for: the signed-in user object and its epoch. */
-interface AccountOwner {
-  user: User | null
-  epoch: number
-}
-
-function captureAccountOwner(): AccountOwner {
-  return { user: useAuthStore.getState().user, epoch: getAccountEpoch() }
-}
-
-/**
- * True while the same signed-in user object is current in the same account
- * epoch, and no other tab has logged out since.
- */
-function isAccountOwner(owner: AccountOwner): boolean {
-  return useAuthStore.getState().user === owner.user && isCurrentAccountEpoch(owner.epoch)
 }
 
 /**
@@ -232,9 +181,47 @@ function RestoreDiagnosticsSection() {
 // Change Password Section
 // ---------------------------------------------------------------------------
 
-function ChangePasswordSection() {
+/**
+ * Offer "Use a recovery code" when codes are left; with the status unknown, as
+ * the server last listed the methods, or else always (the server decides).
+ */
+function recoveryAvailable(status: MfaStatus | null, listed: MfaMethod[] | undefined): boolean {
+  if (status) return status.recoveryCodesRemaining > 0
+  return listed ? listed.includes('recovery') : true
+}
+
+function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: MfaStatus | null; onRecoveryCodeSent: () => void }) {
   const [success, setSuccess] = useState(false)
   const [apiError, setApiError] = useState<string | null>(null)
+  const [mfaAsked, setMfaAsked] = useState(false)
+  // Shown when 2FA is on, or once the server asked for a code (status unknown).
+  const mfaEnabled = mfaStatus?.enabled === true || mfaAsked
+  const [mfaMethod, setMfaMethod] = useState<MfaMethod>('totp')
+  const [mfaCode, setMfaCode] = useState('')
+  const [mfaError, setMfaError] = useState<MfaError | null>(null)
+  // The factors the server listed with mfa_required; kept across retries, whose errors list none.
+  const [listedMethods, setListedMethods] = useState<MfaMethod[] | undefined>(undefined)
+  const mfaErrorText = useMfaErrorText()
+  const reauthFailureText = useReauthFailureText()
+  const recoveryOffered = recoveryAvailable(mfaStatus, listedMethods)
+  useEffect(() => {
+    // No recovery codes left (one was just used up): back to the app code.
+    if (!recoveryOffered && mfaMethod === 'recovery') { setMfaMethod('totp'); setMfaCode('') }
+  }, [recoveryOffered, mfaMethod])
+  // A fresh server status that says 2FA is off (after Turn off, say) ends an earlier
+  // request for a code and drops the code typed for it.
+  useEffect(() => {
+    if (!mfaStatus || mfaStatus.enabled) return
+    setMfaAsked(false)
+    setMfaCode('')
+    setMfaMethod('totp')
+    setMfaError(null)
+    setListedMethods(undefined)
+  }, [mfaStatus])
+  const showMfaError = (error: MfaError) => {
+    if (error.methods) setListedMethods(error.methods)
+    setMfaError(error)
+  }
 
   const {
     register,
@@ -249,6 +236,12 @@ function ChangePasswordSection() {
   const onSubmit = async (data: PasswordFormData) => {
     setSuccess(false)
     setApiError(null)
+    setMfaError(null)
+    const factor = mfaEnabled ? mfaFactor(mfaMethod, mfaCode) : undefined
+    if (factor === null) {
+      setMfaError({ kind: 'required' })
+      return
+    }
 
     try {
       const { user } = useAuthStore.getState()
@@ -275,13 +268,26 @@ function ChangePasswordSection() {
       let testAccount: Awaited<ReturnType<typeof core.logIn>> | null = null
       try {
         testAccount = await core.logIn(serverUrl, email, data.currentPassword)
-      } catch {
-        throw new Error('Current password is incorrect')
+      } catch (err) {
+        // With 2FA on, the server asks for a code only after the password is
+        // right. The sign-in is not finished: the one code entered here goes
+        // to the change itself (a code works once), and the pending sign-in expires.
+        if (!core.isMfaRequiredError(err)) {
+          const mfa = mfaErrorFromSdk(err)
+          if (mfa) {
+            showMfaError(mfa)
+            return
+          }
+          const failure = reauthFailure(err)
+          if (failure.kind === 'account-changed') throw accountChanged()
+          if (failure.kind === 'wrong-password') throw new Error('Current password is incorrect')
+          throw new Error(reauthFailureText(failure) ?? 'Failed to change password. Please try again.')
+        }
       }
 
       // Clean up the test session
       try {
-        await core.logout(testAccount)
+        if (testAccount) await core.logout(testAccount)
       } catch {
         // Non-critical — proceed even if cleanup fails
       }
@@ -294,13 +300,24 @@ function ChangePasswordSection() {
       }
 
       try {
-        await core.changePassword(account, data.newPassword)
-      } catch {
+        await core.changePassword(account, data.newPassword, factor)
+      } catch (err) {
+        const stepUp = mfaErrorFromSdk(err)
+        if (stepUp) {
+          if (stepUp.kind === 'required') setMfaAsked(true)
+          showMfaError(stepUp)
+          return
+        }
         throw new Error('Failed to change password. Please try again.')
+      } finally {
+        // A recovery code may now be used up: refresh the count on the 2FA card.
+        if (factor?.method === 'recovery') onRecoveryCodeSent()
       }
 
       // 3. Re-save the session after password change
       const { secureSet, secureRemoveIfEqual } = await import('@/app/lib/secure-storage')
+      // The server revoked this session's renewal grant with the password change: save it without.
+      ;(account as { refreshToken?: string | null }).refreshToken = null
       const newSession = await core.saveSession(account)
       if (!isAccountOwner(owner)) throw accountChanged()
       // Keep it where this sign-in was allowed to keep it: on the device only for
@@ -321,11 +338,17 @@ function ChangePasswordSection() {
       let billingWarning = (mode === 'local' && !isSelfHosted) || (mode === 'hosted' && !stillHosted)
       if (stillHosted) {
         try {
-          const res = await fetch(`${BILLING_API_URL}/account/password`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({}),
-            credentials: 'include',
+          const { issueBillingLinkProof } = await import('@/app/lib/etebase-auth')
+          if (!isAccountOwner(owner)) throw accountChanged()
+          const etebaseLinkProof = await issueBillingLinkProof(newSession, serverUrl)
+          const res = await withSessionLock(() => {
+            if (!isAccountOwner(owner)) throw accountChanged()
+            return fetch(`${BILLING_API_URL}/account/password`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ etebaseLinkProof, rememberDevice: user?.rememberDevice === true }),
+              credentials: 'include',
+            })
           })
 
           if (!res.ok) {
@@ -343,6 +366,7 @@ function ChangePasswordSection() {
         setApiError('Password changed, but other sessions may not have been signed out.')
       }
       reset()
+      setMfaCode('')
     } catch (err) {
       setApiError(err instanceof Error ? err.message : 'Something went wrong')
     }
@@ -383,8 +407,20 @@ function ChangePasswordSection() {
           )}
         </div>
 
+        {mfaEnabled && (
+          <MfaCodeField
+            id="change-password-mfa-code"
+            compact
+            method={mfaMethod}
+            value={mfaCode}
+            onChange={setMfaCode}
+            onMethodChange={setMfaMethod}
+            recoveryAvailable={recoveryOffered}
+          />
+        )}
+        {mfaError && <p role="alert" className="text-xs text-red-400">{mfaErrorText(mfaError)}</p>}
         {apiError && <p className="text-xs text-red-400">{apiError}</p>}
-        {success && <p className="text-xs text-[rgb(var(--primary-text))]">Password updated successfully. Other sessions have been signed out.</p>}
+        {success && <p className="text-xs text-[rgb(var(--success-text))]">Password updated successfully. Other sessions have been signed out.</p>}
 
         <Button type="submit" disabled={isSubmitting} size="sm" className="max-md:min-h-[44px]">
           {isSubmitting ? 'Updating...' : 'Update password'}
@@ -395,182 +431,61 @@ function ChangePasswordSection() {
 }
 
 // ---------------------------------------------------------------------------
-// Delete Account Section
-// ---------------------------------------------------------------------------
-
-function DeleteAccountSection({ mode }: { mode: 'hosted' | 'local' }) {
-  const router = useRouter()
-  const { logout } = useAuthStore()
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [confirmText, setConfirmText] = useState('')
-  const [deleting, setDeleting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const ownerRef = useRef<AccountOwner | null>(null)
-  // A device sign-out deletes this device's offline changes and held note text, so it counts
-  // them first, as the header's Log out does (#1113 D1).
-  const [signOutCheck, setSignOutCheck] = useState<{ account: SignOutAccount; changes: LocalOnlyChanges | null } | null>(null)
-  // Self-hosted accounts cannot be erased from here; the action only signs out.
-  const isLocal = mode === 'local'
-  const confirmToken = isLocal ? 'SIGNOUT' : 'DELETE'
-
-  // logout() clears the user before it yields, so a signed-in user after it
-  // returns is a newer account that must not be redirected.
-  const signOutAndLeave = async () => {
-    await logout()
-    if (useAuthStore.getState().user === null) router.push('/')
-  }
-
-  const handleDelete = async () => {
-    // The dialog was opened for one account; act only if it is still current
-    // and still classified the same way.
-    const owner = ownerRef.current
-    if (!owner || !isAccountOwner(owner) || classifyAccountMode(owner.user) !== mode) {
-      setError('Your account changed. Close this dialog and try again.')
-      return
-    }
-
-    setDeleting(true)
-    setError(null)
-
-    try {
-      if (isLocal) {
-        const account = captureSignOutAccount()
-        const changes = await readLocalOnlyChanges(account)
-        if (!isSignOutAccountCurrent(account) || !isAccountOwner(owner)) {
-          setDeleting(false)
-          return
-        }
-        // Changes only on this device, or a count that failed: the same dialog as Log out decides.
-        if (changes?.count !== 0) {
-          setDialogOpen(false)
-          setConfirmText('')
-          setDeleting(false)
-          setSignOutCheck({ account, changes })
-          return
-        }
-        await signOutAndLeave()
-        return
-      }
-
-      const res = await fetch(`${BILLING_API_URL}/account`, {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ confirmation: confirmText }),
-        credentials: 'include',
-      })
-
-      if (!res.ok) {
-        const body = await res.json().catch(() => null)
-        throw new Error(body?.detail ?? 'Failed to delete account')
-      }
-
-      // The DELETE already went out with the session it was sent under; never
-      // sign out an account that became current while it was pending. Clear
-      // the pending state so a still-mounted dialog can be used again.
-      if (!isAccountOwner(owner)) {
-        setDeleting(false)
-        return
-      }
-
-      // Clear local auth state
-      await signOutAndLeave()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong')
-      setDeleting(false)
-    }
-  }
-
-  return (
-    <>
-      <section className="rounded-lg border border-red-500/30 bg-red-500/5 p-4 space-y-3">
-        <h2 className="text-sm font-semibold text-red-400">Danger Zone</h2>
-        <p className="text-xs text-[rgb(var(--muted))]">
-          {isLocal
-            ? "Self-hosted accounts can't be deleted from here. Signing out removes this device's session and locally cached data, including changes not yet synced. Your account and data on your server are not deleted."
-            : 'This permanently deletes your SilentSuite account and cancels any active subscription. Your encrypted calendar, contacts, tasks and notes are stored separately and are not erased by this step. Email info@silentsuite.io if you want them erased too.'}
-        </p>
-        <Button
-          variant="destructive"
-          size="sm" className="max-md:min-h-[44px]"
-          onClick={() => {
-            ownerRef.current = captureAccountOwner()
-            setDialogOpen(true)
-          }}
-        >
-          {isLocal ? 'Sign out of this device' : 'Delete my account'}
-        </Button>
-      </section>
-
-      {dialogOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-sm rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] p-6 shadow-xl space-y-4">
-            <h3 className="text-sm font-semibold text-[rgb(var(--foreground))]">
-              {isLocal ? 'Confirm sign out' : 'Confirm Account Deletion'}
-            </h3>
-            <p className="text-xs text-[rgb(var(--muted))]">
-              Type <span className="font-mono font-semibold text-red-400">{confirmToken}</span> to confirm.
-            </p>
-
-            <Input
-              value={confirmText}
-              onChange={(e) => setConfirmText(e.target.value)}
-              placeholder={`Type ${confirmToken}`}
-              autoFocus
-            />
-
-            {error && <p className="text-xs text-red-400">{error}</p>}
-
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="ghost"
-                size="sm" className="max-md:min-h-[44px]"
-                onClick={() => {
-                  setDialogOpen(false)
-                  setConfirmText('')
-                  setError(null)
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                variant="destructive"
-                size="sm" className="max-md:min-h-[44px]"
-                disabled={confirmText !== confirmToken || deleting}
-                onClick={handleDelete}
-              >
-                {isLocal
-                  ? (deleting ? 'Signing out...' : 'Sign out')
-                  : (deleting ? 'Deleting...' : 'Confirm Delete')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-      {signOutCheck && (
-        <SignOutDialog
-          account={signOutCheck.account}
-          changes={signOutCheck.changes}
-          onLogout={signOutAndLeave}
-          onClose={() => setSignOutCheck(null)}
-        />
-      )}
-    </>
-  )
-}
-
-// ---------------------------------------------------------------------------
 // Security Page
 // ---------------------------------------------------------------------------
 
 export default function SecurityPage() {
+  return isIOSStore ? <IOSSecurityPage /> : <WebSecurityPage />
+}
+
+function IOSSecurityPage() {
   const user = useAuthStore((s) => s.user)
   const accountMode = useAccountMode(user)
+  const checkingDeletion = useRef(false)
+  useEffect(() => {
+    if (accountMode !== 'hosted') return
+    const check = () => {
+      if (!checkingDeletion.current || document.visibilityState !== 'visible') return
+      checkingDeletion.current = false
+      void useAuthStore.getState().checkDesktopAccount()
+    }
+    document.addEventListener('visibilitychange', check)
+    return () => document.removeEventListener('visibilitychange', check)
+  }, [accountMode])
+
+  return (
+    <div className="space-y-6">
+      <AccountFingerprintSection />
+      {accountMode === 'local' && <DeleteAccountSection mode="local" />}
+      {accountMode === 'hosted' && (
+        <section className="space-y-2 rounded-lg border border-red-500/30 p-4 text-sm">
+          <p>Deletion opens in your browser. Check which account is signed in before confirming.</p>
+          <a className="inline-block py-3 text-red-600 underline dark:text-red-400"
+            onClick={() => { checkingDeletion.current = true }}
+            href="https://app.silentsuite.io/settings/security" rel="noreferrer">
+            Delete my account
+          </a>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function WebSecurityPage() {
+  const android = useTranslations('AndroidSettings')
+  const user = useAuthStore((s) => s.user)
+  const accountMode = useAccountMode(user)
+  const mfa = useMfaStatus()
   return (
     <div className="space-y-6">
       <AccountFingerprintSection />
       <RestoreDiagnosticsSection />
-      <ChangePasswordSection />
-      {accountMode !== 'unresolved' && (
+      {/* A status that is not confirmed counts as unknown: the server asks for a code if needed. */}
+      <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />
+      {isAndroidBundle && (
+        <Link href="/settings/android/#account" className="text-sm text-[rgb(var(--primary-text))] underline">{android('removeAccount')}</Link>
+      )}
+      {!isAndroidBundle && accountMode !== 'unresolved' && (
         // Remount on a mode or account change so an open dialog never carries over.
         <DeleteAccountSection key={`${accountMode}:${user?.id ?? 'none'}`} mode={accountMode} />
       )}

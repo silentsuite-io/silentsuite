@@ -1,19 +1,27 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
+import { LiveCalendarHints, canRefreshVisibleTab } from './live-calendar-hints'
+import { HostedEvents } from './hosted-events'
 import { useEffect, useRef } from 'react'
-import { recordActivity, recordSyncOutcome } from '@/app/lib/sync-activity'
+import { recordActivity, recordSyncOutcome, recordWebHistoryFailure } from '@/app/lib/sync-activity'
 import * as Sentry from '@sentry/nextjs'
 import type { SyncStatus } from '@silentsuite/core'
-import { useSyncStore } from '@/app/stores/use-sync-store'
+import { isFullRefreshPending, replayAfterEngineRecovery, replayAfterServerAnswered, runPollRecovery, useSyncStore } from '@/app/stores/use-sync-store'
 import { logger } from '@/app/lib/logger'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
+import { androidDomainVisible, captureAndroidNotesAccess } from '@/app/lib/android-presentation'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
 import { requestBirthdayReconcile } from '@/app/lib/birthday-calendar/trigger'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
-import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
+import { hydratedReminderRows, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
+import { startNoteContactLinkSession } from '@/app/stores/use-note-contact-link-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import {
@@ -62,7 +70,7 @@ const visibleDomains = new Map<string, VisibleDomain>([
 
 function countVisiblePartialDomains() {
   const state = useEtebaseStore.getState().domainLoadState
-  return (['tasks', 'contacts', 'calendar', 'notes'] as const).filter((type) => state[type] === 'failed').length
+  return (['tasks', 'contacts', 'calendar', 'notes'] as const).filter(type => androidDomainVisible(type) && state[type] === 'failed').length
 }
 
 function updatePartialLoadFlag() {
@@ -85,12 +93,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const setError = useSyncStore((s) => s.setError)
 
   const etebaseInitialize = useEtebaseStore((s) => s.initialize)
-  const etebaseFetchAllItems = useEtebaseStore((s) => s.fetchAllItems)
-  const etebaseOnSyncChange = useEtebaseStore((s) => s.onSyncChange)
-  const etebaseOnStatusChange = useEtebaseStore((s) => s.onStatusChange)
-  const etebaseIsInitialized = useEtebaseStore((s) => s.isInitialized)
 
+  const accountFingerprint = useEtebaseStore(s => s.accountFingerprint)
+  const etebaseIsInitialized = useEtebaseStore((s) => s.isInitialized)
+  const notesEnabled = useNotesEnabled()
   const didInit = useRef(false)
+  const startupComplete = useRef(false)
   const engineWiring = useRef<{ disposed: boolean; dispose: () => void } | null>(null)
 
   // 1. Online/offline listeners (existing)
@@ -98,6 +106,51 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     const cleanup = initializeSync()
     return cleanup
   }, [initializeSync])
+
+  useEffect(() => {
+    if (!etebaseIsInitialized || !accountFingerprint) return
+    const epoch = getAccountEpoch()
+    function discover() {
+      if (!navigator.onLine || document.visibilityState === 'hidden' || !isCurrentAccountEpoch(epoch)) return
+      void import('@/app/stores/connected-calendars').then(({ refreshConnectedCalendars }) => {
+        if (isCurrentAccountEpoch(epoch)) return refreshConnectedCalendars()
+      }).catch(() => undefined)
+    }
+    let disposed = false
+    let waiting = false
+    let lastAttempt = -Infinity
+    async function onReturn(event: Event) {
+      if (!isAndroidBundle && isFullRefreshPending(epoch)) return
+      if (event.type === 'visibilitychange') discover()
+      const engine = useEtebaseStore.getState().syncEngine
+      if (isAndroidBundle || !startupComplete.current || waiting || !engine || Date.now() - lastAttempt < engine.options.pollIntervalMs) return
+      const current = () => !disposed && canRefreshVisibleTab(epoch, engine)
+      if (!current()) return
+      const pollAtReturn = engine.pollGeneration
+      waiting = true
+      try {
+        if (await engine.waitForStalePoll() && current()) {
+          // Bound repeated focus events even if discovery fails before a poll.
+          lastAttempt = Date.now()
+          useSyncStore.getState().simulateSyncCycle('foreground', () => current() && engine.canCatchUp() && engine.pollGeneration === pollAtReturn)
+        }
+      } finally {
+        waiting = false
+      }
+    }
+    discover()
+    document.addEventListener('visibilitychange', onReturn)
+    window.addEventListener('focus', onReturn)
+    return () => {
+      disposed = true
+      document.removeEventListener('visibilitychange', onReturn)
+      window.removeEventListener('focus', onReturn)
+    }
+  }, [etebaseIsInitialized, accountFingerprint])
+
+  useEffect(() => {
+    if (!isAndroidBundle && notesEnabled) return startNoteContactLinkSession()
+  }, [notesEnabled])
 
   // 2. Initialize Etebase + load data + wire sync
   useEffect(() => {
@@ -115,11 +168,22 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     let unsubChange: (() => void) | null = null
     let unsubStatus: (() => void) | null = null
     let unwatchEngine: (() => void) | null = null
+    let discoveryRetryTimer: ReturnType<typeof setTimeout> | null = null
+    let discoveryFailures = 0
+    let startupReplay: Promise<number> | undefined
+    const recoveringDomains = new Map<VisibleDomain, Promise<void>>()
+    let preferenceChangeReads = 0
+
+    function stopDiscoveryRetry() {
+      if (discoveryRetryTimer !== null) clearTimeout(discoveryRetryTimer)
+      discoveryRetryTimer = null
+    }
     // Once disposed, no SyncEngine handler or engine watcher may be attached.
     const wiring = {
       disposed: false,
       dispose: () => {
         wiring.disposed = true
+        stopDiscoveryRetry()
         unwatchEngine?.()
         unwatchEngine = null
         unsubChange?.()
@@ -137,15 +201,36 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
         // Restore session, create/fetch collections, and enumerate items. The
         // onDomainLoaded hook fires once per visible domain as soon as that
-        // domain reaches a terminal state, so calendar deserializes and paints
+        // domain reaches a terminal state, so the requested domain can paint
         // before slower tasks/contacts finish. This replaces the old
         // post-initialize all-domain load, so no domain is replaced twice.
         const etebaseStartedAt = nowMs()
+        let oldestLocal = Infinity
+        const path = window.location.pathname.replace(/\/$/, '')
+        const firstDomain = path === '/contacts' ? 'contacts' : path === '/tasks' ? 'tasks' : path === '/notes' ? 'notes' : undefined
         await etebaseInitialize({
+          firstDomain,
+          isActive: () => !wiring.disposed,
+          onEngineReady: (engine) => {
+            if (wiring.disposed || !isCurrentAccountEpoch(accountEpoch)) return
+            unsubChange?.()
+            unsubStatus?.()
+            unsubChange = wireChangeHandler(engine)
+            unsubStatus = engine.onStatusChange((status: SyncStatus, restored?: boolean) => publishEngineStatus(status, restored))
+          },
           onDomainLoaded: async (event) => {
-            await loadDomainIntoStore(event.type)
+            const applied = await loadDomainIntoStore(event.type, event.local?.current)
+            if (applied && event.local?.current()) {
+              oldestLocal = Math.min(oldestLocal, event.local.syncedAt)
+              setLastSynced(new Date(oldestLocal))
+            }
             assertCurrentAccountEpoch(accountEpoch)
             updatePartialLoadFlag()
+            return applied
+          },
+          onSuccessfulPoll: () => {
+            recoverFailedReads()
+            void replayAfterServerAnswered(accountEpoch, () => !wiring.disposed)
           },
         })
         assertCurrentAccountEpoch(accountEpoch)
@@ -154,7 +239,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
         // Wire SyncEngine change events
         const changeHandlerStartedAt = nowMs()
-        if (!wiring.disposed) unsubChange = wireChangeHandler()
+        if (!wiring.disposed && !unsubChange) unsubChange = wireChangeHandler()
         safeLogSyncTiming('wire-change-handler', changeHandlerStartedAt, { status: unsubChange ? 'ok' : 'skipped' })
 
         // Supporting metadata only: no passive writes and no visible restore blocking.
@@ -172,30 +257,39 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
         // Wire SyncEngine status
         const statusHandlerStartedAt = nowMs()
-        if (!wiring.disposed) unsubStatus = wireStatusHandler()
+        if (!wiring.disposed && !unsubStatus) unsubStatus = wireStatusHandler()
         safeLogSyncTiming('wire-status-handler', statusHandlerStartedAt, { status: unsubStatus ? 'ok' : 'skipped' })
-        if (!wiring.disposed && (!unsubChange || !unsubStatus)) watchForRecoveredSyncEngine()
+        if (!wiring.disposed && !useEtebaseStore.getState().syncEngine) watchForRecoveredSyncEngine()
 
-        // Drain mutations queued before this reload now that the session, item
-        // maps, and change handlers are live (initializeSync runs before the
-        // session is restored, so it cannot). A non-empty replay is followed
-        // by a sync cycle so the stores show the replayed state.
-        let replayed = 0
-        try {
-          replayed = await useSyncStore.getState().replayOfflineQueue()
-        } catch (err) {
-          if (err instanceof AccountBoundaryChangedError) throw err
-          logger.warn('[sync-provider] Startup offline queue replay failed', getSafeErrorDetails(err))
+        // Some queued changes can fetch their owning collection by UID even
+        // when discovery failed. Retry map-dependent changes once it succeeds.
+        if (useSyncStore.getState().isOnline) {
+          startupReplay = useSyncStore.getState().replayOfflineQueue().catch((err) => {
+            if (!(err instanceof AccountBoundaryChangedError)) {
+              logger.warn('[sync-provider] Startup offline queue replay failed', getSafeErrorDetails(err))
+            }
+            return 0
+          })
         }
+        const replayed = await startupReplay
         assertCurrentAccountEpoch(accountEpoch)
 
+        startupComplete.current = true
         const initialized = useEtebaseStore.getState()
-        if (initialized.accountFingerprint && !initialized.syncEngine) {
+        if (initialized.syncEngine) {
+          publishEngineStatus(initialized.syncEngine.getStatus())
+        } else if (initialized.accountFingerprint) {
           recordSyncOutcome(accountEpoch, 'sync_init_failed')
+          publishEngineStatus('error')
+          if (!wiring.disposed) scheduleDiscoveryRetry()
+        } else {
+          // Restore did not yield an account, so leave the indicator idle
+          // without recording a successful sync.
+          setSyncStatus(useSyncStore.getState().isOnline ? 'synced' : 'offline')
+          setError(null)
         }
-        publishEngineStatus(initialized.syncEngine?.getStatus() ?? 'synced')
         safeLogSyncTiming('initial-sync-complete', initStartedAt)
-        if (replayed > 0) useSyncStore.getState().simulateSyncCycle()
+        if (replayed && initialized.syncEngine) useSyncStore.getState().simulateSyncCycle()
       } catch (err) {
         if (!isCurrentAccountEpoch(accountEpoch)) return
         if (err instanceof AccountBoundaryChangedError) return
@@ -220,16 +314,22 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
      * Only replaces the store when that domain is 'loaded' -- a failed/unknown
      * domain (Slice 4) keeps its existing store contents untouched.
      */
-    async function loadDomainIntoStore(type: VisibleDomain) {
+    async function loadDomainIntoStore(type: VisibleDomain, current?: () => boolean, partial = false) {
+      const notesAccess = captureAndroidNotesAccess(type)
       const startedAt = nowMs()
+      const applyStartedAt = Date.now()
       try {
-        const items = await useEtebaseStore.getState().fetchAllItems(type, accountEpoch)
+        const state = useEtebaseStore.getState()
+        const items = state.offlineReplayBlocked === undefined
+          ? await state.fetchAllItems(type, accountEpoch)
+          : await state.fetchAllItems(type, accountEpoch, true)
         assertCurrentAccountEpoch(accountEpoch)
         let domainItemCount = 0
+        let applied = false
         if (useEtebaseStore.getState().domainLoadState[type] === 'loaded') {
           const core = await import('@silentsuite/core')
           assertCurrentAccountEpoch(accountEpoch)
-          if (useEtebaseStore.getState().domainLoadState[type] !== 'loaded') return
+          if ((current && !current()) || !notesAccess() || useEtebaseStore.getState().domainLoadState[type] !== 'loaded') return
           if (type === 'tasks') {
             const tasks = parseRemoteItems('tasks', items, (item) => {
               // Use the Etebase item UID only as the local id so updates/deletes
@@ -238,9 +338,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
               return { ...task, id: item.uid, listId: item.collectionUid }
             })
             domainItemCount = tasks.length
+            if ((current || partial) && isAndroidBundle) hydratedReminderRows.add(tasks)
             useTaskStore.getState().syncFromRemote(tasks)
-            useDomainSnapshotStore.getState().markApplied('tasks', accountEpoch)
-            logger.log(`[sync-provider] Loaded ${tasks.length} tasks from server`)
+            useDomainSnapshotStore.getState().markApplied('tasks', accountEpoch, !!current || partial)
+            logger.log(`[sync-provider] Loaded ${tasks.length} tasks`)
           } else if (type === 'contacts') {
             const contacts = items.map((item) => {
               const contact = core.deserializeContact(item.content)
@@ -250,60 +351,118 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             domainItemCount = contacts.length
             useContactStore.getState().syncFromRemote(contacts)
             useDomainSnapshotStore.getState().markApplied('contacts', accountEpoch)
-            logger.log(`[sync-provider] Loaded ${contacts.length} contacts from server`)
+            logger.log(`[sync-provider] Loaded ${contacts.length} contacts`)
             requestBirthdayReconcile(accountEpoch)
           } else if (type === 'notes') {
             const notes = items.map((item) => ({ ...core.noteFromEtebaseItem(item.uid, item.content, item.meta, item.collectionUid), revision: item.revision }))
             domainItemCount = notes.length
             useNoteStore.getState().syncFromRemote(notes)
-            logger.log(`[sync-provider] Loaded ${notes.length} notes from server`)
+            logger.log(`[sync-provider] Loaded ${notes.length} notes`)
           } else {
             const events = parseRemoteItems('calendar', items, (item) => {
               const event = core.deserializeCalendarEvent(item.content)
               return { ...event, id: item.uid, calendarId: item.collectionUid, ...(item.revision ? { revision: item.revision } : {}) }
             })
             domainItemCount = events.length
+            if ((current || partial) && isAndroidBundle) hydratedReminderRows.add(events)
             useCalendarStore.getState().syncFromRemote(events)
-            useDomainSnapshotStore.getState().markApplied('calendar', accountEpoch)
-            logger.log(`[sync-provider] Loaded ${events.length} calendar events from server`)
+            useDomainSnapshotStore.getState().markApplied('calendar', accountEpoch, !!current || partial)
+            logger.log(`[sync-provider] Loaded ${events.length} calendar events`)
           }
+          applied = true
         }
         const countField = type === 'tasks' ? 'taskCount' : type === 'contacts' ? 'contactCount' : type === 'notes' ? 'noteCount' : 'eventCount'
         safeLogSyncTiming(TIMING_PHASE_BY_TYPE[type], startedAt, {
-          source: 'server',
+          source: current ? 'cache' : 'server',
           itemCount: items.length,
           [countField]: domainItemCount,
         })
+        return applied
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError) return
-        safeLogSyncTiming(TIMING_PHASE_BY_TYPE[type], startedAt, { source: 'server', status: 'failed', errorCategory: 'deserialize' })
+        safeLogSyncTiming(TIMING_PHASE_BY_TYPE[type], startedAt, { source: current ? 'cache' : 'server', status: 'failed', errorCategory: 'deserialize' })
+        // Report history only: the domain keeps its state and guided reports keep their selection, as
+        // before. The error feeds just the fixed cause.
+        recordWebHistoryFailure(accountEpoch, 'apply', applyStartedAt, type, err)
         reportSyncError(`load ${type}`, err)
       }
     }
 
-    function wireChangeHandler(): (() => void) | null {
+    async function refreshVisibleDomain(domain: VisibleDomain, collectionUid?: string) {
+      if (!androidDomainVisible(domain)) return
+      try {
+        const { refreshCollection } = useEtebaseStore.getState()
+        if (collectionUid === undefined) await refreshCollection(domain)
+        else await refreshCollection(domain, collectionUid)
+        if (wiring.disposed) return
+        assertCurrentAccountEpoch(accountEpoch)
+        if (useEtebaseStore.getState().domainLoadState[domain] === 'loaded') {
+          const partial = collectionUid !== undefined && (domain === 'tasks' || domain === 'calendar') &&
+            useDomainSnapshotStore.getState().serverEpoch[domain] !== accountEpoch
+          await loadDomainIntoStore(domain, undefined, partial)
+        }
+        assertCurrentAccountEpoch(accountEpoch)
+        updatePartialLoadFlag()
+      } catch (err) {
+        if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) return
+        reportSyncError(`sync ${domain}`, err)
+      }
+    }
+
+    function recoverVisibleDomain(domain: VisibleDomain) {
+      const current = recoveringDomains.get(domain)
+      if (current) return current
+      const refresh = refreshVisibleDomain(domain).finally(() => recoveringDomains.delete(domain))
+      recoveringDomains.set(domain, refresh)
+      return refresh
+    }
+
+    function recoverFailedReads() {
+      if (wiring.disposed || !isCurrentAccountEpoch(accountEpoch)) return
+      const state = useEtebaseStore.getState()
+      if (!state.syncEngine || state.syncEngine.isPaused?.()) return
+      // The page consumer retries incomplete visible snapshots within the poll.
+      const failedDomains = state.syncEngine.appliesSnapshots
+        ? []
+        : [...visibleDomains.values()].filter((domain) => state.domainLoadState[domain] === 'failed')
+      const preferences = usePreferencesSyncStore.getState()
+      const retryPreferences = preferences.status === 'failed' && preferenceChangeReads === 0
+      if (failedDomains.length === 0 && !retryPreferences) return
+
+      runPollRecovery(accountEpoch, async () => {
+        await Promise.all([
+          ...failedDomains.map(recoverVisibleDomain),
+          ...(retryPreferences ? [preferences.loadFromRemote().catch((err) => {
+            if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) return
+            logger.warn('[sync-provider] Preferences recovery failed', getSafeErrorDetails(err))
+          })] : []),
+        ])
+      })
+    }
+
+    function wireChangeHandler(engine?: { onChange: ReturnType<typeof useEtebaseStore.getState>['onSyncChange'] }): (() => void) | null {
       const etebase = useEtebaseStore.getState()
-      return etebase.onSyncChange(async (event) => {
+      const subscribe = engine ? engine.onChange.bind(engine) : etebase.onSyncChange
+      return subscribe(async (event) => {
         if (!isCurrentAccountEpoch(accountEpoch)) return
         logger.log('[sync-provider] Sync change:', event.changeType, event.collectionType, event.itemUids.length, 'items')
 
         const collectionType = event.collectionType
         const etebase = useEtebaseStore.getState()
+        if (collectionType === 'silentsuite.external.vevent.v1') {
+          const { refreshConnectedCalendars } = await import('@/app/stores/connected-calendars')
+          if (isCurrentAccountEpoch(accountEpoch)) {
+            try { await refreshConnectedCalendars() } catch (error) {
+              if (isCurrentAccountEpoch(accountEpoch)) reportSyncError('refresh connected calendars', error)
+            }
+          }
+          return
+        }
         const domain = visibleDomains.get(collectionType)
         if (domain) {
-          try {
-            // A single collection read cannot certify a previously failed domain.
-            if (etebase.domainLoadState[domain] === 'failed') await etebase.refreshCollection(domain)
-            else await etebase.refreshCollection(domain, event.collectionUid)
-            assertCurrentAccountEpoch(accountEpoch)
-            updatePartialLoadFlag()
-            if (useEtebaseStore.getState().domainLoadState[domain] === 'loaded') {
-              await loadDomainIntoStore(domain)
-            }
-          } catch (err) {
-            if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) return
-            reportSyncError(`sync ${domain}`, err)
-          }
+          // A single collection read cannot certify a previously failed domain.
+          if (etebase.domainLoadState[domain] === 'failed') await recoverVisibleDomain(domain)
+          else await refreshVisibleDomain(domain, event.collectionUid)
         } else if (collectionType === 'silentsuite.labelindex') {
           try {
             await useLabelSuggestionsStore.getState().refreshFromRemote()
@@ -317,6 +476,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
           const preferenceGeneration = preferenceStore.operationGeneration
           const preferenceReadGeneration = preferenceStore.beginRemoteRead(accountEpoch, preferenceGeneration)
           if (preferenceReadGeneration === null) return
+          preferenceChangeReads += 1
           try {
             const preferenceItems = etebase.domainLoadState.preferences === 'failed'
               ? await etebase.refreshCollection('preferences')
@@ -332,14 +492,21 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             if (err instanceof AccountBoundaryChangedError) return
             preferenceStore.recordRemoteReadFailure(accountEpoch, preferenceGeneration, preferenceReadGeneration)
             logger.warn('[sync-provider] Preferences refresh failed', getSafeErrorDetails(err))
+          } finally {
+            preferenceChangeReads -= 1
           }
         }
       })
     }
 
-    function publishEngineStatus(status: SyncStatus) {
+    function publishEngineStatus(status: SyncStatus, restored = false) {
       if (!isCurrentAccountEpoch(accountEpoch)) return
+      if (!useSyncStore.getState().isOnline) {
+        setSyncStatus('offline')
+        return
+      }
       setSyncStatus(status)
+      if (restored) return
       if (status === 'synced') {
         setLastSynced(new Date())
         setError(null)
@@ -349,12 +516,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
 
     function wireStatusHandler(): (() => void) | null {
-      return useEtebaseStore.getState().onStatusChange((status) => publishEngineStatus(status as SyncStatus))
+      return useEtebaseStore.getState().onStatusChange((status, restored?: boolean) => publishEngineStatus(status as SyncStatus, restored))
     }
 
     /**
      * Initial collection discovery can fail before the SyncEngine starts; a
-     * later successful Retry starts it. Wire the missing handlers once then.
+     * successful discovery starts it. Wire the missing handlers once then.
      */
     function watchForRecoveredSyncEngine() {
       unwatchEngine = useEtebaseStore.subscribe((state) => {
@@ -362,10 +529,32 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         unwatchEngine?.()
         unwatchEngine = null
         if (wiring.disposed || !isCurrentAccountEpoch(accountEpoch)) return
+        stopDiscoveryRetry()
         if (!unsubChange) unsubChange = wireChangeHandler()
         if (!unsubStatus) unsubStatus = wireStatusHandler()
-        publishEngineStatus(state.syncEngine.getStatus())
+        if (state.syncEngine.getStatus() === 'error') publishEngineStatus('error')
+        void replayAfterEngineRecovery(state.syncEngine, accountEpoch, startupReplay).then((replayed) => {
+          if (replayed > 0 && !wiring.disposed && isCurrentAccountEpoch(accountEpoch)) {
+            useSyncStore.getState().simulateSyncCycle()
+          }
+        })
       })
+    }
+
+    function scheduleDiscoveryRetry(failed = true) {
+      // With no engine there is no poll timer or engine backoff. Each failed
+      // discovery (startup or the previous retry, even one that failed at
+      // once) doubles the poll cadence up to the engine's 5-minute
+      // collection-retry cap until discovery succeeds. Retry and browser
+      // reconnect still act sooner; they bypass this timer.
+      if (failed) discoveryFailures += 1
+      const delay = Math.min(30_000 * 2 ** (discoveryFailures - 1), 5 * 60_000)
+      discoveryRetryTimer = setTimeout(() => {
+        if (wiring.disposed || !isCurrentAccountEpoch(accountEpoch) || useEtebaseStore.getState().syncEngine) return
+        // A tick skipped while offline or during a running refresh made no
+        // attempt, so it keeps the current delay instead of doubling it.
+        scheduleDiscoveryRetry(useSyncStore.getState().simulateSyncCycle('background-recovery'))
+      }, delay)
     }
 
     init()
@@ -373,5 +562,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     return wiring.dispose
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <>{children}</>
+  return <>
+    <HostedEvents />
+    {!isAndroidBundle && !isDesktopBundle && !isIOSStore && <LiveCalendarHints startupComplete={startupComplete} />}
+    {children}
+  </>
 }

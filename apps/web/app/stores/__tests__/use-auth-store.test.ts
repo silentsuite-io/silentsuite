@@ -1,10 +1,21 @@
 import { createElement } from 'react'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { useAuthStore } from '../use-auth-store'
+import { getAdmittedDesktopSession, useAuthStore } from '../use-auth-store'
+import { markDesktopAdmission, readDesktopAdmission } from '@/app/lib/desktop-auth'
+import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
+import { getSessionScope, setSessionScope, tabScopedStateStorage, writeTabSession } from '@/app/lib/session-scope'
 import { secureClear, secureSet } from '@/app/lib/secure-storage'
 import { logger } from '@/app/lib/logger'
-import { bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration, writeLogoutGeneration } from '@/app/lib/account-epoch'
+import { bumpAccountEpoch, establishLogoutGeneration, getAccountEpoch, LOGOUT_GENERATION_KEY, readLogoutGeneration, releaseLogoutGeneration, writeLogoutGeneration } from '@/app/lib/account-epoch'
+
+const desktopBuild = vi.hoisted(() => ({ enabled: false }))
+vi.mock('@/app/lib/desktop-bundle', async importOriginal => ({
+  ...await importOriginal<typeof import('@/app/lib/desktop-bundle')>(),
+  get isDesktopBundle() { return desktopBuild.enabled },
+}))
+const desktopCore = vi.hoisted(() => ({ restoreSession: vi.fn(), getAccountFingerprint: vi.fn() }))
+vi.mock('@silentsuite/core', () => desktopCore)
 
 // Mock fetch globally
 vi.stubGlobal('fetch', vi.fn())
@@ -50,10 +61,14 @@ const {
 }))
 vi.mock('@/app/lib/data-cache', () => ({
   clearAll: dataCacheClearAll,
+  // A session end compares the cache's owner before and after it keeps; no account binds it here.
+  readMeta: vi.fn(async () => null),
 }))
 vi.mock('@/app/lib/offline-queue', () => ({
   clearAll: offlineQueueClearAll,
   clearOtherAccounts: offlineQueueClearOtherAccounts,
+  // A start deletes the records of session ends 30 days old; none is written here.
+  clearExpiredSessionEnded: vi.fn(async () => undefined),
 }))
 
 // In-memory store for secure storage mock: `secureStore` is what a tab may read;
@@ -64,8 +79,19 @@ let storedOnlyStore: Record<string, string> = {}
 // Mock secure storage (IndexedDB wrapper)
 vi.mock('@/app/lib/secure-storage', () => ({
   secureGet: vi.fn(async (key: string, options?: { storedOnly?: boolean }) => (options?.storedOnly ? storedOnlyStore : secureStore)[key] ?? null),
-  secureSet: vi.fn(async (key: string, value: string) => { secureStore[key] = value }),
+  secureSet: vi.fn(async (key: string, value: string, options?: { persist?: boolean; owner?: string }) => {
+    secureStore[key] = value
+    if (!desktopBuild.enabled || key !== 'etebase_session') return
+    if (options?.persist) {
+      storedOnlyStore[key] = value
+      setSessionScope('device', options.owner)
+    } else {
+      writeTabSession(value, options?.owner ?? null, null, readLogoutGeneration())
+      setSessionScope('tab')
+    }
+  }),
   secureRemove: vi.fn(async (key: string) => { delete secureStore[key] }),
+  isStoredSessionRemoved: vi.fn(async () => storedOnlyStore.etebase_session === undefined),
   // In-memory stand-in for one IndexedDB transaction (see secure-storage.test.ts for the real one).
   secureRemoveIfEqual: vi.fn(async (key: string, expected: string, options?: { storedOnly?: boolean }) => {
     const store = options?.storedOnly ? storedOnlyStore : secureStore
@@ -99,9 +125,15 @@ vi.mock('@/app/lib/etebase-auth', () => ({
 // self-hosted newsletter test, which flips it in place: resetting the module
 // registry instead would hand later dynamic imports a second store instance.
 const selfHostedMode = vi.hoisted(() => ({ enabled: false }))
+const androidMode = vi.hoisted(() => ({ enabled: false }))
+vi.mock('@/app/lib/android-bundle', async importOriginal => ({
+  ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return androidMode.enabled },
+  androidBoundAccount: () => androidMode.enabled ? 'android@example.test' : null,
+}))
 vi.mock('@/app/lib/self-hosted', () => ({
   get isSelfHosted() { return selfHostedMode.enabled },
-  isCustomServer: (serverUrl?: string) => Boolean(serverUrl && serverUrl !== 'https://server.silentsuite.io'),
+  isCustomServer: (serverUrl?: string) => Boolean(serverUrl && serverUrl !== (desktopBuild.enabled ? ETEBASE_SERVER_URL : 'https://server.silentsuite.io')),
 }))
 
 // Mock etebase store (used by logout). Like the real destroy(), teardown
@@ -149,6 +181,7 @@ function resetStore() {
     isLoading: false,
     error: null,
     pendingSignup: null,
+    desktopAuthIssue: null, desktopReadOnly: true, desktopCheckAt: null,
     subscriptionStatus: null,
     hostedAccess: null,
   })
@@ -319,6 +352,84 @@ describe('useAuthStore', () => {
 
       expect(useAuthStore.getState().isAuthenticated).toBe(false)
       expect(sessionStorage.getItem(FLAG)).toBe('true')
+    })
+  })
+
+  describe('Back at the 2FA code step', () => {
+    // etebaseLogIn as with 2FA on: the real code step (prompt store) opens before any session exists.
+    async function signInWithCodeStep() {
+      const { completeMfaLogin } = await import('@/app/lib/mfa')
+      await completeMfaLogin('https://server.test', { mfaToken: 'pending', methods: ['totp'] })
+      return { authToken: 'never', savedSession: 'never' }
+    }
+    async function pressBack() {
+      const { useMfaPromptStore } = await import('@/app/lib/mfa')
+      await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge).not.toBeNull())
+      useMfaPromptStore.getState().challenge!.answer(null)
+    }
+
+    it('ends unlock as cancelled: no error, no session, no completion', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)
+      useAuthStore.setState({
+        user: { id: 'user-1', email: 'test@example.com', planId: 'pro', isAdmin: false, onboardedAt: null },
+        isAuthenticated: true,
+      })
+      const unlock = useAuthStore.getState().unlockEtebaseSession('test@example.com', 'password123')
+      await pressBack()
+      await unlock
+      expect(useAuthStore.getState()).toMatchObject({ error: null, signInCancelled: true, isLoading: false })
+      expect(secureStore.etebase_session).toBeUndefined()
+    })
+
+    it('says 2FA is unavailable instead of a generic or wrong-password error', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockRejectedValueOnce(Object.assign(new Error('Second-factor authentication is temporarily unavailable on this server.'), { name: 'TemporaryServerError', status: 503, content: { code: 'mfa_unavailable' } }))
+      await useAuthStore.getState().login('test@example.com', 'password123')
+      expect(useAuthStore.getState().error).toBe("Two-factor sign-in isn't available right now. Try again later.")
+    })
+
+    it('says 2FA unavailable and lockout in the page language, with its duration format', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      const lang = document.documentElement.lang
+      document.documentElement.lang = 'de'
+      try {
+        vi.mocked(etebaseLogIn).mockRejectedValueOnce(Object.assign(new Error('unavailable'), { name: 'TemporaryServerError', status: 503, content: { code: 'mfa_unavailable' } }))
+        await useAuthStore.getState().login('test@example.com', 'password123')
+        expect(useAuthStore.getState().error).toBe('Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.')
+        vi.mocked(etebaseLogIn).mockRejectedValueOnce(Object.assign(new Error('locked'), { status: 429, retryAfter: '7200', content: { code: 'mfa_too_many_attempts' } }))
+        await useAuthStore.getState().login('test@example.com', 'password123')
+        expect(useAuthStore.getState().error).toBe('Zu viele Versuche. Versuch es in 2 Stunden erneut.')
+      } finally {
+        document.documentElement.lang = lang
+      }
+    })
+
+    it('ends the existing-account step of signup as cancelled: no provisioning error, the draft stays', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)
+      const serverUrl = 'https://sync.example.test'
+      useAuthStore.getState().prepareSignupDraft('existing@example.test', false)
+      useAuthStore.setState({ pendingSignup: { ...useAuthStore.getState().pendingSignup!, serverUrl, etebaseAccountReady: true } })
+      const draft = useAuthStore.getState().pendingSignup
+      const signup = useAuthStore.getState().createEtebaseAccount('existing@example.test', 'password123', serverUrl)
+      await pressBack()
+      await expect(signup).rejects.toMatchObject({ name: 'MfaLoginCancelled' })
+      expect(useAuthStore.getState()).toMatchObject({ error: null, signInCancelled: true, isLoading: false })
+      expect(useAuthStore.getState().pendingSignup).toBe(draft)
+      expect(secureStore.etebase_session).toBeUndefined()
+    })
+
+    it('ends login as cancelled, and the next attempt starts clean', async () => {
+      const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+      vi.mocked(etebaseLogIn).mockImplementationOnce(signInWithCodeStep as any)
+      const login = useAuthStore.getState().login('test@example.com', 'password123')
+      await pressBack()
+      await login
+      expect(useAuthStore.getState()).toMatchObject({ error: null, signInCancelled: true, isAuthenticated: false })
+      vi.mocked(etebaseLogIn).mockRejectedValueOnce(new Error('unauthorized'))
+      await useAuthStore.getState().login('test@example.com', 'wrong')
+      expect(useAuthStore.getState()).toMatchObject({ signInCancelled: false, error: 'Invalid email or password. Please try again.' })
     })
   })
 
@@ -1602,7 +1713,7 @@ describe('useAuthStore', () => {
 
     expect(offlineQueueClearAll).toHaveBeenCalledTimes(1)
     // Not remembered: kept in this tab only.
-    expect(secureSet).toHaveBeenCalledWith('etebase_session', 'mock-saved-session', { persist: false })
+    expect(secureSet).toHaveBeenCalledWith('etebase_session', 'mock-saved-session', expect.objectContaining({ persist: false }))
     expect(offlineQueueClearAll.mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(secureSet).mock.invocationCallOrder[0],
     )
@@ -1628,7 +1739,7 @@ describe('useAuthStore', () => {
 
     expect(offlineQueueClearAll).not.toHaveBeenCalled()
     expect(offlineQueueClearOtherAccounts).toHaveBeenCalledTimes(1)
-    expect(offlineQueueClearOtherAccounts).toHaveBeenCalledWith('account-a-fingerprint')
+    expect(offlineQueueClearOtherAccounts).toHaveBeenCalledWith('account-a-fingerprint', undefined, expect.any(Function))
     expect(offlineQueueClearOtherAccounts.mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(secureSet).mock.invocationCallOrder[0],
     )
@@ -1716,7 +1827,7 @@ describe('useAuthStore', () => {
 
       await useAuthStore.getState().unlockEtebaseSession('new@example.com', 'password123')
 
-      expect(etebaseLogIn).toHaveBeenCalledWith('new@example.com', 'password123', undefined)
+      expect(etebaseLogIn).toHaveBeenCalledWith('new@example.com', 'password123', undefined, { epoch: expect.any(Number), generation: null })
       expect(principalCheck.verify).toHaveBeenCalledWith('mock-saved-session', '7')
       expect(secureStore.etebase_session).toBe('mock-saved-session')
       expect(vi.mocked(secureSet).mock.calls.at(-1)?.[2]).toMatchObject({ owner: 'user-1', identity })
@@ -2016,6 +2127,24 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().isDegraded()).toBe(false)
     })
 
+    it('keeps only confirmed Free restrictions on a cold offline start, without extending admission', async () => {
+      const key = 'silentsuite-hosted-validation-session'
+      const validatedAt = Date.now() - 10_000
+      sessionStorage.setItem(key, JSON.stringify({ userId: 'user-1', rememberDevice: false, validatedAt }))
+      seedStore({ user: { id: 'user-1', email: '', isAdmin: false, planId: null } })
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'none', hostedPlan: 'free' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({ validatedAt, free: true })
+      seedStore({ user: null, subscriptionStatus: null, hostedPlan: null })
+      secureStore['etebase_session'] = 'fake-session-data'
+      vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      await useAuthStore.getState().restoreSession()
+      expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: true, subscriptionStatus: 'billing_unavailable', hostedPlan: 'free' })
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'active', hostedPlan: 'premium' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual({ userId: 'user-1', rememberDevice: false, validatedAt })
+    })
+
     it('restoreSession enters degraded mode on network error with etebase session and validation marker', async () => {
       secureStore['etebase_session'] = 'fake-session-data'
       sessionStorage.setItem('silentsuite-hosted-validation-session', JSON.stringify({ userId: 'user-1', rememberDevice: false, validatedAt: Date.now() }))
@@ -2077,6 +2206,26 @@ describe('useAuthStore', () => {
       expect(state.user).toBeNull()
       expect(state.subscriptionStatus).not.toBe('billing_unavailable')
       expect(secureStore['etebase_session']).toBeUndefined()
+    })
+
+    it.each(['offline', 'rate limited'])('keeps the remembered Android material locked while %s', async (failure) => {
+      androidMode.enabled = true
+      try {
+        storedOnlyStore['etebase_session'] = 'remembered-android-session'
+        localStorage.setItem('silentsuite-hosted-validation-remembered', JSON.stringify({
+          userId: 'owner', rememberDevice: true, validatedAt: Date.now() - 8 * 86400_000,
+        }))
+        if (failure === 'offline') vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        else vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 429 } as Response)
+
+        await useAuthStore.getState().restoreSession()
+
+        expect(useAuthStore.getState()).toMatchObject({ isAuthenticated: false, user: null })
+        expect(useAuthStore.getState().error).toBeTruthy()
+        expect(storedOnlyStore['etebase_session']).toBe('remembered-android-session')
+      } finally {
+        androidMode.enabled = false
+      }
     })
 
     it('restoreSession does not enter degraded mode on network error without etebase session', async () => {
@@ -2216,6 +2365,20 @@ describe('useAuthStore', () => {
     afterEach(() => {
       releaseLogoutGeneration()
       localStorage.removeItem(LOGOUT_GENERATION_KEY)
+    })
+
+    it('allows Free after expiry only on explicit billing evidence and retains it through a network failure', async () => {
+      seedStore({ user: { ...userU, planId: 'free' }, subscriptionStatus: 'expired', hostedPlan: null })
+      expect(useAuthStore.getState().canWrite()).toBe(false)
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'expired', hostedPlan: 'free' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().canWrite()).toBe(true)
+      vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().hostedPlan).toBe('free')
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'expired' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().canWrite()).toBe(false)
     })
 
     it('[RED] isReadOnly is true for trialing with hostedAccess trial_ended', () => {
@@ -2649,6 +2812,30 @@ describe('useAuthStore', () => {
       expect(vi.mocked(fetch).mock.calls.some(([, init]) =>
         init?.method === 'DELETE')).toBe(false)
     }
+
+    function revokedResponse() {
+      return new Response(JSON.stringify({ type: 'https://api.silentsuite.io/errors/session-revoked', status: 401 }), { status: 401 })
+    }
+
+    it('checks the latest cookie before accepting a delayed revocation', async () => {
+      startWarm()
+      vi.mocked(fetch).mockResolvedValueOnce(revokedResponse()).mockResolvedValueOnce(success())
+      await useAuthStore.getState().restoreSession()
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(vi.mocked(fetch).mock.calls[0][1]?.keepalive).toBe(true)
+      expect(useAuthStore.getState().isAuthenticated).toBe(true)
+      expectNoAccountCleanup()
+    })
+
+    it('removes remembered session material on confirmed revocation without deleting another session', async () => {
+      startWarm()
+      secureStore.etebase_session = 'wrapped'
+      vi.mocked(fetch).mockResolvedValueOnce(revokedResponse()).mockResolvedValueOnce(revokedResponse())
+      await useAuthStore.getState().restoreSession()
+      expect(useAuthStore.getState().isAuthenticated).toBe(false)
+      expect(secureStore.etebase_session).toBeUndefined()
+      expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+    })
 
     it('retries with browser-managed current cookies and clears the retry error on success', async () => {
       startWarm()
@@ -3442,5 +3629,544 @@ describe('accountNotice (store)', () => {
     seedStore({ user: userV, isAuthenticated: true, accountNotice: daysLeft } as WithHostedAccess)
     expect(claim(trialEndsAt)).toBe(true)
     await vi.waitFor(() => expect(subscriptionCalls()).toBe(2))
+  })
+})
+
+describe('unfinished paid signup', () => {
+  const UNFINISHED = "Your signup isn't finished, so there's no active account for this email yet. Continue signup to choose how to pay."
+  const NEEDS_SUPPORT = 'This account needs a manual check before it can open. Email support@silentsuite.io.'
+  const LEGACY = 'Account not fully set up. Please complete signup first.'
+  const problem = (status: number, code: string) => new Response(JSON.stringify({
+    type: `https://api.silentsuite.io/errors/${code}`, title: code, status, detail: 'server detail',
+  }), { status, headers: { 'Content-Type': 'application/problem+json' } })
+
+  beforeEach(() => {
+    resetStore()
+    useAuthStore.setState({ signupUnfinished: false, signupPrefillEmail: null })
+    vi.mocked(fetch).mockReset()
+    vi.stubGlobal('BroadcastChannel', undefined)
+    secureStore = {}
+    storedOnlyStore = {}
+    localStorage.clear()
+    sessionStorage.clear()
+  })
+
+  describe('login token exchange', () => {
+    it('404 user-not-found says signup is unfinished and keeps the typed email in memory only', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(problem(404, 'user-not-found'))
+      await useAuthStore.getState().login('Typed@Example.com', 'password123')
+      const state = useAuthStore.getState()
+      expect(state.error).toBe(UNFINISHED)
+      expect(state.signupUnfinished).toBe(true)
+      expect(state.signupPrefillEmail).toBe('Typed@Example.com')
+      expect(state.isAuthenticated).toBe(false)
+      // Local auth cleanup is unchanged.
+      expect(secureStore.etebase_session).toBeUndefined()
+      expect(window.location.href).not.toContain('Typed')
+      expect(JSON.stringify({ ...sessionStorage })).not.toContain('Typed@Example.com')
+      expect(JSON.stringify({ ...localStorage })).not.toContain('Typed@Example.com')
+    })
+
+    it('409 incomplete-signup gets support copy and no signup link', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(problem(409, 'incomplete-signup'))
+      await useAuthStore.getState().login('held@example.com', 'password123')
+      expect(useAuthStore.getState()).toMatchObject({ error: NEEDS_SUPPORT, signupUnfinished: false, signupPrefillEmail: null })
+      expect(secureStore.etebase_session).toBeUndefined()
+    })
+
+    it('ignores a pending unfinished-signup response after sign-out in another tab', async () => {
+      const response = problem(404, 'user-not-found')
+      const readProblem = response.json.bind(response)
+      vi.spyOn(response, 'json').mockImplementation(async () => {
+        localStorage.setItem(LOGOUT_GENERATION_KEY, 'sign-out-during-exchange')
+        return readProblem()
+      })
+      vi.mocked(fetch).mockResolvedValueOnce(response)
+      vi.mocked(secureClear).mockClear()
+      await useAuthStore.getState().login('earlier@example.com', 'password123')
+      expect(useAuthStore.getState()).toMatchObject({ signupUnfinished: false, signupPrefillEmail: null, isAuthenticated: false })
+      expect(secureClear).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['an unrelated 404 problem', () => problem(404, 'not-found')],
+      ['a foreign user-not-found type', () => new Response(JSON.stringify({ type: 'https://example.test/errors/user-not-found' }), { status: 404 })],
+      ['a foreign incomplete-signup type', () => new Response(JSON.stringify({ type: 'https://example.test/errors/incomplete-signup' }), { status: 409 })],
+      ['a 404 without a body', () => new Response('not json', { status: 404 })],
+      ['409 user-not-found', () => problem(409, 'user-not-found')],
+      ['404 incomplete-signup', () => problem(404, 'incomplete-signup')],
+      ['an unrelated 409 problem', () => problem(409, 'authority-in-progress')],
+    ])('%s keeps today\'s text', async (_label, response) => {
+      vi.mocked(fetch).mockResolvedValueOnce(response())
+      await useAuthStore.getState().login('other@example.com', 'password123')
+      expect(useAuthStore.getState()).toMatchObject({ error: LEGACY, signupUnfinished: false, signupPrefillEmail: null })
+    })
+
+    it('a server failure suggests retrying sign-in', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(problem(500, 'internal'))
+      await useAuthStore.getState().login('other@example.com', 'password123')
+      expect(useAuthStore.getState()).toMatchObject({ error: 'Sign-in is temporarily unavailable. Please wait a minute and try again. Your encrypted data is safe.', signupUnfinished: false })
+    })
+
+    it('the next login attempt and clearError reset the unfinished flag', async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(problem(404, 'user-not-found'))
+      await useAuthStore.getState().login('typed@example.com', 'password123')
+      useAuthStore.getState().clearError()
+      // The prefill waits for the signup page; only the message goes.
+      expect(useAuthStore.getState()).toMatchObject({ error: null, signupUnfinished: false, signupPrefillEmail: 'typed@example.com' })
+      vi.mocked(fetch).mockResolvedValueOnce(problem(500, 'internal'))
+      await useAuthStore.getState().login('typed@example.com', 'password123')
+      expect(useAuthStore.getState()).toMatchObject({ signupUnfinished: false, signupPrefillEmail: null })
+    })
+  })
+
+  describe('payment start with a retired recovery identity', () => {
+    const checkoutIntentToken = 'abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG'
+    const start = () => useAuthStore.getState().startAnnualSignupPayment(checkoutIntentToken, 'btcpay', 'http://localhost:3000/signup/pending-payment', 'annual')
+    const bitcoin = (secret: string) => new Response(JSON.stringify({
+      contractVersion: 2, kind: 'btcpay', cryptoCheckoutUrl: 'https://btcpay.silentsuite.io/i/inv_new',
+      cryptoInvoiceId: 'inv_new', cryptoInvoiceLookupToken: secret, paymentSessionToken: secret,
+    }))
+    const bodies = () => vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, string>)
+
+    it('retires exactly the identity just sent and starts once more with a fresh one', async () => {
+      useAuthStore.getState().prepareSignupDraft('again@example.com')
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(problem(409, 'payment-identity-retired'))
+        .mockImplementationOnce(async (_input, init) => bitcoin(JSON.parse(String(init?.body)).recoverySecret))
+      const result = await start()
+      const [first, second] = bodies()
+      expect(bodies()).toHaveLength(2)
+      expect(second.requestKey).toMatch(UUID_PATTERN)
+      expect(second.requestKey).not.toBe(first.requestKey)
+      expect(second.recoverySecret).not.toBe(first.recoverySecret)
+      expect(result.cryptoInvoiceId).toBe('inv_new')
+      expect(persistedPaidSignupIdentities()).toEqual([expect.objectContaining({ requestKey: second.requestKey, recoverySecret: second.recoverySecret })])
+      expect(useAuthStore.getState().pendingSignup).toMatchObject({ paymentSessionRequestKey: second.requestKey, paymentSessionToken: second.recoverySecret })
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).toContain(second.requestKey)
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).not.toContain(first.requestKey)
+    })
+
+    it('retries only once', async () => {
+      useAuthStore.getState().prepareSignupDraft('again@example.com')
+      vi.mocked(fetch).mockImplementation(async () => problem(409, 'payment-identity-retired'))
+      await expect(start()).rejects.toThrow('server detail')
+      expect(bodies()).toHaveLength(2)
+    })
+
+    it('keeps recovery material when another tab signs out before the renewal response', async () => {
+      useAuthStore.getState().prepareSignupDraft('again@example.com')
+      vi.mocked(fetch).mockImplementationOnce(async () => {
+        localStorage.setItem(LOGOUT_GENERATION_KEY, 'sign-out-during-checkout')
+        return problem(409, 'payment-identity-retired')
+      })
+      await expect(start()).rejects.toThrow('server detail')
+      expect(bodies()).toHaveLength(1)
+      expect(persistedPaidSignupIdentities()).toEqual([expect.objectContaining({ requestKey: bodies()[0].requestKey })])
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).toContain(bodies()[0].requestKey)
+    })
+
+    it('leaves a different identity alone when the registry no longer holds the sent pair', async () => {
+      useAuthStore.getState().prepareSignupDraft('again@example.com')
+      let replacement = ''
+      vi.mocked(fetch).mockImplementationOnce(async () => {
+        // A newer identity for the same scope replaced the one just sent.
+        const registry = JSON.parse(sessionStorage.getItem('silentsuite-paid-signup-recovery')!)
+        const scope = Object.keys(registry.identities)[0]
+        registry.identities[scope] = { scope, requestKey: crypto.randomUUID(), recoverySecret: 'R'.repeat(43) }
+        replacement = registry.identities[scope].requestKey
+        sessionStorage.setItem('silentsuite-paid-signup-recovery', JSON.stringify(registry))
+        return problem(409, 'payment-identity-retired')
+      })
+      await expect(start()).rejects.toThrow('server detail')
+      expect(bodies()).toHaveLength(1)
+      expect(persistedPaidSignupIdentities()).toEqual([expect.objectContaining({ requestKey: replacement })])
+    })
+
+    it('other conflicts keep today\'s handling and the same identity', async () => {
+      useAuthStore.getState().prepareSignupDraft('again@example.com')
+      vi.mocked(fetch).mockResolvedValueOnce(problem(409, 'payment-flow-in-progress'))
+      await expect(start()).rejects.toThrow('server detail')
+      expect(bodies()).toHaveLength(1)
+      expect(persistedPaidSignupIdentities()).toEqual([expect.objectContaining({ requestKey: bodies()[0].requestKey })])
+    })
+  })
+
+  describe('retiring a released predecessor', () => {
+    it('removes only the identity and checkpoint with that requestKey', async () => {
+      const keys: string[] = []
+      vi.mocked(fetch).mockImplementation(async (_input, init) => {
+        const body = JSON.parse(String(init?.body))
+        keys.push(body.requestKey)
+        throw new TypeError('Network response lost')
+      })
+      useAuthStore.getState().prepareSignupDraft('other-user@example.com')
+      await expect(useAuthStore.getState().startAnnualSignupPayment('abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG', 'btcpay', 'http://localhost:3000/signup/pending-payment', 'annual')).rejects.toThrow()
+      useAuthStore.getState().prepareSignupDraft('returning@example.com')
+      await expect(useAuthStore.getState().startAnnualSignupPayment('abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG', 'btcpay', 'http://localhost:3000/signup/pending-payment', 'annual')).rejects.toThrow()
+      sessionStorage.setItem('silentsuite-pending-crypto-recovery-context', JSON.stringify({ email: 'returning@example.com', requestKey: keys[1] }))
+      sessionStorage.setItem('silentsuite-pending-crypto-invoice', 'inv_old')
+      expect(persistedPaidSignupIdentities()).toHaveLength(2)
+
+      useAuthStore.getState().retirePaidSignupRecoveryIdentity(crypto.randomUUID())
+      expect(persistedPaidSignupIdentities()).toHaveLength(2)
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).toContain(keys[1])
+
+      useAuthStore.getState().retirePaidSignupRecoveryIdentity(keys[1])
+      expect(persistedPaidSignupIdentities()).toEqual([expect.objectContaining({ requestKey: keys[0] })])
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).toBeNull()
+      expect(sessionStorage.getItem('silentsuite-pending-crypto-recovery-context')).toBeNull()
+      expect(sessionStorage.getItem('silentsuite-pending-crypto-invoice')).toBeNull()
+      expect(useAuthStore.getState().pendingSignup?.paymentSessionRequestKey).toBeUndefined()
+
+      // An empty key never clears everything.
+      useAuthStore.getState().retirePaidSignupRecoveryIdentity('')
+      expect(persistedPaidSignupIdentities()).toHaveLength(1)
+    })
+
+    it('keeps a successor checkpoint held in memory when only the stale stored one matches', () => {
+      const staleKey = crypto.randomUUID()
+      const successorKey = crypto.randomUUID()
+      const email = 'successor@example.test'
+      sessionStorage.setItem('silentsuite-signup-redirect-state', JSON.stringify({
+        pendingSignup: { email, paymentSessionToken: 'S'.repeat(43), paymentSessionRequestKey: staleKey },
+        selectedInterval: 'annual', savedAt: Date.now(),
+      }))
+      useAuthStore.setState({ pendingSignup: { email, paymentSessionToken: 'N'.repeat(43), paymentSessionRequestKey: successorKey } })
+      // Storage is down while the successor is saved, so the stale checkpoint stays behind.
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
+      const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => { throw new Error('SecurityError') })
+      useAuthStore.getState().saveSignupStateForRedirect('annual')
+      setItem.mockRestore()
+      removeItem.mockRestore()
+      expect(useAuthStore.getState().signupRecoveryDurability).toBe('memory-only')
+
+      useAuthStore.getState().retirePaidSignupRecoveryIdentity(staleKey)
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).toBeNull()
+      expect(useAuthStore.getState().signupRecoveryDurability).toBe('memory-only')
+
+      // The successor is still there for the next publication to persist.
+      useAuthStore.getState().saveSignupStateForRedirect()
+      expect(sessionStorage.getItem('silentsuite-signup-redirect-state')).toContain(successorKey)
+    })
+  })
+})
+
+describe('desktop account admission', () => {
+  const auth = useAuthStore.getState
+  const email = 'fixture@example.com'
+  const session = 'mock-saved-session'
+  const whoami = '/api/v1/authentication/whoami/'
+  const proof = '/api/v1/billing/status-proof/'
+  const summary = '/subscription/summary'
+  const logout = '/api/v1/authentication/logout/'
+  let clock = Date.parse('2026-12-02T10:00:00Z')
+  let accountId: number
+  let fingerprint: string
+  let summaryResponse: () => Response | Promise<Response>
+  let syncRetryAfter: string | null
+  let calls: string[]
+
+  function complete(readOnly = false, status = 'active', hostedAccess = 'entitled') {
+    return Response.json({ contractVersion: 2, signup: 'complete', status, hostedAccess, readOnly, notice: null })
+  }
+
+  function storeAdmission(rememberDevice = true, id = accountId) {
+    markDesktopAdmission({ server: ETEBASE_SERVER_URL, accountId: String(id), rememberDevice, validatedAt: Date.now() })
+    if (rememberDevice) storedOnlyStore.etebase_session = session
+    else writeTabSession(session, JSON.stringify([ETEBASE_SERVER_URL, String(id)]), null, readLogoutGeneration())
+  }
+
+  function expectNoAdmission() {
+    expect(auth().isAuthenticated).toBe(false)
+    expect(auth().canWrite()).toBe(false)
+    expect(getAdmittedDesktopSession()).toBeNull()
+    expect(getSessionScope()).toBeNull()
+  }
+
+  beforeEach(() => {
+    desktopBuild.enabled = true
+    vi.useFakeTimers({ toFake: ['Date'] })
+    clock += 24 * 60 * 60 * 1000
+    vi.setSystemTime(clock)
+    localStorage.clear()
+    sessionStorage.clear()
+    releaseLogoutGeneration()
+    resetStore()
+    setSessionScope(null)
+    secureStore = {}
+    storedOnlyStore = {}
+    vi.mocked(secureSet).mockClear()
+    offlineQueueClearOtherAccounts.mockClear()
+    offlineQueueClearAll.mockClear()
+    accountId = 42
+    fingerprint = 'fingerprint-42'
+    summaryResponse = () => complete()
+    syncRetryAfter = null
+    calls = []
+    desktopCore.restoreSession.mockImplementation(async (serverUrl: string) => ({ serverUrl, authToken: 'mock-auth-token' }))
+    desktopCore.getAccountFingerprint.mockImplementation(() => fingerprint)
+    vi.mocked(fetch).mockReset().mockImplementation(async (input, init) => {
+      const url = new URL(String(input))
+      calls.push(url.pathname)
+      if (url.pathname.endsWith(whoami)) {
+        expect(init?.headers).toEqual({ Authorization: 'Token mock-auth-token' })
+        return Response.json({ id: accountId, username: email, loginVersion: 0 })
+      }
+      if (url.pathname === proof) {
+        expect(init?.method).toBe('POST')
+        expect(init?.headers).toEqual({ Authorization: 'Token mock-auth-token' })
+        if (syncRetryAfter) return new Response(null, { status: 429, headers: { 'Retry-After': syncRetryAfter } })
+        return Response.json({ statusProof: 'proof-' + calls.filter(path => path === proof).length })
+      }
+      if (url.pathname === summary) {
+        expect(url.origin).toBe(BILLING_API_URL)
+        expect(init?.method).toBe('POST')
+        expect(init?.credentials).toBe('omit')
+        expect(init?.headers).toEqual({ 'Content-Type': 'application/json' })
+        expect(JSON.parse(String(init?.body))).toEqual({
+          contractVersion: 2, statusProof: 'proof-' + calls.filter(path => path === proof).length,
+        })
+        return summaryResponse()
+      }
+      if (url.pathname.endsWith(logout)) return new Response(null, { status: 204 })
+      throw new Error('Unexpected request: ' + url.pathname)
+    })
+  })
+
+  afterEach(async () => {
+    desktopBuild.enabled = true
+    await auth().logout()
+    desktopBuild.enabled = false
+    vi.useRealTimers()
+  })
+
+  it('checks whoami before minting the proof and persists the admitted principal', async () => {
+    await auth().login(email, 'test password', undefined, true)
+    expect(calls).toEqual([whoami, proof, summary])
+    expect(auth().isAuthenticated).toBe(true)
+    expect(auth().canWrite()).toBe(true)
+    expect(auth().user).toMatchObject({ email, rememberDevice: true, etebasePrincipal: '42' })
+    expect(readDesktopAdmission()).toEqual({
+      server: ETEBASE_SERVER_URL, accountId: '42', rememberDevice: true, validatedAt: Date.now(),
+    })
+    expect(getAdmittedDesktopSession()?.fingerprint).toBe(fingerprint)
+    await auth().markOnboarded()
+    expect(calls).toEqual([whoami, proof, summary])
+  })
+
+  it.each([
+    ['no Billing row', 'unfinished', () => new Response(null, { status: 404 })],
+    ['unfinished Billing row', 'unfinished', () => Response.json({
+      contractVersion: 2, signup: 'incomplete', status: null, hostedAccess: null, readOnly: null, notice: null,
+    })],
+    ['Billing unavailable', 'billingUnavailable', () => new Response(null, { status: 503 })],
+    ['Billing fetch failure', 'billingUnavailable', () => Promise.reject(new TypeError('Failed to fetch'))],
+  ] as const)('keeps a first login signed out with %s and permits Check again', async (_name, issue, respond) => {
+    summaryResponse = respond
+    await auth().login(email, 'test password')
+    expectNoAdmission()
+    expect(secureSet).not.toHaveBeenCalled()
+    expect(offlineQueueClearOtherAccounts).not.toHaveBeenCalled()
+    expect(readDesktopAdmission()).toBeNull()
+    expect(auth().desktopAuthIssue).toBe(issue)
+    summaryResponse = () => complete()
+    expect(await auth().checkDesktopAccount()).toBe(true)
+    expect(auth().isAuthenticated).toBe(true)
+    expect(readDesktopAdmission()?.rememberDevice).toBe(false)
+  })
+
+  it.each([
+    ['a complete active account', 'active', 'entitled', false],
+    ['a complete card trial', 'trialing', 'entitled', false],
+    ['a live immediate trial after abandoned checkout', 'trialing', 'entitled', false],
+    ['an admin with an expired subscription', 'expired', 'unknown', false],
+    ['an expired paid account', 'expired', 'unknown', true],
+    ['an ended trial', 'trialing', 'trial_ended', true],
+  ] as const)('uses Billing readOnly directly for %s', async (_label, status, access, readOnly) => {
+    summaryResponse = () => complete(readOnly, status, access)
+    await auth().login(email, 'test password')
+    expect(auth().isAuthenticated).toBe(true)
+    expect(auth().user?.isAdmin).toBeUndefined()
+    expect(auth().isReadOnly()).toBe(readOnly)
+  })
+
+  it.each([true, false])('restores a previously verified principal when Billing is down (remembered %s)', async remembered => {
+    storeAdmission(remembered)
+    const nameKey = 'silentsuite-calendar-lists'
+    const storage = remembered ? localStorage : sessionStorage
+    storage.setItem(nameKey, 'fixture-names')
+    expect(tabScopedStateStorage.getItem(nameKey)).toBeNull()
+    summaryResponse = () => new Response(null, { status: 502 })
+    await auth().restoreSession()
+    expect(calls).toEqual([whoami, proof, summary])
+    expect(auth().isAuthenticated).toBe(true)
+    expect(auth().subscriptionStatus).toBe('billing_unavailable')
+    expect(auth().canWrite()).toBe(true)
+    expect(getAdmittedDesktopSession()?.savedSession).toBe(session)
+    expect(getSessionScope()).toBe(remembered ? 'device' : 'tab')
+    expect(tabScopedStateStorage.getItem(nameKey)).toBe('fixture-names')
+    expect(offlineQueueClearOtherAccounts).not.toHaveBeenCalled()
+  })
+
+  it('requires a new login after a temporary window closes', async () => {
+    storeAdmission(false)
+    sessionStorage.clear()
+    await auth().restoreSession()
+    expectNoAdmission()
+    expect(calls).toEqual([])
+  })
+
+  it('unlocks a stored principal with fresh credentials when the local session is gone', async () => {
+    storeAdmission()
+    delete storedOnlyStore.etebase_session
+    await auth().restoreSession()
+    expectNoAdmission()
+    expect(auth().desktopAuthIssue).toBe('unlockRequired')
+    summaryResponse = () => new Response(null, { status: 503 })
+    await auth().unlockEtebaseSession(email, 'test password')
+    expect(auth().subscriptionStatus).toBe('billing_unavailable')
+    expect(auth().canWrite()).toBe(true)
+    expect(calls).toEqual([whoami, proof, summary])
+  })
+
+  it('refuses another whoami id or embedded server before attaching anything', async () => {
+    storeAdmission(true, 99)
+    await auth().restoreSession()
+    expectNoAdmission()
+    expect(auth().desktopAuthIssue).toBe('accountMismatch')
+    expect(calls).toEqual([whoami])
+    desktopCore.restoreSession.mockResolvedValueOnce({ serverUrl: 'https://other.example.com', authToken: 'mock-auth-token' })
+    await auth().restoreSession()
+    expectNoAdmission()
+    expect(calls).toEqual([whoami])
+    expect(secureSet).not.toHaveBeenCalled()
+    expect(offlineQueueClearOtherAccounts).not.toHaveBeenCalled()
+  })
+
+  it('refuses another account at unlock and admits it only after the prior account is wiped', async () => {
+    await auth().login(email, 'test password')
+    expect(offlineQueueClearOtherAccounts).toHaveBeenLastCalledWith('fingerprint-42', expect.objectContaining({ accountFingerprint: 'fingerprint-42' }), expect.any(Function))
+    accountId = 43
+    fingerprint = 'fingerprint-43'
+    await auth().unlockEtebaseSession(email, 'test password')
+    expect(auth().desktopAuthIssue).toBe('accountMismatch')
+    expect(getAdmittedDesktopSession()?.fingerprint).toBe('fingerprint-42')
+    expect(offlineQueueClearOtherAccounts).toHaveBeenCalledTimes(1)
+    await auth().logout()
+    expect(offlineQueueClearAll).toHaveBeenCalledOnce()
+    await auth().login(email, 'test password')
+    expect(offlineQueueClearOtherAccounts).toHaveBeenLastCalledWith('fingerprint-43', expect.objectContaining({ accountFingerprint: 'fingerprint-43' }), expect.any(Function))
+    expect(getAdmittedDesktopSession()?.fingerprint).toBe('fingerprint-43')
+  })
+
+  it('coalesces overlapping triggers, waits for Retry-After, and retries with a new proof', async () => {
+    const held = deferredValue<Response>()
+    summaryResponse = () => held.promise
+    const login = auth().login(email, 'test password')
+    const check = auth().checkDesktopAccount()
+    const launch = auth().restoreSession()
+    held.resolve(new Response(null, { status: 429, headers: { 'Retry-After': '120' } }))
+    await Promise.all([login, check, launch])
+    expectNoAdmission()
+    expect(calls.filter(path => path === summary)).toHaveLength(1)
+    summaryResponse = () => complete()
+    await auth().checkDesktopAccount()
+    expect(calls.filter(path => path === proof)).toHaveLength(1)
+    vi.setSystemTime(Date.now() + 120_000)
+    expect(await auth().checkDesktopAccount()).toBe(true)
+    expect(calls.filter(path => path === proof)).toHaveLength(2)
+  })
+
+  it.each([true, false])('makes one fresh-proof retry on 401 (retry succeeds %s)', async accepted => {
+    vi.useRealTimers()
+    vi.useFakeTimers()
+    vi.setSystemTime(clock)
+    const firstSummary = deferredValue<void>()
+    let count = 0
+    summaryResponse = () => {
+      count += 1
+      if (count === 1) firstSummary.resolve()
+      return count === 2 && accepted ? complete() : new Response(null, { status: 401 })
+    }
+    const login = auth().login(email, 'test password')
+    await firstSummary.promise
+    await vi.advanceTimersByTimeAsync(1_099)
+    expect(calls).toEqual([whoami, proof, summary])
+    await vi.advanceTimersByTimeAsync(1)
+    await login
+    expect(calls).toEqual([whoami, proof, summary, proof, summary])
+    expect(auth().canWrite()).toBe(accepted)
+  })
+
+  it('honors Retry-After from the sync server before asking for another proof', async () => {
+    syncRetryAfter = '17'
+    await auth().login(email, 'test password')
+    expectNoAdmission()
+    expect(calls).toEqual([whoami, proof])
+    syncRetryAfter = null
+    vi.setSystemTime(clock + 16_999)
+    await auth().checkDesktopAccount()
+    expect(calls.filter(path => path === proof)).toHaveLength(1)
+    vi.setSystemTime(clock + 17_000)
+    expect(await auth().checkDesktopAccount()).toBe(true)
+    expect(calls.filter(path => path === proof)).toHaveLength(2)
+    expect(calls.filter(path => path === summary)).toHaveLength(1)
+  })
+
+  it('limits background checks to the six-hour cadence and coalesces wake triggers', async () => {
+    await auth().login(email, 'test password')
+    const checkAt = auth().desktopCheckAt!
+    vi.setSystemTime(checkAt - 1)
+    await auth().fetchSubscription()
+    expect(calls.filter(path => path === summary)).toHaveLength(1)
+    vi.setSystemTime(checkAt)
+    await Promise.all([auth().fetchSubscription(), auth().refreshSession(), auth().fetchSubscription()])
+    expect(calls.filter(path => path === summary)).toHaveLength(2)
+  })
+
+  it('logs out from Etebase and removes local admission and session material', async () => {
+    await auth().login(email, 'test password', undefined, true)
+    await auth().logout()
+    expect(calls).toEqual([whoami, proof, summary, logout])
+    expectNoAdmission()
+    expect(readDesktopAdmission()).toBeNull()
+    expect(storedOnlyStore.etebase_session).toBeUndefined()
+  })
+
+  it('does not publish an in-flight sign-in after logout', async () => {
+    const held = deferredValue<Response>()
+    summaryResponse = () => held.promise
+    const login = auth().login(email, 'test password')
+    await vi.waitFor(() => expect(calls).toContain(summary))
+    await auth().logout()
+    held.resolve(complete())
+    await login
+    expectNoAdmission()
+    expect(readDesktopAdmission()).toBeNull()
+    expect(secureSet).not.toHaveBeenCalled()
+  })
+
+  it('admits a custom server from whoami alone and skips Billing on refresh and logout', async () => {
+    await auth().login(email, 'test password', 'https://sync.example.com/etebase/')
+    expect(auth().user?.id).toBe('self-hosted')
+    expect(auth().canWrite()).toBe(true)
+    expect(getAdmittedDesktopSession()?.server).toBe('https://sync.example.com/etebase')
+    await auth().fetchSubscription()
+    await auth().logout()
+    expect(calls).toEqual(['/etebase' + whoami, '/etebase' + logout])
+  })
+
+  it('keeps the web cookie exchange and subscription paths outside desktop', async () => {
+    desktopBuild.enabled = false
+    vi.mocked(fetch).mockReset()
+      .mockResolvedValueOnce(Response.json({ id: 'web-account', rememberDevice: true }))
+      .mockResolvedValueOnce(Response.json({ status: 'active' }))
+    await auth().login(email, 'test password')
+    await auth().fetchSubscription()
+    expect(vi.mocked(fetch).mock.calls.map(([url, init]) => [String(url), init?.credentials])).toEqual([
+      [BILLING_API_URL + '/auth/token-exchange', 'include'],
+      [BILLING_API_URL + '/subscription', 'include'],
+    ])
   })
 })

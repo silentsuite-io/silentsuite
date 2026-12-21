@@ -188,7 +188,7 @@ export default function BitcoinPaymentPanel({
       </div>
 
       {status === 'settled' ? (
-        <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-center text-sm text-emerald-700 dark:text-emerald-300">
+        <div className="rounded-lg border border-success-500/30 bg-success-500/10 p-4 text-center text-sm text-success-700 dark:text-success-300">
           {settledMessage}
         </div>
       ) : status === 'expired' ? (
@@ -244,7 +244,7 @@ export default function BitcoinPaymentPanel({
         </div>
       ) : (
         <div className="flex flex-col items-center justify-center py-8">
-          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary))] border-t-transparent" />
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
           <p className="mt-3 text-sm text-[rgb(var(--muted))]">Loading cryptocurrency payment details...</p>
         </div>
       )}

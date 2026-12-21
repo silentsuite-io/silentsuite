@@ -1,12 +1,15 @@
 'use client'
 
 import { useCallback, useEffect, useRef } from 'react'
+import { useTranslations } from 'next-intl'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 
 export type RecurrenceScope = 'this' | 'this_and_future' | 'all'
 
 interface RecurrenceScopeDialogProps {
   /** 'edit' or 'delete' — affects wording and styling */
+  allowSingle?: boolean
+  allowSplit?: boolean
   mode: 'edit' | 'delete'
   /** Called with the chosen scope */
   onConfirm: (scope: RecurrenceScope) => void
@@ -14,32 +17,27 @@ interface RecurrenceScopeDialogProps {
   onCancel: () => void
 }
 
-const SCOPE_LABELS: Record<RecurrenceScope, string> = {
-  this: 'This event',
-  this_and_future: 'This and all future events',
-  all: 'All events',
-}
+// Message keys in the CalendarEditorScope namespace.
+const SCOPE_LABELS = {
+  this: 'thisEvent',
+  this_and_future: 'thisAndFuture',
+  all: 'allEvents',
+} as const satisfies Record<RecurrenceScope, string>
 
-const SCOPE_DESCRIPTIONS: Record<RecurrenceScope, Record<'edit' | 'delete', string>> = {
-  this: {
-    edit: 'Only modify this single occurrence',
-    delete: 'Only remove this single occurrence',
-  },
-  this_and_future: {
-    edit: 'Modify this and all future occurrences',
-    delete: 'Remove this and all future occurrences',
-  },
-  all: {
-    edit: 'Modify every occurrence of this event',
-    delete: 'Permanently delete all occurrences',
-  },
-}
+const SCOPE_DESCRIPTIONS = {
+  this: { edit: 'editThis', delete: 'deleteThis' },
+  this_and_future: { edit: 'editFuture', delete: 'deleteFuture' },
+  all: { edit: 'editAll', delete: 'deleteAll' },
+} as const satisfies Record<RecurrenceScope, Record<'edit' | 'delete', string>>
 
 export function RecurrenceScopeDialog({
   mode,
   onConfirm,
+  allowSingle = true,
+  allowSplit = true,
   onCancel,
 }: RecurrenceScopeDialogProps) {
+  const t = useTranslations('CalendarEditorScope')
   const containerRef = useRef<HTMLDivElement>(null)
 
   // Focus trap
@@ -62,8 +60,8 @@ export function RecurrenceScopeDialog({
   )
 
   const isDelete = mode === 'delete'
-  const title = isDelete ? 'Delete recurring event' : 'Edit recurring event'
-  const focusRing = 'focus:outline-none focus:ring-2 focus:ring-emerald-500/80 focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
+  const title = isDelete ? t('deleteTitle') : t('editTitle')
+  const focusRing = 'focus:outline-none focus:ring-2 focus:ring-emerald-500/[var(--accent-soft-alpha)] focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
 
   return (
     <>
@@ -84,12 +82,12 @@ export function RecurrenceScopeDialog({
               {title}
             </h3>
             <p className="mt-1 text-sm leading-relaxed text-[rgb(var(--muted))]">
-              This is a recurring event. Choose how broadly to {isDelete ? 'delete' : 'edit'} it.
+              {isDelete ? t('deleteDescription') : t('editDescription')}
             </p>
           </div>
 
           <div className="space-y-2 px-5 py-4">
-            {(['this', 'this_and_future', 'all'] as RecurrenceScope[]).map((scope) => (
+            {(['this', 'this_and_future', 'all'] as RecurrenceScope[]).filter(scope => (allowSingle || scope !== 'this') && (allowSplit || scope !== 'this_and_future')).map((scope) => (
               <button
                 key={scope}
                 onClick={() => handleScopeClick(scope)}
@@ -99,9 +97,9 @@ export function RecurrenceScopeDialog({
                     : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))]/60 text-[rgb(var(--foreground))] hover:border-emerald-500/40 hover:bg-[rgb(var(--surface))]'
                 }`}
               >
-                <span className="text-sm font-semibold">{SCOPE_LABELS[scope]}</span>
+                <span className="text-sm font-semibold">{t(SCOPE_LABELS[scope])}</span>
                 <span className="mt-0.5 text-xs leading-relaxed text-[rgb(var(--muted))]">
-                  {SCOPE_DESCRIPTIONS[scope][mode]}
+                  {t(SCOPE_DESCRIPTIONS[scope][mode])}
                 </span>
               </button>
             ))}
@@ -112,7 +110,7 @@ export function RecurrenceScopeDialog({
               onClick={onCancel}
               className={`rounded-full border border-[rgb(var(--border))] px-4 py-2 text-sm font-semibold text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] ${focusRing}`}
             >
-              Cancel
+              {t('cancel')}
             </button>
           </div>
         </div>

@@ -3,15 +3,22 @@ package io.silentsuite.sync.ui
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.ActivityNotFoundException
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.Context
 import android.content.DialogInterface
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.TextView
 import androidx.appcompat.widget.Toolbar
 import androidx.core.view.ViewCompat
@@ -30,6 +37,9 @@ import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.account.SyncLifecycleWindows
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import io.silentsuite.sync.ui.report.ProblemReportTransport
+import io.silentsuite.sync.ui.report.ReportProblemActivity
+import io.silentsuite.sync.ui.report.ReportProblemViewModel
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.utils.AndroidCompat
 import java.net.URI
@@ -42,12 +52,157 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class AccountDashboardRuntimeTest {
+    @Test
+    fun currentFailedServiceOpensReportWithExactPreviewAndExplicitLegacyFallback() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val launched = instrumentation.addMonitor(ReportProblemActivity::class.java.name, null, false)
+        val capturedEmail = AtomicReference<Intent>()
+        val emailMonitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_SENDTO || intent.data?.scheme != "mailto") return null
+                capturedEmail.set(Intent(intent))
+                return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+            }
+        }
+        instrumentation.addMonitor(emailMonitor)
+        val outgoing = CopyOnWriteArrayList<String>()
+        ReportProblemViewModel.detailedTransportForTest = { body ->
+            outgoing += body.toString(Charsets.UTF_8)
+            if (outgoing.size == 1) ProblemReportTransport.Result.INVALID else ProblemReportTransport.Result.ACCEPTED
+        }
+        try {
+            withDashboardAccount(beforeLaunch = { context, account ->
+                val store = SyncStatusStore(context)
+                val now = System.currentTimeMillis()
+                assertTrue(store.recordRequested(account, setOf(SyncStatusStore.Service.CALENDAR), "runtime-private-request", now - 1_000))
+                assertTrue(store.expireStale(account, SyncStatusStore.Service.CALENDAR, now,
+                    platformActive = false, platformPending = false, interruptionAfterMillis = 1))
+            }) { context, account, scenario ->
+                val dashboardRef = AtomicReference<AccountActivity>()
+                scenario.onActivity { activity ->
+                    dashboardRef.set(activity)
+                    val report = activity.findViewById<View>(R.id.caldav_report_failure)
+                    assertTrue(report.isShown)
+                    report.performClick()
+                }
+                val report = instrumentation.waitForMonitorWithTimeout(launched, 10_000) as ReportProblemActivity
+                try {
+                    waitUntil("focused report") { reportOnMain { report.hasWindowFocus() } }
+                    val preview = reportOnMain {
+                        val previewText = report.findViewById<TextView>(R.id.report_sync_preview).text.toString()
+                        assertTrue(previewText.startsWith("--- Sync context ---\n"))
+                        assertTrue(previewText.contains("\"service\": \"calendar\""))
+                        assertTrue(previewText.contains("\"request_started\": \"no\""))
+                        assertFalse(previewText.contains("runtime-private-request"))
+                        assertFalse(previewText.contains(account.name))
+                        assertEquals("", report.findViewById<EditText>(R.id.report_description).text.toString())
+                        report.findViewById<View>(R.id.report_send).performClick()
+                        previewText
+                    }
+                    waitUntil("relay validation rejection") {
+                        reportOnMain {
+                            report.findViewById<TextView>(R.id.report_status).text.toString() ==
+                                report.getString(R.string.report_sync_rejected)
+                        }
+                    }
+                    val attachment = preview.substringAfter('\n')
+                    assertTrue(outgoing.single().contains(",\"sync_context\":$attachment"))
+                    assertTrue(outgoing.single().contains("\"description\":\"(No description provided)\""))
+                    reportOnMain {
+                        val send = report.findViewById<View>(R.id.report_send)
+                        assertFalse(send.isEnabled)
+                        report.findViewById<View>(R.id.report_copy).performClick()
+                        val clipboard = requireNotNull(report.getSystemService(ClipboardManager::class.java))
+                        val copied = clipboard.primaryClip!!.getItemAt(0).text.toString()
+                        assertTrue(copied.contains("(No description provided)"))
+                        assertTrue(copied.endsWith(preview))
+                        report.findViewById<View>(R.id.report_email_instead).performClick()
+                        val email = capturedEmail.get().getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                        assertTrue(email.contains("(No description provided)"))
+                        assertTrue(email.endsWith(preview))
+                        report.findViewById<CheckBox>(R.id.report_include_sync_context).performClick()
+                        assertEquals(View.GONE, report.findViewById<View>(R.id.report_sync_preview).visibility)
+                        report.findViewById<View>(R.id.report_copy).performClick()
+                        assertFalse(clipboard.primaryClip!!.getItemAt(0).text.toString().contains(preview))
+                        report.findViewById<View>(R.id.report_email_instead).performClick()
+                        assertFalse(capturedEmail.get().getStringExtra(Intent.EXTRA_TEXT).orEmpty().contains(preview))
+                        assertTrue(send.isEnabled)
+                        send.performClick()
+                    }
+                    waitUntil("explicit legacy delivery") { outgoing.size == 2 }
+                    assertFalse(outgoing.last().contains("sync_context"))
+                    assertTrue(outgoing.last().contains("(No description provided)"))
+                } finally {
+                    reportOnMain { report.finish() }
+                    waitUntil("report activity destroyed") { reportOnMain { report.isDestroyed } }
+                }
+
+                val dashboard = dashboardRef.get()
+                val store = SyncStatusStore(context)
+                val service = SyncStatusStore.Service.CALENDAR
+                val retryAt = System.currentTimeMillis()
+                assertTrue(store.beginAttempt(account, service, "runtime-retry", retryAt, null))
+                assertTrue(store.recordSuccess(account, service, "runtime-retry", retryAt))
+                reportOnMain { dashboard.refresh() }
+                waitUntil("report action after recovery") {
+                    reportOnMain {
+                        val action = dashboard.findViewById<TextView>(R.id.caldav_report_failure)
+                        action.isShown && action.text.toString() == context.getString(R.string.report_recent_failure)
+                    }
+                }
+                val recoveredLaunch = instrumentation.addMonitor(ReportProblemActivity::class.java.name, null, false)
+                try {
+                    reportOnMain { dashboard.findViewById<View>(R.id.caldav_report_failure).performClick() }
+                    val recoveredReport =
+                        instrumentation.waitForMonitorWithTimeout(recoveredLaunch, 10_000) as ReportProblemActivity
+                    try {
+                        reportOnMain {
+                            val preview = recoveredReport.findViewById<TextView>(R.id.report_sync_preview).text.toString()
+                            assertTrue(preview.contains("\"failure\":"))
+                            assertTrue(preview.contains("\"reason\": \"interrupted\""))
+                            assertTrue(preview.contains("\"kind\": \"recovered\""))
+                            recoveredReport.findViewById<View>(R.id.report_clear_sync_history).performClick()
+                            assertFalse(recoveredReport.findViewById<View>(R.id.report_sync_preview).isShown)
+                        }
+                        assertEquals(SyncStatusStore.TerminalResult.SUCCESS, store.status(account, service).lastTerminalResult)
+                        assertEquals(2, outgoing.size)
+                    } finally {
+                        reportOnMain { recoveredReport.finish() }
+                        waitUntil("recovered report activity destroyed") { reportOnMain { recoveredReport.isDestroyed } }
+                    }
+                } finally {
+                    instrumentation.removeMonitor(recoveredLaunch)
+                }
+                reportOnMain { dashboard.refresh() }
+                waitUntil("recovered report action cleared") {
+                    reportOnMain { !dashboard.findViewById<View>(R.id.caldav_report_failure).isShown }
+                }
+            }
+        } finally {
+            instrumentation.removeMonitor(launched)
+            instrumentation.removeMonitor(emailMonitor)
+            ReportProblemViewModel.detailedTransportForTest = null
+        }
+    }
+
+    private fun <T> reportOnMain(block: () -> T): T {
+        val result = AtomicReference<Result<T>>()
+        val completed = CountDownLatch(1)
+        check(Handler(Looper.getMainLooper()).post {
+            result.set(runCatching(block))
+            completed.countDown()
+        })
+        assertTrue("Report main-thread action did not finish", completed.await(10, TimeUnit.SECONDS))
+        return result.get().getOrThrow()
+    }
+
     @Test fun requestedQueuedRunningSettlingAndTerminalStatesNeverFlashGenericAttention() {
         val phase = AtomicInteger(0)
         AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride =
@@ -502,20 +657,24 @@ class AccountDashboardRuntimeTest {
     }
 
     @Test fun futureLifecycleRebasesAndNearestDeadlineExpiresWithoutAnotherPlatformEvent() {
+        // A slow launch can outlast the interruption window before we observe the rebase.
+        val clock = AtomicLong(System.currentTimeMillis())
+        val windowMillis = 1_000L
+        AccountActivity.AccountInfoViewModel.lifecycleNowOverride = clock::get
         AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride =
-            io.silentsuite.sync.ui.account.SyncLifecycleWindows(interruptionAfterMillis = 1_000)
+            io.silentsuite.sync.ui.account.SyncLifecycleWindows(interruptionAfterMillis = windowMillis)
         try {
             withDashboardAccount(beforeLaunch = { context, account ->
                 val store = SyncStatusStore(context)
-                val now = System.currentTimeMillis()
-                assertTrue(store.recordRequested(account, setOf(SyncStatusStore.Service.CALENDAR), "future-request", now + 10_000))
+                assertTrue(store.recordRequested(account, setOf(SyncStatusStore.Service.CALENDAR), "future-request", clock.get() + 10_000))
             }) { context, account, scenario ->
                 // Production maintenance rebases before its ordinary loader, owns the nearest
                 // deadline, and expires durable evidence without refresh or a platform event.
                 scenario.onActivity { assertTrue(it.hasDeliveredAccountInfo) }
                 val rebased = SyncStatusStore(context).status(account, SyncStatusStore.Service.CALENDAR)
-                assertTrue(rebased.requestedAt != null && rebased.requestedAt!! <= System.currentTimeMillis())
+                assertEquals(clock.get(), rebased.requestedAt)
                 assertFalse(rebased.lastFailureCategory == SyncStatusStore.FailureCategory.INTERRUPTED)
+                clock.addAndGet(windowMillis)
                 waitUntil("ViewModel no-event interruption") {
                     SyncStatusStore(context).status(account, SyncStatusStore.Service.CALENDAR)
                         .lastFailureCategory == SyncStatusStore.FailureCategory.INTERRUPTED
@@ -533,6 +692,7 @@ class AccountDashboardRuntimeTest {
                 }
             }
         } finally {
+            AccountActivity.AccountInfoViewModel.lifecycleNowOverride = null
             AccountActivity.AccountInfoViewModel.lifecycleWindowsOverride = null
         }
     }
@@ -659,6 +819,7 @@ class AccountDashboardRuntimeTest {
                 // Exercise all three Open actions within this test's existing ActivityScenario.
                 // The previous nested fixtures created and removed two extra accounts and launched
                 // two additional Activities, increasing API 29 instrumentation memory pressure.
+                val beforeClick = System.currentTimeMillis()
                 scenario.onActivity { activity ->
                     val calendarOpen = activity.findViewById<View>(R.id.caldav_open)
                     val contactsOpen = activity.findViewById<View>(R.id.carddav_open)
@@ -672,18 +833,42 @@ class AccountDashboardRuntimeTest {
                 }
 
                 assertEquals(3, launched.size)
-                assertEquals(Intent.ACTION_MAIN, launched[0].action)
-                assertTrue(launched[0].selector?.hasCategory(Intent.CATEGORY_APP_CALENDAR) == true)
+                val today = requireNotNull(launched[0].data)
+                val millis = requireNotNull(today.lastPathSegment).toLong()
+                assertEquals(Intent.ACTION_VIEW, launched[0].action)
+                assertEquals("content://com.android.calendar/time/$millis", today.toString())
+                assertTrue(millis in beforeClick..System.currentTimeMillis())
+                assertNull(launched[0].component)
+                assertNull(launched[0].getPackage())
                 assertEquals(Intent.ACTION_MAIN, launched[1].action)
                 assertTrue(launched[1].selector?.hasCategory(Intent.CATEGORY_APP_CONTACTS) == true)
                 assertEquals("org.tasks", launched[2].getPackage())
 
-                AccountActivity.dashboardExternalAppLauncherOverride = {
-                    throw android.content.ActivityNotFoundException()
+                for (selectorMissing in listOf(false, true)) {
+                    launched.clear()
+                    AccountActivity.dashboardExternalAppLauncherOverride = { intent ->
+                        launched += Intent(intent)
+                        if (intent.action == Intent.ACTION_VIEW || selectorMissing) throw ActivityNotFoundException()
+                    }
+                    scenario.onActivity { it.findViewById<View>(R.id.caldav_open).performClick() }
+                    assertEquals(listOf(Intent.ACTION_VIEW, Intent.ACTION_MAIN), launched.map { it.action })
+                    assertEquals(Intent.ACTION_MAIN, launched[1].selector?.action)
+                    assertTrue(launched[1].selector?.hasCategory(Intent.CATEGORY_APP_CALENDAR) == true)
+                    if (!selectorMissing) {
+                        scenario.onActivity { activity ->
+                            val message = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
+                            assertFalse(message?.text?.toString() == activity.getString(R.string.dashboard_open_app_unavailable))
+                        }
+                    }
                 }
-                // The production click handler must absorb ActivityNotFoundException rather
-                // than crashing the account dashboard. Snackbar rendering is owned by UI tests.
-                scenario.onActivity { it.findViewById<View>(R.id.caldav_open).performClick() }
+                waitUntil("calendar app unavailable message") {
+                    var rendered = false
+                    scenario.onActivity { activity ->
+                        rendered = activity.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)
+                            ?.text?.toString() == activity.getString(R.string.dashboard_open_app_unavailable)
+                    }
+                    rendered
+                }
 
                 // Recreate the same Activity with no launchable Tasks app instead of creating a
                 // second account fixture. Calendar and Contacts remain available; Tasks is hidden.

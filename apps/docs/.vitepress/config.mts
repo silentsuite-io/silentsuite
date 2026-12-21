@@ -54,6 +54,8 @@ export default defineConfig({
               link: '/user-guide/notes',
               items: [{ text: 'What the Server Sees', link: '/user-guide/notes-server-sees' }],
             },
+            { text: 'External Sharing', link: '/user-guide/external-sharing' },
+            { text: 'Connected Calendars', link: '/user-guide/connected-calendars' },
             { text: 'How Encryption Works', link: '/user-guide/encryption-explained' },
             { text: 'FAQ', link: '/user-guide/faq' },
             { text: 'Reporting a Problem', link: '/user-guide/reporting-a-problem' },
@@ -91,9 +93,20 @@ export default defineConfig({
             { text: 'Requirements', link: '/self-hosting/requirements' },
             { text: 'Quick Start', link: '/self-hosting/quick-start' },
             { text: 'Manual Setup', link: '/self-hosting/manual-setup' },
+            { text: 'Mutual TLS', link: '/self-hosting/mtls' },
             { text: 'Using NetBird', link: '/self-hosting/netbird' },
             { text: 'Configuration', link: '/self-hosting/configuration' },
             { text: 'Admin Dashboard', link: '/self-hosting/admin-dashboard' },
+          ],
+        },
+        {
+          text: 'Home Server Apps',
+          items: [
+            { text: 'Umbrel', link: '/self-hosting/umbrel' },
+            { text: 'CasaOS and ZimaOS', link: '/self-hosting/casaos' },
+            { text: 'Dokploy', link: '/self-hosting/dokploy' },
+            { text: 'YunoHost', link: '/self-hosting/yunohost' },
+            { text: 'Synology, QNAP, OpenMediaVault and Portainer', link: '/self-hosting/nas' },
           ],
         },
         {
@@ -123,11 +136,11 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/silent-suite/silentsuite' },
+      { icon: 'github', link: 'https://github.com/silentsuite-io/silentsuite' },
     ],
 
     editLink: {
-      pattern: 'https://github.com/silent-suite/silentsuite/edit/main/apps/docs/:path',
+      pattern: 'https://github.com/silentsuite-io/silentsuite/edit/main/apps/docs/:path',
       text: 'Edit this page on GitHub',
     },
 

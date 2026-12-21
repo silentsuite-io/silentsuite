@@ -1,5 +1,7 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
+import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, ChevronDown, ExternalLink, Loader2 } from 'lucide-react'
 import { resolveTimeZone, parseVCalendar, parseICalDateValue } from '@silentsuite/core'
@@ -13,10 +15,13 @@ import { importSourceKeys } from '@/app/lib/google-import/source-key'
 import { RECONCILE_FAILED_MESSAGE, serverImportSourceKeys } from '@/app/lib/google-import/reconcile'
 import type { GoogleCalendarImport } from '@/app/lib/google-import/importer'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
+import { canWriteCollection } from '@/app/lib/collection-access'
 import { DEFAULT_CALENDAR_COLORS, useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
+import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import type { ImportIncompleteError } from '@/app/lib/import-outcome'
+import { importOutcome, startImportReport } from '@/app/lib/import-report'
 
 function isImportIncomplete(err: unknown): err is ImportIncompleteError {
   return err instanceof Error && err.name === 'ImportIncompleteError'
@@ -160,13 +165,19 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
   const [groups, setGroups] = useState<CalendarImportGroup[]>([])
   const [importMode, setImportMode] = useState<ImportMode>('single')
   const [error, setError] = useState<string | null>(null)
+  // The message of a save that failed: only that message, not a file or choice problem, offers a report.
+  const [failedSave, setFailedSave] = useState<string | null>(null)
+  const failSave = useCallback((message: string) => {
+    setError(message)
+    setFailedSave(message)
+  }, [])
   const [todoWarning, setTodoWarning] = useState<string | null>(null)
   const [providerNotice, setProviderNotice] = useState<string | null>(null)
   const [isImporting, setIsImporting] = useState(false)
   const [importedCount, setImportedCount] = useState<number | null>(null)
   const [openAccordion, setOpenAccordion] = useState<string | null>(null)
   const importEvents = useCalendarStore((s) => s.importEvents)
-  const listedCalendars = useCalendarListStore((s) => s.calendars)
+  const listedCalendars = useShownCalendars()
   const managedCalendarIds = useManagedBirthdayCalendarIds()
   // A managed Birthdays calendar is generated from contacts and is never an import target.
   const calendars = useMemo(
@@ -192,9 +203,10 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
       if (selectedCalendarId !== '') setSelectedCalendarId('')
       return
     }
+    // A saved default that is not offered falls back to the first calendar this account can write to.
     const fallbackId = calendars.some((cal) => cal.id === defaultCalendarId)
       ? defaultCalendarId
-      : calendars[0]!.id
+      : (calendars.find(canWriteCollection) ?? calendars[0]!).id
     if (!calendars.some((cal) => cal.id === selectedCalendarId)) {
       setSelectedCalendarId(fallbackId)
     }
@@ -285,12 +297,15 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
     if (totalEvents === 0) return
     setIsImporting(true)
     setError(null)
+    // One report row for the whole action, whatever the number of files and calendars.
+    const report = startImportReport('calendar')
     let importGroups = groups
     if (hasProviderUnits(groups)) {
       // Read the server first: a save whose acknowledgement was lost is there, though not shown here.
       const onServer = await serverImportSourceKeys('calendar')
       if (!onServer) {
-        setError(RECONCILE_FAILED_MESSAGE)
+        report.finish('not_saved')
+        failSave(RECONCILE_FAILED_MESSAGE)
         setIsImporting(false)
         return
       }
@@ -298,6 +313,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
       importGroups = withoutImported(groups, known).groups
     }
     if (importGroups.length === 0) {
+      report.finish('saved')
       setGroups([])
       setProviderNotice('Everything listed was already imported.')
       setIsImporting(false)
@@ -330,7 +346,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
             continue
           }
           try {
-            saved += await importEvents(group.events.map((event) => vEventToImportEvent(event, calendarId)))
+            saved += await importEvents(group.events.map((event) => vEventToImportEvent(event, calendarId)), report.facts)
           } catch (err) {
             if (isImportIncomplete(err)) {
               const unsavedPositions = new Set(err.unsaved)
@@ -345,13 +361,15 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
             }
           }
         }
+        // An unexpected error before anything was saved stays unrecorded, as a refused import does.
+        if (!genericFailure || saved > 0) report.finish(importOutcome(saved, unsaved, uncertain))
         if (remaining.length === 0) {
           setImportedCount(saved)
           onImportComplete(saved)
           return
         }
         setGroups(remaining)
-        setError(genericFailure
+        failSave(genericFailure
           ? 'An error occurred while importing events. Please try again.'
           : incompleteImportMessage(saved, unsaved, uncertain, unconfirmedCalendar))
         return
@@ -363,11 +381,13 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
           setError('Choose or create a calendar to import into.')
           return
         }
-        const count = await importEvents(allEvents.map((event) => vEventToImportEvent(event, selectedCalendarId)))
+        const count = await importEvents(allEvents.map((event) => vEventToImportEvent(event, selectedCalendarId)), report.facts)
+        report.finish('saved')
         setImportedCount(count)
         onImportComplete(count)
       } catch (err) {
         if (!isImportIncomplete(err)) throw err
+        report.finish(importOutcome(err.saved, err.unsaved.length, err.uncertain))
         // Keep only the original events that were not acknowledged, in their own files.
         const unsavedPositions = new Set(err.unsaved)
         let position = 0
@@ -375,14 +395,14 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
           .map((group) => ({ ...group, events: group.events.filter(() => unsavedPositions.has(position++)) }))
           .filter((group) => group.events.length > 0)
         setGroups(remaining)
-        setError(incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain, null))
+        failSave(incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain, null))
       }
     } catch {
-      setError('An error occurred while importing events. Please try again.')
+      failSave('An error occurred while importing events. Please try again.')
     } finally {
       setIsImporting(false)
     }
-  }, [createCollection, groups, importEvents, importMode, onImportComplete, selectedCalendarId, totalEvents])
+  }, [createCollection, groups, importEvents, importMode, onImportComplete, selectedCalendarId, totalEvents, failSave])
 
   const handleCreateCalendar = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('calendar', name, color)
@@ -404,7 +424,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
         </h2>
       )}
       {/* Platform instructions */}
-      <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
+      {!isIOSStore && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
         {PLATFORM_INSTRUCTIONS.map((platform) => (
           <div key={platform.name}>
             <button
@@ -439,7 +459,7 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
             )}
           </div>
         ))}
-      </div>
+      </div>}
 
       {/* A lone file left by a one-per-file retry keeps its own destination, so the selector stays hidden for it. */}
       {(importMode === 'single' || groups.length === 0) && (
@@ -454,16 +474,19 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
 
       <FileDropZone accept=".ics" onFiles={handleFiles} disabled={isImporting} />
 
-      <GoogleImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Google', result)} onError={setError} />
+      {!isIOSStore && <GoogleImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Google', result)} onError={setError} />}
 
-      <MicrosoftImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Microsoft', result)} onError={setError} />
+      {!isIOSStore && <MicrosoftImportButton kind="calendar" disabled={isImporting} onLoaded={(result) => handleProviderLoaded('Microsoft', result)} onError={setError} />}
 
       {providerNotice && (
         <p className="rounded-md bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--muted))]">{providerNotice}</p>
       )}
 
       {error && (
-        <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-400">{error}</p>
+        <div>
+          <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-400">{error}</p>
+          {error === failedSave && <ReportFailureLink code="import_failed" newTab />}
+        </div>
       )}
 
       {todoWarning && (
@@ -471,9 +494,9 @@ export default function CalendarImport({ onImportComplete, heading }: CalendarIm
       )}
 
       {importedCount !== null && (
-        <div className="flex flex-col items-center gap-3 rounded-lg bg-[rgb(var(--primary))]/10 p-6">
-          <CheckCircle2 className="h-10 w-10 text-[rgb(var(--primary-text))]" />
-          <p className="text-sm font-medium text-[rgb(var(--primary-text))]">
+        <div className="flex flex-col items-center gap-3 rounded-lg bg-[rgb(var(--success))]/10 p-6">
+          <CheckCircle2 className="h-10 w-10 text-[rgb(var(--success-text))]" />
+          <p className="text-sm font-medium text-[rgb(var(--success-text))]">
             {importedCount} events imported
           </p>
         </div>

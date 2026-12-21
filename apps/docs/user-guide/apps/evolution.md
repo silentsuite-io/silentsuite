@@ -43,7 +43,7 @@ See the [EteSync GNOME guide](https://www.etesync.com/guides/gnome-evolution/) f
 3. Enter your **username** (email address).
 4. Tick **"Look up for an EteSync account"**.
 5. Click **Next**.
-6. Enter your **password**.
+6. Enter your **SilentSuite account password**.
 7. For self-hosted servers: click **Advanced Options** and enter your server URL (e.g. `https://sync.your-domain.com`). For the hosted service, enter `https://server.silentsuite.io`.
 8. Click **Next** > **Finish**.
 
@@ -68,7 +68,7 @@ If the native module is not available for your distribution, you can use the [DA
 3. Enter your username.
 4. Click **Advanced Options** > set server to `http://localhost:37358/`.
 5. Tick **"Look up for a CalDAV/CardDAV server"**, untick other options.
-6. Click **Look Up** and enter your account password.
+6. Click **Look Up** and enter your Bridge DAV password.
 
 ## Troubleshooting
 
@@ -83,4 +83,4 @@ ls /usr/lib/evolution/modules/ | grep etesync
 
 ### Authentication fails
 
-Double-check your username and password. Remember that your account password is also your encryption key -- it must be entered exactly.
+Use your SilentSuite account email for either setup. For the native EteSync module, enter your **SilentSuite account password**. For CalDAV or CardDAV through Bridge, enter your **Bridge DAV password**.

@@ -15,10 +15,11 @@ from unittest.mock import MagicMock
 
 import pytest
 from etebase import etebase_python
-from playhouse.sqlite_ext import SqliteExtDatabase
+from peewee import SqliteDatabase
 
 from silentsuite_bridge.local_cache import (
     _ensure_cache_tables,
+    CollectionIntegrityError,
     Etebase,
     SessionSuperseded,
     db,
@@ -58,7 +59,7 @@ def _idle_page(stoken, *, memberships=False):
 
 class _World:
     def __init__(self, tmp_path):
-        self.database = SqliteExtDatabase(
+        self.database = SqliteDatabase(
             str(tmp_path / "isolation.sqlite"), pragmas={"foreign_keys": 1}
         )
         db.database_proxy.initialize(self.database)
@@ -170,6 +171,49 @@ def _assert_private(caplog):
     assert all(record.exc_info is None for record in caplog.records)
 
 
+def test_collection_acknowledges_uploaded_envelope_and_preserves_item_cursor(tmp_path):
+    world = _World(tmp_path)
+    row = world.collection(HEALTHY)
+    row.dirty = row.new = row.deleted = True
+    row.stoken = "old-collection-token"
+    row.local_stoken = "item-pull-token"
+    row.save()
+    uploaded_collection = world.store.load(row.eb_col)
+    uploaded_envelope = b"after-upload"
+    world.col_mgr.cache_save.side_effect = lambda _: uploaded_envelope
+
+    world.service.push_collection_list()
+
+    updated = world.collection(HEALTHY)
+    world.col_mgr.upload.assert_called_once_with(uploaded_collection, None)
+    uploaded_collection.delete.assert_called_once_with()
+    assert updated.eb_col == uploaded_envelope
+    assert updated.stoken == uploaded_collection.stoken
+    assert updated.local_stoken == "item-pull-token"
+    assert (updated.dirty, updated.new, updated.deleted) == (False, False, True)
+
+
+def test_collection_acknowledgement_preserves_concurrent_edit(tmp_path):
+    world = _World(tmp_path)
+    row = world.collection(HEALTHY)
+    row.dirty = True
+    row.save()
+    newer_envelope = b"edited-during-upload"
+
+    def edit_during_upload(_col, _options):
+        models.CollectionEntity.update(eb_col=newer_envelope).where(
+            models.CollectionEntity.id == row.id
+        ).execute()
+
+    world.col_mgr.upload.side_effect = edit_during_upload
+
+    world.service.push_collection_list()
+
+    updated = world.collection(HEALTHY)
+    assert updated.dirty
+    assert updated.eb_col == newer_envelope
+
+
 def test_read_only_collection_with_pending_edit_does_not_stop_others(
     tmp_path, caplog
 ):
@@ -194,6 +238,26 @@ def test_read_only_collection_with_pending_edit_does_not_stop_others(
     assert "Collection sync failed; other collections continue (PermissionDenied)" in (
         caplog.text
     )
+    _assert_private(caplog)
+
+
+def test_collection_failing_integrity_check_does_not_stop_others(tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    world = _World(tmp_path)
+    pending = world.pending_edit(BROKEN)
+    world.store.load(world.rows[BROKEN].eb_col).verify.return_value = False
+    world.queue_remote_event(HEALTHY, "remote-new", "s1")
+
+    with pytest.raises(CollectionIntegrityError):
+        world.service.sync()
+
+    assert "remote-new" in {row.remote_uid for row in world.items(HEALTHY)}
+    assert world.collection(HEALTHY).local_stoken == "s1"
+    kept = models.ItemEntity.get_by_id(pending.id)
+    assert kept.dirty is True
+    assert kept.eb_item == pending.eb_item
+    world.item_mgrs[BROKEN].transaction.assert_not_called()
+    world.item_mgrs[BROKEN].list.assert_not_called()
     _assert_private(caplog)
 
 

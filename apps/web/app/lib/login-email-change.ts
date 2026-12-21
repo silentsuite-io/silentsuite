@@ -10,9 +10,11 @@ import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isCustomServer, isSelfHosted } from '@/app/lib/self-hosted'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { secureGetSessionWithIdentity, secureRemoveIfEqual, secureSet } from '@/app/lib/secure-storage'
-import { isSessionIdentity, type SessionIdentity } from '@/app/lib/session-scope'
+import type { SessionIdentity } from '@/app/lib/session-scope'
+import { fetchWhoami, serverBase } from '@/app/lib/sync-session-identity'
 import { useAuthStore, type User } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { mfaErrorFrom, mfaErrorFromSdk, reauthFailure, type MfaError, type MfaFactor, type ReauthFailure } from '@/app/lib/mfa'
 
 /** Same canonical form as the rest of the web app's email handling. */
 export function normalizeLoginEmail(email: string): string {
@@ -34,24 +36,6 @@ export function isHostedAccount(user: User | null | undefined): user is User {
   if (isSelfHosted || !user || user.id === 'self-hosted') return false
   const stored = storedServerUrl()
   return stored !== undefined && !isCustomServer(stored ?? undefined)
-}
-
-function serverBase(serverUrl: string | null | undefined): string {
-  return (serverUrl || ETEBASE_SERVER_URL).replace(/\/+$/, '')
-}
-
-/** The server's current identity for `token`, or null (older server, dead token, network). */
-async function fetchWhoami(serverUrl: string, token: string): Promise<SessionIdentity | null> {
-  try {
-    const res = await fetch(`${serverBase(serverUrl)}/api/v1/authentication/whoami/`, {
-      headers: { Authorization: 'Token ' + token },
-    })
-    if (!res.ok) return null
-    const body: unknown = await res.json()
-    return isSessionIdentity(body) ? { id: body.id, loginVersion: body.loginVersion, username: body.username } : null
-  } catch {
-    return null
-  }
 }
 
 /**
@@ -89,6 +73,11 @@ export async function verifySessionPrincipal(savedSession: string, principal: st
 }
 
 let identitySync: Promise<void> | null = null
+
+/** Join an existing lookup without starting a request for each reminder refresh. */
+export function pendingLoginIdentity() {
+  return identitySync
+}
 
 /**
  * Ask the server who the saved session belongs to and, when allowed by
@@ -158,6 +147,10 @@ export type LoginEmailRequestResult =
   | 'sent' | 'rejected' | 'unknown'
   | 'unavailable' | 'invalid-email' | 'same-email' | 'wrong-password'
   | 'rate-limited' | 'try-again' | 'account-changed' | 'failed'
+  /** A 2FA answer (code needed, wrong code, lockout with its wait, unavailable). */
+  | { mfa: MfaError }
+  /** The password check was refused (429) or got no answer: nothing is known about the password. */
+  | { reauth: Extract<ReauthFailure, { kind: 'rate-limited' | 'unreachable' }> }
 
 function problemCode(body: unknown): string | null {
   if (!body || typeof body !== 'object') return null
@@ -173,7 +166,7 @@ function problemCode(body: unknown): string | null {
  * sends the confirmation link to the new address. The fresh session is always
  * logged out again.
  */
-export async function requestLoginEmailChange(newEmail: string, password: string): Promise<LoginEmailRequestResult> {
+export async function requestLoginEmailChange(newEmail: string, password: string, mfa?: MfaFactor): Promise<LoginEmailRequestResult> {
   const user = useAuthStore.getState().user
   if (!isHostedAccount(user)) return 'failed'
   const epoch = getAccountEpoch()
@@ -187,25 +180,41 @@ export async function requestLoginEmailChange(newEmail: string, password: string
 
   const core = await import('@silentsuite/core')
   let fresh: Awaited<ReturnType<typeof core.logIn>> | null = null
+  let signer: Awaited<ReturnType<typeof core.logIn>> | null = null
   try {
     try {
       fresh = await core.logIn(ETEBASE_SERVER_URL, username, password)
+      signer = fresh
     } catch (err) {
-      const message = err instanceof Error ? err.message.toLowerCase() : ''
-      return message.includes('401') || message.includes('unauthorized') || message.includes('wrong') || message.includes('password')
-        ? 'wrong-password'
-        : 'failed'
+      // With 2FA on, mfa_required means the password is right. The sign-in is
+      // not finished; this session signs instead, with the code the user gave
+      // (a code works once, so it cannot also finish the sign-in).
+      const mfaError = mfaErrorFromSdk(err)
+      if (mfaError && !core.isMfaRequiredError(err)) return { mfa: mfaError }
+      if (core.isMfaRequiredError(err)) {
+        if (!mfa) return { mfa: mfaError ?? { kind: 'required' } }
+        signer = useEtebaseStore.getState().account as typeof signer
+        if (!signer?.authToken) return 'failed'
+      } else {
+        const failure = reauthFailure(err)
+        if (failure.kind === 'rate-limited' || failure.kind === 'unreachable') return { reauth: failure }
+        return failure.kind
+      }
     }
-    if (!current()) return 'account-changed'
-    const signed = await core.signLoginEmailChange(fresh, email)
-    const serverRes = await fetch(`${serverBase(fresh.serverUrl)}/api/v1/billing/login-email/request/`, {
+    if (!current() || !signer) return 'account-changed'
+    const signed = await core.signLoginEmailChange(signer, email, mfa)
+    const serverRes = await fetch(`${serverBase(signer.serverUrl)}/api/v1/billing/login-email/request/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/msgpack', Authorization: 'Token ' + fresh.authToken },
+      headers: { 'Content-Type': 'application/msgpack', Authorization: 'Token ' + signer.authToken },
       body: core.encodeLoginEmailChangeRequest(signed) as BodyInit,
     })
     const serverBody: unknown = await serverRes.json().catch(() => null)
     if (!serverRes.ok) {
       const code = problemCode(serverBody)
+      if (code?.startsWith('mfa_')) {
+        const { methods } = (serverBody ?? {}) as { methods?: unknown }
+        return { mfa: mfaErrorFrom(serverRes.status, code, serverRes.headers.get('Retry-After'), methods) }
+      }
       if (serverRes.status === 429) return 'rate-limited'
       if (serverRes.status === 503 || code === 'try_again') return 'try-again'
       if (code === 'same_destination') return 'same-email'

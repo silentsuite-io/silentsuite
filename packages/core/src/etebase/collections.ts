@@ -1,6 +1,14 @@
 import * as Etebase from 'etebase';
 
+import { admitCollections } from './collection-key-pins.js';
+import { EXTERNAL_CALDAV_TYPE } from './external-caldav-wire.js';
+import { COLLECTION_TYPE_SHARING_APPROVALS } from './constants.js';
+import { SyncReadTimeoutError } from './sync.js';
+
 import type { ItemMeta } from './types.js';
+
+// Internal collections reach only a listing of their own type, even when a server returns them in another.
+const INTERNAL_TYPES = new Set<string>([EXTERNAL_CALDAV_TYPE, COLLECTION_TYPE_SHARING_APPROVALS]);
 
 export interface CollectionMeta {
   name: string;
@@ -52,12 +60,14 @@ export interface ItemListResponse {
 }
 
 /**
- * Create a new collection of the given type.
+ * Create a new collection of the given type. Its key is pinned before upload,
+ * so a later listing must present the key created here.
  */
 export async function createCollection(
   account: Etebase.Account,
   collectionType: string,
   meta: CollectionMeta,
+  beforeDispatch?: () => void,
 ): Promise<Etebase.Collection> {
   const collectionManager = account.getCollectionManager();
   const collection = await collectionManager.create(
@@ -70,6 +80,8 @@ export async function createCollection(
     },
     '',
   );
+  await admitCollections(account, [collection]);
+  beforeDispatch?.();
   await collectionManager.upload(collection);
   return collection;
 }
@@ -78,17 +90,45 @@ export async function createCollection(
 const MAX_COLLECTION_LIST_PAGES = 1000;
 
 /**
- * List all collections of a given type, following every server page.
- * Throws rather than returning a partial list if paging cannot complete.
+ * List one type or group several types, following every server page.
+ * Throws rather than returning a partial list if paging cannot complete, and
+ * throws CollectionKeyPinError if any collection's key fails its pin.
+ * With `pageTimeoutMs`, a page that has not settled by then fails the whole listing
+ * (SyncReadTimeoutError); its late response is ignored and nothing is admitted.
  */
+export function listCollections(
+  account: Etebase.Account, collectionType: string[], options?: { pageTimeoutMs?: number },
+): Promise<Map<string, Etebase.Collection[]>>;
+export function listCollections(
+  account: Etebase.Account, collectionType: string, options?: { pageTimeoutMs?: number },
+): Promise<Etebase.Collection[]>;
 export async function listCollections(
   account: Etebase.Account,
-  collectionType: string,
-): Promise<Etebase.Collection[]> {
+  collectionType: string | string[],
+  options?: { pageTimeoutMs?: number },
+): Promise<Etebase.Collection[] | Map<string, Etebase.Collection[]>> {
   const collectionManager = account.getCollectionManager();
-  let response = await collectionManager.list(collectionType);
+  const listPage = async (stoken?: string) => {
+    const request = stoken === undefined
+      ? collectionManager.list(collectionType)
+      : collectionManager.list(collectionType, { stoken });
+    const timeoutMs = options?.pageTimeoutMs;
+    if (!timeoutMs) return request;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([request, new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new SyncReadTimeoutError()), timeoutMs);
+      })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  let response = await listPage();
   // Later pages win so a tombstone replaces the live copy seen on an earlier page.
   const byUid = new Map<string, Etebase.Collection>();
+  // Every collection the server returned, including tombstones and memberships
+  // removed on a later page, is checked against the pins: their keys still count.
+  const seen: Etebase.Collection[] = [...response.data];
   for (const collection of response.data) byUid.set(collection.uid, collection);
   const seenStokens = new Set<string>();
   let pages = 1;
@@ -105,21 +145,51 @@ export async function listCollections(
       throw new Error('Collection list returned a repeated stoken');
     }
     seenStokens.add(stoken);
-    response = await collectionManager.list(collectionType, { stoken });
+    response = await listPage(stoken);
+    seen.push(...response.data);
     for (const collection of response.data) byUid.set(collection.uid, collection);
+    for (const removed of response.removedMemberships ?? []) byUid.delete(removed.uid);
   }
-  return [...byUid.values()].filter((collection) => !(collection as any).isDeleted);
+  await admitCollections(account, seen);
+  if (Array.isArray(collectionType)) {
+    const groups = new Map<string, Etebase.Collection[]>();
+    for (const type of collectionType) groups.set(type, []);
+    for (const collection of byUid.values()) {
+      if (collection.isDeleted) continue;
+      const type = collection.getCollectionType();
+      if (INTERNAL_TYPES.has(type)) {
+        groups.get(type)?.push(collection);
+        continue;
+      }
+      // list_multi returns untyped memberships for every filter. The SDK may
+      // still infer a type from legacy metadata, so check the membership itself.
+      if (collection.encryptedCollection.serialize().collectionType == null) {
+        for (const group of groups.values()) group.push(collection);
+      } else {
+        const group = groups.get(type);
+        if (!group) throw new Error('Unexpected collection type in listing');
+        group.push(collection);
+      }
+    }
+    return groups;
+  }
+  return [...byUid.values()].filter((collection) => {
+    const type = collection.getCollectionType?.();
+    return !collection.isDeleted && (type === collectionType || !INTERNAL_TYPES.has(type ?? ''));
+  });
 }
 
 /**
- * Get a single collection by UID.
+ * Get a single collection by UID, refused if its key fails its pin.
  */
 export async function getCollection(
   account: Etebase.Account,
   collectionUid: string,
 ): Promise<Etebase.Collection> {
   const collectionManager = account.getCollectionManager();
-  return await collectionManager.fetch(collectionUid);
+  const collection = await collectionManager.fetch(collectionUid);
+  await admitCollections(account, [collection]);
+  return collection;
 }
 
 /**
@@ -129,6 +199,7 @@ export async function updateCollectionMeta(
   account: Etebase.Account,
   collection: Etebase.Collection,
   meta: CollectionMetaUpdate,
+  beforeDispatch?: () => void,
 ): Promise<Etebase.Collection> {
   const collectionManager = account.getCollectionManager();
   const currentMeta = (collection as any).getMeta?.() ?? {};
@@ -146,6 +217,7 @@ export async function updateCollectionMeta(
     (collection as any).meta = nextMeta;
   }
 
+  beforeDispatch?.();
   await collectionManager.upload(collection);
   return collection;
 }
@@ -173,15 +245,18 @@ export async function createItem(
   collection: Etebase.Collection,
   content: string,
   meta?: ItemMeta,
+  beforeDispatch?: () => void,
 ): Promise<Etebase.Item> {
   const collectionManager = account.getCollectionManager();
   const itemManager = collectionManager.getItemManager(collection);
   const item = await prepareItem(itemManager, content, meta);
+  beforeDispatch?.();
   await itemManager.batch([item]);
   return item;
 }
 
-async function prepareItem(itemManager: Etebase.ItemManager, content: string, meta?: ItemMeta): Promise<Etebase.Item> {
+/** Prepare an encrypted item locally so a caller can reuse its identity and revision. */
+export async function prepareItem(itemManager: Etebase.ItemManager, content: string, meta?: ItemMeta): Promise<Etebase.Item> {
   const item = await itemManager.create(toEtebaseItemMeta(meta ?? {}), content);
   // Ensure meta.name is set for bridge/EteSync compatibility.
   const itemMeta = item.getMeta();
@@ -199,11 +274,13 @@ export async function listItems(
   account: Etebase.Account,
   collection: Etebase.Collection,
   stoken?: string | null,
+  limit?: number,
 ): Promise<ItemListResponse> {
   const collectionManager = account.getCollectionManager();
   const itemManager = collectionManager.getItemManager(collection);
   const response = await itemManager.list({
     stoken: stoken ?? undefined,
+    ...(limit === undefined ? {} : { limit }),
   });
   return {
     items: response.data,
@@ -221,6 +298,7 @@ export async function updateItem(
   item: Etebase.Item,
   content: string,
   meta?: ItemMeta,
+  beforeDispatch?: () => void,
 ): Promise<Etebase.Item> {
   const collectionManager = account.getCollectionManager();
   const itemManager = collectionManager.getItemManager(collection);
@@ -229,6 +307,7 @@ export async function updateItem(
     await item.setMeta(mergedItemMeta(item.getMeta?.(), meta));
   }
   await item.setContent(content);
+  beforeDispatch?.();
   await itemManager.batch([item]);
   return item;
 }
@@ -349,15 +428,17 @@ export async function reconcileScopedCalendarItems(
   account: Etebase.Account,
   collection: Etebase.Collection,
   attempt: ScopedCalendarItems,
-): Promise<SavedScopedCalendarItems | { kind: 'retry' | 'unconfirmed' }> {
-  const [master, copy] = await Promise.all([
-    fetchItemFresh(account, collection, attempt.master.uid),
-    fetchItemFresh(account, collection, attempt.copy.uid),
-  ]);
+): Promise<SavedScopedCalendarItems | { kind: 'retry' | 'conflict' | 'unconfirmed' }> {
+  // Read the copy after the master so a transaction between reads cannot look like
+  // a changed master with an absent copy.
+  const master = await fetchItemFresh(account, collection, attempt.master.uid);
+  const copy = await fetchItemFresh(account, collection, attempt.copy.uid);
   if (master && !master.isDeleted && master.etag === attempt.master.etag
     && copy && !copy.isDeleted && copy.etag === attempt.copy.etag) return { kind: 'saved', master, copy };
-  if (master && !master.isDeleted && savedRevisionOf(master) === attempt.baseRevision && copy === null) {
-    return { kind: 'retry' };
+  if (master && !master.isDeleted && copy === null) {
+    const revision = savedRevisionOf(master);
+    if (revision === attempt.baseRevision) return { kind: 'retry' };
+    if (revision && master.etag !== attempt.master.etag) return { kind: 'conflict' };
   }
   return { kind: 'unconfirmed' };
 }

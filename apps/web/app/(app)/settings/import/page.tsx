@@ -1,11 +1,13 @@
 'use client'
 
 import { useState, useCallback } from 'react'
+import { PageToast } from '@/app/components/Toast'
 import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
 import CalendarImport from '@/app/components/import/CalendarImport'
 import TaskImport from '@/app/components/import/TaskImport'
 import ContactImport from '@/app/components/import/ContactImport'
-import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
+import { useManagedBirthdayCalendarIds } from '@/app/lib/birthday-calendar/session'
+import { useShownCalendars } from '@/app/lib/birthday-calendar/shown'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useTaskStore } from '@/app/stores/use-task-store'
@@ -34,7 +36,8 @@ function pluralize(count: number, singular: string, plural = `${singular}s`): st
 }
 
 function ManageImportedDataSection({ showToast }: { showToast: (message: string) => void }) {
-  const calendars = useCalendarListStore((s) => s.calendars)
+  const shownCalendars = useShownCalendars()
+  const managedCalendarIds = useManagedBirthdayCalendarIds()
   const events = useCalendarStore((s) => s.events)
   const taskLists = useTaskListStore((s) => s.lists)
   const tasks = useTaskStore((s) => s.tasks)
@@ -43,7 +46,8 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
   const deleteCollection = useEtebaseStore((s) => s.deleteCollection)
   const deleteItemsInCollection = useEtebaseStore((s) => s.deleteItemsInCollection)
 
-  const calendarRows: DataCollectionRow[] = calendars.map((calendar) => ({
+  // A Birthdays calendar (active or retired) is never offered for clearing or deleting.
+  const calendarRows: DataCollectionRow[] = shownCalendars.filter((calendar) => !managedCalendarIds.includes(calendar.id)).map((calendar) => ({
     id: calendar.id,
     name: calendar.name,
     color: calendar.color,
@@ -244,16 +248,16 @@ export default function ImportPage() {
       </section>
 
       {/* Toast notifications */}
-      <div className="fixed bottom-4 right-4 z-50 space-y-2">
+      {toasts.length > 0 && <PageToast>
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className="animate-in slide-in-from-bottom-2 rounded-lg bg-emerald-700 px-4 py-3 text-sm font-medium text-white shadow-lg"
+            className="self-end max-sm:self-stretch animate-in slide-in-from-bottom-2 rounded-lg bg-success-700 px-4 py-3 text-sm font-medium text-white shadow-lg"
           >
             {toast.message}
           </div>
         ))}
-      </div>
+      </PageToast>}
     </div>
   )
 }

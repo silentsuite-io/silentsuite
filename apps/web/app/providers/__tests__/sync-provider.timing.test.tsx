@@ -6,10 +6,11 @@ import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 
 const activityOutcome = vi.hoisted(() => vi.fn())
-vi.mock('@/app/lib/sync-activity', () => ({ recordSyncOutcome: activityOutcome, recordActivity: vi.fn() }))
+vi.mock('@/app/lib/sync-activity', () => ({ recordSyncOutcome: activityOutcome, recordActivity: vi.fn(), recordWebHistoryFailure: vi.fn() }))
 const order: string[] = []
 
 const syncStoreMock = vi.hoisted(() => ({
+  isOnline: true,
   initializeSync: vi.fn(() => {
     order.push('initializeSync')
     return vi.fn()
@@ -19,7 +20,7 @@ const syncStoreMock = vi.hoisted(() => ({
   setError: vi.fn((error: string | null) => order.push(`setError:${error ?? 'null'}`)),
   setPartialLoad: vi.fn((partial: boolean, count = 0) => order.push(`setPartialLoad:${partial}:${count}`)),
   replayOfflineQueue: vi.fn(async () => 0),
-  simulateSyncCycle: vi.fn(() => order.push('simulateSyncCycle')),
+  simulateSyncCycle: vi.fn((..._args: unknown[]): boolean => { order.push('simulateSyncCycle'); return true }),
 }))
 
 type DomainKey = 'calendar' | 'tasks' | 'contacts' | 'notes'
@@ -130,6 +131,7 @@ vi.mock('@/app/lib/privacy-safe-errors', () => ({
 vi.mock('@/app/lib/sync-timing', () => timingMock)
 
 vi.mock('@/app/stores/use-sync-store', () => ({
+  replayAfterEngineRecovery: vi.fn(async () => 0),
   useSyncStore: Object.assign(
     (selector: (state: typeof syncStoreMock) => unknown) => selector(syncStoreMock),
     { getState: () => syncStoreMock },
@@ -203,7 +205,7 @@ describe('SyncProvider timing instrumentation', () => {
     syncStoreMock.simulateSyncCycle.mockClear()
     etebaseMock.state.domainLoadState = { tasks: 'loaded', contacts: 'loaded', calendar: 'loaded', notes: 'loaded', preferences: 'unknown' }
     etebaseMock.state.accountFingerprint = null
-    etebaseMock.state.syncEngine = null
+    etebaseMock.state.syncEngine = { getStatus: () => 'synced' }
     etebaseMock.state.initialize.mockImplementation(etebaseMock.defaultInitialize)
     etebaseMock.state.fetchAllItems.mockImplementation(async (type: DomainKey) => {
       order.push(`fetchAllItems:${type}`)
@@ -464,6 +466,8 @@ describe('SyncProvider timing instrumentation', () => {
   })
 
   it('publishes an existing error when Retry attaches a recovered engine', async () => {
+    etebaseMock.state.syncEngine = null
+    etebaseMock.state.accountFingerprint = 'test-account'
     etebaseMock.state.onStatusChange.mockReturnValueOnce(null as never)
     renderProvider()
     await waitFor(() => expect(etebaseMock.subscribe).toHaveBeenCalledTimes(1))
@@ -474,6 +478,76 @@ describe('SyncProvider timing instrumentation', () => {
     expect(syncStoreMock.setSyncStatus).toHaveBeenLastCalledWith('error')
     expect(syncStoreMock.setLastSynced).not.toHaveBeenCalled()
     expect(syncStoreMock.setError).toHaveBeenLastCalledWith('Sync error occurred')
+  })
+
+  it('lengthens automatic discovery retries after consecutive failures and stops once discovery recovers', async () => {
+    vi.useFakeTimers()
+    try {
+      etebaseMock.state.syncEngine = null
+      etebaseMock.state.accountFingerprint = 'test-account'
+      renderProvider()
+      // Settle startup without moving the clock (vi.waitFor would advance fake time).
+      for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0)
+      expect(etebaseMock.subscribe).toHaveBeenCalledTimes(1)
+      expect(syncStoreMock.simulateSyncCycle).not.toHaveBeenCalled()
+
+      // Each background attempt returns at once with no engine: a prompt failure.
+      for (const [attempt, delay] of [30_000, 60_000, 120_000, 240_000, 300_000, 300_000].entries()) {
+        await vi.advanceTimersByTimeAsync(delay - 1)
+        expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(attempt)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(attempt + 1)
+        expect(syncStoreMock.simulateSyncCycle).toHaveBeenLastCalledWith('background-recovery')
+      }
+
+      etebaseMock.state.syncEngine = { getStatus: () => 'synced' }
+      etebaseMock.subscribe.mock.calls[0]![0](etebaseMock.state)
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(6)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['busy', 'offline'] as const)('does not lengthen the discovery retry when a tick is skipped while %s', async (skip) => {
+    vi.useFakeTimers()
+    // Like the store: an attempt is skipped while offline or while a refresh is running.
+    let refreshing = false
+    syncStoreMock.simulateSyncCycle.mockImplementation(() => syncStoreMock.isOnline && !refreshing)
+    try {
+      etebaseMock.state.syncEngine = null
+      etebaseMock.state.accountFingerprint = 'test-account'
+      renderProvider()
+      for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(0)
+      expect(syncStoreMock.simulateSyncCycle).not.toHaveBeenCalled()
+
+      // A manual refresh is still running at 30 s and fails at 31 s, or the browser is offline until 31 s.
+      await vi.advanceTimersByTimeAsync(29_000)
+      if (skip === 'busy') refreshing = true
+      else syncStoreMock.isOnline = false
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1_000)
+      refreshing = false
+      syncStoreMock.isOnline = true
+
+      // The skipped tick keeps the 30 s delay: the next attempt runs at 60 s, not 90 s.
+      await vi.advanceTimersByTimeAsync(28_999)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(2)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenLastCalledWith('background-recovery')
+
+      // That attempt ran and failed, so the following one waits 60 s.
+      await vi.advanceTimersByTimeAsync(59_999)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(syncStoreMock.simulateSyncCycle).toHaveBeenCalledTimes(3)
+    } finally {
+      syncStoreMock.isOnline = true
+      syncStoreMock.simulateSyncCycle.mockImplementation(() => { order.push('simulateSyncCycle'); return true })
+      vi.useRealTimers()
+    }
   })
 
   it('keeps an older refresh from advancing the last success time after a failed poll', async () => {

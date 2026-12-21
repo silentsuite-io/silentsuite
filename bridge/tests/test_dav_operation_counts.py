@@ -438,16 +438,16 @@ def test_uid_conflict_uses_rendered_uid_after_older_write(dav_world):
 
 
 def test_cache_creation_sets_explicit_five_second_timeout(dav_world, monkeypatch, tmp_path):
-    import playhouse.sqlite_ext
+    import peewee
 
-    original = playhouse.sqlite_ext.SqliteExtDatabase.__init__
+    original = peewee.SqliteDatabase.__init__
     observed = []
 
     def create(database, *args, **kwargs):
         observed.append(kwargs.get("timeout"))
         original(database, *args, **kwargs)
 
-    monkeypatch.setattr(playhouse.sqlite_ext.SqliteExtDatabase, "__init__", create)
+    monkeypatch.setattr(peewee.SqliteDatabase, "__init__", create)
     try:
         database, initialized = local_cache._init_cache_database(str(tmp_path / "separate.sqlite"))
         assert initialized
@@ -488,9 +488,10 @@ def test_current_cache_schema_upgrades_without_changing_legacy_data(dav_world, t
     legacy.close()
     service = local_cache.Etebase.__new__(local_cache.Etebase)
     service.username = "legacy@example.test"
+    service.server_identity = local_cache.cache_server_identity(None)
     upgraded = None
     try:
-        service._init_db(str(path))
+        service._init_db(str(path), adopt_legacy=True)
         upgraded = service._database
         assert models.Config.get().db_version == 1
         assert models.CollectionEntity.get_by_id(1).eb_col == b"\x01\x02"
@@ -511,3 +512,31 @@ def test_current_cache_schema_upgrades_without_changing_legacy_data(dav_world, t
         if upgraded is not None and not upgraded.is_closed():
             upgraded.close()
         local_cache.db.database_proxy.initialize(dav_world.database)
+
+
+@pytest.mark.parametrize("count", [8, 24])
+def test_sequential_new_puts_read_each_item_once(dav_world, monkeypatch, count):
+    world = dav_world
+    world.add_collection()
+    decodes = []
+    original_init = local_cache.Item.__init__
+
+    def counted_init(self, *args, **kwargs):
+        decodes[-1] += 1
+        original_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(local_cache.Item, "__init__", counted_init)
+    with hash_work(world.database, monkeypatch) as counts:
+        for index in range(count):
+            decodes.append(0)
+            response = world.request("PUT", f"/{USERNAME}/contacts/import-{index}.vcf",
+                                     _vcard(f"import-{index}", "Imported"))
+            assert response.status == 201, response
+    # The UID check reads only items it has not seen, so cost per PUT stays flat.
+    assert max(decodes) <= 8, decodes
+    assert decodes[-1] <= decodes[1] + 1, decodes
+    # The content proof still hashes the collection before and after each write.
+    assert counts["passes"] == 2 * count, counts
+    assert models.ItemEntity.select().count() == count
+    duplicate = world.request("PUT", f"/{USERNAME}/contacts/again.vcf", _vcard("import-0", "Again"))
+    assert duplicate.status == 409 and b"no-uid-conflict" in duplicate.body

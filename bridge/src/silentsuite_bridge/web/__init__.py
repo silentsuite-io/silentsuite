@@ -17,13 +17,16 @@ import logging
 import secrets
 import threading
 import time
-from collections import deque
+import urllib.parse
+from collections import OrderedDict, deque
+from dataclasses import dataclass
 
 from radicale.web import BaseWeb
 
-from .. import config
+from .. import activity, config, etebase_transport, sync_reports
+from ..local_cache import CacheServerIdentityError
 from ..privacy_logging import bounded_exception_class
-from ..radicale.creds import Credentials
+from ..radicale.creds import CREDENTIALS_LOCK, Credentials
 from . import report as _report
 
 logger = logging.getLogger("silentsuite-bridge.web")
@@ -40,13 +43,6 @@ REAUTH_REQUIRED_TEXT = (
 # Shown next to Sync Now when a sync cannot start.
 SYNC_NO_ACCOUNT_TEXT = "Sign in to an account first."
 SYNC_NOT_RUNNING_TEXT = "Sync isn't running yet. Try again in a moment, or restart the bridge."
-
-# Shown under the Birthdays buttons on each account card (#738).
-BIRTHDAYS_BUTTONS_HELP_TEXT = (
-    "The dashboard does not show whether the Birthdays calendar is on for this account. "
-    "Turn on adds it, or updates it from your contacts. "
-    "Turn off removes the generated birthdays; your own events are kept."
-)
 
 # Global sync log (thread-safe deque)
 _sync_log = deque(maxlen=50)
@@ -67,19 +63,86 @@ _sync_request_retention = 100
 _sync_request_terminal_ttl = 300
 # Process-local token protects localhost dashboard POSTs from cross-site form/script submissions.
 _dashboard_csrf_token = secrets.token_urlsafe(32)
+_report_failures = {}
+_report_forms = OrderedDict()
+_report_activity_forms = OrderedDict()
+_report_clear_controls = OrderedDict()
+_report_handles_lock = threading.Lock()
+_REPORT_HANDLE_LIMIT = 128
+_REPORT_CLEAR_LIFETIME = 3600
+
+
+@dataclass(frozen=True)
+class ReportFailure:
+    marker: str
+    observation: sync_reports.Observation
+    recovered_at: float | None = None
+
+
+@dataclass(frozen=True)
+class ReportSelection:
+    user: str
+    owner: sync_reports.Owner
+    expires: float
+    context: dict | None = None
+
+
+def _remember_report_selection(registry, selection):
+    key = secrets.token_urlsafe(24)
+    with _report_handles_lock:
+        now = time.time()
+        for stale in [key for key, value in registry.items() if value.expires <= now]:
+            del registry[stale]
+        registry[key] = selection
+        if len(registry) > _REPORT_HANDLE_LIMIT:
+            registry.popitem(last=False)
+    return key
+
+
+def _get_report_selection(registry, key):
+    if not isinstance(key, str):
+        return None
+    with _report_handles_lock:
+        selection = registry.get(key)
+        if selection is not None and time.time() >= selection.expires:
+            del registry[key]
+            return None
+        return selection
+
+
+def _selection_current(selection):
+    return (
+        selection is not None
+        and time.time() < selection.expires
+        and sync_reports.is_current(selection.user, selection.owner)
+    )
+
 
 
 def _json_response(status, payload):
     return (
         status,
-        {"Content-Type": "application/json"},
+        {"Content-Type": "application/json", "Cache-Control": "no-store"},
         json.dumps(payload).encode(),
     )
 
 
 def _has_valid_csrf(environ):
     token = environ.get("HTTP_X_SILENTSUITE_CSRF", "")
-    return bool(token) and hmac.compare_digest(token, _dashboard_csrf_token)
+    return isinstance(token, str) and token.isascii() and hmac.compare_digest(token, _dashboard_csrf_token)
+
+
+def _management_page(body):
+    return (
+        200,
+        {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            "Content-Security-Policy": "frame-ancestors 'none'",
+            "Referrer-Policy": "no-referrer",
+        },
+        body.encode("utf-8"),
+    )
 
 
 def _sync_request_status(request_id):
@@ -505,18 +568,28 @@ def _csrf_error():
 
 
 def _read_json_body(environ):
-    content_length = int(environ.get("CONTENT_LENGTH", 0) or 0)
-    body = environ["wsgi.input"].read(content_length) if content_length else b""
     try:
+        content_length = int(environ.get("CONTENT_LENGTH", 0) or 0)
+        if content_length < 0:
+            raise ValueError("Negative request length")
+        if content_length > 64 * 1024:
+            return None, _json_response(413, {"error": "Management request is too large"})
+        body = environ["wsgi.input"].read(content_length) if content_length else b""
+        if len(body) != content_length:
+            raise ValueError("Incomplete request")
         return json.loads(body), None
-    except (json.JSONDecodeError, ValueError):
+    except (TypeError, ValueError):
         return None, _json_response(400, {"error": "Invalid JSON"})
 
 
 def _account_mutation_response(action, result):
+    from ..accounts import SERVER_LOGOUT_PENDING
+
     if action == "logout":
         if result.existed:
             message = f"Logged out {result.username}. Local bridge cache was kept."
+            if result.server_logout == "pending":
+                message += " " + SERVER_LOGOUT_PENDING
             log_sync_event("info", "Logged out configured account")
         else:
             message = f"No configured account found for {result.username}; nothing changed."
@@ -526,11 +599,17 @@ def _account_mutation_response(action, result):
             "username": result.username,
             "existed": result.existed,
             "syncStopped": result.sync_stopped,
+            "serverLogout": result.server_logout,
             "message": message,
         })
 
     if result.existed:
-        if result.cache_cleanup == "deferred":
+        if result.cache_cleanup == "deferred" and not result.credentials_deleted:
+            # A signed-out account's cache, or a server credential kept for the retry:
+            # no "credentials were deleted" claim.
+            message = f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
+            log_message = "Removed account; cache cleanup deferred"
+        elif result.cache_cleanup == "deferred":
             message = (
                 f"Removed {result.username}. Credentials were deleted, but local "
                 "cache cleanup is deferred until the active sync exits."
@@ -542,6 +621,8 @@ def _account_mutation_response(action, result):
         else:
             message = f"Removed {result.username}. No local bridge cache rows were found for this account."
             log_message = "Removed account with no cache rows"
+        if result.server_logout == "pending":
+            message += " " + SERVER_LOGOUT_PENDING
         log_sync_event("info", log_message)
     else:
         message = f"No configured account found for {result.username}; nothing changed."
@@ -553,13 +634,31 @@ def _account_mutation_response(action, result):
         "syncStopped": result.sync_stopped,
         "cacheCleared": result.cache_cleared,
         "cacheCleanup": result.cache_cleanup,
+        "serverLogout": result.server_logout,
         "message": message,
     })
 
 
+def _handle_birthdays_state_request(environ):
+    """Read-only Birthdays calendar state of one configured account: on, off or unknown."""
+    query = urllib.parse.parse_qs(environ.get("QUERY_STRING", ""), keep_blank_values=True)
+    values = query.get("username") or [""]
+    username = values[0].strip() if len(values) == 1 else ""
+    if not username:
+        return _json_response(400, {"error": "Account username is required"})
+    try:
+        from .. import birthdays
+
+        state = birthdays.birthdays_state(username)
+    except Exception as exc:  # noqa: BLE001 - never reveal account or request details
+        logger.warning("Birthdays state check failed (%s)", bounded_exception_class(exc))
+        state = None
+    if state not in ("on", "off"):
+        state = "unknown"
+    return _json_response(200, {"state": state})
+
+
 def _handle_birthdays_request(environ):
-    if config.EXPERIMENTAL_BIRTHDAYS is not True:
-        return _json_response(404, {"error": "The experimental Birthdays calendar is turned off in settings"})
     data, error_response = _read_json_body(environ)
     if error_response:
         return error_response
@@ -614,37 +713,49 @@ def _handle_account_mutation(environ, action):
     return _account_mutation_response(action, result)
 
 
-def _handle_account_login(environ):
+def _handle_account_login(environ, mfa_step=False):
     data, error_response = _read_json_body(environ)
     if error_response:
         return error_response
     if not isinstance(data, dict):
         return _json_response(400, {"error": "JSON object is required"})
 
+    from .. import auth_browser
+
+    if mfa_step and data.get("cancel"):
+        auth_browser.cancel_sign_in(data.get("attempt"))
+        return _json_response(200, {"ok": True, "cancelled": True})
     email = (data.get("email") or "").strip()
     password = data.get("password") or ""
     # A blank field means "use the default for new sign-ins"; an explicit
     # server is passed through unchanged.
     server_url = (data.get("serverUrl") or "").strip() or config.new_sign_in_server_url()["value"]
-    if not email or not password:
+    if not mfa_step and (not email or not password):
         return _json_response(400, {"error": "Email and password are required"})
 
     try:
-        from ..auth_browser import AuthenticationError, authenticate_and_store_account
+        from ..auth_browser import AuthenticationError
         from ..radicale.storage import refresh_sync_thread
 
-        result = authenticate_and_store_account(email, password, server_url)
+        if mfa_step:
+            result = auth_browser.continue_sign_in(data.get("attempt"), data.get("method"), data.get("code"))
+        else:
+            result = auth_browser.sign_in(email, password, server_url)
     except AuthenticationError as exc:
         logger.warning(
             "Dashboard account sign-in failed (%s)",
             bounded_exception_class(exc),
         )
         return _json_response(401, {"error": str(exc)})
+    except CacheServerIdentityError as exc:
+        return _json_response(400, {"error": str(exc)})
     except ValueError:
         return _json_response(400, {"error": "Invalid account settings"})
     except Exception:
         logger.warning("Dashboard account sign-in failed")
         return _json_response(500, {"error": "Account sign-in failed"})
+    if isinstance(result, auth_browser.PendingMfa):
+        return _json_response(200, {"mfaRequired": True, "attempt": result.attempt, "error": result.error})
 
     sync_started = True
     message = "Account added or re-authenticated. The bridge will start syncing it now."
@@ -661,13 +772,16 @@ def _handle_account_login(environ):
 
     log_sync_event("info", "Account added or re-authenticated")
     logger.info("Account added or re-authenticated")
-    return _json_response(200, {
+    response = {
         "ok": True,
         "username": result.username,
         "serverUrl": result.server_url,
         "syncStarted": sync_started,
         "message": message,
-    })
+    }
+    if result.dav_password is not None:
+        response["davPassword"] = result.dav_password
+    return _json_response(200, response)
 
 
 # Set per request by the desktop app's own server only (a WSGI environ key that
@@ -721,11 +835,17 @@ def log_sync_event(event_type, message):
     })
 
 
-def update_status(state, error=None, collections=None, account=None, scope=None):
+def update_status(state, error=None, collections=None, account=None, scope=None, sync_failure=None):
     """Update the bridge status."""
     with _bridge_status_lock:
         now = time.strftime("%Y-%m-%d %H:%M:%S")
         if account:
+            if state == "error" and sync_failure is not None:
+                _report_failures[account] = ReportFailure(secrets.token_urlsafe(24), sync_failure)
+            elif state != "connected" or (
+                (failure := _report_failures.get(account)) is not None and failure.recovered_at is None
+            ):
+                _report_failures.pop(account, None)
             account_states = _bridge_status.setdefault("account_states", {})
             account_state = account_states.setdefault(account, {})
             account_state["state"] = state
@@ -777,6 +897,7 @@ def update_status(state, error=None, collections=None, account=None, scope=None)
 def forget_account_status(account):
     """Remove one account's in-memory dashboard status."""
     with _bridge_status_lock:
+        _report_failures.pop(account, None)
         account_collections = _bridge_status.setdefault("collections_by_account", {})
         account_collections.pop(account, None)
         account_states = _bridge_status.setdefault("account_states", {})
@@ -814,7 +935,7 @@ def _account_fingerprint(creds, username):
     try:
         from etebase import Account, Client, pretty_fingerprint
 
-        account = Account.restore(Client("silentsuite-bridge", server_url), stored_session, None)
+        account = etebase_transport.restore(Account, Client, server_url, stored_session, offline=True)
         return pretty_fingerprint(account.get_invitation_manager().pubkey)
     except Exception as exc:
         logger.warning(
@@ -1060,6 +1181,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             outline: none;
         }
         .login-panel details { margin-bottom: 12px; }
+        .client-cert-status { font-size: 13px; margin: -4px 0 4px; }
+        .client-cert-status a { color: #4ade80; text-decoration: none; }
+        .client-cert-status .when-configured { color: #4ade80; }
+        .client-cert-status .when-configured,
+        .client-cert-status.configured .when-missing { display: none; }
+        .client-cert-status.configured .when-configured { display: inline; }
         .login-panel summary {
             color: #888;
             cursor: pointer;
@@ -1107,6 +1234,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             margin-bottom: 20px;
             font-size: 14px;
         }
+        .error-banner a { color: inherit; text-decoration: underline; }
     </style>
 </head>
 <body>
@@ -1134,12 +1262,21 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 <span class="info-value" id="syncIntervalValue">{{SYNC_INTERVAL_DISPLAY}}</span>
             </div>
 
-            <div class="url-section">
+            <div class="url-section" id="accountManagement">
                 <div class="section-title-row">
                     <h3>Configured Accounts</h3>
                     <button id="addAccountBtn" class="account-action-btn primary">Add / Re-authenticate Account</button>
                 </div>
                 <div id="accountActionStatus" class="account-action-status" role="status"></div>
+                <div id="davPasswordResult" class="login-panel" hidden>
+                    <h4>Save your DAV password</h4>
+                    <p>Save this password now and use it in your calendar and contacts apps. The bridge only shows it when it is generated.</p>
+                    <div class="fingerprint-row">
+                        <code id="davPassword"></code>
+                        <button type="button" class="copy-btn" onclick="copy(event, 'davPassword')">Copy</button>
+                        <button type="button" class="account-action-btn" onclick="finishDavPassword()">Done</button>
+                    </div>
+                </div>
                 <div id="dashboardLoginPanel" class="login-panel {{LOGIN_PANEL_CLASS}}" data-required="{{LOGIN_REQUIRED}}">
                     <h4>{{LOGIN_TITLE}}</h4>
                     <p>{{LOGIN_COPY}}</p>
@@ -1151,11 +1288,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         <details>
                             <summary>Advanced</summary>
                             <label for="dashboardServerUrl">Server URL</label>
-                            <input type="url" id="dashboardServerUrl" name="serverUrl" value="{{SERVER_URL}}" placeholder="https://server.silentsuite.io">
+                            <input type="url" id="dashboardServerUrl" name="serverUrl" value="{{SERVER_URL}}" placeholder="https://server.silentsuite.io" oninput="scheduleClientCertificateCheck()">
+                            <p id="dashboardClientCert" class="client-cert-status"><span class="when-configured">Client certificate configured for this server</span><a class="when-missing" href="https://docs.silentsuite.io/self-hosting/mtls" target="_blank" rel="noopener">Client certificate setup</a></p>
                         </details>
                         <div class="login-actions">
                             <button id="dashboardLoginSubmit" class="account-action-btn primary" type="submit">Sign in</button>
                             {{LOGIN_CANCEL}}
+                        </div>
+                    </form>
+                    <form id="dashboardMfaForm" onsubmit="submitDashboardMfa(event)" hidden>
+                        <h4>Two-factor authentication</h4>
+                        <p id="dashboardMfaHint">Enter the 6-digit code from your authenticator app.</p>
+                        <label for="dashboardMfaCode">2FA code</label>
+                        <input type="text" id="dashboardMfaCode" name="code" required autocomplete="one-time-code" inputmode="numeric" maxlength="64">
+                        <div class="login-actions">
+                            <button id="dashboardMfaSubmit" class="account-action-btn primary" type="submit">Verify</button>
+                            <button id="dashboardMfaSwitch" class="account-action-btn" type="button" onclick="switchDashboardMfa()">Use a recovery code</button>
+                            <button id="dashboardMfaBack" class="account-action-btn" type="button" onclick="cancelDashboardMfa()">Back</button>
                         </div>
                     </form>
                 </div>
@@ -1202,12 +1351,16 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <div class="fingerprint-help">Apps update as items change or after a re-sync.</div>
         </div>
 
-        <div class="status-card">
+        <div class="status-card" id="outboundSharingSettings">
             <h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">Experimental</h3>
-            <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="experimentalBirthdays" onchange="updateExperimentalBirthdays(this)"{{EXPERIMENTAL_BIRTHDAYS_CHECKED}}> Birthdays calendar</label>
-            <span id="experimentalBirthdaysStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
-            <div class="fingerprint-help">Adds a Birthdays calendar made from your contacts. Once this is ticked, turn it on with the Birthdays buttons on each card under Configured Accounts.</div>
+            <h4 style="font-size:13px;color:#ccc;margin-bottom:8px;">External sharing</h4>
+            <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="outboundSharingEnabled" onchange="updateOutboundSharing(this)"{{OUTBOUND_SHARING_CHECKED}}> Keep my shares up to date from this computer</label>
+            <span id="outboundSharingSaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
+            <div class="fingerprint-help">While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents, so no browser tab needs to stay open. It only affects collections you've already shared in the web app.</div>
+            <div id="outboundSharingStatus" role="status" style="font-size:12px;color:#888;margin-top:6px;"></div>
         </div>
+
+        {{BIRTHDAYS_SETTINGS}}
         <script>
             (function() {
                 var sel = document.getElementById('syncInterval');
@@ -1232,6 +1385,33 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     return data;
                 });
             }
+            // Read-only: the local Bridge answers only whether its client
+            // certificate is enrolled for exactly this server URL.
+            var clientCertificateCheck = 0;
+            var clientCertificateTimer = null;
+            function checkClientCertificate() {
+                var input = document.getElementById('dashboardServerUrl');
+                var line = document.getElementById('dashboardClientCert');
+                if (!input || !line) return;
+                var check = ++clientCertificateCheck;
+                fetch('/.web/api/accounts/client-certificate', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({serverUrl: input.value})
+                })
+                    .then(handleJsonResponse)
+                    .then(function(data) {
+                        if (check === clientCertificateCheck) line.classList.toggle('configured', data.configured === true);
+                    })
+                    .catch(function() {
+                        if (check === clientCertificateCheck) line.classList.remove('configured');
+                    });
+            }
+            function scheduleClientCertificateCheck() {
+                clearTimeout(clientCertificateTimer);
+                clientCertificateTimer = setTimeout(checkClientCertificate, 300);
+            }
+            checkClientCertificate();
             function showLoginPanel() {
                 var panel = document.getElementById('dashboardLoginPanel');
                 if (!panel) return;
@@ -1245,33 +1425,127 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     panel.classList.add('hidden');
                 }
             }
-            function submitDashboardLogin(event) {
-                event.preventDefault();
-                var form = document.getElementById('dashboardLoginForm');
-                var btn = document.getElementById('dashboardLoginSubmit');
-                var formData = new FormData(form);
+            function showDavPassword(password) {
+                document.getElementById('dashboardLoginPanel').classList.add('hidden');
+                var panel = document.getElementById('davPasswordResult');
+                document.getElementById('davPassword').textContent = password;
+                panel.hidden = false;
+                panel.scrollIntoView({block: 'nearest'});
+            }
+            function finishDavPassword() {
+                document.getElementById('davPassword').textContent = '';
+                window.location.replace('/');
+            }
+            var dashboardMfaAttempt = '';
+            var dashboardMfaMethod = 'totp';
+            function setDashboardMfaMethod(method) {
+                var recovery = method === 'recovery';
+                var code = document.getElementById('dashboardMfaCode');
+                dashboardMfaMethod = method;
+                document.getElementById('dashboardMfaHint').textContent = recovery
+                    ? 'Enter one of your recovery codes.'
+                    : 'Enter the 6-digit code from your authenticator app.';
+                document.getElementById('dashboardMfaSwitch').textContent = recovery
+                    ? 'Use a code from your app instead'
+                    : 'Use a recovery code';
+                code.inputMode = recovery ? 'text' : 'numeric';
+                code.autocomplete = recovery ? 'off' : 'one-time-code';
+                code.placeholder = recovery ? 'XXXX-XXXX-XXXX-XXXX' : '';
+                code.value = '';
+                if (!document.getElementById('dashboardMfaForm').hidden) code.focus();
+            }
+            function switchDashboardMfa() {
+                setAccountStatus('', false);
+                setDashboardMfaMethod(dashboardMfaMethod === 'totp' ? 'recovery' : 'totp');
+            }
+            function showDashboardSignIn() {
+                dashboardMfaAttempt = '';
+                document.getElementById('dashboardMfaForm').hidden = true;
+                // Forget the entered code and start the next code step from the app code.
+                setDashboardMfaMethod('totp');
+                document.getElementById('dashboardLoginForm').hidden = false;
+                document.getElementById('dashboardLoginSubmit').disabled = false;
+                document.getElementById('dashboardMfaSubmit').disabled = false;
+            }
+            function sendDashboardMfaCancel() {
+                if (!dashboardMfaAttempt) return;
+                fetch('/.web/api/accounts/login/mfa', {
+                    method:'POST',
+                    keepalive: true,
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({attempt: dashboardMfaAttempt, cancel: true})
+                }).catch(function() {});
+            }
+            // Leaving the page at the code step forgets the pending sign-in
+            // at once; its timer is the fallback if this request is lost.
+            window.addEventListener('pagehide', sendDashboardMfaCancel);
+            function cancelDashboardMfa() {
+                sendDashboardMfaCancel();
+                setAccountStatus('', false);
+                showDashboardSignIn();
+            }
+            function setDashboardMfaBusy(busy) {
+                document.getElementById('dashboardMfaSwitch').disabled = busy;
+                document.getElementById('dashboardMfaBack').disabled = busy;
+            }
+            function sendDashboardLogin(path, body, btn) {
                 btn.disabled = true;
+                setDashboardMfaBusy(true);
                 setAccountStatus('Signing in...', false);
-                fetch('/.web/api/accounts/login', {
+                fetch(path, {
                     method:'POST',
                     headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
-                    body: JSON.stringify({
-                        email: formData.get('email'),
-                        password: formData.get('password'),
-                        serverUrl: formData.get('serverUrl')
-                    })
+                    body: JSON.stringify(body)
                 })
                     .then(handleJsonResponse)
                     .then(function(data) {
-                        setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         var password = document.getElementById('dashboardPassword');
+                        setDashboardMfaBusy(false);
+                        if (data.mfaRequired) {
+                            if (password) password.value = '';
+                            document.getElementById('dashboardLoginForm').hidden = true;
+                            document.getElementById('dashboardMfaForm').hidden = false;
+                            if (!dashboardMfaAttempt) setDashboardMfaMethod('totp');
+                            dashboardMfaAttempt = data.attempt;
+                            btn.disabled = false;
+                            setAccountStatus(data.error || '', Boolean(data.error));
+                            if (data.error) setDashboardMfaMethod(dashboardMfaMethod);
+                            return;
+                        }
+                        // Reset to the password step, so Add / Re-authenticate Account
+                        // opens a fresh form; sign-in stays off until the page reloads.
+                        showDashboardSignIn();
+                        document.getElementById('dashboardLoginSubmit').disabled = true;
+                        setAccountStatus(data.message || 'Account added. Reloading dashboard...', false);
                         if (password) password.value = '';
-                        setTimeout(function() { window.location.href = '/'; }, 900);
+                        if (data.davPassword) {
+                            showDavPassword(data.davPassword);
+                        } else {
+                            setTimeout(function() { window.location.href = '/'; }, 900);
+                        }
                     })
                     .catch(function(error) {
                         setAccountStatus(error.message || 'Account sign-in failed.', true);
-                        btn.disabled = false;
+                        setDashboardMfaBusy(false);
+                        showDashboardSignIn();
                     });
+            }
+            function submitDashboardLogin(event) {
+                event.preventDefault();
+                var formData = new FormData(document.getElementById('dashboardLoginForm'));
+                sendDashboardLogin('/.web/api/accounts/login', {
+                    email: formData.get('email'),
+                    password: formData.get('password'),
+                    serverUrl: formData.get('serverUrl')
+                }, document.getElementById('dashboardLoginSubmit'));
+            }
+            function submitDashboardMfa(event) {
+                event.preventDefault();
+                sendDashboardLogin('/.web/api/accounts/login/mfa', {
+                    attempt: dashboardMfaAttempt,
+                    method: dashboardMfaMethod,
+                    code: document.getElementById('dashboardMfaCode').value
+                }, document.getElementById('dashboardMfaSubmit'));
             }
             function accountAction(path, button, confirmMessage) {
                 var account = button.getAttribute('data-account');
@@ -1286,6 +1560,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     .then(handleJsonResponse)
                     .then(function(data) {
                         setAccountStatus(data.message || 'Account updated.', false);
+                        if (data.serverLogout === 'pending') {
+                            // Keep the retry notice readable across the reload below.
+                            try { sessionStorage.setItem('silentsuiteAccountNotice', data.message); } catch (e) {}
+                        }
                         setTimeout(function() { location.reload(); }, 900);
                     })
                     .catch(function(error) {
@@ -1293,45 +1571,73 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         button.disabled = false;
                     });
             }
+            document.addEventListener('DOMContentLoaded', function() {
+                try {
+                    var notice = sessionStorage.getItem('silentsuiteAccountNotice');
+                    if (notice) {
+                        sessionStorage.removeItem('silentsuiteAccountNotice');
+                        setAccountStatus(notice, false);
+                    }
+                } catch (e) {}
+            });
             function logoutAccount(button) {
                 accountAction(
                     '/.web/api/accounts/logout',
                     button,
-                    'Log out {account}? Local bridge credentials will be removed, but the local cache is kept so re-login can reuse it.'
+                    'Log out {account} on this computer? The local cache is kept.'
                 );
             }
             function removeAccount(button) {
                 accountAction(
                     '/.web/api/accounts/remove',
                     button,
-                    'Remove {account}? This deletes local bridge credentials and that account\\'s local decrypted bridge cache on this computer. Other accounts are not affected.'
+                    'Remove {account}? This deletes that account\\'s local decrypted bridge cache on this computer. Other accounts are not affected.'
                 );
             }
-            function setBirthdays(button) {
-                var account = button.getAttribute('data-birthdays-account');
-                var action = button.getAttribute('data-birthdays-action');
-                if (!account || (action !== 'on' && action !== 'off')) return;
-                if (action === 'off' && !confirm('Turn off the Birthdays calendar for ' + account + '? Generated birthdays are removed; your own events are kept.')) return;
-                button.disabled = true;
-                setAccountStatus('Updating the Birthdays calendar for ' + account + '...', false);
-                fetch('/.web/api/accounts/birthdays', {
-                    method:'POST',
-                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
-                    body: JSON.stringify({username: account, action: action})
+            // Birthdays calendar (Settings): each box shows what the server says. The state is
+            // read fresh (on / off / unknown); unknown leaves the box disabled and keeps its last
+            // known tick, so a failed read never looks like "off".
+            function readBirthdays(box) {
+                var account = box.getAttribute('data-birthdays-account');
+                box.disabled = true;
+                return fetch('/.web/api/accounts/birthdays?username=' + encodeURIComponent(account || ''), {
+                    method:'GET',
+                    headers:{'X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}
                 })
                     .then(handleJsonResponse)
                     .then(function(data) {
-                        if (data && data.ok === true && data.status === 'done') {
-                            setAccountStatus('Birthdays calendar turned ' + action + ' for ' + account + '.', false);
-                        } else {
-                            var status = (data && data.status) ? data.status : 'failed';
-                            setAccountStatus('Birthdays calendar for ' + account + ' was not changed yet (' + status + '). Try again after the next sync.', true);
-                        }
-                        button.disabled = false;
-                    })
-                    .catch(function(error) {
-                        setAccountStatus(error.message || ('Birthdays calendar update failed for ' + account + '.'), true);
-                        button.disabled = false;
+                        return (data && (data.state === 'on' || data.state === 'off')) ? data.state : 'unknown';
+                    }, function() { return 'unknown'; })
+                    .then(function(state) {
+                        if (state !== 'unknown') box.checked = state === 'on';
+                        box.disabled = state === 'unknown';
+                        return state;
+                    });
+            }
+            function setBirthdaysCalendar(box) {
+                var account = box.getAttribute('data-birthdays-account');
+                var wanted = box.checked ? 'on' : 'off';
+                var st = document.getElementById(box.getAttribute('data-birthdays-status'));
+                if (st) st.textContent = '';
+                box.disabled = true;
+                return fetch('/.web/api/accounts/birthdays', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({username: account, action: wanted})
+                })
+                    .then(handleJsonResponse)
+                    .then(function(data) { return !!(data && data.ok === true); }, function() { return false; })
+                    // Whatever the call returned, show what the server now holds.
+                    .then(function(done) {
+                        return readBirthdays(box).then(function(state) {
+                            // Same rule as the web app: a re-read that fails after a confirmed
+                            // change is no error. Any other state that differs from the one asked
+                            // for is shown as one, so the box never flips back without a reason.
+                            if (state === 'unknown') box.checked = done ? wanted === 'on' : wanted !== 'on';
+                            if (st && state !== wanted && !(done && state === 'unknown')) {
+                                st.textContent = 'Could not turn it ' + wanted + '. Try again.';
+                            }
+                        });
                     });
             }
             function toggleFingerprint(id, button) {
@@ -1352,6 +1658,26 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     button.textContent = 'Hide';
                     if (copyBtn) copyBtn.disabled = false;
                 }
+            }
+            function clearSyncHistory(button) {
+                button.disabled = true;
+                fetch('/.web/api/report/clear', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({selection: button.dataset.reportClear})
+                }).then(function(response) {
+                    if (!response.ok) throw new Error();
+                    button.hidden = true;
+                    if (typeof BroadcastChannel === 'function') {
+                        var channel = new BroadcastChannel('silentsuite-report-history');
+                        channel.postMessage('cleared');
+                        channel.close();
+                    }
+                    document.getElementById('accountActionStatus').textContent = 'Sync report history cleared.';
+                }).catch(function() {
+                    button.disabled = false;
+                    document.getElementById('accountActionStatus').textContent = 'Could not clear sync report history. Reload the dashboard and try again.';
+                });
             }
             function pollSyncRequest(requestId, btn) {
                 fetch('/.web/api/sync/' + encodeURIComponent(requestId))
@@ -1374,6 +1700,20 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             btn.disabled = false;
                             if (data.reauth_required === true) {
                                 setTimeout(function() { location.reload(); }, 750);
+                            } else {
+                                var status = document.getElementById('syncNowStatus');
+                                var link = document.createElement('a');
+                                link.href = '/.web/#accountManagement';
+                                link.textContent = 'See account sync errors';
+                                link.addEventListener('click', function(event) {
+                                    event.preventDefault();
+                                    location.hash = 'accountManagement';
+                                    location.reload();
+                                });
+                                var report = document.createElement('a');
+                                report.href = '/.web/report';
+                                report.textContent = 'Report this problem';
+                                status.replaceChildren(link, ' \u00b7 ', report);
                             }
                         } else {
                             btn.textContent = data.state === 'running' ? 'Syncing...' : 'Queued...';
@@ -1490,27 +1830,69 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     })
                     .then(function() { box.disabled = false; });
             }
-            function updateExperimentalBirthdays(box) {
-                var st = document.getElementById('experimentalBirthdaysStatus');
+            function outboundSharingStatusText(data) {
+                var status = data && data.outboundSharingStatus;
+                if (!data || data.outboundSharingEnabled !== true || !status) return '';
+                var count = status.shareCount;
+                var text = 'Publishing ' + count + (count === 1 ? ' share' : ' shares');
+                var last = status.lastSuccessfulUpdateAt ? new Date(status.lastSuccessfulUpdateAt) : null;
+                if (last && !isNaN(last.getTime())) {
+                    var pad = function(n) { return ('0' + n).slice(-2); };
+                    text += ' \u00b7 last update ' + pad(last.getHours()) + ':' + pad(last.getMinutes());
+                }
+                return text;
+            }
+            // Numbers each status read; a save also counts, so an answer that started earlier is dropped.
+            var outboundSharingReads = 0;
+            // Resolves to the setting the Bridge reads back, or null when it could not be read.
+            function showOutboundSharingStatus() {
+                var read = ++outboundSharingReads;
+                return fetch('/.web/api/settings')
+                    .then(handleJsonResponse)
+                    .then(function(data) {
+                        if (read !== outboundSharingReads) return null;
+                        var el = document.getElementById('outboundSharingStatus');
+                        if (el) el.textContent = outboundSharingStatusText(data);
+                        // Another dashboard may have changed the setting: show the saved value.
+                        var box = document.getElementById('outboundSharingEnabled');
+                        if (box && !box.disabled) box.checked = data.outboundSharingEnabled === true;
+                        return data.outboundSharingEnabled === true;
+                    })
+                    .catch(function() { return null; });
+            }
+            function updateOutboundSharing(box) {
+                var st = document.getElementById('outboundSharingSaveStatus');
                 var wanted = box.checked;
+                var failure = null;
+                outboundSharingReads += 1;
                 box.disabled = true;
                 st.textContent = 'Saving...';
                 st.style.color = '#888';
-                return fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({experimentalBirthdays: wanted})})
+                return fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({outboundSharingEnabled: wanted})})
                     .then(handleJsonResponse)
-                    .then(function(data) {
-                        box.checked = data.experimentalBirthdays === true;
-                        st.textContent = 'Saved';
-                        // Reload so the account cards show or hide the Birthdays buttons.
-                        setTimeout(function() { location.reload(); }, 750);
-                    })
-                    .catch(function(error) {
-                        box.checked = !wanted;
+                    .then(function(data) { box.checked = data.outboundSharingEnabled === true; })
+                    .catch(function(error) { failure = (error && error.message) || 'request failed'; })
+                    .then(showOutboundSharingStatus)
+                    .then(function(enabled) {
                         box.disabled = false;
-                        st.textContent = 'Not saved: ' + ((error && error.message) || 'request failed');
+                        if (failure === null) {
+                            // A save from another dashboard may have landed after this one.
+                            if (enabled !== null) box.checked = enabled;
+                            st.textContent = 'Saved';
+                            return;
+                        }
+                        // A failed save can still have changed the file, for example when it was
+                        // written but not confirmed on disk. Show what the Bridge reads back.
                         st.style.color = '#ff8a8a';
+                        if (enabled === null) {
+                            st.textContent = 'Not sure if saved: ' + failure + '. Reload the page to check.';
+                        } else {
+                            box.checked = enabled;
+                            st.textContent = (enabled === wanted ? 'Changed, but not confirmed: ' : 'Not saved: ') + failure;
+                        }
                     });
             }
+            showOutboundSharingStatus();
             // Live sync-status pill. Polls /api/progress every 2s so users see
             // a running sync without waiting for the 30s full-page refresh.
             function pollProgress() {
@@ -1529,8 +1911,29 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     }
                 }).catch(function() { /* ignore — next poll retries */ });
             }
+            var outboundSharingTicks = 0;
+            function pollDashboard() {
+                pollProgress();
+                // Every 10 s while External sharing is on, so a publisher that starts or
+                // changes after the page loaded shows up without a reload.
+                var box = document.getElementById('outboundSharingEnabled');
+                outboundSharingTicks += 1;
+                if (outboundSharingTicks % 5 === 0 && box && box.checked && !box.disabled) {
+                    showOutboundSharingStatus();
+                }
+            }
+            // The timer reads only while the setting is on; returning to the page reads it either way.
+            function readOutboundSharingOnFocus() {
+                var box = document.getElementById('outboundSharingEnabled');
+                if (box && !box.disabled) showOutboundSharingStatus();
+            }
             pollProgress();
-            setInterval(pollProgress, 2000);
+            setInterval(pollDashboard, 2000);
+            window.addEventListener('focus', readOutboundSharingOnFocus);
+            Array.prototype.forEach.call(
+                document.querySelectorAll('#birthdaysSettings input[data-birthdays-account]'),
+                function(box) { readBirthdays(box); }
+            );
             // Default server for NEW sign-ins (settings API serverUrl). One save at
             // a time; only an acknowledged 2xx answer says Saved, and a failure
             // never changes the last acknowledged value.
@@ -1833,6 +2236,25 @@ def _render_network_card() -> str:
     return "\n".join(parts)
 
 
+def _recent_failure_link(user, recovery):
+    if recovery is None:
+        return ""
+    observation, recovered_at = recovery
+    with _bridge_status_lock:
+        state = _bridge_status.get("account_states", {}).get(user, {}).get("state")
+        if state == "error":
+            return ""
+        current = _report_failures.get(user)
+        if current is None or (current.observation, current.recovered_at) != recovery:
+            current = ReportFailure(secrets.token_urlsafe(24), observation, recovered_at)
+            _report_failures[user] = current
+    return (
+        '<div class="fingerprint-help">'
+        f'<a href="/.web/report?failure={current.marker}">Report this problem</a>'
+        '</div>'
+    )
+
+
 def _render_start_at_login(start_at_login) -> str:
     """The desktop app's start-at-login toggle, or nothing outside the desktop app.
 
@@ -1876,6 +2298,7 @@ def _render_dashboard(start_at_login=None):
     def esc(value):
         return html.escape(str(value))
 
+    sync_reports.prune()
     creds = Credentials()
     users = creds.list_users()
 
@@ -1903,11 +2326,12 @@ def _render_dashboard(start_at_login=None):
         account_cols = dict(_bridge_status.get("collections_by_account", {}))
         collections_scope = _bridge_status.get("collections_scope") or "all configured accounts"
         status_error = _bridge_status.get("error")
-        reauth_users = {
-            account
+        account_errors = {
+            account: entry.get("error")
             for account, entry in _bridge_status.get("account_states", {}).items()
-            if entry.get("state") == "error" and entry.get("error") == REAUTH_REQUIRED
+            if entry.get("state") == "error"
         }
+        failures = dict(_report_failures)
 
     if not users:
         state = "disconnected"
@@ -1940,7 +2364,10 @@ def _render_dashboard(start_at_login=None):
 
     error_banner = ""
     if status_error:
-        error_banner = f'<div class="error-banner">{esc(status_error)}</div>'
+        error_banner = (
+            f'<div class="error-banner">{esc(status_error)} '
+            '<a href="/.web/report">Report this problem</a></div>'
+        )
 
     # Build sync log HTML
     if _sync_log:
@@ -1966,19 +2393,21 @@ def _render_dashboard(start_at_login=None):
         login_copy = "Sign in with your SilentSuite account. Existing accounts stay configured; signing in again refreshes credentials for that account."
         account_html = ""
         for index, user in enumerate(users):
+            dedicated_dav_password = creds.has_dedicated_dav_password(user)
+            dav_password_label = "your Bridge DAV password" if dedicated_dav_password else "your current DAV password"
             # url_id is assigned for EVERY account before any branch so the
             # successful-bind branch (which uses it in the copy button) cannot
             # raise UnboundLocalError when base_url is not None.
             url_id = f"davUrl{index}"
             if base_url is not None:
-                dav_url = f"{base_url}/{user}/"
+                dav_url = config.account_dav_url(base_url, user)
                 dav_url_html = (
                     '<div class="url-box">'
                     '<div>'
                     '<label>CalDAV/CardDAV URL</label>'
                     f'<code id="{url_id}">{esc(dav_url)}</code>'
                     '<div class="fingerprint-help">Username: your SilentSuite email &middot; '
-                    'Password: your SilentSuite password</div>'
+                    f'Password: {dav_password_label}</div>'
                     '</div>'
                     f'<button class="copy-btn" onclick="copy(event, \'{url_id}\')">Copy</button>'
                     '</div>'
@@ -2026,49 +2455,66 @@ def _render_dashboard(start_at_login=None):
             account_attr = esc(user)
             ssl_note = (
                 '<div style="font-size:12px;color:#60a5fa;margin-top:6px;">'
-                "For Apple Internet Accounts, use Advanced setup with SSL and trust the localhost certificate."
+                "On macOS, trust the localhost certificate. In Internet Accounts, choose Manual and paste "
+                "the full HTTPS DAV URL into Server Address. Add CardDAV first, then CalDAV."
                 "</div>"
                 if config.SSL_ENABLED
                 else ""
             )
-            birthdays_buttons = (
-                f'<button class="account-action-btn" data-birthdays-account="{account_attr}" '
-                'data-birthdays-action="on" onclick="setBirthdays(this)">Turn on Birthdays calendar</button>'
-                f'<button class="account-action-btn" data-birthdays-account="{account_attr}" '
-                'data-birthdays-action="off" onclick="setBirthdays(this)">Turn off Birthdays calendar</button>'
-                if config.EXPERIMENTAL_BIRTHDAYS is True
-                else ""
-            )
-            # Whether Birthdays is on needs a full server read under the account lock, so the
-            # card keeps both buttons and says what each does instead of showing a state.
-            birthdays_help = (
-                f'<div class="fingerprint-help">{esc(BIRTHDAYS_BUTTONS_HELP_TEXT)}</div>'
-                if config.EXPERIMENTAL_BIRTHDAYS is True
-                else ""
-            )
-            reauth_html = (
-                '<div style="font-size:13px;color:#f59e0b;margin:6px 0;">'
-                f'{esc(REAUTH_REQUIRED_TEXT)}'
-                '</div>'
-                if user in reauth_users
-                else ""
-            )
+            history_owner, recovery = sync_reports.dashboard_history(creds, user)
+            error_html = ""
+            if user in account_errors:
+                error = account_errors[user]
+                error_text = {
+                    REAUTH_REQUIRED: REAUTH_REQUIRED_TEXT,
+                    "SyncTimeout": "The sync request timed out.",
+                    "DavUnresolvedItemsError": "Some items could not be reconciled with DAV clients.",
+                }.get(error, "This account failed to sync.")
+                report_url = "/.web/report"
+                failure = failures.get(user)
+                if (
+                    failure is not None
+                    and creds.report_generation(user) == failure.observation.owner.generation
+                    and sync_reports.is_current(user, failure.observation.owner)
+                    and 0 <= time.time() - failure.observation.at < sync_reports.RETENTION
+                ):
+                    report_url += "?failure=" + failure.marker
+                error_html = (
+                    '<div class="fingerprint-help">'
+                    f'{esc(error_text)} <a href="{report_url}">Report this problem</a>'
+                    '</div>'
+                )
+            else:
+                error_html = _recent_failure_link(user, recovery)
+            clear_history = ""
+            if history_owner is not None:
+                control = _remember_report_selection(_report_clear_controls, ReportSelection(
+                    user, history_owner, time.time() + _REPORT_CLEAR_LIFETIME,
+                ))
+                clear_history = (
+                    f'<button type="button" class="account-action-btn" data-report-clear="{control}" '
+                    'onclick="clearSyncHistory(this)">Clear sync report history</button>'
+                )
             account_html += (
                 '<div class="account-card">'
                 f'<h4>{esc(user)}</h4>'
-                f'{reauth_html}'
+                f'{error_html}'
                 f'<div class="account-meta">Server: <code>{esc(server_url)}</code></div>'
                 f'{fingerprint_html}'
                 f'{dav_url_html}'
                 f'{ssl_note}'
+                # DAV password reset stays on the command line: the dashboard admits any
+                # loopback connection, which does not prove which OS user is calling.
+                # The text names no stored account, so nothing from it ends up in a pasted command.
+                '<div class="fingerprint-help">To get a new DAV password, start Bridge in a terminal '
+                'with <code>--reset-dav-password</code> followed by this account\'s email.</div>'
                 '<div class="account-actions">'
+                f'{clear_history}'
                 f'<button class="account-action-btn" data-account="{account_attr}" '
-                'onclick="logoutAccount(this)">Log out</button>'
+                'onclick="logoutAccount(this)">Log out locally</button>'
                 f'<button class="account-action-btn danger" data-account="{account_attr}" '
                 'onclick="removeAccount(this)">Remove account</button>'
-                f'{birthdays_buttons}'
                 '</div>'
-                f'{birthdays_help}'
                 '</div>'
             )
     else:
@@ -2154,10 +2600,40 @@ def _render_dashboard(start_at_login=None):
     page = page.replace("{{SYNC_INTERVAL}}", str(interval))
     page = page.replace("{{SYNC_INTERVAL_DISPLAY}}", esc(_format_interval(interval)))
     page = page.replace("{{NETWORK_CARD}}", _render_network_card())
-    page = page.replace("{{EXPERIMENTAL_BIRTHDAYS_CHECKED}}", " checked" if config.EXPERIMENTAL_BIRTHDAYS is True else "")
     page = page.replace("{{E2EE_LOCK_PREFIX_CHECKED}}", " checked" if config.E2EE_LOCK_PREFIX else "")
+    page = page.replace("{{OUTBOUND_SHARING_CHECKED}}", " checked" if config.outbound_sharing_enabled() else "")
+    # Last, so nothing in it (account names) is taken for another placeholder.
+    page = page.replace("{{BIRTHDAYS_SETTINGS}}", _render_birthdays_settings(users, esc))
 
     return page
+
+
+def _render_birthdays_settings(users, esc):
+    """Settings card with one Birthdays calendar checkbox per configured account.
+
+    Every box starts unticked and disabled; the page reads each account's state from the
+    server and enables the box only when that state is known."""
+    if not users:
+        return ""
+    rows = ""
+    for index, user in enumerate(users):
+        box_id = f"birthdaysCalendar{index}"
+        status_id = f"birthdaysCalendarStatus{index}"
+        rows += (
+            '<div style="margin:4px 0;">'
+            f'<label style="font-size:13px;color:#ccc;"><input type="checkbox" id="{box_id}" '
+            f'data-birthdays-account="{esc(user)}" data-birthdays-status="{status_id}" '
+            f'onchange="setBirthdaysCalendar(this)" disabled> {esc(user)}</label>'
+            f'<span id="{status_id}" role="status" style="font-size:12px;color:#ff8a8a;margin-left:8px;"></span>'
+            '</div>'
+        )
+    return (
+        '<div class="status-card" id="birthdaysSettings">'
+        '<h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;'
+        'letter-spacing:0.5px;">Birthdays calendar</h3>'
+        f'{rows}'
+        '</div>'
+    )
 
 
 def _network_card() -> dict:
@@ -2295,8 +2771,31 @@ def _script_json(value):
     )
 
 
-def _render_report_page():
-    """Render the report form with the diagnostics snapshot frozen at render time."""
+def _resolve_report_failure(marker):
+    if not marker:
+        return None
+    with _bridge_status_lock:
+        match = next(
+            ((user, failure) for user, failure in _report_failures.items() if failure.marker == marker),
+            None,
+        )
+    if match is None:
+        return None
+    user, failure = match
+    observation = failure.observation
+    frozen = sync_reports.snapshot(user, observation, recovered_at=failure.recovered_at)
+    if frozen is None:
+        return None
+    context, expires = frozen
+    with _bridge_status_lock:
+        # A newer terminal observation can land during the history read.
+        if _report_failures.get(user) != failure:
+            return None
+    return ReportSelection(user, observation.owner, expires, context)
+
+
+def _render_report_page(marker=None):
+    """Render the ordinary form, with frozen evidence for an exact current failure."""
     from .. import __version__
 
     diagnostics = _report_diagnostics()
@@ -2310,7 +2809,90 @@ def _render_report_page():
     page = page.replace("{{SUPPORT_EMAIL_JSON}}", _script_json(_report.SUPPORT_EMAIL))
     page = page.replace("{{DIAGNOSTICS_JSON}}", _script_json(diagnostics))
     page = page.replace("{{DIAGNOSTICS_TEXT_JSON}}", _script_json(text))
+    frozen_activity = activity.snapshot(time.time(), diagnostics["app_version"])
+    activity_key = (
+        _remember_report_selection(_report_activity_forms, frozen_activity)
+        if frozen_activity is not None else None
+    )
+    activity_log = frozen_activity.payload if frozen_activity is not None else None
+    page = page.replace("{{ACTIVITY_SELECTION}}", _script_json(activity_key))
+    page = page.replace("{{ACTIVITY_JSON}}", _script_json(activity_log))
+    page = page.replace("{{ACTIVITY_PREVIEW}}",
+                        html.escape(_report.preview_text(activity_log)) if activity_log else "")
+    page = page.replace("{{ACTIVITY_DISABLED}}", "" if activity_log else "disabled")
+    page = page.replace("{{ACTIVITY_EMPTY_CLASS}}", "hidden" if activity_log else "note")
+    page = page.replace(
+        "{{ACTIVITY_TRIMMED_CLASS}}",
+        "note" if frozen_activity is not None and frozen_activity.dropped else "hidden",
+    )
+    selection = _resolve_report_failure(marker)
+    key = _remember_report_selection(_report_forms, selection) if selection is not None else None
+    context = selection.context if selection is not None else None
+    page = page.replace("{{REPORT_SELECTION}}", _script_json(key))
+    page = page.replace("{{SYNC_CONTEXT}}", _script_json(context))
+    page = page.replace("{{NO_DESCRIPTION}}", _script_json(_report.NO_DESCRIPTION))
+    page = page.replace("{{RELAY_BODY_LIMIT}}", str(_report.MAX_BODY_BYTES))
+    page = page.replace("{{SYNC_FIELDS_CLASS}}", "" if context else "hidden")
+    page = page.replace("{{SYNC_PREVIEW}}", html.escape(_report.preview_text(context)) if context else "")
+    if context is not None:
+        page = page.replace("Description (required, up to 4000 characters)",
+                            "Description (optional, up to 4000 characters)")
+        page = page.replace('id="reportSummary" autocomplete="off"',
+                            'id="reportSummary" autocomplete="off" value="Bridge sync failed"')
     return page
+
+
+def _handle_report_context(environ, *, clear=False):
+    data, error = _read_json_body(environ)
+    if error is not None:
+        return error
+    if not isinstance(data, dict) or not data or (
+        set(data) != {"selection"} if clear else set(data) - {"selection", "activity_selection"}
+    ):
+        return _json_response(400, {"ok": False})
+    if not clear:
+        with CREDENTIALS_LOCK:
+            stale = _stale_report_attachments(data)
+        if stale:
+            return _json_response(409, {"ok": False, "expired": True, **stale})
+        return _json_response(200, {"ok": True})
+
+    key = data["selection"]
+    selection = _get_report_selection(_report_forms, key)
+    if selection is None:
+        selection = _get_report_selection(_report_clear_controls, key)
+    if not _selection_current(selection):
+        return _json_response(409, {"ok": False, "expired": True})
+    if not sync_reports.clear(selection.user, selection.owner):
+        return _json_response(409, {"ok": False})
+    with _report_handles_lock:
+        for registry in (_report_forms, _report_clear_controls):
+            keys = [key for key, value in registry.items() if value.owner == selection.owner]
+            for key in keys:
+                del registry[key]
+    return _json_response(200, {"ok": True})
+
+
+def _activity_selection_current(frozen):
+    return frozen is not None and activity.is_current(frozen)
+
+
+def _stale_report_attachments(selections):
+    stale = {}
+    if "selection" in selections and not _selection_current(
+        _get_report_selection(_report_forms, selections["selection"])
+    ):
+        stale["context_expired"] = True
+    if "activity_selection" in selections and not _activity_selection_current(
+        _get_report_selection(_report_activity_forms, selections["activity_selection"])
+    ):
+        stale["activity_expired"] = True
+    return stale
+
+
+def _report_selection_error(stale):
+    outcome = "activity_expired" if "activity_expired" in stale else "context_expired"
+    return _json_response(409, {"ok": False, "outcome": outcome, **stale})
 
 
 def _handle_report_send(environ):
@@ -2332,12 +2914,47 @@ def _handle_report_send(environ):
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return _json_response(400, {"ok": False, "outcome": "invalid", "error": "Invalid JSON"})
+    if not isinstance(data, dict):
+        return _json_response(400, {"ok": False, "outcome": "invalid", "error": "Invalid report."})
+    key = data.pop("selection", None)
+    activity_key = data.pop("activity_selection", None)
+    include_context = data.pop("include_sync_context", False)
+    if type(include_context) is not bool:
+        return _json_response(400, {"ok": False, "outcome": "invalid", "error": "Invalid sync history selection."})
+    if activity_key is not None and not isinstance(activity_key, str):
+        return _json_response(400, {"ok": False, "outcome": "invalid", "error": "Invalid Bridge activity selection."})
+    include_activity = activity_key is not None
+    selections = {}
+    if include_context:
+        selections["selection"] = key
+    if include_activity:
+        selections["activity_selection"] = activity_key
+    selection = _get_report_selection(_report_forms, key)
+    frozen_activity = _get_report_selection(_report_activity_forms, activity_key)
+    if (include_context and selection is None) or (include_activity and frozen_activity is None):
+        with CREDENTIALS_LOCK:
+            return _report_selection_error(_stale_report_attachments(selections))
     try:
-        body = _report.serialize_payload(_report.build_payload(data))
+        body = _report.serialize_payload(_report.build_payload(
+            data, sync_context=selection.context if include_context and selection else None,
+            activity_log=frozen_activity.payload if frozen_activity else None,
+            guided=selection is not None,
+        ))
     except _report.ReportError as exc:
         return _json_response(400, {"ok": False, "outcome": "invalid", "error": str(exc)})
 
-    outcome = _report.send_report(body, transport=_report_transport)
+    if selections:
+        # Authorize the exact body against current credentials at dispatch.
+        # Leave the credential lock free during the remote POST.
+        with CREDENTIALS_LOCK:
+            stale = _stale_report_attachments(selections)
+        if stale:
+            return _report_selection_error(stale)
+    outcome = _report.send_report(
+        body, transport=_report_transport, has_sync_context=include_context, has_activity=include_activity,
+    )
+    if outcome in {_report.OUTCOME_UNSUPPORTED_SYNC_CONTEXT, _report.OUTCOME_UNSUPPORTED_ATTACHMENT}:
+        return _json_response(400, {"ok": False, "outcome": outcome})
     if outcome == _report.OUTCOME_SENT:
         return _json_response(200, {"ok": True, "outcome": outcome})
     return _json_response(502, {"ok": False, "outcome": outcome})
@@ -2439,7 +3056,7 @@ REPORT_HTML = r"""<!DOCTYPE html>
 
             <label for="reportContact">Reply email (optional)</label>
             <input type="email" id="reportContact" autocomplete="email">
-            <div class="note">Only if you want an answer.</div>
+            <div class="note">I recommend adding one. Any address works, even an alias. Then I can tell you when it's fixed, or ask you about it if I can't work out the problem myself.</div>
 
             <div class="check" style="margin-top:16px;">
                 <input type="checkbox" id="includeDiagnostics" checked>
@@ -2450,6 +3067,31 @@ REPORT_HTML = r"""<!DOCTYPE html>
                 <pre id="diagnosticsText">{{PREVIEW}}</pre>
             </div>
 
+            <div class="check" style="margin-top:16px;">
+                <input type="checkbox" id="includeActivity" autocomplete="off" {{ACTIVITY_DISABLED}}>
+                <label for="includeActivity">Include recent Bridge setup and sync details</label>
+            </div>
+            <div class="{{ACTIVITY_EMPTY_CLASS}}" id="activityEmpty">
+                No recent setup or sync details are available from this running Bridge.
+            </div>
+            <div class="hidden" id="activityPreview">
+                <div class="note">Recorded by this running Bridge in the last 7 days, for all accounts. No names, addresses or file contents. Activity from separate commands is unavailable here. Counts are grouped by hour and capped at 255. The text below is exactly what you’ll share.</div>
+                <div class="{{ACTIVITY_TRIMMED_CLASS}}">Some older details were not kept, to keep this report small.</div>
+                <pre id="activityText">{{ACTIVITY_PREVIEW}}</pre>
+            </div>
+
+            <div class="{{SYNC_FIELDS_CLASS}}" id="syncContextFields">
+                <div class="check" style="margin-top:16px;">
+                    <input type="checkbox" id="includeSyncContext" checked>
+                    <label for="includeSyncContext">Include this sync failure and recent sync history</label>
+                </div>
+                <div id="syncContextPreview">
+                    <div class="note">This includes the selected failure and up to one week of sync history for this account.</div>
+                    <pre>{{SYNC_PREVIEW}}</pre>
+                </div>
+                <button type="button" id="clearSyncContext">Clear sync report history</button>
+            </div>
+
             <p class="disclosure">{{DISCLOSURE}} <a href="{{PRIVACY_URL}}" target="_blank" rel="noopener">Privacy policy</a></p>
 
             <div class="actions">
@@ -2457,7 +3099,8 @@ REPORT_HTML = r"""<!DOCTYPE html>
                 <button type="button" id="reportEmail">Email instead</button>
                 <button type="button" id="reportCopy">Copy</button>
             </div>
-            <div class="message" id="reportMessage"></div>
+            <div class="note" role="status" id="reportSize"></div>
+            <div class="message" role="status" id="reportMessage"></div>
         </div>
     </div>
     <script>
@@ -2467,19 +3110,128 @@ REPORT_HTML = r"""<!DOCTYPE html>
             // Frozen when the page was rendered; sent unchanged and shown above.
             var DIAGNOSTICS = {{DIAGNOSTICS_JSON}};
             var DIAGNOSTICS_TEXT = {{DIAGNOSTICS_TEXT_JSON}};
+            var SELECTION = {{REPORT_SELECTION}};
+            var context = {{SYNC_CONTEXT}};
+            var ACTIVITY_SELECTION = {{ACTIVITY_SELECTION}};
+            var activity = {{ACTIVITY_JSON}};
+            var NO_DESCRIPTION = {{NO_DESCRIPTION}};
+            var BODY_LIMIT = {{RELAY_BODY_LIMIT}};
 
             var include = document.getElementById('includeDiagnostics');
             var preview = document.getElementById('diagnosticsPreview');
+            var includeActivity = document.getElementById('includeActivity');
+            var activityPreview = document.getElementById('activityPreview');
+            var includeSync = document.getElementById('includeSyncContext');
+            var syncFields = document.getElementById('syncContextFields');
+            var syncPreviewPanel = document.getElementById('syncContextPreview');
+            var clearBtn = document.getElementById('clearSyncContext');
             var sendBtn = document.getElementById('reportSend');
             var message = document.getElementById('reportMessage');
             var diagnosticsTouched = false;
+            var sendLocked = false;
+            var rejectedSync = false;
+            var rejectedActivity = false;
+            var historyChannel = SELECTION && typeof BroadcastChannel === 'function'
+                ? new BroadcastChannel('silentsuite-report-history') : null;
 
             function kind() {
                 return document.getElementById('kindFeature').checked ? 'feature' : 'problem';
             }
             function field(id) { return document.getElementById(id).value; }
+            function syncIncluded() {
+                return context !== null && kind() === 'problem' && includeSync.checked;
+            }
+            function activityIncluded() {
+                return activity !== null && includeActivity.checked;
+            }
+            function description() {
+                var value = field('reportDescription');
+                return SELECTION && kind() === 'problem' && /^[ \t\n\r]*$/.test(value) ? NO_DESCRIPTION : value;
+            }
+            function finalBody() {
+                var body = {
+                    schema: 1,
+                    kind: kind(),
+                    surface: 'bridge',
+                    summary: field('reportSummary'),
+                    description: description()
+                };
+                var contact = field('reportContact').trim();
+                if (contact) body.contact_email = contact;
+                if (include.checked) body.diagnostics = DIAGNOSTICS;
+                if (syncIncluded()) body.sync_context = context;
+                if (activityIncluded()) body.activity_log = activity;
+                return new TextEncoder().encode(JSON.stringify(body));
+            }
             function syncPreview() {
                 preview.classList.toggle('hidden', !include.checked);
+                activityPreview.classList.toggle('hidden', !activityIncluded());
+                syncFields.classList.toggle('hidden', context === null || kind() !== 'problem');
+                syncPreviewPanel.classList.toggle('hidden', !syncIncluded());
+                var oversized = finalBody().byteLength > BODY_LIMIT;
+                document.getElementById('reportSize').textContent = oversized
+                    ? 'This report is too large to send. Shorten it or untick an attachment.' : '';
+                sendBtn.disabled = sendLocked || oversized ||
+                    (rejectedSync && syncIncluded()) || (rejectedActivity && activityIncluded());
+            }
+            function localRequest(action, data) {
+                return fetch('/.web/api/report' + action, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-SilentSuite-CSRF': CSRF},
+                    body: JSON.stringify(data)
+                });
+            }
+            function dropContext(text) {
+                context = null;
+                includeSync.checked = false;
+                syncPreviewPanel.querySelector('pre').textContent = '';
+                showMessage(text, false);
+                syncPreview();
+            }
+            function dropExpired(data) {
+                if (data.context_expired) dropContext('This sync history is no longer available.');
+                if (data.activity_expired) {
+                    activity = null;
+                    includeActivity.checked = false;
+                    includeActivity.disabled = true;
+                    document.getElementById('activityText').textContent = '';
+                    document.getElementById('activityEmpty').classList.remove('hidden');
+                    syncPreview();
+                }
+            }
+            function selections(includedOnly) {
+                var keys = {};
+                if (includedOnly ? syncIncluded() : context !== null) keys.selection = SELECTION;
+                if (includedOnly ? activityIncluded() : activity !== null) keys.activity_selection = ACTIVITY_SELECTION;
+                return keys;
+            }
+            function refreshContext() {
+                var keys = selections(false);
+                if (!Object.keys(keys).length) return;
+                localRequest('/context', keys).then(async function(response) {
+                    if (response.status === 409) dropExpired(await response.json());
+                }).catch(function() {});
+            }
+            if (historyChannel) historyChannel.addEventListener('message', refreshContext);
+            window.addEventListener('focus', refreshContext);
+
+            function withCurrentContext(action) {
+                var keys = selections(true);
+                if (!Object.keys(keys).length) { action(); return; }
+                localRequest('/context', keys).then(async function(response) {
+                    if (response.status === 409) {
+                        dropExpired(await response.json());
+                        showMessage('Some report details are no longer available. Review the report and try again.', true);
+                    } else if (!response.ok) {
+                        showMessage('Could not check the report details. Try again or untick them.', true);
+                    } else if (JSON.stringify(keys) === JSON.stringify(selections(true))) {
+                        action();
+                    } else {
+                        showMessage('The selected report details changed. Review them and try again.', true);
+                    }
+                }).catch(function() {
+                    showMessage('Could not check the report details. Try again or untick them.', true);
+                });
             }
             function showMessage(text, isError) {
                 message.textContent = text;
@@ -2492,33 +3244,56 @@ REPORT_HTML = r"""<!DOCTYPE html>
                     'Summary: ' + field('reportSummary'),
                     '',
                     'Description:',
-                    field('reportDescription')
+                    description()
                 ];
                 var contact = field('reportContact').trim();
                 if (contact) lines.push('', 'Reply email: ' + contact);
                 if (include.checked) lines.push('', 'Diagnostics:', DIAGNOSTICS_TEXT);
+                if (syncIncluded()) lines.push('', '--- Sync context ---', JSON.stringify(context, null, 2));
+                if (activityIncluded()) lines.push('', '--- Activity log ---', JSON.stringify(activity, null, 2));
                 return lines.join('\n');
             }
 
             document.getElementById('kindProblem').addEventListener('change', function() {
-                if (!diagnosticsTouched) { include.checked = true; syncPreview(); }
+                if (!diagnosticsTouched) include.checked = true;
+                syncPreview();
             });
             document.getElementById('kindFeature').addEventListener('change', function() {
-                if (!diagnosticsTouched) { include.checked = false; syncPreview(); }
+                if (!diagnosticsTouched) include.checked = false;
+                includeSync.checked = false;
+                syncPreview();
             });
             include.addEventListener('change', function() {
                 diagnosticsTouched = true;
                 syncPreview();
             });
 
-            document.getElementById('reportEmail').addEventListener('click', function() {
-                var subject = '[Bridge ' + (kind() === 'feature' ? 'feature request' : 'problem') + '] ' + field('reportSummary');
-                window.location.href = 'mailto:' + SUPPORT_EMAIL +
-                    '?subject=' + encodeURIComponent(subject) +
-                    '&body=' + encodeURIComponent(reportText());
+            includeSync.addEventListener('change', syncPreview);
+            includeActivity.checked = false;
+            includeActivity.addEventListener('change', syncPreview);
+            document.getElementById('reportForm').addEventListener('input', syncPreview);
+            clearBtn.addEventListener('click', function() {
+                clearBtn.disabled = true;
+                localRequest('/clear', {selection: SELECTION}).then(function(response) {
+                    if (!response.ok) throw new Error();
+                    dropContext('Sync report history cleared.');
+                    if (historyChannel) historyChannel.postMessage('cleared');
+                }).catch(function() {
+                    clearBtn.disabled = false;
+                    showMessage('Could not clear sync report history. Open the report again from the dashboard.', true);
+                });
             });
 
-            document.getElementById('reportCopy').addEventListener('click', function() {
+            document.getElementById('reportEmail').addEventListener('click', function() {
+                withCurrentContext(function() {
+                    var subject = '[Bridge ' + (kind() === 'feature' ? 'feature request' : 'problem') + '] ' + field('reportSummary');
+                    window.location.href = 'mailto:' + SUPPORT_EMAIL +
+                        '?subject=' + encodeURIComponent(subject) +
+                        '&body=' + encodeURIComponent(reportText());
+                });
+            });
+
+            function copyReport() {
                 var text = reportText();
                 function fallback() {
                     var area = document.createElement('textarea');
@@ -2537,37 +3312,53 @@ REPORT_HTML = r"""<!DOCTYPE html>
                 } else {
                     fallback();
                 }
+            }
+
+            document.getElementById('reportCopy').addEventListener('click', function() {
+                withCurrentContext(copyReport);
             });
 
             sendBtn.addEventListener('click', function() {
-                sendBtn.disabled = true;
+                if (sendBtn.disabled) return;
+                sendLocked = true;
+                syncPreview();
                 showMessage('Sending...', false);
                 var request = {
                     kind: kind(),
                     summary: field('reportSummary'),
-                    description: field('reportDescription'),
+                    description: description(),
                     contact_email: field('reportContact').trim(),
-                    diagnostics: include.checked ? DIAGNOSTICS : null
+                    diagnostics: include.checked ? DIAGNOSTICS : null,
+                    selection: SELECTION,
+                    include_sync_context: syncIncluded(),
+                    activity_selection: activityIncluded() ? ACTIVITY_SELECTION : null
                 };
-                fetch('/.web/api/report', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json', 'X-SilentSuite-CSRF': CSRF},
-                    body: JSON.stringify(request)
-                }).then(function(response) {
-                    return response.json().catch(function() { return {}; });
-                }).then(function(data) {
-                    if (data && data.outcome === 'sent') {
+                localRequest('', request).then(async function(response) {
+                    var data = await response.json();
+                    if (response.status === 200 && data.outcome === 'sent') {
                         document.getElementById('reportForm').classList.add('hidden');
                         document.getElementById('reportThanks').classList.remove('hidden');
-                    } else if (data && data.outcome === 'invalid') {
-                        // Rejected locally before anything was sent.
+                    } else if (response.status === 400 &&
+                               ['unsupported_sync_context', 'unsupported_attachment'].includes(data.outcome)) {
+                        rejectedSync = request.include_sync_context;
+                        rejectedActivity = request.activity_selection !== null;
+                        sendLocked = false;
+                        var text = rejectedActivity
+                            ? 'The report service rejected the added details. Copy or Email instead, or untick them and press Send again.'
+                            : 'The report service rejected sync history. Copy or Email instead, or untick sync history and press Send again.';
+                        showMessage(text, true);
+                    } else if (response.status === 409) {
+                        sendLocked = false;
+                        dropExpired(data);
+                        showMessage('Some report details are no longer available. Review the report and press Send again.', true);
+                    } else if ((response.status === 400 || response.status === 413) && data.outcome === 'invalid') {
+                        sendLocked = false;
                         showMessage(data.error || 'Please check the form.', true);
-                        sendBtn.disabled = false;
                     } else {
-                        // No automatic retry: the relay may already have the report.
-                        showMessage("We couldn't confirm your report was sent. Use Email instead or Copy to send it another way.", true);
+                        throw new Error();
                     }
-                }, function() {
+                    syncPreview();
+                }).catch(function() {
                     showMessage("We couldn't confirm your report was sent. Use Email instead or Copy to send it another way.", true);
                 });
             });
@@ -2586,7 +3377,11 @@ class Web(BaseWeb):
     def __init__(self, configuration):
         super().__init__(configuration)
 
-    def get(self, environ, base_prefix, path, user):
+    def get(self, environ, base_prefix, path, user, *context):
+        response = self._get(environ, path)
+        return (*response, None) if context else response
+
+    def _get(self, environ, path):
         """Serve the dashboard for Radicale's web endpoint."""
         # #720 loopback evidence gate — evidence, then Host, then CSRF
         denial = _check_dashboard_access(environ)
@@ -2594,20 +3389,12 @@ class Web(BaseWeb):
             return denial
 
         if path in ("", "/", "/.web", "/.web/"):
-            # Desktop app only: its own start-at-login context from the environ.
-            html = _render_dashboard(start_at_login=_desktop_start_at_login(environ))
-            return (
-                200,
-                {"Content-Type": "text/html; charset=utf-8"},
-                html.encode(),
-            )
+            return _management_page(_render_dashboard(start_at_login=_desktop_start_at_login(environ)))
 
         if path == "/.web/report":
-            return (
-                200,
-                {"Content-Type": "text/html; charset=utf-8"},
-                _render_report_page().encode("utf-8"),
-            )
+            query = urllib.parse.parse_qs(environ.get("QUERY_STRING", ""))
+            marker = query.get("failure", [None])[0]
+            return _management_page(_render_report_page(marker))
 
         # API endpoint for JSON status
         if path == "/.web/api/status":
@@ -2721,27 +3508,37 @@ class Web(BaseWeb):
 
         # API endpoint for current settings
         if path == "/.web/api/settings":
+            from ..outbound_sharing import sharing_status
+
+            sharing_enabled = config.outbound_sharing_enabled()
             data = {
                 "syncInterval": config.SYNC_INTERVAL,
-                "experimentalBirthdays": config.EXPERIMENTAL_BIRTHDAYS is True,
                 "e2eeLockPrefix": config.E2EE_LOCK_PREFIX,
                 # Additive: default server for new sign-ins and where it comes from.
                 "serverUrl": config.new_sign_in_server_url(),
                 # Additive: effective listen address/port, source and editability.
                 **config.network_settings(),
+                config.OUTBOUND_SHARING_SETTING: sharing_enabled,
+                "outboundSharingStatus": sharing_status(sharing_enabled),
             }
             start_at_login = _desktop_start_at_login(environ)
             if start_at_login is not None:  # desktop app only
                 data["startAtLogin"] = start_at_login.state()
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(data).encode(),
-            )
+            return _json_response(200, data)
+
+        # Read-only Birthdays calendar state of one account (Settings card)
+        if path == "/.web/api/accounts/birthdays":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            return _handle_birthdays_state_request(environ)
 
         return (404, {}, b"Not found")
 
-    def post(self, environ, base_prefix, path, user):
+    def post(self, environ, base_prefix, path, user, *context):
+        response = self._post(environ, path)
+        return (*response, None) if context else response
+
+    def _post(self, environ, path):
         """Handle POST requests for API endpoints."""
         # #720 loopback evidence gate — evidence, then Host, then CSRF
         denial = _check_dashboard_access(environ)
@@ -2769,6 +3566,22 @@ class Web(BaseWeb):
                 return _csrf_error()
             return _handle_account_login(environ)
 
+        if path == "/.web/api/accounts/login/mfa":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            return _handle_account_login(environ, mfa_step=True)
+
+        # Whether the client certificate is enrolled for the sign-in form's server
+        if path == "/.web/api/accounts/client-certificate":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            data, error_response = _read_json_body(environ)
+            if error_response:
+                return error_response
+            server_url = data.get("serverUrl") if isinstance(data, dict) else None
+            server_url = (server_url.strip() if isinstance(server_url, str) else "") or config.ETEBASE_SERVER_URL
+            return _json_response(200, {"configured": etebase_transport.client_certificate_configured(server_url)})
+
         # Local account actions
         if path == "/.web/api/accounts/logout":
             if not _has_valid_csrf(environ):
@@ -2786,6 +3599,11 @@ class Web(BaseWeb):
                 return _csrf_error()
             return _handle_birthdays_request(environ)
 
+        if path in ("/.web/api/report/context", "/.web/api/report/clear"):
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            return _handle_report_context(environ, clear=path.endswith("/clear"))
+
         # Report a problem: the only route that contacts the report relay.
         if path == "/.web/api/report":
             if not _has_valid_csrf(environ):
@@ -2799,11 +3617,13 @@ class Web(BaseWeb):
             data, error_response = _read_json_body(environ)
             if error_response:
                 return error_response
+            if not isinstance(data, dict):
+                return _json_response(400, {"error": "Settings must be a JSON object"})
             # Checked before any write so a bad value never leaves a half-applied update.
-            if "experimentalBirthdays" in data and not isinstance(data["experimentalBirthdays"], bool):
-                return _json_response(400, {"error": "experimentalBirthdays must be true or false"})
-            if "e2eeLockPrefix" in data and not isinstance(data["e2eeLockPrefix"], bool):
-                return _json_response(400, {"error": "e2eeLockPrefix must be true or false"})
+            sharing = config.OUTBOUND_SHARING_SETTING
+            for key in ("e2eeLockPrefix", sharing):
+                if key in data and not isinstance(data[key], bool):
+                    return _json_response(400, {"error": f"{key} must be true or false"})
 
             if isinstance(data, dict) and "startAtLogin" in data:
                 return _handle_start_at_login(environ, data)
@@ -2891,30 +3711,6 @@ class Web(BaseWeb):
 
                 log_sync_event("info", f"Sync interval changed to {_format_interval_exact(new_interval)}")
 
-            if "experimentalBirthdays" in data:
-                enabled = data["experimentalBirthdays"]
-                try:
-                    config.save_settings({"experimentalBirthdays": enabled})
-                except config.SettingsDurabilityError:
-                    return _json_response(
-                        500,
-                        {"error": "settings.json was replaced but not confirmed durable; retry to confirm the Birthdays setting"},
-                    )
-                except config.SettingsLockError:
-                    return _json_response(
-                        503,
-                        {"error": "Another bridge process is updating settings.json; the Birthdays setting was not changed, retry shortly"},
-                    )
-                except (config.SettingsFileError, OSError):
-                    return _json_response(
-                        500,
-                        {"error": "Could not write settings.json; the Birthdays setting was not changed"},
-                    )
-                # Turning off only stops the Bridge's own Birthdays work; calendars already on
-                # the server are left as they are.
-                config.EXPERIMENTAL_BIRTHDAYS = enabled
-                log_sync_event("info", f"Experimental Birthdays calendar turned {'on' if enabled else 'off'}")
-
             if "e2eeLockPrefix" in data:
                 enabled = data["e2eeLockPrefix"]
                 try:
@@ -2941,12 +3737,16 @@ class Web(BaseWeb):
                 saved["serverUrl"] = config.new_sign_in_server_url()
             if "e2eeLockPrefix" in data:
                 saved["e2eeLockPrefix"] = config.E2EE_LOCK_PREFIX
-            if "experimentalBirthdays" in data:
-                saved["experimentalBirthdays"] = config.EXPERIMENTAL_BIRTHDAYS is True
-            return (
-                200,
-                {"Content-Type": "application/json"},
-                json.dumps(saved).encode(),
-            )
+            if sharing in data:
+                try:
+                    config.save_settings({sharing: data[sharing]})
+                except config.SettingsDurabilityError:
+                    return _json_response(500, {"error": "External sharing setting was not confirmed durable"})
+                except config.SettingsLockError:
+                    return _json_response(503, {"error": "Another Bridge process is updating settings. Retry shortly."})
+                except (config.SettingsFileError, OSError):
+                    return _json_response(500, {"error": "Could not save the external sharing setting"})
+                saved[sharing] = config.outbound_sharing_enabled()
+            return _json_response(200, saved)
 
         return (404, {}, b"Not found")

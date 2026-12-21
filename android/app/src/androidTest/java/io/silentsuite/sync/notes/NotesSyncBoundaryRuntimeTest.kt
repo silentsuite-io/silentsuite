@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.provider.CalendarContract
+import android.text.Spanned
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
@@ -20,6 +21,7 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.ListView
 import android.widget.TextView
+import androidx.appcompat.view.menu.MenuBuilder
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -39,6 +41,7 @@ import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.notes.edit.EtebasePushRemote
 import io.silentsuite.sync.notes.edit.HeldReason
 import io.silentsuite.sync.notes.edit.NoteMetaCodec
 import io.silentsuite.sync.notes.edit.NotePushPolicy
@@ -68,11 +71,19 @@ import io.silentsuite.sync.ui.NotesStartupSweep
 import io.silentsuite.sync.ui.PendingNotesRemovalGuard
 import io.silentsuite.sync.ui.ProcessIncarnation
 import io.silentsuite.sync.ui.UnsyncedNotesStores
+import io.silentsuite.sync.ui.etebase.CollectionActivity
+import io.silentsuite.sync.ui.etebase.EditCollectionFragment
+import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDelete
+import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeleteDialogFragment
+import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy
+import io.silentsuite.sync.ui.etebase.ViewCollectionFragment
 import io.silentsuite.sync.ui.notes.HeldTextFragment
 import io.silentsuite.sync.ui.notes.HeldTextRow
 import io.silentsuite.sync.ui.notes.NoteContent
 import io.silentsuite.sync.ui.notes.NoteDeleteConfirmation
+import io.silentsuite.sync.ui.notes.NoteEditorCore
 import io.silentsuite.sync.ui.notes.NoteEditorViewModel
+import io.silentsuite.sync.ui.notes.NoteMarkdownRows
 import io.silentsuite.sync.ui.notes.NoteMoveConfirmation
 import io.silentsuite.sync.ui.notes.PendingUnavailable
 import io.silentsuite.sync.ui.notes.SaveResult
@@ -94,6 +105,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -236,6 +248,798 @@ class NotesSyncBoundaryRuntimeTest {
         }
         assertTrue("the Notes thread finished", drained)
         problems.firstOrNull()?.let { throw it }
+    }
+
+    @Test fun ownershipDropsEveryTriggerAndStopsARunBeforePush() {
+        val generation = "gen-owner-fence"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val notebook = uploadNotebook("Work")
+        val note = uploadNote(notebook, "Plan", "Server text", mtime = 1_000L)
+        syncNow(account, generation)
+        editLocally(account, generation, notebook, note.uid, "Plan", "Pending text", mtime = 2_000L)
+        val store = pending(account, generation)
+        val filesBefore = filesOnDisk(store)
+        val page = fake.hold("POST", LIST)
+        // Skip the recent collection-list result so this run reliably stops before entering the push step.
+        assertEquals(NotesSyncPolicy.Decision.START,
+            NotesSyncCoordinator.request(context, account, generation, NotesSyncPolicy.Trigger.MANUAL, forceRefresh = true))
+        page.awaitArrival()
+        val before = fake.requests.size
+        assertFalse("a live native run blocks the handoff",
+            NativeNotesCustody.withCleanStore(context, account, generation) { throw AssertionError("must stay native") })
+        // Bypass the handoff in debug to check the independent pre-push fence.
+        assertTrue(writeNotesEditorForTesting(manager, account, generation, "$generation:web"))
+        for (trigger in NotesSyncPolicy.Trigger.values()) {
+            assertEquals(trigger.name, NotesSyncPolicy.Decision.DROPPED,
+                NotesSyncCoordinator.request(context, account, generation, trigger, forceRefresh = true))
+        }
+        NotesSyncCoordinator.piggybackAfterAdapterSync(context, account, generation)
+        page.release()
+        awaitSettled(identity)
+        assertTrue(NotesSyncCoordinator.drainForTesting(10_000))
+        assertEquals(emptyList<String>(), fake.requests.drop(before))
+        assertEquals(PendingNotesStore.SendStart.Refused(PendingNotesStore.Refusal.WRITER_UNAVAILABLE),
+            store.startSend(note.uid))
+        assertSameFiles("ownership change keeps the native text", filesBefore, filesOnDisk(store))
+
+        assertTrue(writeNotesEditorForTesting(manager, account, generation, "other-generation:native"))
+        assertEquals(NotesSyncPolicy.Decision.DROPPED,
+            NotesSyncCoordinator.request(context, account, generation, NotesSyncPolicy.Trigger.MANUAL))
+        replaceAccount(account, "gen-owner-replacement")
+        assertFalse(NativeNotesCustody.canWrite(manager, account, generation))
+        assertTrue(NativeNotesCustody.canWrite(manager, account, "gen-owner-replacement"))
+        assertFalse(writeNotesEditorForTesting(manager, account, generation, "$generation:web"))
+    }
+
+    @Test fun custodyRequiresCleanStoreAndHoldsItThroughTheVerifiedCommit() {
+        val generation = "gen-owner-hold"
+        val account = newAccount(generation)
+        val store = pending(account, generation)
+        val hold = PendingNotesStore.RemovalHold()
+        val unexpectedCommit = { throw AssertionError("an obligation should refuse the commit") }
+        val permit = File(File(context.noBackupFilesDir, PendingNotesDiscardPermits.ROOT), "${store.dir.name}.permit")
+        val lateSave = AtomicReference<PendingNotesStore.SaveOutcome?>()
+        try {
+            // A pre-freeze save that already landed must be seen by the count.
+            assertTrue(store.saveLocal("landed", "nb", "r1", byteArrayOf(1), isCreate = false)
+                is PendingNotesStore.SaveOutcome.Saved)
+            assertFalse(NativeNotesCustody.withCleanStore(context, account, generation, unexpectedCommit))
+            store.coverForTesting()
+            assertFalse(NativeNotesCustody.withCleanStore(context, account, generation, unexpectedCommit))
+            store.discard("landed")
+            assertEquals(PendingNotesStore.RemovalCheck.Clean, store.removalCheck(hold))
+            hold.release()
+            assertFalse("a clean count can still have an unfinished discard",
+                NativeNotesCustody.withCleanStore(context, account, generation, unexpectedCommit))
+            check(permit.delete())
+            check(permit.mkdirs())
+            assertFalse("an unreadable permit blocks a clean count",
+                NativeNotesCustody.withCleanStore(context, account, generation, unexpectedCommit))
+            check(permit.delete())
+
+            val interrupted = File(store.dir, "sequence.new").apply { writeBytes(byteArrayOf(1)) }
+            assertEquals(PendingNotesStore.RemovalCheck.Clean, store.removalCheck())
+            assertFalse(NativeNotesCustody.withCleanStore(context, account, generation, unexpectedCommit))
+            check(interrupted.delete())
+            PendingNotesStore.listFilesForTesting = { dir ->
+                if (dir == store.dir) null else dir.listFiles()
+            }
+            assertFalse(NativeNotesCustody.withCleanStore(context, account, generation, unexpectedCommit))
+            PendingNotesStore.listFilesForTesting = null
+
+            // A stale sender has prepared its save and reaches the store between the check and commit.
+            val start = CountDownLatch(1)
+            val write = CountDownLatch(1)
+            val writer = Thread {
+                start.countDown()
+                if (write.await(10, TimeUnit.SECONDS)) {
+                    lateSave.set(store.saveLocal("late", "nb", "r1", byteArrayOf(2), isCreate = true))
+                }
+            }
+            writer.start()
+            try {
+                assertTrue(start.await(10, TimeUnit.SECONDS))
+                assertTrue(NativeNotesCustody.withCleanStore(context, account, generation) {
+                    write.countDown()
+                    writer.join(10_000)
+                    assertEquals(PendingNotesStore.SaveOutcome.RemovalPending, lateSave.get())
+                    assertEquals(PendingNotesStore.RemovalCheck.Clean, store.removalCheck())
+                    assertTrue(writeNotesEditorForTesting(manager, account, generation, "$generation:web"))
+                })
+            } finally {
+                write.countDown()
+                writer.join(10_000)
+            }
+            assertEquals(PendingNotesStore.SaveOutcome.RemovalPending,
+                store.saveLocal("late", "nb", "r1", byteArrayOf(3), isCreate = true))
+            assertEquals(PendingNotesStore.RemovalCheck.Clean, store.removalCheck())
+        } finally {
+            hold.release()
+            permit.delete()
+            PendingNotesStore.listFilesForTesting = null
+        }
+    }
+
+    @Test fun custodyRefusesAnEditorWithASaveStillOwed() {
+        val generation = "gen-owner-editor"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val notebook = uploadNotebook("Work")
+        val note = uploadNote(notebook, "Plan", "Server text", mtime = 1_000L)
+        syncNow(account, generation)
+        val store = pending(account, generation)
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, generation)).use { scenario ->
+            try {
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                NoteEditorViewModel.beforeSaveForTesting = {
+                    arrived.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                }
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Native draft") }
+                assertTrue(arrived.await(10, TimeUnit.SECONDS))
+                assertEquals(PendingNotesStore.RemovalCheck.Clean, store.removalCheck())
+                assertFalse(NativeNotesCustody.withCleanStore(context, account, generation) {
+                    throw AssertionError("an admitted editor still owes a save")
+                })
+                release.countDown()
+                assertTrue(awaitSave(scenario, "the native draft to save") is SaveResult.Saved)
+                assertTrue(store.unsynced().anything)
+            } finally {
+                release.countDown()
+                NoteEditorViewModel.beforeSaveForTesting = null
+            }
+        }
+    }
+
+    @Test fun aRetainedNotebookEditCannotUploadUnderWebOwnership() {
+        val generation = "gen-owner-collection"
+        val account = newAccount(generation)
+        val uid = uploadNotebook("Work")
+        syncNow(account, generation)
+        val intent = CollectionActivity.newIntent(context, account, generation, uid)
+        ActivityScenario.launch<CollectionActivity>(intent).use { scenario ->
+            fun showing(type: Class<*>): Boolean {
+                var ready = false
+                scenario.onActivity { activity ->
+                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
+                    ready = type.isInstance(fragment) && fragment?.view?.findViewById<TextView>(R.id.display_name)
+                        ?.text?.toString() == "Work"
+                }
+                return ready
+            }
+            waitUntil("the cached notebook to open") { showing(ViewCollectionFragment::class.java) }
+            scenario.onActivity { activity ->
+                val view = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_view_collection, menu)
+                view.onOptionsItemSelected(menu.findItem(R.id.on_edit))
+            }
+            waitUntil("the notebook edit to load") { showing(EditCollectionFragment::class.java) }
+            val requestsBefore = fake.requests.size
+            assertTrue(writeNotesEditorForTesting(manager, account, generation, "$generation:web"))
+            scenario.onActivity { activity ->
+                val edit = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
+                activity.findViewById<EditText>(R.id.display_name).setText("Refused edit")
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_edit_collection, menu)
+                edit.onOptionsItemSelected(menu.findItem(R.id.on_save))
+            }
+            waitUntil("the stale notebook edit to close") { scenario.state == Lifecycle.State.DESTROYED }
+            assertEquals("only the metadata read reached the server", listOf("GET collection/$uid/"),
+                fake.requests.drop(requestsBefore).map { it.substringBefore('?') })
+            assertEquals("Work", server.collectionManager.fetch(uid).meta.name)
+        }
+    }
+
+    @Test fun aNotebookDeleteListsTheServerAndRefusesANoteThisDeviceCannotShowOrAChangeMeanwhile() {
+        val generation = "gen-delete-check"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val uid = uploadNotebook("Work")
+        uploadNote(uid, "Agenda", "Monday", mtime = 1_000L)
+        syncNow(account, generation)
+        assertEquals("the sync cached the readable note", setOf("Agenda"), cachedNotes(account, uid))
+        // After this device's last sync, another app adds a note whose metadata this client cannot decode (a name
+        // that is a number). Only the server's listing holds it; this device's cache does not.
+        val unshown = uploadRawNote(uid, TestMsgPack.encode(linkedMapOf("name" to 7L, "mtime" to 100L)), "not readable here")
+        val upload = Regex("collection/${Regex.escape(uid)}/item/(batch|transaction)/")
+        fun uploads(since: Int) = fake.requests.drop(since).filter { it.startsWith("POST ") && upload.containsMatchIn(it) }
+        fun query(request: String?) = requireNotNull(request).substringAfter('?', "").split('&')
+        val plain = NotebookLeaveOrDeletePolicy.Step.PLAIN
+        val refused = NotebookLeaveOrDeletePolicy.Step.REFUSED
+        ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { scenario ->
+            fun showing(type: Class<*>): Boolean {
+                var ready = false
+                scenario.onActivity { activity ->
+                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
+                    ready = type.isInstance(fragment) && fragment?.view?.findViewById<TextView>(R.id.display_name)
+                        ?.text?.toString() == "Work"
+                }
+                return ready
+            }
+            fun dialogFragment(activity: CollectionActivity, step: NotebookLeaveOrDeletePolicy.Step) =
+                (activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? EditCollectionFragment)
+                    ?.childFragmentManager?.findFragmentByTag(NotebookLeaveOrDeleteDialogFragment.tag(
+                        NotebookLeaveOrDeletePolicy.Kind.DELETE, step)) as? NotebookLeaveOrDeleteDialogFragment
+            /** The dialog of [step] the edit screen shows, while it shows and has not been answered. */
+            fun dialog(activity: CollectionActivity, step: NotebookLeaveOrDeletePolicy.Step) =
+                (dialogFragment(activity, step)?.takeIf { !it.ended }?.dialog as? androidx.appcompat.app.AlertDialog)
+                    ?.takeIf { it.isShowing }
+            fun shows(step: NotebookLeaveOrDeletePolicy.Step): Boolean {
+                var shown = false
+                scenario.onActivity { shown = dialog(it, step) != null }
+                return shown
+            }
+            fun gone(step: NotebookLeaveOrDeletePolicy.Step): Boolean {
+                var gone = false
+                scenario.onActivity { gone = dialogFragment(it, step) == null }
+                return gone
+            }
+            fun message(step: NotebookLeaveOrDeletePolicy.Step): String? {
+                var text: String? = null
+                scenario.onActivity { text = dialog(it, step)?.findViewById<TextView>(android.R.id.message)?.text?.toString() }
+                return text
+            }
+            fun press(step: NotebookLeaveOrDeletePolicy.Step) = scenario.onActivity { activity ->
+                val shown = requireNotNull(dialog(activity, step)) { "no $step dialog" }
+                assertTrue(shown.getButton(DialogInterface.BUTTON_POSITIVE).performClick())
+            }
+            /** Delete, and Yes to today's question; returns the number of requests the server had before. */
+            fun delete(): Int {
+                val before = fake.requests.size
+                scenario.onActivity { activity ->
+                    val edit = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
+                    val menu = MenuBuilder(activity)
+                    activity.menuInflater.inflate(R.menu.fragment_edit_collection, menu)
+                    edit.onOptionsItemSelected(menu.findItem(R.id.on_delete))
+                }
+                waitUntil("the delete question") { shows(plain) }
+                press(plain)
+                return before
+            }
+            fun closeRefusal() {
+                press(refused)
+                waitUntil("the refusal to close") { gone(refused) }
+                assertTrue("the edit screen stays", showing(EditCollectionFragment::class.java))
+            }
+            waitUntil("the cached notebook to open") { showing(ViewCollectionFragment::class.java) }
+            scenario.onActivity { activity ->
+                val view = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_view_collection, menu)
+                view.onOptionsItemSelected(menu.findItem(R.id.on_edit))
+            }
+            waitUntil("the notebook edit to load") { showing(EditCollectionFragment::class.java) }
+
+            // 1. The server holds a note this device cannot show: the delete is refused, and no deletion is sent.
+            val first = delete()
+            waitUntil("the refusal") { shows(refused) }
+            assertEquals(context.getString(R.string.notes_notebook_not_deleted_unshown), message(refused))
+            assertEquals("the check read the notebook and its notes from the server, and sent nothing",
+                listOf("GET collection/$uid/", "GET collection/$uid/item/"),
+                fake.requests.drop(first).map { it.substringBefore('?') })
+            assertFalse("the notebook is not deleted", server.collectionManager.fetch(uid).isDeleted)
+            closeRefusal()
+
+            // An item that is not a Markdown note is left out of the list too, so it refuses the same way.
+            unshown.delete()
+            itemManager(uid).batch(arrayOf(unshown))
+            val attachment = uploadNote(uid, "Attachment", "not Markdown", mtime = 3_000L, type = "application/octet-stream")
+            val other = delete()
+            waitUntil("the refusal of an item that is not a note") { shows(refused) }
+            assertEquals(context.getString(R.string.notes_notebook_not_deleted_unshown), message(refused))
+            assertEquals("no deletion was sent", emptyList<String>(), uploads(other))
+            closeRefusal()
+
+            // 2. Once both are deleted on the server, the check passes, and the deletion carries the sync position the
+            // check read. Another device changes a note before it arrives: the server refuses it, and so does the app.
+            attachment.delete()
+            itemManager(uid).batch(arrayOf(attachment))
+            val position = fake.itemStoken(uid)
+            val held = fake.hold("POST", upload)
+            val second = delete()
+            held.awaitArrival()
+            assertTrue("the deletion carries the sync position: ${held.request}", "stoken=$position" in query(held.request))
+            fake.touchItems(uid)
+            held.release()
+            waitUntil("the refusal of a changed notebook") { shows(refused) }
+            assertEquals(context.getString(R.string.notes_notebook_not_deleted_changed), message(refused))
+            assertEquals("one deletion was sent", 1, uploads(second).size)
+            assertFalse("the server refused it", server.collectionManager.fetch(uid).isDeleted)
+            closeRefusal()
+
+            // 3. Unchanged since its check: the deletion goes through with the sync position, and the screen closes.
+            val current = fake.itemStoken(uid)
+            val third = delete()
+            waitUntil("the screen to close after the delete") { scenario.state == Lifecycle.State.DESTROYED }
+            val sent = uploads(third)
+            assertEquals("one deletion was sent", 1, sent.size)
+            assertTrue("with the sync position: ${sent.single()}", "stoken=$current" in query(sent.single()))
+        }
+        assertTrue("the delete reached the server", server.collectionManager.fetch(uid).isDeleted)
+        awaitSettled(identity)
+    }
+
+    @Test fun aNotebookDeleteThatFindsTheNotebookDeletedAfterAConflictCountsAsDoneAndKeepsTheUnsyncedText() {
+        val generation = "gen-delete-found"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val uid = uploadNotebook("Work")
+        val note = uploadNote(uid, "Agenda", "Monday", mtime = 1_000L)
+        syncNow(account, generation)
+        // A change on this device that has not synced: the delete counts it, and the user confirms its discard.
+        editLocally(account, generation, uid, note.uid, "Agenda", "Tuesday", mtime = 2_000L)
+        val upload = Regex("collection/${Regex.escape(uid)}/item/(batch|transaction)/")
+        val count = NotebookLeaveOrDeletePolicy.Step.COUNT
+        val discard = NotebookLeaveOrDeletePolicy.Step.DISCARD
+        // Another device's copy of the notebook, fetched before the delete starts, so its deletion below sends one
+        // request while this device's waits.
+        val elsewhere = server.collectionManager.fetch(uid)
+        ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { scenario ->
+            fun showing(type: Class<*>): Boolean {
+                var ready = false
+                scenario.onActivity { activity ->
+                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
+                    ready = type.isInstance(fragment) && fragment?.view?.findViewById<TextView>(R.id.display_name)
+                        ?.text?.toString() == "Work"
+                }
+                return ready
+            }
+            /** The dialog of [step] the edit screen shows, while it shows and has not been answered. */
+            fun dialog(activity: CollectionActivity, step: NotebookLeaveOrDeletePolicy.Step) =
+                ((activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? EditCollectionFragment)
+                    ?.childFragmentManager?.findFragmentByTag(NotebookLeaveOrDeleteDialogFragment.tag(
+                        NotebookLeaveOrDeletePolicy.Kind.DELETE, step)) as? NotebookLeaveOrDeleteDialogFragment)
+                    ?.takeIf { !it.ended }?.dialog as? androidx.appcompat.app.AlertDialog
+            fun shows(step: NotebookLeaveOrDeletePolicy.Step): Boolean {
+                var shown = false
+                scenario.onActivity { shown = dialog(it, step)?.isShowing == true }
+                return shown
+            }
+            fun press(step: NotebookLeaveOrDeletePolicy.Step, button: Int) = scenario.onActivity { activity ->
+                val shown = requireNotNull(dialog(activity, step)) { "no $step dialog" }
+                assertTrue(shown.getButton(button).performClick())
+            }
+            waitUntil("the cached notebook to open") { showing(ViewCollectionFragment::class.java) }
+            scenario.onActivity { activity ->
+                val view = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_view_collection, menu)
+                view.onOptionsItemSelected(menu.findItem(R.id.on_edit))
+            }
+            waitUntil("the notebook edit to load") { showing(EditCollectionFragment::class.java) }
+
+            val held = fake.hold("POST", upload)
+            val before = fake.requests.size
+            scenario.onActivity { activity ->
+                val edit = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_edit_collection, menu)
+                edit.onOptionsItemSelected(menu.findItem(R.id.on_delete))
+            }
+            // Delete without syncing, then the confirmation of the discard.
+            waitUntil("the count") { shows(count) }
+            press(count, DialogInterface.BUTTON_NEUTRAL)
+            waitUntil("the discard confirmation") { shows(discard) }
+            press(discard, DialogInterface.BUTTON_POSITIVE)
+            held.awaitArrival()
+            // While this device's deletion waits, the notebook is deleted on another device. The project's server moves
+            // the notebook's sync position with that deletion (Collection.stoken covers the collection's own item); the
+            // stand-in moves it only for notes, so it is moved here, and this device's deletion gets a conflict.
+            elsewhere.delete()
+            server.collectionManager.upload(elsewhere)
+            fake.touchItems(uid)
+            held.release()
+            // A failure or a refusal would show its dialog and keep the screen open.
+            waitUntil("the screen to close after the delete") { scenario.state == Lifecycle.State.DESTROYED }
+            val after = fake.requests.drop(before).map { it.substringBefore('?') }
+            assertTrue("the check, this device's deletion, the other device's, then one more fetch: $after",
+                after.size >= 5 && after[0] == "GET collection/$uid/" && after[1] == "GET collection/$uid/item/" &&
+                    upload.containsMatchIn(after[2]) && upload.containsMatchIn(after[3]) &&
+                    after[4] == "GET collection/$uid/")
+        }
+        assertTrue("the server holds the notebook deleted", server.collectionManager.fetch(uid).isDeleted)
+        assertTrue("the cache holds it deleted", cache(account).let { cache ->
+            synchronized(cache) { cache.collectionGet(server.collectionManager, uid).col.isDeleted }
+        })
+        // The deletion may have been another device's, so the confirmed text was not discarded: it is held.
+        val store = pending(account, generation)
+        assertTrue("the confirmed unsynced text was not discarded",
+            store.read(note.uid) is PendingNotesStore.Read.Present)
+        awaitSettled(identity)
+        syncNow(account, generation)
+        val kept = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
+        assertEquals(PendingEntry.State.HELD, kept.state)
+        assertEquals(HeldReason.DISCARD_REQUESTED, kept.held!!.reason)
+        assertEquals("Tuesday", decryptThroughStoredCopy(store, kept).contentString)
+    }
+
+    @Test fun aNotebookAlreadyDeletedWhenItsDeleteChecksCountsAsDoneAndKeepsTheUnsyncedText() {
+        val generation = "gen-delete-gone"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val uid = uploadNotebook("Work")
+        val note = uploadNote(uid, "Agenda", "Monday", mtime = 1_000L)
+        syncNow(account, generation)
+        // A change on this device that has not synced: the delete counts it, and the user confirms its discard.
+        editLocally(account, generation, uid, note.uid, "Agenda", "Tuesday", mtime = 2_000L)
+        val upload = Regex("collection/${Regex.escape(uid)}/item/(batch|transaction)/")
+        val count = NotebookLeaveOrDeletePolicy.Step.COUNT
+        val discard = NotebookLeaveOrDeletePolicy.Step.DISCARD
+        ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { scenario ->
+            fun showing(type: Class<*>): Boolean {
+                var ready = false
+                scenario.onActivity { activity ->
+                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
+                    ready = type.isInstance(fragment) && fragment?.view?.findViewById<TextView>(R.id.display_name)
+                        ?.text?.toString() == "Work"
+                }
+                return ready
+            }
+            /** The dialog of [step] the edit screen shows, while it shows and has not been answered. */
+            fun dialog(activity: CollectionActivity, step: NotebookLeaveOrDeletePolicy.Step) =
+                ((activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? EditCollectionFragment)
+                    ?.childFragmentManager?.findFragmentByTag(NotebookLeaveOrDeleteDialogFragment.tag(
+                        NotebookLeaveOrDeletePolicy.Kind.DELETE, step)) as? NotebookLeaveOrDeleteDialogFragment)
+                    ?.takeIf { !it.ended }?.dialog as? androidx.appcompat.app.AlertDialog
+            fun shows(step: NotebookLeaveOrDeletePolicy.Step): Boolean {
+                var shown = false
+                scenario.onActivity { shown = dialog(it, step)?.isShowing == true }
+                return shown
+            }
+            fun press(step: NotebookLeaveOrDeletePolicy.Step, button: Int) = scenario.onActivity { activity ->
+                val shown = requireNotNull(dialog(activity, step)) { "no $step dialog" }
+                assertTrue(shown.getButton(button).performClick())
+            }
+            waitUntil("the cached notebook to open") { showing(ViewCollectionFragment::class.java) }
+            scenario.onActivity { activity ->
+                val view = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_view_collection, menu)
+                view.onOptionsItemSelected(menu.findItem(R.id.on_edit))
+            }
+            waitUntil("the notebook edit to load") { showing(EditCollectionFragment::class.java) }
+
+            // With the screen open from the cache, another device deletes the notebook before Delete is tapped.
+            val elsewhere = server.collectionManager.fetch(uid)
+            elsewhere.delete()
+            server.collectionManager.upload(elsewhere)
+            val before = fake.requests.size
+            scenario.onActivity { activity ->
+                val edit = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_edit_collection, menu)
+                edit.onOptionsItemSelected(menu.findItem(R.id.on_delete))
+            }
+            // Delete without syncing, then the confirmation of the discard.
+            waitUntil("the count") { shows(count) }
+            press(count, DialogInterface.BUTTON_NEUTRAL)
+            waitUntil("the discard confirmation") { shows(discard) }
+            press(discard, DialogInterface.BUTTON_POSITIVE)
+            // A failure or a refusal would show its dialog and keep the screen open.
+            waitUntil("the screen to close after the delete") { scenario.state == Lifecycle.State.DESTROYED }
+            // The Notes run the delete starts lists no deleted notebook and sends nothing for its held text, so any
+            // listing of this notebook's notes or upload to it here would be the delete's.
+            val after = fake.requests.drop(before).map { it.substringBefore('?') }
+            assertEquals("the delete fetched the notebook: $after", "GET collection/$uid/", after.firstOrNull())
+            assertTrue("and listed nothing and sent no deletion: $after",
+                after.none { it == "GET collection/$uid/item/" || upload.containsMatchIn(it) })
+        }
+        assertTrue("the cache holds the notebook deleted", cache(account).let { cache ->
+            synchronized(cache) { cache.collectionGet(server.collectionManager, uid).col.isDeleted }
+        })
+        // The deletion was another device's, so the confirmed text was not discarded: it is held.
+        val store = pending(account, generation)
+        assertTrue("the confirmed unsynced text was not discarded",
+            store.read(note.uid) is PendingNotesStore.Read.Present)
+        awaitSettled(identity)
+        syncNow(account, generation)
+        val kept = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
+        assertEquals(PendingEntry.State.HELD, kept.state)
+        assertEquals(HeldReason.DISCARD_REQUESTED, kept.held!!.reason)
+        assertEquals("Tuesday", decryptThroughStoredCopy(store, kept).contentString)
+    }
+
+    @Test fun aNotebookDeleteThatDoesNotEndAsDoneAsksAgainForTheSyncItCanceledAndARefusalWaitsForTheScreen() {
+        val generation = "gen-delete-resume"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val uid = uploadNotebook("Work")
+        val note = uploadNote(uid, "Agenda", "Monday", mtime = 1_000L)
+        syncNow(account, generation)
+        // A change on this device that has not synced: each delete counts it, and the user confirms its discard.
+        editLocally(account, generation, uid, note.uid, "Agenda", "Tuesday", mtime = 2_000L)
+        // After this device's last sync, another app adds a note whose metadata this client cannot decode.
+        val unshown = uploadRawNote(uid, TestMsgPack.encode(linkedMapOf("name" to 7L, "mtime" to 100L)), "not readable here")
+        val upload = Regex("collection/${Regex.escape(uid)}/item/(batch|transaction)/")
+        val count = NotebookLeaveOrDeletePolicy.Step.COUNT
+        val discard = NotebookLeaveOrDeletePolicy.Step.DISCARD
+        val refused = NotebookLeaveOrDeletePolicy.Step.REFUSED
+        val failed = NotebookLeaveOrDeletePolicy.Step.FAILED
+        // Stands in for the Notes runner: records each sync's request, and keeps the one it is told to hold running until
+        // it is canceled. The others end at once, so the change stays unsynced.
+        val runs = CopyOnWriteArrayList<NotesSyncRunner.Request>()
+        val hold = AtomicBoolean(false)
+        // Each message the app posts in place of a dialog.
+        val posted = CopyOnWriteArrayList<String>()
+        NotebookLeaveOrDelete.resultObserver = { posted += it.toString() }
+        NotesSyncCoordinator.runnerOverride = { _, _, _, request ->
+            runs += request
+            if (hold.getAndSet(false)) {
+                try {
+                    Thread.sleep(60_000)
+                } catch (canceled: InterruptedException) {
+                    // The cancel interrupts the run; it ends here.
+                }
+            }
+        }
+        try {
+            ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { scenario ->
+                fun showing(type: Class<*>): Boolean {
+                    var ready = false
+                    scenario.onActivity { activity ->
+                        val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
+                        ready = type.isInstance(fragment) && fragment?.view?.findViewById<TextView>(R.id.display_name)
+                            ?.text?.toString() == "Work"
+                    }
+                    return ready
+                }
+                fun dialogFragment(activity: CollectionActivity, step: NotebookLeaveOrDeletePolicy.Step) =
+                    (activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? EditCollectionFragment)
+                        ?.childFragmentManager?.findFragmentByTag(NotebookLeaveOrDeleteDialogFragment.tag(
+                            NotebookLeaveOrDeletePolicy.Kind.DELETE, step)) as? NotebookLeaveOrDeleteDialogFragment
+                /** The dialog of [step] the edit screen shows, while it shows and has not been answered. */
+                fun dialog(activity: CollectionActivity, step: NotebookLeaveOrDeletePolicy.Step) =
+                    (dialogFragment(activity, step)?.takeIf { !it.ended }?.dialog as? androidx.appcompat.app.AlertDialog)
+                        ?.takeIf { it.isShowing }
+                fun shows(step: NotebookLeaveOrDeletePolicy.Step): Boolean {
+                    var shown = false
+                    scenario.onActivity { shown = dialog(it, step) != null }
+                    return shown
+                }
+                fun message(step: NotebookLeaveOrDeletePolicy.Step): String? {
+                    var text: String? = null
+                    scenario.onActivity { text = dialog(it, step)?.findViewById<TextView>(android.R.id.message)?.text?.toString() }
+                    return text
+                }
+                fun press(step: NotebookLeaveOrDeletePolicy.Step, button: Int) = scenario.onActivity { activity ->
+                    val shown = requireNotNull(dialog(activity, step)) { "no $step dialog" }
+                    assertTrue(shown.getButton(button).performClick())
+                }
+                /** A sync of [trigger] that keeps running, once it runs. */
+                fun runningSync(trigger: NotesSyncPolicy.Trigger) {
+                    val before = runs.size
+                    hold.set(true)
+                    NotesSyncCoordinator.request(context, account, generation, trigger)
+                    waitUntil("the $trigger sync to run") { runs.size == before + 1 && NotesSyncCoordinator.isActive(identity) }
+                }
+                /** Delete without syncing, up to the confirmation of the discard. */
+                fun deleteUpToTheDiscard() {
+                    scenario.onActivity { activity ->
+                        val edit = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
+                        val menu = MenuBuilder(activity)
+                        activity.menuInflater.inflate(R.menu.fragment_edit_collection, menu)
+                        edit.onOptionsItemSelected(menu.findItem(R.id.on_delete))
+                    }
+                    waitUntil("the count") { shows(count) }
+                    press(count, DialogInterface.BUTTON_NEUTRAL)
+                    waitUntil("the discard confirmation") { shows(discard) }
+                }
+                /** From the notebook's screen to its edit screen. */
+                fun openEdit() {
+                    waitUntil("the cached notebook to open") { showing(ViewCollectionFragment::class.java) }
+                    scenario.onActivity { activity ->
+                        val view = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
+                        val menu = MenuBuilder(activity)
+                        activity.menuInflater.inflate(R.menu.fragment_view_collection, menu)
+                        view.onOptionsItemSelected(menu.findItem(R.id.on_edit))
+                    }
+                    waitUntil("the notebook edit to load") { showing(EditCollectionFragment::class.java) }
+                }
+                openEdit()
+
+                // 1. A sync the user started runs when the delete starts, and the delete cancels it. The app is left while
+                // the check reads the notebook's notes, and the check refuses the delete.
+                runningSync(NotesSyncPolicy.Trigger.MANUAL)
+                val listing = fake.hold("GET", Regex("collection/${Regex.escape(uid)}/item/"))
+                deleteUpToTheDiscard()
+                press(discard, DialogInterface.BUTTON_POSITIVE)
+                listing.awaitArrival()
+                assertFalse("the delete canceled the sync", NotesSyncCoordinator.isActive(identity))
+                scenario.moveToState(Lifecycle.State.CREATED)
+                listing.release()
+                // The sync is asked for again as one the user started, recorded as Sync now, and with no new listing of
+                // the collections, as the server did not take the deletion.
+                waitUntil("the canceled sync to be asked for again") { runs.size == 2 }
+                runs[1].let {
+                    assertTrue("one the user started: $it", it.manual)
+                    assertNotNull("recorded as Sync now: $it", it.requestId)
+                    assertFalse("no new listing: $it", it.forceRefresh)
+                }
+                scenario.onActivity { assertNull("no dialog while the app is left", dialogFragment(it, refused)) }
+                // The refusal's dialog shows once the screen does, with its reason in full.
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                waitUntil("the refusal once the screen shows again") { shows(refused) }
+                val said = requireNotNull(message(refused))
+                assertTrue(said, said.contains(context.getString(R.string.notes_notebook_not_deleted_unshown)))
+                press(refused, DialogInterface.BUTTON_POSITIVE)
+                waitUntil("the refusal to close") { !shows(refused) }
+                assertTrue("the edit screen stays", showing(EditCollectionFragment::class.java))
+                assertFalse("the notebook is not deleted", server.collectionManager.fetch(uid).isDeleted)
+                assertEquals("no message in place of the dialog", emptyList<String>(), posted)
+
+                fun verifyPaused() {
+                    val stub = NotesSyncCoordinator.runnerOverride
+                    NotesSyncCoordinator.runnerOverride = null
+                    val before = fake.requests.size
+                    try {
+                        syncNow(account, generation)
+                        assertFalse(fake.requests.drop(before).any { it.startsWith("POST ") && upload.containsMatchIn(it) })
+                        val kept = pending(account, generation).read(note.uid) as PendingNotesStore.Read.Present
+                        assertEquals(HeldReason.DISCARD_REQUESTED, kept.entry.held?.reason)
+                    } finally {
+                        NotesSyncCoordinator.runnerOverride = stub
+                    }
+                }
+                verifyPaused()
+                unshown.delete()
+                itemManager(uid).batch(arrayOf(unshown))
+
+                // 2. The same, but the edit screen is closed with Back while the check reads the notebook's notes, which
+                // destroys it. The sync is asked for again as before, and a message says why in place of the dialog.
+                runningSync(NotesSyncPolicy.Trigger.MANUAL)
+                val listingAgain = fake.hold("POST", upload)
+                deleteUpToTheDiscard()
+                press(discard, DialogInterface.BUTTON_POSITIVE)
+                listingAgain.awaitArrival()
+                assertFalse("the delete canceled the sync", NotesSyncCoordinator.isActive(identity))
+                scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                waitUntil("the edit screen to close") { showing(ViewCollectionFragment::class.java) }
+                fake.touchItems(uid)
+                listingAgain.release()
+                waitUntil("the canceled sync to be asked for again") { runs.size == 4 }
+                runs[3].let {
+                    assertTrue("one the user started: $it", it.manual)
+                    assertNotNull("recorded as Sync now: $it", it.requestId)
+                    assertFalse("no new listing, as the refusal was caught: $it", it.forceRefresh)
+                }
+                val title = context.getString(R.string.notes_notebook_not_deleted_title)
+                val reason = context.getString(R.string.notes_notebook_not_deleted_changed)
+                waitUntil("the refusal's message") { posted.isNotEmpty() }
+                assertEquals("the kept text first, then the title and the reason, once",
+                    listOf(context.getString(R.string.notes_notebook_refused_kept_short), title, reason),
+                    posted.single().lines())
+                assertFalse("the notebook is not deleted", server.collectionManager.fetch(uid).isDeleted)
+                openEdit()
+
+                // 3. An automatic sync runs when the next delete starts. The server takes the deletion, but its answer is
+                // lost.
+                verifyPaused()
+                runningSync(NotesSyncPolicy.Trigger.SAVE)
+                fake.loseAnswer("POST", upload)
+                deleteUpToTheDiscard()
+                press(discard, DialogInterface.BUTTON_POSITIVE)
+                waitUntil("the failure") { shows(failed) }
+                assertEquals("the lost answer was used", 0, fake.pendingAnswers())
+                assertTrue("the server took the deletion", server.collectionManager.fetch(uid).isDeleted)
+                // The sync is asked for again as an automatic one, and lists the collections again, as the server may
+                // hold the notebook deleted.
+                waitUntil("the canceled sync to be asked for again") { runs.size == 6 }
+                runs[5].let {
+                    assertFalse("an automatic one: $it", it.manual)
+                    assertNull("not recorded as Sync now: $it", it.requestId)
+                    assertTrue("a new listing: $it", it.forceRefresh)
+                }
+                press(failed, DialogInterface.BUTTON_POSITIVE)
+            }
+            awaitSettled(identity)
+            assertEquals("no other sync was asked for", 6, runs.size)
+            assertEquals("no other message", 1, posted.size)
+            assertTrue("the confirmed unsynced text was not discarded",
+                pending(account, generation).read(note.uid) is PendingNotesStore.Read.Present)
+        } finally {
+            NotesSyncCoordinator.runnerOverride = null
+            NotebookLeaveOrDelete.resultObserver = null
+        }
+    }
+
+    @Test fun aNotebookDeleteWhoseAnswerIsLostMakesTheNextSyncListTheCollectionsAndKeepTheText() {
+        val generation = "gen-delete-lost"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val uid = uploadNotebook("Work")
+        val note = uploadNote(uid, "Agenda", "Monday", mtime = 1_000L)
+        syncNow(account, generation)
+        val listingKey = lastListingKeys(account.name).single()
+        // A change on this device that has not synced: the delete counts it, and the user confirms its discard.
+        editLocally(account, generation, uid, note.uid, "Agenda", "Tuesday", mtime = 2_000L)
+        val upload = Regex("collection/${Regex.escape(uid)}/item/(batch|transaction)/")
+        fun uploads(since: Int) = fake.requests.drop(since).filter { it.startsWith("POST ") && upload.containsMatchIn(it) }
+        val count = NotebookLeaveOrDeletePolicy.Step.COUNT
+        val discard = NotebookLeaveOrDeletePolicy.Step.DISCARD
+        val failed = NotebookLeaveOrDeletePolicy.Step.FAILED
+        fun cachedDeleted() = cache(account).let { cache ->
+            synchronized(cache) { cache.collectionGet(server.collectionManager, uid).col.isDeleted }
+        }
+        ActivityScenario.launch<CollectionActivity>(CollectionActivity.newIntent(context, account, generation, uid)).use { scenario ->
+            fun showing(type: Class<*>): Boolean {
+                var ready = false
+                scenario.onActivity { activity ->
+                    val fragment = activity.supportFragmentManager.findFragmentById(R.id.fragment_container)
+                    ready = type.isInstance(fragment) && fragment?.view?.findViewById<TextView>(R.id.display_name)
+                        ?.text?.toString() == "Work"
+                }
+                return ready
+            }
+            /** The dialog of [step] the edit screen shows, while it shows and has not been answered. */
+            fun dialog(activity: CollectionActivity, step: NotebookLeaveOrDeletePolicy.Step) =
+                ((activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as? EditCollectionFragment)
+                    ?.childFragmentManager?.findFragmentByTag(NotebookLeaveOrDeleteDialogFragment.tag(
+                        NotebookLeaveOrDeletePolicy.Kind.DELETE, step)) as? NotebookLeaveOrDeleteDialogFragment)
+                    ?.takeIf { !it.ended }?.dialog as? androidx.appcompat.app.AlertDialog
+            fun shows(step: NotebookLeaveOrDeletePolicy.Step): Boolean {
+                var shown = false
+                scenario.onActivity { shown = dialog(it, step)?.isShowing == true }
+                return shown
+            }
+            fun press(step: NotebookLeaveOrDeletePolicy.Step, button: Int) = scenario.onActivity { activity ->
+                val shown = requireNotNull(dialog(activity, step)) { "no $step dialog" }
+                assertTrue(shown.getButton(button).performClick())
+            }
+            waitUntil("the cached notebook to open") { showing(ViewCollectionFragment::class.java) }
+            scenario.onActivity { activity ->
+                val view = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as ViewCollectionFragment
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_view_collection, menu)
+                view.onOptionsItemSelected(menu.findItem(R.id.on_edit))
+            }
+            waitUntil("the notebook edit to load") { showing(EditCollectionFragment::class.java) }
+
+            // No sync runs, so the delete cancels none and asks for none again. The server takes its deletion, and the
+            // answer is lost.
+            val held = fake.hold("POST", upload)
+            fake.loseAnswer("POST", upload)
+            val before = fake.requests.size
+            scenario.onActivity { activity ->
+                val edit = activity.supportFragmentManager.findFragmentById(R.id.fragment_container) as EditCollectionFragment
+                val menu = MenuBuilder(activity)
+                activity.menuInflater.inflate(R.menu.fragment_edit_collection, menu)
+                edit.onOptionsItemSelected(menu.findItem(R.id.on_delete))
+            }
+            waitUntil("the count") { shows(count) }
+            press(count, DialogInterface.BUTTON_NEUTRAL)
+            waitUntil("the discard confirmation") { shows(discard) }
+            press(discard, DialogInterface.BUTTON_POSITIVE)
+            held.awaitArrival()
+            // A sync listed the collections a moment before the deletion arrived: the next one would reuse that listing.
+            CollectionListRefresh.collectionLastFetchMap[listingKey] = System.currentTimeMillis()
+            held.release()
+            waitUntil("the failure") { shows(failed) }
+            assertEquals("one deletion was sent", 1, uploads(before).size)
+            assertEquals("the lost answer was used", 0, fake.pendingAnswers())
+            assertTrue("the server took the deletion", server.collectionManager.fetch(uid).isDeleted)
+            assertFalse("the cache still holds the notebook live", cachedDeleted())
+            assertEquals("the listing from before the deletion is not reused", emptyList<String>(), lastListingKeys(account.name))
+            press(failed, DialogInterface.BUTTON_POSITIVE)
+        }
+        // The next sync, seconds after that listing, lists the collections, so it holds the kept text instead of sending it
+        // into the deleted notebook.
+        val before = fake.requests.size
+        NotesSyncCoordinator.request(context, account, generation, NotesSyncPolicy.Trigger.MANUAL)
+        awaitSettled(identity)
+        assertTrue("the sync listed the collections", listings(before).isNotEmpty())
+        assertEquals("and sent nothing into the notebook", emptyList<String>(), uploads(before))
+        assertTrue("the cache holds the notebook deleted", cachedDeleted())
+        val store = pending(account, generation)
+        val kept = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
+        assertEquals(PendingEntry.State.HELD, kept.state)
+        assertEquals(HeldReason.DISCARD_REQUESTED, kept.held!!.reason)
+        assertEquals("Tuesday", decryptThroughStoredCopy(store, kept).contentString)
     }
 
     @Test fun forcedRefreshAfterAnInvitationReachesNotesWhicheverJobRunsFirst() {
@@ -1686,7 +2490,7 @@ class NotesSyncBoundaryRuntimeTest {
         val account = newAccount("gen-delete")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-delete")
         val notebook = uploadNotebook("Work")
-        val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        val note = uploadNote(notebook, STORE_CHECK_TITLE, "First draft", mtime = 1_000L)
         val keep = uploadNote(notebook, "Keep", "Stays", mtime = 1_500L)
         syncNow(account, "gen-delete")
         val store = pending(account, "gen-delete")
@@ -1721,7 +2525,7 @@ class NotesSyncBoundaryRuntimeTest {
             answerDelete(scenario)
             waitUntil("the note list") { noteList(scenario) != null }
             waitUntil("the note to leave the list") { noteList(scenario)?.renderedNotes?.map { it.uid } == listOf(keep.uid) }
-            val onDisk = assertNothingPlainOnDisk(store, listOf("Plan", "First draft")).values.single()
+            val onDisk = assertNothingPlainOnDisk(store, listOf(STORE_CHECK_TITLE, "First draft")).values.single()
             assertEquals(PendingEntry.State.DELETE, onDisk.state)
             val tombstone = decryptThroughStoredCopy(store, onDisk)
             assertTrue("the item the editor showed, marked deleted", tombstone.isDeleted)
@@ -1740,6 +2544,8 @@ class NotesSyncBoundaryRuntimeTest {
     /**
      * A note with unsynced text asks, after the delete, separately whether to discard that text, and Cancel there deletes
      * nothing. A new note that never synced is dropped from this device after both answers, and no run sends anything for it.
+     * One deleted in another window while this editor is open on it stays deleted: this editor's next save writes nothing
+     * and says why, with its text still on screen.
      */
     @Test fun deletingUnsyncedTextAsksForItsDiscardSeparatelyAndANoteThatNeverSyncedSendsNothing() {
         val account = newAccount("gen-delete-text")
@@ -1753,6 +2559,7 @@ class NotesSyncBoundaryRuntimeTest {
         val edited = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
         val discardText = context.getString(R.string.notes_delete_discard_title) to context.getString(R.string.notes_delete_discard_text)
         var created = ""
+        var openTwice = ""
         ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-delete-text")).use { scenario ->
             awaitSettled(identity)
             openEditor(scenario, "Work", note.uid)
@@ -1788,7 +2595,32 @@ class NotesSyncBoundaryRuntimeTest {
             answerDelete(scenario)
             waitUntil("the note list again") { noteList(scenario) != null }
             assertEquals("dropped from this device", PendingNotesStore.Read.Missing, store.read(created))
+
+            // Another new note, open here while another window deletes it, through the store call that window's confirmed
+            // delete and discard make. A note that never synced is only removed, so the deleted item it carries is not used.
+            waitUntil("New note to show again") { noteList(scenario)?.offersNewNote == true }
+            scenario.onActivity { it.findViewById<View>(R.id.notes_new_note).performClick() }
+            waitUntil("the editor of the second new note") { onEditor(scenario) { it.editing } == true }
+            scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).append("Open in two windows") }
+            assertTrue(awaitSave(scenario, "the second new note to be saved") is SaveResult.Saved)
+            openTwice = checkNotNull(onEditor(scenario) { it.editorModel.noteUid })
+            val shown = (store.read(openTwice) as PendingNotesStore.Read.Present).entry
+            assertEquals("the other window's delete", PendingNotesStore.NoteDelete.Dropped, store.deleteNote(openTwice, notebook,
+                shown.version, PendingNotesStore.digestOf(shown.blob), discardConfirmed = true, revision = shown.revision,
+                deleted = shown.blob))
+            assertEquals("gone from this device before this editor saves", PendingNotesStore.Read.Missing, store.read(openTwice))
+            scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).append(", typed on here") }
+            waitUntil("this editor's save to answer that the note was deleted") {
+                onEditor(scenario) { it.editorModel.core.takeIf { c -> c.mode == NoteEditorCore.Mode.STOPPED }?.lastResult } ==
+                    SaveResult.Deleted
+            }
+            assertEquals(context.getString(R.string.notes_editor_deleted), statusLine(scenario))
+            assertEquals("its text stays on screen", "Open in two windows, typed on here",
+                onEditor(scenario) { it.editorModel.core.body })
+            assertEquals("the note stays deleted", PendingNotesStore.Read.Missing, store.read(openTwice))
         }
+        assertEquals("nothing wrote it back when the editor closed", PendingNotesStore.Read.Missing,
+            pending(account, "gen-delete-text").read(openTwice))
         val since = fake.requests.size
         syncNow(account, "gen-delete-text")
         assertEquals("one upload: the delete of the synced note", 1, uploads(since).size)
@@ -1796,6 +2628,7 @@ class NotesSyncBoundaryRuntimeTest {
         assertTrue(onServer.isDeleted)
         assertEquals("the discarded text never reached the server", "", onServer.contentString)
         assertFalse("the new note never reached the server", created in fake.itemUids(notebook))
+        assertFalse("nor did the one deleted in another window", openTwice in fake.itemUids(notebook))
         assertTrue(pendingHeaders(account, "gen-delete-text").isEmpty())
         assertSucceeded(status(account, "gen-delete-text"))
     }
@@ -1873,10 +2706,13 @@ class NotesSyncBoundaryRuntimeTest {
     @Test fun aNoteMovedInTheEditorOpensInItsNewNotebookAndARunCreatesItThereBeforeDeletingTheOriginal() {
         val account = newAccount("gen-move")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-move")
-        val work = uploadNotebook("Work")
-        val home = uploadNotebook("Home")
+        // The scan includes the plain UID headers. Spaces keep the notebook names out of the UID alphabet.
+        val workName = "Work notebook"
+        val homeName = "Home notebook"
+        val work = uploadNotebook(workName)
+        val home = uploadNotebook(homeName)
         // Metadata another client wrote, with a field this app does not know.
-        val written = TestMsgPack.encode(linkedMapOf("name" to "Plan", "mtime" to 1_000L, "x-other-client" to "kept"))
+        val written = TestMsgPack.encode(linkedMapOf("name" to STORE_CHECK_TITLE, "mtime" to 1_000L, "x-other-client" to "kept"))
         val note = uploadRawNote(work, written, "First draft")
         syncNow(account, "gen-move")
         val store = pending(account, "gen-move")
@@ -1884,9 +2720,9 @@ class NotesSyncBoundaryRuntimeTest {
         pinNetwork(NotesNetworkPolicy.Connection.OTHER)
         ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-move")).use { scenario ->
             awaitSettled(identity)
-            openEditor(scenario, "Work", note.uid)
+            openEditor(scenario, workName, note.uid)
             chooseMove(scenario)
-            assertEquals("only the other notebook", listOf("Home"), moveChoices(scenario))
+            assertEquals("only the other notebook", listOf(homeName), moveChoices(scenario))
             // Restored in a new app process, its answer moves nothing, and the screen asks again in this process.
             scenario.onActivity { activity ->
                 noteScreen(activity).childFragmentManager.executePendingTransactions()
@@ -1923,7 +2759,7 @@ class NotesSyncBoundaryRuntimeTest {
             assertEquals(PendingEntry.State.UPSERT to home, copy.state to copy.notebookUid)
             assertTrue("the copy is sent first", copy.version < delete.version)
             // Neither the text nor the title, nor the name of either notebook, whose copies the move writes to the store.
-            assertNothingPlainOnDisk(store, listOf("First draft", "Plan", "Work", "Home"))
+            assertNothingPlainOnDisk(store, listOf("First draft", STORE_CHECK_TITLE, workName, homeName))
             val made = decryptThroughStoredCopy(store, copy)
             assertEquals("First draft", made.contentString)
             assertArrayEquals("every field another client wrote, byte for byte", written, made.metaRaw)
@@ -1944,7 +2780,7 @@ class NotesSyncBoundaryRuntimeTest {
         assertEquals("First draft", onServer.contentString)
         assertArrayEquals(written, onServer.metaRaw)
         assertTrue("the original is deleted", itemManager(work).fetch(note.uid).isDeleted)
-        assertEquals(setOf("Plan"), cachedNotes(account, home))
+        assertEquals(setOf(STORE_CHECK_TITLE), cachedNotes(account, home))
         assertTrue(cachedNotes(account, work).isEmpty())
         assertTrue("nothing is left waiting", pendingHeaders(account, "gen-move").isEmpty())
         assertSucceeded(status(account, "gen-move"))
@@ -2056,6 +2892,299 @@ class NotesSyncBoundaryRuntimeTest {
             assertTrue(notices.read(identity).isEmpty())
         }
         assertSucceeded(status(account, "gen-move-lost"))
+    }
+
+    /**
+     * A delete meets a save of this device that landed after the editor read the note: a second editor's save is made and
+     * synced right before the delete reaches the store. The delete deletes nothing and says the note changed, the editor
+     * shows the newer text, and asked again the delete goes over that text. Then a delete that finds the record of a note's
+     * last synced change unreadable deletes nothing and says so, and once the note is closed and opened again it deletes:
+     * found by the store under its lock, after the editor's read; found by the editor when Delete and Move are confirmed
+     * over the editor's own save, newer than the revision it opened on; and found before anything is asked for a new note
+     * whose first upload landed, where Delete never says that nothing was saved and Move gives the same answer.
+     */
+    @Test fun aDeleteMeetingAnUploadThatLandedMeanwhileOrAnUnreadableRecordOfOneDeletesNothingAndSaysWhy() {
+        val generation = "gen-delete-landed"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val notebook = uploadNotebook("Work")
+        // Where a move would go: it gets nothing.
+        val home = uploadNotebook("Home")
+        val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        val other = uploadNote(notebook, "List", "Milk", mtime = 1_500L)
+        syncNow(account, generation)
+        val store = pending(account, generation)
+        // Only the case's own manual runs send: the runs a save or a delete asks for are automatic and wait for Wi-Fi.
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        var created: String? = null
+        try {
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, generation)).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                // A save made in a second editor lands while this one, clean, still shows the older text: the save is made
+                // while a run is under way (held at its listing), and that run sends it and is then held at its fetch of the
+                // notes, so this editor, which loads again once a run ends, has not loaded it. Delete asks nothing over
+                // text this editor never showed: it says the note changed and loads the note again.
+                val secondEditor = store.editorOpened(note.uid)
+                try {
+                    val listing = fake.hold("POST", LIST)
+                    startManualRun(account, generation)
+                    listing.awaitArrival()
+                    val listedAt = SystemClock.uptimeMillis()
+                    // The run's request made this clean editor load again; that load is over before the save below.
+                    afterQueuedEditorSteps(scenario)
+                    editLocally(account, generation, notebook, note.uid, "Plan", "Saved in a second editor", mtime = 1_800L)
+                    fake.touchItems(notebook)
+                    val fetch = fake.hold("GET", Regex("collection/$notebook/item/"))
+                    release(listing, listedAt)
+                    fetch.awaitArrival()
+                    val heldAt = SystemClock.uptimeMillis()
+                    assertEquals("the run sent the save", PendingNotesStore.Read.Missing, store.read(note.uid))
+                    val landedSave = checkNotNull(store.landed(note.uid)) { "the save landed while editors are open" }
+                    assertEquals("this editor still shows the older text", "First draft", onEditor(scenario) { it.editorModel.core.body })
+                    chooseDeleteFromMenu(scenario)
+                    waitUntil("the delete to answer") {
+                        deleteDialog(scenario)?.isShowing == true ||
+                            onEditor(scenario) { it.renderedDeleteMessage } == context.getString(R.string.notes_delete_changed)
+                    }
+                    assertNull("Delete asked over the landed save ${landedSave.revision} at version ${landedSave.version} while this " +
+                        "editor shows '${onEditor(scenario) { it.editorModel.core.body }}'", deleteDialog(scenario))
+                    assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(note.uid))
+                    release(fetch, heldAt)
+                    awaitSettled(identity)
+                    waitUntil("the editor to show the save") { onEditor(scenario) { it.editorModel.core.body } == "Saved in a second editor" }
+                    assertFalse("nothing deleted on the server", itemManager(notebook).fetch(note.uid).isDeleted)
+
+                    // The second editor saves again, and this one still shows the text before it: the pending entry is
+                    // not this editor's text either, so Delete asks nothing over it, not even its discard, and loads it.
+                    // The loads the answer above and the run's end asked for are over before the save.
+                    afterQueuedEditorSteps(scenario)
+                    editLocally(account, generation, notebook, note.uid, "Plan", "Saved again in a second editor", mtime = 1_900L)
+                    val pendingThere = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
+                    assertEquals("Saved in a second editor", onEditor(scenario) { it.editorModel.core.body })
+                    chooseDeleteFromMenu(scenario)
+                    // The message is the one above again, so the answer is told by the load that follows it.
+                    waitUntil("the delete to answer") {
+                        deleteDialog(scenario)?.isShowing == true ||
+                            onEditor(scenario) { it.editorModel.core.body } == "Saved again in a second editor"
+                    }
+                    assertNull("Delete asked over the pending save at version ${pendingThere.version} while this editor showed " +
+                        "'Saved in a second editor'", deleteDialog(scenario))
+                    assertEquals(context.getString(R.string.notes_delete_changed), onEditor(scenario) { it.renderedDeleteMessage })
+                    assertEquals("nothing recorded or discarded", pendingThere, (store.read(note.uid) as PendingNotesStore.Read.Present).entry)
+                    syncNow(account, generation)
+                } finally {
+                    store.editorClosed(secondEditor)
+                }
+                assertEquals("Saved again in a second editor", itemManager(notebook).fetch(note.uid).contentString)
+
+                chooseDelete(scenario)
+                // After the editor read the note for the delete, and before the delete reaches the store, a save of this
+                // device made in a second editor lands in a run.
+                var landedThere: String? = null
+                NoteEditorViewModel.beforeDeleteForTesting = {
+                    NoteEditorViewModel.beforeDeleteForTesting = null
+                    val second = store.editorOpened(note.uid)
+                    try {
+                        editLocally(account, generation, notebook, note.uid, "Plan", "Typed in a second editor", mtime = 2_000L)
+                        syncNow(account, generation)
+                        landedThere = store.landed(note.uid)?.revision
+                    } finally {
+                        store.editorClosed(second)
+                    }
+                }
+                answerDelete(scenario)
+                // The message is the one the first step showed too, so the answer is told by the delete step ending, or by
+                // a delete written over the save.
+                waitUntil("the delete to answer") {
+                    landedThere != null && (store.read(note.uid) is PendingNotesStore.Read.Present || onEditor(scenario) {
+                        !it.editorModel.deleting && it.renderedDeleteMessage == context.getString(R.string.notes_delete_changed)
+                    } == true)
+                }
+                val written = (store.read(note.uid) as? PendingNotesStore.Read.Present)?.entry
+                assertNull("a delete was written over the save that landed after the editor read the note ($landedThere): " +
+                    "${written?.state}, sent ${written?.sent}", written)
+                assertEquals(context.getString(R.string.notes_delete_changed), onEditor(scenario) { it.renderedDeleteMessage })
+                val saved = itemManager(notebook).fetch(note.uid)
+                assertEquals("the second editor's save is on the server", false to "Typed in a second editor",
+                    saved.isDeleted to saved.contentString)
+                assertEquals("and landed while the editor was open", saved.etag, landedThere)
+                assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(note.uid))
+                waitUntil("the editor to show the newer text") {
+                    onEditor(scenario) { it.editorModel.core.body } == "Typed in a second editor"
+                }
+
+                // Asked again over the text it shows now, the delete is recorded with that save's revision as its own.
+                chooseDelete(scenario)
+                answerDelete(scenario)
+                waitUntil("the note to leave the list") { noteList(scenario)?.renderedNotes?.map { it.uid } == listOf(other.uid) }
+                val recorded = (store.read(note.uid) as PendingNotesStore.Read.Present).entry
+                assertEquals(PendingEntry.State.DELETE, recorded.state)
+                assertTrue("the landed save counts as ours: ${recorded.sent}", saved.etag in recorded.sent)
+                val since = fake.requests.size
+                syncNow(account, generation)
+                assertEquals("one upload: the delete, on the revision shown", 1, uploads(since).size)
+                assertTrue("deleted on the server", itemManager(notebook).fetch(note.uid).isDeleted)
+
+                // The record of the other note's last synced change stops decoding while its editor is open, after the
+                // editor read it for the delete and before the delete reaches the store: the store finds it under its lock.
+                showNote(scenario, other.uid)
+                waitUntil("the editor to show") { onEditor(scenario) { it.editing } == true }
+                val record = File(store.dir, "${other.uid}.landed")
+                chooseDelete(scenario)
+                var brokenAfterRead = false
+                NoteEditorViewModel.beforeDeleteForTesting = {
+                    NoteEditorViewModel.beforeDeleteForTesting = null
+                    record.writeBytes("not a landed record".toByteArray())
+                    brokenAfterRead = true
+                }
+                answerDelete(scenario)
+                waitUntil("the delete to answer that the record can't be read") {
+                    onEditor(scenario) { it.renderedDeleteMessage } == context.getString(R.string.notes_delete_landed_unreadable)
+                }
+                assertTrue("the record stopped decoding after the editor's read", brokenAfterRead)
+                assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(other.uid))
+                assertEquals("the editor stays open", true, onEditor(scenario) { it.editing })
+                assertFalse("nothing deleted on the server", itemManager(notebook).fetch(other.uid).isDeleted)
+
+                // Closed and opened again, as the message says: the record goes with its editor.
+                scenario.onActivity { it.onSupportNavigateUp() }
+                waitUntil("the note list") { noteList(scenario) != null }
+                // Names only: the editor closes on another thread, so the record can go between a listing and a read.
+                waitUntil("the record to go with its editor") { record.name !in namesIn(store.dir) }
+                showNote(scenario, other.uid)
+                waitUntil("the editor to show again") { onEditor(scenario) { it.editing } == true }
+
+                // This editor's own save lands in a run that is still under way (held at its fetch of the notes), so the
+                // editor has not loaded the note again: Delete and Move are each asked over that save, a revision newer than
+                // the one the editor opened on. The record then stops decoding before each is confirmed. Each says that the
+                // record can't be read, never that the note changed, and nothing is deleted or moved.
+                val openedOn = itemManager(notebook).fetch(other.uid).etag
+                val saveListing = fake.hold("POST", LIST)
+                startManualRun(account, generation)
+                saveListing.awaitArrival()
+                val saveListedAt = SystemClock.uptimeMillis()
+                // Saved while the run is under way, so no load the run's request asked for comes after the save.
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).append(", bread") }
+                assertTrue(awaitSave(scenario, "the other note to be saved") is SaveResult.Saved)
+                fake.touchItems(notebook)
+                val saveFetch = fake.hold("GET", Regex("collection/$notebook/item/"))
+                release(saveListing, saveListedAt)
+                saveFetch.awaitArrival()
+                val saveHeldAt = SystemClock.uptimeMillis()
+                assertEquals("the run sent the save", PendingNotesStore.Read.Missing, store.read(other.uid))
+                val ownSave = checkNotNull(store.landed(other.uid)) { "this editor's save landed while it is open" }
+                assertNotEquals("the save is newer than the revision the editor opened on", openedOn, ownSave.revision)
+                val decodes = record.readBytes()
+                chooseDelete(scenario)
+                // The confirmation's own argument: the revision it was built on.
+                assertEquals("the confirmation is built on this editor's landed save", ownSave.revision,
+                    onEditor(scenario) { it.deleteConfirmation?.requireArguments()?.getString("notes.delete.revision") })
+                record.writeBytes("not a landed record".toByteArray())
+                answerDelete(scenario)
+                waitUntil("the delete to answer") {
+                    onEditor(scenario) { !it.editorModel.deleting && it.renderedDeleteMessage != null } == true
+                }
+                assertEquals(context.getString(R.string.notes_delete_landed_unreadable), onEditor(scenario) { it.renderedDeleteMessage })
+                assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(other.uid))
+                assertEquals("the editor stays open", true, onEditor(scenario) { it.editing })
+
+                // The record decodes again for the picker, which is built on the same save, and stops decoding before a
+                // notebook is chosen.
+                record.writeBytes(decodes)
+                assertEquals(ownSave, store.landed(other.uid))
+                chooseMove(scenario)
+                assertEquals("the picker is built on this editor's landed save", ownSave.revision,
+                    onEditor(scenario) { it.moveConfirmation?.requireArguments()?.getString("notes.move.revision") })
+                record.writeBytes("not a landed record".toByteArray())
+                answerMove(scenario)
+                waitUntil("the move to answer") {
+                    onEditor(scenario) { !it.editorModel.moving && it.renderedMoveMessage != null } == true
+                }
+                assertEquals(context.getString(R.string.notes_move_landed_unreadable), onEditor(scenario) { it.renderedMoveMessage })
+                assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(other.uid))
+                assertTrue("no copy written for the other notebook either", pendingHeaders(account, generation).isEmpty())
+                assertEquals("the editor stays open", true, onEditor(scenario) { it.editing })
+                release(saveFetch, saveHeldAt)
+                awaitSettled(identity)
+                assertTrue("nothing moved to the other notebook on the server", fake.itemUids(home).isEmpty())
+                assertEquals("the save is on the server, and nothing deleted there", false to "Milk, bread",
+                    itemManager(notebook).fetch(other.uid).let { it.isDeleted to it.contentString })
+
+                // Closed and opened again: the record goes with its editor, and the delete is recorded.
+                scenario.onActivity { it.onSupportNavigateUp() }
+                waitUntil("the note list") { noteList(scenario) != null }
+                waitUntil("the record to go with its editor again") { record.name !in namesIn(store.dir) }
+                showNote(scenario, other.uid)
+                waitUntil("the editor to show again") { onEditor(scenario) { it.editing } == true }
+                chooseDelete(scenario)
+                answerDelete(scenario)
+                waitUntil("the other note to leave the list") { noteList(scenario)?.renderedNotes?.isEmpty() == true }
+                assertEquals(PendingEntry.State.DELETE, (store.read(other.uid) as PendingNotesStore.Read.Present).entry.state)
+
+                // A new note's first upload lands in a run that is still under way (held at its fetch of the notes), so the
+                // editor has not loaded the note again, and its record then does not decode. Delete says the record can't be
+                // read, never that nothing was saved, and asks nothing; Move says the same; the editor stays open.
+                waitUntil("New note to show") { noteList(scenario)?.offersNewNote == true }
+                scenario.onActivity { it.findViewById<View>(R.id.notes_new_note).performClick() }
+                waitUntil("the editor of a new note") { onEditor(scenario) { it.editing } == true }
+                val listing = fake.hold("POST", LIST)
+                startManualRun(account, generation)
+                listing.awaitArrival()
+                val listedAt = SystemClock.uptimeMillis()
+                // Saved while the run is under way, so no load the run's request asked for comes after the save.
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).append("Written in a new note") }
+                assertTrue(awaitSave(scenario, "the new note to be saved") is SaveResult.Saved)
+                val newUid = checkNotNull(onEditor(scenario) { it.editorModel.noteUid })
+                created = newUid
+                fake.touchItems(notebook)
+                val fetch = fake.hold("GET", Regex("collection/$notebook/item/"))
+                release(listing, listedAt)
+                fetch.awaitArrival()
+                val heldAt = SystemClock.uptimeMillis()
+                assertEquals("the run sent the new note", PendingNotesStore.Read.Missing, store.read(newUid))
+                val createdRecord = File(store.dir, "$newUid.landed")
+                assertNotNull("its first upload landed while the editor is open", store.landed(newUid))
+                createdRecord.writeBytes("not a landed record".toByteArray())
+                chooseDeleteFromMenu(scenario)
+                waitUntil("the delete to answer") {
+                    noteList(scenario) != null || deleteDialog(scenario)?.isShowing == true || onEditor(scenario) {
+                        it.renderedDeleteMessage == context.getString(R.string.notes_delete_landed_unreadable)
+                    } == true
+                }
+                assertNull("the screen closed as if nothing of the new note had been saved", noteList(scenario))
+                assertNull("Delete asked over a record it cannot read", deleteDialog(scenario))
+                assertEquals("the editor stays open", true, onEditor(scenario) { it.editing })
+                chooseMoveFromMenu(scenario)
+                waitUntil("the move to answer") {
+                    moveDialog(scenario)?.isShowing == true || onEditor(scenario) { it.renderedMoveMessage } != null
+                }
+                assertEquals(context.getString(R.string.notes_move_landed_unreadable), onEditor(scenario) { it.renderedMoveMessage })
+                assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(newUid))
+                release(fetch, heldAt)
+                awaitSettled(identity)
+                assertEquals("the new note is on the server", false to "Written in a new note",
+                    itemManager(notebook).fetch(newUid).let { it.isDeleted to it.contentString })
+
+                // Closed and opened again, as the message says: the record goes with its editor, and the delete is recorded.
+                scenario.onActivity { it.onSupportNavigateUp() }
+                waitUntil("the note list") { noteList(scenario) != null }
+                waitUntil("the new note's record to go with its editor") { createdRecord.name !in namesIn(store.dir) }
+                showNote(scenario, newUid)
+                waitUntil("the editor to show the new note again") { onEditor(scenario) { it.editing } == true }
+                chooseDelete(scenario)
+                answerDelete(scenario)
+                waitUntil("the new note to leave the list") { noteList(scenario)?.renderedNotes?.isEmpty() == true }
+                assertEquals(PendingEntry.State.DELETE, (store.read(newUid) as PendingNotesStore.Read.Present).entry.state)
+            }
+        } finally {
+            NoteEditorViewModel.beforeDeleteForTesting = null
+        }
+        syncNow(account, generation)
+        assertEquals("the two notes and the new one", setOf(note.uid, other.uid, checkNotNull(created)), fake.itemUids(notebook))
+        assertTrue("all three deleted on the server", fake.itemUids(notebook).all { itemManager(notebook).fetch(it).isDeleted })
+        assertTrue("nothing is left waiting", pendingHeaders(account, generation).isEmpty())
+        assertSucceeded(status(account, generation))
     }
 
     @Test fun aChangeInANotebookNowReadOnlyIsHeldWithoutAnUpload() {
@@ -3860,15 +4989,20 @@ class NotesSyncBoundaryRuntimeTest {
     /**
      * An edit in the editor on an older copy of a note, which another device changed first, becomes a conflicted copy, and
      * both reach the server. The text the editor saved then belongs to the copy (design 3.2): the editor keeps showing it,
-     * and its next save goes into the copy, never into a second copy and never over the other device's version.
+     * and its next save goes into the copy, never into a second copy and never over the other device's version. First, the
+     * same for a save of a second editor on this device that landed while the editor still showed the text before it: the
+     * editor's save goes on the text it showed, never over the second editor's save, and only this editor follows its text.
      */
     @Test fun anEditorSaveOnAnOlderCopyBecomesAConflictedCopyAndTheNextSaveGoesIntoTheCopy() {
         val account = newAccount("gen-editor-conflict")
         val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-conflict")
         // The editor's saves make this account's store; registered so the class's teardown clears it.
-        pending(account, "gen-editor-conflict")
+        val store = pending(account, "gen-editor-conflict")
         val notebook = uploadNotebook("Work")
         val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        // The second editor's note, in a notebook of its own, so the counts below are the Work notebook's alone.
+        val home = uploadNotebook("Home")
+        val list = uploadNote(home, "List", "Milk", mtime = 1_500L)
         syncNow(account, "gen-editor-conflict")
         // Only the case's own manual runs send: automatic ones wait for Wi-Fi.
         pinNetwork(NotesNetworkPolicy.Connection.OTHER)
@@ -3879,6 +5013,57 @@ class NotesSyncBoundaryRuntimeTest {
             var closing = 0
             ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-conflict")).use { scenario ->
                 awaitSettled(identity)
+
+                // A save made in a second editor lands while this one, clean, still shows the older text: the save is made
+                // while a run is under way (held at its listing), and that run sends it and is then held at its fetch of the
+                // notes, so this editor, which loads again once a run ends, has not loaded it. Then this editor saves.
+                openEditor(scenario, "Home", list.uid)
+                val secondEditor = store.editorOpened(list.uid)
+                try {
+                    val listing = fake.hold("POST", LIST)
+                    startManualRun(account, "gen-editor-conflict")
+                    listing.awaitArrival()
+                    val listedAt = SystemClock.uptimeMillis()
+                    // The run's request made this clean editor load again; that load is over before the save below.
+                    afterQueuedEditorSteps(scenario)
+                    editLocally(account, "gen-editor-conflict", home, list.uid, "List", "Saved in a second editor", mtime = 1_800L,
+                        editor = secondEditor)
+                    fake.touchItems(home)
+                    val fetch = fake.hold("GET", Regex("collection/$home/item/"))
+                    release(listing, listedAt)
+                    fetch.awaitArrival()
+                    val heldAt = SystemClock.uptimeMillis()
+                    assertEquals("the run sent the second editor's save", PendingNotesStore.Read.Missing, store.read(list.uid))
+                    val secondSave = checkNotNull(store.landed(list.uid)) { "the second editor's save landed while editors are open" }
+                    assertTrue("the landed save is the second editor's own", store.owns(secondEditor, secondSave.version))
+                    assertEquals("this editor still shows the older text", "Milk", onEditor(scenario) { it.editorModel.core.body })
+                    scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Typed in this editor") }
+                    assertTrue(awaitSave(scenario, "this editor's save") is SaveResult.Saved)
+                    val saved = (store.read(list.uid) as PendingNotesStore.Read.Present).entry
+                    assertTrue("the second editor's landed save ${secondSave.revision} counted as this editor's: ${saved.sent}",
+                        saved.sent.isEmpty())
+                    release(fetch, heldAt)
+                    awaitSettled(identity)
+                    syncNow(account, "gen-editor-conflict")
+                    assertEquals("the second editor's save stays the note", "Saved in a second editor",
+                        itemManager(home).fetch(list.uid).contentString)
+                    val listCopy = itemManager(home).fetch((fake.itemUids(home) - list.uid).single())
+                    assertEquals("this editor's text is a conflicted copy", listOf("List (conflicted copy)", "Typed in this editor"),
+                        listOf(listCopy.meta.name, listCopy.contentString))
+                    assertEquals("the second editor stays on its note", list.uid, secondEditor.noteUid)
+                    assertEquals("and its landed save stays for it", secondSave.revision, store.landed(list.uid)?.revision)
+                    waitUntil("this editor to follow its text to the copy") { onEditor(scenario) { it.editorModel.noteUid } == listCopy.uid }
+                } finally {
+                    store.editorClosed(secondEditor)
+                }
+                assertTrue("nothing is left waiting", pendingHeaders(account, "gen-editor-conflict").isEmpty())
+                scenario.onActivity { it.onSupportNavigateUp() }
+                waitUntil("the note list") { noteList(scenario) != null }
+                scenario.onActivity { it.onSupportNavigateUp() }
+                waitUntil("the notebook list") { notebookList(scenario) != null }
+                // A run the closing editor asked for is over before the Work notebook's counts start.
+                awaitSettled(identity)
+
                 openEditor(scenario, "Work", note.uid)
                 editOnAnotherDevice(notebook, note.uid, "Edited on the web")
                 scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Edited on the phone") }
@@ -3932,6 +5117,234 @@ class NotesSyncBoundaryRuntimeTest {
     }
 
     /**
+     * An editor whose text a conflict moved to a conflicted copy while its screen was stopped follows its text there, but
+     * pins no item of the copy: its screen loads the copy again only once it starts. Another window deletes the copy
+     * meanwhile, and that delete lands. Back on the editor, its load of the deleted copy fails and it stays as it was; what
+     * the user types is saved on this device, and the next run gives it a note of its own, under the copy's name (apps/docs
+     * android.md, "a window that saves nothing until the delete has synced"). The copy stays deleted.
+     */
+    @Test fun anEditorThatFollowedItsTextToACopyKeepsWhatItTypesAsANewNoteOnceAnotherWindowsDeleteOfTheCopyLands() {
+        val generation = "gen-follower-copy-deleted"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val store = pending(account, generation)
+        val notebook = uploadNotebook("Work")
+        val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        syncNow(account, generation)
+        // Only the case's own manual runs send: automatic ones wait for Wi-Fi.
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs()
+        val probe = MainThreadStoreProbe().apply { install() }
+        try {
+            var closing = 0
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, generation)).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                editOnAnotherDevice(notebook, note.uid, "Edited on the web")
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Edited on the phone") }
+                val first = awaitSave(scenario, "the phone's edit to be saved")
+                assertTrue("saved on this device: $first", first is SaveResult.Saved)
+
+                // The screen stops (the user went to another window). The run's conflict gives the phone's text a copy, and
+                // the editor's handle follows it there; the stopped screen does not load the copy, so it pins no item of it.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                syncNow(account, generation)
+                val copyUid = (fake.itemUids(notebook) - note.uid).single()
+                assertEquals(listOf("Plan (conflicted copy)", "Edited on the phone"),
+                    itemManager(notebook).fetch(copyUid).let { listOf(it.meta.name, it.contentString) })
+                assertNotNull("the copy's upload landed while the editor was open on it", store.landed(copyUid))
+
+                // Another window opens the copy and deletes it, and the next run sends that delete.
+                deleteInAnotherWindow(account, generation, notebook, copyUid)
+                syncNow(account, generation)
+                assertTrue("the copy is deleted on the server", itemManager(notebook).fetch(copyUid).isDeleted)
+                assertEquals(PendingNotesStore.Read.Missing, store.read(copyUid))
+                assertNull("no landed record of a deleted item", store.landed(copyUid))
+
+                // The screen starts again. Its load of the deleted copy fails, and the editor stays as it was.
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                waitUntil("the editor to load again, on the copy") { onEditor(scenario) { it.editorModel.noteUid } == copyUid }
+                assertEquals("the editor keeps its text", "Edited on the phone", onEditor(scenario) { it.editorModel.core.body })
+                assertEquals("the editor stays the editor", true, onEditor(scenario) { it.editing })
+                // Delete asks over the item the delete replaced, which holds this editor's own text: its confirmation shows,
+                // and is canceled.
+                afterQueuedEditorSteps(scenario)
+
+                // The user types. The save goes onto the item the delete replaced: saved on this device, never left on screen
+                // as Not saved.
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Typed after the delete") }
+                var answer: SaveResult? = null
+                waitUntil("the editor's save after the delete to answer") {
+                    answer = onEditor(scenario) { f -> f.editorModel.core.lastResult?.takeIf { it != first } }
+                    answer != null
+                }
+                assertTrue("saved on this device: $answer", answer is SaveResult.Saved)
+
+                syncNow(account, generation)
+                val newUid = (fake.itemUids(notebook) - note.uid - copyUid).single()
+                val made = itemManager(notebook).fetch(newUid)
+                assertEquals("the text has a note of its own, under the copy's name", listOf("Plan (conflicted copy)", "Typed after the delete"),
+                    listOf(NoteMetaCodec.peek(made.metaRaw)?.name, made.contentString))
+                assertTrue("the copy stays deleted", itemManager(notebook).fetch(copyUid).isDeleted)
+                assertEquals("the other device's version stays", "Edited on the web", itemManager(notebook).fetch(note.uid).contentString)
+                waitUntil("the editor to follow its text to the new note") { onEditor(scenario) { it.editorModel.noteUid } == newUid }
+                assertTrue("nothing is left waiting", pendingHeaders(account, generation).isEmpty())
+                closing = runs.size
+            }
+            awaitClosingRun(identity, runs, closing)
+            probe.assertNoneOnMain()
+        } finally {
+            probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * As above, but the other window renamed the copy and saved its own text into it, and that save landed, before it deleted
+     * the copy: the item the delete replaced is that window's save, which the editor never showed. Its Delete and Move offer
+     * nothing over it: each says the note changed, and nothing is recorded or moved. What the user types is still saved on
+     * this device, and the next run gives it a note of its own under the copy's name, as above, never the other window's.
+     */
+    @Test fun aFollowerOffersNoDeleteOrMoveOverAnotherWindowsSaveOnceThatWindowsDeleteOfTheCopyLands() {
+        val generation = "gen-follower-copy-saved-deleted"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val store = pending(account, generation)
+        val notebook = uploadNotebook("Work")
+        val home = uploadNotebook("Home")
+        val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        syncNow(account, generation)
+        // Only the case's own manual runs send: automatic ones wait for Wi-Fi.
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs()
+        val probe = MainThreadStoreProbe().apply { install() }
+        try {
+            var closing = 0
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, generation)).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                editOnAnotherDevice(notebook, note.uid, "Edited on the web")
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Edited on the phone") }
+                val first = awaitSave(scenario, "the phone's edit to be saved")
+                assertTrue("saved on this device: $first", first is SaveResult.Saved)
+
+                // The screen stops, and the run's conflict gives the phone's text a copy, which the editor's handle follows.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                syncNow(account, generation)
+                val copyUid = (fake.itemUids(notebook) - note.uid).single()
+                assertNotNull("the copy's upload landed while the editor was open on it", store.landed(copyUid))
+
+                // Another window opens the copy, renames it and saves its own text into it, and the next run sends that save.
+                // Then it deletes the copy, over that save, and the next run sends the delete.
+                saveInAnotherWindow(account, generation, notebook, copyUid, "Renamed in another window", "Typed in another window")
+                syncNow(account, generation)
+                assertEquals(listOf("Renamed in another window", "Typed in another window"),
+                    itemManager(notebook).fetch(copyUid).let { listOf(NoteMetaCodec.peek(it.metaRaw)?.name, it.contentString) })
+                deleteInAnotherWindow(account, generation, notebook, copyUid)
+                syncNow(account, generation)
+                assertTrue("the copy is deleted on the server", itemManager(notebook).fetch(copyUid).isDeleted)
+                assertEquals(PendingNotesStore.Read.Missing, store.read(copyUid))
+                assertNull("no landed record of a deleted item", store.landed(copyUid))
+
+                // The screen starts again. Its load of the deleted copy fails, and the editor stays as it was.
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                waitUntil("the editor to load again, on the copy") { onEditor(scenario) { it.editorModel.noteUid } == copyUid }
+                assertEquals("the editor keeps its text", "Edited on the phone", onEditor(scenario) { it.editorModel.core.body })
+                assertEquals("the editor stays the editor", true, onEditor(scenario) { it.editing })
+
+                // Delete asks nothing over the other window's save, which this editor never showed: it says the note changed.
+                chooseDeleteFromMenu(scenario)
+                waitUntil("the delete to answer") {
+                    deleteDialog(scenario)?.isShowing == true ||
+                        onEditor(scenario) { it.renderedDeleteMessage } == context.getString(R.string.notes_delete_changed)
+                }
+                assertNull("Delete asked over another window's save", deleteDialog(scenario))
+                // Nor does Move offer a notebook.
+                chooseMoveFromMenu(scenario)
+                waitUntil("the move to answer") {
+                    moveDialog(scenario)?.isShowing == true ||
+                        onEditor(scenario) { it.renderedMoveMessage } == context.getString(R.string.notes_move_changed)
+                }
+                assertNull("Move offered notebooks over another window's save", moveDialog(scenario))
+                assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(copyUid))
+                assertEquals("the editor keeps its text", "Edited on the phone", onEditor(scenario) { it.editorModel.core.body })
+
+                // What the user types is still saved on this device, and the next run gives it a note of its own, named as a
+                // copy of the title the editor shows, as over the editor's own text. The other window's name stays with the
+                // deleted copy.
+                assertEquals("the editor's title", "Plan", onEditor(scenario) { it.editorModel.core.title })
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Typed after the delete") }
+                var answer: SaveResult? = null
+                waitUntil("the editor's save after the delete to answer") {
+                    answer = onEditor(scenario) { f -> f.editorModel.core.lastResult?.takeIf { it != first } }
+                    answer != null
+                }
+                assertTrue("saved on this device: $answer", answer is SaveResult.Saved)
+                syncNow(account, generation)
+                val newUid = (fake.itemUids(notebook) - note.uid - copyUid).single()
+                assertEquals("the text has a note of its own, under the copy's name", listOf("Plan (conflicted copy)", "Typed after the delete"),
+                    itemManager(notebook).fetch(newUid).let { listOf(NoteMetaCodec.peek(it.metaRaw)?.name, it.contentString) })
+                assertTrue("the copy stays deleted", itemManager(notebook).fetch(copyUid).isDeleted)
+                assertTrue("nothing was moved", fake.itemUids(home).isEmpty())
+                waitUntil("the editor to follow its text to the new note") { onEditor(scenario) { it.editorModel.noteUid } == newUid }
+                assertTrue("nothing is left waiting", pendingHeaders(account, generation).isEmpty())
+                closing = runs.size
+            }
+            awaitClosingRun(identity, runs, closing)
+            probe.assertNoneOnMain()
+        } finally {
+            probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * Another window's save of [title] and [body] into [note], which has no entry: that window opens on the note and builds
+     * on the item it shows, the note's landed record. Its handle closes after it.
+     */
+    private fun saveInAnotherWindow(account: Account, generation: String, notebook: String, note: String, title: String, body: String) {
+        val store = pending(account, generation)
+        val window = store.editorOpened(note)
+        try {
+            val landed = checkNotNull(store.landed(note)) { "the note's landed record" }
+            val cache = cache(account)
+            val colMgr = server.collectionManager
+            val col = synchronized(cache) { cache.collectionGet(colMgr, notebook).col }
+            val itemMgr = colMgr.getItemManager(col)
+            val item = itemMgr.cacheLoad(landed.blob)
+            item.setContent(body)
+            item.setMetaRaw((NoteMetaCodec.merge(item.metaRaw, title, 4_000L) as NoteMetaCodec.Merge.Merged).bytes)
+            val blob = itemMgr.cacheSaveWithContent(item)
+            val saved = store.saveLocal(window, note, notebook, item.etag, blob, isCreate = false)
+            assertTrue("the other window's save: $saved", saved is PendingNotesStore.SaveOutcome.Saved)
+        } finally {
+            store.editorClosed(window)
+        }
+    }
+
+    /**
+     * Another window's confirmed delete of [note], which has no entry: the store call that window makes, with the item it
+     * shows (the note's landed record) marked deleted, over the landed record it read. Its handle closes after it.
+     */
+    private fun deleteInAnotherWindow(account: Account, generation: String, notebook: String, note: String) {
+        val store = pending(account, generation)
+        val window = store.editorOpened(note)
+        try {
+            val landed = checkNotNull(store.landed(note)) { "the note's landed record" }
+            val cache = cache(account)
+            val colMgr = server.collectionManager
+            val col = synchronized(cache) { cache.collectionGet(colMgr, notebook).col }
+            val itemMgr = colMgr.getItemManager(col)
+            val item = itemMgr.cacheLoad(landed.blob)
+            EtebasePushRemote.markDeleted(item, System.currentTimeMillis())
+            assertEquals(PendingNotesStore.NoteDelete.Recorded, store.deleteNote(note, notebook, null, null, discardConfirmed = false,
+                revision = item.etag, deleted = itemMgr.cacheSaveWithContent(item), landedRevision = landed.revision))
+        } finally {
+            store.editorClosed(window)
+        }
+    }
+
+    /**
      * Access is lost while the editor is open: its notebook turns read-only on the server, and a run holds the text the
      * editor saved. The editor's next save then joins the held text ([SaveResult.SavedToHolding]), the screen gives way to
      * the viewer with Open Unsynced text, and the Unsynced text screen shows everything that was typed.
@@ -3949,6 +5362,7 @@ class NotesSyncBoundaryRuntimeTest {
         val probe = MainThreadStoreProbe().apply { install() }
         val arrived = CountDownLatch(1)
         val gate = CountDownLatch(1)
+        var viewer: NoteViewFragment? = null
         try {
             var closing = 0
             ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-lost")).use { scenario ->
@@ -3988,10 +5402,17 @@ class NotesSyncBoundaryRuntimeTest {
                     assertEquals(activity.getString(R.string.notes_read_only_banner), banner.text.toString())
                     val open = activity.findViewById<View>(R.id.note_open_unsynced)
                     assertEquals(View.VISIBLE, open.visibility)
+                    viewer = editorOf(activity)
+                    assertTrue("the viewer shows its reading view", viewer!!.holdsRenderedViews)
+                    assertNull("the viewer opens on the formatted note, so it is no pane announced on its own",
+                        androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_rendered)))
                     open.performClick()
                 }
                 waitUntil("Unsynced text to show the typed text") {
                     heldText(scenario)?.renderedRows?.singleOrNull()?.body == "Typed before access changed, and typed after"
+                }
+                scenario.onActivity { _ ->
+                    assertFalse("the screen under Unsynced text keeps no reading view or its rows", viewer!!.holdsRenderedViews)
                 }
                 val row = heldText(scenario)!!.renderedRows!!.single()
                 assertEquals(listOf(note.uid, now.version, HeldReason.READ_ONLY), listOf(row.noteUid, row.version, row.held))
@@ -4094,6 +5515,16 @@ class NotesSyncBoundaryRuntimeTest {
                 // Confirmed for the older text, the Discard deletes nothing, and the screen shows the newer text.
                 val rowsBefore = heldText(scenario)?.renderedRows
                 scenario.onActivity { held(it).discardDialog!!.getButton(DialogInterface.BUTTON_POSITIVE).performClick() }
+                // A sync reload can show the newer row before the first discard finishes.
+                // The screen ignores a second tap while that action is running.
+                waitUntil("the original discard to finish and its dialog to close") {
+                    var ready = false
+                    scenario.onActivity { activity ->
+                        val screen = held(activity)
+                        ready = !screen.actionRunning && screen.discardConfirmation == null
+                    }
+                    ready
+                }
                 waitUntil("the Discard to answer") {
                     val rows = heldText(scenario)?.renderedRows
                     rows !== rowsBefore && (store.read(note.uid) == PendingNotesStore.Read.Missing || rows?.any { it.version == newer.version } == true)
@@ -4229,7 +5660,9 @@ class NotesSyncBoundaryRuntimeTest {
                 scenario.onActivity { activity ->
                     val editor = editorOf(activity)
                     editor.leaveConfirmation!!.requireArguments().putString(NoteViewFragment.ARG_PROCESS, "another-app-process")
-                    editor.leaveDialog!!.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                    // Deliver the captured answer in this turn. AlertDialog posts its button callback
+                    // and a queued editor update could replace the stale dialog before it runs.
+                    assertFalse(editor.leaveAnswered(NoteViewFragment.LeaveAnswer.LEAVE, "another-app-process", note.uid))
                 }
                 waitUntil("asked again in this process") { askedIn(scenario) == ProcessIncarnation.current() }
                 assertTrue("it saved again first", failed.get() > before)
@@ -4330,7 +5763,8 @@ class NotesSyncBoundaryRuntimeTest {
         val identity = ExactAccountIdentity(account.type, account.name, "gen-gate")
         val notebook = uploadNotebook("Work")
         val confirmed = uploadNote(notebook, "Plan", "Server plan", mtime = 1_000L)
-        val untouched = uploadNote(notebook, "List", "Server list", mtime = 1_500L)
+        val source = "Server list\n\n- **milk**\n- [eggs](https://example.com/eggs)"
+        val untouched = uploadNote(notebook, "List", source, mtime = 1_500L)
         syncNow(account, "gen-gate")
         editLocally(account, "gen-gate", notebook, confirmed.uid, "Plan", "Confirmed for the discard", mtime = 2_000L)
         val stopped = pending(account, "gen-gate")
@@ -4374,8 +5808,22 @@ class NotesSyncBoundaryRuntimeTest {
                         val banner = activity.findViewById<TextView>(R.id.note_banner)
                         assertEquals(View.VISIBLE, banner.visibility)
                         assertEquals(why, banner.text.toString())
-                        activity.onSupportNavigateUp()
                     }
+                    // The formatted text is selected one block at a time: Copy note takes the whole note's source.
+                    if (note == untouched) {
+                        waitUntil("Copy note to be offered") { menuItem(scenario, R.id.note_copy_all)?.first == true }
+                        val clips = CopyOnWriteArrayList<android.content.ClipData>()
+                        io.silentsuite.sync.ui.notes.SensitiveClip.clipboardOverride = { clips += it }
+                        try {
+                            scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_copy_all, 0)) }
+                        } finally {
+                            io.silentsuite.sync.ui.notes.SensitiveClip.clipboardOverride = null
+                        }
+                        val clip = clips.single()
+                        assertEquals("List\n\n$source", clip.getItemAt(0).text.toString())
+                        assertEquals(true, clip.description.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE))
+                    }
+                    scenario.onActivity { activity -> activity.onSupportNavigateUp() }
                 }
             }
             assertSameFiles("the confirmed text stays held", heldFiles, filesOnDisk(store).filterKeys { it.endsWith(".note") })
@@ -4825,6 +6273,625 @@ class NotesSyncBoundaryRuntimeTest {
         }
     }
 
+    /**
+     * The editor's Preview: the note's text formatted in place of the fields, by the Notes Markdown profile's rules on
+     * screen (a heading marked as one, task rows that say their state, one live link, the image a labeled placeholder
+     * and never a URL, raw HTML as its text), with Undo and Redo waiting and the status line as it was. Back to Edit,
+     * the fields hold the same text and Undo takes back the typing, which the next autosave writes. Previewing again,
+     * nothing of the earlier body shows while the new one is formatted.
+     */
+    @Test fun thePreviewShowsTheTextFormattedAndKeepsTheTextUndoAndStatusLine() {
+        val account = newAccount("gen-editor-preview")
+        val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-preview")
+        val store = pending(account, "gen-editor-preview")
+        val notebook = uploadNotebook("Work")
+        val body = "# Plan\n\nSome **bold** text, [docs](https://example.com/docs) and [bad](javascript:alert(1)).\n\n" +
+            "![pixel](https://tracker.example/p.png)\n\n<script>alert(1)</script>\n\n- [x] done\n- [ ] todo\n\n1. first\n\n" +
+            "- outer\n  - inner\n  - ```\n    nested code\n    ```\n  - | k |\n    |---|\n    | v |\n  - |   |\n    |---|\n    | w |\n\n> quoted\n\n```\ncode line\n```\n\n| Day | Distance | Notes |\n|---|---:|---|\n| Sat |  | long climb |\n|  |  |  |"
+        val note = uploadNote(notebook, "Plan", body, mtime = 1_000L)
+        syncNow(account, "gen-editor-preview")
+        // Off Wi-Fi, so the status line takes its waiting form; no run sends anything.
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs(real = false)
+        val probe = MainThreadStoreProbe().apply { install() }
+        try {
+            var closing = 0
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-preview")).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).append("\n\nTyped here.") }
+                val typed = awaitSave(scenario, "the typing to be saved")
+                assertTrue("saved on this device: $typed", typed is SaveResult.Saved)
+                val waiting = "${context.getString(R.string.notes_editor_saved)}. ${context.getString(R.string.notes_editor_waiting_wifi_sync_now)}"
+                waitUntil("the status line") { statusLine(scenario) == waiting }
+                waitUntil("Undo to be offered") { menuItem(scenario, R.id.note_undo) == (true to true) }
+
+                scenario.onActivity { activity ->
+                    assertNull("the fields are no pane before the first switch, so opening the editor says nothing more",
+                        androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_scroll)))
+                    assertEquals(context.getString(R.string.notes_editor_preview), actionBar(activity).menu.findItem(R.id.note_preview).title.toString())
+                    assertTrue("Preview ran", actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0))
+                    // The checks below read every row, more than a small screen shows: the list is made tall enough to
+                    // lay all of them out.
+                    activity.findViewById<View>(R.id.note_rendered).apply { layoutParams = layoutParams.apply { height = 12_000 } }
+                }
+                waitUntil("the formatted text") { onEditor(scenario) { it.previewing && it.renderedRows.isNotEmpty() } == true }
+                waitUntil("the formatted rows on screen") { renderedTexts(scenario).any { it.text.toString() == "todo" } }
+                scenario.onActivity { activity ->
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.note_scroll).visibility)
+                    assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.note_rendered).visibility)
+                    val menu = actionBar(activity).menu
+                    assertEquals(context.getString(R.string.notes_editor_edit), menu.findItem(R.id.note_preview).title.toString())
+                    assertFalse("the editor copies from its fields", menu.findItem(R.id.note_copy_all).isVisible)
+                    for (id in listOf(R.id.note_undo, R.id.note_redo)) {
+                        assertTrue("Undo and Redo stay in place", menu.findItem(id).isVisible)
+                        assertFalse("and wait while Preview shows", menu.findItem(id).isEnabled)
+                    }
+                }
+                val texts = renderedTexts(scenario)
+                val shown = texts.joinToString("\n") { it.text.toString() }
+                assertTrue(shown, shown.contains("Some bold text, docs and bad."))
+                assertTrue(shown, shown.contains(context.getString(R.string.notes_image_not_shown_alt, "pixel")))
+                assertTrue(shown, shown.contains("<script>alert(1)</script>"))
+                assertTrue(shown, shown.contains("Typed here."))
+                assertFalse("no image address anywhere", shown.contains("tracker.example"))
+                scenario.onActivity { _ ->
+                    val heading = texts.single { it.text.toString() == "Plan" && androidx.core.view.ViewCompat.isAccessibilityHeading(it) }
+                    assertTrue(heading.isShown)
+                    val states = texts.associate { it.text.toString() to androidx.core.view.ViewCompat.getStateDescription(it)?.toString() }
+                    assertEquals(context.getString(R.string.notes_task_checked), states["done"])
+                    assertEquals(context.getString(R.string.notes_task_unchecked), states["todo"])
+                    // The ordered item's text starts where the task items' text does: its number stands in the
+                    // place a checkbox or bullet takes.
+                    fun textX(view: TextView, offset: Int): Float {
+                        val location = IntArray(2).also { view.getLocationOnScreen(it) }
+                        return location[0] + view.totalPaddingLeft + view.layout.getPrimaryHorizontal(offset)
+                    }
+                    val todo = texts.single { it.text.toString() == "todo" }
+                    val first = texts.single { it.text.toString() == "1. first" }
+                    assertEquals("the ordered item's text lines up with the task text", textX(todo, 0), textX(first, "1. ".length), 2f)
+                    assertTrue("and its number stands before that", textX(first, 0) < textX(todo, 0) - 4)
+                    val spans = texts.flatMap { view -> (view.text as? Spanned)?.let { it.getSpans(0, it.length, Any::class.java).toList() }.orEmpty() }
+                    assertEquals("one live link, to its address", listOf("https://example.com/docs"),
+                        spans.filterIsInstance<io.silentsuite.sync.ui.notes.NoteLinkSpan>().map { it.href })
+                    assertEquals("a link is drawn in the text-on-light green, which reads at 4.5:1 and more",
+                        androidx.core.content.ContextCompat.getColor(context, R.color.semantic_action_text),
+                        texts.single { it.text.toString() == "Some bold text, docs and bad." }.linkTextColors.defaultColor)
+                    assertEquals("no other link or image span", emptyList<Any>(), spans.filter {
+                        it is android.text.style.URLSpan || it is android.text.style.ImageSpan ||
+                            (it is android.text.style.ClickableSpan && it !is io.silentsuite.sync.ui.notes.NoteLinkSpan)
+                    })
+                }
+                // For a screen reader: the formatted list is a pane, a nested item states its level, a quote and a code
+                // block say what they are, and a table row is one stop that reads every cell after its column's name.
+                scenario.onActivity { activity ->
+                    val list = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.note_rendered)
+                    assertEquals(context.getString(R.string.notes_rendered_pane), androidx.core.view.ViewCompat.getAccessibilityPaneTitle(list)?.toString())
+                    assertNull("the hidden fields are no pane", androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_scroll)))
+                    list.scrollToPosition(list.adapter!!.itemCount - 1)
+                }
+                waitUntil("the end of the note on screen") { renderedTexts(scenario).map { it.text.toString() }.containsAll(listOf("inner", "nested code", "quoted", "code line")) }
+                val end = renderedTexts(scenario)
+                scenario.onActivity { activity ->
+                    fun role(view: View) = androidx.core.view.accessibility.AccessibilityNodeInfoCompat.wrap(view.createAccessibilityNodeInfo()).roleDescription?.toString()
+                    val inner = end.single { it.text.toString() == "inner" }
+                    assertEquals(context.getString(R.string.notes_list_level, 2), androidx.core.view.ViewCompat.getStateDescription(inner)?.toString())
+                    assertNull("a top-level item states no level", androidx.core.view.ViewCompat.getStateDescription(end.single { it.text.toString() == "outer" }))
+                    assertEquals(context.getString(R.string.notes_role_quote), role(end.single { it.text.toString() == "quoted" }))
+                    assertEquals(context.getString(R.string.notes_role_code), role(end.single { it.text.toString() == "code line" }))
+                    assertNull("plain text has no role", role(end.single { it.text.toString() == "Typed here." }))
+                    val rows = ArrayList<android.widget.TableRow>()
+                    fun collect(view: View) {
+                        if (view is android.widget.TableRow) rows += view else if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i))
+                    }
+                    collect(activity.findViewById(R.id.note_rendered))
+                    assertEquals(listOf("k", "k: v", null, "w", "Day, Distance, Notes", "Day: Sat, Notes: long climb", null), rows.map { it.contentDescription?.toString() })
+                    assertTrue("a row is one stop", listOf(0, 1, 3, 4, 5).all { rows[it].createAccessibilityNodeInfo().isScreenReaderFocusable })
+                    for (silent in listOf(2, 6)) assertEquals("a row with nothing to say is no stop", View.IMPORTANT_FOR_ACCESSIBILITY_NO, rows[silent].importantForAccessibility)
+                    // A nested item that starts with a code block or a table states its level there: on the table's first
+                    // row that is a stop.
+                    val level = context.getString(R.string.notes_list_level, 2)
+                    assertEquals(level, androidx.core.view.ViewCompat.getStateDescription(end.single { it.text.toString() == "nested code" })?.toString())
+                    assertEquals(level, androidx.core.view.ViewCompat.getStateDescription(rows[0])?.toString())
+                    assertNull("a header that says nothing is no stop, so not where the level is", androidx.core.view.ViewCompat.getStateDescription(rows[2]))
+                    assertEquals(level, androidx.core.view.ViewCompat.getStateDescription(rows[3])?.toString())
+                    assertNull("a top-level table states no level", androidx.core.view.ViewCompat.getStateDescription(rows[4]))
+                    // A code block's or table's sideways scroller offers a screen reader no scroll, so TalkBack scrolls the
+                    // note past a wide block at the bottom edge instead of stopping there.
+                    val scrollers = ArrayList<android.widget.HorizontalScrollView>()
+                    fun scrollers(view: View) {
+                        if (view is android.widget.HorizontalScrollView) scrollers += view
+                        if (view is ViewGroup) for (i in 0 until view.childCount) scrollers(view.getChildAt(i))
+                    }
+                    scrollers(activity.findViewById(R.id.note_rendered))
+                    assertTrue("code and table scrollers on screen: ${scrollers.map { it.getChildAt(0).javaClass.simpleName }}",
+                        scrollers.any { it.getChildAt(0) is android.widget.TableLayout } && scrollers.any { it.getChildAt(0) is TextView })
+                    // A code block made wider than the screen, so the checks below are about a scroller that could scroll.
+                    val code = scrollers.first { it.getChildAt(0) is TextView }
+                    (code.getChildAt(0) as TextView).apply {
+                        text = "wide ".repeat(80)
+                        measure(View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                        layout(0, 0, measuredWidth, height)
+                    }
+                    assertTrue("a scroller that can scroll sideways", code.canScrollHorizontally(1))
+                    val sideways = listOf(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD,
+                        android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD,
+                        android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT,
+                        android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT).map { it.id }
+                    try {
+                        // With touch exploration on, TalkBack's mode, no scroller offers a scroll.
+                        io.silentsuite.sync.ui.notes.NoteMarkdownAdapter.touchExplorationForTesting = true
+                        for (scroller in scrollers) {
+                            val info = scroller.createAccessibilityNodeInfo()
+                            assertFalse("a sideways scroller is not scrollable for TalkBack", info.isScrollable)
+                            assertEquals("and offers no scroll", emptyList<Int>(), info.actionList.map { it.id }.filter { it in sideways })
+                            assertFalse(scroller.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
+                        }
+                        // Without it (Switch Access, Voice Access), the wide one still scrolls, so its user can see the rest.
+                        io.silentsuite.sync.ui.notes.NoteMarkdownAdapter.touchExplorationForTesting = false
+                        val info = code.createAccessibilityNodeInfo()
+                        assertTrue("the wide scroller scrolls for other services", info.isScrollable &&
+                            info.actionList.any { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD })
+                        assertTrue("and the scroll runs", code.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
+                    } finally {
+                        io.silentsuite.sync.ui.notes.NoteMarkdownAdapter.touchExplorationForTesting = null
+                    }
+                    assertTrue("cells are not stops of their own",
+                        rows.all { row -> (0 until row.childCount).all { row.getChildAt(it).importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO } })
+                }
+                assertEquals("the status line is as it was", waiting, statusLine(scenario))
+
+                scenario.onActivity { activity -> assertTrue("Edit ran", actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                waitUntil("the fields again") { onEditor(scenario) { !it.previewing } == true }
+                scenario.onActivity { activity ->
+                    assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.note_scroll).visibility)
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.note_rendered).visibility)
+                    assertEquals("$body\n\nTyped here.", activity.findViewById<EditText>(R.id.note_body_edit).text.toString())
+                    // Once switched, the fields are a pane too, so each switch changes the pane title TalkBack says.
+                    assertEquals(context.getString(R.string.notes_fields_pane),
+                        androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_scroll))?.toString())
+                    assertNull(androidx.core.view.ViewCompat.getAccessibilityPaneTitle(activity.findViewById(R.id.note_rendered)))
+                }
+                waitUntil("Undo to be offered again") { menuItem(scenario, R.id.note_undo) == (true to true) }
+                scenario.onActivity { activity ->
+                    assertTrue("Undo ran", actionBar(activity).menu.performIdentifierAction(R.id.note_undo, 0))
+                    assertEquals(body, activity.findViewById<EditText>(R.id.note_body_edit).text.toString())
+                }
+                val undone = awaitSave(scenario, "the undone text to be saved", above = typed.savedVersion)
+                assertTrue("saved on this device: $undone", undone is SaveResult.Saved)
+                assertEquals(body, decryptThroughStoredCopy(store, (store.read(note.uid) as PendingNotesStore.Read.Present).entry).contentString)
+
+                // Preview again, its formatting held: nothing of the earlier body, which had "Typed here.", shows meanwhile.
+                val held = CountDownLatch(1)
+                val release = CountDownLatch(1)
+                NoteViewFragment.beforeRenderForTesting = {
+                    held.countDown()
+                    check(release.await(30, TimeUnit.SECONDS)) { "released" }
+                }
+                try {
+                    scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                    assertTrue("the formatting started", held.await(30, TimeUnit.SECONDS))
+                    waitUntil("the list laid out") {
+                        var settled = false
+                        scenario.onActivity { activity ->
+                            val list = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.note_rendered)
+                            settled = list.isShown && !list.isLayoutRequested && !list.hasPendingAdapterUpdates()
+                        }
+                        settled
+                    }
+                    assertEquals("no rows of the earlier body", emptyList<String>(),
+                        renderedTexts(scenario).map { it.text.toString() } + checkNotNull(onEditor(scenario) { it.renderedRows.map { row -> row.kind.name } }))
+                } finally {
+                    release.countDown()
+                    NoteViewFragment.beforeRenderForTesting = null
+                }
+                waitUntil("the new rows") { renderedTexts(scenario).any { it.text.toString() == "todo" } }
+                assertFalse("the text undone is gone", renderedTexts(scenario).any { it.text.toString().contains("Typed here.") })
+                closing = runs.size
+            }
+            awaitClosingRun(identity, runs, closing)
+            probe.assertNoneOnMain()
+        } finally {
+            probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * A link in a note opens only through the question that shows its full address: a tap on the link asks, Cancel
+     * starts nothing, Open starts the browser or mail app with exactly that address, a link the profile does not allow
+     * is text that cannot be tapped, and Copy from the formatted text marks the clip sensitive. The starts are caught
+     * by blocking activity monitors, so no other app opens.
+     */
+    @Test fun aLinkOpensOnlyAfterTheQuestionShowsItsFullAddressAndCopyMarksTheClipSensitive() {
+        val account = newAccount("gen-editor-links")
+        val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-links")
+        pending(account, "gen-editor-links")
+        val notebook = uploadNotebook("Work")
+        val body = "[docs](https://example.com/docs?q=1) and [mail](mailto:a@example.com) and [scan](intent://scan/#Intent;end)\n\n" +
+            "[bank](https://b%D0%B0nk.example/)\n\n| Where | Also |\n|---|---|\n| [cell](https://example.com/cell) |  |\n" +
+            "| [Pay](https://bank.example/pay) | [Pay](https://attacker.example/pay) |\n| [ ](https://example.com/blank) |  |\n\nCopy this sentence."
+        val note = uploadNote(notebook, "Links", body, mtime = 1_000L)
+        syncNow(account, "gen-editor-links")
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs(real = false)
+        val probe = MainThreadStoreProbe().apply { install() }
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val browser = Starts(android.content.Intent.ACTION_VIEW, "https").also { instrumentation.addMonitor(it) }
+        val mail = Starts(android.content.Intent.ACTION_SENDTO, "mailto").also { instrumentation.addMonitor(it) }
+        val clips = CopyOnWriteArrayList<android.content.ClipData>()
+        io.silentsuite.sync.ui.notes.SensitiveClip.clipboardOverride = { clips += it }
+        try {
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-links")).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                waitUntil("the formatted rows on screen") { renderedTexts(scenario).any { it.text.toString() == "Copy this sentence." } }
+                val links = renderedTexts(scenario).single { it.text.toString() == "docs and mail and scan" }
+                scenario.onActivity { _ ->
+                    val spans = (links.text as Spanned).let { it.getSpans(0, it.length, io.silentsuite.sync.ui.notes.NoteLinkSpan::class.java).toList() }
+                    assertEquals(listOf("https://example.com/docs?q=1", "mailto:a@example.com"), spans.map { it.href })
+                    assertEquals("the intent link is text", emptyList<Any>(),
+                        (links.text as Spanned).getSpans(links.text.indexOf("scan"), links.text.length, android.text.style.ClickableSpan::class.java).toList())
+                }
+                // After Cancel a screen reader's focus goes back to the link's row, not to the first item on screen. This
+                // run has no screen reader, so the call itself is what is seen.
+                // It waits for the screen's window to have focus again, as the question's window goes first.
+                val focusedBack = java.util.concurrent.CopyOnWriteArrayList<View>()
+                val focusedBeforeWindow = java.util.concurrent.CopyOnWriteArrayList<View>()
+                scenario.onActivity { activity ->
+                    editorOf(activity).returnAccessibilityFocus = {
+                        if (!it.hasWindowFocus()) focusedBeforeWindow += it
+                        focusedBack += it
+                    }
+                }
+                // A focus return waits for the window and then a moment; a check that none came waits longer.
+                fun settle() {
+                    SystemClock.sleep(1_000)
+                    instrumentation.waitForIdleSync()
+                }
+
+                // A tap on "docs" asks; Cancel starts nothing.
+                tapText(scenario, links, "docs")
+                waitUntil("the question to take focus") { linkQuestion(scenario, requireFocus = true) != null }
+                assertEquals("https://example.com/docs?q=1", linkQuestion(scenario))
+                // A view's text direction is resolved when it is first measured: read it once the address is laid out.
+                waitUntil("the address laid out") {
+                    onEditor(scenario) { it.linkDialog?.dialog?.findViewById<TextView>(R.id.note_link_address)?.layout != null } == true
+                }
+                scenario.onActivity { activity ->
+                    val dialog = checkNotNull(editorOf(activity).linkDialog?.dialog as? androidx.appcompat.app.AlertDialog)
+                    assertEquals(context.getString(R.string.notes_link_title), dialog.findViewById<TextView>(androidx.appcompat.R.id.alertTitle)?.text.toString())
+                    val address = dialog.findViewById<TextView>(R.id.note_link_address)!!
+                    // The app declares no RTL support, so the view resolves first-strong; the address is ASCII from a Latin scheme.
+                    assertEquals("laid out left to right", android.text.Layout.DIR_LEFT_TO_RIGHT, address.layout.getParagraphDirection(0))
+                    assertEquals("the site on its own line", context.getString(R.string.notes_link_host, "example.com"),
+                        dialog.findViewById<TextView>(R.id.note_link_host)!!.takeIf { it.isShown }?.text.toString())
+                    dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                }
+                waitUntil("the question to close") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                instrumentation.waitForIdleSync()
+                assertEquals("Cancel started nothing", emptyList<Any>(), browser.intents + mail.intents)
+                waitUntil("focus back on the link's text") { focusedBack.toList() == listOf<View>(links) }
+
+                // Again, and Open: the browser gets exactly that address.
+                tapText(scenario, links, "docs")
+                waitUntil("the question again") { linkQuestion(scenario) != null }
+                scenario.onActivity { activity ->
+                    (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                }
+                waitUntil("the browser to be asked") { browser.intents.size == 1 }
+                browser.intents.single().let { started ->
+                    assertEquals("https://example.com/docs?q=1", started.dataString)
+                    assertTrue("only an app that opens web links may take it", started.hasCategory(android.content.Intent.CATEGORY_BROWSABLE))
+                }
+
+                // The mail link opens the mail app with its address.
+                tapText(scenario, links, "mail")
+                waitUntil("the mail question") { linkQuestion(scenario) == "mailto:a@example.com" }
+                scenario.onActivity { activity ->
+                    val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
+                    assertFalse("no site line for a mail address", dialog.findViewById<TextView>(R.id.note_link_host)!!.isShown)
+                }
+                scenario.onActivity { activity ->
+                    (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+                }
+                waitUntil("the mail app to be asked") { mail.intents.size == 1 }
+                assertEquals("mailto:a@example.com", mail.intents.single().dataString)
+                assertEquals("the browser was asked once in all", 1, browser.intents.size)
+                settle()
+                assertEquals("Open gives no focus back", listOf<View>(links), focusedBack.toList())
+
+                // A tap on the intent link's text asks nothing.
+                tapText(scenario, links, "scan")
+                instrumentation.waitForIdleSync()
+                SystemClock.sleep(500)
+                assertNull("no question for text that is not a link", linkQuestion(scenario))
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+
+                // A host with a look-alike letter (Cyrillic a, written escaped): the site line shows it escaped, as the
+                // address does, not letters that pass for bank.example.
+                val bank = renderedTexts(scenario).single { it.text.toString() == "bank" }
+                tapText(scenario, bank, "bank")
+                waitUntil("the bank question to take focus") { linkQuestion(scenario, requireFocus = true) == "https://b%D0%B0nk.example/" }
+                scenario.onActivity { activity ->
+                    val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
+                    val site = dialog.findViewById<TextView>(R.id.note_link_host)!!.text.toString()
+                    assertEquals(context.getString(R.string.notes_link_host, "b%D0%B0nk.example"), site)
+                    assertTrue(site, site.all { it.code < 0x80 })
+                    dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                }
+                waitUntil("the bank question to close") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                waitUntil("focus back on the bank link") { focusedBack.size == 2 && focusedBack.last() === bank }
+                // A row that shows other text by the time of Cancel, as after a reload rebound the list, gets no focus.
+                tapText(scenario, bank, "bank")
+                waitUntil("the bank question to take focus again") { linkQuestion(scenario, requireFocus = true) == "https://b%D0%B0nk.example/" }
+                scenario.onActivity { activity ->
+                    bank.text = "bank"
+                    (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                }
+                waitUntil("the bank question to close again") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                settle()
+                assertEquals("no focus for a row that no longer shows the link", 2, focusedBack.size)
+
+                // Links in a table: each row, one stop for a screen reader, offers its links as actions that ask too. Two
+                // links with the same text stay two, each naming its site, and a link with blank text is reached by its
+                // address, its row a stop though it has no text.
+                val actions = HashMap<String, Pair<android.widget.TableRow, Int>>()
+                scenario.onActivity { activity ->
+                    val rows = ArrayList<android.widget.TableRow>()
+                    fun collect(view: View) {
+                        if (view is android.widget.TableRow) rows += view else if (view is ViewGroup) for (i in 0 until view.childCount) collect(view.getChildAt(i))
+                    }
+                    collect(activity.findViewById(R.id.note_rendered))
+                    val blank = context.getString(R.string.notes_table_link_action, "https://example.com/blank", "example.com")
+                    assertEquals(listOf("Where, Also", "Where: cell", "Where: Pay, Also: Pay", blank), rows.map { it.contentDescription?.toString() })
+                    assertTrue("the blank link's row is a stop", rows[3].createAccessibilityNodeInfo().isScreenReaderFocusable)
+                    for (row in rows) {
+                        val info = row.createAccessibilityNodeInfo()
+                        assertFalse("a row is not clickable", info.isClickable)
+                        assertTrue("and offers no click", info.actionList.none { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK })
+                    }
+                    for (row in rows) for (action in row.createAccessibilityNodeInfo().actionList) action.label?.toString()?.let { actions[it] = row to action.id }
+                }
+                // Where a link goes is said before its text, so text such as "Pay, bank.example" cannot come first.
+                val bankLabel = context.getString(R.string.notes_table_link_action, "Pay", "bank.example")
+                assertTrue("the site first: $bankLabel", bankLabel.indexOf("bank.example") in 0 until bankLabel.indexOf("Pay"))
+                for ((label, address) in listOf(
+                    context.getString(R.string.notes_table_link_action, "cell", "example.com") to "https://example.com/cell",
+                    context.getString(R.string.notes_table_link_action, "Pay", "bank.example") to "https://bank.example/pay",
+                    context.getString(R.string.notes_table_link_action, "Pay", "attacker.example") to "https://attacker.example/pay",
+                    context.getString(R.string.notes_table_link_action, "https://example.com/blank", "example.com") to "https://example.com/blank",
+                )) {
+                    val (row, id) = checkNotNull(actions[label]) { "no action $label in ${actions.keys}" }
+                    val before = focusedBack.size
+                    scenario.onActivity { _ -> assertTrue(row.performAccessibilityAction(id, null)) }
+                    waitUntil("the question for $label to take focus") { linkQuestion(scenario, requireFocus = true) == address }
+                    scenario.onActivity { activity ->
+                        val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
+                        // The last one is put away as Back or a tap outside does; it gives focus back too.
+                        if (address == "https://example.com/blank") dialog.cancel() else dialog.getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                    }
+                    waitUntil("the question for $label to close") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                    waitUntil("focus back on the row of $label") { focusedBack.size == before + 1 && focusedBack.last() === row }
+                }
+                // A tap on a link in a table cell: the cell is not a stop, so its row gets the focus back.
+                val payRow = checkNotNull(actions[bankLabel]).first
+                val payCell = (0 until payRow.childCount).map { payRow.getChildAt(it) as TextView }.first { cell ->
+                    (cell.text as Spanned).getSpans(0, cell.text.length, io.silentsuite.sync.ui.notes.NoteLinkSpan::class.java)
+                        .any { it.href == "https://bank.example/pay" }
+                }
+                val beforeCell = focusedBack.size
+                tapText(scenario, payCell, "Pay")
+                waitUntil("the question from the cell to take focus") { linkQuestion(scenario, requireFocus = true) == "https://bank.example/pay" }
+                scenario.onActivity { activity ->
+                    (editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog).getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+                }
+                waitUntil("the question from the cell to close") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                waitUntil("focus back on the cell's row") { focusedBack.size == beforeCell + 1 && focusedBack.last() === payRow }
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+
+                // Copy from the formatted text: the clip carries the sensitive mark.
+                val sentence = renderedTexts(scenario).single { it.text.toString() == "Copy this sentence." }
+                scenario.onActivity { _ ->
+                    assertSame("no smart actions on note text", android.view.textclassifier.TextClassifier.NO_OP, sentence.textClassifier)
+                    android.text.Selection.setSelection(sentence.text as android.text.Spannable, 0, 4)
+                    assertTrue(sentence.onTextContextMenuItem(android.R.id.copy))
+                }
+                val clip = clips.single()
+                assertEquals("Copy", clip.getItemAt(0).text.toString())
+                assertTrue("marked sensitive", clip.description.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true)
+
+                // A copy the system cannot take crashes nothing: a clip crosses Binder, whose buffer is about 1 MB. The
+                // selection stays, and a Cut keeps its text.
+                scenario.onActivity { activity ->
+                    val clipboard = io.silentsuite.sync.ui.notes.SensitiveClip
+                    clipboard.clipboardOverride = { throw RuntimeException("refused") }
+                    android.text.Selection.setSelection(sentence.text as android.text.Spannable, 0, 4)
+                    sentence.onTextContextMenuItem(android.R.id.copy)
+                    assertEquals("the selection stays", 4, sentence.selectionEnd)
+                    val field = activity.findViewById<EditText>(R.id.note_body_edit)
+                    val typed = field.text.toString()
+                    field.setSelection(0, 4)
+                    field.onTextContextMenuItem(android.R.id.cut)
+                    assertEquals("a cut that copied nothing removes nothing", typed, field.text.toString())
+                    // The real clipboard: a text this large never reaches it, so the host's clipboard is left alone.
+                    clipboard.clipboardOverride = null
+                    assertFalse(clipboard.copy(activity, "Note text", "\u00e9".repeat(700_000)))
+                    clipboard.clipboardOverride = { clips += it }
+                    assertFalse("nor is a text over the cap tried", clipboard.copy(activity, "Note text", "a".repeat(clipboard.MAX_CHARS + 1)))
+                    assertEquals(1, clips.size)
+                }
+
+                // A question open when the text on screen changes closes with that text, and opens nothing.
+                tapText(scenario, links, "docs")
+                waitUntil("the question once more") { linkQuestion(scenario) != null }
+                val focusedBefore = focusedBack.toList()
+                scenario.onActivity { activity -> editorOf(activity).showRenderedForTesting("Links", "Other text, no link.") }
+                waitUntil("the question to close with the old text") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                instrumentation.waitForIdleSync()
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+                settle()
+                assertEquals("a question closed with its text gives no focus back", focusedBefore, focusedBack.toList())
+                assertEquals("focus is given back only once the screen's window has focus", emptyList<View>(), focusedBeforeWindow.toList())
+
+                // A tap that arrives after the text changed and before the new rows are laid out asks nothing: the view
+                // under the finger still shows the old text.
+                scenario.onActivity { activity -> editorOf(activity).showRenderedForTesting("Links", "[old](https://example.com/old)") }
+                waitUntil("the old link on screen") { renderedTexts(scenario).any { it.text.toString() == "old" } }
+                val stale = renderedTexts(scenario).single { it.text.toString() == "old" }
+                scenario.onActivity { activity ->
+                    editorOf(activity).showRenderedForTesting("Links", "No link here.")
+                    val text = stale.text as Spanned
+                    text.getSpans(0, text.length, io.silentsuite.sync.ui.notes.NoteLinkSpan::class.java).single().onClick(stale)
+                }
+                instrumentation.waitForIdleSync()
+                assertNull("asks nothing from text that is gone", onEditor(scenario) { it.linkDialog })
+
+                // A long address that starts like a known site scrolls inside the question; the site line comes before
+                // it and is on screen when the question opens.
+                val spoof = "https://accounts.bank.example.com;session=" + "s".repeat(3_000) + "@evil.example/"
+                scenario.onActivity { activity -> editorOf(activity).showRenderedForTesting("Links", "[long]($spoof)") }
+                waitUntil("the long link on screen") { renderedTexts(scenario).any { it.text.toString() == "long" } }
+                tapText(scenario, renderedTexts(scenario).single { it.text.toString() == "long" }, "long")
+                waitUntil("the long question") { linkQuestion(scenario) == spoof }
+                waitUntil("the long question laid out") {
+                    onEditor(scenario) { it.linkDialog?.dialog?.findViewById<TextView>(R.id.note_link_host)?.let { host -> host.isShown && host.height > 0 } } == true
+                }
+                scenario.onActivity { activity ->
+                    val dialog = editorOf(activity).linkDialog?.dialog as androidx.appcompat.app.AlertDialog
+                    val host = dialog.findViewById<TextView>(R.id.note_link_host)!!
+                    assertEquals(context.getString(R.string.notes_link_host, "evil.example"), host.text.toString())
+                    val hostSeen = android.graphics.Rect()
+                    assertTrue("the site line is on screen", host.getGlobalVisibleRect(hostSeen) && hostSeen.height() == host.height)
+                    val address = dialog.findViewById<TextView>(R.id.note_link_address)!!
+                    val addressSeen = android.graphics.Rect()
+                    assertTrue(address.getGlobalVisibleRect(addressSeen))
+                    assertTrue("the address scrolls", addressSeen.height() < address.height)
+                    assertTrue("the site line comes before the address", hostSeen.bottom <= addressSeen.top)
+                }
+
+                // A rotation while the question is open, with other text shown by the screen made again (the note's own
+                // text, not the long link): it closes and opens nothing.
+                scenario.recreate()
+                waitUntil("the question to close after the rotation") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                instrumentation.waitForIdleSync()
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+
+                // A question asked before a rotation stays open when the screen made again shows the same text.
+                waitUntil("the note's rows after the rotation") { renderedTexts(scenario).any { it.text.toString() == "docs and mail and scan" } }
+                tapText(scenario, renderedTexts(scenario).single { it.text.toString() == "docs and mail and scan" }, "docs")
+                waitUntil("the question before the second rotation") { linkQuestion(scenario) == "https://example.com/docs?q=1" }
+                scenario.recreate()
+                waitUntil("the note's rows after the second rotation") { renderedTexts(scenario).any { it.text.toString() == "docs and mail and scan" } }
+                instrumentation.waitForIdleSync()
+                assertEquals("the same text keeps its question", "https://example.com/docs?q=1", linkQuestion(scenario))
+                assertTrue("the question is on screen", onEditor(scenario) { it.linkDialog?.dialog?.isShowing } == true)
+
+                // Edit shows the fields in place of the formatted note: the question closes with it and opens nothing.
+                scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                waitUntil("the question to close with the formatted note") { linkQuestion(scenario) == null && onEditor(scenario) { it.linkDialog } == null }
+                assertFalse("the fields show", onEditor(scenario) { it.previewing } == true)
+                instrumentation.waitForIdleSync()
+                assertEquals("nothing more started", 2, browser.intents.size + mail.intents.size)
+            }
+            awaitSettled(identity)
+            probe.assertNoneOnMain()
+        } finally {
+            io.silentsuite.sync.ui.notes.SensitiveClip.clipboardOverride = null
+            instrumentation.removeMonitor(browser)
+            instrumentation.removeMonitor(mail)
+            probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * A 1 MB note is formatted off the main thread: while the formatting is held, the screen answers and shows a
+     * progress bar; once it runs, the rows show. The time it took is logged under [EDITOR_LOG] (no note text) for the
+     * pull request, and asserted only to be under a minute, so a slow emulator cannot fail the case.
+     */
+    @Test fun aOneMegabyteNoteIsFormattedOffTheMainThreadWhileTheScreenAnswers() {
+        Log.i(EDITOR_LOG, "1 MB note process heap limit in bytes: ${Runtime.getRuntime().maxMemory()}")
+        val account = newAccount("gen-editor-large")
+        val identity = ExactAccountIdentity(account.type, account.name, "gen-editor-large")
+        pending(account, "gen-editor-large")
+        val notebook = uploadNotebook("Work")
+        val body = StringBuilder()
+        var section = 0
+        while (body.length < 1_000_000) {
+            body.append("## Section ").append(section).append("\n\n")
+                .append("Some *emphasis*, **strong**, `code`, ~~gone~~ and a [link](https://example.com/").append(section).append(").\n\n")
+                .append("- item one\n- item two\n  - nested\n- [ ] task\n- [x] done\n\n")
+                .append("> a quote\n> on two lines\n\n")
+                .append("```\ncode line 1\ncode line 2\n```\n\n")
+                .append("| a | b |\n|---|---|\n| 1 | 2 |\n\n")
+                .append("![img](https://tracker.example/").append(section).append(".png) <b>raw</b>\n\n---\n\n")
+            section += 1
+        }
+        val note = uploadNote(notebook, "Large", body.toString(), mtime = 1_000L)
+        syncNow(account, "gen-editor-large")
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs(real = false)
+        val held = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        NoteViewFragment.beforeRenderForTesting = {
+            held.countDown()
+            check(release.await(60, TimeUnit.SECONDS)) { "released" }
+        }
+        try {
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, "gen-editor-large")).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                scenario.onActivity { activity -> assertTrue(actionBar(activity).menu.performIdentifierAction(R.id.note_preview, 0)) }
+                assertTrue("the formatting started", held.await(30, TimeUnit.SECONDS))
+                // Held on its thread: the main thread still answers, and the progress bar comes after its delay.
+                val answered = SystemClock.elapsedRealtime()
+                scenario.onActivity { activity -> assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.note_rendered).visibility) }
+                val answerMillis = SystemClock.elapsedRealtime() - answered
+                waitUntil("the progress bar") {
+                    var shown = false
+                    scenario.onActivity { activity ->
+                        val list = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.note_rendered)
+                        shown = (0 until list.childCount).any { list.getChildAt(it) is com.google.android.material.progressindicator.LinearProgressIndicator }
+                    }
+                    shown
+                }
+                val releasedAt = SystemClock.elapsedRealtime()
+                release.countDown()
+                waitUntil("the formatted rows", timeoutMillis = 60_000) { onEditor(scenario) { it.renderedRows.isNotEmpty() } == true }
+                waitUntil("the first rows on screen", timeoutMillis = 60_000) { renderedTexts(scenario).isNotEmpty() }
+                val shownMillis = SystemClock.elapsedRealtime() - releasedAt
+                val (formatMillis, thread) = checkNotNull(onEditor(scenario) { it.renderTiming })
+                assertTrue("formatted off the main thread", thread !== android.os.Looper.getMainLooper().thread)
+                val rows = checkNotNull(onEditor(scenario) { it.renderedRows.size })
+                Log.i(EDITOR_LOG, "1 MB note: ${body.length} chars, $rows rows, formatted in $formatMillis ms on ${thread.name}, " +
+                    "first rows on screen $shownMillis ms after release; main thread answered in $answerMillis ms while held")
+                assertTrue("formatted in under a minute: $formatMillis ms", formatMillis < 60_000)
+                // With the heap of the app's usual devices the note is formatted, not refused for its size.
+                if (Runtime.getRuntime().maxMemory() >= 192L shl 20) {
+                    assertEquals(NoteMarkdownRows.Kind.HEADING, onEditor(scenario) { it.renderedRows.first().kind })
+                }
+
+                // A body over the size check is not parsed: a line saying so shows above its plain text.
+                val tooLarge = "*".repeat((Runtime.getRuntime().maxMemory() / 512).toInt())
+                scenario.onActivity { activity -> editorOf(activity).showRenderedForTesting("Large", tooLarge) }
+                val notice = context.getString(R.string.notes_too_large_to_format)
+                var line: TextView? = null
+                waitUntil("the line saying so") {
+                    line = renderedTexts(scenario).firstOrNull()?.takeIf { it.text.toString() == notice }
+                    line != null
+                }
+                assertEquals(context.getColor(R.color.semantic_on_surface_variant), checkNotNull(line).currentTextColor)
+            }
+            awaitSettled(identity)
+        } finally {
+            release.countDown()
+            NoteViewFragment.beforeRenderForTesting = null
+            runs.uninstall()
+        }
+    }
+
     // ---- helpers ----
 
     /** An account row for the stand-in server; with no [generation], a row whose creation id was never written. */
@@ -5230,16 +7297,23 @@ class NotesSyncBoundaryRuntimeTest {
      * [metaRaw], the item gets exactly those bytes as its metadata in place of the merge, for metadata no
      * save of the app would write. With [intoHeld], the save goes into held text and names the held entry's
      * version as its base, as an editor that showed that text does; a save into held text with no base writes nothing.
+     * With [editor], the save goes through that handle instead, as a second editor's save does: its version is that
+     * editor's own.
      */
     private fun editLocally(account: Account, generation: String, notebook: String, note: String, title: String, body: String, mtime: Long,
-                            withNotebookCopy: Boolean = true, metaRaw: ByteArray? = null, intoHeld: Boolean = false) {
+                            withNotebookCopy: Boolean = true, metaRaw: ByteArray? = null, intoHeld: Boolean = false,
+                            editor: PendingNotesStore.EditorHandle? = null) {
         val store = pending(account, generation)
         val base = if (intoHeld) (store.read(note) as PendingNotesStore.Read.Present).entry.version else null
         val (itemMgr, item, copy) = editable(account, store, notebook, note)
         item.setContent(body)
         item.setMetaRaw(metaRaw ?: (NoteMetaCodec.merge(item.metaRaw, title, mtime) as NoteMetaCodec.Merge.Merged).bytes)
-        val saved = store.saveLocal(note, notebook, item.etag, itemMgr.cacheSaveWithContent(item), isCreate = false,
-            notebookCopy = copy.takeIf { withNotebookCopy }, base = base)
+        val blob = itemMgr.cacheSaveWithContent(item)
+        val saved = if (editor != null) {
+            store.saveLocal(editor, note, notebook, item.etag, blob, isCreate = false, notebookCopy = copy.takeIf { withNotebookCopy })
+        } else {
+            store.saveLocal(note, notebook, item.etag, blob, isCreate = false, notebookCopy = copy.takeIf { withNotebookCopy }, base = base)
+        }
         if (intoHeld) {
             assertTrue("the edit joined the held text: $saved", saved is PendingNotesStore.SaveOutcome.SavedToHolding)
         } else {
@@ -5729,6 +7803,25 @@ class NotesSyncBoundaryRuntimeTest {
         waitUntil("the delete confirmation to show") { deleteDialog(scenario)?.isShowing == true }
     }
 
+    /**
+     * Returns once every step the note editor queued before now has ended, a load included: its steps run one at a time,
+     * in order, so a Delete chosen now shows its confirmation only after them. The confirmation is canceled.
+     */
+    private fun afterQueuedEditorSteps(scenario: ActivityScenario<NotesActivity>) {
+        chooseDelete(scenario)
+        answerDelete(scenario, positive = false)
+        waitUntil("the confirmation to close") { deleteDialog(scenario) == null }
+    }
+
+    /** Chooses Delete note in the editor's toolbar, once it is offered, without waiting for a confirmation. */
+    private fun chooseDeleteFromMenu(scenario: ActivityScenario<NotesActivity>) {
+        waitUntil("Delete note to be offered and chosen") {
+            var chosen = false
+            scenario.onActivity { chosen = actionBar(it).menu.performIdentifierAction(R.id.note_delete, 0) }
+            chosen
+        }
+    }
+
     /** The delete confirmation (or the separate discard) while it is open; null otherwise. On the main thread. */
     private fun deleteDialog(scenario: ActivityScenario<NotesActivity>): androidx.appcompat.app.AlertDialog? =
         onEditor(scenario) { it.deleteConfirmation?.takeIf { c -> !c.ended }?.dialog as? androidx.appcompat.app.AlertDialog }
@@ -5851,6 +7944,66 @@ class NotesSyncBoundaryRuntimeTest {
             activity.findViewById<TextView?>(R.id.note_status)?.takeIf { it.visibility == View.VISIBLE }?.let { line = it.text.toString() }
         }
         return line
+    }
+
+    /** Whether the toolbar item [id] is visible, and enabled; null while it is not in the menu. */
+    private fun menuItem(scenario: ActivityScenario<NotesActivity>, id: Int): Pair<Boolean, Boolean>? {
+        var state: Pair<Boolean, Boolean>? = null
+        scenario.onActivity { activity -> actionBar(activity).menu.findItem(id)?.let { state = it.isVisible to it.isEnabled } }
+        return state
+    }
+
+    /** The formatted note's text views on screen, below its title and details line, in order. */
+    private fun renderedTexts(scenario: ActivityScenario<NotesActivity>): List<TextView> {
+        val found = ArrayList<TextView>()
+        scenario.onActivity { activity ->
+            val list = activity.findViewById<androidx.recyclerview.widget.RecyclerView>(R.id.note_rendered)
+            fun visit(view: View) {
+                if (view is TextView && view.id != R.id.note_title && view.id != R.id.note_meta) found += view
+                if (view is ViewGroup) for (index in 0 until view.childCount) visit(view.getChildAt(index))
+            }
+            if (list.isShown) for (index in 0 until list.childCount) visit(list.getChildAt(index))
+        }
+        return found
+    }
+
+    /** A tap, by touch events, on the middle of [word] in [view], as a finger would make it. */
+    private fun tapText(scenario: ActivityScenario<NotesActivity>, view: TextView, word: String) {
+        scenario.onActivity { _ ->
+            val layout = checkNotNull(view.layout) { "laid out" }
+            val offset = view.text.indexOf(word) + word.length / 2
+            val line = layout.getLineForOffset(offset)
+            val x = layout.getPrimaryHorizontal(offset) + view.totalPaddingLeft - view.scrollX
+            val y = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f + view.totalPaddingTop - view.scrollY
+            val now = SystemClock.uptimeMillis()
+            val down = android.view.MotionEvent.obtain(now, now, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+            val up = android.view.MotionEvent.obtain(now, now + 50, android.view.MotionEvent.ACTION_UP, x, y, 0)
+            view.dispatchTouchEvent(down)
+            view.dispatchTouchEvent(up)
+            down.recycle()
+            up.recycle()
+        }
+    }
+
+    /** The address the open link question shows, or null while none shows. */
+    private fun linkQuestion(scenario: ActivityScenario<NotesActivity>, requireFocus: Boolean = false): String? = onEditor(scenario) { screen ->
+        val dialog = screen.linkDialog?.dialog?.takeIf { it.isShowing } ?: return@onEditor null
+        val address = dialog.findViewById<TextView>(R.id.note_link_address) ?: return@onEditor null
+        // A showing dialog can still be taking focus. Before Cancel, wait for both windows to
+        // observe the transfer so the editor waits for focus to return when the dialog closes.
+        if (requireFocus && (!address.hasWindowFocus() || screen.view?.hasWindowFocus() != false)) return@onEditor null
+        address.text?.toString()
+    }
+
+    /** Catches every start of an activity for [action] on a [scheme] address, so no other app opens, and keeps the intents. */
+    private class Starts(private val action: String, private val scheme: String) : android.app.Instrumentation.ActivityMonitor() {
+        val intents = CopyOnWriteArrayList<android.content.Intent>()
+
+        override fun onStartActivity(intent: android.content.Intent): android.app.Instrumentation.ActivityResult? {
+            if (intent.action != action || intent.data?.scheme != scheme) return null
+            intents += android.content.Intent(intent)
+            return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+        }
     }
 
     /** The action bar's toolbar, which holds the editor's Undo and Redo. On the main thread. */

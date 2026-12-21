@@ -18,6 +18,25 @@ import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalAddressBook
 import java.util.*
 
+private const val EXTRA_CONTACTS_PARENT_INCOMPLETE = "io.silentsuite.sync.CONTACTS_PARENT_INCOMPLETE"
+
+/**
+ * Contacts parent failures keep the causes the dashboard can explain (connection, sign-in,
+ * local storage, permission); anything else reads as a Contacts refresh problem. An incomplete
+ * parent (missing attempt or child identity) retries through an I/O count, which must not read
+ * as a connection failure.
+ */
+internal fun contactsParentFailureCategory(category: SyncStatusStore.FailureCategory, parentIncomplete: Boolean) = when {
+    parentIncomplete -> SyncStatusStore.FailureCategory.PARENT_REFRESH
+    else -> when (category) {
+        SyncStatusStore.FailureCategory.PERMISSION,
+        SyncStatusStore.FailureCategory.NETWORK,
+        SyncStatusStore.FailureCategory.AUTHENTICATION,
+        SyncStatusStore.FailureCategory.STORAGE -> category
+        else -> SyncStatusStore.FailureCategory.PARENT_REFRESH
+    }
+}
+
 class AddressBooksSyncAdapterService : SyncAdapterService() {
 
     override fun syncAdapter(): AbstractThreadedSyncAdapter {
@@ -47,6 +66,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                     extras.getBoolean(EXTRA_FORCE_COLLECTION_REFRESH, false),
                 ).run()
 
+                SystemSyncPolicy.checkRun()
                 updateLocalAddressBooks(contactsProvider, account, settings)
             } finally {
                 // An incomplete refresh exits before child discovery but must release the client.
@@ -55,6 +75,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
 
             // Birthdays (#738): after a completed collection refresh and local address-book update,
             // also when no address book remains, so removing the last one removes its birthdays.
+            SystemSyncPolicy.checkRun()
             BirthdayMaintenance.run(context, account, contactsMainIdentity(extras), "address-book refresh")
 
             val childAccounts = LocalAddressBook.find(context, null, account).map { it.androidAccount }.toSet()
@@ -65,6 +86,8 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 statusStore.childIdentity(child)?.let { child to it }
             }.toMap()
             if (attemptId == null || mainIdentity == null || childTargets.size != childAccounts.size) {
+                // The I/O count only asks Android to retry; the flag keeps this out of the connection category.
+                extras.putBoolean(EXTRA_CONTACTS_PARENT_INCOMPLETE, true)
                 syncResult.stats.numIoExceptions++
                 syncResult.delayUntil = maxOf(syncResult.delayUntil, Constants.DEFAULT_RETRY_DELAY)
                 return Completion.FAILURE
@@ -83,7 +106,11 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
                 syncExtras.putBoolean(ContentResolver.SYNC_EXTRAS_IGNORE_BACKOFF, true)
                 syncExtras.putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)     // run immediately (don't queue)
                 attemptId?.let { putContactsTarget(syncExtras, mainIdentity, it, childIdentity) }
-                ContentResolver.requestSync(addressBookAccount, ContactsContract.AUTHORITY, syncExtras)
+                val dispatched = SystemSyncPolicy(context).dispatch(account, ContactsContract.AUTHORITY, syncExtras,
+                    extras.getBoolean(SystemSyncPolicy.EXTRA_USER_REQUEST)) {
+                    ContentResolver.requestSync(addressBookAccount, ContactsContract.AUTHORITY, syncExtras)
+                }
+                if (!dispatched) return Completion.SKIPPED
             }
 
             Logger.log.info("Address book sync complete")
@@ -91,7 +118,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
         }
 
         override fun recordFailure(account: Account, extras: Bundle, category: SyncStatusStore.FailureCategory): SyncStatusStore.MutationResult {
-            val safeCategory = if (category == SyncStatusStore.FailureCategory.PERMISSION) category else SyncStatusStore.FailureCategory.PARENT_REFRESH
+            val safeCategory = contactsParentFailureCategory(category, extras.getBoolean(EXTRA_CONTACTS_PARENT_INCOMPLETE))
             val attemptId = syncAttempt(extras) ?: return SyncStatusStore.MutationResult.REJECTED
             val mainIdentity = contactsMainIdentity(extras) ?: return SyncStatusStore.MutationResult.REJECTED
             return SyncStatusStore(context).failContactsParentResult(mainIdentity, attemptId, syncRequestId(extras), safeCategory)
@@ -125,6 +152,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
 
             // delete obsolete local calendar
             for (addressBook in local) {
+                SystemSyncPolicy.checkRun()
                 val url = addressBook.url
                 val collection = remote[url]
                 if (collection == null) {
@@ -141,6 +169,7 @@ class AddressBooksSyncAdapterService : SyncAdapterService() {
 
             // create new local calendars
             for (url in remote.keys) {
+                SystemSyncPolicy.checkRun()
                 val cachedCollection = remote[url]!!
                 Logger.log.info("Adding local address book")
                 LocalAddressBook.create(context, provider, account, cachedCollection)

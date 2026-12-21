@@ -1,5 +1,7 @@
 import { createRequire } from 'node:module'
 import path from 'node:path'
+import { beforeEach } from 'vitest'
+import { setCollectionKeyPinStore } from '@silentsuite/core'
 import { useEtebaseStore } from '../use-etebase-store'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 
@@ -8,9 +10,24 @@ import { getAccountEpoch } from '@/app/lib/account-epoch'
 const requireFromCore = createRequire(path.resolve(__dirname, '../../../../../packages/core/package.json'))
 export const Etebase = requireFromCore('etebase')
 export const EtebaseRequest = requireFromCore('etebase/dist/lib-cjs/Request')
-const { msgpackEncode, msgpackDecode } = requireFromCore('etebase/dist/lib-cjs/Helpers')
+export const EtebaseHelpers = requireFromCore('etebase/dist/lib-cjs/Helpers')
+const { msgpackEncode, msgpackDecode } = EtebaseHelpers
 
 export const FINGERPRINT = 'web744-sdk-fixture-account'
+
+// The fixture accounts are synthetic and never seed the local cache meta under
+// their real fingerprint, so their collection key pins are kept in memory.
+export function memoryPinStore() {
+  const accounts = new Map<string, Map<string, string>>()
+  return {
+    async update(account: string, admit: (pins: ReadonlyMap<string, string>) => ReadonlyMap<string, string>) {
+      const pins = accounts.get(account) ?? new Map<string, string>()
+      for (const [collectionUid, fingerprint] of admit(pins)) pins.set(collectionUid, fingerprint)
+      accounts.set(account, pins)
+    },
+  }
+}
+beforeEach(() => setCollectionKeyPinStore(memoryPinStore()))
 
 export function deleteDatabase(name: string): Promise<void> {
   return new Promise((resolve) => {
@@ -36,6 +53,7 @@ export function respond(status: number, body: unknown) {
  * was deleted; only a supplied main-item dependency does that.
  */
 export class ReferenceServer {
+  constructor(private accessLevel = 2) {}
   offline = false
   /** After the next 409, every later request fails like an unreachable server. */
   offlineAfterConflict = false
@@ -110,7 +128,7 @@ export class ReferenceServer {
       const wanted = (type: any) => (body.collectionTypes ?? []).some((candidate: any) => Buffer.from(candidate).equals(Buffer.from(type)))
       const data = [...this.collections.values()]
         .filter((col) => wanted(col.collectionType))
-        .map((col) => ({ item: col.main, collectionType: col.collectionType, collectionKey: col.collectionKey, accessLevel: 2, stoken: String(this.stoken) }))
+        .map((col) => ({ item: col.main, collectionType: col.collectionType, collectionKey: col.collectionKey, accessLevel: this.accessLevel, stoken: String(this.stoken) }))
       return respond(200, { data, stoken: String(this.stoken), done: true })
     }
     if (parts[0] === 'api' && parts[1] === 'v1' && parts[2] === 'collection' && parts[3]) {
@@ -118,7 +136,7 @@ export class ReferenceServer {
       if (!col) return respond(404, { detail: 'Not found.' })
       const rest = parts.slice(4)
       if (method === 'get' && rest.length === 0) {
-        return respond(200, { item: col.main, collectionType: col.collectionType, collectionKey: col.collectionKey, accessLevel: 2, stoken: String(this.stoken) })
+        return respond(200, { item: col.main, collectionType: col.collectionType, collectionKey: col.collectionKey, accessLevel: this.accessLevel, stoken: String(this.stoken) })
       }
       if (method === 'get' && rest.length === 1 && rest[0] === 'item') {
         return respond(200, { data: [...col.items.values()], stoken: String(this.stoken), done: true })

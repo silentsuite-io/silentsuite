@@ -7,15 +7,15 @@ name = "SilentSuite"
 description.en = "End-to-end encrypted calendar, contacts, tasks and notes"
 description.fr = "Agenda, contacts, tâches et notes chiffrés de bout en bout"
 
-version = "0.5.20-beta~ynh1"
+version = "0.5.26-beta~ynh1"
 
 maintainers = []
 
 [upstream]
 license = "AGPL-3.0-only"
 website = "https://silentsuite.io"
-admindoc = "https://github.com/silent-suite/silentsuite/blob/main/self-host/SELF-HOSTING.md"
-code = "https://github.com/silent-suite/silentsuite"
+admindoc = "https://github.com/silentsuite-io/silentsuite/blob/main/self-host/SELF-HOSTING.md"
+code = "https://github.com/silentsuite-io/silentsuite"
 
 [integration]
 yunohost = ">= 12.1.17"
@@ -58,6 +58,7 @@ ram.runtime = "500M"
     api.additional_urls = [
         "/api/v1/authentication/login_challenge/",
         "/api/v1/authentication/login/",
+        "/api/v1/authentication/refresh_session/",
         "/api/v1/authentication/logout/",
         "/api/v1/authentication/change_password/",
         "/api/v1/authentication/dashboard_url/",

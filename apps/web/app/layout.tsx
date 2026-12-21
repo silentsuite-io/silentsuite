@@ -1,10 +1,17 @@
 import type { Metadata, Viewport } from 'next'
 import { interVariables } from '@/app/fonts/inter-font'
 import { ThemeProvider } from 'next-themes'
-import { NextIntlClientProvider } from 'next-intl'
+import { NextIntlClientProvider as WebLocaleProvider } from 'next-intl'
+import { DesktopLocaleProvider } from '@/app/providers/desktop-locale-provider'
+import { AndroidLocaleProvider } from '@/app/providers/android-locale-provider'
+import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { getLocale, getMessages } from 'next-intl/server'
-import { AuthProvider } from '@/app/providers/auth-provider'
+import { RootAuth } from '@/app/providers/root-auth'
+import { APPEARANCE_INIT_SCRIPT } from '@/app/lib/appearance'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
 import './globals.css'
+
+const NextIntlClientProvider = isAndroidBundle ? AndroidLocaleProvider : isDesktopBundle ? DesktopLocaleProvider : WebLocaleProvider
 
 export const metadata: Metadata = {
   title: 'SilentSuite',
@@ -39,16 +46,16 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode
 }) {
-  const [locale, messages] = await Promise.all([getLocale(), getMessages()])
+  const [locale, messages] = await Promise.all([getLocale(), isAndroidBundle || isDesktopBundle ? undefined : getMessages()])
 
   return (
     <html lang={locale} className={interVariables} suppressHydrationWarning>
       <body className="font-sans">
+        {/* Stored appearance (Settings > Experimental) before the first paint. */}
+        {!isAndroidBundle && <script dangerouslySetInnerHTML={{ __html: APPEARANCE_INIT_SCRIPT }} />}
         <NextIntlClientProvider messages={messages}>
           <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
-            <AuthProvider>
-              {children}
-            </AuthProvider>
+            <RootAuth>{children}</RootAuth>
           </ThemeProvider>
         </NextIntlClientProvider>
       </body>

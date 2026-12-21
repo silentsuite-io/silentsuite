@@ -16,9 +16,11 @@ import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.PendingNotesStore
@@ -52,7 +54,8 @@ class HeldTextFragment : Fragment(), NotesSyncCoordinator.Listener {
         private set
 
     /** Set while a Try again or a Discard runs, so a second tap starts nothing. */
-    private var actionRunning = false
+    internal var actionRunning = false
+        private set
 
     /** The rows as last rendered, null before the first load; observation point for runtime tests. */
     internal var renderedRows: List<HeldTextRow>? = null
@@ -192,7 +195,7 @@ class HeldTextFragment : Fragment(), NotesSyncCoordinator.Listener {
     private fun copy(row: HeldTextRow) {
         val context = context ?: return
         val body = row.body ?: return
-        SensitiveClip.copy(context, getString(R.string.notes_held_clip_label), body)
+        if (!SensitiveClip.copy(context, getString(R.string.notes_held_clip_label), body)) return
         // Android 13 and later confirm a copy themselves.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) Toast.makeText(context, R.string.notes_held_copied, Toast.LENGTH_SHORT).show()
     }
@@ -224,6 +227,7 @@ class HeldTextFragment : Fragment(), NotesSyncCoordinator.Listener {
                 val current = host() ?: return@launch
                 when (outcome) {
                     StoreCall.Stale -> { current.finish(); return@launch }
+                    StoreCall.WebOwned -> Toast.makeText(current, R.string.notes_uses_web_editor, Toast.LENGTH_LONG).show()
                     StoreCall.Stopped -> Toast.makeText(current, R.string.notes_held_pending_discard_stopped, Toast.LENGTH_LONG).show()
                     StoreCall.StoreDiscarded -> Toast.makeText(current, R.string.notes_held_store_discarded, Toast.LENGTH_LONG).show()
                     StoreCall.Failed, StoreCall.Unsure -> Toast.makeText(current, R.string.notes_held_failed, Toast.LENGTH_LONG).show()
@@ -301,6 +305,7 @@ class HeldTextFragment : Fragment(), NotesSyncCoordinator.Listener {
                 val current = host() ?: return@launch
                 val message = when (outcome) {
                     StoreCall.Stale -> { current.finish(); return@launch }
+                    StoreCall.WebOwned -> R.string.notes_uses_web_editor
                     StoreCall.Stopped -> R.string.notes_held_pending_discard_stopped
                     StoreCall.StoreDiscarded -> R.string.notes_held_store_discarded
                     // The removal went through, but whether it lasts a power loss could not be made sure of.
@@ -329,6 +334,7 @@ class HeldTextFragment : Fragment(), NotesSyncCoordinator.Listener {
         data class Done<T>(val value: T) : StoreCall<T>()
         object Stale : StoreCall<Nothing>()
         object Failed : StoreCall<Nothing>()
+        object WebOwned : StoreCall<Nothing>()
 
         /** A discard of the whole store stopped and left it closed, while the account stays: the screen stays open. */
         object Stopped : StoreCall<Nothing>()
@@ -349,9 +355,14 @@ class HeldTextFragment : Fragment(), NotesSyncCoordinator.Listener {
         val manager = AccountManager.get(appContext)
         fun current() = ExactAccountRouting.validate(account, creationId, App.accountType, manager) != null
         if (!current()) return StoreCall.Stale
+        val admission = NativeNotesCustody.acquire(appContext, account, creationId) ?: return if (AccountSettings.notesEditor(manager, account, creationId) == AccountSettings.Companion.NotesEditor.WEB)
+                StoreCall.WebOwned else StoreCall.Failed
         var store: PendingNotesStore? = null
         return try {
-            StoreCall.Done(block(PendingNotesStore.forIdentity(appContext, account.type, account.name, creationId).also { store = it }))
+            admission.use {
+                StoreCall.Done(block(PendingNotesStore.forIdentity(appContext, account.type, account.name, creationId)
+                    .also { store = it }))
+            }
         } catch (_: PendingNotesStore.Cleared) {
             if (!current()) {
                 StoreCall.Stale

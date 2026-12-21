@@ -3,12 +3,15 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   BODY_MAX_BYTES,
+  NO_DESCRIPTION,
+  REPORT_LINK_CODES,
   buildProblemReport,
   buildWebDiagnostics,
   formatDiagnostics,
   formatReportText,
   lastSuccessBucket,
   platformLabel,
+  reportLinkCode,
   reportMailtoHref,
   restoreStatus,
   utf8Bytes,
@@ -29,12 +32,14 @@ function diagnosticsInput(overrides: Partial<DiagnosticsInput> = {}): Diagnostic
     userAgent: FIREFOX_LINUX_UA,
     customServer: false,
     isOnline: true,
+    initialized: true,
     syncStatus: 'synced',
     syncError: null,
     lastSyncedAt: new Date(NOW - 5 * 60 * 1000),
     domainLoadState: { calendar: 'loaded', contacts: 'loaded', tasks: 'loaded', notes: 'unknown', preferences: 'loaded' },
     restoreSnapshot: null,
     nowMs: NOW,
+    syncRunning: true,
     ...overrides,
   }
 }
@@ -101,6 +106,30 @@ describe('buildWebDiagnostics', () => {
     })
   })
 
+  it('reports the idle start-up status as unknown and keeps observed statuses', () => {
+    // Before restore, or after a restore that yielded no account: idle 'synced', no engine, no success.
+    const idle = buildWebDiagnostics(diagnosticsInput({
+      syncRunning: false, syncStatus: 'synced', lastSyncedAt: null, domainLoadState: undefined,
+    }))
+    expect(idle.sync_status).toBe('unknown')
+    expect(idle.last_success).toBe('unknown')
+    expect(idle.fields).toMatchObject({ domain_calendar: 'unknown', domain_contacts: 'unknown', domain_tasks: 'unknown', domain_notes: 'unknown' })
+    expect(buildWebDiagnostics(diagnosticsInput({ syncRunning: false, isOnline: false })).sync_status).toBe('offline')
+
+    // A restore in progress or a failed discovery is an observed status even without an engine.
+    expect(buildWebDiagnostics(diagnosticsInput({ syncRunning: false, syncStatus: 'syncing', lastSyncedAt: null })))
+      .toMatchObject({ sync_status: 'syncing', last_success: 'unknown' })
+    expect(buildWebDiagnostics(diagnosticsInput({ syncRunning: false, syncStatus: 'error', lastSyncedAt: null })))
+      .toMatchObject({ sync_status: 'error', last_success: 'unknown' })
+    // A success recorded earlier in this page stays real after the engine is gone.
+    expect(buildWebDiagnostics(diagnosticsInput({ syncRunning: false, syncStatus: 'synced' })))
+      .toMatchObject({ sync_status: 'synced', last_success: 'under_1h' })
+
+    // An engine running without a success in this tab: the status is observed, the last success is not known.
+    expect(buildWebDiagnostics(diagnosticsInput({ syncRunning: true, syncStatus: 'synced', lastSyncedAt: null })))
+      .toMatchObject({ sync_status: 'synced', last_success: 'unknown' })
+  })
+
   it('maps the fixed sync errors, failed domains and a failed restore by table lookup', () => {
     const d = buildWebDiagnostics(
       diagnosticsInput({
@@ -123,6 +152,32 @@ describe('buildWebDiagnostics', () => {
     expect(d.sync_status).toBe('error')
     expect(buildWebDiagnostics(diagnosticsInput({ syncError: 'Sync error occurred' })).error_codes).toEqual(['sync_failed'])
     expect(buildWebDiagnostics(diagnosticsInput({ syncError: 'Sync failed' })).error_codes).toEqual(['sync_failed'])
+  })
+
+  it('puts a report link code first and keeps it only when it is on the list', () => {
+    const d = buildWebDiagnostics(diagnosticsInput({
+      linkCode: 'event_save_failed',
+      syncError: 'Sync failed',
+      domainLoadState: { calendar: 'failed' },
+    }))
+    expect(d.error_codes).toEqual(['event_save_failed', 'sync_failed', 'calendar_load_failed'])
+    expectMatchesSchema({ schema: 1, kind: 'problem', surface: 'web', summary: 'S', description: 'D', diagnostics: d })
+    for (const linkCode of ['sync_failed', 'other', 'Event_Save_Failed', 'toString', '__proto__', 42, null, ['tasks_crashed']]) {
+      expect(buildWebDiagnostics(diagnosticsInput({ linkCode })).error_codes).toEqual([])
+    }
+  })
+
+  it('offers only report link codes that the contract allows', () => {
+    const allowed = schema.$defs.webErrorCode.enum
+    for (const code of REPORT_LINK_CODES) {
+      expect(allowed).toContain(code)
+      expect(reportLinkCode(code)).toBe(code)
+    }
+    // Load and sync codes come from the app's own state, never from a link.
+    for (const code of ['sync_init_failed', 'sync_failed', 'calendar_load_failed', 'restore_failed', 'other']) {
+      expect(reportLinkCode(code)).toBeUndefined()
+    }
+    expect(new Set(REPORT_LINK_CODES).size).toBe(REPORT_LINK_CODES.length)
   })
 
   it('turns hostile or unknown inputs into "other"/"unknown" and never copies them', () => {
@@ -168,7 +223,13 @@ describe('buildWebDiagnostics', () => {
 
   it('reports offline when the browser is offline and buckets the last success', () => {
     expect(buildWebDiagnostics(diagnosticsInput({ isOnline: false, syncStatus: 'synced' })).sync_status).toBe('offline')
-    expect(lastSuccessBucket(null, NOW)).toBe('never')
+    // Before this tab has loaded the account, the store still holds its default "synced".
+    const loading = buildWebDiagnostics(diagnosticsInput({ initialized: false, syncStatus: 'synced', lastSyncedAt: null,
+      domainLoadState: { calendar: 'unknown', contacts: 'unknown', tasks: 'unknown', notes: 'unknown' } }))
+    expect([loading.sync_status, loading.last_success]).toEqual(['unknown', 'unknown'])
+    expect(buildWebDiagnostics(diagnosticsInput({ initialized: false, isOnline: false })).sync_status).toBe('offline')
+    // The web app keeps the last success in memory only, so a missing one is unknown, not "never".
+    expect(lastSuccessBucket(null, NOW)).toBe('unknown')
     expect(lastSuccessBucket(new Date(NOW - 2 * 3600_000), NOW)).toBe('under_1d')
     expect(lastSuccessBucket(new Date(NOW - 3 * 86400_000), NOW)).toBe('under_7d')
     expect(lastSuccessBucket(new Date(NOW - 30 * 86400_000), NOW)).toBe('over_7d')
@@ -244,6 +305,27 @@ describe('buildProblemReport', () => {
     expect(buildProblemReport({ ...base, summary: `${summary}"` }).ok).toBe(false)
   })
 
+  it('enforces the full contextual payload limit while preserving the over-limit copy', () => {
+    const row = { hours_ago: 167, code: 'calendar_load_failed' as const, app_version: 'x'.repeat(32), count: 255 }
+    const observation = { kind: 'failed' as const, hours_ago: 167, stage: 'download' as const,
+      reason: 'download_failed' as const, service: 'calendar' as const }
+    const attachment = {
+      activityLog: { version: 1 as const, entries: Array(128).fill(row) },
+      syncContext: { version: 1 as const, failure: observation, history: Array(32).fill({ ...observation, count: 255 }) },
+    }
+    const short = buildProblemReport({ ...base, ...attachment, description: '"' })
+    if (!short.ok) throw new Error('Short report must fit')
+    const room = BODY_MAX_BYTES - utf8Bytes(short.body)
+    const description = '"' + '😀'.repeat(Math.floor(room / 4)) + 'a'.repeat(room % 4)
+
+    const exact = buildProblemReport({ ...base, ...attachment, description })
+    expect(exact.ok && utf8Bytes(exact.body)).toBe(BODY_MAX_BYTES)
+    const over = buildProblemReport({ ...base, ...attachment, description: description + 'a' })
+    expect(!over.ok && over.errors.body).toBe('too_long')
+    expect(over.payload?.sync_context).toEqual(attachment.syncContext)
+    expect(over.payload && utf8Bytes(JSON.stringify(over.payload))).toBe(BODY_MAX_BYTES + 1)
+  })
+
   it('rejects control characters except tab and newline, and normalises CRLF', () => {
     for (const control of ['\u0000', '\u0007', '\u000B', '\u000C', '\r', '\u001B', '\u007F', '\u0085', '\u009F']) {
       expect(buildProblemReport({ ...base, description: `a${control}b` })).toEqual({ ok: false, errors: { description: 'control_chars' } })
@@ -269,10 +351,26 @@ describe('buildProblemReport', () => {
     expect(report.ok && report.payload.contact_email).toBe('a@x.io')
   })
 
-  it('requires summary and description', () => {
+  it('requires a summary but not a description', () => {
     expect(buildProblemReport({ ...base, summary: '  ', description: '' })).toEqual({
       ok: false,
-      errors: { summary: 'required', description: 'required' },
+      errors: { summary: 'required' },
     })
+  })
+
+  it('sends the fixed placeholder for a blank description so v1 relays still accept it', () => {
+    for (const description of ['', '   ', '\r\n\t\n']) {
+      const report = buildProblemReport({ ...base, description })
+      if (!report.ok) throw new Error('expected ok')
+      expect(report.payload.description).toBe(NO_DESCRIPTION)
+      expect(JSON.parse(report.body).description).toBe(NO_DESCRIPTION)
+      expectMatchesSchema(report.payload)
+    }
+    expect(schema.required).toContain('description')
+    expect(NO_DESCRIPTION).toBe('(No description provided)')
+  })
+
+  it('still rejects a non-blank description with control characters', () => {
+    expect(buildProblemReport({ ...base, description: ' \u0001 ' })).toEqual({ ok: false, errors: { description: 'control_chars' } })
   })
 })

@@ -1,21 +1,26 @@
 'use client'
 
+import { isConnectedId } from '@/app/lib/connected-calendar-id'
+import { saveConnectedEvent } from './connected-calendars'
 import { create } from 'zustand'
 
 import type { CalendarEvent, SyncStatus, VAlarm } from '@silentsuite/core'
-import { deserializeCalendarEvent, serializeCalendarEvent, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
+import { deserializeCalendarEvent, serializeCalendarEvent, fromVEvent, isInvitedEvent, overrideBlockAt, overridesMovedWith, withOccurrenceOverride, eventOccurrenceWallClock, gapWallClock, occurrenceEnd, occurrenceWallClock, overridesBefore, overridesInForm, overridesWithout, recurrenceRuleFrom, recurrenceTimeZone, shiftRecurrenceExclusions, splitRetainedRecurrenceDates, untilDateBefore, untilTimeBefore } from '@silentsuite/core'
 import type { RecurrenceScope } from '@/app/(app)/calendar/components/RecurrenceScopeDialog'
 import { overriddenOccurrence } from '@/app/(app)/calendar/lib/calendar-grid-events'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
+import type { ImportFacts } from '@/app/lib/import-report'
 import { ImportIncompleteError } from '@/app/lib/import-outcome'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
-import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
+import { assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
+import { hiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
+import { canWriteCollection } from '@/app/lib/collection-access'
 import { assertOfflineQueueAccountGuard, captureOfflineQueueAccountGuard, isOfflineQueueBoundaryCancellation } from '@/app/lib/offline-queue-account'
 
 type CalendarView = 'week' | 'month'
@@ -61,7 +66,8 @@ function projectCalendarItem(item: { uid: string; content: string; collectionUid
   }
 }
 
-type ScopedCalendarSave = 'saved' | 'move-unconfirmed' | 'retry-online' | 'failed' | 'unconfirmed'
+/** `queued`: held for offline replay, not acknowledged (an invited series edit). */
+type ScopedCalendarSave = 'saved' | 'move-unconfirmed' | 'retry-online' | 'failed' | 'unconfirmed' | 'queued'
 
 interface CalendarState {
   events: StoredCalendarEvent[]
@@ -89,8 +95,14 @@ interface CalendarActions {
    * queue; otherwise removes the temporary event and rejects with CalendarSaveError.
    */
   createEvent: (event: NewCalendarEvent) => Promise<StoredCalendarEvent>
-  updateEvent: (id: string, patch: Partial<CalendarEvent>) => Promise<void>
-  deleteEvent: (id: string) => Promise<void>
+  /**
+   * Resolves true only when the server acknowledged this write (a saved revision); false when it
+   * was queued offline, failed or the account changed. Only an acknowledged write may be followed
+   * by an invitation (see isAcknowledgedCreate for creates).
+   */
+  updateEvent: (id: string, patch: Partial<CalendarEvent>, opened?: StoredCalendarEvent) => Promise<boolean>
+  /** Resolves true only when the server acknowledged the delete; false when queued or not done. */
+  deleteEvent: (id: string, opened?: StoredCalendarEvent) => Promise<boolean>
   updateRecurringEvent: (
     id: string,
     patch: Partial<CalendarEvent>,
@@ -98,11 +110,17 @@ interface CalendarActions {
     instanceDate: Date,
     openedMaster?: StoredCalendarEvent,
   ) => Promise<ScopedCalendarSave | void>
+  /**
+   * Resolves true only when the server acknowledged the change. `masterPatch` is merged into the
+   * series for scope 'this' (an invited series counts its revision up with the removed date).
+   */
   deleteRecurringEvent: (
     id: string,
     scope: RecurrenceScope,
     instanceDate: Date,
-  ) => Promise<void>
+    opened?: StoredCalendarEvent,
+    masterPatch?: Partial<CalendarEvent>,
+  ) => Promise<boolean>
   setCurrentView: (view: CalendarView) => void
   setCurrentDate: (date: Date) => void
   setSelectedEvent: (id: string | null) => void
@@ -110,7 +128,8 @@ interface CalendarActions {
   navigateBackward: () => void
   navigateToday: () => void
   /** Resolves the requested count only when every event was acknowledged; otherwise rejects with ImportIncompleteError. */
-  importEvents: (newEvents: NewCalendarEvent[]) => Promise<number>
+  /** `report` collects retry and failure facts for the screen's problem-report record. */
+  importEvents: (newEvents: NewCalendarEvent[], report?: ImportFacts) => Promise<number>
   syncFromRemote: (events: StoredCalendarEvent[]) => void
   setSearchQuery: (q: string) => void
   getFilteredEvents: () => CalendarEvent[]
@@ -203,6 +222,10 @@ function untilBeforeOccurrence(master: CalendarEvent, instanceDate: Date): strin
  * acknowledged item UID, or null when the create was not acknowledged (queued offline or failed).
  */
 const savingCreates = new Map<string, Promise<string | null>>()
+export function isPendingCalendarCreate(id: string): boolean {
+  return savingCreates.has(id)
+}
+
 const confirmedCreates = new WeakMap<CalendarEvent, { revision: string; id: string; calendarId?: string; epoch: number }>()
 
 /** Mark a create of `tempId` as pending; call the result once the local id was replaced. */
@@ -262,7 +285,7 @@ async function syncEventToEtebase(
           if (!movedItemUid) throw new Error(`Failed to move event ${event.id} to calendar ${event.calendarId}`)
           return movedItemUid
         }
-        await etebase.updateItem('calendar', event.id, content, { onSaved })
+        await etebase.updateItem('calendar', event.id, content, { onSaved, persistEncryptedOfflineContent: true })
         void useLabelSuggestionsStore.getState().recordUsage('calendar', event.categories ?? [])
         return event.id
       } else {
@@ -275,7 +298,7 @@ async function syncEventToEtebase(
     }
   } catch (err) {
     try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
-    const { enqueue, isOfflineError } = await import('@/app/lib/offline-queue')
+    const { enqueue, isOfflineError, isQueueStorageFailure } = await import('@/app/lib/offline-queue')
     if (!isOfflineError(err)) {
       showErrorToast('Failed to save event. Please try again.')
     } else if (mode === 'update' && content) {
@@ -300,7 +323,12 @@ async function syncEventToEtebase(
           assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
         } catch (queueError) {
           if (isOfflineQueueBoundaryCancellation(queueError)) return null
-          throw queueError
+          if (!isQueueStorageFailure(queueError)) throw queueError
+          // The queue did not take the move (a full disk): said, as for a send that failed.
+          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return null }
+          console.error('[calendar-store] Failed to queue event move', getSafeErrorDetails(queueError))
+          showErrorToast('Failed to save event. Please try again.')
+          return null
         }
       }
     }
@@ -310,20 +338,24 @@ async function syncEventToEtebase(
   }
 }
 
-/** Attach a write's revision only to the projection that was actually sent. */
-async function persistEventUpdate(event: CalendarEvent, targetId: string, sourceCalendarId?: string): Promise<void> {
+/**
+ * Attach a write's revision only to the projection that was actually sent. True only when the
+ * server acknowledged the write: a saved revision was reported for it.
+ */
+async function persistEventUpdate(event: CalendarEvent, targetId: string, sourceCalendarId?: string): Promise<boolean> {
   const epoch = getAccountEpoch()
   let revision: string | undefined
   const syncedId = await syncEventToEtebase({ ...event, id: targetId }, 'update', undefined, sourceCalendarId, (etag) => {
     revision = etag
   })
-  if (!syncedId || !isCurrentAccountEpoch(epoch)) return
+  if (!syncedId || !isCurrentAccountEpoch(epoch)) return false
   useCalendarStore.setState((state) => ({
     events: state.events.map((e) =>
       e.id === targetId ? { ...e, id: syncedId, ...(e.updated === event.updated ? { revision } : {}) } : e,
     ),
     selectedEventId: state.selectedEventId === targetId ? syncedId : state.selectedEventId,
   }))
+  return revision !== undefined
 }
 
 const MANAGED_CALENDAR_MESSAGE = 'Birthdays calendar events come from your contacts. Edit the contact instead.'
@@ -334,21 +366,37 @@ function managedCalendarIds(): readonly string[] {
     useBirthdayMarkerStore.getState().snapshot, getAccountEpoch(), useEtebaseStore.getState().accountFingerprint)
 }
 
+/** Managed or hidden (retired, or not yet read this session) Birthdays calendars are never user-written. */
 function assertUserWritableCalendar(calendarId: string | null | undefined): void {
-  if (calendarId && managedCalendarIds().includes(calendarId)) throw new Error(MANAGED_CALENDAR_MESSAGE)
+  if (isConnectedId(calendarId)) throw new Error('Moving or importing events into a connected calendar is unavailable.')
+  if (!calendarId) return
+  // 'default' and 'all' are written to the account's first calendar: check that one as well.
+  const resolved = calendarId === 'default' || calendarId === 'all'
+    ? (useEtebaseStore.getState().collections?.calendar?.[0] as { uid?: unknown } | undefined)?.uid
+    : undefined
+  const managed = managedCalendarIds()
+  const hidden = hiddenCalendarIds({ savedListOnly: true })
+  for (const id of [calendarId, resolved]) {
+    if (typeof id !== 'string') continue
+    if (isConnectedId(id)) throw new Error('Moving or importing events into a connected calendar is unavailable.')
+    if (managed.includes(id) || hidden.includes(id)) throw new Error(MANAGED_CALENDAR_MESSAGE)
+  }
 }
 
 function defaultCalendarId(): string {
   const { calendars, defaultCalendarId } = useCalendarListStore.getState()
   const managed = managedCalendarIds()
-  const writable = calendars.filter((calendar) => !managed.includes(calendar.id))
+  const hidden = hiddenCalendarIds({ savedListOnly: true })
+  // A hidden or managed saved default falls back to the first shown ordinary calendar.
+  const writable = calendars.filter((calendar) => !managed.includes(calendar.id) && !hidden.includes(calendar.id))
   if (writable.some((calendar) => calendar.id === defaultCalendarId)) return defaultCalendarId
   // Calendars exist but every one is managed: there is no ordinary target, so refuse rather
   // than fall back to a phantom id.
   if (calendars.length > 0 && writable.length === 0) {
     throw new Error(`There is no calendar to add events to. ${MANAGED_CALENDAR_MESSAGE}`)
   }
-  return writable[0]?.id ?? 'default'
+  // Prefer a calendar this account can write to over a read-only shared one.
+  return (writable.find(canWriteCollection) ?? writable[0])?.id ?? 'default'
 }
 
 export const useCalendarStore = create<CalendarState & CalendarActions>()((set, get) => ({
@@ -361,6 +409,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
 
   createEvent: async (newEvent: NewCalendarEvent) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+    if (isConnectedId((newEvent as CalendarEvent).id)) throw new Error('Copying a connected event is unavailable.')
     const tempId = crypto.randomUUID()
     const now = new Date()
     const event: CalendarEvent = {
@@ -380,8 +429,16 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       timezone: newEvent.timezone,
       ...(newEvent.floating === true ? { floating: true as const } : {}),
       ...(newEvent.startWallClock ? { startWallClock: newEvent.startWallClock } : {}),
+      // An invitation's scheduling fields (ORGANIZER, ATTENDEE, SEQUENCE, DTSTAMP, marker).
+      ...(newEvent.unknownProperties && isInvitedEvent(newEvent) ? { unknownProperties: [...newEvent.unknownProperties] } : {}),
       created: now,
       updated: now,
+    }
+    if (isConnectedId(event.calendarId)) {
+      if (newEvent.uid || newEvent.unknownProperties || newEvent.overrides) {
+        throw new Error('Copying an existing event into a connected calendar is unavailable.')
+      }
+      return saveConnectedEvent('create', event)
     }
     assertUserWritableCalendar(event.calendarId)
 
@@ -438,11 +495,16 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     return withdraw(true)
   },
 
-  updateEvent: async (id: string, patch: Partial<CalendarEvent>) => {
+  updateEvent: async (id: string, patch: Partial<CalendarEvent>, opened) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+    if (isConnectedId(id)) {
+      if (!opened || opened.id !== id) throw new Error('Reopen the event before editing.')
+      await saveConnectedEvent('update', opened, patch)
+      return false
+    }
     const { events } = get()
     const index = events.findIndex((e) => e.id === id)
-    if (index === -1) return
+    if (index === -1) return false
     assertUserWritableCalendar(events[index].calendarId)
     assertUserWritableCalendar(patch.calendarId)
 
@@ -456,42 +518,64 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     const accountEpoch = getAccountEpoch()
     const target = syncTargetId(id)
     const targetId = typeof target === 'string' ? target : await target
-    if (!isCurrentAccountEpoch(accountEpoch)) return
-    await persistEventUpdate(updated, targetId, events[index].calendarId)
+    if (!isCurrentAccountEpoch(accountEpoch)) return false
+    return persistEventUpdate(updated, targetId, events[index].calendarId)
   },
 
-  deleteEvent: async (id: string) => {
+  deleteEvent: async (id: string, opened) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+    if (isConnectedId(id)) {
+      if (!opened || opened.id !== id) throw new Error('Reopen the event before deleting.')
+      await saveConnectedEvent('delete', opened)
+      return false
+    }
     const eventToDelete = get().events.find((e) => e.id === id)
     assertUserWritableCalendar(eventToDelete?.calendarId)
     // Optimistic update
     set((state) => ({ events: state.events.filter((e) => e.id !== id) }))
+    // A delete that did not happen (a full disk, a server error) shows the event again, under the
+    // id the delete was for once a pending create finished.
+    const showEventAgain = (shownId: string) => {
+      if (eventToDelete) set((state) => (state.events.some((e) => e.id === shownId) ? state : { events: [...state.events, { ...eventToDelete, id: shownId }] }))
+    }
+    // The queue did not take the delete: the event stays and the failure is said.
+    const keepEvent = (queueError: unknown, shownId: string) => {
+      console.error('[calendar-store] Failed to queue event deletion', getSafeErrorDetails(queueError))
+      showEventAgain(shownId)
+      showErrorToast('Failed to delete event. Please try again.')
+    }
 
     // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
     const accountEpoch = getAccountEpoch()
     const target = syncTargetId(id)
     const targetId = typeof target === 'string' ? target : await target
-    if (!isCurrentAccountEpoch(accountEpoch)) return
+    if (!isCurrentAccountEpoch(accountEpoch)) return false
     // Sync to Etebase
     const etebase = useEtebaseStore.getState()
     if (etebase.account) {
       const guard = captureOfflineQueueAccountGuard(etebase)
-      if (!guard) return
+      if (!guard) return false
       const itemInCache = etebase.itemCache.has(targetId)
       if (itemInCache) {
         try {
-          await etebase.deleteItem('calendar', targetId)
+          const deleted = await etebase.deleteItem('calendar', targetId)
+          // Neither sent nor queued; deleteItem has said why.
+          if (deleted === false) {
+            try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
+            showEventAgain(targetId)
+          }
+          return deleted === 'remote' && isCurrentAccountEpoch(accountEpoch)
         } catch (err) {
           // If the error is a network/offline error, enqueue for later replay.
           // Non-offline errors are logged and the optimistic removal stands.
           const { isOfflineError, enqueue } = await import('@/app/lib/offline-queue')
-          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return }
+          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
           if (isOfflineError(err)) {
             try {
               await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: etebase.itemCollectionMap.get(targetId), itemUid: targetId }, guard)
               assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
             } catch (queueError) {
-              if (isOfflineQueueBoundaryCancellation(queueError)) return
+              if (isOfflineQueueBoundaryCancellation(queueError)) return false
               throw queueError
             }
           } else {
@@ -507,11 +591,13 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: eventToDelete?.calendarId, tempId: id }, guard)
           assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
         } catch (queueError) {
-          if (isOfflineQueueBoundaryCancellation(queueError)) return
-          throw queueError
+          if (isOfflineQueueBoundaryCancellation(queueError)) return false
+          try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { return false }
+          keepEvent(queueError, id)
         }
       }
     }
+    return false
   },
 
   updateRecurringEvent: async (
@@ -522,6 +608,12 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     openedMaster?: StoredCalendarEvent,
   ) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+    if (isConnectedId(id)) {
+      if (scope === 'this_and_future') throw new Error('A connected series cannot be split across provider resources.')
+      if (!openedMaster || openedMaster.id !== id) throw new Error('Reopen the series before editing.')
+      await saveConnectedEvent('update', openedMaster, patch, scope === 'this' ? instanceDate : undefined)
+      return 'saved'
+    }
     const { events } = get()
     const current = events.find((e) => e.id === id)
     const master = scope === 'all' ? current : openedMaster ?? current
@@ -545,6 +637,10 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       const assertGuard = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
       const refreshSource = async (calendarId: string | undefined) => {
         const live = useEtebaseStore.getState()
+        if (live.syncEngine?.appliesSnapshots) {
+          await live.syncEngine.refreshSnapshots(['etebase.vevent'])
+          return
+        }
         if (live.domainLoadState?.calendar === 'failed') await live.refreshCollection('calendar')
         else await live.refreshCollection('calendar', calendarId)
         assertGuard()
@@ -608,6 +704,49 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         if (!isOfflineQueueBoundaryCancellation(err)) console.error('[calendar-store] Failed to save a recurring edit', getSafeErrorDetails(err))
         return 'failed'
       }
+    }
+
+    // An invited series keeps one UID for all its dates: an edit of one date is stored as a
+    // same-UID override (RECURRENCE-ID), never split into a new event the guests do not know.
+    if (scope === 'this' && isInvitedEvent(master)) {
+      const slot = overriddenOccurrence(master, instanceDate) ?? withOccurrenceWallClock({
+        ...master,
+        recurrenceRule: null,
+        exceptions: [],
+        startDate: instanceDate,
+        endDate: occurrenceEnd(master, instanceDate),
+      }, master, instanceDate)
+      // A date edited before keeps its own labels, reminders, retained lines and subcomponents
+      // unless this edit changes them; the series' are only the starting point of a new one.
+      const previous = overrideBlockAt(master, instanceDate)
+      let own: CalendarEvent | undefined
+      try {
+        own = previous ? fromVEvent(previous.join('\r\n')) : undefined
+      } catch {
+        own = undefined
+      }
+      const base = own
+        ? { ...slot, categories: own.categories, alarms: own.alarms, unknownProperties: own.unknownProperties, unknownComponents: own.unknownComponents }
+        : slot
+      const edited = mergeEventPatch({ ...base, uid: master.uid, overrides: undefined, overridesForm: undefined }, patch)
+      let overrideFields: Pick<CalendarEvent, 'overrides' | 'overridesForm'>
+      try {
+        overrideFields = withOccurrenceOverride(master, instanceDate, edited)
+      } catch {
+        return 'failed'
+      }
+      const masterIndex = events.findIndex((e) => e.id === id)
+      if (masterIndex === -1) return 'failed'
+      const updatedMaster = { ...master, ...overrideFields, updated: now, revision: undefined }
+      const next = [...events]
+      next[masterIndex] = updatedMaster
+      set({ events: next })
+      // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
+      const accountEpoch = getAccountEpoch()
+      const target = syncTargetId(id)
+      const targetId = typeof target === 'string' ? target : await target
+      if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
+      return await persistEventUpdate(updatedMaster, targetId, master.calendarId) ? 'saved' : 'queued'
     }
 
     switch (scope) {
@@ -697,6 +836,12 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         // Update the master event directly
         const masterIndex = events.findIndex((e) => e.id === id)
         const updated = { ...mergeEventPatch(master, patch), updated: now, revision: undefined }
+        if (!('exceptions' in patch) && master.exceptions.length) {
+          updated.exceptions = shiftRecurrenceExclusions(master, master, updated, master.exceptions)
+        }
+        // An invited series' changed dates move with it, as its EXDATEs do: a date's own guests
+        // (or emptied list) stay with that date. Other series keep their overrides as they were.
+        if (isInvitedEvent(master)) Object.assign(updated, overridesMovedWith(master, updated))
         const next = [...events]
         next[masterIndex] = updated
         set({ events: next })
@@ -706,8 +851,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
         if (!isCurrentAccountEpoch(accountEpoch)) return
-        await persistEventUpdate(updated, targetId, master.calendarId)
-        break
+        // Only an acknowledged series update may be followed by invitations.
+        return await persistEventUpdate(updated, targetId, master.calendarId) ? 'saved' : 'queued'
       }
     }
   },
@@ -716,11 +861,19 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
     id: string,
     scope: RecurrenceScope,
     instanceDate: Date,
+    openedMaster?: StoredCalendarEvent,
+    masterPatch?: Partial<CalendarEvent>,
   ) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+    if (isConnectedId(id)) {
+      if (scope === 'this_and_future') throw new Error('A connected series cannot be split across provider resources.')
+      if (!openedMaster || openedMaster.id !== id) throw new Error('Reopen the series before editing.')
+      await saveConnectedEvent('delete', openedMaster, {}, scope === 'this' ? instanceDate : undefined)
+      return false
+    }
     const { events } = get()
     const master = events.find((e) => e.id === id)
-    if (!master) return
+    if (!master) return false
     assertUserWritableCalendar(master.calendarId)
 
     const now = new Date()
@@ -731,6 +884,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const masterIndex = events.findIndex((e) => e.id === id)
         const updatedMaster = {
           ...master,
+          ...masterPatch,
           exceptions: [...master.exceptions, instanceDate],
           // The removed occurrence's override would otherwise stay in the item.
           ...overridesWithout(master, instanceDate),
@@ -745,10 +899,9 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const accountEpoch = getAccountEpoch()
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
-        if (!isCurrentAccountEpoch(accountEpoch)) return
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
         // Sync to Etebase
-        await persistEventUpdate(updatedMaster, targetId)
-        break
+        return persistEventUpdate(updatedMaster, targetId)
       }
       case 'this_and_future': {
         // End the master's RRULE just before instanceDate
@@ -775,20 +928,29 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         const accountEpoch = getAccountEpoch()
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
-        if (!isCurrentAccountEpoch(accountEpoch)) return
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
         // Sync to Etebase
-        await persistEventUpdate(updatedMaster, targetId)
-        break
+        return persistEventUpdate(updatedMaster, targetId)
       }
       case 'all': {
         // Delete the master event entirely
         set({ events: events.filter((e) => e.id !== id) })
+        // A delete that did not happen (a full disk, a server error) shows the series again.
+        const showSeriesAgain = (shownId: string) => {
+          set((state) => (state.events.some((e) => e.id === shownId) ? state : { events: [...state.events, { ...master, id: shownId }] }))
+        }
+        // The queue did not take the delete: the series stays and the failure is said.
+        const keepSeries = (queueError: unknown, shownId: string) => {
+          console.error('[calendar-store] Failed to queue recurring event deletion', getSafeErrorDetails(queueError))
+          showSeriesAgain(shownId)
+          showErrorToast('Failed to delete event. Please try again.')
+        }
 
         // Wait for a pending create (see syncTargetId); drop the sync if the account changed.
         const accountEpoch = getAccountEpoch()
         const target = syncTargetId(id)
         const targetId = typeof target === 'string' ? target : await target
-        if (!isCurrentAccountEpoch(accountEpoch)) return
+        if (!isCurrentAccountEpoch(accountEpoch)) return false
         // Sync to Etebase
         const etebase = useEtebaseStore.getState()
         if (etebase.account) {
@@ -797,7 +959,13 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
           const itemInCache = etebase.itemCache.has(targetId)
           if (itemInCache) {
             try {
-              await etebase.deleteItem('calendar', targetId)
+              const deleted = await etebase.deleteItem('calendar', targetId)
+              // Neither sent nor queued; deleteItem has said why.
+              if (deleted === false) {
+                try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
+                showSeriesAgain(targetId)
+              }
+              return deleted === 'remote' && isCurrentAccountEpoch(accountEpoch)
             } catch (err) {
               const { isOfflineError, enqueue } = await import('@/app/lib/offline-queue')
               try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
@@ -822,13 +990,15 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
               assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
             } catch (queueError) {
               if (isOfflineQueueBoundaryCancellation(queueError)) break
-              throw queueError
+              try { assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState()) } catch { break }
+              keepSeries(queueError, id)
             }
           }
         }
         break
       }
     }
+    return false
   },
 
   setCurrentView: (view: CalendarView) => set({ currentView: view }),
@@ -861,10 +1031,14 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
 
   navigateToday: () => set({ currentDate: new Date() }),
 
-  importEvents: async (newEvents: NewCalendarEvent[]) => {
+  importEvents: async (newEvents: NewCalendarEvent[], facts?: ImportFacts) => {
     if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
     if (newEvents.length === 0) return 0
-    for (const newEvent of newEvents) assertUserWritableCalendar(newEvent.calendarId ?? defaultCalendarId())
+    const importEpoch = getAccountEpoch()
+    for (const newEvent of newEvents) {
+      if (isConnectedId((newEvent as CalendarEvent).id)) throw new Error('Copying a connected event is unavailable.')
+      assertUserWritableCalendar(newEvent.calendarId ?? defaultCalendarId())
+    }
 
     const now = new Date()
     const events: CalendarEvent[] = newEvents.map((ne) => {
@@ -897,6 +1071,8 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
       }
     })
 
+    // Register before publishing so edits and deletes can wait for each assigned item id.
+    const pending = new Map(events.map(event => [event.id, trackCreate(event.id)]))
     // Optimistic local update — add all at once
     set((state) => ({ events: [...state.events, ...events] }))
 
@@ -913,6 +1089,7 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
         })
 
         for (const [targetCollectionUid, positions] of groups) {
+          if (!isCurrentAccountEpoch(importEpoch)) break
           const validPositions: number[] = []
           const contents: Array<{ content: string; tempId: string }> = []
           for (const position of positions) {
@@ -933,12 +1110,13 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
             uids = await etebase.createItemsBatch('calendar', contents, targetCollectionUid, (tempId, item) => {
               const revision = savedRevisionOf(item)
               if (revision) revisions.set(tempId, revision)
-            })
+            }, { report: facts })
           } catch {
             uncertain = true
             continue
           }
           if (uids.filter(Boolean).length < contents.length) uncertain = true
+          if (!isCurrentAccountEpoch(importEpoch)) break
           // Each acknowledged event takes its item id for this concrete collection and keeps its own VEVENT UID.
           const itemIds = new Map<string, string>()
           validPositions.forEach((position, index) => {
@@ -958,12 +1136,18 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
               } : e
             }),
           }))
+          for (const [tempId, uid] of itemIds) {
+            pending.get(tempId)?.(uid)
+            pending.delete(tempId)
+          }
         }
       } catch (err) {
         console.error('[calendar-store] Failed to batch import events', getSafeErrorDetails(err))
       }
     }
 
+    for (const settle of pending.values()) settle(null)
+    assertCurrentAccountEpoch(importEpoch)
     if (acknowledged.size === events.length) return events.length
     const unsaved = events.map((_, position) => position).filter((position) => !acknowledged.has(position))
     // Unacknowledged temp events would vanish on the next refresh; the importer keeps their input.

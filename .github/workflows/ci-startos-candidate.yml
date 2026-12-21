@@ -11,13 +11,26 @@ on:
       - "scripts/startos-candidate-*"
       - "apps/web/app/lib/__tests__/startos-package-contract.test.ts"
       - ".github/workflows/ci-startos-candidate.yml"
+  # Main pushes run the same checks, so a combination of merged pull requests
+  # that breaks this workflow shows on main.
+  push:
+    branches: [main]
+    paths:
+      - "self-host/startos/**"
+      - "self-host/umbrel/silentsuite/data/bootstrap/**"
+      - "scripts/startos-candidate-*"
+      - "apps/web/app/lib/__tests__/startos-package-contract.test.ts"
+      - ".github/workflows/ci-startos-candidate.yml"
 
 permissions:
   contents: read
 
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes and manual dispatches are
+# never cancelled.
 concurrency:
-  group: startos-candidate-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   START_CLI_VERSION: "2.8.0"
@@ -28,7 +41,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - name: Checkout exact pull-request head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,7 +70,7 @@ jobs:
 
   candidate:
     name: StartOS development candidate (${{ matrix.arch }})
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -73,7 +86,7 @@ jobs:
             runner: ubuntu-24.04-arm
             start_cli_sha256: 9ad5b64283dc5d77cdc691738d86a78205442b09026841fe51a487974a197b63
     env:
-      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       ARCH: ${{ matrix.arch }}
       TARGET: ${{ matrix.target }}
       START_CLI_SHA256: ${{ matrix.start_cli_sha256 }}
@@ -151,10 +164,12 @@ jobs:
       - name: Run the container wiring smoke test
         run: env -i PATH="$PATH" HOME="$HOME" RUNNER_TEMP="$RUNNER_TEMP" bash scripts/startos-candidate-smoke.sh
 
+      # Main pushes only check the package; the s9pk is kept for pull requests.
       - name: Upload development s9pk
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: startos-development-candidate-${{ github.event.pull_request.head.sha }}-${{ matrix.arch }}
+          name: startos-development-candidate-${{ github.event.pull_request.head.sha || github.sha }}-${{ matrix.arch }}
           path: self-host/startos/silentsuite_${{ matrix.arch }}.s9pk
           if-no-files-found: error
           retention-days: 7

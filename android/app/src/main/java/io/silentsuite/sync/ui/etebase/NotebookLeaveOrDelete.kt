@@ -6,8 +6,10 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.annotation.VisibleForTesting
 import androidx.annotation.WorkerThread
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.PendingNotesStore
@@ -18,29 +20,33 @@ import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.Ended
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CancellationException
 
 /**
  * The order of the user's confirmed leave or delete of a Notes notebook, and the Android glue for it. The server call
- * comes first, and the notebook's unsynced Notes changes are discarded only once it went through and the account's
+ * follows a durable hold on confirmed edits, and the notebook's unsynced Notes changes are discarded only once it went through and the account's
  * generation is still there, under the store's lock ([PendingNotesStore.discardNotebook]): a deletion or a change of
  * access that did not come from this confirmation keeps the text for the push step to hold (the maintainer's answer of
  * 2026-10-04 on #709). So a server call that fails, the device being offline, or the process ending in between
- * discards nothing.
+ * discards nothing, and neither does a delete that found the notebook deleted already, which may not have come from
+ * this confirmation ([ServerCall.FOUND_DELETED]).
  */
 internal object NotebookLeaveOrDelete {
     /**
      * The confirmed leave or delete of a notebook whose dialog showed [shown], with every step injected, and each one
      * blocking, so nothing can cancel the work between the server call and the discard. In order:
      * 1. [validate]: false gives [Ended.AccountChanged].
-     * 2. The notebook is counted again ([count]). When it holds anything [shown] does not cover, nothing is done:
-     *    [Ended.AskAgain], for the count again.
+     * 2. [count] rechecks the notebook and pauses covered edits. A failure gives [Ended.HoldFailed].
+     *    If [shown] does not cover the current edits, return [Ended.AskAgain].
      * 3. When [shown] is from a store that listed and holds anything, the exact generation's Notes run is canceled
      *    ([cancel]), only while [running] says it runs or waits to, since a cancel always tells the job's listeners.
-     * 4. The server call ([server]). A throw is the caller's. False is an account that changed before the call or
-     *    after it: [Ended.AccountChanged].
+     * 4. The server call ([server]). A throw is the caller's. [ServerCall.ACCOUNT_CHANGED] is an account that changed
+     *    before the call or after it: [Ended.AccountChanged].
      * 5. [validate] again: false gives [Ended.AccountChanged], with nothing discarded, since the store belongs to a
      *    generation that is gone.
-     * 6. [discard] of what [shown] covers. A throw becomes [Ended.DiscardFailed].
+     * 6. A notebook the server held deleted already ([ServerCall.FOUND_DELETED]) gives [Ended.FoundDeleted], with
+     *    nothing discarded.
+     * 7. Otherwise [discard] of what [shown] covers. A throw becomes [Ended.DiscardFailed].
      */
     fun remove(
         shown: UnsyncedNotes,
@@ -48,16 +54,42 @@ internal object NotebookLeaveOrDelete {
         count: () -> UnsyncedNotes,
         running: () -> Boolean,
         cancel: () -> Unit,
-        server: () -> Boolean,
+        server: () -> ServerCall,
         discard: (UnsyncedNotes) -> NotebookDiscard,
     ): Ended {
         if (!validate()) return Ended.AccountChanged
-        val now = count()
+        val now = try {
+            count()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Some holds may already be durable. Never treat a failed hold as a confirmable count.
+            return Ended.HoldFailed
+        }
         if (now.anything && !shown.covers(now)) return Ended.AskAgain(now)
         if (shown.listed && shown.anything && running()) cancel()
-        if (!server()) return Ended.AccountChanged
+        val call = server()
+        if (call == ServerCall.ACCOUNT_CHANGED) return Ended.AccountChanged
         if (!validate()) return Ended.AccountChanged
+        if (call == ServerCall.FOUND_DELETED) return Ended.FoundDeleted(kept = shown.anything)
         return discarded { discard(shown) }
+    }
+
+    /** What the server call of a confirmed leave or delete came to ([remove]). */
+    enum class ServerCall {
+        /** The server took this leave or delete. */
+        TOOK,
+
+        /**
+         * The server answered this delete with a conflict, and a fresh fetch found the notebook deleted. That may be
+         * this very deletion, resent after its answer was lost, or another device's or member's, and the two cannot be
+         * told apart, so the delete counts as done and the notebook's unsynced Notes text is kept for the push step
+         * to hold, as for any deletion that did not come from this confirmation.
+         */
+        FOUND_DELETED,
+
+        /** The account changed before the call or after it, and nothing more was done. */
+        ACCOUNT_CHANGED,
     }
 
     /**
@@ -110,6 +142,12 @@ internal object NotebookLeaveOrDelete {
         store(context, identity).unsyncedInNotebook(requireNotNull(identity.collectionUid))
     }.getOrDefault(NotebookLeaveOrDeletePolicy.countFailed)
 
+    @WorkerThread
+    fun holdForDiscard(context: Context, identity: CollectionLifecycleIdentity, shown: UnsyncedNotes): UnsyncedNotes =
+        if (shown.listed && shown.anything)
+            store(context, identity).holdForDiscard(requireNotNull(identity.collectionUid), shown)
+        else count(context, identity)
+
     /** The discard of what [shown] covers in the notebook, under the store's lock. */
     @WorkerThread
     fun discard(context: Context, identity: CollectionLifecycleIdentity, shown: UnsyncedNotes): NotebookDiscard =
@@ -133,8 +171,12 @@ internal object NotebookLeaveOrDelete {
     fun running(identity: CollectionLifecycleIdentity): Boolean =
         exact(identity).let { NotesSyncCoordinator.isActive(it) || NotesSyncCoordinator.isPending(it) }
 
-    /** Cancels the exact generation's Notes run, and only that one. */
-    fun cancel(identity: CollectionLifecycleIdentity) = NotesSyncCoordinator.cancel(exact(identity))
+    /**
+     * Cancels the exact generation's Notes run, and only that one, and gives what asks for it again as the same kind of
+     * run, with any forced refresh it owed ([NotesSyncPolicy.resume]), or null when there was none to cancel.
+     */
+    fun cancel(identity: CollectionLifecycleIdentity): NotesSyncPolicy.Resume? =
+        NotesSyncPolicy.resume(NotesSyncCoordinator.cancel(exact(identity)))
 
     enum class SyncAsked { ASKED, NOTES_OFF, NOT_ASKED }
 
@@ -147,25 +189,33 @@ internal object NotebookLeaveOrDelete {
     fun syncNotesNow(context: Context, identity: CollectionLifecycleIdentity): SyncAsked {
         if (!identity.validate(context)) return SyncAsked.NOT_ASKED
         val account = identity.account
-        if (!AccountSettings.notesEnabled(AccountManager.get(context), account)) return SyncAsked.NOTES_OFF
-        val requestId = UUID.randomUUID().toString()
-        val statusStore = SyncStatusStore(context.applicationContext)
-        // Recorded for the exact generation, the one the run reports under.
-        statusStore.recordRequested(statusStore.identity(account, identity.creationId),
-            setOf(SyncStatusStore.Service.NOTES), requestId, System.currentTimeMillis())
-        NotesSyncCoordinator.request(context.applicationContext, account, identity.creationId,
-            NotesSyncPolicy.Trigger.MANUAL, requestId)
-        return SyncAsked.ASKED
+        val admission = NativeNotesCustody.acquire(context, account, identity.creationId) ?: return SyncAsked.NOT_ASKED
+        admission.use {
+            if (!AccountSettings.notesEnabled(AccountManager.get(context), account)) return SyncAsked.NOTES_OFF
+            val requestId = UUID.randomUUID().toString()
+            val statusStore = SyncStatusStore(context.applicationContext)
+            // Recorded for the exact generation, the one the run reports under.
+            statusStore.recordRequested(statusStore.identity(account, identity.creationId),
+                setOf(SyncStatusStore.Service.NOTES), requestId, System.currentTimeMillis())
+            NotesSyncCoordinator.request(context.applicationContext, account, identity.creationId,
+                NotesSyncPolicy.Trigger.MANUAL, requestId)
+            return SyncAsked.ASKED
+        }
     }
+
+    /** Test seam: sees each text [postResult] is given; production leaves this null. */
+    @VisibleForTesting
+    @JvmField internal var resultObserver: ((CharSequence) -> Unit)? = null
 
     /**
      * Shows [text] from any thread, through the application context, so it can show after the screen is gone too: the
      * screen posts the result of a leave or delete from inside its IO block. While the app is in the background, the
      * system drops it when notifications are off for the app, as they are from Android 13 on until the notification
      * permission is granted. From Android 12 on a text message shows two lines at most, so each result says first
-     * what came of the discard.
+     * what came of the discard, a refused delete's too.
      */
     fun postResult(context: Context, text: CharSequence) {
+        resultObserver?.invoke(text)
         val application = context.applicationContext
         Handler(Looper.getMainLooper()).post { Toast.makeText(application, text, Toast.LENGTH_LONG).show() }
     }

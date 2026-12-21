@@ -79,9 +79,9 @@ vi.mock('../components/CalendarViewSwitcher', () => ({
 }))
 
 vi.mock('../components/CalendarGrid', () => ({
-  CalendarGrid: ({ events, displayView }: { events: { title: string }[]; displayView?: 'threeDay' | 'sevenDay' }) => (
+  CalendarGrid: ({ events, displayView }: { events: { title: string }[]; displayView?: 'threeDay' | 'sevenDay' | 'week' | 'month' }) => (
     <div
-      data-testid={displayView === 'threeDay' ? 'mobile-three-day-grid' : displayView === 'sevenDay' ? 'mobile-seven-day-grid' : 'desktop-grid'}
+      data-testid={displayView === 'threeDay' ? 'mobile-three-day-grid' : displayView === 'sevenDay' ? 'mobile-seven-day-grid' : displayView ? `mobile-${displayView}-grid` : 'desktop-grid'}
       data-display-view={displayView ?? 'store'}
     >
       {events.map((event) => <span key={event.title}>{event.title}</span>)}
@@ -203,6 +203,107 @@ describe('CalendarPage calendar visibility', () => {
     const mobileAgenda = within(screen.getByTestId('mobile-agenda'))
     expect(mobileAgenda.getByText('Visible event')).toBeInTheDocument()
     expect(mobileAgenda.queryByText('Hidden event')).not.toBeInTheDocument()
+  })
+
+  it('keeps a retired Birthdays calendar and its events out of the grid and agenda, whatever its visible flag', async () => {
+    const { getAccountEpoch } = await import('@/app/lib/account-epoch')
+    const { useBirthdayMarkerStore } = await import('@/app/lib/birthday-calendar/markers')
+    storeMock.calendarListState.calendars = [
+      { id: 'visible-cal', name: 'Visible', color: '#10b981', visible: true },
+      { id: 'bday-old', name: 'Old Birthdays', color: '#f59e0b', visible: true },
+    ]
+    storeMock.calendarState.events = [
+      { id: 'visible-event', calendarId: 'visible-cal', title: 'Visible event' },
+      { id: 'old-birthday', calendarId: 'bday-old', title: 'Old birthday' },
+    ] as CalendarEvent[]
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'fp-a', activeIds: [], retiredIds: ['bday-old'] } })
+    try {
+      renderWithIntl(<CalendarPage />)
+      const desktopGrid = within(screen.getByTestId('desktop-grid'))
+      expect(desktopGrid.getByText('Visible event')).toBeInTheDocument()
+      expect(desktopGrid.queryByText('Old birthday')).not.toBeInTheDocument()
+      const mobileAgenda = within(screen.getByTestId('mobile-agenda'))
+      expect(mobileAgenda.queryByText('Old birthday')).not.toBeInTheDocument()
+    } finally {
+      useBirthdayMarkerStore.setState({ snapshot: null })
+    }
+  })
+
+  it('shows only generated birthdays of an active Birthdays calendar in the grid, agenda and search; an ordinary calendar shows everything', async () => {
+    const { getAccountEpoch } = await import('@/app/lib/account-epoch')
+    const { useBirthdayMarkerStore } = await import('@/app/lib/birthday-calendar/markers')
+    storeMock.calendarListState.calendars = [
+      { id: 'visible-cal', name: 'Birthdays', color: '#10b981', visible: true },
+      { id: 'bday-1', name: 'Birthdays', color: '#f59e0b', visible: true },
+    ]
+    storeMock.calendarState.events = [
+      { id: 'generated', uid: 'ss-bday1-0123456789abcdef0123456789abcdef', calendarId: 'bday-1', title: 'Generated birthday' },
+      { id: 'legacy', uid: 'legacy@example.invalid', calendarId: 'bday-1', title: 'Legacy entry' },
+      { id: 'own', uid: 'own@example.invalid', calendarId: 'visible-cal', title: 'Own entry' },
+      { id: 'own-generated-form', uid: 'ss-bday1-0123456789abcdef0123456789abcdef', calendarId: 'visible-cal', title: 'Own generated-form entry' },
+    ] as CalendarEvent[]
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'fp-a', activeIds: ['bday-1'], retiredIds: [] } })
+    try {
+      renderWithIntl(<CalendarPage />)
+      for (const testId of ['desktop-grid', 'mobile-agenda']) {
+        const view = within(screen.getByTestId(testId))
+        expect(view.getByText('Generated birthday')).toBeInTheDocument()
+        expect(view.queryByText('Legacy entry')).not.toBeInTheDocument()
+        expect(view.getByText('Own entry')).toBeInTheDocument()
+        expect(view.getByText('Own generated-form entry')).toBeInTheDocument()
+      }
+    } finally {
+      useBirthdayMarkerStore.setState({ snapshot: null })
+    }
+  })
+
+  it('filters a named agenda without revealing hidden calendars or changing the built-in views', () => {
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
+      fingerprint: 'fp-a', enabled: true, views: [{ name: 'Sprint', days: 14, calendars: ['visible-cal', 'hidden-cal'] }],
+    }))
+    storeMock.calendarListState.calendars.push({ id: 'other', name: 'Other', visible: true, color: '#000000' })
+    storeMock.calendarState.events.push({ id: 'other-event', title: 'Other event', calendarId: 'other' } as CalendarEvent)
+    try {
+      renderWithIntl(<CalendarPage />)
+      const picker = screen.getAllByRole('combobox', { name: 'Custom calendar views' })[0]!
+      fireEvent.change(picker, { target: { value: 'Sprint' } })
+      const agenda = screen.getByTestId('mobile-agenda')
+      expect(agenda).toHaveAttribute('data-mode', '14')
+      expect(agenda).toHaveTextContent('Visible event')
+      expect(agenda).not.toHaveTextContent('Hidden event')
+      expect(agenda).not.toHaveTextContent('Other event')
+      fireEvent.click(screen.getAllByRole('button', { name: 'Next' })[1]!)
+      expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date('2026-06-15T12:00:00Z'))
+      fireEvent.click(screen.getByRole('button', { name: 'Agenda' }))
+      expect(screen.getByTestId('mobile-agenda')).toHaveTextContent('Other event')
+    } finally {
+      sessionStorage.removeItem('silentsuite-calendar-views')
+    }
+  })
+
+  it('searches all visible calendars when a named agenda has no visible calendars left', () => {
+    useEtebaseStore.setState({ accountFingerprint: 'fp-a' })
+    sessionStorage.setItem('silentsuite-calendar-views', JSON.stringify({
+      fingerprint: 'fp-a', enabled: true, views: [{ name: 'Sprint', days: 7, calendars: ['removed', 'hidden-cal'] }],
+    }))
+    storeMock.calendarState.searchQuery = 'event'
+    storeMock.calendarState.events = storeMock.calendarState.events.map(event => ({
+      ...event, startDate: new Date('2026-06-01T10:00Z'), endDate: new Date('2026-06-01T11:00Z'),
+    }))
+    try {
+      renderWithIntl(<CalendarPage />)
+      const picker = screen.getAllByRole('combobox', { name: 'Custom calendar views' })[0]!
+      fireEvent.change(picker, { target: { value: 'Sprint' } })
+      expect(screen.getAllByRole('button', { name: /Visible event/ })).toHaveLength(2)
+      expect(screen.queryByText('Hidden event')).not.toBeInTheDocument()
+      expect(screen.getByText('The calendars in this view are hidden or no longer available.')).toBeVisible()
+      expect(screen.queryByTestId('mobile-agenda')).not.toBeInTheDocument()
+    } finally {
+      sessionStorage.removeItem('silentsuite-calendar-views')
+    }
   })
 
   it('keeps hidden calendar events out of the mobile multi-day grids', () => {
@@ -393,6 +494,24 @@ describe('CalendarPage mobile reachability', () => {
     fireEvent.click(sevenDays)
     expect(sevenDays).toHaveAttribute('aria-pressed', 'true')
     expect(storeMock.calendarState.setCurrentView).not.toHaveBeenCalledWith('sevenDay')
+  })
+
+  it('shows a real Week or Month grid and navigates over short months without changing desktop', () => {
+    calendarDomain('loaded')
+    storeMock.calendarState.currentDate = new Date(2026, 0, 31, 12)
+    renderWithIntl(<CalendarPage />)
+    const next = screen.getAllByRole('button', { name: 'Next' })[1]!
+    fireEvent.click(screen.getByRole('button', { name: 'Month' }))
+    expect(screen.getByTestId('mobile-month-grid')).toBeVisible()
+    fireEvent.click(next)
+    expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date(2026, 1, 28, 12))
+    fireEvent.click(screen.getByRole('button', { name: 'Week' }))
+    expect(screen.getByTestId('mobile-week-grid')).toBeVisible()
+    fireEvent.click(next)
+    expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date(2026, 1, 7, 12))
+    fireEvent.click(screen.getByRole('button', { name: 'Agenda' }))
+    expect(screen.getByTestId('mobile-agenda')).toBeVisible()
+    expect(storeMock.calendarState.setCurrentView).not.toHaveBeenCalled()
   })
 
   it('moves mobile multi-day navigation by the selected range without changing the desktop view', () => {

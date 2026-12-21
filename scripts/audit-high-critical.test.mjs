@@ -235,7 +235,7 @@ test('rejects every change to the picomatch identity, no-fix marker, version and
     ['removed path', (r, a) => { a.findings[0].paths = [] }],
     ['replaced path', (r, a) => { a.findings[0].paths = ['packages__core>picomatch'] }],
     ['duplicate path', (r, a) => { a.findings[0].paths.push(a.findings[0].paths[0]) }],
-    ['versioned path', (r, a) => { a.findings[0].paths = ['apps/docs > vitepress@1.6.4 > vite@6.4.5 > picomatch@4.0.4'] }],
+    ['versioned path', (r, a) => { a.findings[0].paths = ['apps/docs > vitepress@1.6.4 > vite@6.4.6 > picomatch@4.0.4'] }],
     ['missing paths', (r, a) => { delete a.findings[0].paths }],
     ['null path', (r, a) => { a.findings[0].paths = [null] }],
     ['missing findings', (r, a) => { delete a.findings }],

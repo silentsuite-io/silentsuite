@@ -1,10 +1,13 @@
+import { clearIOSReminders } from './ios-reminders'
+import { withAccountStorageGuard } from '@/app/lib/account-storage-guard'
+
 // Reminders handed to the service worker (public/notification-worker.js) are
 // kept in their own IndexedDB database, outside the account data cache.
 const ALARM_DB = 'silentsuite-alarms'
 const ALARM_STORE = 'alarms'
 
 /**
- * Drop every reminder and the legacy cross-origin response cache. Used on logout.
+ * Drop every reminder and the legacy response caches. Used on logout.
  *
  * The controlling worker is told first, so it clears after any SCHEDULE_ALARMS
  * message still queued behind it. A page can be uncontrolled (first load, hard
@@ -15,21 +18,32 @@ const ALARM_STORE = 'alarms'
  * database because the worker keeps its connections open, which would leave
  * deleteDatabase blocked.
  */
-export async function clearScheduledAlarms(): Promise<void> {
-  // Finish both operations even if one fails; report a failure only after both settle.
-  const results = await Promise.allSettled([clearReminderRecords(), clearCrossOriginCache()])
+export async function clearScheduledAlarms(current?: () => boolean): Promise<void> {
+  // Finish all cleanup before reporting a failure.
+  const results = await Promise.allSettled([clearReminderRecords(current), clearResponseCaches(current), clearIOSReminders(current)])
   for (const result of results) if (result.status === 'rejected') throw result.reason
 }
 
-async function clearCrossOriginCache(): Promise<void> {
-  if (typeof caches !== 'undefined') await caches.delete('cross-origin')
+// "apis" held same-origin sync server replies with their Authorization header (self-host);
+// with the server under a base path they went to "pages". public/sw-cache-cleanup.js matches.
+async function clearResponseCaches(current?: () => boolean): Promise<void> {
+  if ((!current || current()) && typeof caches !== 'undefined') {
+    await Promise.all([caches.delete('cross-origin'), caches.delete('apis'), dropSyncEntries('pages')])
+  }
 }
 
-async function clearReminderRecords(): Promise<void> {
+async function dropSyncEntries(name: string): Promise<void> {
+  if (!(await caches.has(name))) return
+  const cache = await caches.open(name)
+  const requests = await cache.keys()
+  await Promise.all(requests.filter((request) => new URL(request.url).pathname.includes('/api/v1/')).map((request) => cache.delete(request)))
+}
+
+export async function clearReminderRecords(current?: () => boolean): Promise<void> {
   const container = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker
   const notified = new Set<ServiceWorker>()
   const notify = (worker: ServiceWorker | null | undefined) => {
-    if (!worker || notified.has(worker)) return
+    if (!worker || notified.has(worker) || (current && !current())) return
     notified.add(worker)
     try {
       worker.postMessage({ type: 'CLEAR_ALARMS' })
@@ -49,15 +63,40 @@ async function clearReminderRecords(): Promise<void> {
   } catch {
     // The direct clear below still runs.
   }
-  if (typeof indexedDB === 'undefined') return
+  await clearRows(current)
+}
+
+export async function clearReminderGeneration(generation: string) {
+  if (!generation) return
+  await Promise.all([clearRows(undefined, generation), closeGeneration(generation)])
+}
+
+async function closeGeneration(generation: string) {
+  const registrations = await navigator.serviceWorker?.getRegistrations?.() ?? []
+  await Promise.all(registrations.map(async registration => {
+    for (const notification of await registration.getNotifications()) {
+      if (notification.data?.generation === generation) notification.close()
+    }
+  }))
+}
+
+async function clearRows(current?: () => boolean, generation?: string) {
+  if (typeof indexedDB === 'undefined') {
+    if (current) throw new Error('IndexedDB is not available')
+    return
+  }
 
   await new Promise<void>((resolve, reject) => {
     // No version: open whatever version exists, and never create a database
     // that was not there.
     const req = indexedDB.open(ALARM_DB)
-    req.onupgradeneeded = () => req.transaction?.abort()
+    let absent = false
+    req.onupgradeneeded = () => {
+      absent = true
+      req.transaction?.abort()
+    }
     req.onerror = () => {
-      if (req.error?.name === 'AbortError') resolve()
+      if (absent && req.error?.name === 'AbortError') resolve()
       else reject(req.error)
     }
     req.onsuccess = () => {
@@ -67,11 +106,26 @@ async function clearReminderRecords(): Promise<void> {
         resolve()
         return
       }
-      const tx = db.transaction(ALARM_STORE, 'readwrite')
-      tx.objectStore(ALARM_STORE).clear()
-      tx.oncomplete = () => { db.close(); resolve() }
-      tx.onerror = () => { db.close(); reject(tx.error) }
-      tx.onabort = () => { db.close(); reject(tx.error) }
+      try {
+        const tx = db.transaction(ALARM_STORE, 'readwrite')
+        tx.oncomplete = () => { db.close(); resolve() }
+        tx.onerror = () => { db.close(); reject(tx.error) }
+        tx.onabort = () => { db.close(); reject(tx.error) }
+        const store = tx.objectStore(ALARM_STORE)
+        withAccountStorageGuard(store, current, () => {
+          if (!generation) return store.clear()
+          const request = store.openCursor()
+          request.onsuccess = () => {
+            const cursor = request.result
+            if (!cursor) return
+            if (cursor.value.generation === generation) cursor.delete()
+            cursor.continue()
+          }
+        })
+      } catch (error) {
+        db.close()
+        reject(error)
+      }
     }
   })
 }

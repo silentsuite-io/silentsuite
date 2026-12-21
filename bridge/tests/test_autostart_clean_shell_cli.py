@@ -120,6 +120,8 @@ DECOY_ENV = {
     "SILENTSUITE_SERVER_URL": "https://user:tok-c3f1e9-svr@example.invalid/tok-c3f1e9-path",
     "SILENTSUITE_LOG_LEVEL": "INFO",
     "SILENTSUITE_SYNC_INTERVAL": "60",
+    # A runtime override is never carried into an auto-start entry or settings.
+    "SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD": "tok-c3f1e9-mtls-password",
 }
 
 
@@ -241,6 +243,7 @@ def test_cli_install_autostart_then_clean_shell_restart_uses_same_profile(tmp_pa
         return
 
     assert artifact.exists()
+    assert b"tok-c3f1e9-mtls-password" not in artifact.read_bytes()
     if sys.platform == "darwin":
         assert plistlib.loads(artifact.read_bytes())["Label"] == "io.silentsuite.bridge"
     else:

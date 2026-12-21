@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "silentsuite-bridge"
-version = "0.5.23-beta"
+version = "0.5.27-beta"
 description = "SilentSuite Bridge — Local E2EE CalDAV/CardDAV sync daemon"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -18,15 +18,22 @@ classifiers = [
     "License :: OSI Approved :: GNU Affero General Public License v3",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Office/Business :: Groupware",
 ]
 dependencies = [
-    "etebase>=0.32.0,<0.33",
-    "radicale==3.2.3",
-    "peewee>=3.14.0,<4.0.0",
+    "etebase==0.32.0",
+    "radicale==3.9.2",
+    "peewee>=3.14.0,<5",
     "msgpack>=1.0.0",
-    "vobject>=0.9.6",
+    # vobject 0.9.11 and 0.9.12 break the NICKNAME list round trip (tests/test_vcard_nickname_list.py); lift once it passes.
+    "vobject>=0.9.6,<0.9.11",
+    # Time zones for scheduling-share busy time (also a vobject dependency).
+    "pytz>=2024.1",
     "appdirs>=1.4.3",
+    "cryptography>=46",
+    "defusedxml>=0.7.1",
+    "keyring>=25.7,<26",
 ]
 
 [project.optional-dependencies]
@@ -50,7 +57,7 @@ silentsuite-bridge = "silentsuite_bridge.__main__:main"
 [project.urls]
 Homepage = "https://silentsuite.io"
 Documentation = "https://docs.silentsuite.io/bridge"
-Repository = "https://github.com/silent-suite/silentsuite"
+Repository = "https://github.com/silentsuite-io/silentsuite"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/silentsuite_bridge"]

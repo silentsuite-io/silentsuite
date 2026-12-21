@@ -1,12 +1,14 @@
 import typing as t
 
 from django.db.models import QuerySet
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Path, status
 
 from etebase_server.django import models
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
+from .. import hosted
 from ..db_hack import django_db_cleanup_decorator
+from ..exceptions import HttpError
 from ..msgpack import MsgpackResponse, MsgpackRoute
 from ..stoken_handler import filter_by_stoken_and_limit
 from ..utils import (
@@ -26,7 +28,6 @@ MemberQuerySet = QuerySet[models.CollectionMember]
 default_queryset: MemberQuerySet = models.CollectionMember.objects.all()
 
 
-@django_db_cleanup_decorator
 def get_queryset(collection: models.Collection = Depends(get_collection)) -> MemberQuerySet:
     return default_queryset.filter(collection=collection)
 
@@ -81,6 +82,12 @@ def member_list(
     )
 
 
+def locked_member(instance: models.CollectionMember, user: UserType) -> models.CollectionMember:
+    collection = get_object_or_404(models.Collection.objects.select_for_update(), pk=instance.collection_id)
+    verify_collection_admin(collection, user)
+    return get_object_or_404(collection.members, pk=instance.pk)
+
+
 @member_router.delete(
     "/member/{username}/",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -88,8 +95,10 @@ def member_list(
 )
 def member_delete(
     obj: models.CollectionMember = Depends(get_member),
+    user: UserType = Depends(get_authenticated_user),
 ):
-    obj.revoke()
+    with models.stoken_write_transaction():
+        locked_member(obj, user).revoke_locked()
 
 
 @member_router.patch(
@@ -100,18 +109,32 @@ def member_delete(
 def member_patch(
     data: CollectionMemberModifyAccessLevelIn,
     instance: models.CollectionMember = Depends(get_member),
+    user: UserType = Depends(get_authenticated_user),
 ):
-    with models.stoken_write_transaction():
-        # We only allow updating accessLevel
-        if instance.accessLevel != data.accessLevel:
-            instance.stoken = models.Stoken.objects.create()
-            instance.accessLevel = data.accessLevel
-            instance.save()
+    principals = (user.pk, instance.collection.owner_id) if hosted.enabled() else ()
+    with hosted.sharing_write(*principals):
+        member = locked_member(instance, user)
+        if member.accessLevel == data.accessLevel:
+            return
+
+        stoken = models.Stoken.objects.create()
+        if not default_queryset.filter(pk=member.pk).update(accessLevel=data.accessLevel, stoken=stoken):
+            raise HttpError(
+                "does_not_exist",
+                "CollectionMember matching query does not exist.",
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
+
+@django_db_cleanup_decorator
+def leave_target(collection_uid: str = Path(...), user: UserType = Depends(get_authenticated_user)):
+    # Leaving a paused grant needs no access to the collection's encrypted contents.
+    return get_object_or_404(models.Collection.objects.filter(members__user=user), uid=collection_uid)
 
 
 @member_router.post("/member/leave/", status_code=status.HTTP_204_NO_CONTENT, dependencies=PERMISSIONS_READ)
 def member_leave(
-    user: UserType = Depends(get_authenticated_user), collection: models.Collection = Depends(get_collection)
+    user: UserType = Depends(get_authenticated_user), collection: models.Collection = Depends(leave_target)
 ):
     obj = get_object_or_404(collection.members, user=user)
     obj.revoke()

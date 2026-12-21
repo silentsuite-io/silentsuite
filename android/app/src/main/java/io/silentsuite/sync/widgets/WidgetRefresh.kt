@@ -32,9 +32,34 @@ object WidgetRefresh {
     private var accountListener: OnAccountsUpdateListener? = null
     private val main = Handler(Looper.getMainLooper())
 
+    fun notesChanged(context: Context) {
+        val app = context.applicationContext
+        main.post {
+            val manager = android.appwidget.AppWidgetManager.getInstance(app)
+            if (listOf(PinnedWidget::class.java, RecentWidget::class.java, QuickWidget::class.java).any {
+                    manager.getAppWidgetIds(ComponentName(app, it)).isNotEmpty()
+                }) {
+                WidgetSettings.clearViews(app)
+                refresh(app)
+            }
+        }
+    }
+
     fun refresh(context: Context) {
+        WidgetSettings.dataRevision.incrementAndGet()
+        SuiteWidgetProvider.updateAll(context)
         AgendaWidgetProvider.updateAll(context)
         MonthWidgetProvider.requestUpdate(context)
+    }
+
+    // A Chronometer redraws itself, but the event must be replaced when its start passes.
+    internal fun nextEvent(context: Context, id: Int, start: Long?) {
+        val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+        val refresh = PendingIntent.getBroadcast(context, id,
+            Intent(context, WidgetRefreshReceiver::class.java).setAction("io.silentsuite.sync.widgets.NEXT"),
+            PendingIntent.FLAG_IMMUTABLE)
+        if (start == null) alarms.cancel(refresh)
+        else alarms.set(AlarmManager.RTC, start, refresh)
     }
 
     fun schedule(context: Context, replaceContentJob: Boolean = false) {
@@ -58,10 +83,11 @@ object WidgetRefresh {
         if (permissionReturn == null) {
             permissionReturn = object : Application.ActivityLifecycleCallbacks {
                 override fun onActivityResumed(activity: Activity) {
-                    if (activity is PermissionsActivity) main.post { refresh(app); schedule(app) }
+                    if (activity is PermissionsActivity) main.post { refresh(app); schedule(app, replaceContentJob = true) }
                 }
                 override fun onActivityStopped(activity: Activity) {
-                    if (activity is PermissionsActivity) main.post { refresh(app); schedule(app) }
+                    if (activity is PermissionsActivity) main.post { refresh(app); schedule(app, replaceContentJob = true) }
+                    if (activity is io.silentsuite.sync.ui.notes.NotesActivity) notesChanged(app)
                 }
                 override fun onActivityCreated(activity: Activity, savedState: Bundle?) = Unit
                 override fun onActivityStarted(activity: Activity) = Unit
@@ -71,14 +97,25 @@ object WidgetRefresh {
             }.also { (app as Application).registerActivityLifecycleCallbacks(it) }
         }
         if (accountListener == null) {
-            accountListener = OnAccountsUpdateListener { main.post { refresh(app); schedule(app) } }
+            accountListener = OnAccountsUpdateListener { main.post { WidgetSettings.applyComponentState(app) } }
                 .also { AccountManager.get(app).addOnAccountsUpdatedListener(it, main, false) }
         }
-        if (WidgetSettings.access(app).state == WidgetSettings.State.READY) {
+        val sources = buildList {
+            if (WidgetSettings.access(app).state == WidgetSettings.State.READY) add(CalendarContract.CONTENT_URI)
+            if (app.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                add(android.provider.ContactsContract.AUTHORITY_URI)
+            io.silentsuite.sync.utils.TaskProviderHandling.getWantedTaskSyncProvider(app)?.let { provider ->
+                if (provider.permissions.all { app.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED })
+                    add(android.net.Uri.parse("content://${provider.authority}"))
+            }
+        }
+        if (sources.isNotEmpty()) {
             if (replaceContentJob || jobs.getPendingJob(CONTENT_JOB) == null) {
                 jobs.schedule(JobInfo.Builder(CONTENT_JOB, ComponentName(app, WidgetRefreshService::class.java))
-                    .addTriggerContentUri(JobInfo.TriggerContentUri(CalendarContract.CONTENT_URI,
-                        JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
+                    .apply {
+                        for (source in sources) addTriggerContentUri(JobInfo.TriggerContentUri(source,
+                            JobInfo.TriggerContentUri.FLAG_NOTIFY_FOR_DESCENDANTS))
+                    }
                     .setTriggerContentUpdateDelay(1_000)
                     .setTriggerContentMaxDelay(5_000)
                     .build())
@@ -94,7 +131,7 @@ object WidgetRefresh {
 
 class WidgetRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == AccountManager.ACTION_ACCOUNT_REMOVED) {
+        if (intent.action == AccountManager.ACTION_ACCOUNT_REMOVED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             WidgetSettings.applyComponentState(context)
         } else {
             WidgetRefresh.refresh(context)

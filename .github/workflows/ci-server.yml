@@ -5,11 +5,14 @@ on:
     branches: [main]
     paths:
       - 'server/**'
+      - 'bridge/src/silentsuite_bridge/external_dav_parse.py'
+      - 'bridge/src/silentsuite_bridge/external_ical.py'
       - 'Dockerfile.server'
       - 'Dockerfile.web'
       - 'scripts/umbrel-candidate-*'
       - '.dockerignore'
       - 'self-host/**'
+      - 'examples/connected-calendars/**'
       - 'contracts/self-host-server-image.schema.json'
       - 'contracts/umbrel-images.schema.json'
       - 'scripts/umbrel_release_contract.py'
@@ -32,6 +35,7 @@ on:
       - 'scripts/stage-bridge-release-assets.sh'
       - 'tests/test_self_host_*.py'
       - 'tests/fixtures/self-host-backup/**'
+      - 'tests/fixtures/self-host-upgrade/**'
       - 'integrations/libre-workspace/**'
       - 'LICENSE'
       - 'apps/docs/public/logo.svg'
@@ -49,11 +53,14 @@ on:
     branches: [main]
     paths:
       - 'server/**'
+      - 'bridge/src/silentsuite_bridge/external_dav_parse.py'
+      - 'bridge/src/silentsuite_bridge/external_ical.py'
       - 'Dockerfile.server'
       - 'Dockerfile.web'
       - 'scripts/umbrel-candidate-*'
       - '.dockerignore'
       - 'self-host/**'
+      - 'examples/connected-calendars/**'
       - 'contracts/self-host-server-image.schema.json'
       - 'contracts/umbrel-images.schema.json'
       - 'scripts/umbrel_release_contract.py'
@@ -76,6 +83,7 @@ on:
       - 'scripts/stage-bridge-release-assets.sh'
       - 'tests/test_self_host_*.py'
       - 'tests/fixtures/self-host-backup/**'
+      - 'tests/fixtures/self-host-upgrade/**'
       - 'integrations/libre-workspace/**'
       - 'LICENSE'
       - 'apps/docs/public/logo.svg'
@@ -240,6 +248,12 @@ jobs:
           grep -Fx '/secret.txt' server/.dockerignore
           grep -Fx '**/secret.txt' server/.dockerignore
 
+      - name: Verify shared CalDAV parser parity
+        run: |
+          for parser in external_dav_parse.py external_ical.py; do
+            cmp "bridge/src/silentsuite_bridge/$parser" "server/etebase_server/hosted_caldav/parsing/$parser"
+          done
+
       - name: Lint with ruff
         working-directory: server
         run: ruff check . --select=E,F,I --ignore=E501
@@ -395,6 +409,10 @@ jobs:
             self-host/verify.sh \
             self-host/backup.sh \
             tests/fixtures/self-host-backup/harness.sh \
+            tests/fixtures/self-host-upgrade/harness.sh \
+            tests/fixtures/self-host-upgrade/bin/docker \
+            tests/fixtures/self-host-upgrade/prior-bin/curl \
+            tests/fixtures/self-host-upgrade/bin/curl \
             self-host/close-signups.sh \
             scripts/self-host-image-smoke.sh \
             scripts/self-host-compose-effective-check.sh \
@@ -459,6 +477,46 @@ jobs:
       - name: Run the self-host backup behaviour fixture
         run: tests/fixtures/self-host-backup/harness.sh
 
+  self-host-upgrade:
+    name: Self-Host Upgrade and Recovery (amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+
+    steps:
+      # Keep the read token out of the checkout, installer and Docker fixture.
+      - name: Fetch published upgrade inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/prior-release"
+          cd "$RUNNER_TEMP/prior-release"
+          repo=repos/silentsuite-io/silentsuite
+          tag=v0.5.23-beta
+          archive="silentsuite-self-host-$tag.tar.gz"
+          echo "Fetching release metadata for $tag"
+          # The published installer expects indented JSON.
+          gh api "$repo/releases/tags/$tag" |
+            jq -e --arg tag "$tag" 'select(.tag_name == $tag and .draft == false)' > prior-release.json
+          for asset in "$archive" "$archive.sha256" server-image.json; do
+            echo "Fetching $asset"
+            id=$(jq -er --arg name "$asset" '[.assets[] | select(.name == $name)] | select(length == 1) | .[0].id | numbers' prior-release.json)
+            gh api -H 'Accept: application/octet-stream' "$repo/releases/assets/$id" > "$asset"
+          done
+          echo "Fetching source commit comparison for $tag"
+          commit=$(jq -er '.sourceCommit | select(test("^[0-9a-f]{40}$"))' server-image.json)
+          gh api "$repo/compare/$commit...$tag" > comparison.json
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Exercise upgrades and the shipped recovery instructions
+        run: PRIOR_RELEASE="$RUNNER_TEMP/prior-release" tests/fixtures/self-host-upgrade/harness.sh
+
   self-host-image:
     name: Self-Host Image (${{ matrix.platform }})
     runs-on: ${{ matrix.runner }}
@@ -518,6 +576,12 @@ jobs:
             -v "$PWD/server/requirements.txt:/requirements.txt:ro" \
             "silentsuite-server:ci-${{ matrix.arch }}" \
             /check.py --requirements /requirements.txt
+
+      - name: Check the published server volume identity
+        run: |
+          image="silentsuite-server:ci-${{ matrix.arch }}"
+          test "$(docker run --rm "$image" id -u)" = 101
+          test "$(docker run --rm "$image" id -g)" = 102
 
       - name: Run the self-host image smoke contract
         run: |

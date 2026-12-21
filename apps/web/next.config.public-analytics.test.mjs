@@ -34,7 +34,7 @@ async function connectSources(pathname) {
 // port or base path, and therefore also Plausible. Private routes no longer rely on
 // CSP to deny analytics; the named hosts below only document intended destinations.
 // `data:` lets libsodium 0.7.6 fetch its embedded base64 WASM without a CSP violation.
-const hosted = ["'self'", 'https://api.silentsuite.io', 'https://server.silentsuite.io', 'wss://server.silentsuite.io', 'https://*.sentry.io', 'https:', 'data:']
+const hosted = ["'self'", 'https://api.silentsuite.io', 'https://server.silentsuite.io', 'wss://server.silentsuite.io', 'https:', 'data:']
 const signup = [...hosted, 'https://plausible.silentsuite.io', 'https://api.stripe.com']
 const subscription = [...hosted, 'https://plausible.silentsuite.io']
 

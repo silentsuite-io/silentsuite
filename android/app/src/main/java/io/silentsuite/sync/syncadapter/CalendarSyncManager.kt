@@ -8,6 +8,7 @@
 
 package io.silentsuite.sync.syncadapter
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.content.Context
 import android.content.SyncResult
@@ -18,6 +19,7 @@ import at.bitfire.ical4android.InvalidCalendarException
 import at.bitfire.vcard4android.ContactsStorageException
 import com.etebase.client.Item
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.SessionRenewal
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
 import io.silentsuite.sync.birthdays.BirthdayCalendar
@@ -52,6 +54,25 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return Constants.NOTIFICATION_CALENDAR_SYNC
     }
 
+    override fun specializedSync(): ProviderOutcome? {
+        val type = io.silentsuite.sync.externalcaldav.ExternalCalDavWire.COLLECTION_TYPE
+        if (!localCalendar().linked && cachedCollection.collectionType == Constants.ETEBASE_TYPE_CALENDAR) return null
+        if (!localCalendar().linked || cachedCollection.collectionType != type) return ProviderOutcome.SKIPPED
+        if (accountCreationId?.let { HostedPlan.forId(it).free.value } != null) return ProviderOutcome.SKIPPED
+        val file = etebaseLocalCache.replicaJournalFile(remote.toString(), accountCreationId, cachedCollection.col.uid)
+        return io.silentsuite.sync.externalcaldav.ReplicaMembership(requireNotNull(file.parentFile)).use { links ->
+            val revision = links.revision(cachedCollection.col.uid)
+            val guard = SyncRunGuard(context, account, accountCreationId) {
+                !Thread.currentThread().isInterrupted && !links.removed(cachedCollection.col.uid) &&
+                    links.revision(cachedCollection.col.uid) == revision
+            }
+            io.silentsuite.sync.externalcaldav.ReplicaJournal(file, itemMgr).use { journal ->
+                io.silentsuite.sync.externalcaldav.ReplicaCalendarSync(localCalendar(), colMgr, itemMgr,
+                    journal, settings.username(), etebase.invitationManager, guard, etebaseLocalCache).run()
+            }
+        }
+    }
+
     /** Whether this calendar is the active Birthdays calendar, as read afresh in [prepare]. */
     private var birthdaysActive = false
 
@@ -63,13 +84,53 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         // The Birthdays marker is the collection's own content, which the cached collection need not
         // hold. It is read afresh before any local change is pushed; a read that fails ends the sync
         // before anything is uploaded, so an unreadable marker never makes the calendar writable.
-        val content = colMgr.fetch(cachedCollection.col.uid).content
-        birthdaysActive = BirthdayCalendar.markerState(content) == BirthdayCalendar.MarkerState.ACTIVE
+        val fresh = colMgr.fetch(cachedCollection.col.uid)
+        synchronized(etebaseLocalCache) { etebaseLocalCache.admitCollections(colMgr, listOf(fresh)) }
+        val content = fresh.content
+        val marker = BirthdayCalendar.markerState(content)
+        if (marker == BirthdayCalendar.MarkerState.ACTIVE && accountCreationId?.let { HostedPlan.forId(it).free.value } != null) {
+            localCalendar().updateRetiredVisibility(true)
+            return false
+        }
+        if (marker == BirthdayCalendar.MarkerState.RETIRED) {
+            // A retired Birthdays calendar is never synced; the calendar list skips it, and this catches a
+            // listing that was not yet up to date. Nothing is downloaded, uploaded or replayed, and local
+            // rows and their flags stay as they are: the calendar is only made read-only and hidden.
+            Logger.log.info("Retired Birthdays calendar: not synced, kept read-only and hidden")
+            localCalendar().updateAccessLevel(cachedCollection.col.accessLevel, birthdays = true)
+            localCalendar().updateRetiredVisibility(true)
+            return false
+        }
+        birthdaysActive = marker == BirthdayCalendar.MarkerState.ACTIVE
         localCalendar().updateAccessLevel(cachedCollection.col.accessLevel, birthdaysActive)
+        // The active Birthdays calendar presents contact birthdays only: a local copy of anything else
+        // stored in it (an older build downloaded every item) is removed. The server keeps its bytes.
+        if (birthdaysActive) {
+            val removed = localCalendar().removeNonGeneratedEvents(::restoresBirthday)
+            if (removed > 0)
+                Logger.log.info("Removed $removed non-birthday events from the active Birthdays calendar")
+        }
         if (birthdaysActive)
             Logger.log.info("Active Birthdays calendar: local changes are restored from the server, never uploaded")
 
         return true
+    }
+
+    /**
+     * Keeps the owner's scheduling shares that cover this calendar current after this upload
+     * ([SchedulingBusyAdd]). Hooked here, right after the upload, because the calendar's revision
+     * is then still the one the upload produced unless another device wrote meanwhile, which the
+     * checks there detect. Never fails or delays the sync beyond the requests' short timeouts.
+     */
+    override fun afterUpload(uploaded: List<Pair<Item, UploadedChange>>) {
+        val origin = SchedulingControlHttp.origin(remote) ?: return
+        if (accountCreationId?.let { HostedPlan.forId(it).free.value } != null) return
+        val token = sessionToken.tokenFor(origin) ?: return
+        val calendar = cachedCollection.col.uid
+        SchedulingBusyAdd.afterUpload(calendar, uploaded.map { it.second },
+            SchedulingControlHttp(SessionRenewal.client(context, settings, httpClient.okHttpClient, accountCreationId), origin, token),
+            currentToken = { colMgr.fetch(calendar).stoken },
+            overwritten = { itemMgr.fetchUpdates(uploaded.map { it.first }.toTypedArray(), null).data.isNotEmpty() })
     }
 
     /** The active Birthdays calendar's local edits and deletions are restored, never uploaded. */
@@ -104,6 +165,15 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     }
 
     // helpers
+
+    /** Whether this calendar's cached server copy of [itemUid] is a generated birthday, which [restoreLocalFromRemote] reapplies. */
+    private fun restoresBirthday(itemUid: String): Boolean {
+        val cached = synchronized(etebaseLocalCache) {
+            etebaseLocalCache.itemGet(itemMgr, cachedCollection.col.uid, itemUid)
+        }
+        return cached != null && !cached.item.isDeleted &&
+            BirthdayCalendar.isGeneratedUid(BirthdayCalendar.eventFields(cached.content)?.uid)
+    }
 
     private fun localCalendar(): LocalCalendar {
         return localCollection as LocalCalendar
@@ -143,6 +213,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         return keep
     }
 
+    override fun hasLocalChange(item: Item): Boolean =
+        localCollection!!.findByFilename(item.uid)?.id?.let { localCalendar().hasPendingUpload(it) } == true
+
     override fun processItem(item: Item) {
         val local = localCollection!!.findByFilename(item.uid)
 
@@ -152,17 +225,17 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         }
 
         if (!item.isDeleted) {
+            if (canReuse(item) && !birthdaysActive && local != null && local.eTag == item.etag) return
             val inputReader = StringReader(String(item.content))
-
-            val events = Event.eventsFromReader(inputReader)
-            if (events.size == 0) {
-                Logger.log.warning("Received VCard without data, ignoring")
+            val event = decodeRemoteItem { Event.eventsFromReader(inputReader) }
+            if (birthdaysActive && !BirthdayCalendar.isGeneratedUid(event.uid)) {
+                // Only generated birthdays are shown in the active Birthdays calendar; the item stays on the server.
+                if (local != null) {
+                    Logger.log.info("Removing a non-birthday event from the active Birthdays calendar")
+                    local.delete()
+                }
                 return
-            } else if (events.size > 1) {
-                Logger.log.warning("Received multiple VCALs, using first one")
             }
-
-            val event = events[0]
             processEvent(item, event, local)
         } else {
             if (local != null) {

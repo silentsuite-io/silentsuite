@@ -6,12 +6,18 @@ import com.etebase.client.Collection
 import com.etebase.client.exceptions.EtebaseException
 import com.etebase.client.exceptions.UrlParseException
 import io.silentsuite.sync.log.Logger
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.*
 import java.util.concurrent.atomic.AtomicLong
+
+internal fun clearPendingUploads(directory: File) {
+    if (!directory.deleteRecursively())
+        throw java.io.IOException("Could not remove pending uploads")
+}
 
 class EtebaseLocalCache private constructor(context: Context, username: String) {
     // Issue #119: log the resolved filesDir before the JNI FileSystemCache.create call.
@@ -30,6 +36,25 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
      * of the username, so no username can point it elsewhere.
      */
     private val pendingCreatesDir: File = File(File(context.noBackupFilesDir, PENDING_CREATES), sha256Hex(username))
+
+    /**
+     * This device's collection key pins for the account ([CollectionKeyPins]). Outside the cache folders, so
+     * [clearUserCache] at sign-out keeps them; named by a hash of the username like [pendingCreatesDir].
+     */
+    private val keyPins = CollectionKeyPins(File(File(context.noBackupFilesDir, KEY_PINS), sha256Hex(username)))
+
+    internal val hostedDraftsDirectory get() = File(pendingCreatesDir, "hosted-calendar-drafts")
+
+    internal fun replicaDirectory(server: String, generation: String?): File {
+        val directory = File(pendingCreatesDir, "linked/" + sha256Hex(server + "\u0000" + generation.orEmpty()))
+        check(directory.mkdirs() || directory.isDirectory)
+        return directory
+    }
+
+    internal fun replicaJournalFile(server: String, generation: String?, collection: String): File {
+        require(isUid(collection))
+        return File(replicaDirectory(server, generation), "$collection.db")
+    }
 
     private fun getCollectionItemsDir(colUid: String): File {
         val colsDir = File(filesDir, "cols")
@@ -76,8 +101,9 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
     private fun clearUserCache() {
         synchronized(writeFence) {
+            // Keep the native directory intact for a retry if pending removal fails.
+            clearPendingUploads(pendingCreatesDir)
             fsCache.clearUserCache()
-            pendingCreatesDir.deleteRecursively()
         }
     }
 
@@ -132,7 +158,27 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         }
     }
 
-    fun collectionSet(colMgr: CollectionManager, collection: Collection) = writingCollection {
+    /**
+     * Refuses [collections] with [CollectionKeyPinException] when a key fails its pin, and pins the new ones; the
+     * whole list is checked before anything is pinned. Every collection read from the server goes through here
+     * before it is used or cached. Called with this cache's monitor held, like its other reads and writes.
+     *
+     * Before anything is pinned, every collection already in this cache (deleted ones too) is pinned along with
+     * [collections], so collections cached before pins existed are checked like the rest.
+     */
+    fun admitCollections(colMgr: CollectionManager, collections: List<Collection>) {
+        // No cache folder (one cleared at sign-out) means nothing cached to seed from.
+        val cached = if (keyPins.isEmpty && colsDir.isDirectory) collections(colMgr, withDeleted = true) else emptyList()
+        keyPins.admit((cached + collections).map { it.uid to CollectionKeyPins.fingerprint(it) })
+    }
+
+    /** Caches [collection] once its key passes its pin ([admitCollections]). */
+    fun collectionSet(colMgr: CollectionManager, collection: Collection) {
+        admitCollections(colMgr, listOf(collection))
+        writingCollection { setCollection(colMgr, collection) }
+    }
+
+    private fun setCollection(colMgr: CollectionManager, collection: Collection) {
         // A calendar's own content is its Birthdays marker, which the calendar provider's access
         // level is read from after a cache reload, so calendars keep their content here. Every other
         // type, and a collection whose type cannot be read, keeps the existing route.
@@ -155,6 +201,16 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         }
         if (isUid(colUid)) File(pendingCreatesDir, colUid).deleteRecursively()
     }
+
+    internal fun noteIds(itemMgr: ItemManager, colUid: String): Set<String> =
+        fsCache._unstable_itemList(itemMgr, colUid).filter {
+            !it.isDeleted && try {
+                it.meta.itemType.isNullOrEmpty()
+            } catch (_: EtebaseException) {
+                // A damaged record still occupies a slot. Keep other notes and drafts readable.
+                true
+            }
+        }.mapTo(HashSet()) { it.uid }
 
     fun itemList(itemMgr: ItemManager, colUid: String, withDeleted: Boolean = false): List<CachedItem> {
         return fsCache._unstable_itemList(itemMgr, colUid).filter {
@@ -208,6 +264,27 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
         fsCache.itemUnset(itemMgr, colUid, itemUid)
     }
 
+    // Keep only opaque IDs beside pending uploads. A cache refresh must not unblock an old local edit.
+    internal fun failedItems(colUid: String): Set<String> {
+        require(isUid(colUid))
+        val dir = File(pendingCreatesDir, colUid)
+        if (!dir.exists()) return emptySet()
+        val names = dir.list() ?: throw java.io.IOException("Cannot list pending items")
+        return names.filter { it.endsWith(".failed") }.map { it.removeSuffix(".failed") }.toSet()
+    }
+
+    internal fun markFailed(colUid: String, itemUid: String, failed: Boolean) {
+        require(isUid(colUid) && isUid(itemUid))
+        val dir = File(pendingCreatesDir, colUid)
+        val marker = File(dir, "$itemUid.failed")
+        if (failed) {
+            dir.mkdirs()
+            marker.createNewFile()
+        } else if (!marker.delete() && marker.exists()) {
+            throw java.io.IOException("Cannot clear pending item")
+        }
+    }
+
     private fun pendingCreateFile(colUid: String, itemUid: String): File? =
         if (isUid(colUid) && isUid(itemUid)) File(File(pendingCreatesDir, colUid), itemUid) else null
 
@@ -239,6 +316,7 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
 
     companion object {
         private const val PENDING_CREATES = "etebase-pending-creates"
+        private const val KEY_PINS = "etebase-collection-key-pins"
         private val UID = Regex("[A-Za-z0-9_-]+")
 
         private fun isUid(value: String) = UID.matches(value)
@@ -273,8 +351,19 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
             httpClient: OkHttpClient,
             settings: AccountSettings,
             sessionOverride: String? = null,
+            /** Records client certificate alerts for a background attempt ([ClientCertificateAlerts.track]). */
+            alerts: ClientCertificateAlerts? = ClientCertificateAlerts.current(),
         ): Account {
-            val client = Client.create(httpClient, settings.uri?.toString())
+            val url = settings.uri?.toString()
+            val generation = if (HostedPlan.hosted(url))
+                settings.accountManager.getUserData(settings.account, AccountSettings.KEY_CREATION_ID) else null
+            val observed = if (generation.isNullOrBlank()) httpClient else HostedPlan.forId(generation).observe(httpClient)
+            val renewed = SessionRenewal.client(context, settings, observed)
+            val http = alerts?.let {
+                val origin = url?.toHttpUrlOrNull()?.let(EtebaseClientCertificates::origin)
+                renewed.newBuilder().addInterceptor(it.interceptor(origin)).build()
+            } ?: renewed
+            val client = EtebaseClientCertificates.client(context, http, url)
             // On first login AccountManager.setUserData hasn't always landed by the time
             // the next activity reads it back, so accept an in-memory override from the
             // caller and fall back to the persisted value only if one wasn't supplied.

@@ -1,7 +1,7 @@
 # Mobile web UX checklist
 
 Tracking checklist for the mobile web experience of the SilentSuite web app
-(`app.silentsuite.io`). It backs epic [#295](https://github.com/silent-suite/silentsuite/issues/295)
+(`app.silentsuite.io`). It backs epic [#295](https://github.com/silentsuite-io/silentsuite/issues/295)
 and is the reference used for browser QA and for scoping the mobile UX child
 issues.
 
@@ -80,8 +80,9 @@ For each width:
   (`app/components/MobileCollectionSheet.tsx`) that reuses the same panels the
   desktop sidebar renders, so CRUD logic stays in one place.
 - Sheet keyboard and focus ownership:
-  - Opening the sheet moves focus to "Close collections", unless focus has
-    already moved into the sheet or another dialog is open.
+  - Opening the sheet moves focus to "Close collections" ("Close notebooks" on
+    the Notes sheet, which is titled Notebooks), unless focus has already moved
+    into the sheet or another dialog is open.
   - Tab and Shift+Tab stay inside the sheet.
   - Escape closes the sheet, but not while typing in a field, while a row menu
     is open, or while a nested confirmation is open.

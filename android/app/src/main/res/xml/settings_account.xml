@@ -11,11 +11,6 @@
     <Preference android:key="account_identity" android:title="@string/settings_account_current" android:selectable="false" android:persistent="false" />
     <Preference android:key="manage_account" android:title="@string/settings_account_dashboard" android:summary="@string/settings_account_dashboard_summary" android:persistent="false" />
     <Preference android:key="manage_subscription" android:title="@string/settings_subscription" android:summary="@string/settings_subscription_summary" android:persistent="false" />
-    <PreferenceCategory android:title="@string/settings_experimental_title">
-        <SwitchPreferenceCompat android:key="notes_enabled" android:title="@string/settings_notes_enabled" android:summary="@string/settings_notes_enabled_summary" android:persistent="false" />
-        <ListPreference android:key="notes_automatic_network" android:persistent="false" android:dependency="notes_enabled" android:title="@string/settings_notes_automatic_network" android:entries="@array/settings_notes_network_names" android:entryValues="@array/settings_notes_network_values" />
-        <ListPreference android:key="notes_sync_now_network" android:persistent="false" android:dependency="notes_enabled" android:title="@string/settings_notes_sync_now_network" android:entries="@array/settings_notes_network_names" android:entryValues="@array/settings_notes_network_values" />
-        <SwitchPreferenceCompat android:key="birthdays_enabled" android:title="@string/settings_birthdays_enabled" android:summary="@string/settings_birthdays_enabled_summary" android:persistent="false" />
-        <SwitchPreferenceCompat android:key="widgets_enabled" android:title="@string/settings_widgets_enabled" android:summary="@string/settings_widgets_enabled_summary" android:persistent="false" />
-    </PreferenceCategory>
+    <Preference android:key="sign_in_again" android:title="@string/sign_in_again" android:summary="@string/sign_in_again_summary" android:persistent="false" />
+    <Preference android:key="password" android:title="@string/settings_encryption_password" android:summary="@string/settings_encryption_password_summary" android:persistent="false" />
 </PreferenceScreen>

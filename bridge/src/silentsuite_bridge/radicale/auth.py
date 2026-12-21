@@ -1,7 +1,7 @@
 """Radicale auth module for SilentSuite Bridge.
 
 Validates CalDAV/CardDAV client credentials against the locally
-stored password hash. No server round-trip for auth -- the browser
+stored DAV password hash. No server round-trip for auth -- the browser
 auth flow has already proven the user's identity.
 """
 
@@ -11,8 +11,10 @@ import logging
 import os
 
 from radicale.auth import BaseAuth
+from silentsuite_bridge.config import dav_principal
 
-from .creds import CREDENTIALS_LOCK, Credentials
+from .. import activity
+from .creds import CREDENTIALS_LOCK, Credentials, CredentialsConflictError
 
 logger = logging.getLogger("silentsuite-bridge.auth")
 
@@ -34,7 +36,12 @@ class Auth(BaseAuth):
             self._creds.get_password_salt(login),
         )
 
-    def login(self, login, password):
+    def login(self, login, password, context=None):
+        if context is None:
+            return self._login(login, password)
+        return super().login(login, password, context)
+
+    def _login(self, login, password):
         """Validate login credentials against stored password hash.
 
         Returns the username if valid, empty string if invalid.
@@ -49,19 +56,26 @@ class Auth(BaseAuth):
 
         with CREDENTIALS_LOCK:
             credential_snapshot = self._snapshot(login)
+            owner = self._creds.report_generation(login)
         stored_session, stored_hash, stored_salt = credential_snapshot
+        evidence = activity.dav_request.get()
+
+        def rejected():
+            if evidence is not None:
+                activity.observe("dav_sign_in_failed")
+            return ""
 
         # Check if user exists in credential store
         if stored_session is None:
             logger.warning("Login attempt for unknown configured user")
-            return ""
+            return rejected()
 
         if stored_hash is None:
             logger.warning(
                 "No password hash stored for configured user. "
                 "Please re-authenticate via browser."
             )
-            return ""
+            return rejected()
 
         upgrade = None
         if stored_salt:
@@ -84,11 +98,11 @@ class Auth(BaseAuth):
         with CREDENTIALS_LOCK:
             if self._snapshot(login) != credential_snapshot:
                 logger.info("Credentials changed during authentication")
-                return ""
+                return rejected()
 
             if not hmac.compare_digest(password_hash, stored_hash):
                 logger.warning("Invalid password for configured user")
-                return ""
+                return rejected()
 
             logger.debug("Successful login for configured user")
 
@@ -97,6 +111,16 @@ class Auth(BaseAuth):
                 logger.info("Upgrading password hash to PBKDF2")
                 self._creds.set_password_salt(login, upgrade[0])
                 self._creds.set_password_hash(login, upgrade[1])
-                self._creds.save()
+                try:
+                    self._creds.save()
+                except CredentialsConflictError:
+                    self._creds = Credentials(self._creds.filename)
+                    return rejected()
 
-        return login
+            if evidence is not None:
+                evidence.owner = owner
+                evidence.legacy_owner = owner is None
+                if owner is not None:
+                    activity.observe("dav_sign_in_succeeded", owner)
+
+        return dav_principal(login)

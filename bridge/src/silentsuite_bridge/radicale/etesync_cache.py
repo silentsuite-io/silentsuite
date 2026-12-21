@@ -12,8 +12,8 @@ import threading
 import time
 from contextlib import contextmanager
 
-from .. import config
-from ..local_cache import Etebase
+from .. import config, etebase_transport, session_renewal
+from ..local_cache import Etebase, cache_server_identity
 from .creds import Credentials, credentials_locked
 
 logger = logging.getLogger("silentsuite-bridge.cache")
@@ -39,26 +39,43 @@ class EteSyncCache:
         with self._cache_lock:
             if self.creds:
                 self.creds.load()
-
-                if user in self._etesync_cache:
-                    etesync = self._etesync_cache[user]
-                    if isinstance(etesync, Etebase) and (
-                        etesync.stored_session == self.creds.get_etebase(user)
-                    ):
-                        return etesync, False
-                    del self._etesync_cache[user]
             else:
                 self.creds = Credentials(self.creds_path)
 
             remote_url = self.creds.get_server_url(user)
             stored_session = self.creds.get_etebase(user)
+            if user in self._etesync_cache:
+                etesync = self._etesync_cache[user]
+                if (
+                    isinstance(etesync, Etebase)
+                    and etesync.stored_session != stored_session
+                    and stored_session is not None
+                    and isinstance(etesync.etebase, session_renewal.RenewingAccount)
+                    and getattr(etesync, "session_binding", None) == self.creds.session_binding(user)
+                    and etesync.server_identity == cache_server_identity(remote_url)
+                ):
+                    # Renewed elsewhere: same sign-in with a rotated token, not a replacement.
+                    etesync.etebase.adopt(stored_session)
+                if (
+                    isinstance(etesync, Etebase)
+                    and etesync.stored_session == stored_session
+                    and etesync.server_identity == cache_server_identity(remote_url)
+                ):
+                    etebase_transport.check_cached_transport(remote_url, stored_session)
+                    etesync._report_generation = (
+                        self.creds.report_generation(user) if etesync.remote_url == remote_url else None
+                    )
+                    return etesync, False
+                del self._etesync_cache[user]
             if stored_session is None:
                 raise Exception(
                     "Configured account not found in credentials file. "
                     "Please authenticate via the browser first."
                 )
 
-            etesync = Etebase(user, stored_session, remote_url)
+            etesync = Etebase(user, stored_session, remote_url, adopt_legacy=True)
+            etesync._report_generation = self.creds.report_generation(user)
+            self._renew_sessions(user, etesync)
             self._bind_epoch(user, etesync)
             self._etesync_cache[user] = etesync
             return etesync, True
@@ -103,9 +120,24 @@ class EteSyncCache:
                 stored_session,
                 remote_url,
                 read_only=read_only,
+                adopt_legacy=True,
             )
+            self._renew_sessions(user, etesync)
             self._bind_epoch(user, etesync)
             return etesync, True
+
+    def _renew_sessions(self, user, etesync):
+        """Let this session renew itself after a 401 (see session_renewal)."""
+        etesync.session_binding = self.creds.session_binding(user)
+
+        def renewed(stored):
+            # Keep the cached object current, so the next lookup reuses it.
+            etesync.stored_session = stored
+
+        etesync.etebase = session_renewal.RenewingAccount(
+            etesync.etebase, user, etesync.remote_url, etesync.stored_session,
+            session_binding=etesync.session_binding, creds_path=self.creds_path, on_renewed=renewed,
+        )
 
 
 _etesync_cache = EteSyncCache(

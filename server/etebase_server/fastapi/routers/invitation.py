@@ -1,14 +1,14 @@
 import typing as t
 
-from django.db import IntegrityError, transaction
-from django.db.models import QuerySet
+from django.db import IntegrityError
+from django.db.models import F, QuerySet
 from fastapi import APIRouter, Depends, Request, status
 
 from etebase_server.django import models
 from etebase_server.django.utils import CallbackContext, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
-from ..db_hack import django_db_cleanup_decorator
+from .. import hosted
 from ..exceptions import HttpError, PermissionDenied
 from ..msgpack import MsgpackResponse, MsgpackRoute
 from ..utils import (
@@ -90,12 +90,10 @@ class InvitationListResponse(BaseModel):
     done: bool
 
 
-@django_db_cleanup_decorator
 def get_incoming_queryset(user: UserType = Depends(get_authenticated_user)):
     return default_queryset.filter(user=user)
 
 
-@django_db_cleanup_decorator
 def get_outgoing_queryset(user: UserType = Depends(get_authenticated_user)):
     return default_queryset.filter(fromMember__user=user)
 
@@ -170,7 +168,9 @@ def incoming_accept(
 ):
     invitation = get_object_or_404(queryset.select_related("fromMember__collection"), uid=invitation_uid)
 
-    with models.stoken_write_transaction():
+    target = hosted.plan(invitation.user_id)
+    with hosted.sharing_write(invitation.collection.owner_id, invitation.fromMember.user_id):
+        hosted.locked(invitation.user_id, target)
         # Removal takes the same collection lock. Re-read after acquiring it:
         # an invitation loaded before removal must not recreate membership.
         models.Collection.objects.select_for_update().get(pk=invitation.collection.pk)
@@ -182,6 +182,8 @@ def incoming_accept(
                 "User is already a member of this collection",
                 status_code=status.HTTP_409_CONFLICT,
             )
+        if target == "free" and hosted.selections(user.pk)[1]:
+            raise hosted.limited()
         collection_type_obj, _ = models.CollectionType.objects.get_or_create(
             uid=data.collectionType,
             defaults={"owner": user},
@@ -196,6 +198,8 @@ def incoming_accept(
             collectionType=collection_type_obj,
         )
 
+        if hosted.enabled():
+            models.HostedAccount.objects.filter(pk=user.pk).update(revision=F("revision") + 1)
         models.CollectionMemberRemoved.objects.filter(user=invitation.user, collection=invitation.collection).delete()
 
         models.CollectionInvitation.objects.filter(user=user, fromMember__collection=invitation.collection).delete()
@@ -224,16 +228,19 @@ def outgoing_create(
     if not is_collection_admin(collection, user):
         raise PermissionDenied("admin_access_required", "User is not an admin of this collection")
 
-    if collection.members.filter(user=to_user).exists():
-        raise HttpError(
-            "already_member",
-            "User is already a member of this collection",
-            status_code=status.HTTP_409_CONFLICT,
-        )
+    with hosted.sharing_write(user.pk, collection.owner_id):
+        collection = get_object_or_404(models.Collection.objects.select_for_update(), pk=collection.pk)
+        member = collection.members.filter(user=user).first()
+        if member is None or member.accessLevel != models.AccessLevels.ADMIN:
+            raise PermissionDenied("admin_access_required", "User is not an admin of this collection")
 
-    member = collection.members.get(user=user)
+        if collection.members.filter(user=to_user).exists():
+            raise HttpError(
+                "already_member",
+                "User is already a member of this collection",
+                status_code=status.HTTP_409_CONFLICT,
+            )
 
-    with transaction.atomic():
         try:
             models.CollectionInvitation.objects.create(
                 **data.dict(exclude={"collection", "username"}), user=to_user, fromMember=member

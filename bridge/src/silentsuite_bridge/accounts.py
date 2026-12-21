@@ -5,16 +5,28 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import secrets
 import threading
 import time
-from dataclasses import dataclass
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from pathlib import Path
 
-from . import config
-from .local_cache import clear_cached_user, list_cached_users
+from etebase import Account, Client
+
+from . import activity, config, etebase_transport, session_renewal
+from .local_cache import (
+    CacheServerIdentityError,
+    cache_server_identity,
+    cached_user_server_identity,
+    clear_cached_user,
+    list_cached_users,
+    require_cache_server_identity,
+)
 from .privacy_logging import bounded_exception_class
 from .radicale.creds import CREDENTIALS_LOCK, Credentials
 from .radicale.etesync_cache import account_maintenance, forget_etesync_user
-from .radicale.storage import stop_sync_thread
+from .radicale.storage import forget_rendered_uids, stop_sync_thread
 
 _account_lock = threading.RLock()
 _pending_cache_cleanups = set()
@@ -117,6 +129,15 @@ class AccountOperationResult:
     sync_stopped: bool = True
     cache_cleared: bool = False
     cache_cleanup: str = "not_requested"
+    dav_password: str | None = field(default=None, repr=False)
+    # "pending" while an unconfirmed server sign-out is kept for retries.
+    server_logout: str | None = None
+    # Removal: False when no signed-in account was removed (cache only) or a
+    # server credential was kept for the retry, so no "credentials deleted" claim.
+    credentials_deleted: bool = True
+
+
+SERVER_LOGOUT_PENDING = "Server sign-out will retry."
 
 
 def _normalize_username(username: str) -> str:
@@ -139,47 +160,112 @@ def _reload_credentials(credentials: Credentials) -> None:
         credentials.load()
 
 
+def _external_calendar_idle(server, username):
+    """After sign-out, report a cycle still holding the admission lock as shutting down."""
+    from .external_host_store import HostStore, StoreError
+
+    store = HostStore(Path(config.DATA_DIR))
+    try:
+        if store.scopes(server, username):
+            with store.account_lock(server, username):
+                pass
+    except StoreError:
+        return False
+    return True
+
+
+def _check_sign_in_server(creds, username, requested):
+    existed = username in creds.list_users()
+    retained, identity = cached_user_server_identity(username)
+    if retained:
+        require_cache_server_identity(
+            identity, requested, allow_legacy=creds.get_etebase(username) is not None,
+        )
+    elif username in creds.list_cache_cleanups():
+        raise CacheServerIdentityError(
+            "Removal of this account's local data is still in progress. "
+            "Wait for it to finish before signing in."
+        )
+    if existed and cache_server_identity(creds.get_server_url(username)) != requested:
+        raise ValueError("An existing account cannot be moved to a different server")
+    return existed
+
+
+def _logout_refused_session(server_url, stored_session):
+    try:
+        etebase_transport.restore(Account, Client, server_url, stored_session).logout()
+    except Exception:
+        # Keep the original refusal and never log SDK details or session data.
+        logger.warning("Could not sign out the refused Bridge session")
+
+
 def store_authenticated_account(
     username: str,
-    password: str,
     stored_session: str,
     server_url: str | None = None,
     *,
     credentials: Credentials | None = None,
 ) -> AccountOperationResult:
-    """Add or update one authenticated account without touching others."""
+    """Add or update one authenticated account without touching others.
+
+    ``stored_session`` may carry the sign-in's refresh grant as
+    ``refresh_token`` (see ``etebase_transport.login_session``).
+    """
     normalized = _normalize_username(username)
-    if not password:
-        raise ValueError("Account password is required")
+    refresh_token = getattr(stored_session, "refresh_token", None)
+    stored_session = str(stored_session)
     if server_url is None:
         server_url = config.ETEBASE_SERVER_URL
+    requested = cache_server_identity(server_url)
 
-    with _account_lock:
+    candidate = secrets.token_urlsafe(24)
+    salt_hex, password_hash = _password_hash(candidate)
+    with ExitStack() as refused, _account_lock:
+        # Release both locks before contacting the server on a refusal.
+        refused.callback(_logout_refused_session, server_url, stored_session)
         creds = credentials or Credentials()
         with CREDENTIALS_LOCK:
             _reload_credentials(creds)
-            existed = normalized in creds.list_users()
-            if existed:
-                existing_server = creds.get_server_url(normalized)
-                if existing_server and existing_server.rstrip("/") != server_url.rstrip("/"):
-                    raise ValueError(
-                        "An existing account cannot be moved to a different server"
-                    )
-        salt_hex, password_hash = _password_hash(password)
+            existed = _check_sign_in_server(creds, normalized, requested)
         if existed:
             stop_sync_thread(normalized)
-        with CREDENTIALS_LOCK:
-            _reload_credentials(creds)
-            creds.set_etebase(normalized, stored_session, server_url)
-            creds.set_password_salt(normalized, salt_hex)
-            creds.set_password_hash(normalized, password_hash)
+        # A renewal of the previous session finishes first or sees this one.
+        with session_renewal.optional_renewal_lock(getattr(creds, "filename", None)), CREDENTIALS_LOCK:
+            # Recheck the cache after stopping sync. Keep the credentials snapshot
+            # so save() still detects a concurrent same-account change.
+            _check_sign_in_server(creds, normalized, requested)
+            previous_owner = creds.report_generation(normalized)
+            creds.set_etebase(normalized, stored_session, server_url, refresh_token)
+            dav_password = None
+            if not creds.has_dedicated_dav_password(normalized):
+                creds.set_dav_password(normalized, salt_hex, password_hash)
+                dav_password = candidate
             creds.clear_cache_cleanup(normalized)
+            # A save error can follow a successful replace. Never revoke a
+            # session that may have reached disk.
+            refused.pop_all()
             creds.save()
+            activity.forget(previous_owner)
+            activity.observe("account_signed_in", creds.report_generation(normalized))
             if existed:
                 forget_etesync_user(normalized)
         _account_epochs[normalized] = _account_epochs.get(normalized, 0) + 1
 
-    return AccountOperationResult(username=normalized, existed=existed)
+    return AccountOperationResult(username=normalized, existed=existed, dav_password=dav_password)
+
+
+def rotate_dav_password(username: str) -> str | None:
+    """Replace one configured account's DAV password without changing its session."""
+    normalized = _normalize_username(username)
+    password = secrets.token_urlsafe(24)
+    salt_hex, password_hash = _password_hash(password)
+    with _account_lock, CREDENTIALS_LOCK:
+        creds = Credentials()
+        if not creds.get_etebase(normalized):
+            return None
+        creds.set_dav_password(normalized, salt_hex, password_hash)
+        creds.save()
+    return password
 
 
 def list_accounts(*, credentials: Credentials | None = None) -> list[str]:
@@ -214,27 +300,58 @@ def logout_account(
         with CREDENTIALS_LOCK:
             _reload_credentials(creds)
             existed = normalized in creds.list_users()
+            server = creds.get_server_url(normalized)
 
         sync_stopped = stop_sync_thread(normalized)
         from .web import forget_account_status
 
         forget_account_status(normalized)
 
-        with CREDENTIALS_LOCK:
+        # Under the renewal lock: no renewal starts after this, and the server
+        # logout uses the latest saved pair, not one a renewal already rotated.
+        creds_path = getattr(creds, "filename", None)
+        pending = None
+        with session_renewal.optional_renewal_lock(creds_path), CREDENTIALS_LOCK:
             _reload_credentials(creds)
             existed = normalized in creds.list_users()
+            owner = creds.report_generation(normalized)
+            stored, grant = creds.get_etebase(normalized), creds.get_refresh_token(normalized)
+            # Read with the pair: another process may have replaced the account since the read above.
+            session_server = creds.get_server_url(normalized)
             if existed:
                 creds.delete(normalized)
+                record = session_renewal.pending_logout(session_server, stored, grant) if creds_path else None
+                if record is not None:
+                    # In the same save as the delete, before any attempt: the retry exists
+                    # as soon as the account is gone. It names only this session's origin
+                    # and credential, never the account slot, so a later answer cannot
+                    # touch a new sign-in of the same or another account.
+                    pending = (creds.add_pending_logout(record), record)
             if cache_cleanup_pending:
                 creds.mark_cache_cleanup(normalized)
             if existed or cache_cleanup_pending:
                 creds.save()
+            if existed:
+                activity.forget(owner)
             forget_etesync_user(normalized)
+            # Rows are keyed by collection id, not account; the cache rebuilds cheaply.
+            forget_rendered_uids()
+        server_logout = None
+        if existed:
+            thread = session_renewal.logout_on_server(
+                session_server, stored, grant, pending=pending, creds_path=creds_path,
+            )
+            if pending is not None:
+                if thread is not None:
+                    thread.join(session_renewal.LOGOUT_WAIT)
+                if getattr(thread, "outcome", None) is None:
+                    server_logout = "pending"
 
     return AccountOperationResult(
         username=normalized,
         existed=existed,
-        sync_stopped=sync_stopped,
+        sync_stopped=sync_stopped and _external_calendar_idle(server, normalized),
+        server_logout=server_logout,
     )
 
 
@@ -283,10 +400,15 @@ def remove_account(
                     creds_path=creds_path,
                 )
 
+    if logout_result.existed:
+        activity.observe("account_removed")
     return AccountOperationResult(
         username=normalized,
         existed=logout_result.existed or cache_cleared or cache_cleanup == "deferred",
         sync_stopped=logout_result.sync_stopped,
         cache_cleared=cache_cleared,
         cache_cleanup=cache_cleanup,
+        server_logout=logout_result.server_logout,
+        # Saved sign-outs carry no account, so another one's record is never counted here.
+        credentials_deleted=logout_result.existed and logout_result.server_logout is None,
     )

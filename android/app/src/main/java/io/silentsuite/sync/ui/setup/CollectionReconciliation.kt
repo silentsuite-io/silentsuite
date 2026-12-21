@@ -12,7 +12,8 @@ object CollectionReconciliation {
         required: List<String>,
         refresh: () -> List<CollectionEligibility.Collection>,
         createAndCache: (String) -> Unit,
-        maxUncertainAttempts: Int = required.size + 1
+        maxUncertainAttempts: Int = required.size + 1,
+        beforeCreate: (String) -> Boolean = { true }
     ): Result {
         var uncertainAttempts = 0
         val limit = maxUncertainAttempts.coerceAtLeast(1)
@@ -20,6 +21,8 @@ object CollectionReconciliation {
             val inventory = refresh()
             val missing = CollectionEligibility.missingTypes(inventory, required)
             if (missing.isEmpty()) return Result.Ready
+            // A stale selection needs a new decision, never an automatic retry of the release.
+            if (!beforeCreate(missing.first())) return Result.Limited
             try {
                 createAndCache(missing.first())
                 // Success is also uncertain until the next remote inventory says so.

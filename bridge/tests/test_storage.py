@@ -9,7 +9,7 @@ import pytest
 from radicale.storage import ComponentNotFoundError
 import vobject
 
-from silentsuite_bridge.local_cache import models, db
+from silentsuite_bridge.local_cache import CollectionIntegrityError, DoesNotExist, db, models
 from silentsuite_bridge.local_cache.models import (
     CollectionEntity,
     ItemEntity,
@@ -169,7 +169,8 @@ class TestFavoriteCardDavRoundTrip:
 
         replacement = MagicMock()
         replacement.vobject_item = vobject.readOne(content.replace("X-SILENTSUITE-FAVORITE:1\r\n", ""))
-        updated = collection.upload("favorite.vcf", replacement)
+        updated, replaced = collection.upload("favorite.vcf", replacement)
+        assert replaced.href == "favorite.vcf"
         assert "X-SILENTSUITE-FAVORITE" not in item.content
         assert updated.href == "favorite.vcf"
         item.save.assert_called_once()
@@ -205,7 +206,8 @@ class TestFavoriteCardDavRoundTrip:
 
         incoming = MagicMock()
         incoming.vobject_item = vobject.readOne(new_item.content)
-        created = collection.upload("new-name.vcf", incoming)
+        created, replaced = collection.upload("new-name.vcf", incoming)
+        assert replaced is None
 
         assert created.href == "new-name.vcf"
         assert created.etag == '"etag-new"'
@@ -267,7 +269,8 @@ class TestFavoriteCardDavRoundTrip:
         )
         incoming = MagicMock(vobject_item=vobject.readOne(new_item.content))
 
-        restored = collection.upload("restored.vcf", incoming)
+        restored, replaced = collection.upload("restored.vcf", incoming)
+        assert replaced is None
 
         assert restored.href == "restored.vcf"
         restored_cache = ItemEntity.get_by_id(tombstone.id)
@@ -315,12 +318,12 @@ class TestFavoriteCardDavRoundTrip:
 
 
 # ---------------------------------------------------------------------------
-# acquire_lock — sync is forced on every client request
+# acquire_lock — DAV reads request a background sync
 # ---------------------------------------------------------------------------
 
 
-class TestBackendDiscoveryForcesSync:
-    """Verify backend-backed reads force sync lazily."""
+class TestBackendDiscoveryRequestsSync:
+    """Verify backend-backed reads request sync lazily."""
 
     @patch("silentsuite_bridge.radicale.storage.etesync_for_user")
     @patch("silentsuite_bridge.radicale.storage.start_sync_thread")
@@ -343,9 +346,9 @@ class TestBackendDiscoveryForcesSync:
         with storage.acquire_lock("r", user="test@example.com"):
             list(storage.discover("/test@example.com", depth="1"))
 
-        mock_thread.force_sync.assert_called()
+        mock_thread.request_sync.assert_called_once_with()
         mock_thread.wait_for_sync.assert_not_called()
-        mock_thread.request_sync.assert_not_called()
+        mock_thread.force_sync.assert_not_called()
 
     @patch("silentsuite_bridge.radicale.storage.etesync_for_user")
     @patch("silentsuite_bridge.radicale.storage.start_sync_thread")
@@ -528,6 +531,34 @@ class TestBridgeRights:
 
 class TestDiscover:
     """Test the Storage.discover() method."""
+
+    def test_discovery_skips_book_removed_after_listing(self):
+        from radicale.config import Configuration, DEFAULT_CONFIG_SCHEMA
+
+        storage = Storage(Configuration(DEFAULT_CONFIG_SCHEMA))
+        storage.user = "test@example.com"
+        storage.etesync = MagicMock()
+        removed = MagicMock(uid="removed", col_type="etebase.vcard")
+        kept = MagicMock(uid="kept", col_type="etebase.vcard")
+        storage.etesync.list.return_value = [removed, kept]
+
+        def lookup(uid):
+            if uid == removed.uid:
+                raise DoesNotExist(uid)
+            assert uid == kept.uid
+            return kept
+
+        storage.etesync.get.side_effect = lookup
+        results = list(storage.discover("/test@example.com", depth="1"))
+        assert [result.path for result in results] == [
+            "test@example.com",
+            "test@example.com/kept",
+        ]
+
+        # A corrupt collection is unavailable, not a confirmed removal.
+        storage.etesync.get.side_effect = CollectionIntegrityError("invalid collection")
+        with pytest.raises(CollectionIntegrityError):
+            list(storage.discover("/test@example.com", depth="1"))
 
     @patch("silentsuite_bridge.radicale.storage.etesync_for_user")
     @patch("silentsuite_bridge.radicale.storage.start_sync_thread")
@@ -907,6 +938,36 @@ class TestYearlessBirthdayDowngrade:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("version", ["3.0", "4.0"])
+def test_phone_uris_are_displayed_as_numbers_in_vcard3(mem_db, user, version):
+    # A previous Apple Contacts write can leave a bare tel: URI in a 3.0 card.
+    stored = "\r\n".join([
+        "BEGIN:VCARD", f"VERSION:{version}", "UID:phone", "FN:Synthetic",
+        "item1.TEL;TYPE=CELL;VALUE=uri:tel:+1-202-555-0122",
+        "TEL:TEL:5550102", "TEL:5550103",
+        "TEL;VALUE=uri:tel:+12025550124;ext=32",
+        "TEL;VALUE=uri:sip:demo@example.test", "TEL:tel:(202) 555-0125", "END:VCARD",
+    ])
+    collection, _, item = TestFavoriteCardDavRoundTrip._collection(
+        mem_db, user, stored, uid="phone", href="phone.vcf",
+    )
+    served = collection._get("phone.vcf")
+    card = vobject.readOne(served.serialize())
+    phones = card.contents["tel"]
+    assert card.version.value == "3.0"
+    assert phones[0].group == "item1"
+    assert phones[0].params == {"TYPE": ["CELL"]}
+    assert [line.value for line in phones] == [
+        "+1-202-555-0122", "5550102", "5550103",
+        "tel:+12025550124;ext=32", "sip:demo@example.test", "tel:(202) 555-0125",
+    ]
+    assert phones[3].params["VALUE"] == ["uri"]
+    assert item.content == stored
+    # A cached copy refreshes on the next ordinary change; a served-only ETag
+    # change made Apple Contacts drop an unsent local edit after a 412.
+    assert served.etag == '"etag-favorite"'
+
+
 class TestVCard4PhotoDowngrade:
     """A vCard 4 photo in any form is served to CardDAV clients, never dropped.
 
@@ -1096,3 +1157,22 @@ def test_vcard4_undecodable_base64_photo_keeps_the_contact(mem_db, user):
     assert card.uid.value == "photo-1", "BEHAVIOR: contact still served"
     assert len(card.contents.get("photo", [])) == 1, "BEHAVIOR: one photo in, one photo out"
     assert "ENCODING" not in card.photo.params, "BEHAVIOR: undecodable payload not served as binary"
+
+
+@patch("silentsuite_bridge.radicale.storage.start_sync_thread")
+@patch("silentsuite_bridge.radicale.storage.etesync_for_user")
+@patch("silentsuite_bridge.radicale.storage.resolve_dav_collection_uid")
+def test_connected_calendar_write_resolves_mapped_account(resolve, session, start, mem_db):
+    from radicale.config import Configuration, DEFAULT_CONFIG_SCHEMA
+    from silentsuite_bridge import config, external_dav
+
+    account = "team/alice"
+    principal = config.dav_principal(account)
+    service = MagicMock()
+    service.get.return_value.col_type = config.EXTERNAL_CALENDAR_TYPE
+    session.return_value.__enter__.return_value = (service, False)
+    storage = Storage(Configuration(DEFAULT_CONFIG_SCHEMA))
+    with external_dav.write_request("PUT", f"/{principal}/calendar/event.ics", {}):
+        with storage.acquire_lock("w", user=principal):
+            resolve.assert_called_once_with(account, "calendar")
+            service.get.assert_called_once_with(resolve.return_value)

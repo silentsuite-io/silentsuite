@@ -60,8 +60,8 @@ function SelfHostedAdmin() {
       <div className="flex flex-col gap-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
           <div className="flex items-center gap-2">
-            <span className={`h-2.5 w-2.5 rounded-full ${ok ? 'bg-emerald-500' : status === 'checking' ? 'animate-pulse bg-[rgb(var(--muted))]' : 'bg-red-400'}`} />
-            <span className={`text-xs font-medium ${ok ? 'text-emerald-500' : status === 'checking' ? 'text-[rgb(var(--muted))]' : 'text-red-400'}`}>
+            <span className={`h-2.5 w-2.5 rounded-full ${ok ? 'bg-success-500' : status === 'checking' ? 'animate-pulse bg-[rgb(var(--muted))]' : 'bg-red-400'}`} />
+            <span className={`text-xs font-medium ${ok ? 'text-success-500' : status === 'checking' ? 'text-[rgb(var(--muted))]' : 'text-red-400'}`}>
               {ok ? 'Server responded' : status === 'checking' ? 'Checking...' : 'Server unreachable'}
             </span>
           </div>
@@ -112,7 +112,7 @@ function SelfHostedAdmin() {
         <a href={etebaseAdminUrl} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 transition-colors hover:border-[rgb(var(--primary))]">
           <div className="flex items-center gap-3"><Server className="h-5 w-5 text-[rgb(var(--primary-text))]" /><div><p className="text-sm font-medium text-[rgb(var(--foreground))]">Etebase Admin</p><p className="text-xs text-[rgb(var(--muted))]">Users, collections, server settings</p></div></div><ExternalLink className="h-4 w-4 text-[rgb(var(--muted))]" />
         </a>
-        <a href="https://github.com/silent-suite/silentsuite" target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 transition-colors hover:border-[rgb(var(--primary))]">
+        <a href="https://github.com/silentsuite-io/silentsuite" target="_blank" rel="noopener noreferrer" className="flex items-center justify-between rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 transition-colors hover:border-[rgb(var(--primary))]">
           <div className="flex items-center gap-3"><Globe className="h-5 w-5 text-[rgb(var(--primary-text))]" /><div><p className="text-sm font-medium text-[rgb(var(--foreground))]">Documentation</p><p className="text-xs text-[rgb(var(--muted))]">Setup guides and troubleshooting</p></div></div><ExternalLink className="h-4 w-4 text-[rgb(var(--muted))]" />
         </a>
       </div>

@@ -9,7 +9,7 @@ now refuses the DELETE itself and leaves the collection as it was.
 from etebase import CollectionAccessLevel
 
 from silentsuite_bridge.local_cache import models
-from silentsuite_bridge.radicale import application
+from silentsuite_bridge.radicale import application, storage
 from tests.dav_fixtures import SdkCollection, dav_world  # noqa: F401
 from tests.test_macos_dav_discovery import USERNAME
 
@@ -38,11 +38,16 @@ def test_shared_read_write_collection_delete_is_refused_and_nothing_changes(dav_
 def test_administered_collection_delete_still_works(dav_world):
     row = _seed(dav_world, "own-contacts", CollectionAccessLevel.Admin)
     path = f"/{USERNAME}/own-contacts/"
+    other_id = row.id + 1000
+    storage._RENDERED_UIDS[row.id] = (None, {1: (b"digest", "deleted-uid")})
+    storage._RENDERED_UIDS[other_id] = (None, {2: (b"digest", "kept-uid")})
 
     assert dav_world.request("DELETE", path).status == 200
 
     row = models.CollectionEntity.get_by_id(row.id)
     assert row.deleted and row.dirty
+    # The deleted collection's plaintext UIDs leave memory; other collections keep theirs.
+    assert set(storage._RENDERED_UIDS) == {other_id}
     assert dav_world.request("PROPFIND", path, PROPS).status == 404
 
 

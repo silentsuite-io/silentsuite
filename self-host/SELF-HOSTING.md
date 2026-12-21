@@ -29,7 +29,7 @@ You provide your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) to
 
 | Service | Image | Role |
 |---------|-------|------|
-| **SilentSuite Server** | `ghcr.io/silent-suite/silentsuite-server`, pinned to the immutable OCI index digest of the release you installed | Sync server (Etebase protocol). All data is E2E encrypted. |
+| **SilentSuite Server** | The repository in `server-image.json`, pinned to the immutable OCI index digest of the release you installed | Sync server (Etebase protocol). All data is E2E encrypted. |
 | **PostgreSQL** | `postgres`, pinned to the immutable OCI index digest in the installed release bundle | Database for encrypted sync data and user accounts. Existing installations keep the digest in their installed Compose file. |
 
 ## Prerequisites
@@ -71,7 +71,7 @@ transit and any inconsistency between the bundle, its sidecar, and the manifest
 replaced: the checksum lives on the same release as the bundle, so a repository
 administrator can replace both together. GitHub's immutable-releases feature,
 which would close that gap, is not in use yet — see
-[issue #682](https://github.com/silent-suite/silentsuite/issues/682).
+[issue #682](https://github.com/silentsuite-io/silentsuite/issues/682).
 
 **Who verifies what about the image.** The two checks are different, and neither
 is the other:
@@ -91,7 +91,7 @@ what the manifest records.
 
 `docker-compose.yml` contains no *server* image digest. It reads
 `SILENTSUITE_SERVER_IMAGE` from `.env`, which the installer writes as
-`ghcr.io/silent-suite/silentsuite-server@sha256:<index digest>` only after every
+`<imageRepository>@<indexDigest>` only after every
 check above has passed. A mutable `:version` tag is used to *find* a release,
 never to decide what runs.
 
@@ -106,7 +106,7 @@ unpins the database.
 ## Quick Start
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/silent-suite/silentsuite/main/self-host/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh | bash
 ```
 
 The installer will:
@@ -146,7 +146,7 @@ To pin to a specific SilentSuite release rather than the latest:
 
 ```bash
 # Curl-pipe style (env var):
-curl -fsSL https://raw.githubusercontent.com/silent-suite/silentsuite/main/self-host/install.sh | SILENTSUITE_VERSION=v0.1.0-beta bash
+curl -fsSL https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh | SILENTSUITE_VERSION=v0.1.0-beta bash
 
 # Locally cloned style (CLI flag):
 bash install.sh --version v0.1.0-beta
@@ -179,7 +179,7 @@ single atomic `mkdir` only after every check it performs has passed.
 ## Dokploy
 
 If you run [Dokploy](https://dokploy.com), you can deploy SilentSuite as a Compose service from the
-blueprint in [`self-host/dokploy/`](https://github.com/silent-suite/silentsuite/blob/main/self-host/dokploy/README.md). Dokploy generates the secrets and provides the
+blueprint in [`self-host/dokploy/`](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/dokploy/README.md). Dokploy generates the secrets and provides the
 HTTPS certificate. Switch the domain to HTTPS before the first signup. The package README covers
 install, the first account, backup and restore, and updates.
 
@@ -193,9 +193,9 @@ install, the first account, backup and restore, and updates.
 > image check you would otherwise be skipping.
 
 1. **Download and verify the release bundle** (replace `vX.Y.Z` with the release
-   you want, from [the releases page](https://github.com/silent-suite/silentsuite/releases)):
+   you want, from [the releases page](https://github.com/silentsuite-io/silentsuite/releases)):
    ```bash
-   BASE=https://github.com/silent-suite/silentsuite/releases/download/vX.Y.Z
+   BASE=https://github.com/silentsuite-io/silentsuite/releases/download/vX.Y.Z
    curl -fLO "$BASE/silentsuite-self-host-vX.Y.Z.tar.gz"
    curl -fLO "$BASE/silentsuite-self-host-vX.Y.Z.tar.gz.sha256"
    curl -fLO "$BASE/server-image.json"
@@ -231,10 +231,12 @@ install, the first account, backup and restore, and updates.
    cp .env.example .env
    ```
 
-4. **Pin the server image.** Read `indexDigest` out of the bundled
-   `server-image.json` and put it in `.env`:
-   ```bash
-   SILENTSUITE_SERVER_IMAGE=ghcr.io/silent-suite/silentsuite-server@sha256:<indexDigest>
+4. **Pin the server image.** In the verified bundle, read `imageRepository` and
+   `indexDigest` from `server-image.json`. Join the two values with `@`. The
+   digest already includes `sha256:`. Set the following in both your shell
+   and `.env`, replacing the placeholders with those exact values.
+   ```text
+   SILENTSUITE_SERVER_IMAGE=<imageRepository>@<indexDigest>
    ```
    Compose has no default for this value and will refuse to start without it.
    Then confirm the registry really serves that image, for your architecture,
@@ -442,31 +444,63 @@ SilentSuite versions — the digest in `.env` is immutable by design.
 
 ## Upgrading to a new version
 
-**Cross-version upgrading is not supplied yet.** This release ships the
-installer, the immutable release image identity, and the version-matched
-bundle; a version-aware updater that moves an existing installation from one
-release to the next is deliberately deferred to a follow-up change.
+The updater supports standard Compose installations from `v0.5.21-beta.2`,
+`v0.5.22-beta`, `v0.5.23-beta`, and later compatible releases. It requires
+Docker Compose v2, `jq`, and `flock`. The two named volumes and the installer’s
+optional proxy override are supported. A custom Compose file, a changed
+PostgreSQL image, and a server key stored outside `/data` are refused before
+sync is interrupted.
 
-Re-running `install.sh` is **not** the upgrade path. It refuses to touch an
-existing installation, because regenerating credentials and restarting a stack
-without backing up its data is not a safe upgrade — and nothing in this release
-migrates an installed version for you.
-
-`./update.sh` restarts the version you already have (above); it does not change
-versions. Until a supported updater ships, do not attempt a cross-version move
-by hand on an installation whose data you care about.
-
-You can still inspect a newer release safely without touching your
-installation, because staging only writes into a new directory:
+If your installed updater already supports `upgrade`, choose a newer published
+release and run this from your installation directory. Replace `vX.Y.Z` with
+that release’s tag.
 
 ```bash
-bash ./install.sh --version vX.Y.Z --stage-only "./silentsuite-vX.Y.Z"
+./update.sh upgrade --version vX.Y.Z
 ```
 
-Stage-only verifies the release tag, manifest, checksum sidecar, and archive
-contents. It does not verify the live registry image, install anything, or
-start a container, and it writes only into a directory that did not exist
-before you ran it.
+An updater from a release that does not yet pass the multi-factor
+authentication settings to the server refuses a target that does, with “The
+target changes the installed Compose services or resource bindings.” It stops
+before taking sync offline. Run that one upgrade with the staged steps below;
+later upgrades can use the command above.
+
+When upgrading from `v0.5.21-beta.2`, `v0.5.22-beta` or `v0.5.23-beta`,
+skip `v0.5.24-beta`. Its server runs under a different numeric user and cannot
+read the existing private key. Choose a later release that includes the volume
+ownership fix. If a previous attempt left your stack stopped in the migration
+phase, follow the fresh-volume recovery steps below using that attempt's backup.
+
+For your first upgrade from an older supported release, use its installer to
+stage a published target that includes the new updater. The sibling directory
+must be new. Run the updater from the staged release.
+
+```bash
+bash ./install.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
+bash ../silentsuite-vX.Y.Z/update.sh upgrade --install-dir "$PWD"
+```
+
+If staging stops with a message that the release is a draft or is missing files,
+run the same command again. Older installers sometimes misread the release
+details, and nothing is changed until every check passes.
+
+Stage-only checks the tag, manifest, checksum and archive. The upgrade verifies
+the published releases and registry images again before stopping the server.
+Re-running `install.sh` in install mode is not the upgrade path. If your
+installer says the bundle “does not pin PostgreSQL to the expected immutable
+digest,” the shipped installer uses an older PostgreSQL pin and this procedure
+cannot upgrade that installation.
+
+The updater prints the source and target versions, Compose project and private
+backup path before it takes sync offline. It preserves your PostgreSQL and server
+data volumes, server key, credentials and proxy settings. Allow time for the
+backup, migrations and health checks. Keep other maintenance commands, direct
+Docker operations and configuration edits paused until the upgrade finishes.
+Do not edit the digest in `.env` by hand.
+
+If interrupted, repeat the same upgrade command. It resumes the original server
+if the target had not started. If the target may have run a migration, the
+updater instead points you to the private backup and recovery instructions.
 
 ## Health Checks
 
@@ -481,6 +515,62 @@ The advanced Django admin panel is disabled by default in self-host installs (`E
 To delete a user, enable the panel, log in with `SUPER_USER` and `SUPER_PASS`, open **Users**, delete the app account, then set `ETEBASE_DISABLE_DJANGO_ADMIN=true` again and recreate the server container. Deleting an app account removes it and its collections from the database. See [Admin Dashboard](https://docs.silentsuite.io/self-hosting/admin-dashboard) for the full steps.
 
 ## Backup and Recovery
+
+### Recover an interrupted upgrade in fresh volumes
+
+Use this after the updater reports that the target may have changed the database.
+Keep the interrupted installation stopped and preserve its original volumes.
+Use a separate, clean Docker host. Copy the private backup and the saved
+`source` release directory printed by the updater to that host over a secure
+channel. The backup contains credentials and the original server key.
+
+Set these three paths to existing private copies of the backup and source, and
+to a new installation directory. Run the entire block in Bash. It uses the
+original image pins and creates a separate Compose project with fresh volumes.
+
+```bash
+set -euo pipefail
+BACKUP=/absolute/path/to/backup
+SOURCE=/absolute/path/to/source
+RECOVERY=/absolute/path/to/new-recovery-install
+PROJECT=silentsuite-recovery
+
+bash "$SOURCE/backup.sh" verify "$BACKUP"
+for volume in "${PROJECT}_pgdata" "${PROJECT}_server_data"; do
+  if docker volume inspect "$volume" >/dev/null 2>&1; then
+    echo "Recovery volume already exists: $volume" >&2
+    exit 1
+  fi
+done
+for container in silentsuite-postgres silentsuite-server; do
+  if docker container inspect "$container" >/dev/null 2>&1; then
+    echo "Recovery requires a clean Docker host." >&2
+    exit 1
+  fi
+done
+umask 077
+mkdir -m 700 -- "$RECOVERY"
+for file in .env.example SELF-HOSTING.md backup.sh close-signups.sh docker-compose.yml install.sh server-image.json success.html update.sh verify.sh; do
+  cp -p -- "$SOURCE/$file" "$RECOVERY/$file"
+done
+cmp -s "$SOURCE/server-image.json" "$BACKUP/server-image.json"
+cmp -s "$SOURCE/docker-compose.yml" "$BACKUP/docker-compose.yml"
+cp -p -- "$BACKUP/.env" "$BACKUP/etebase-server.ini" "$RECOVERY/"
+chmod 644 "$RECOVERY/etebase-server.ini"
+cd -- "$RECOVERY"
+compose=(docker compose --project-directory "$RECOVERY" --env-file "$RECOVERY/.env" -f "$RECOVERY/docker-compose.yml" -p "$PROJECT")
+"${compose[@]}" pull
+"${compose[@]}" up --wait postgres
+"${compose[@]}" exec -T postgres sh -ec 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 --single-transaction' < "$BACKUP/database.sql"
+"${compose[@]}" run --rm --no-deps -T --user 0:0 --entrypoint tar server -xzpf - -C /data < "$BACKUP/server-data.tar.gz"
+"${compose[@]}" up --wait --no-deps server
+```
+
+Check that an existing account can sign in and read its synced data. If you use
+a Docker reverse proxy, reconnect it on the recovery host and update the trusted
+proxy setting for that host. Point your sync domain at the recovery instance
+after verification. Keep the interrupted installation and backup until you have
+confirmed recovery.
 
 ### Never type a volume name from documentation
 
@@ -584,9 +674,9 @@ docker compose up -d --force-recreate server
 - Check that `DATABASE_PASSWORD` in `.env` matches the original value (after first run, change the password inside PostgreSQL; recreating the database volume would destroy every account and sync row)
 
 ### Server won't start: SILENTSUITE_SERVER_IMAGE is not set
-Compose refuses to start without a verified image digest. Copy `indexDigest`
-from `server-image.json` in your install directory into `.env` as
-`SILENTSUITE_SERVER_IMAGE=ghcr.io/silent-suite/silentsuite-server@sha256:...`,
+Compose refuses to start without a verified image digest. Use both fields
+from the verified `server-image.json` in your install directory to set
+`SILENTSUITE_SERVER_IMAGE=<imageRepository>@<indexDigest>` in `.env`,
 or re-install into a fresh directory from a published release.
 
 ### Stopping the stack
@@ -601,33 +691,33 @@ unsure about.
 
 ## StartOS (Start9)
 
-A StartOS package lives in [`self-host/startos/`](https://github.com/silent-suite/silentsuite/tree/main/self-host/startos). It runs the same released
+A StartOS package lives in [`self-host/startos/`](https://github.com/silentsuite-io/silentsuite/tree/main/self-host/startos). It runs the same released
 server and web images, generates its own installation password and database password, and
 uses StartOS backups (a PostgreSQL dump plus the server data). On StartOS, open the
 **Show Installation Password** action, then sign up at the service's `https://` address.
 The Android app needs a public domain on that address, because it only trusts publicly
 issued certificates. The package is built and smoke-tested in CI. It has not been tested on
 a StartOS server yet and is not in the Start9 registry. See
-[`self-host/startos/instructions.md`](https://github.com/silent-suite/silentsuite/blob/main/self-host/startos/instructions.md).
+[`self-host/startos/instructions.md`](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/startos/instructions.md).
 
 ## Security Notes
 
 - PostgreSQL is only accessible within the Docker network (not exposed to the host)
 - Docker publishes the server port on host loopback only: `127.0.0.1:${SERVER_PORT:-3735}:3735`. Do not change this to `0.0.0.0` unless you put the server behind your own network firewall or proxy controls.
-- All sync traffic is end-to-end encrypted. The server never sees your plaintext data.
+- Sync is end-to-end encrypted by default. With [External sharing](https://docs.silentsuite.io/user-guide/external-sharing), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 - The server image is selected by an immutable digest, never by a mutable tag, so the bytes you verified at install time are the bytes that keep running.
 - Built on the [Etebase protocol](https://docs.etebase.com), an open standard for E2E encrypted data sync.
 
 ## CasaOS and ZimaOS
 
-A package for the CasaOS / ZimaOS app store lives in the repository's [`self-host/casaos/` folder](https://github.com/silent-suite/silentsuite/blob/main/self-host/casaos/README.md). It runs
+A package for the CasaOS / ZimaOS app store lives in the repository's [`self-host/casaos/` folder](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/casaos/README.md). It runs
 the web app and the sync server together on one port, makes its own credentials on first
 start, and needs your own HTTPS proxy or tunnel before sign-up works. Its backup is a copy of
 the stopped app's folder, described in that README. The `backup.sh` helper in this guide is for the installer stack only.
 
 ## YunoHost
 
-A YunoHost package lives in [`self-host/yunohost/silentsuite_ynh`](https://github.com/silent-suite/silentsuite/tree/main/self-host/yunohost/silentsuite_ynh) in the source repository (it is not part of this release bundle). It installs the published server and web images without Docker: each image is downloaded by its pinned digest, unpacked, and run under systemd. It needs a whole domain or subdomain with a trusted certificate, and is amd64 only for now. It is not in the YunoHost catalogue yet; install it from a local copy with `yunohost app install ./silentsuite_ynh`. The package's `doc/ADMIN.md` explains the installation password and which paths bypass the YunoHost login.
+A YunoHost package lives in [`self-host/yunohost/silentsuite_ynh`](https://github.com/silentsuite-io/silentsuite/tree/main/self-host/yunohost/silentsuite_ynh) in the source repository (it is not part of this release bundle). It installs the published server and web images without Docker: each image is downloaded by its pinned digest, unpacked, and run under systemd. It needs a whole domain or subdomain with a trusted certificate, and is amd64 only for now. It is not in the YunoHost catalogue yet; install it from a local copy with `yunohost app install ./silentsuite_ynh`. The package's `doc/ADMIN.md` explains the installation password and which paths bypass the YunoHost login.
 
 ## Full Documentation
 

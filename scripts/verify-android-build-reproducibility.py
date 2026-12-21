@@ -31,10 +31,14 @@ than only a verdict, because "which 8 of 2517" is the whole diagnosis.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Iterable
 import hashlib
 import json
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +51,7 @@ SIGNATURE_ENTRY = re.compile(
 # the APK Signing Block, between the last entry and the central directory. The
 # block's magic is the only way to see it without parsing the whole container.
 APK_SIGNING_BLOCK_MAGIC = b"APK Sig Block 42"
+WEB_NOTICES = {"LICENSE-AGPL-3.0.txt", "OFL.txt", "THIRD-PARTY-NOTICES.txt"}
 
 
 @dataclass(frozen=True)
@@ -142,10 +147,129 @@ def compare(reference: Archive, candidate: Archive) -> tuple[list[str], int, int
     return differences, matched, total
 
 
+def read_web_bundle(root: Path) -> dict[str, bytes]:
+    files = {path.relative_to(root).as_posix(): path.read_bytes()
+             for path in root.rglob("*") if path.is_file()}
+    try:
+        manifest = json.loads(files["manifest.json"])
+        expected = {"manifest.json", *WEB_NOTICES}
+        for entry in manifest["files"].values():
+            name = entry["asset"]
+            digest = entry["sha256"]
+            if not re.fullmatch(r"[0-9a-f]{64}", digest) or not re.fullmatch(rf"files/{digest}\.[a-z0-9]+", name):
+                raise ValueError(f"invalid manifest asset {name}")
+            if hashlib.sha256(files[name]).hexdigest() != digest:
+                raise ValueError(f"{name} does not match the manifest digest")
+            expected.add(name)
+        if expected != set(files) or not manifest["files"] or not all(files[name] for name in WEB_NOTICES):
+            raise ValueError("bundle inventory or notices do not match the manifest contract")
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise ValueError(f"invalid web bundle at {root}: {exc}") from exc
+    return files
+
+
+def compare_packaged_web_bundle(path: Path, expected: dict[str, bytes]) -> list[str]:
+    prefix = "base/assets/webapp/" if path.suffix == ".aab" else "assets/webapp/"
+    actual = {}
+    differences = []
+    with zipfile.ZipFile(path) as archive:
+        for info in archive.infolist():
+            if not info.filename.startswith(prefix) or info.is_dir():
+                continue
+            name = info.filename.removeprefix(prefix)
+            if name in actual:
+                differences.append(f"{path}: duplicate {prefix}{name}")
+            actual[name] = archive.read(info)
+    for name in sorted(expected.keys() | actual.keys()):
+        if expected.get(name) != actual.get(name):
+            differences.append(f"{path}: {prefix}{name} differs from the built web bundle or is missing")
+    return differences
+
+
+WEB_HOME_FLAG_CLASS = "  Class descriptor  : 'Lio/silentsuite/sync/ui/webapp/WebHomeBuildFlag;'"
+WEB_HOME_FLAG_METHOD = "      name          : 'compiledEnabled'"
+WEB_HOME_FLAG_TYPE = "      type          : '()Z'"
+DEX_INSTRUCTION = re.compile(r"^[0-9a-f]+: [0-9a-f. ]+\|[0-9a-f]+: (.*)$")
+BOOLEAN_CONSTANT = re.compile(r"const/(?:4|16) (v[0-9]+), #int ([01])(?: // #[0-9a-f]+)?")
+
+
+def compiled_web_home_values(lines: Iterable[str]) -> list[bool]:
+    """Read the kept static Boolean accessor from the SDK dexdump disassembly."""
+    in_class = False
+    classes = 0
+    methods: list[list[str]] = []
+    method: list[str] | None = None
+    for raw_line in lines:
+        line = raw_line.rstrip("\r\n")
+        if line.startswith("  Class descriptor"):
+            in_class = line == WEB_HOME_FLAG_CLASS
+            classes += int(in_class)
+            method = None
+        elif in_class and line.startswith("      name"):
+            method = [] if line == WEB_HOME_FLAG_METHOD else None
+            if method is not None:
+                methods.append(method)
+        elif method is not None:
+            if line == WEB_HOME_FLAG_TYPE or line == "      catches       : (none)":
+                method.append(line)
+            instruction = DEX_INSTRUCTION.fullmatch(line)
+            if instruction:
+                method.append(instruction[1])
+
+    if classes != len(methods):
+        raise ValueError("missing or duplicate web home flag method")
+    values = []
+    for method in methods:
+        if len(method) != 4 or method[0] != WEB_HOME_FLAG_TYPE or method[3] != "      catches       : (none)":
+            raise ValueError("unexpected web home flag method layout")
+        constant = BOOLEAN_CONSTANT.fullmatch(method[1])
+        if not constant or method[2] != f"return {constant[1]}":
+            raise ValueError("web home flag must return a Boolean constant")
+        values.append(constant[2] == "1")
+    return values
+
+
+def check_web_home_enabled(package: Path, dexdump: Path) -> str | None:
+    directory = "base/dex/" if package.suffix == ".aab" else ""
+    dex_entry = re.compile(re.escape(directory) + r"classes[0-9]*\.dex")
+    try:
+        with zipfile.ZipFile(package) as archive, tempfile.TemporaryDirectory() as workdir:
+            dex_files = [entry for entry in archive.infolist() if dex_entry.fullmatch(entry.filename)]
+            if not dex_files or len({entry.filename for entry in dex_files}) != len(dex_files):
+                raise ValueError("missing or duplicate DEX entries")
+            dex_path = Path(workdir) / "classes.dex"
+            values = []
+            for entry in dex_files:
+                with archive.open(entry) as source, dex_path.open("wb") as target:
+                    shutil.copyfileobj(source, target)
+                with subprocess.Popen(
+                    [str(dexdump), "-d", str(dex_path)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    encoding="utf-8",
+                    errors="replace",
+                ) as dump:
+                    values.extend(compiled_web_home_values(dump.stdout))
+                    if dump.wait() != 0:
+                        raise ValueError("dexdump failed")
+            if values != [True]:
+                raise ValueError("expected exactly one compiled web home flag with value true")
+    except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        return f"{package}: {exc}"
+    print(f"{package}: compiled web home flag is true")
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reference", type=Path, required=True, help="Baseline APK")
-    parser.add_argument("--candidate", type=Path, required=True, help="Independently rebuilt APK")
+    parser.add_argument("--reference", type=Path, help="Baseline APK")
+    parser.add_argument("--candidate", type=Path, help="Independently rebuilt APK")
+    parser.add_argument("--web-bundle", type=Path, help="Generated webapp directory used to verify package entries")
+    parser.add_argument("--aab", type=Path, help="Release AAB to compare with both APKs and the independent web bundle")
+    parser.add_argument("--check-web-assets", type=Path, nargs="+", help="Check web assets only in these APKs and AABs")
+    parser.add_argument("--check-web-home-enabled", type=Path, metavar="DEXDUMP",
+                        help="Use this SDK dexdump to require the compiled flag on in release packages "
+                             "(web home ships; users opt in under Settings > Experimental)")
     parser.add_argument("--report", type=Path, help="Write a JSON verdict here")
     parser.add_argument(
         "--max-reported",
@@ -155,10 +279,41 @@ def main() -> int:
     )
     arguments = parser.parse_args()
 
+    if arguments.check_web_assets:
+        if not arguments.web_bundle or any((arguments.reference, arguments.candidate, arguments.aab, arguments.report)):
+            parser.error("--check-web-assets requires --web-bundle and cannot be combined with APK comparison")
+    elif not arguments.reference or not arguments.candidate or bool(arguments.aab) != bool(arguments.web_bundle):
+        parser.error("APK comparison requires --reference and --candidate, with --aab and --web-bundle together")
+
+    web_differences = []
+    if arguments.check_web_home_enabled:
+        if not arguments.aab and not arguments.check_web_assets:
+            parser.error("--check-web-home-enabled requires an APK/AAB packaging check")
+        packages = arguments.check_web_assets or [arguments.reference, arguments.candidate, arguments.aab]
+        for package in packages:
+            difference = check_web_home_enabled(package, arguments.check_web_home_enabled)
+            if difference:
+                web_differences.append(difference)
+    if arguments.web_bundle:
+        packages = arguments.check_web_assets or [arguments.reference, arguments.candidate, arguments.aab]
+        try:
+            bundle = read_web_bundle(arguments.web_bundle)
+            for package in packages:
+                web_differences.extend(compare_packaged_web_bundle(package, bundle))
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            web_differences.append(str(exc))
+        if not web_differences:
+            print(f"Web bundle verified: {len(bundle)} entries match in {len(packages)} packages")
+    if arguments.check_web_assets:
+        for difference in web_differences:
+            print(difference, file=sys.stderr)
+        return int(bool(web_differences))
+
     reference = read_archive(arguments.reference)
     candidate = read_archive(arguments.candidate)
 
     differences, matched, total = compare(reference, candidate)
+    differences.extend(web_differences)
 
     # Two unsigned builds have nothing legitimate to differ by. Only when a
     # signature is involved does the container carry bytes this contract does

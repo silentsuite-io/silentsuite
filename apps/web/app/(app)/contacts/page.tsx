@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import {
   Search, ArrowLeft, Phone, Mail, MapPin, Building2, Cake,
-  StickyNote, User, WifiOff, Plus, Trash2, X, Pencil, Camera, BookUser, List, Folder, Tag, Star,
+  StickyNote, User, WifiOff, Plus, Trash2, X, Pencil, Camera, BookUser, List, Folder, Tag, Star, Map as MapIcon,
 } from 'lucide-react'
+import { NoteContactLinkRow, UnavailableNoteContactLinkRow } from '@/app/components/NoteContactLinkRow'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
 import {
   beginContactPhoto,
@@ -16,44 +17,48 @@ import {
   releaseContactOwnerWhenSettled,
   setContactFieldDraft,
   useContactStore,
+  type CreateContactResult,
 } from '@/app/stores/use-contact-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
+import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
+import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useLinkedNotes, useNoteContactLinkStore } from '@/app/stores/use-note-contact-link-store'
+import { useNotebookStore } from '@/app/stores/use-notebook-store'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
+import { formatDate } from '@/app/lib/date'
+import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { isSnapshotApplied, useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
+import { showSuccessToast } from '@/app/stores/use-toast-store'
 import { ContactsEmptyState, SearchEmptyState, ContactDetailEmptyState } from '@/app/components/empty-state'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
+import { IOSShareContact } from './ios-share-contact'
+import { isIOSStore } from '@/app/lib/ios-store'
+import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { canWriteCollection, defaultWritableListId } from '@/app/lib/collection-access'
+import { CountrySuggestion } from '@/app/components/CountrySuggestion'
+import { ContactsMap } from '@/app/components/ContactsMap'
+import { getInitials, isEmbeddedPhoto, nameColor } from '@/app/lib/contact-avatar'
+import { useContactsMapMode } from '@/app/hooks/use-contacts-map-mode'
+import { ReportFailureLink } from '@/app/components/report-failure-link'
+import { MoreContactFields } from './MoreContactFields'
+import { extendedRows } from './contact-fields'
 import type { Contact } from '@silentsuite/core'
 
 // ── Helpers ──
 
-function getInitials(contact: Contact): string {
-  const { given, family } = contact.name
-  if (given && family) return `${given[0]}${family[0]}`.toUpperCase()
-  if (given) return given[0]!.toUpperCase()
-  if (family) return family[0]!.toUpperCase()
-  const parts = contact.displayName.trim().split(/\s+/)
-  if (parts.length >= 2) return `${parts[0]![0]}${parts[parts.length - 1]![0]}`.toUpperCase()
-  if (parts[0]) return parts[0][0]!.toUpperCase()
-  return '?'
-}
+const UNNAMED_CONTACT = 'Unnamed Contact'
 
-function nameColor(name: string): string {
-  let hash = 0
-  for (let i = 0; i < name.length; i++) {
-    hash = name.charCodeAt(i) + ((hash << 5) - hash)
-  }
-  const colors = [
-    'bg-emerald-600', 'bg-blue-600', 'bg-purple-600', 'bg-pink-600',
-    'bg-amber-600', 'bg-cyan-600', 'bg-rose-600', 'bg-indigo-600',
-  ]
-  return colors[Math.abs(hash) % colors.length]!
+function personalDisplayName(given: string, family: string): string {
+  return [given.trim(), family.trim()].filter(Boolean).join(' ')
 }
 
 // Family name, then given name, then display name, so "Dr. Ada Lovelace" files under L.
@@ -65,7 +70,7 @@ function sortContacts(contacts: Contact[]): Contact[] {
     const display = c.displayName.trim()
     return [family || given || display, family ? given : '', display]
   }
-  const compare = (x: string, y: string) => x.localeCompare(y, undefined, { sensitivity: 'base' })
+  const compare = new Intl.Collator(undefined, { sensitivity: 'base' }).compare
   return [...contacts].sort((a, b) => {
     const ka = keys(a)
     const kb = keys(b)
@@ -112,10 +117,6 @@ async function processContactPhoto(file: File): Promise<string> {
 
 // ── ContactAvatar ──
 
-function isEmbeddedPhoto(photoUrl: Contact['photoUrl']): photoUrl is string {
-  return !!photoUrl && /^(data:image\/|blob:)/i.test(photoUrl)
-}
-
 function ContactAvatar({
   contact,
   size = 'md',
@@ -142,16 +143,7 @@ function ContactAvatar({
     )
   }
 
-  const initials = (() => {
-    const { given, family } = contact.name
-    if (given && family) return `${given[0]}${family[0]}`.toUpperCase()
-    if (given) return given[0]!.toUpperCase()
-    if (family) return family[0]!.toUpperCase()
-    const parts = contact.displayName.trim().split(/\s+/)
-    if (parts.length >= 2) return `${parts[0]![0]}${parts[parts.length - 1]![0]}`.toUpperCase()
-    if (parts[0]) return parts[0][0]!.toUpperCase()
-    return '?'
-  })()
+  const initials = getInitials(contact)
 
   return (
     <div
@@ -162,13 +154,34 @@ function ContactAvatar({
   )
 }
 
-const PHONE_TYPES = ['cell', 'home', 'work', 'other']
+const PHONE_TYPES = ['cell', 'home', 'work', 'voice', 'fax', 'home,fax', 'work,fax', 'pager', 'text', 'video', 'textphone', 'callback', 'main', 'car', 'msg', 'bbs', 'modem', 'isdn', 'pcs', 'other']
 const EMAIL_TYPES = ['home', 'work', 'other']
 const ADDRESS_TYPES = ['home', 'work', 'other']
+// Types with a ContactsPage label; any other type from a synced card shows as stored.
+const TYPE_LABEL_KEYS: Record<string, string> = { cell: 'typeCell', home: 'typeHome', work: 'typeWork', other: 'typeOther',
+  voice: 'typeVoice', fax: 'typeFax', 'home,fax': 'typeHomeFax', 'work,fax': 'typeWorkFax',
+  pager: 'typePager', text: 'typeText', video: 'typeVideo', textphone: 'typeTextphone',
+  callback: 'typeCallback', main: 'typeMain', car: 'typeCar', msg: 'typeMsg',
+  bbs: 'typeBbs', modem: 'typeModem', isdn: 'typeIsdn', pcs: 'typePcs',
+}
+
+function useTypeLabel() {
+  const t = useTranslations('ContactsPage')
+  return useCallback((type: string) => (Object.hasOwn(TYPE_LABEL_KEYS, type) ? t(TYPE_LABEL_KEYS[type]) : null), [t])
+}
+
+function useFavoriteLabel() {
+  const t = useTranslations('ContactsPage')
+  return useCallback(
+    (contact: Contact) => (contact.favorite ? t('removeFavorite', { name: contact.displayName }) : t('addFavorite', { name: contact.displayName })),
+    [t],
+  )
+}
 
 // ── SearchBar ──
 
 function SearchBar() {
+  const t = useTranslations('ContactsWorkspace')
   const searchQuery = useContactStore((s) => s.searchQuery)
   const setSearchQuery = useContactStore((s) => s.setSearchQuery)
   const [localQuery, setLocalQuery] = useState(searchQuery)
@@ -191,8 +204,8 @@ function SearchBar() {
         type="text"
         value={localQuery}
         onChange={handleChange}
-        placeholder="Search contacts..."
-        aria-label="Search contacts"
+        placeholder={t('searchPlaceholder')}
+        aria-label={t('search')}
         className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-9 pr-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
       />
     </div>
@@ -216,6 +229,7 @@ function ContactListItem({
 }) {
   const primaryEmail = contact.emails[0]?.value ?? ''
   const primaryPhone = contact.phones[0]?.value ?? ''
+  const favoriteLabel = useFavoriteLabel()
 
   return (
     <div
@@ -240,8 +254,8 @@ function ContactListItem({
         type="button"
         onClick={onToggleFavorite}
         disabled={!canFavorite}
-        aria-label={`${contact.favorite ? 'Remove' : 'Add'} ${contact.displayName} ${contact.favorite ? 'from' : 'to'} favorites`}
-        className="touch-target shrink-0 rounded-md text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+        aria-label={favoriteLabel(contact)}
+        className="touch-target shrink-0 rounded-md text-amber-800 dark:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
       >
         <Star className={`h-5 w-5 ${contact.favorite ? 'fill-current' : ''}`} />
       </button>
@@ -260,6 +274,7 @@ function TypeSelector({
   options: string[]
   onChange: (v: string) => void
 }) {
+  const typeLabel = useTypeLabel()
   return (
     <select
       value={value}
@@ -268,7 +283,7 @@ function TypeSelector({
     >
       {(options.includes(value) ? options : [value, ...options]).map((o) => (
         <option key={o} value={o}>
-          {o.charAt(0).toUpperCase() + o.slice(1)}
+          {typeLabel(o) ?? o.charAt(0).toUpperCase() + o.slice(1)}
         </option>
       ))}
     </select>
@@ -278,9 +293,11 @@ function TypeSelector({
 // ── ContactForm (New Contact modal) ──
 
 function ContactForm({
+  accountEpoch,
   onClose,
   onSaved,
 }: {
+  accountEpoch: number
   onClose: () => void
   onSaved: (id: string) => void
 }) {
@@ -290,20 +307,37 @@ function ContactForm({
   const activeListId = useContactListStore((s) => s.activeListId)
   const photoInputRef = useRef<HTMLInputElement>(null)
   const modalRef = useRef<HTMLDivElement>(null)
+  const mounted = useRef(false)
+  const submitting = useRef(false)
+  const retrySave = useRef<(() => Promise<CreateContactResult>) | null>(null)
   const [nameError, setNameError] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saveProblem, setSaveProblem] = useState<'rejected' | 'uncertain' | null>(null)
+  const fieldsLocked = saving || saveProblem === 'uncertain'
   const t = useTranslations('Labels')
+  const ct = useTranslations('ContactsPage')
+  const workspace = useTranslations('ContactsWorkspace')
 
   // Focus trap: keep Tab cycling within the modal
   useFocusTrap(modalRef)
 
-  // Close on Escape key
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  const close = useCallback(() => {
+    if (!submitting.current) onClose()
+  }, [onClose])
+  useAndroidOverlayBack(true, close, !saving)
+
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close()
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [onClose])
+  }, [close])
 
   // Only address books the account may write to are offered, and the default is one of them.
   const writableLists = useMemo(() => contactLists.filter(canWriteCollection), [contactLists])
@@ -314,10 +348,13 @@ function ContactForm({
   const canWrite = canWriteAccount && listWritable
 
   useEffect(() => {
-    if (!defaultListId || writableLists.some((list) => list.id === selectedListId)) return
+    if (saving || saveProblem || !defaultListId || writableLists.some((list) => list.id === selectedListId)) return
     setSelectedListId(defaultListId)
-  }, [writableLists, defaultListId, selectedListId])
+  }, [saving, saveProblem, writableLists, defaultListId, selectedListId])
   const [given, setGiven] = useState('')
+  const [additional, setAdditional] = useState('')
+  const [departments, setDepartments] = useState<string[]>([])
+  const [unknownProperties, setUnknownProperties] = useState<string[]>([])
   const [family, setFamily] = useState('')
   const [prefix, setPrefix] = useState('')
   const [suffix, setSuffix] = useState('')
@@ -334,34 +371,38 @@ function ContactForm({
   const [birthday, setBirthday] = useState('')
   const [notes, setNotes] = useState('')
   const [categories, setCategories] = useState<string[]>([])
+  const displayName = personalDisplayName(given, family) || organization.trim()
+  const hasDisplayName = Boolean(displayName)
 
   const handlePhotoChange = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     try {
       const dataUrl = await processContactPhoto(file)
-      setPhotoUrl(dataUrl)
+      if (mounted.current && isCurrentAccountEpoch(accountEpoch) && !submitting.current && !retrySave.current) setPhotoUrl(dataUrl)
     } catch (err) {
       console.error('[contacts] Failed to process photo', getSafeErrorDetails(err))
     }
     // Reset so the same file can be re-selected
     e.target.value = ''
-  }, [])
+  }, [accountEpoch])
 
-  const handleSubmit = useCallback(
-    async (e: React.FormEvent) => {
-      e.preventDefault()
-      if (!canWrite) return
-      const displayName = [given, family].filter(Boolean).join(' ') || 'Unnamed Contact'
-      let contact
-      try {
-        // Published only once its item is committed, in the account it was created in.
-        contact = await createContact({
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    const ownsForm = () => mounted.current && isCurrentAccountEpoch(accountEpoch)
+    if (!ownsForm() || submitting.current || !canWrite || !hasDisplayName) return
+    submitting.current = true
+    setSaving(true)
+    let accepted = false
+    try {
+      const result = await (retrySave.current ? retrySave.current() : createContact({
         displayName,
-        name: { prefix, given, family, suffix },
+        name: { prefix, given, family, suffix, ...(additional && { additional }) },
+        ...(departments.length ? { departments } : {}),
+        ...(unknownProperties.length ? { unknownProperties } : {}),
         phones: phones.filter((p) => p.value.trim()),
         emails: emails.filter((em) => em.value.trim()),
-        addresses: addresses.filter((a) => a.street.trim() || a.city.trim()),
+        addresses: addresses.filter(({ type: _type, ...parts }) => Object.values(parts).some(value => value?.trim())),
         organization,
         title,
         birthday: birthday || null,
@@ -369,27 +410,36 @@ function ContactForm({
         photoUrl,
         categories,
         listId: selectedListId,
-        })
-      } catch {
-        // Nothing was published; the store already reported the failure.
-        return
+      }))
+      if (!ownsForm()) return
+      if (result.kind === 'saved') {
+        accepted = true
+        onSaved(result.contact.id)
+      } else if (result.kind === 'queued') {
+        accepted = true
+        onClose()
+        showSuccessToast(ct('queuedForSync'))
+      } else {
+        retrySave.current = result.kind === 'uncertain' ? result.retry : null
+        setSaveProblem(result.kind)
       }
-      onSaved(contact.id)
-    },
-    [canWrite, given, family, prefix, suffix, phones, emails, addresses, organization, title, birthday, notes, photoUrl, categories, selectedListId, createContact, onSaved],
-  )
-
-  // Validate name on blur — show error if both given and family are empty
-  const handleNameBlur = useCallback(() => {
-    if (!given.trim() && !family.trim()) {
-      setNameError(true)
+    } catch {
+      if (ownsForm() && !accepted) setSaveProblem(retrySave.current ? 'uncertain' : 'rejected')
+    } finally {
+      if (!accepted) {
+        submitting.current = false
+        if (ownsForm()) setSaving(false)
+      }
     }
-  }, [given, family])
+  }
 
-  // Clear name error when either field gets a value
+  const handleNameBlur = useCallback(() => {
+    if (!hasDisplayName) setNameError(true)
+  }, [hasDisplayName])
+
   useEffect(() => {
-    if (given.trim() || family.trim()) setNameError(false)
-  }, [given, family])
+    if (hasDisplayName) setNameError(false)
+  }, [hasDisplayName])
 
   if (typeof document === 'undefined') return null
 
@@ -398,56 +448,59 @@ function ContactForm({
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 md:items-start md:p-4 md:pt-16">
       {/* Backdrop */}
-      <div className="fixed inset-0" aria-hidden="true" onClick={onClose} />
-      <div ref={modalRef} role="dialog" aria-modal="true" aria-label="New Contact" className="relative w-full max-h-[92vh] overflow-y-auto rounded-t-2xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 pb-8 pt-3 shadow-2xl md:max-w-lg md:rounded-xl md:border md:p-6">
+      <div className="fixed inset-0" aria-hidden="true" onClick={close} />
+      <div ref={modalRef} role="dialog" aria-modal="true" aria-label={workspace('newContact')} className="relative w-full max-h-[92vh] overflow-y-auto rounded-t-2xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 pb-8 pt-3 shadow-2xl md:max-w-lg md:rounded-xl md:border md:p-6">
         {/* Drag indicator (mobile) */}
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[rgb(var(--border))] md:hidden" />
         <div className="mb-4 flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">New Contact</h3>
-          <button type="button" onClick={onClose} className="rounded-lg p-2 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors" aria-label="Close">
+          <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{workspace('newContact')}</h3>
+          <button type="button" onClick={close} disabled={saving} className="rounded-lg p-2 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors" aria-label={ct('close')}>
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Avatar / Photo */}
-          <input type="file" ref={photoInputRef} accept="image/*" onChange={handlePhotoChange} className="hidden" />
-          <div className="flex justify-center pb-2">
-            <button
-              type="button"
-              onClick={() => photoInputRef.current?.click()}
-              className="group relative flex h-20 w-20 items-center justify-center rounded-full bg-emerald-700 text-2xl font-semibold text-white transition-opacity"
-              aria-label="Add photo"
-            >
-              {photoUrl ? (
-                <img src={photoUrl} alt="Contact photo" className="h-20 w-20 rounded-full object-cover" />
-              ) : given || family ? (
-                <span>
-                  {(given?.[0] ?? '').toUpperCase()}
-                  {(family?.[0] ?? '').toUpperCase()}
-                </span>
-              ) : (
-                <User className="h-8 w-8" />
-              )}
-              {/* Hover overlay */}
-              <div className="absolute inset-0 flex flex-col items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
-                <Camera className="h-4 w-4 text-white" />
-                <span className="mt-0.5 text-[10px] font-medium text-white">{photoUrl ? 'Change' : 'Add photo'}</span>
+        <form onSubmit={handleSubmit} aria-busy={saving} className="space-y-4">
+          {!isAndroidBundle && (
+            <>
+              <input type="file" ref={photoInputRef} accept="image/*" onChange={handlePhotoChange} disabled={fieldsLocked} className="hidden" />
+              <div className="flex justify-center pb-2">
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  disabled={fieldsLocked}
+                  className="group relative flex h-20 w-20 items-center justify-center rounded-full bg-emerald-700 text-2xl font-semibold text-white transition-opacity"
+                  aria-label={ct('addPhoto')}
+                >
+                  {photoUrl ? (
+                    <img src={photoUrl} alt={ct('contactPhoto')} className="h-20 w-20 rounded-full object-cover" />
+                  ) : given || family ? (
+                    <span>
+                      {(given?.[0] ?? '').toUpperCase()}
+                      {(family?.[0] ?? '').toUpperCase()}
+                    </span>
+                  ) : (
+                    <User className="h-8 w-8" />
+                  )}
+                  {/* Hover overlay */}
+                  <div className="absolute inset-0 flex flex-col items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
+                    <Camera className="h-4 w-4 text-white" />
+                    <span className="mt-0.5 text-[10px] font-medium text-white">{photoUrl ? ct('changePhotoShort') : ct('addPhoto')}</span>
+                  </div>
+                </button>
               </div>
-            </button>
-          </div>
+            </>
+          )}
 
           {/* Name */}
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">Name</legend>
+          <fieldset disabled={fieldsLocked} className="space-y-2">
+            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('name')}</legend>
             <div>
               <input
                 value={given}
                 onChange={(e) => setGiven(e.target.value)}
                 onBlur={handleNameBlur}
-                placeholder="Given name *"
-                required
-                aria-label="Given name"
+                placeholder={ct('givenName')}
+                aria-label={ct('givenName')}
                 aria-invalid={nameError || undefined}
                 aria-describedby={nameError ? 'name-error' : undefined}
                 className={INPUT_CLASS}
@@ -459,8 +512,8 @@ function ContactForm({
                 value={family}
                 onChange={(e) => setFamily(e.target.value)}
                 onBlur={handleNameBlur}
-                placeholder="Family name"
-                aria-label="Family name"
+                placeholder={ct('familyName')}
+                aria-label={ct('familyName')}
                 aria-invalid={nameError || undefined}
                 aria-describedby={nameError ? 'name-error' : undefined}
                 className={INPUT_CLASS}
@@ -468,90 +521,97 @@ function ContactForm({
               {/* The error line keeps its space while hidden. Showing it on blur used to push the
                   form down mid-tap, so the first tap on "+ Add phone" could land beside the button. */}
               <p id="name-error" role="alert" className="mt-1 min-h-4 text-xs text-red-400">
-                {nameError ? 'At least one name field is required.' : null}
+                {nameError ? ct('nameRequired') : null}
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="Prefix (e.g. Dr.)" className={INPUT_CLASS} />
-              <input value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder="Suffix (e.g. Jr.)" className={INPUT_CLASS} />
+              <input value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder={ct('prefix')} className={INPUT_CLASS} />
+              <input value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder={ct('suffix')} className={INPUT_CLASS} />
             </div>
           </fieldset>
 
           {/* Phones */}
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">Phone</legend>
+          <fieldset disabled={fieldsLocked} className="space-y-2">
+            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('phone')}</legend>
             {phones.map((p, i) => (
               <div key={i} className="flex gap-2">
                 <TypeSelector value={p.type} options={PHONE_TYPES} onChange={(t) => { const next = [...phones]; next[i] = { ...p, type: t }; setPhones(next) }} />
-                <input value={p.value} onChange={(e) => { const next = [...phones]; next[i] = { ...p, value: e.target.value }; setPhones(next) }} placeholder="Phone number" className={INPUT_CLASS} />
+                <input value={p.value} onChange={(e) => { const next = [...phones]; next[i] = { ...p, value: e.target.value }; setPhones(next) }} placeholder={ct('phoneNumber')} className={INPUT_CLASS} />
                 {phones.length > 1 && (
-                  <button type="button" onClick={() => setPhones(phones.filter((_, j) => j !== i))} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label="Remove phone">
+                  <button type="button" onClick={() => setPhones(phones.filter((_, j) => j !== i))} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removePhone')}>
                     <X className="h-4 w-4" />
                   </button>
                 )}
               </div>
             ))}
-            <button type="button" onClick={() => setPhones([...phones, { type: 'cell', value: '' }])} className="text-xs text-emerald-400 hover:text-emerald-300">
-              + Add phone
+            <button type="button" onClick={() => setPhones([...phones, { type: 'cell', value: '' }])} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+              {ct('addPhone')}
             </button>
           </fieldset>
 
           {/* Emails */}
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">Email</legend>
+          <fieldset disabled={fieldsLocked} className="space-y-2">
+            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('email')}</legend>
             {emails.map((em, i) => (
               <div key={i} className="flex gap-2">
                 <TypeSelector value={em.type} options={EMAIL_TYPES} onChange={(t) => { const next = [...emails]; next[i] = { ...em, type: t }; setEmails(next) }} />
-                <input value={em.value} onChange={(e) => { const next = [...emails]; next[i] = { ...em, value: e.target.value }; setEmails(next) }} placeholder="Email address" className={INPUT_CLASS} />
+                <input value={em.value} onChange={(e) => { const next = [...emails]; next[i] = { ...em, value: e.target.value }; setEmails(next) }} placeholder={ct('emailAddress')} className={INPUT_CLASS} />
                 {emails.length > 1 && (
-                  <button type="button" onClick={() => setEmails(emails.filter((_, j) => j !== i))} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label="Remove email">
+                  <button type="button" onClick={() => setEmails(emails.filter((_, j) => j !== i))} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeEmail')}>
                     <X className="h-4 w-4" />
                   </button>
                 )}
               </div>
             ))}
-            <button type="button" onClick={() => setEmails([...emails, { type: 'home', value: '' }])} className="text-xs text-emerald-400 hover:text-emerald-300">
-              + Add email
+            <button type="button" onClick={() => setEmails([...emails, { type: 'home', value: '' }])} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+              {ct('addEmail')}
             </button>
           </fieldset>
 
           {/* Addresses */}
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">Address</legend>
+          <fieldset disabled={fieldsLocked} className="space-y-2">
+            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('address')}</legend>
             {addresses.map((a, i) => (
               <div key={i} className="space-y-1.5 rounded-md border border-[rgb(var(--border))] p-2">
                 <div className="flex items-center justify-between">
                   <TypeSelector value={a.type} options={ADDRESS_TYPES} onChange={(t) => { const next = [...addresses]; next[i] = { ...a, type: t }; setAddresses(next) }} />
-                  <button type="button" onClick={() => setAddresses(addresses.filter((_, j) => j !== i))} className="rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label="Remove address">
+                  <button type="button" onClick={() => setAddresses(addresses.filter((_, j) => j !== i))} className="rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeAddress')}>
                     <X className="h-4 w-4" />
                   </button>
                 </div>
-                <input value={a.street} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, street: e.target.value }; setAddresses(next) }} placeholder="Street" className={INPUT_CLASS} />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <input value={a.city} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, city: e.target.value }; setAddresses(next) }} placeholder="City" className={INPUT_CLASS} />
-                  <input value={a.state} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, state: e.target.value }; setAddresses(next) }} placeholder="State" className={INPUT_CLASS} />
+                <input value={a.street} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, street: e.target.value }; setAddresses(next) }} placeholder={ct('street')} className={INPUT_CLASS} />
+                <div className="grid grid-cols-2 items-start gap-1.5">
+                  <div>
+                    <input value={a.city} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, city: e.target.value }; setAddresses(next) }} placeholder={ct('city')} className={INPUT_CLASS} />
+                    {!a.country?.trim() && <CountrySuggestion city={a.city} onSelect={(country) => {
+                      const next = [...addresses]
+                      next[i] = { ...a, country }
+                      setAddresses(next)
+                    }} />}
+                  </div>
+                  <input value={a.state} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, state: e.target.value }; setAddresses(next) }} placeholder={ct('state')} className={INPUT_CLASS} />
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  <input value={a.postalCode} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, postalCode: e.target.value }; setAddresses(next) }} placeholder="Postal code" className={INPUT_CLASS} />
-                  <input value={a.country} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, country: e.target.value }; setAddresses(next) }} placeholder="Country" className={INPUT_CLASS} />
+                  <input value={a.postalCode} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, postalCode: e.target.value }; setAddresses(next) }} placeholder={ct('postalCode')} className={INPUT_CLASS} />
+                  <input value={a.country} onChange={(e) => { const next = [...addresses]; next[i] = { ...a, country: e.target.value }; setAddresses(next) }} placeholder={ct('country')} className={INPUT_CLASS} />
                 </div>
               </div>
             ))}
-            <button type="button" onClick={() => setAddresses([...addresses, { type: 'home', street: '', city: '', state: '', postalCode: '', country: '' }])} className="text-xs text-emerald-400 hover:text-emerald-300">
-              + Add address
+            <button type="button" onClick={() => setAddresses([...addresses, { type: 'home', street: '', city: '', state: '', postalCode: '', country: '' }])} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+              {ct('addAddress')}
             </button>
           </fieldset>
 
           {/* Organization & Title */}
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">Work</legend>
-            <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder="Organization" className={INPUT_CLASS} />
-            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Job title" className={INPUT_CLASS} />
+          <fieldset disabled={fieldsLocked} className="space-y-2">
+            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('work')}</legend>
+            <input value={organization} onChange={(e) => setOrganization(e.target.value)} placeholder={ct('organization')} className={INPUT_CLASS} />
+            <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={ct('jobTitle')} className={INPUT_CLASS} />
           </fieldset>
 
           {/* Address Book selector — colored pill buttons */}
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">Address Book</legend>
+          <fieldset disabled={fieldsLocked} className="space-y-2">
+            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('addressBook')}</legend>
             <div className="flex items-center gap-3">
               <BookUser className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
               <div className="flex flex-wrap gap-1.5">
@@ -579,14 +639,14 @@ function ContactForm({
           </fieldset>
 
           {/* Birthday & Notes */}
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">Personal</legend>
+          <fieldset disabled={fieldsLocked} className="space-y-2">
+            <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{ct('personal')}</legend>
             <BirthdayInput value={birthday} onChange={setBirthday} onYearlessCleared={() => setBirthday('')} />
-            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Notes" aria-label="Notes" rows={3} className={`${INPUT_CLASS} resize-none`} />
+            <textarea value={notes} onChange={(e) => setNotes(e.target.value)} placeholder={ct('notes')} aria-label={ct('notes')} rows={3} className={`${INPUT_CLASS} resize-none`} />
           </fieldset>
 
           {/* Labels / categories */}
-          <fieldset className="space-y-2">
+          <fieldset disabled={fieldsLocked} className="space-y-2">
             <legend className="text-xs font-medium uppercase tracking-wide text-[rgb(var(--muted))]">{t('sectionTitle')}</legend>
             <LabelEditor
               labels={categories}
@@ -596,18 +656,35 @@ function ContactForm({
             />
           </fieldset>
 
-          {/* Actions */}
+          <fieldset disabled={fieldsLocked}>
+            <MoreContactFields values={{ name: { prefix, given, family, additional, suffix }, addresses, departments, unknownProperties }} immediate
+              onChange={patch => {
+                if (patch.name) setAdditional(patch.name.additional ?? '')
+                if (patch.addresses) setAddresses(patch.addresses)
+                if (patch.departments) setDepartments(patch.departments)
+                if (patch.unknownProperties) setUnknownProperties(patch.unknownProperties)
+              }} />
+          </fieldset>
+
+          {saveProblem && (
+            <p role="alert" className="text-sm text-[rgb(var(--foreground))]">
+              {saveProblem === 'uncertain'
+                ? ct('saveUnconfirmed')
+                : ct('saveRejected')}
+            </p>
+          )}
+          {saveProblem && <ReportFailureLink code="contact_save_failed" newTab />}
           <div className="flex gap-3 pt-4">
-            <button type="button" onClick={onClose} className="flex-1 rounded-lg border border-[rgb(var(--border))] px-4 py-2.5 text-sm font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors md:flex-initial">
-              Cancel
+            <button type="button" onClick={close} disabled={saving} className="flex-1 rounded-lg border border-[rgb(var(--border))] px-4 py-2.5 text-sm font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors md:flex-initial">
+              {ct('cancel')}
             </button>
             <button
               type="submit"
-              disabled={(!given.trim() && !family.trim()) || !canWrite}
+              disabled={saving || !hasDisplayName || !canWrite}
               className="flex-1 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors md:flex-initial"
-              title={!canWriteAccount ? 'Subscription required' : !listWritable ? 'This address book is read-only' : undefined}
+              title={!canWriteAccount ? ct('subscriptionRequired') : !listWritable ? ct('bookReadOnly') : undefined}
             >
-              Save Contact
+              {saving ? ct('saving') : saveProblem === 'uncertain' ? ct('retrySave') : ct('saveContact')}
             </button>
           </div>
         </form>
@@ -636,6 +713,60 @@ function DetailSection({
       </div>
       <div className="space-y-1.5">{children}</div>
     </div>
+  )
+}
+
+function ContactLinkedNotes({ contactId }: { contactId: string }) {
+  const t = useTranslations('NoteContactLinks')
+  const notesT = useTranslations('Notes')
+  const locale = useLocale()
+  const dateFormat = usePreferencesStore((state) => state.dateFormat)
+  const rows = useLinkedNotes(contactId)
+  const notebooks = useNotebookStore((state) => state.lists)
+  const isError = useNoteContactLinkStore((state) => state.status === 'error')
+  const refresh = useNoteContactLinkStore((state) => state.refresh)
+  const visibleNotebookIds = useMemo(() => new Set(notebooks.filter((notebook) => notebook.visible).map((notebook) => notebook.id)), [notebooks])
+  const visibleRows = rows.filter((row) => visibleNotebookIds.has(row.collectionId)).sort((a, b) => {
+    if (!a.item || !b.item) return Number(!a.item) - Number(!b.item) || a.id.localeCompare(b.id)
+    const aTime = a.item.updated_at.getTime()
+    const bTime = b.item.updated_at.getTime()
+    const aDate = Number.isFinite(aTime) ? aTime : -Infinity
+    const bDate = Number.isFinite(bTime) ? bTime : -Infinity
+    return bDate - aDate || a.id.localeCompare(b.id)
+  })
+  if (!visibleRows.length && !isError) return null
+
+  return (
+    <DetailSection icon={<StickyNote className="h-4 w-4" aria-hidden="true" />} title={t('linkedNotes')}>
+      {visibleRows.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5" aria-label={t('linkedNotes')}>
+          {visibleRows.map((row) => {
+            if (!row.item) return <UnavailableNoteContactLinkRow key={row.linkKey} item="notes" linkKey={row.linkKey} />
+            const date = row.item.updated_at
+            const edited = Number.isFinite(date.getTime()) ? {
+              iso: date.toISOString(),
+              label: t('editedDate', { date: formatDate(date, dateFormat, { year: 'numeric', month: 'short', day: 'numeric' }, locale) }),
+            } : undefined
+            return (
+              <NoteContactLinkRow
+                key={row.id}
+                noteId={row.id}
+                contactId={contactId}
+                item="notes"
+                label={row.item.title.trim() || notesT('untitled')}
+                edited={edited}
+              />
+            )
+          })}
+        </ul>
+      )}
+      {isError && (
+        <div className="flex items-center gap-2 text-sm">
+          <span role="status">{t('loadFailed')}</span>
+          <button type="button" className="touch-target rounded-lg px-2 text-[rgb(var(--primary-text))] underline focus-visible:ring-2" onClick={() => void refresh()}>{t('reloadLinks')}</button>
+        </div>
+      )}
+    </DetailSection>
   )
 }
 
@@ -675,12 +806,14 @@ function EditableField({
   placeholder,
   type = 'text',
   multiline = false,
+  suggestCountry,
 }: {
   value: string
   onChange: (v: string) => void
   placeholder: string
   type?: string
   multiline?: boolean
+  suggestCountry?: (city: string, country: string) => void
 }) {
   const [localValue, setLocalValue] = useState(value)
   const didMount = useRef(false)
@@ -708,7 +841,7 @@ function EditableField({
     )
   }
 
-  return (
+  const input = (
     <input
       type={type}
       value={localValue}
@@ -717,6 +850,13 @@ function EditableField({
       placeholder={placeholder}
       className={INPUT_CLASS}
     />
+  )
+  if (!suggestCountry) return input
+  return (
+    <div>
+      {input}
+      <CountrySuggestion city={localValue} onSelect={(country) => suggestCountry(localValue, country)} />
+    </div>
   )
 }
 
@@ -737,6 +877,7 @@ function BirthdayInput({ value, onChange, onDateBlur, onYearlessCleared }: {
   /** "No year" was turned off on a yearless birthday, so the picker is now empty. */
   onYearlessCleared?: () => void
 }) {
+  const ct = useTranslations('ContactsPage')
   const yearless = YEARLESS_BIRTHDAY.exec(value)
   const [noYear, setNoYear] = useState(!!yearless)
   useEffect(() => {
@@ -752,7 +893,7 @@ function BirthdayInput({ value, onChange, onDateBlur, onYearlessCleared }: {
         value={dateValue}
         onChange={(e) => onChange(toValue(e.target.value, noYear), false)}
         onBlur={onDateBlur}
-        aria-label="Birthday"
+        aria-label={ct('birthday')}
         className={INPUT_CLASS}
       />
       <label className="flex shrink-0 items-center gap-1.5 text-xs text-[rgb(var(--muted))]">
@@ -768,7 +909,7 @@ function BirthdayInput({ value, onChange, onDateBlur, onYearlessCleared }: {
             else if (!yearless && /^\d{4}-\d{2}-\d{2}$/.test(value)) onChange(toValue(value, withoutYear), true)
           }}
         />
-        No year
+        {ct('noYear')}
       </label>
     </div>
   )
@@ -833,9 +974,22 @@ function ContactDetail({
     [contact.listId, saveContact],
   )
   const photoInputRef = useRef<HTMLInputElement>(null)
+  const editViewRef = useRef<HTMLDivElement>(null)
   const [editing, setEditing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  useAndroidOverlayBack(editing && canWrite, () => {
+    // System Back does not move focus like a tap on Done. Save before removing the field.
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && editViewRef.current?.contains(focused)) focused.blur()
+    setEditing(false)
+  })
+  useAndroidOverlayBack(confirmDelete, () => setConfirmDelete(false))
   const t = useTranslations('Labels')
+  const ct = useTranslations('ContactsPage')
+  const typeLabel = useTypeLabel()
+  const favoriteLabel = useFavoriteLabel()
+  const free = useAuthStore(s => s.hostedPlan === 'free')
+  const notesEnabled = useNotesEnabled()
   // This detail owns its late results only while it is mounted for this contact.
   const mountedRef = useRef(true)
   useEffect(() => {
@@ -893,11 +1047,21 @@ function ContactDetail({
   const handleNameUpdate = useCallback(
     (field: keyof Contact['name'], value: string) => {
       const newName = { ...contact.name, [field]: value }
-      const displayName = [newName.given, newName.family].filter(Boolean).join(' ') || 'Unnamed Contact'
+      const displayName = personalDisplayName(newName.given, newName.family) || contact.organization.trim() || UNNAMED_CONTACT
       updateContact(contact.id, { name: newName, displayName })
     },
-    [contact.id, contact.name, updateContact],
+    [contact.id, contact.name, contact.organization, updateContact],
   )
+
+  function handleOrganizationUpdate(organization: string) {
+    const patch: Partial<Contact> = { organization }
+    // Imported cards can have a formatted name that differs from the organization.
+    if (!personalDisplayName(contact.name.given, contact.name.family) &&
+        contact.displayName === (contact.organization.trim() || UNNAMED_CONTACT)) {
+      patch.displayName = organization.trim() || UNNAMED_CONTACT
+    }
+    handleFieldUpdate(patch)
+  }
 
   // Not optimistic: the detail stays until the server accepts the delete.
   const handleDeleteConfirmed = useCallback(async () => {
@@ -915,7 +1079,7 @@ function ContactDetail({
   }, [canWrite, contact.id, deleteContact, onDeleted])
 
   const saveNotice = saveState === 'refused'
-    ? <span role="status" className="px-1 text-xs text-amber-500">Not saved</span>
+    ? <span role="status" className="px-1 text-xs text-amber-500">{ct('notSaved')}</span>
     : null
 
   const handlePhoneUpdate = useCallback(
@@ -983,9 +1147,9 @@ function ContactDetail({
   // In the body so it paints above the bottom nav.
   const deleteConfirmDialog = confirmDelete && typeof document !== 'undefined' ? createPortal(
     <ConfirmDialog
-      title="Delete contact?"
-      message={`"${contact.displayName}" will be permanently deleted along with all their information.`}
-      confirmLabel="Delete contact"
+      title={ct('deleteConfirmTitle')}
+      message={ct('deleteConfirmMessage', { name: contact.displayName })}
+      confirmLabel={ct('deleteContact')}
       onConfirm={handleDeleteConfirmed}
       onCancel={() => setConfirmDelete(false)}
     />,
@@ -994,16 +1158,20 @@ function ContactDetail({
 
   // ── Read-only view ──
   if (!editing || !canWrite) {
+    const subtitleOrg = contact.organization.trim() === contact.displayName.trim() ? '' : contact.organization
+    const retained = contact.unknownProperties ?? []
+    const displayed = new Set(extendedRows(retained).flatMap(row => [row.index, row.labelIndex]))
+    const otherFields = retained.filter((_, index) => !displayed.has(index))
     return (
       <div className="flex h-full flex-col overflow-y-auto">
         <div className="flex items-center justify-between md:justify-end">
           <button
             type="button"
             onClick={onBack}
-            className="flex items-center gap-1 px-1 py-2 text-sm text-emerald-400 hover:text-emerald-300 md:hidden"
+            className="flex items-center gap-1 px-1 py-2 text-sm text-emerald-400 hover:text-[rgb(var(--accent-link-hover))] md:hidden"
           >
             <ArrowLeft className="h-4 w-4" />
-            Back
+            {ct('back')}
           </button>
           <div className="flex items-center gap-1">
             {saveNotice}
@@ -1011,8 +1179,8 @@ function ContactDetail({
               type="button"
               onClick={() => setContactFavorite(contact.id, !contact.favorite)}
               disabled={!canFavorite}
-              aria-label={`${contact.favorite ? 'Remove' : 'Add'} ${contact.displayName} ${contact.favorite ? 'from' : 'to'} favorites`}
-              className="touch-target rounded text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label={favoriteLabel(contact)}
+              className="touch-target rounded text-amber-800 dark:text-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Star className={`h-5 w-5 ${contact.favorite ? 'fill-current' : ''}`} />
             </button>
@@ -1022,7 +1190,7 @@ function ContactDetail({
                   type="button"
                   onClick={() => setEditing(true)}
                   className="rounded p-1.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-emerald-400 transition-colors"
-                  aria-label="Edit contact"
+                  aria-label={ct('editContact')}
                 >
                   <Pencil className="h-4 w-4" />
                 </button>
@@ -1030,7 +1198,7 @@ function ContactDetail({
                   type="button"
                   onClick={() => setConfirmDelete(true)}
                   className="rounded p-1.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400 transition-colors"
-                  aria-label="Delete contact"
+                  aria-label={ct('deleteContact')}
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>
@@ -1040,78 +1208,85 @@ function ContactDetail({
         </div>
 
         {/* Header */}
-        <input type="file" ref={photoInputRef} accept="image/*" onChange={handlePhotoChange} className="hidden" />
+        {!isAndroidBundle && <input type="file" ref={photoInputRef} accept="image/*" onChange={handlePhotoChange} className="hidden" />}
         <div className="flex flex-col items-center gap-3 pb-6 pt-2">
-          <button
-            type="button"
-            onClick={() => canWrite && photoInputRef.current?.click()}
-            className="group relative flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold text-white"
-            aria-label={contact.photoUrl ? 'Change photo' : 'Add photo'}
-          >
+          {isAndroidBundle ? (
             <ContactAvatar contact={contact} size="md" />
-            {/* Hover overlay */}
-            {canWrite && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
-                <Camera className="h-4 w-4 text-white" />
-                <span className="mt-0.5 text-[10px] font-medium text-white">{contact.photoUrl ? 'Change' : 'Add photo'}</span>
-              </div>
-            )}
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => canWrite && photoInputRef.current?.click()}
+              className="group relative flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold text-white"
+              aria-label={contact.photoUrl ? ct('changePhoto') : ct('addPhoto')}
+            >
+              <ContactAvatar contact={contact} size="md" />
+              {/* Hover overlay */}
+              {canWrite && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
+                  <Camera className="h-4 w-4 text-white" />
+                  <span className="mt-0.5 text-[10px] font-medium text-white">{contact.photoUrl ? ct('changePhotoShort') : ct('addPhoto')}</span>
+                </div>
+              )}
+            </button>
+          )}
           <div className="text-center">
             <h3 className="text-lg font-semibold text-[rgb(var(--foreground))]">{contact.displayName}</h3>
-            {(contact.organization || contact.title) && (
+            {(subtitleOrg || contact.title) && (
               <p className="text-sm text-[rgb(var(--muted))]">
-                {[contact.title, contact.organization].filter(Boolean).join(' at ')}
+                {contact.title && subtitleOrg
+                  ? ct('titleAtOrganization', { title: contact.title, organization: subtitleOrg })
+                  : contact.title || subtitleOrg}
               </p>
             )}
           </div>
+          {isIOSStore && <IOSShareContact contact={contact} />}
         </div>
 
         <div className="space-y-5">
           {contact.phones.length > 0 && (
-            <DetailSection icon={<Phone className="h-4 w-4" />} title="Phone">
+            <DetailSection icon={<Phone className="h-4 w-4" />} title={ct('phone')}>
               {contact.phones.map((p, i) => (
                 <div key={i} className="text-sm text-[rgb(var(--foreground))]">
-                  <span className="text-[rgb(var(--muted))] capitalize">{p.type}:</span> {p.value}
+                  <span className="text-[rgb(var(--muted))] capitalize">{typeLabel(p.type) ?? p.type}:</span> {p.value}
                 </div>
               ))}
             </DetailSection>
           )}
           {contact.emails.length > 0 && (
-            <DetailSection icon={<Mail className="h-4 w-4" />} title="Email">
+            <DetailSection icon={<Mail className="h-4 w-4" />} title={ct('email')}>
               {contact.emails.map((e, i) => (
                 <div key={i} className="text-sm text-[rgb(var(--foreground))]">
-                  <span className="text-[rgb(var(--muted))] capitalize">{e.type}:</span> {e.value}
+                  <span className="text-[rgb(var(--muted))] capitalize">{typeLabel(e.type) ?? e.type}:</span> {e.value}
                 </div>
               ))}
             </DetailSection>
           )}
           {contact.addresses.length > 0 && (
-            <DetailSection icon={<MapPin className="h-4 w-4" />} title="Address">
+            <DetailSection icon={<MapPin className="h-4 w-4" />} title={ct('address')}>
               {contact.addresses.map((a, i) => (
                 <div key={i} className="text-sm text-[rgb(var(--foreground))]">
-                  <span className="text-[rgb(var(--muted))] capitalize">{a.type}:</span>{' '}
+                  <span className="text-[rgb(var(--muted))] capitalize">{typeLabel(a.type) ?? a.type}:</span>{' '}
                   {[a.street, a.city, a.state, a.postalCode, a.country].filter(Boolean).join(', ')}
                 </div>
               ))}
             </DetailSection>
           )}
           {(contact.organization || contact.title) && (
-            <DetailSection icon={<Building2 className="h-4 w-4" />} title="Work">
+            <DetailSection icon={<Building2 className="h-4 w-4" />} title={ct('work')}>
               {contact.organization && (
                 <div className="text-sm text-[rgb(var(--foreground))]">
-                  <span className="text-[rgb(var(--muted))]">Organization:</span> {contact.organization}
+                  <span className="text-[rgb(var(--muted))]">{ct('organizationLabel')}</span> {contact.organization}
                 </div>
               )}
               {contact.title && (
                 <div className="text-sm text-[rgb(var(--foreground))]">
-                  <span className="text-[rgb(var(--muted))]">Title:</span> {contact.title}
+                  <span className="text-[rgb(var(--muted))]">{ct('titleLabel')}</span> {contact.title}
                 </div>
               )}
             </DetailSection>
           )}
           {(contact.birthday || contact.notes) && (
-            <DetailSection icon={<User className="h-4 w-4" />} title="Personal">
+            <DetailSection icon={<User className="h-4 w-4" />} title={ct('personal')}>
               {contact.birthday && (
                 <div className="flex items-center gap-2 text-sm text-[rgb(var(--foreground))]">
                   <Cake className="h-3.5 w-3.5 text-[rgb(var(--muted))]" />
@@ -1126,14 +1301,16 @@ function ContactDetail({
               )}
             </DetailSection>
           )}
+          {notesEnabled && !free && <ContactLinkedNotes contactId={contact.id} />}
           {contact.categories && contact.categories.length > 0 && (
             <DetailSection icon={<Tag className="h-4 w-4" />} title={t('sectionTitle')}>
               <LabelChips labels={contact.categories} />
             </DetailSection>
           )}
-          {contact.unknownProperties && contact.unknownProperties.length > 0 && (
-            <DetailSection icon={<List className="h-4 w-4" />} title="Other fields">
-              {contact.unknownProperties.map((line, i) => {
+          <MoreContactFields values={contact} />
+          {otherFields.length > 0 && (
+            <DetailSection icon={<List className="h-4 w-4" />} title={ct('otherFields')}>
+              {otherFields.map((line, i) => {
                 const { label, value } = otherFieldRow(line)
                 return (
                   <div key={i} className="min-w-0 text-sm text-[rgb(var(--foreground))]">
@@ -1152,31 +1329,31 @@ function ContactDetail({
 
   // ── Edit view (auto-save on blur) ──
   return (
-    <div className="flex h-full flex-col overflow-y-auto" onChange={handleFieldTyping} onBlur={handleFieldSettled}>
+    <div ref={editViewRef} className="flex h-full flex-col overflow-y-auto" onChange={handleFieldTyping} onBlur={handleFieldSettled}>
       <div className="flex items-center justify-between md:justify-end">
         <button
           type="button"
           onClick={onBack}
-          className="flex items-center gap-1 px-1 py-2 text-sm text-emerald-400 hover:text-emerald-300 md:hidden"
+          className="flex items-center gap-1 px-1 py-2 text-sm text-emerald-400 hover:text-[rgb(var(--accent-link-hover))] md:hidden"
         >
           <ArrowLeft className="h-4 w-4" />
-          Back
+          {ct('back')}
         </button>
         <div className="flex items-center gap-1">
           {saveNotice}
           <button
             type="button"
             onClick={() => setEditing(false)}
-            className="rounded-md px-3 py-1 text-xs font-medium text-emerald-400 hover:text-emerald-300 border border-emerald-500/30"
+            className="rounded-md px-3 py-1 text-xs font-medium text-emerald-400 hover:text-[rgb(var(--accent-link-hover))] border border-emerald-500/30"
           >
-            Done
+            {ct('done')}
           </button>
           {canWrite && (
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
               className="rounded p-1.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400 transition-colors"
-              aria-label="Delete contact"
+              aria-label={ct('deleteContact')}
             >
               <Trash2 className="h-4 w-4" />
             </button>
@@ -1186,110 +1363,123 @@ function ContactDetail({
 
         {/* Header (avatar) */}
       <div className="flex flex-col items-center gap-3 pb-4 pt-2">
-        <button
-          type="button"
-          onClick={() => photoInputRef.current?.click()}
-          className="group relative flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold text-white"
-          aria-label={contact.photoUrl ? 'Change photo' : 'Add photo'}
-        >
+        {isAndroidBundle ? (
           <ContactAvatar contact={contact} size="md" />
-          {/* Hover overlay */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
-            <Camera className="h-4 w-4 text-white" />
-            <span className="mt-0.5 text-[10px] font-medium text-white">{contact.photoUrl ? 'Change' : 'Add photo'}</span>
-          </div>
-        </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => photoInputRef.current?.click()}
+            className="group relative flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold text-white"
+            aria-label={contact.photoUrl ? ct('changePhoto') : ct('addPhoto')}
+          >
+            <ContactAvatar contact={contact} size="md" />
+            {/* Hover overlay */}
+            <div className="absolute inset-0 flex flex-col items-center justify-center rounded-full bg-black/50 opacity-0 transition-opacity group-hover:opacity-100">
+              <Camera className="h-4 w-4 text-white" />
+              <span className="mt-0.5 text-[10px] font-medium text-white">{contact.photoUrl ? ct('changePhotoShort') : ct('addPhoto')}</span>
+            </div>
+          </button>
+        )}
       </div>
 
       <div className="space-y-5">
         {/* Name */}
-        <DetailSection icon={<User className="h-4 w-4" />} title="Name">
-          <EditableField value={contact.name.given} onChange={(v) => handleNameUpdate('given', v)} placeholder="Given name" />
-          <EditableField value={contact.name.family} onChange={(v) => handleNameUpdate('family', v)} placeholder="Family name" />
+        <DetailSection icon={<User className="h-4 w-4" />} title={ct('name')}>
+          <EditableField value={contact.name.given} onChange={(v) => handleNameUpdate('given', v)} placeholder={ct('givenName')} />
+          <EditableField value={contact.name.family} onChange={(v) => handleNameUpdate('family', v)} placeholder={ct('familyName')} />
           <div className="grid grid-cols-2 gap-2">
-            <EditableField value={contact.name.prefix} onChange={(v) => handleNameUpdate('prefix', v)} placeholder="Prefix (e.g. Dr.)" />
-            <EditableField value={contact.name.suffix} onChange={(v) => handleNameUpdate('suffix', v)} placeholder="Suffix (e.g. Jr.)" />
+            <EditableField value={contact.name.prefix} onChange={(v) => handleNameUpdate('prefix', v)} placeholder={ct('prefix')} />
+            <EditableField value={contact.name.suffix} onChange={(v) => handleNameUpdate('suffix', v)} placeholder={ct('suffix')} />
           </div>
         </DetailSection>
 
         {/* Phones */}
-        <DetailSection icon={<Phone className="h-4 w-4" />} title="Phone">
+        <DetailSection icon={<Phone className="h-4 w-4" />} title={ct('phone')}>
           {contact.phones.map((p, i) => (
             <div key={i} className="flex gap-2">
               <TypeSelector value={p.type} options={PHONE_TYPES} onChange={(t) => handlePhoneUpdate(i, 'type', t)} />
-              <EditableField value={p.value} onChange={(v) => handlePhoneUpdate(i, 'value', v)} placeholder="Phone number" />
+              <EditableField value={p.value} onChange={(v) => handlePhoneUpdate(i, 'value', v)} placeholder={ct('phoneNumber')} />
               {canWrite && (
-                <button type="button" onClick={() => handleRemovePhone(i)} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label="Remove phone">
+                <button type="button" onClick={() => handleRemovePhone(i)} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removePhone')}>
                   <X className="h-4 w-4" />
                 </button>
               )}
             </div>
           ))}
           {canWrite && (
-            <button type="button" onClick={handleAddPhone} className="text-xs text-emerald-400 hover:text-emerald-300">
-              + Add phone
+            <button type="button" onClick={handleAddPhone} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+              {ct('addPhone')}
             </button>
           )}
         </DetailSection>
 
         {/* Emails */}
-        <DetailSection icon={<Mail className="h-4 w-4" />} title="Email">
+        <DetailSection icon={<Mail className="h-4 w-4" />} title={ct('email')}>
           {contact.emails.map((em, i) => (
             <div key={i} className="flex gap-2">
               <TypeSelector value={em.type} options={EMAIL_TYPES} onChange={(t) => handleEmailUpdate(i, 'type', t)} />
-              <EditableField value={em.value} onChange={(v) => handleEmailUpdate(i, 'value', v)} placeholder="Email address" />
+              <EditableField value={em.value} onChange={(v) => handleEmailUpdate(i, 'value', v)} placeholder={ct('emailAddress')} />
               {canWrite && (
-                <button type="button" onClick={() => handleRemoveEmail(i)} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label="Remove email">
+                <button type="button" onClick={() => handleRemoveEmail(i)} className="shrink-0 rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeEmail')}>
                   <X className="h-4 w-4" />
                 </button>
               )}
             </div>
           ))}
           {canWrite && (
-            <button type="button" onClick={handleAddEmail} className="text-xs text-emerald-400 hover:text-emerald-300">
-              + Add email
+            <button type="button" onClick={handleAddEmail} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+              {ct('addEmail')}
             </button>
           )}
         </DetailSection>
 
         {/* Addresses */}
-        <DetailSection icon={<MapPin className="h-4 w-4" />} title="Address">
+        <DetailSection icon={<MapPin className="h-4 w-4" />} title={ct('address')}>
           {contact.addresses.map((a, i) => (
             <div key={i} className="space-y-1.5 rounded-md border border-[rgb(var(--border))] p-2">
               <div className="flex items-center justify-between">
                 <TypeSelector value={a.type} options={ADDRESS_TYPES} onChange={(t) => handleAddressUpdate(i, 'type', t)} />
                 {canWrite && (
-                  <button type="button" onClick={() => handleRemoveAddress(i)} className="rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label="Remove address">
+                  <button type="button" onClick={() => handleRemoveAddress(i)} className="rounded p-1 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-red-400" aria-label={ct('removeAddress')}>
                     <X className="h-4 w-4" />
                   </button>
                 )}
               </div>
-              <EditableField value={a.street} onChange={(v) => handleAddressUpdate(i, 'street', v)} placeholder="Street" />
-              <div className="grid grid-cols-2 gap-1.5">
-                <EditableField value={a.city} onChange={(v) => handleAddressUpdate(i, 'city', v)} placeholder="City" />
-                <EditableField value={a.state} onChange={(v) => handleAddressUpdate(i, 'state', v)} placeholder="State" />
+              <EditableField value={a.street} onChange={(v) => handleAddressUpdate(i, 'street', v)} placeholder={ct('street')} />
+              <div className="grid grid-cols-2 items-start gap-1.5">
+                <EditableField
+                  value={a.city}
+                  onChange={(v) => handleAddressUpdate(i, 'city', v)}
+                  placeholder={ct('city')}
+                  suggestCountry={a.country?.trim() ? undefined : (city, country) => {
+                    const addresses = [...contact.addresses]
+                    addresses[i] = { ...a, city, country }
+                    updateContact(contact.id, { addresses })
+                  }}
+                />
+                <EditableField value={a.state} onChange={(v) => handleAddressUpdate(i, 'state', v)} placeholder={ct('state')} />
               </div>
               <div className="grid grid-cols-2 gap-1.5">
-                <EditableField value={a.postalCode} onChange={(v) => handleAddressUpdate(i, 'postalCode', v)} placeholder="Postal code" />
-                <EditableField value={a.country} onChange={(v) => handleAddressUpdate(i, 'country', v)} placeholder="Country" />
+                <EditableField value={a.postalCode} onChange={(v) => handleAddressUpdate(i, 'postalCode', v)} placeholder={ct('postalCode')} />
+                <EditableField value={a.country} onChange={(v) => handleAddressUpdate(i, 'country', v)} placeholder={ct('country')} />
               </div>
             </div>
           ))}
           {canWrite && (
-            <button type="button" onClick={handleAddAddress} className="text-xs text-emerald-400 hover:text-emerald-300">
-              + Add address
+            <button type="button" onClick={handleAddAddress} className="text-xs text-emerald-400 hover:text-[rgb(var(--accent-link-hover))]">
+              {ct('addAddress')}
             </button>
           )}
         </DetailSection>
 
         {/* Work */}
-        <DetailSection icon={<Building2 className="h-4 w-4" />} title="Work">
-          <EditableField value={contact.organization} onChange={(v) => handleFieldUpdate({ organization: v })} placeholder="Organization" />
-          <EditableField value={contact.title} onChange={(v) => handleFieldUpdate({ title: v })} placeholder="Job title" />
+        <DetailSection icon={<Building2 className="h-4 w-4" />} title={ct('work')}>
+          <EditableField value={contact.organization} onChange={handleOrganizationUpdate} placeholder={ct('organization')} />
+          <EditableField value={contact.title} onChange={(v) => handleFieldUpdate({ title: v })} placeholder={ct('jobTitle')} />
         </DetailSection>
 
         {/* Personal */}
-        <DetailSection icon={<Cake className="h-4 w-4" />} title="Personal">
+        <DetailSection icon={<Cake className="h-4 w-4" />} title={ct('personal')}>
           <EditableBirthday
             value={contact.birthday ?? ''}
             onChange={(v) => handleFieldUpdate({ birthday: v || null })}
@@ -1297,10 +1487,12 @@ function ContactDetail({
           <EditableField
             value={contact.notes}
             onChange={(v) => handleFieldUpdate({ notes: v })}
-            placeholder="Notes"
+            placeholder={ct('notes')}
             multiline
           />
         </DetailSection>
+
+        <MoreContactFields values={contact} onChange={handleFieldUpdate} />
 
         {/* Labels */}
         <DetailSection icon={<Tag className="h-4 w-4" />} title={t('sectionTitle')}>
@@ -1338,25 +1530,49 @@ function ContactSkeleton() {
 // ── Page ──
 
 export default function ContactsPage() {
+  const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
+  return <ContactsPageBody key={fingerprint} fingerprint={fingerprint} />
+}
+
+function ContactsPageBody({ fingerprint }: { fingerprint: string | null }) {
   const t = useTranslations('Collections')
+  const android = useTranslations('AndroidSettings')
+  const navigation = useTranslations('Navigation')
+  const contactsText = useTranslations('ContactsWorkspace')
+  const linksT = useTranslations('NoteContactLinks')
+  const ct = useTranslations('ContactsPage')
   const canWriteAccount = useAuthStore((s) => s.canWrite())
   // A new contact needs an address book the account may write to.
   const hasWritableList = useContactListStore((s) => s.lists.some(canWriteCollection))
   const canWrite = canWriteAccount && hasWritableList
   const contacts = useContactStore((s) => s.contacts)
-  const isLoading = useDomainInitializing('contacts') && contacts.length === 0
+  const initializing = useDomainInitializing('contacts')
+  const isLoading = initializing && contacts.length === 0
   // The total shows only once this account's loaded server contacts reached the store,
   // never while loading or after a failed load.
-  const contactCountKnown = useDomainSnapshotStore((s) => isSnapshotApplied(s.appliedEpoch, 'contacts'))
+  // An earlier applied snapshot does not make the count known once a later download failed.
+  const contactsFailed = useEtebaseStore((s) => s.domainLoadState.contacts === 'failed')
+  const contactCountKnown = useDomainSnapshotStore((s) => isSnapshotApplied(s.appliedEpoch, 'contacts')) && !contactsFailed
   const searchQuery = useContactStore((s) => s.searchQuery)
   const isOnline = useSyncStore((s) => s.isOnline)
   const contactLists = useContactListStore((s) => s.lists)
   const setContactFavorite = useContactStore((s) => s.setContactFavorite)
   const canWriteContact = useContactStore((s) => s.canWriteContact)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [showNewForm, setShowNewForm] = useState(false)
+  const [newFormEpoch, setNewFormEpoch] = useState<number | null>(null)
+  const openNewForm = () => setNewFormEpoch(getAccountEpoch())
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   const [contactView, setContactView] = useState<'all' | 'favorites'>('all')
+  // Experimental map (#50). An open map belongs to the account and setting it was opened under:
+  // any change of either closes it during render, so a stale map is never painted.
+  const mapMode = useContactsMapMode()
+  const mapViewKey = `${fingerprint ?? ''}:${mapMode !== 'off'}`
+  const [mapOpen, setMapOpen] = useState(false)
+  const [mapOpenedUnder, setMapOpenedUnder] = useState(mapViewKey)
+  if (mapOpenedUnder !== mapViewKey) {
+    setMapOpenedUnder(mapViewKey)
+    setMapOpen(false)
+  }
+  const showMap = mapOpen && mapMode !== 'off' && mapOpenedUnder === mapViewKey
 
   // Filter contacts by visible lists
   const visibleListIds = useMemo(() => new Set(contactLists.filter(l => l.visible).map(l => l.id)), [contactLists])
@@ -1364,6 +1580,8 @@ export default function ContactsPage() {
     () => contacts.filter((c) => visibleListIds.has(c.listId ?? 'default')),
     [contacts, visibleListIds],
   )
+  const showUnavailableContact = useCallback(() => showErrorToast(linksT('openContactFailed')), [linksT])
+  const [selectedId, setSelectedId] = useLinkedItemSelection('contacts', fingerprint, listFilteredContacts, initializing, showUnavailableContact)
   const viewFilteredContacts = useMemo(
     () => contactView === 'favorites' ? listFilteredContacts.filter((contact) => contact.favorite === true) : listFilteredContacts,
     [contactView, listFilteredContacts],
@@ -1379,6 +1597,8 @@ export default function ContactsPage() {
     [contacts, selectedId],
   )
 
+  useAndroidOverlayBack(selectedContact != null, () => setSelectedId(null))
+
   // An empty list never replaces the selected detail: its draft and save state stay visible (#744).
   const isEmpty = contactView === 'all' && listFilteredContacts.length === 0 && !isLoading && !selectedContact
   const isEmptySearch = filtered.length === 0 && searchQuery.trim() !== '' && !isLoading && !selectedContact
@@ -1388,16 +1608,16 @@ export default function ContactsPage() {
     <div className="flex h-full flex-col gap-3">
       {/* Offline banner */}
       {!isOnline && (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          You are offline. Changes will sync when reconnected.
+          {isAndroidBundle ? android('offline') : ct('offline')}
         </div>
       )}
 
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">Contacts</h2>
+          <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{navigation('contacts')}</h2>
           {contactCountKnown && (
             <span className="text-sm tabular-nums text-[rgb(var(--muted))]" data-testid="contact-total">
               {t('contactCount', { count: contacts.length })}
@@ -1415,13 +1635,13 @@ export default function ContactsPage() {
           </button>
           <button
             type="button"
-            onClick={() => setShowNewForm(true)}
+            onClick={openNewForm}
             disabled={!canWrite}
             className={`flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 max-md:min-h-[44px] text-sm font-medium text-white transition-colors ${!canWrite ? 'opacity-50 cursor-not-allowed' : 'hover:bg-emerald-800'}`}
-            title={!canWriteAccount ? 'Subscription required' : !hasWritableList ? 'This address book is read-only' : undefined}
+            title={!canWriteAccount ? ct('subscriptionRequired') : !hasWritableList ? ct('bookReadOnly') : undefined}
           >
             <Plus className="h-4 w-4" />
-            New Contact
+            {contactsText('newContact')}
           </button>
         </div>
       </div>
@@ -1429,26 +1649,41 @@ export default function ContactsPage() {
       {/* Search */}
       <SearchBar />
 
-      <div className="inline-flex w-fit rounded-lg bg-[rgb(var(--surface))] p-1" role="group" aria-label="Contact view">
-        {(['all', 'favorites'] as const).map((view) => (
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex w-fit rounded-lg bg-[rgb(var(--surface))] p-1" role="group" aria-label={contactsText('view')}>
+          {(['all', 'favorites'] as const).map((view) => (
+            <button
+              key={view}
+              type="button"
+              aria-pressed={contactView === view}
+              onClick={() => setContactView(view)}
+              className={`min-h-11 rounded-md px-3 text-sm ${contactView === view ? 'bg-emerald-700 text-white' : 'text-[rgb(var(--muted))]'}`}
+            >
+              {contactsText(view)}
+            </button>
+          ))}
+        </div>
+        {mapMode !== 'off' && (
+          // One button that switches to the other display: "Map" on the list, "List" on the map.
           <button
-            key={view}
             type="button"
-            aria-pressed={contactView === view}
-            onClick={() => setContactView(view)}
-            className={`min-h-11 rounded-md px-3 text-sm ${contactView === view ? 'bg-emerald-700 text-white' : 'text-[rgb(var(--muted))]'}`}
+            onClick={() => setMapOpen(!showMap)}
+            className="flex min-h-11 items-center gap-1.5 rounded-lg border border-[rgb(var(--border))] px-3 text-sm text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
           >
-            {view === 'all' ? 'All' : 'Favorites'}
+            {showMap ? <List className="h-4 w-4" aria-hidden="true" /> : <MapIcon className="h-4 w-4" aria-hidden="true" />}
+            {contactsText(showMap ? 'list' : 'map')}
           </button>
-        ))}
+        )}
       </div>
 
       {/* New Contact Form */}
-      {showNewForm && (
+      {newFormEpoch === getAccountEpoch() && (
         <ContactForm
-          onClose={() => setShowNewForm(false)}
+          key={newFormEpoch}
+          accountEpoch={newFormEpoch}
+          onClose={() => setNewFormEpoch(null)}
           onSaved={(id) => {
-            setShowNewForm(false)
+            setNewFormEpoch(null)
             setSelectedId(id)
           }}
         />
@@ -1458,19 +1693,32 @@ export default function ContactsPage() {
       {isLoading ? (
         <ContactSkeleton />
       ) : isEmpty ? (
-        <ContactsEmptyState onAddContact={canWrite ? () => setShowNewForm(true) : undefined} />
+        <ContactsEmptyState onAddContact={canWrite ? openNewForm : undefined} />
       ) : isEmptyFavorites ? (
         <div className="flex flex-1 flex-col items-center justify-center text-center">
           <Star className="mb-3 h-10 w-10 text-[rgb(var(--muted))]" />
-          <h3 className="font-medium text-[rgb(var(--foreground))]">No favorite contacts</h3>
-          <p className="mt-1 text-sm text-[rgb(var(--muted))]">Star a contact to see it here.</p>
+          <h3 className="font-medium text-[rgb(var(--foreground))]">{contactsText('noFavorites')}</h3>
+          <p className="mt-1 text-sm text-[rgb(var(--muted))]">{contactsText('noFavoritesDescription')}</p>
         </div>
       ) : isEmptySearch ? (
         <SearchEmptyState query={searchQuery} />
       ) : (
         <div className="flex flex-1 gap-4 overflow-hidden">
-          {/* Contact list */}
+          {showMap ? (
+            // The map takes the list's place only; an open contact detail beside it stays mounted.
+            // On narrow screens an open contact covers the map; on wider ones they share the width.
+            <div key="map" className={`min-h-0 flex-1 ${selectedContact ? 'hidden md:block' : ''}`}>
+              <ContactsMap
+                key={`${fingerprint ?? ''}:${mapMode}`}
+                contacts={filtered}
+                showCities={mapMode === 'cities'}
+                onOpenContact={setSelectedId}
+              />
+            </div>
+          ) : (
+          /* Contact list */
           <div
+            key="list"
             className={`flex-1 overflow-y-auto space-y-0.5 md:max-w-xs xl:max-w-sm md:flex-none md:border-r md:border-[rgb(var(--border))] md:pr-4 ${
               selectedContact ? 'hidden md:block' : ''
             }`}
@@ -1486,6 +1734,7 @@ export default function ContactsPage() {
               />
             ))}
           </div>
+          )}
 
           {/* Detail panel */}
           {selectedContact ? (
@@ -1498,7 +1747,7 @@ export default function ContactsPage() {
                 onDeleted={(id) => setSelectedId((current) => (current === id ? null : current))}
               />
             </div>
-          ) : (
+          ) : showMap ? null : (
             <div className="hidden flex-1 md:flex">
               <ContactDetailEmptyState />
             </div>

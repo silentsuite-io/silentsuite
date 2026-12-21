@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Builds the static copy of the web app that Android debug builds carry.
+// Builds the static copy of the web app that Android carries.
 // See README.md in this folder for what the bundle is and what it leaves out.
 //
 //   node android-bundle/build.mjs            build, then package into dist/
@@ -10,13 +10,18 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  ALLOWED_PAGE_PREFIXES,
+  ALLOWED_PAGES,
+  BUNDLE_NOTICES,
   CONTENT_TYPES,
+  NOTES_MARKDOWN_WORKER,
+  NOTES_MARKDOWN_WORKER_POLICY,
+  THIRD_PARTY_NOTICE,
   contentSecurityPolicy,
   inlineScriptHashes,
   isBundledPath,
   urlPathFor,
 } from './bundle-contract.mjs'
+import { thirdPartyNotices } from './third-party-notices.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.dirname(here)
@@ -61,48 +66,63 @@ function packageBundle() {
   mkdirSync(path.join(distDir, 'files'), { recursive: true })
 
   const files = {}
-  let bytes = 0
+  const storedAssets = new Map()
+  let rawBytes = 0
   for (const relative of walk(exportDir)) {
+    const source = path.join(exportDir, relative)
+    rawBytes += statSync(source).size
     if (!isBundledPath(relative)) continue
     const extension = path.extname(relative).toLowerCase()
     const contentType = CONTENT_TYPES[extension]
     if (!contentType) throw new Error(`no content type for bundled file ${relative}`)
-    const content = readFileSync(path.join(exportDir, relative))
+    const content = readFileSync(source)
     const sha256 = createHash('sha256').update(content).digest('hex')
     // Files are stored under their hash: the Android packager drops folders
     // whose names start with an underscore, which is where Next keeps scripts.
     const asset = `files/${sha256}${extension}`
     writeFileSync(path.join(distDir, asset), content)
+    storedAssets.set(asset, content.length)
     const entry = { asset, contentType, sha256 }
+    const urlPath = urlPathFor(relative)
     if (extension === '.html') {
       entry.contentSecurityPolicy = contentSecurityPolicy({
         scriptHashes: inlineScriptHashes(content.toString('utf8')),
         connectSources: [SYNC_SERVER, SYNC_SERVER.replace('https://', 'wss://'), BILLING_API],
       })
+    } else if (NOTES_MARKDOWN_WORKER.test(urlPath)) {
+      entry.contentSecurityPolicy = NOTES_MARKDOWN_WORKER_POLICY
     }
-    const urlPath = urlPathFor(relative)
     if (files[urlPath]) throw new Error(`two bundled files answer ${urlPath}`)
     files[urlPath] = entry
-    bytes += statSync(path.join(exportDir, relative)).size
   }
 
-  for (const prefix of ALLOWED_PAGE_PREFIXES) {
-    if (!files[prefix]) throw new Error(`the export has no page for ${prefix}`)
+  for (const page of ALLOWED_PAGES) {
+    if (!files[page] || !files[`${page}index.txt`]) {
+      throw new Error(`the export lacks a page or route data for ${page}`)
+    }
   }
+
+  const { notices, javaScriptAttribution } = thirdPartyNotices(webRoot, files)
+  for (const [urlPath, attribution] of javaScriptAttribution) files[urlPath].attribution = attribution
 
   const manifest = {
     schemaVersion: 1,
+    inputStamp: process.env.SILENTSUITE_WEB_BUNDLE_INPUT_STAMP,
     origin: 'https://app.silentsuite.io',
     startPath: '/login/',
     notFoundPath: '/404.html',
     syncServerOrigin: SYNC_SERVER,
     connectOrigins: [SYNC_SERVER, BILLING_API],
+    thirdPartyNoticesSha256: createHash('sha256').update(notices).digest('hex'),
     files: Object.fromEntries(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))),
   }
+  for (const [name, source] of Object.entries(BUNDLE_NOTICES)) {
+    cpSync(path.join(webRoot, source), path.join(distDir, name))
+  }
+  writeFileSync(path.join(distDir, THIRD_PARTY_NOTICE), notices)
   writeFileSync(path.join(distDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-  // Licence texts for the bundled web code (AGPL-3.0-only) travel with it.
-  cpSync(path.join(webRoot, '..', '..', 'LICENSE'), path.join(distDir, 'LICENSE-AGPL-3.0.txt'))
-  console.log(`android bundle: ${Object.keys(files).length} files, ${(bytes / 1024 / 1024).toFixed(2)} MB in ${path.relative(webRoot, distDir)}`)
+  const storedBytes = [...storedAssets.values()].reduce((total, size) => total + size, 0)
+  console.log(`android bundle: ${Object.keys(files).length} paths, ${rawBytes} raw export bytes, ${storedBytes} unique stored asset bytes`)
 }
 
 if (!process.argv.includes('--package')) build()

@@ -375,6 +375,16 @@ class TestWebsocketTicketLifetime:
         assert close_code == status.WS_1008_POLICY_VIOLATION
         assert fake_redis.subscriptions == []
 
+    def test_value_that_is_not_a_ticket_never_reaches_redis(self, ws_client, fake_redis, membership):
+        fake_redis.store[b"unrelated-key"] = b"kept"
+
+        close_code, frame = _connect(ws_client, "unrelated-key")
+
+        assert frame is None
+        assert close_code == status.WS_1008_POLICY_VIOLATION
+        assert fake_redis.store == {b"unrelated-key": b"kept"}
+        assert fake_redis.transactions == []
+
     def test_websocket_is_refused_when_redis_is_not_configured(self, ws_client, fake_redis, monkeypatch):
         from etebase_server.fastapi.redis import redisw
 
@@ -453,6 +463,18 @@ class TestWebsocketSubscriptionCleanup:
         assert fake_redis.subscriptions == [f"col.{membership.collection_uid}"]
         assert [pubsub.closed for pubsub in fake_redis.pubsubs] == [True]
 
+    @pytest.mark.postgres_only
+    def test_database_connections_close_before_live_updates(self, ws_client, membership, worker_db_handles):
+        ticket = _issue_ticket(ws_client, membership)
+        assert worker_db_handles
+        assert all(handle.closed for handle in worker_db_handles)
+        worker_db_handles.clear()
+
+        with ws_client.websocket_connect(f"{WS_PREFIX}/{ticket}/") as ws:
+            assert _frame_item_uids(ws.receive_bytes()) == [membership.item_uid]
+            assert worker_db_handles
+            assert all(handle.closed for handle in worker_db_handles)
+
     def test_pubsub_is_closed_when_collection_is_not_found(self, ws_client, fake_redis, membership):
         from etebase_server.django import models
 
@@ -505,20 +527,115 @@ class TestWebsocketSubscriptionCleanup:
         assert [pubsub.closed for pubsub in fake_redis.pubsubs] == [True]
 
 
+HINT_PATH = f"{WS_PREFIX}/hints/v1/"
+HINT_PROTOCOL = "silentsuite.hints.v1"
+
+
+def _hint_socket(client, ticket):
+    return client.websocket_connect(HINT_PATH, subprotocols=[HINT_PROTOCOL, f"ticket.{ticket.rstrip('=')}"])
+
+
+@pytest.mark.django_db(transaction=True)
+class TestWebsocketHints:
+    def test_only_fixed_text_on_live_publications(self, ws_client, fake_redis, membership, monkeypatch):
+        from etebase_server.fastapi.routers import websocket
+
+        async def unexpected_catch_up(*args, **kwargs):
+            pytest.fail("Hints must never read item pages")
+
+        monkeypatch.setattr(websocket, "read_item_page", unexpected_catch_up)
+        ticket = _issue_ticket(ws_client, membership)
+        channel = f"col.{membership.collection_uid}"
+        with _hint_socket(ws_client, ticket) as ws:
+            assert ws.accepted_subprotocol == HINT_PROTOCOL
+            for payload in (b"encrypted-items-and-cursor", b"invalid"):
+                fake_redis.deliver(channel, payload)
+                assert ws.receive_text() == "changed"
+            ws.send_text("unexpected")
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_text()
+            assert closed.value.code == status.WS_1008_POLICY_VIOLATION
+
+        assert fake_redis.subscriptions == [channel]
+        assert [pubsub.closed for pubsub in fake_redis.pubsubs] == [True]
+        assert _connect(ws_client, ticket) == (status.WS_1008_POLICY_VIOLATION, None)
+
+    @pytest.mark.parametrize("protocols", [[], ["silentsuite.hints.v2"], [HINT_PROTOCOL, "ticket.invalid"]])
+    def test_requires_version_and_ticket(self, ws_client, fake_redis, protocols):
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with ws_client.websocket_connect(HINT_PATH, subprotocols=protocols):
+                pytest.fail("Unexpected handshake")
+        assert closed.value.code == status.WS_1008_POLICY_VIOLATION
+        assert fake_redis.transactions == []
+
+    def test_redis_disabled(self, ws_client, fake_redis, membership, monkeypatch):
+        from etebase_server.fastapi.redis import redisw
+
+        ticket = _issue_ticket(ws_client, membership)
+        monkeypatch.setattr(redisw, "redis_uri", None)
+        monkeypatch.delattr(redisw, "redis")
+        assert _request_ticket(ws_client, membership).status_code == 501
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with _hint_socket(ws_client, ticket):
+                pytest.fail("Unexpected handshake without Redis")
+        assert closed.value.code == status.WS_1008_POLICY_VIOLATION
+
+    def test_redis_disconnect_during_subscription(self, ws_client, fake_redis, membership, monkeypatch):
+        from redis.exceptions import ConnectionError
+
+        async def unavailable(self, *channels):
+            raise ConnectionError()
+
+        monkeypatch.setattr(FakePubSub, "subscribe", unavailable)
+        ticket = _issue_ticket(ws_client, membership)
+        with _hint_socket(ws_client, ticket) as ws:
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_text()
+        assert closed.value.code == status.WS_1012_SERVICE_RESTART
+        assert [pubsub.closed for pubsub in fake_redis.pubsubs] == [True]
+
+    @pytest.mark.parametrize("change", ["membership", "token"])
+    def test_revocation_before_accept(self, ws_client, fake_redis, membership, change):
+        from etebase_server.django import models
+        from etebase_server.django.token_auth.models import AuthToken
+
+        ticket = _issue_ticket(ws_client, membership)
+        if change == "membership":
+            models.CollectionMember.objects.filter(user=membership.user).delete()
+        else:
+            AuthToken.objects.filter(key=membership.token).delete()
+        with pytest.raises(WebSocketDisconnect) as closed:
+            with _hint_socket(ws_client, ticket):
+                pytest.fail("Unexpected handshake after revocation")
+        assert closed.value.code == status.WS_1008_POLICY_VIOLATION
+        assert fake_redis.subscriptions == []
+
+
 @pytest.mark.django_db(transaction=True)
 class TestWebsocketRevocation:
-    @pytest.mark.parametrize("change", ["membership", "inactive", "logout", "expiry", "password"])
-    def test_live_delivery_rechecks_authorization(self, ws_client, fake_redis, membership, signing_key, change):
+    @pytest.mark.parametrize("hints", [False, True])
+    @pytest.mark.parametrize("change", ["membership", "inactive", "logout", "expiry", "password", "renewal"])
+    def test_live_delivery_rechecks_authorization(self, ws_client, fake_redis, membership, signing_key, change, hints):
         from django.utils import timezone
         from nacl.signing import SigningKey
 
         from etebase_server.django import models
         from etebase_server.django.token_auth.models import AuthToken
-        from etebase_server.fastapi.conftest import build_signed_response, login_challenge, msgpack_post
+        from etebase_server.fastapi.conftest import build_signed_response, login_challenge, msgpack_post, perform_login
 
+        if change == "renewal":
+            reply = perform_login(ws_client, username=membership.user.username, signing_key=signing_key, refreshable=True)
+            assert reply.status_code == 200
+            session = msgpack_decode(reply.content)
+            membership = membership._replace(token=session["token"])
         ticket = _issue_ticket(ws_client, membership)
-        with ws_client.websocket_connect(f"{WS_PREFIX}/{ticket}/") as ws:
-            ws.receive_bytes()
+        socket = _hint_socket(ws_client, ticket) if hints else ws_client.websocket_connect(f"{WS_PREFIX}/{ticket}/")
+        with socket as ws:
+            if hints:
+                fake_redis.deliver(f"col.{membership.collection_uid}", b"first")
+                assert ws.receive_text() == "changed"
+            else:
+                ws.receive_bytes()
             if change == "membership":
                 models.CollectionMember.objects.filter(user=membership.user).delete()
             elif change == "inactive":
@@ -530,6 +647,11 @@ class TestWebsocketRevocation:
                 assert reply.status_code == 204
             elif change == "expiry":
                 AuthToken.objects.filter(key=membership.token).update(expiry=timezone.now() - timezone.timedelta(seconds=1))
+            elif change == "renewal":
+                reply = ws_client.post("/api/v1/authentication/refresh_session/",
+                                       headers={"Authorization": f"Refresh {session['refreshToken']}"})
+                assert reply.status_code == 200
+                replacement = msgpack_decode(reply.content)
             else:
                 caller = AuthToken.objects.create(user=membership.user)
                 _, challenge = login_challenge(ws_client, membership.user.username)
@@ -548,6 +670,10 @@ class TestWebsocketRevocation:
                 ws.receive_bytes()
             assert closed.value.code == status.WS_1008_POLICY_VIOLATION
         assert [pubsub.closed for pubsub in fake_redis.pubsubs] == [True]
+        if change == "renewal":
+            new_ticket = _issue_ticket(ws_client, membership._replace(token=replacement["token"]))
+            with ws_client.websocket_connect(f"{WS_PREFIX}/{new_ticket}/") as ws:
+                assert msgpack_decode(ws.receive_bytes())["data"]
 
     @pytest.mark.parametrize("change", ["deleted_user", "deleted_token", "legacy_ticket", "wrong_user"])
     def test_ticket_state_is_rechecked_before_catch_up(self, ws_client, fake_redis, membership, user_factory, change):

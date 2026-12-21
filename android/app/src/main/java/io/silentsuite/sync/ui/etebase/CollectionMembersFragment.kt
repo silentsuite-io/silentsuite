@@ -1,5 +1,6 @@
 package io.silentsuite.sync.ui.etebase
 
+import io.silentsuite.sync.HostedPlan
 import android.app.Dialog
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -29,6 +30,7 @@ import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.ProcessIncarnation
+import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDelete.ServerCall
 import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.After
 import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.Answer
 import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.Ended
@@ -155,7 +157,7 @@ class CollectionMembersFragment : Fragment() {
                             // The server already removed the membership, so a failed sync request must not say the
                             // leave failed: the screen closes, and the next sync removes the collection.
                             try {
-                                requestSync(applicationContext, model.value!!.account)
+                                requestSync(applicationContext, model.value!!.account, userInitiated = false)
                             } catch (e: RuntimeException) {
                                 if (e is CancellationException) throw e
                                 Logger.log.warning("Sync request after leave failed: ${e.javaClass.name}")
@@ -284,22 +286,24 @@ class CollectionMembersFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 val after = withContext(Dispatchers.IO) {
-                    val ended = NotebookLeaveOrDelete.remove(shown,
-                        validate = { identity.validate(applicationContext) },
-                        count = { NotebookLeaveOrDelete.count(applicationContext, identity) },
-                        running = { NotebookLeaveOrDelete.running(identity) },
-                        cancel = { NotebookLeaveOrDelete.cancel(identity) },
-                        server = {
-                            stoppedBefore = NotebookLeaveOrDelete.stopped(applicationContext, identity)
-                            val membersManager = model.value!!.colMgr.getMemberManager(collectionModel.value!!.col)
-                            membersManager.leave()
-                            true
-                        },
-                        discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
+                    val ended = identity.withWriteAdmission(applicationContext) {
+                        NotebookLeaveOrDelete.remove(shown,
+                            validate = { identity.canWrite(applicationContext) },
+                            count = { NotebookLeaveOrDelete.holdForDiscard(applicationContext, identity, shown) },
+                            running = { NotebookLeaveOrDelete.running(identity) },
+                            cancel = { NotebookLeaveOrDelete.cancel(identity) },
+                            server = {
+                                stoppedBefore = NotebookLeaveOrDelete.stopped(applicationContext, identity)
+                                val membersManager = model.value!!.colMgr.getMemberManager(collectionModel.value!!.col)
+                                membersManager.leave()
+                                ServerCall.TOOK
+                            },
+                            discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
+                    } ?: Ended.AccountChanged
                     // As before, once the server call went through.
                     val removed = ended is Ended.Removed || ended is Ended.DiscardFailed
                     if (removed && identity.validate(applicationContext)) {
-                        requestSync(applicationContext, model.value!!.account)
+                        requestSync(applicationContext, model.value!!.account, userInitiated = false)
                     }
                     NotebookLeaveOrDeletePolicy.after(ended, askedAgain = false).also {
                         if (it is After.Say) NotebookLeaveOrDelete.postResult(applicationContext, it.text)
@@ -355,8 +359,10 @@ class CollectionMembersFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val ended = NotebookLeaveOrDelete.again(now, validate = { identity.validate(applicationContext) },
-                        discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
+                    val ended = identity.withWriteAdmission(applicationContext) {
+                        NotebookLeaveOrDelete.again(now, validate = { identity.canWrite(applicationContext) },
+                            discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
+                    } ?: Ended.AccountChanged
                     val after = NotebookLeaveOrDeletePolicy.after(ended, askedAgain = true)
                     if (after is After.Say) NotebookLeaveOrDelete.postResult(applicationContext, after.text)
                 }
@@ -406,6 +412,11 @@ class CollectionMembersFragment : Fragment() {
     }
 
     private fun addMemberClicked() {
+        val generation = CollectionLifecycleIdentity.from(arguments)?.creationId ?: return
+        if (HostedPlan.forId(generation).free.value != null) {
+            Toast.makeText(requireContext(), R.string.hosted_sharing, Toast.LENGTH_LONG).show()
+            return
+        }
         val view = View.inflate(requireContext(), R.layout.add_member_fragment, null)
         view.findViewById<EditText>(R.id.username).isSaveEnabled = false
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -490,7 +501,7 @@ class AddMemberFragment : DialogFragment() {
             }
             // An active Birthdays calendar is never shared (plan2 §4, plan3 §1). A calendar whose content cannot be
             // read is refused as well, so an unreadable marker is never treated as an ordinary calendar.
-            if (!invitable(cachedCollection)) {
+            if (HostedPlan.forId(identity.creationId).free.value != null || !invitable(cachedCollection)) {
                 clearAction()
                 dismissAllowingStateLoss()
                 return@launch
@@ -528,8 +539,10 @@ class AddMemberFragment : DialogFragment() {
                                 try {
                                     val invited = withContext(Dispatchers.IO) {
                                         if (!identity.validate(applicationContext)) return@withContext false
-                                        invitationManager.invite(cachedCollection.col, username, profile.pubkey, accessLevel)
-                                        true
+                                        identity.withWriteAdmission(applicationContext) {
+                                            invitationManager.invite(cachedCollection.col, username, profile.pubkey, accessLevel)
+                                            true
+                                        } ?: false
                                     }
                                     if (!invited) {
                                         clearAction()

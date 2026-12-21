@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { screen, fireEvent } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 
 const updateCollectionMeta = vi.fn()
 
@@ -15,13 +16,14 @@ const mockCalendarListState = {
 }
 
 const mockEtebaseState = {
+  accountFingerprint: null,
   createCollection: vi.fn(),
   deleteCollection: vi.fn(),
   updateCollectionMeta,
 }
 
 vi.mock('@/app/stores/use-calendar-list-store', () => ({
-  useCalendarListStore: () => mockCalendarListState,
+  useCalendarListStore: <T,>(selector?: (s: typeof mockCalendarListState) => T) => (selector ? selector(mockCalendarListState) : mockCalendarListState),
 }))
 
 vi.mock('@/app/stores/use-etebase-store', () => ({

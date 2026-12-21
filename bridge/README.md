@@ -11,20 +11,76 @@ The local dashboard at `http://localhost:37358/` is the normal place to set up a
 ```bash
 silentsuite-bridge --login
 silentsuite-bridge --list-accounts
+silentsuite-bridge --reset-dav-password user@example.com
 silentsuite-bridge --logout user@example.com
 silentsuite-bridge --remove-account user@example.com
 ```
 
 - `--list-accounts` prints every configured bridge account and its Etebase server URL.
-- `--logout <email>` removes that account's local credential/session material and stops its runtime sync, but keeps its local cache for faster re-login.
-- `--remove-account <email>` performs logout and deletes that account's local cache rows.
+- `--reset-dav-password <email>` generates a replacement DAV password and displays it in the terminal.
+- `--logout <email>` signs the account out of Bridge and keeps its local cache. Connected calendars keep their provider app passwords on this host.
+- `--remove-account <email>` also clears the account's ordinary Bridge cache. Disconnect each connected calendar before removing the account.
 - DAV URLs are namespaced per account: `http://localhost:37358/user@example.com/`.
 
-The dashboard exposes the same account-management flow without terminal commands:
+The dashboard covers sign-in, log out and account removal without terminal commands:
 
 - **Add / Re-authenticate Account** shows the dashboard sign-in form and starts that account's sync thread after login succeeds.
-- **Log out** removes local bridge credentials/session material for one account and keeps that account's local cache.
-- **Remove account** removes local bridge credentials/session material and deletes that account's local cache rows.
+- New accounts get a generated DAV password during sign-in. Save it when displayed and use it in each calendar or contacts app. Re-authenticating an existing account keeps its generated DAV password. After **Log out** or **Remove**, adding the account again generates a new DAV password. Update each connected app. To replace it, run `--reset-dav-password <email>` in a terminal; the dashboard does not offer this because any local program can reach it.
+- **Log out** signs the selected account out of Bridge and keeps its local cache.
+- **Remove account** signs the account out and clears its ordinary Bridge cache.
+
+## Connect a work calendar through CalDAV
+
+On the computer that will sync the work calendar, sign in to your SilentSuite account in Bridge. Run the following command on its own in a terminal on that computer.
+
+```bash
+silentsuite-bridge --external-calendar
+```
+
+Select your Bridge account by number and type `connect`. Press Enter to keep the `caldav` calendar type. Enter the HTTPS CalDAV URL for the specific calendar, your provider username, and the name to show in SilentSuite. Enter your provider app password at the hidden prompt. Check the verified URL and permissions, then type `y` to connect.
+
+Only this Bridge host exchanges changes with the provider. While it sleeps or is offline, edits already queued in the encrypted replica wait for it to reconnect. After a restart, Bridge needs access to its native credential store to sync. If the store is locked or unavailable, unlock it or restore access in the host user's session. Meetings with an organizer or attendees are view-only in Bridge. Use the provider’s calendar to edit them or RSVP.
+
+Run the same command again to manage the connection.
+
+- `list` shows this host's connections. `status` shows the last confirmed exchange and operation counts.
+- `pause` stops exchange. `resume` rechecks provider access and restores syncing.
+- `resolve` lets you review a conflict by showing the last confirmed event and the proposed change. Type `keep` to discard the proposal, `apply` to request a supported change, or press Enter to decide later.
+- `disconnect` leaves the original provider calendar and its events in place. Bridge checks in-flight writes before it forgets the stored provider password. If Bridge reports `unresolved_dispatch`, the connection stays paused while you review the pending write.
+
+### Retire a host with a connected calendar
+
+If an uncertain write blocks disconnection, choose `resolve` and select the operation labeled `outcome unknown`. Press Enter to leave it pending, or type `retire` to stop further provider writes to that event on this connection. Bridge keeps the proposed change as a conflict and preserves the record of the attempted write in the encrypted local journal. The provider outcome remains unknown. Retiring the write neither repeats nor undoes it. Run `disconnect` again once all other in-flight attempts have settled or you have retired them individually.
+
+1. While still signed in on the original host, run `silentsuite-bridge --external-calendar` and choose `list`. For each connection, run the command again, choose `disconnect`, select the calendar, and type `disconnect` to confirm. Wait for it to finish successfully, then use `status` to check for `disconnected`. If you already signed out or removed the account, sign back in to the same SilentSuite account on the same server and host to disconnect it.
+2. After disconnecting every calendar for that account, run `silentsuite-bridge --remove-account user@example.com` with your account email. If you lose access to the host or need to invalidate its app password, revoke that password in the calendar provider’s account settings. Successful disconnect removes the password from the host. Only the provider can revoke it.
+3. Before handing over the machine, account for the encrypted journal under `external-host-v1` in the Bridge data directory and its encryption key in the host user’s native credential store. Both survive disconnect and account removal. If a write is unresolved, preserve the journal and key for reconciliation. When retiring the device, include both the Bridge data directory and the native credential store in your normal device cleanup.
+
+If the dashboard asks you to sign in again, use **Add / Re-authenticate
+Account**. An expired token, a token removed by server logout, and a token
+revoked by an administrator can receive the same response on SilentSuite and
+compatible self-hosted servers. The Etebase SDK obtains a fresh token by signing
+a login challenge with the key in the saved session. It does not prove that the
+server still authorizes the old session. Bridge therefore requires explicit
+sign-in when the server rejects a session.
+
+Bridge renews an expired session by itself when the server gave it a refresh
+grant at sign-in, so this request now appears only when the session can't be
+renewed: the account signed out elsewhere, the password or two-factor settings
+changed, the session was revoked, or the server does not support renewal.
+A remote server reached over plain `http://` never gets a refresh grant, so
+those sessions are not renewed.
+Sign-out and account removal also end the session on the server when they can.
+
+## Subscribe to an iCal feed
+
+Bridge can also mirror a read-only iCal feed, such as an Indico category or event export, into SilentSuite. Like a CalDAV calendar, the Bridge host fetches it and keeps an encrypted copy that your devices sync. The SilentSuite server never sees the feed URL or its events.
+
+Run `silentsuite-bridge --external-calendar`, select your account and type `connect`. At the type prompt, type `ical`. Paste the feed URL at the hidden prompt. Feed URLs often contain a private access token, so Bridge reads the URL like a password and keeps it in the operating system's credential store, in its own entry for this connection, just like a CalDAV app password. The URL stays on this Bridge host. Some services put the token in the query string (Indico), others in the path (Google, Outlook, Nextcloud), so Bridge shows only the site, for example `https://indico.cern.ch/...`, and `list` shows the calendar name next to it. `webcal://` links are accepted and fetched over HTTPS. Enter the name to show in SilentSuite, check the verified URL, then type `y` to connect.
+
+Bridge fetches the feed once per sync interval. Events are view-only in your apps: editing or deleting one is refused. When an event leaves the feed, it is removed from SilentSuite, and it comes back if it returns to the feed. If the feed cannot be fetched, for example because its token has expired, the events already mirrored stay in place and `status` shows the error. Indico answers a request without a valid token with a redirect to its login page, which Bridge reports as `denied`. Create a new link in Indico, then `disconnect` and `connect` again with it.
+
+Feed exporters such as Indico stamp every event with the time of the export. Bridge replaces that `DTSTAMP` with the event's `LAST-MODIFIED` time, or with a fixed value when the feed has none, so a refresh changes only the events that actually changed.
 
 ## Lock indicator in your apps
 
@@ -42,11 +98,23 @@ before storing it, even with the setting off.
 
 ## macOS Apple Internet Accounts
 
-Apple Internet Accounts may require the local bridge to use HTTPS with a trusted localhost certificate. To generate or reuse a localhost certificate and print the Keychain setup steps, run this on the Mac that hosts the bridge:
+Use **Manual** setup with the full HTTPS DAV URL from the Bridge dashboard. To generate or reuse a localhost certificate and save the HTTPS settings, run this on the Mac that hosts the Bridge.
 
 ```bash
 silentsuite-bridge --setup-macos-apple-accounts
 ```
+
+In **Keychain Access**, set **Trust > Secure Sockets Layer (SSL)** to **Always Trust** for the localhost certificate. If Bridge starts at login, restart the existing agent in Terminal.
+
+```bash
+launchctl kickstart -k gui/$(id -u)/io.silentsuite.bridge
+```
+
+If you started Bridge manually, stop it with **Control-C** and run `silentsuite-bridge` again.
+
+Open the HTTPS dashboard and copy your account's **CalDAV/CardDAV URL**. In **System Settings > Internet Accounts**, add a **CardDAV Account** first. Choose **Manual** and paste the full URL (for example, `https://localhost:37358/you@example.com/`) into **Server Address**. Use your SilentSuite account email and Bridge DAV password. Repeat for **CalDAV Account** with the same details.
+
+See [macOS Calendar & Contacts](https://docs.silentsuite.io/user-guide/apps/macos) for troubleshooting and how to share a redacted discovery trace.
 
 For an explicitly configured private Tailscale listener, add only the hostname or IP
 that clients will use in the DAV URL. Prefer the stable MagicDNS name when available:
@@ -78,8 +146,6 @@ certificate again, and the hostname in each DAV client URL must exactly match
 one of its DNS/IP SANs. Keep the listener on a private network such as Tailscale;
 this certificate option does not make public Internet exposure safe.
 
-On macOS, this persists bridge SSL settings, opens the certificate for Keychain, and prints the Advanced account setup fields. Trust the certificate in Keychain with **Secure Sockets Layer (SSL)** set to **Always Trust**, restart the bridge, then use the dashboard's `https://localhost:37358/your@example.com/` DAV URL.
-
 Enabling bridge SSL switches every configured listener (loopback and remote) to HTTPS. Existing HTTP clients using the same bridge profile must switch to `https://` and trust the localhost certificate (and, for a remote listener, the remote IP/hostname must be in the certificate's SANs). The bridge does not expose simultaneous HTTP and HTTPS listeners in this mode.
 
 Advanced/headless configuration keys:
@@ -88,9 +154,15 @@ Advanced/headless configuration keys:
 - `sslCertFile` / `SILENTSUITE_BRIDGE_SSL_CERT`
 - `sslKeyFile` / `SILENTSUITE_BRIDGE_SSL_KEY`
 
-If Apple Internet Accounts still fails after HTTPS setup, collect redacted bridge logs for `/principals/`, `/.well-known/caldav`, and `/.well-known/carddav`. Do not include passwords or session tokens; this evidence determines whether a later DAV discovery compatibility shim is needed.
+## Client certificate for a self-hosted server
 
-The local bridge cache contains decrypted calendar/contact/task data. Use `--remove-account` when retiring a shared or untrusted machine.
+A self-hosted server behind a proxy that requires client certificates (mTLS) needs one identity per Bridge. Set `clientCertServerUrl` plus `clientCertFile` and `clientKeyFile` (PEM) or `clientPkcs12File` (PKCS#12) in `settings.json`, or the `SILENTSUITE_BRIDGE_MTLS_*` environment variables, then restart the Bridge. Save a PKCS#12 password for auto-start with `silentsuite-bridge --save-client-certificate-password` and remove it with `--forget-client-certificate-password`.
+
+On POSIX systems, Bridge now rejects existing and new client keys and PKCS#12 files unless the user running Bridge owns them and their mode is 0400 or 0600. Check ownership and run `chmod 600 /path/to/device-key.pem` (or `chmod 600 /path/to/device.p12`) before upgrading, then restart the Bridge.
+
+Setup, precedence and revocation: [Mutual TLS](https://docs.silentsuite.io/self-hosting/mtls).
+
+The ordinary Bridge cache contains decrypted calendar, contact and task data. For a machine with a connected work calendar, follow the [host retirement steps](#retire-a-host-with-a-connected-calendar).
 
 ## Listener Settings and Auto-Start
 

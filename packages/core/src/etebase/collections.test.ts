@@ -1,5 +1,16 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createItem, deleteCollection, listCollections, updateCollectionMeta, updateItem, updateItemIfUnchanged } from './collections.js';
+import * as Etebase from 'etebase';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { setCollectionKeyPinStore } from './collection-key-pins.js';
+import { SyncReadTimeoutError } from './sync.js';
+import {
+  createItem,
+  deleteCollection,
+  getCollection,
+  listCollections,
+  updateCollectionMeta,
+  updateItem,
+  updateItemIfUnchanged,
+} from './collections.js';
 
 describe('listCollections', () => {
   it('filters deleted collection tombstones', async () => {
@@ -20,6 +31,42 @@ describe('listCollections', () => {
     expect(collectionManager.list).toHaveBeenCalledTimes(1);
     expect(collectionManager.list).toHaveBeenCalledWith('etebase.vevent');
     expect(collections).toEqual([active, legacyActive]);
+  });
+
+  it('fails a listing whose page never settles within pageTimeoutMs and admits nothing', async () => {
+    vi.useFakeTimers();
+    try {
+      let releaseLate!: (page: unknown) => void;
+      const collectionManager = {
+        list: vi.fn()
+          .mockResolvedValueOnce({ data: [{ uid: 'first' }], done: false, stoken: 'page-2' })
+          .mockReturnValueOnce(new Promise((resolve) => { releaseLate = resolve; })),
+      };
+      const account = { getCollectionManager: vi.fn().mockReturnValue(collectionManager) };
+      const listing = listCollections(account as any, 'etebase.vcard', { pageTimeoutMs: 30_000 });
+      const failed = expect(listing).rejects.toBeInstanceOf(SyncReadTimeoutError);
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(collectionManager.list).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      await failed;
+      releaseLate({ data: [{ uid: 'late' }], done: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(collectionManager.list).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('returns sharing approvals and External CalDAV replicas only to a listing of their own type', async () => {
+    const typed = (uid: string, type: string) => ({ uid, getCollectionType: () => type });
+    const notes = typed('notes', 'etebase.md.note');
+    const approvals = typed('approvals', 'silentsuite.sharing-approvals');
+    const replica = typed('replica', 'silentsuite.external.vevent.v1');
+    const collectionManager = { list: vi.fn().mockResolvedValue({ data: [notes, approvals, replica], done: true }) };
+    const account = { getCollectionManager: vi.fn().mockReturnValue(collectionManager) };
+
+    expect(await listCollections(account as any, 'etebase.md.note')).toEqual([notes]);
+    expect(await listCollections(account as any, 'silentsuite.sharing-approvals')).toEqual([notes, approvals]);
   });
 
   it('follows stokens and combines every page until the server reports done', async () => {
@@ -172,6 +219,151 @@ describe('listCollections', () => {
     };
 
     await expect(listCollections(account as any, 'etebase.vevent')).rejects.toThrow('network down');
+  });
+});
+
+// The patched SDK checks every collection it hands out against its own main item. These run
+// the real SDK collection manager with only its network layer replaced.
+describe('collection integrity', () => {
+  const type = 'etebase.md.note';
+  let account: Etebase.AccountCryptoManager;
+  let sentA: ReturnType<Etebase.EncryptedCollection['serialize']>;
+  let sentB: ReturnType<Etebase.EncryptedCollection['serialize']>;
+  let sentTombstone: ReturnType<Etebase.EncryptedCollection['serialize']>;
+
+  const received = (json: object) => Etebase.EncryptedCollection.deserialize({ accessLevel: 1, stoken: 's', ...json } as any);
+  // A's main item sent with B's key.
+  const mismatched = () => received({ ...sentA, collectionKey: sentB.collectionKey, collectionType: sentB.collectionType });
+  const server = (list: (filters: Uint8Array[]) => Etebase.EncryptedCollection[], fetch: () => Etebase.EncryptedCollection) => {
+    const manager = new Etebase.CollectionManager({ _getCryptoManager: () => account, serverUrl: 'http://127.0.0.1:9/', authToken: 'x' } as any);
+    (manager as any).onlineManager = {
+      list: async (filters: Uint8Array[]) => ({ data: list(filters), done: true, stoken: 'end' }),
+      fetch: async () => fetch(),
+    };
+    return {
+      getCollectionManager: () => manager,
+      _getCryptoManager: () => account,
+      getInvitationManager: () => ({ pubkey: new Uint8Array(32).fill(3) }),
+    } as unknown as Etebase.Account;
+  };
+
+  afterAll(() => setCollectionKeyPinStore(null));
+
+  beforeAll(async () => {
+    setCollectionKeyPinStore({ update: async (_account, admit) => { admit(new Map()); } });
+    await Etebase.ready;
+    account = new Etebase.AccountCryptoManager(new Uint8Array(32).fill(7));
+    const create = async (name: string) => {
+      const collection = await Etebase.EncryptedCollection.create(account, type, { name }, new Uint8Array());
+      collection.__markSaved();
+      return collection;
+    };
+    const a = await create('A');
+    const b = await create('B');
+    sentA = a.serialize();
+    sentB = b.serialize();
+    const tombstone = await create('Deleted');
+    tombstone.delete(tombstone.getCryptoManager(account));
+    tombstone.__markSaved();
+    sentTombstone = tombstone.serialize();
+  });
+
+  async function typed(requested: string) {
+    const encrypted = await Etebase.EncryptedCollection.create(account, requested, {}, new Uint8Array());
+    encrypted.__markSaved();
+    return new Etebase.Collection(encrypted.getCryptoManager(account), encrypted);
+  }
+
+  it('groups a complete mixed listing after later replacements and removals', async () => {
+    const types = ['etebase.vevent', 'etebase.vtodo'];
+    const entries = await Promise.all(Array.from({ length: 50 }, (_, i) => typed(types[i % 2])));
+    const last = await typed(types[1]);
+    const updated = received(entries[1].encryptedCollection.serialize());
+    updated.setMeta(updated.getCryptoManager(account), { name: 'Updated' });
+    const replacement = new Etebase.Collection(updated.getCryptoManager(account), updated);
+    const list = vi.fn()
+      .mockResolvedValueOnce({ data: entries, done: false, stoken: 'next' })
+      .mockResolvedValueOnce({
+        data: [replacement, last],
+        removedMemberships: [{ uid: entries[2].uid }], done: true,
+      });
+    const sdk = server(() => [], () => received(sentA));
+    vi.spyOn(sdk.getCollectionManager(), 'list').mockImplementation(list);
+    const grouped = await listCollections(sdk, types);
+    expect(list.mock.calls).toEqual([[types], [types, { stoken: 'next' }]]);
+    const ids = (collections: Etebase.Collection[]) => collections.map(collection => collection.uid);
+    expect(ids(grouped.get('etebase.vevent')!)).toEqual(ids(entries.filter((_, i) => i !== 2 && i % 2 === 0)));
+    const tasks = grouped.get('etebase.vtodo')!;
+    expect(ids(tasks)).toEqual(ids([...entries.filter((_, i) => i % 2 === 1), last]));
+    expect(tasks[0].getMeta().name).toBe('Updated');
+  });
+
+  it('rejects unexpected typed results instead of reporting empty buckets', async () => {
+    const sdk = server(() => [received(sentA)], () => received(sentA));
+    await expect(listCollections(sdk, ['etebase.vevent']))
+      .rejects.toThrow('Unexpected collection type');
+  });
+
+  it('matches separate lists for typed and legacy memberships even when metadata supplies a type', async () => {
+    const types = ['etebase.vevent', 'etebase.vtodo', 'etebase.vcard', type];
+    const legacy = async (metadataType?: string) => {
+      const col = await Etebase.EncryptedCollection.create(account, type, { type: metadataType }, new Uint8Array());
+      col.__markSaved();
+      const wire = col.serialize();
+      // Legacy keys were wrapped without the membership type as associated data.
+      const key = account.decrypt(wire.collectionKey, wire.collectionType);
+      return received({ ...wire, collectionKey: account.encrypt(key), collectionType: null });
+    };
+    const preferences = await legacy('silentsuite.preferences');
+    expect(preferences.getCollectionType(account)).toBe('silentsuite.preferences');
+    expect(preferences.serialize().collectionType == null).toBe(true);
+    const shared = [preferences, await legacy(), await legacy(type),
+      await legacy('silentsuite.sharing-approvals'), await legacy('silentsuite.external.vevent.v1')];
+    const requests: string[][] = [];
+    const sdk = server(filters => {
+      const requested = filters.map(filter => account.colTypeFromUid(filter));
+      requests.push(requested);
+      return requested.includes(type) ? [...shared, received(sentA), received(sentTombstone)] : shared;
+    }, () => received(sentA));
+    const grouped = await listCollections(sdk, types);
+    expect(requests).toEqual([types]);
+    for (const requested of types) {
+      const expected = await listCollections(sdk, requested);
+      expect(expected).toHaveLength(requested === type ? 4 : 3);
+      expect(grouped.get(requested)?.map(c => c.uid)).toEqual(expected.map(c => c.uid));
+    }
+    expect(requests.slice(1)).toEqual(types.map(requested => [requested]));
+  });
+
+  it('lists and fetches collections whose main item verifies, and leaves genuine tombstones out of the list', async () => {
+    const account = server(() => [received(sentA), received(sentB), received(sentTombstone)], () => received(sentA));
+    const listed = await listCollections(account, type);
+    expect(listed.map((collection) => collection.uid)).toEqual([sentA.item.uid, sentB.item.uid]);
+    expect((await getCollection(account, sentA.item.uid)).uid).toBe(sentA.item.uid);
+    const deleted = await getCollection(server(() => [], () => received(sentTombstone)), sentTombstone.item.uid);
+    expect(deleted.isDeleted).toBe(true);
+  });
+
+  it('throws instead of listing or fetching a collection whose key does not match its main item', async () => {
+    const account = server(() => [received(sentB), mismatched()], () => mismatched());
+    await expect(listCollections(account, type)).rejects.toBeInstanceOf(Etebase.IntegrityError);
+    await expect(getCollection(account, sentA.item.uid)).rejects.toBeInstanceOf(Etebase.IntegrityError);
+  });
+
+  it('throws instead of dropping a collection whose deleted flag was set without its key', async () => {
+    const forged = () => {
+      const collection = received(sentA);
+      (collection as any).item.content.deleted = true;
+      return collection;
+    };
+    await expect(listCollections(server(() => [received(sentB), forged()], forged), type))
+      .rejects.toBeInstanceOf(Etebase.IntegrityError);
+    await expect(getCollection(server(() => [], forged), sentA.item.uid)).rejects.toBeInstanceOf(Etebase.IntegrityError);
+  });
+
+  it('throws when a fetch answers with a different collection', async () => {
+    await expect(getCollection(server(() => [], () => received(sentB)), sentA.item.uid))
+      .rejects.toBeInstanceOf(Etebase.IntegrityError);
   });
 });
 

@@ -9,6 +9,7 @@ password-derived login key, signing msgpack responses to server-issued challenge
 
 from __future__ import annotations
 
+import base64
 from datetime import timedelta
 from io import StringIO
 
@@ -22,8 +23,9 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from fastapi.testclient import TestClient
 
+from etebase_server import mfa
 from etebase_server.django import models
-from etebase_server.django.models import HeldUsername, LoginEmailChange, UserInfo, sha256_hex
+from etebase_server.django.models import HeldUsername, LoginEmailChange, MfaState, UserInfo, sha256_hex
 from etebase_server.django.token_auth.models import AuthToken
 from etebase_server.fastapi.conftest import (
     AUTH_PREFIX,
@@ -649,8 +651,8 @@ def test_held_name_is_not_found_by_login_or_invitation_lookup(client, user_facto
         "/api/v1/invitation/outgoing/fetch_user_profile/", params={"username": "moved@example.com"}, headers=inviter_headers
     )
 
-    assert old_challenge.status_code == 401
-    assert decode_response(old_challenge)["code"] == "user_not_found"
+    assert old_challenge.status_code == 200
+    assert decode_response(old_challenge)["salt"] != decode_response(new_challenge)["salt"]
     assert new_challenge.status_code == 200
     assert old_profile.status_code == 404
     assert new_profile.status_code == 200
@@ -930,7 +932,7 @@ def test_wired_rename_keeps_sessions_data_and_invitations(client, user_factory, 
     assert login_user["username"] == "wired-new@example.com"
     assert bytes(login_user["encryptedContent"]) == b"\x33" * 64
     assert bytes(login_user["pubkey"]) == login_pubkey
-    assert login_challenge(client, "wired@example.com")[0].status_code == 401
+    assert login_challenge(client, "wired@example.com")[1]["salt"] != user_salt
 
     # An invitation sent before the rename is still accepted by the renamed account.
     accepted_invite = msgpack_post(
@@ -971,7 +973,8 @@ def test_deleting_the_holder_keeps_the_name_reserved_for_everyone(
     assert hold.user_id is None
     assert signup.status_code == 409
     assert_refused(renamed, "taken")
-    assert lookup.status_code == 401
+    assert lookup.status_code == 200
+    assert decode_response(lookup)["salt"] != user_salt
 
 
 def test_release_of_a_deleted_holders_name_also_needs_the_flag(client, user_factory, signing_key, login_pubkey, user_salt):
@@ -1018,3 +1021,79 @@ def test_release_is_refused_while_the_holder_exists_unless_confirmed(client, use
     assert not HeldUsername.objects.exists()
     mover = user_factory(username="mover@example.com", email="mover@example.com")
     assert rename(client, mover, signing_key, "live-holder@example.com")["newUsername"] == "live-holder@example.com"
+
+
+def _enable_mfa_for(user, settings):
+    key = b"k" * 32
+    settings.ETEBASE_MFA_ENCRYPTION_KEY = base64.urlsafe_b64encode(key).decode("ascii").rstrip("=")
+    secret = mfa.generate_totp_secret()
+    MfaState.objects.create(
+        user=user,
+        totp_secret=mfa.encrypt_totp_secret(secret, key),
+        totp_enabled_at=timezone.now(),
+        last_accepted_totp_step=mfa.current_totp_step() - 2,
+    )
+    return secret
+
+
+def test_login_email_request_requires_step_up_when_mfa_enabled(client, settings, user_factory, signing_key):
+    user = user_factory(username="mfa-rename@example.com", email="mfa-rename@example.com")
+    secret = _enable_mfa_for(user, settings)
+    token = token_for(user)
+
+    unsigned = post_request(
+        client, token, signed_request_body(client, user.username, signing_key, "mfa-rename-new@example.com")
+    )
+
+    assert unsigned.status_code == 401
+    assert unsigned.json()["code"] == "mfa_required"
+    assert "totp" in unsigned.json()["methods"]
+    assert not LoginEmailChange.objects.exists()
+
+    challenge_response, challenge_data = login_challenge(client, user.username)
+    assert challenge_response.status_code == 200
+    body = msgpack_encode(
+        build_signed_response(
+            username=user.username,
+            challenge_bytes=challenge_data["challenge"],
+            signing_key=signing_key,
+            action="changeLoginEmail",
+            extra={
+                "newUsername": "mfa-rename-new@example.com",
+                "mfaMethod": "totp",
+                "mfaCode": mfa.totp_at(secret, mfa.current_totp_step()),
+            },
+        )
+    )
+
+    accepted = post_request(client, token, body)
+
+    assert accepted.status_code == 200, accepted.content[:300]
+    assert LoginEmailChange.objects.filter(user=user).count() == 1
+
+
+def test_login_email_step_up_answers_json_when_mfa_is_unavailable(client, settings, user_factory, signing_key):
+    user = user_factory(username="mfa-down@example.com", email="mfa-down@example.com")
+    secret = _enable_mfa_for(user, settings)
+    settings.ETEBASE_MFA_ENCRYPTION_KEY = None
+    challenge_response, challenge_data = login_challenge(client, user.username)
+    assert challenge_response.status_code == 200
+    body = msgpack_encode(
+        build_signed_response(
+            username=user.username,
+            challenge_bytes=challenge_data["challenge"],
+            signing_key=signing_key,
+            action="changeLoginEmail",
+            extra={
+                "newUsername": "mfa-down-new@example.com",
+                "mfaMethod": "totp",
+                "mfaCode": mfa.totp_at(secret, mfa.current_totp_step()),
+            },
+        )
+    )
+
+    response = post_request(client, token_for(user), body)
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "mfa_unavailable"
+    assert not LoginEmailChange.objects.exists()

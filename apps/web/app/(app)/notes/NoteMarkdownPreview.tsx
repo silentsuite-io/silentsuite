@@ -1,6 +1,6 @@
 'use client'
 
-import { Component, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { useTranslations } from 'next-intl'
 import { createProbeClient, type ProbeClient, type ProbeVerdict, type ProbeWorker, type ProbeWorkerFactory } from './note-markdown-probe-client'
@@ -34,11 +34,85 @@ function taskListRole(className: string | undefined): 'list' | undefined {
   return className?.split(' ').includes('contains-task-list') ? 'list' : undefined
 }
 
-const TABLE_SCROLL_CLASS =
-  'mb-2 max-w-full overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--primary))]'
+// The focus outline of a box that scrolls sideways. It is drawn inside the box,
+// because the global one sits outside it and an ancestor's scroll area can clip that.
+const SCROLL_FOCUS_CLASS =
+  'focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[rgb(var(--focus-ring))]'
+
+const TABLE_BOX_CLASS = 'mb-2 max-w-full overflow-x-auto'
+
+// A box that scrolls sideways (a wide table's wrapper, a code block) is a Tab stop
+// only while it has something to scroll, so the keyboard can scroll it. In Safari a
+// scroll box with nothing focusable inside cannot be scrolled with the keyboard
+// unless it takes focus itself, so the box is made focusable; Chromium and Firefox
+// skip a box that fits, and so does this. The box is a named region, by one fixed
+// string, only while its content is wider than it (scrollWidth over clientWidth).
+// The width is read after every render and whenever the box or its first child is
+// resized. A box that has focus when it stops overflowing keeps its Tab stop until
+// it loses focus, so focus never drops to the page. Focus on something inside the
+// box, such as a link in a table cell, does not count, though React reports it on
+// the box too. `scrollProps` go on the box, `scrolls` says whether to add the
+// focus outline.
+function useKeyboardScroll<T extends HTMLElement>(label: string) {
+  const box = useRef<T>(null)
+  const [overflows, setOverflows] = useState(false)
+  const [focused, setFocused] = useState(false)
+  useLayoutEffect(() => {
+    const element = box.current
+    if (element) setOverflows(element.scrollWidth > element.clientWidth)
+  })
+  useEffect(() => {
+    const element = box.current
+    if (!element || typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(() => setOverflows(element.scrollWidth > element.clientWidth))
+    observer.observe(element)
+    // The content can grow without the box changing size (a table's columns widening).
+    if (element.firstElementChild) observer.observe(element.firstElementChild)
+    return () => observer.disconnect()
+  }, [])
+  const scrolls = overflows || focused
+  return {
+    scrolls,
+    scrollProps: {
+      ref: box,
+      role: scrolls ? ('region' as const) : undefined,
+      'aria-label': scrolls ? label : undefined,
+      tabIndex: scrolls ? 0 : undefined,
+      onFocus: (event: FocusEvent<T>) => { if (event.target === event.currentTarget) setFocused(true) },
+      onBlur: (event: FocusEvent<T>) => { if (event.target === event.currentTarget) setFocused(false) },
+    },
+  }
+}
+
+// A fenced or indented code block keeps its lines and scrolls sideways. The block
+// itself is the scroll box (the page gives it overflow-x-auto, `[&_pre]` in page.tsx),
+// so it is the box that takes focus, and the focus outline is all this adds.
+function CodeBlock({ children }: { children?: ReactNode }) {
+  const t = useTranslations('Notes')
+  const { scrolls, scrollProps } = useKeyboardScroll<HTMLPreElement>(t('codeScroll'))
+  return (
+    <pre {...scrollProps} className={scrolls ? SCROLL_FOCUS_CLASS : undefined}>
+      {children}
+    </pre>
+  )
+}
+
+// A wide table scrolls sideways in its own box instead of widening the preview.
+// The box is the wrapper, since a table cannot scroll itself; it takes focus and is
+// named only while the table is wider than it. The name is one fixed string, since
+// the profile allows no note text in an attribute.
+function TableBox({ children }: { children?: ReactNode }) {
+  const t = useTranslations('Notes')
+  const { scrolls, scrollProps } = useKeyboardScroll<HTMLDivElement>(t('tableScroll'))
+  return (
+    <div {...scrollProps} className={scrolls ? `${TABLE_BOX_CLASS} ${SCROLL_FOCUS_CLASS}` : TABLE_BOX_CLASS}>
+      <table className="border-collapse">{children}</table>
+    </div>
+  )
+}
 
 const FORMAT_ANYWAY_CLASS =
-  'touch-target rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500'
+  'touch-target rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]'
 
 const TASK_BOX ='relative mr-1.5 inline-block h-3.5 w-3.5 rounded-sm border align-[-0.125em]'
 const TASK_BOX_CLASS = `${TASK_BOX} border-[rgb(var(--muted))]`
@@ -174,22 +248,8 @@ export function NoteMarkdownPreview({
       li: ({ className, children }) => (
         <li className={className?.split(' ').includes('task-list-item') ? 'list-none' : undefined}>{children}</li>
       ),
-      // A wide table scrolls sideways in its own box instead of widening the preview.
-      // The box is focusable and named so the keyboard can scroll it: a scroll box
-      // with nothing focusable inside cannot be reached otherwise in every browser.
-      // The name is one fixed string, since the profile allows no note text in an
-      // attribute. The focus outline is drawn inside the box, because the global
-      // one sits outside it and an ancestor's scroll area can clip that.
-      table: ({ children }) => (
-        <div
-          role="region"
-          aria-label={t('tableScroll')}
-          tabIndex={0}
-          className={TABLE_SCROLL_CLASS}
-        >
-          <table className="border-collapse">{children}</table>
-        </div>
-      ),
+      table: ({ node: _node, children }) => <TableBox>{children}</TableBox>,
+      pre: ({ node: _node, children }) => <CodeBlock>{children}</CodeBlock>,
       th: ({ style, children }) => (
         <th scope="col" className={cellClass(style, true)}>
           {children}
@@ -212,7 +272,8 @@ export function NoteMarkdownPreview({
 // are missing or blocked, and the client then shows plain text.
 function createNoteMarkdownWorker(): ProbeWorker {
   // Typed as the few members the client uses, which a Worker has with wider event types.
-  return new Worker(new URL('./note-markdown-probe.worker.ts', import.meta.url)) as unknown as ProbeWorker
+  // The Android bundle uses this chunk name to identify the worker's response policy.
+  return new Worker(new URL(/* webpackChunkName: "note-markdown-probe" */ './note-markdown-probe.worker.ts', import.meta.url)) as unknown as ProbeWorker
 }
 
 interface ProbeState {
@@ -398,7 +459,7 @@ function PlainText({ content, onFormatAnyway }: { content: string; onFormatAnywa
         </div>
       )}
       <pre className="whitespace-pre-wrap break-words" data-note-preview="plain-text">
-        {content}
+        {content.replaceAll('\u0000', '\uFFFD')}
       </pre>
     </>
   )

@@ -7,6 +7,7 @@ import messages from '@/messages/en.json'
 import type { Task } from '@silentsuite/core'
 import type { TaskList } from '@/app/stores/use-task-list-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate } from '@/app/lib/date'
 
 // Mobile reachability smoke test for the Tasks page (epic #295). jsdom does not
@@ -17,6 +18,11 @@ import { formatDate } from '@/app/lib/date'
 // message catalog so the tests do not couple to English copy.
 
 const manageTaskLists = messages.Collections.manageTaskLists
+const build = vi.hoisted(() => ({ android: false }))
+vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return build.android },
+}))
 
 const storeMock = vi.hoisted(() => ({
   taskState: {
@@ -52,6 +58,11 @@ vi.mock('@/app/stores/use-sync-store', () => ({
 
 vi.mock('@/app/stores/use-auth-store', () => ({
   useAuthStore: (selector: (state: typeof storeMock.authState) => unknown) => selector(storeMock.authState),
+}))
+
+const preferencesSync = vi.hoisted(() => ({ pushNow: vi.fn(async () => true) }))
+vi.mock('@/app/stores/use-preferences-sync-store', () => ({
+  usePreferencesSyncStore: { getState: () => preferencesSync },
 }))
 
 vi.mock('@/app/components/PullToRefresh', () => ({
@@ -432,6 +443,175 @@ describe('C3b task drafts survive an unsaved or unconfirmed create', () => {
   })
 })
 
+// Quick add takes an optional due date from a Due menu (Today, Tomorrow, Choose date) in the
+// same submission as the title. Enter with no date still saves the title alone.
+describe('TasksPage quick add due date', () => {
+  let TaskSaveError: typeof import('@/app/stores/use-task-store').TaskSaveError
+
+  beforeAll(async () => {
+    ;({ TaskSaveError } = await vi.importActual<typeof import('@/app/stores/use-task-store')>('@/app/stores/use-task-store'))
+  })
+
+  beforeEach(() => {
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    usePreferencesStore.setState({ dateFormat: 'YYYY-MM-DD' })
+    storeMock.taskState.tasks = []
+    writableList()
+    storeMock.authState.canWrite.mockReturnValue(true)
+    storeMock.taskState.createTask.mockReset()
+    // Late evening: Today and Tomorrow must be local calendar days, not UTC ones.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(2026, 11, 5, 23, 30))
+    onTestFinished(() => { vi.useRealTimers() })
+  })
+
+  const titleInput = () => screen.getByRole('textbox', { name: 'Add a task' })
+  const dueButton = (name: string | RegExp = 'Due') => screen.getByRole('button', { name })
+  const dueLabel = (date: Date) => `Due ${formatDate(date, 'system', { weekday: 'short', month: 'short', day: 'numeric' })}`
+
+  function pickDue(item: 'Today' | 'Tomorrow' | 'Choose date…') {
+    fireEvent.click(dueButton())
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Due date' })).getByRole('menuitem', { name: item }))
+  }
+
+  it('saves a title alone with Enter and sends no due date', async () => {
+    storeMock.taskState.createTask.mockResolvedValueOnce({ id: 't1', title: 'Renew passport' } as Task)
+    renderWithIntl(<TasksPage />)
+    fireEvent.change(titleInput(), { target: { value: 'Renew passport' } })
+    fireEvent.submit(titleInput())
+    await waitFor(() => expect(storeMock.taskState.createTask).toHaveBeenCalledTimes(1))
+    expect(storeMock.taskState.createTask.mock.calls[0]![0]).not.toHaveProperty('due_date')
+  })
+
+  it.each([
+    ['Today', new Date(2026, 11, 5)],
+    ['Tomorrow', new Date(2026, 11, 6)],
+  ] as const)('%s shows the local day on the button and saves it with the title, then clears both', async (item, expected) => {
+    storeMock.taskState.createTask.mockResolvedValueOnce({ id: 't1', title: 'Renew passport' } as Task)
+    renderWithIntl(<TasksPage />)
+    fireEvent.change(titleInput(), { target: { value: 'Renew passport' } })
+    pickDue(item)
+
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(dueButton(dueLabel(expected))).toBeInTheDocument()
+
+    fireEvent.submit(titleInput())
+    await waitFor(() => expect(storeMock.taskState.createTask).toHaveBeenCalledTimes(1))
+    expect(storeMock.taskState.createTask).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Renew passport',
+      due_date: expected,
+      due_ical: { kind: 'date', value: item === 'Today' ? '20261205' : '20261206' },
+    }))
+    await waitFor(() => expect(titleInput()).toHaveValue(''))
+    expect(dueButton()).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Remove due date' })).toBeNull()
+  })
+
+  it('keeps the title and the chosen date when the save fails', async () => {
+    storeMock.taskState.createTask.mockRejectedValueOnce(new TaskSaveError(false))
+    renderWithIntl(<TasksPage />)
+    fireEvent.change(titleInput(), { target: { value: 'Renew passport' } })
+    pickDue('Tomorrow')
+    fireEvent.submit(titleInput())
+
+    await screen.findByText(/Task not saved/i)
+    expect(titleInput()).toHaveValue('Renew passport')
+    expect(dueButton(dueLabel(new Date(2026, 11, 6)))).toBeEnabled()
+  })
+
+  it('Choose date shows the typed date field; Enter there saves the title with that date', async () => {
+    storeMock.taskState.createTask.mockResolvedValueOnce({ id: 't1', title: 'Renew passport' } as Task)
+    renderWithIntl(<TasksPage />)
+    fireEvent.change(titleInput(), { target: { value: 'Renew passport' } })
+    pickDue('Choose date…')
+
+    const field = screen.getByRole('textbox', { name: 'Due date' })
+    fireEvent.change(field, { target: { value: '2026-12-24' } })
+    fireEvent.submit(field)
+
+    await waitFor(() => expect(storeMock.taskState.createTask).toHaveBeenCalledTimes(1))
+    expect(storeMock.taskState.createTask).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Renew passport',
+      due_date: new Date(2026, 11, 24),
+      due_ical: { kind: 'date', value: '20261224' },
+    }))
+    await waitFor(() => expect(titleInput()).toHaveValue(''))
+    expect(screen.queryByRole('textbox', { name: 'Due date' })).toBeNull()
+    expect(dueButton()).toBeInTheDocument()
+  })
+
+  it('an invalid typed date blocks the save until it is fixed or removed', async () => {
+    storeMock.taskState.createTask.mockResolvedValueOnce({ id: 't1', title: 'Renew passport' } as Task)
+    renderWithIntl(<TasksPage />)
+    fireEvent.change(titleInput(), { target: { value: 'Renew passport' } })
+    pickDue('Choose date…')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Due date' }), { target: { value: '24 Dec' } })
+
+    expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled()
+    fireEvent.submit(titleInput())
+    expect(storeMock.taskState.createTask).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove due date' }))
+    expect(screen.queryByRole('textbox', { name: 'Due date' })).toBeNull()
+    fireEvent.submit(titleInput())
+    await waitFor(() => expect(storeMock.taskState.createTask).toHaveBeenCalledTimes(1))
+    expect(storeMock.taskState.createTask.mock.calls[0]![0]).not.toHaveProperty('due_date')
+  })
+
+  it('Remove due date clears a picked day before saving', () => {
+    renderWithIntl(<TasksPage />)
+    pickDue('Today')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove due date' }))
+    expect(dueButton()).toBeInTheDocument()
+  })
+
+  it('the Due menu closes on Escape and returns focus to the Due button', () => {
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(dueButton())
+    const menu = screen.getByRole('menu', { name: 'Due date' })
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(dueButton())
+  })
+
+  it('the Due menu closes when focus tabs out of it, and stays open while focus moves within it', () => {
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(dueButton())
+    const menu = screen.getByRole('menu', { name: 'Due date' })
+    const [today, tomorrow] = within(menu).getAllByRole('menuitem')
+    fireEvent.blur(today!, { relatedTarget: tomorrow })
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    fireEvent.blur(tomorrow!, { relatedTarget: screen.getByRole('button', { name: 'Add' }) })
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('Shift+Tab back through the Due button to the title closes the menu', () => {
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(dueButton())
+    const [today] = within(screen.getByRole('menu', { name: 'Due date' })).getAllByRole('menuitem')
+    fireEvent.blur(today!, { relatedTarget: dueButton() })
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    fireEvent.blur(dueButton(), { relatedTarget: titleInput() })
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('a blur with no new focus target (a click in Safari) leaves the menu open so the click lands', () => {
+    storeMock.taskState.createTask.mockResolvedValueOnce({ id: 't1', title: 'Renew passport' } as Task)
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(dueButton())
+    const [today, tomorrow] = within(screen.getByRole('menu', { name: 'Due date' })).getAllByRole('menuitem')
+    fireEvent.blur(today!, { relatedTarget: null })
+    fireEvent.click(tomorrow!)
+    expect(dueButton(dueLabel(new Date(2026, 11, 6)))).toBeInTheDocument()
+  })
+
+  it('the Due button is disabled when quick add is read-only', () => {
+    storeMock.authState.canWrite.mockReturnValue(false)
+    renderWithIntl(<TasksPage />)
+    expect(dueButton()).toBeDisabled()
+  })
+})
+
 // Class checks record the intended mobile hit area. Measured geometry is the later browser fixture.
 
 function taskFixture(overrides: Partial<Task> & { id: string; title: string }): Task {
@@ -579,6 +759,8 @@ describe('TasksPage search and mobile editor', () => {
     expect(within(dialog).queryByRole('button', { name: 'Work' })).not.toBeInTheDocument()
 
     fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Alpha revised' } })
+    fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2027-09-05' } })
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2027-09-05' } })
     fireEvent.change(within(dialog).getByLabelText('Task status'), { target: { value: 'in-process' } })
     fireEvent.change(within(dialog).getByLabelText('Location'), { target: { value: 'Home' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
@@ -587,6 +769,8 @@ describe('TasksPage search and mobile editor', () => {
     const patch = storeMock.taskState.updateTask.mock.calls[0]?.[1] as Record<string, unknown>
     expect(patch).not.toHaveProperty('listId')
     expect(patch).toEqual(expect.objectContaining({ title: 'Alpha revised', status: 'in-process', location: 'Home' }))
+    expect(patch.start_ical).toEqual({ kind: 'date', value: '20270905' })
+    expect(patch.due_ical).toEqual({ kind: 'date', value: '20270905' })
   })
 
   it('still sends listId from the create dialog', async () => {
@@ -703,6 +887,48 @@ describe('TasksPage overlays mount above the bottom nav', () => {
     expectPortaledOverlay(dialog, container)
   })
 
+  it('keeps a refused Android edit open and handles Back during and after the save', async () => {
+    build.android = true
+    onTestFinished(() => { build.android = false })
+    window.history.pushState({ page: 'tasks' }, '', '/tasks/')
+    visibleLists()
+    storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task' })]
+    let refuse!: (result: false) => void
+    storeMock.taskState.updateTask.mockReturnValue(new Promise<false>((resolve) => { refuse = resolve }))
+    renderWithIntl(<TasksPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    const dialog = screen.getByRole('dialog', { name: 'Edit Task' })
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'New title' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('alpha', { title: 'New title' })
+
+    const overlayState = window.history.state
+    const go = vi.spyOn(window.history, 'go')
+    const push = vi.spyOn(window.history, 'pushState')
+    onTestFinished(() => { go.mockRestore(); push.mockRestore() })
+    for (const press of [1, 2]) {
+      window.history.back()
+      await waitFor(() => {
+        expect(go).toHaveBeenCalledTimes(press)
+        expect(go).toHaveBeenLastCalledWith(1)
+        expect(window.history.state).toEqual(overlayState)
+      })
+      expect(push).not.toHaveBeenCalled()
+      expect(dialog).toBeVisible()
+      expect(within(dialog).getByPlaceholderText('Task title')).toHaveValue('New title')
+      expect(window.location.pathname).toBe('/tasks/')
+    }
+
+    await act(async () => { refuse(false) })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Failed to save task. Please try again.')
+    expect(within(dialog).getByPlaceholderText('Task title')).toHaveValue('New title')
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Task' })).toBeNull())
+    expect(window.location.pathname).toBe('/tasks/')
+  })
+
   it('portals the task delete confirmation at its call site; cancel keeps the task and confirm still deletes', () => {
     visibleLists()
     storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task' })]
@@ -799,6 +1025,8 @@ describe('TasksPage due date on completed tasks', () => {
       taskFixture({ id: 'done', title: 'Done task', due_date: due, completed: true, status: 'completed', percent_complete: 100 }),
       taskFixture({ id: 'open', title: 'Open task', due_date: due }),
     ]
+    usePreferencesStore.setState({ tasksCompletedExpanded: true })
+    onTestFinished(() => usePreferencesStore.setState({ tasksCompletedExpanded: false }))
     renderWithIntl(<TasksPage />)
 
     const doneBadges = dueBadges('Done task')
@@ -1050,5 +1278,226 @@ describe('TasksPage tasks in a list shared read-only', () => {
     expect(save).toHaveAttribute('title', 'This task list is read-only')
     fireEvent.keyDown(within(screen.getByRole('dialog', { name: 'Edit Task' })).getByPlaceholderText('Task title'), { key: 'Enter' })
     expect(storeMock.taskState.updateTask).not.toHaveBeenCalled()
+  })
+})
+
+// Open tasks sit under Overdue, Today, Next 7 days (today plus the next six local dates),
+// Later and No date, by the browser's local day; completed and cancelled tasks sit under their
+// own collapsible headings at the end. The fake clock pins "today" to Sat 5 Dec 2026, 10:00 local time.
+describe('TasksPage due-date headings', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(new Date(2026, 11, 5, 10, 0))
+    onTestFinished(() => { vi.useRealTimers() })
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    storeMock.authState.canWrite.mockReturnValue(true)
+    visibleLists()
+    usePreferencesStore.setState(usePreferencesStore.getInitialState(), true)
+  })
+
+  function headings(): string[] {
+    return screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent ?? '')
+  }
+
+  // Headings and rows are siblings, so a heading's tasks are the rows up to the next heading.
+  function titlesIn(label: string): string[] {
+    const heading = screen.getAllByRole('heading', { level: 3 }).find((h) => h.textContent?.startsWith(`${label} · `))!
+    const titles: string[] = []
+    for (let row = heading.nextElementSibling; row && row.tagName !== 'H3'; row = row.nextElementSibling) {
+      titles.push(row.querySelector('span.truncate')?.textContent ?? '')
+    }
+    return titles
+  }
+
+  function dueLabel(title: string): string {
+    const titleColumn = screen.getByText(title).parentElement!
+    return titleColumn.querySelector<HTMLElement>('.md\\:hidden > span')!.textContent ?? ''
+  }
+
+  it('groups open tasks by local due day and keeps closed tasks out of the date headings', () => {
+    storeMock.taskState.tasks = [
+      taskFixture({ id: 'none', title: 'Someday' }),
+      taskFixture({ id: 'later', title: 'Day seven', due_date: new Date(2026, 11, 12) }),
+      taskFixture({ id: 'six', title: 'Day six', due_date: new Date(2026, 11, 11) }),
+      taskFixture({ id: 'tomorrow', title: 'Day one', due_date: new Date(2026, 11, 6) }),
+      taskFixture({ id: 'late-today', title: 'Tonight', due_date: new Date(2026, 11, 5, 23, 30) }),
+      taskFixture({ id: 'today', title: 'Date-only today', due_date: new Date(2026, 11, 5), status: 'in-process' }),
+      taskFixture({ id: 'last-night', title: 'Last night', due_date: new Date(2026, 11, 4, 23, 59) }),
+      taskFixture({ id: 'old', title: 'Old', due_date: new Date(2026, 10, 20) }),
+      taskFixture({ id: 'done', title: 'Done', due_date: new Date(2026, 10, 20), completed: true, status: 'completed', percent_complete: 100 }),
+      taskFixture({ id: 'cancelled', title: 'Dropped', due_date: new Date(2026, 10, 20), status: 'cancelled' }),
+      taskFixture({ id: 'hidden', title: 'Hidden list', due_date: new Date(2026, 11, 5), listId: 'secret' }),
+    ]
+    usePreferencesStore.setState({ tasksCompletedExpanded: true, tasksCancelledExpanded: true })
+    renderWithIntl(<TasksPage />)
+
+    expect(headings()).toEqual([
+      'Overdue · 2', 'Today · 2', 'Next 7 days · 2', 'Later · 1', 'No date · 1', 'Completed · 1', 'Cancelled · 1',
+    ])
+    expect(titlesIn('Overdue')).toEqual(['Old', 'Last night'])
+    expect(titlesIn('Today')).toEqual(['Date-only today', 'Tonight'])
+    expect(titlesIn('Next 7 days')).toEqual(['Day one', 'Day six'])
+    expect(titlesIn('Later')).toEqual(['Day seven'])
+    expect(titlesIn('No date')).toEqual(['Someday'])
+    expect(titlesIn('Completed')).toEqual(['Done'])
+    expect(titlesIn('Cancelled')).toEqual(['Dropped'])
+    expect(screen.queryByText('Hidden list')).not.toBeInTheDocument()
+
+    // Labels agree with the headings: "In Nd" ends at day six, day seven is a plain date.
+    expect(dueLabel('Day one')).toBe('Tomorrow')
+    expect(dueLabel('Day six')).toBe('In 6d')
+    expect(dueLabel('Day seven')).toBe(formatDate(new Date(2026, 11, 12), 'system', { month: 'short', day: 'numeric' }))
+    expect(dueLabel('Last night')).toBe('Yesterday')
+    expect(dueLabel('Old')).toBe('15d overdue')
+    // A cancelled task is never overdue.
+    expect(dueLabel('Dropped')).toBe(formatDate(new Date(2026, 10, 20), 'system', { month: 'short', day: 'numeric' }))
+    expect(screen.getByText('Dropped').parentElement!.querySelector('.md\\:hidden > span')!.className).not.toContain('text-red-400')
+  })
+
+  it('moves tasks to the new day just after local midnight while the page stays open', () => {
+    storeMock.taskState.tasks = [
+      taskFixture({ id: 'today', title: 'Due Saturday', due_date: new Date(2026, 11, 5) }),
+      taskFixture({ id: 'tomorrow', title: 'Due Sunday', due_date: new Date(2026, 11, 6) }),
+      taskFixture({ id: 'twelfth', title: 'Due next Saturday', due_date: new Date(2026, 11, 12) }),
+    ]
+    renderWithIntl(<TasksPage />)
+    expect(headings()).toEqual(['Today · 1', 'Next 7 days · 1', 'Later · 1'])
+
+    // 10:00 to 23:59:59 the same day.
+    act(() => { vi.advanceTimersByTime((14 * 3600 - 1) * 1000) })
+    expect(new Date().getHours()).toBe(23)
+    expect(headings()).toEqual(['Today · 1', 'Next 7 days · 1', 'Later · 1'])
+
+    act(() => { vi.advanceTimersByTime(2_000) })
+    expect(headings()).toEqual(['Overdue · 1', 'Today · 1', 'Next 7 days · 1'])
+    expect(titlesIn('Overdue')).toEqual(['Due Saturday'])
+    expect(dueLabel('Due Saturday')).toBe('Yesterday')
+    expect(titlesIn('Next 7 days')).toEqual(['Due next Saturday'])
+    expect(dueLabel('Due next Saturday')).toBe('In 6d')
+  })
+
+  it('keeps an open row and its unsaved draft when midnight moves it to another heading', () => {
+    storeMock.taskState.updateTask.mockReset()
+    storeMock.taskState.tasks = [
+      taskFixture({ id: 'today', title: 'Write report', description: 'Original description', due_date: new Date(2026, 11, 5) }),
+    ]
+    renderWithIntl(<TasksPage />)
+    fireEvent.click(screen.getByText('Write report'))
+    fireEvent.change(screen.getByPlaceholderText('Add a description...'), { target: { value: 'My unfinished draft' } })
+
+    act(() => { vi.advanceTimersByTime(14 * 3600 * 1000 + 1_000) })
+    expect(headings()).toEqual(['Overdue · 1'])
+    const draft = screen.getByPlaceholderText('Add a description...')
+    expect(draft).toHaveValue('My unfinished draft')
+    fireEvent.blur(draft)
+    expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('today', { description: 'My unfinished draft' })
+  })
+
+  it('applies search across headings and hides headings left empty', () => {
+    storeMock.taskState.tasks = [
+      taskFixture({ id: 'a', title: 'Call plumber', due_date: new Date(2026, 11, 3) }),
+      taskFixture({ id: 'b', title: 'Call bank', due_date: new Date(2026, 11, 8) }),
+      taskFixture({ id: 'c', title: 'Water plants' }),
+    ]
+    renderWithIntl(<TasksPage />)
+    fireEvent.change(screen.getByLabelText('Search tasks'), { target: { value: 'call' } })
+    expect(headings()).toEqual(['Overdue · 1', 'Next 7 days · 1'])
+    expect(screen.queryByText('Water plants')).not.toBeInTheDocument()
+  })
+})
+
+// #1558: completed and cancelled tasks sit under their own headings after the open work,
+// collapsed until opened. Which ones are open is a synced preference.
+describe('TasksPage Completed and Cancelled sections', () => {
+  beforeEach(() => {
+    useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+    usePreferencesStore.setState(usePreferencesStore.getInitialState(), true)
+    preferencesSync.pushNow.mockClear()
+    storeMock.authState.canWrite.mockReturnValue(true)
+    visibleLists()
+    storeMock.taskState.tasks = [
+      taskFixture({ id: 'open', title: 'Call the plumber' }),
+      taskFixture({ id: 'doing', title: 'Renew passport', status: 'in-process', percent_complete: 40 }),
+      taskFixture({ id: 'done', title: 'Pay the invoice', completed: true, status: 'completed', percent_complete: 100 }),
+      taskFixture({ id: 'dropped', title: 'Book the venue', status: 'cancelled' }),
+    ]
+  })
+
+  it('shows open work and collapsed Completed and Cancelled headings on the first visit', () => {
+    renderWithIntl(<TasksPage />)
+
+    expect(screen.getByText('Call the plumber')).toBeInTheDocument()
+    expect(screen.getByText('Renew passport')).toBeInTheDocument()
+    expect(screen.queryByText('Pay the invoice')).not.toBeInTheDocument()
+    expect(screen.queryByText('Book the venue')).not.toBeInTheDocument()
+    const completed = screen.getByRole('button', { name: 'Completed · 1' })
+    expect(completed).toHaveAttribute('aria-expanded', 'false')
+    expect(completed.closest('h3')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Cancelled · 1' })).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('opens each section on its own, remembers it and saves it for other devices once', () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    renderWithIntl(<TasksPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Completed · 1' }))
+    expect(screen.getByRole('button', { name: 'Completed · 1' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('Pay the invoice')).toBeInTheDocument()
+    expect(screen.queryByText('Book the venue')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelled · 1' }))
+    expect(screen.getByText('Book the venue')).toBeInTheDocument()
+    expect(usePreferencesStore.getState()).toMatchObject({ tasksCompletedExpanded: true, tasksCancelledExpanded: true })
+
+    // Quick toggles go out as one save, a second after the last one.
+    expect(preferencesSync.pushNow).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(1000) })
+    expect(preferencesSync.pushNow).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Completed · 1' }))
+    expect(screen.queryByText('Pay the invoice')).not.toBeInTheDocument()
+    expect(usePreferencesStore.getState().tasksCompletedExpanded).toBe(false)
+  })
+
+  it('opens a section that another device opened', () => {
+    usePreferencesStore.setState({ tasksCancelledExpanded: true })
+    renderWithIntl(<TasksPage />)
+
+    expect(screen.getByText('Book the venue')).toBeInTheDocument()
+    expect(screen.queryByText('Pay the invoice')).not.toBeInTheDocument()
+  })
+
+  it('moves a task between open work and Completed when its status changes', () => {
+    const view = renderWithIntl(<TasksPage />)
+    storeMock.taskState.tasks = storeMock.taskState.tasks.map((task) =>
+      task.id === 'open' ? { ...task, completed: true, status: 'completed', percent_complete: 100 } : task,
+    )
+    view.rerender(<TasksPage />)
+    expect(screen.queryByText('Call the plumber')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Completed · 2' })).toBeInTheDocument()
+
+    storeMock.taskState.tasks = storeMock.taskState.tasks.map((task) =>
+      task.id === 'done' ? { ...task, completed: false, status: 'needs-action', percent_complete: 0 } : task,
+    )
+    view.rerender(<TasksPage />)
+    expect(screen.getByText('Pay the invoice')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Completed · 1' })).toBeInTheDocument()
+  })
+
+  it('counts search matches per section, keeps the search text and leaves out an empty section', () => {
+    renderWithIntl(<TasksPage />)
+    const search = screen.getByRole('searchbox', { name: 'Search tasks' })
+
+    fireEvent.change(search, { target: { value: 'invoice' } })
+    expect(search).toHaveValue('invoice')
+    expect(screen.queryByText('Call the plumber')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Completed · 1' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Cancelled/ })).not.toBeInTheDocument()
+    expect(screen.queryByText('No tasks match your search')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Completed · 1' }))
+    expect(screen.getByText('Pay the invoice')).toBeInTheDocument()
+    expect(search).toHaveValue('invoice')
   })
 })

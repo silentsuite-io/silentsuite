@@ -2,7 +2,7 @@
 
 Driven by .github/workflows/bridge-sdk-continuity.yml against a throwaway server and a
 synthetic account. It runs under whichever stack is installed (old: Python 3.10 with
-etebase 0.31.5 or the macOS arm64 0.31.9 git build; new: Python 3.12 with etebase 0.32.0)
+etebase 0.31.5 or the macOS arm64 0.31.9 git build; new: Python 3.15.3 with etebase 0.32.0)
 and goes through the Bridge's own code: local_cache.Etebase restores the stored session
 and syncs, and the Radicale storage collection serves, writes and tokenises DAV state.
 
@@ -18,7 +18,9 @@ Commands:
   check    offline: restore, cache_load every stored blob, compare with expected.json
   mutate   offline: pending DAV create, edit and delete plus a collection meta edit
   push     online: sync, prove the server holds the local state, re-record expected.json
-  session  write a new stored session (re-save of the restored one, or a fresh sign-in)
+  session  write a new stored session (re-save of the restored one, or a fresh sign-in);
+           with --login on a Bridge that has session renewal, first prove renewal
+           end to end in a separate scratch data directory (see renewal_check)
   datadir  the default per-OS data directory, resolved without overrides (read-only)
 
 It deliberately lives outside bridge/tests: the unit suite replaces etebase with a mock,
@@ -34,6 +36,8 @@ import os
 import platform
 import re
 import sys
+import tempfile
+import threading
 import time
 import types
 from pathlib import Path
@@ -101,11 +105,17 @@ def bridge(fixture):
     os.environ["SILENTSUITE_DATA_DIR"] = str(data)
     os.environ["SILENTSUITE_DATABASE_FILE"] = str(data / "bridge_data.db")
     import silentsuite_bridge
-    from silentsuite_bridge.local_cache import Etebase, db, models
+    from silentsuite_bridge import config
+    from silentsuite_bridge.local_cache import db, models
     from silentsuite_bridge.radicale import storage
+    from silentsuite_bridge.radicale.creds import Credentials
+    from silentsuite_bridge.radicale.etesync_cache import EteSyncCache
 
     print(f"bridge source: {Path(silentsuite_bridge.__file__).parent}")
-    return types.SimpleNamespace(Etebase=Etebase, db=db, models=models, storage=storage)
+    return types.SimpleNamespace(
+        Credentials=Credentials, cache=EteSyncCache(config.CREDS_FILE, config.DATABASE_FILE),
+        db=db, models=models, storage=storage,
+    )
 
 
 def read_json(path):
@@ -119,8 +129,16 @@ def write_json(path, value):
 def open_service(b, fixture, session_file=None):
     account = read_json(fixture / "account.json")
     session = (session_file or fixture / "session.txt").read_text(encoding="utf-8").strip()
-    # Account.restore of the stored session: no sign-in, no password.
-    return b.Etebase(account["username"], session, account["server"])
+    username = account["username"]
+    creds = b.Credentials()
+    if not creds.get_etebase(username) or creds.get_server_url(username) != account["server"]:
+        fail("fixture lost its configured account or server")
+    # Rollback also checks a re-saved session and a fresh sign-in for this account.
+    if creds.get_etebase(username) != session:
+        creds.set_etebase(username, session, account["server"])
+        creds.save()
+    service, _ = b.cache.etesync_for_user(username)
+    return service
 
 
 def close(b):
@@ -256,8 +274,12 @@ def cmd_init(args):
     account = read_json(fixture / "account.json")
     client = etebase.Client("silentsuite-bridge", account["server"])
     acct = etebase.Account.login(client, account["username"], account["password"])
-    (fixture / "session.txt").write_text(acct.save(None), encoding="utf-8")
+    session = acct.save(None)
+    (fixture / "session.txt").write_text(session, encoding="utf-8")
     b = bridge(fixture)
+    creds = b.Credentials()
+    creds.set_etebase(account["username"], session, account["server"])
+    creds.save()
     service = open_service(b, fixture)
     service.sync()
     if len(dav_view(b, service)) != 2:
@@ -420,11 +442,91 @@ def cmd_datadir(args):
         record_file.write_text(data_dir, encoding="utf-8")
 
 
+def renewal_check(etebase, account):
+    """Session renewal against the real server, through the Bridge's own entry points.
+
+    Sign in (relay, refreshable), store the grant, renew, restore the rewritten
+    session and fetch with it, renew again after a real 401 of the old token,
+    then sign out and prove both grants are dead. Uses a scratch data directory:
+    it must not touch the fixture's credentials or cache.
+    """
+    os.environ["SILENTSUITE_DATA_DIR"] = tempfile.mkdtemp(prefix="continuity-renewal-")
+    os.environ["SILENTSUITE_DATABASE_FILE"] = os.path.join(os.environ["SILENTSUITE_DATA_DIR"], "bridge_data.db")
+    try:
+        from silentsuite_bridge import session_renewal
+    except ImportError:
+        print("renewal check skipped: this Bridge has no session renewal")
+        return
+    from silentsuite_bridge import accounts, config, etebase_transport
+    from silentsuite_bridge.radicale.creds import Credentials
+
+    server, username = account["server"], account["username"]
+    signed_in = etebase_transport.login_session(etebase.Account, etebase.Client, server, username, account["password"])
+    if not signed_in.refresh_token:
+        fail("a relayed sign-in returned no refresh grant")
+    accounts.store_authenticated_account(username, signed_in, server, credentials=Credentials(config.CREDS_FILE))
+    creds = Credentials(config.CREDS_FILE)
+    first, grant = creds.get_etebase(username), creds.get_refresh_token(username)
+    owner, binding = creds.report_generation(username), creds.session_binding(username)
+    if first != str(signed_in) or grant != signed_in.refresh_token:
+        fail("sign-in did not store the session with its refresh grant")
+    old_token = session_renewal.session_token(first)
+
+    renewed = session_renewal.renew(username, server, old_token, creds_path=config.CREDS_FILE)
+    creds = Credentials(config.CREDS_FILE)
+    if not renewed or creds.get_etebase(username) != renewed or session_renewal.session_token(renewed) == old_token:
+        fail("renewal did not store a rotated session")
+    latest_grant = creds.get_refresh_token(username)
+    if latest_grant in (None, grant):
+        fail("renewal did not store a rotated grant")
+    if creds.report_generation(username) != owner or creds.session_binding(username) != binding:
+        fail("renewal changed report ownership or the session binding")
+    route = session_renewal._session_route(server, renewed)
+    if not session_renewal._token_refused(route, old_token):
+        fail("the server still accepts the token that was renewed")
+
+    restored = etebase_transport.restore(etebase.Account, etebase.Client, server, renewed)
+    if not list(restored.get_collection_manager().list("etebase.vevent", None).data):
+        fail("the rewritten session could not fetch the calendars")
+
+    # The SDK reports the old token's real 401 as text; the renewing account
+    # confirms it, adopts the stored rotation without a refresh and re-sends.
+    stale = session_renewal.RenewingAccount(
+        etebase_transport.restore(etebase.Account, etebase.Client, server, first),
+        username, server, first, session_binding=binding, creds_path=config.CREDS_FILE,
+    )
+    if not list(stale.get_collection_manager().list("etebase.vcard", None).data):
+        fail("a request refused with the old token was not re-sent with the renewed one")
+    if Credentials(config.CREDS_FILE).get_refresh_token(username) != latest_grant:
+        fail("adopting a stored rotation renewed again")
+
+    accounts.logout_account(username, credentials=Credentials(config.CREDS_FILE))
+    for thread in threading.enumerate():
+        if thread.name == "silentsuite-server-logout":
+            thread.join(30)
+    if username in Credentials(config.CREDS_FILE).list_users():
+        fail("sign-out kept the account")
+    for label, dead in (("used", grant), ("signed-out", latest_grant)):
+        try:
+            session_renewal._refresh(route, dead)
+        except session_renewal._GrantRejected as rejected:
+            if not rejected.clear:
+                fail(f"the {label} grant was refused without HTTP 401")
+        else:
+            fail(f"the server renewed with the {label} grant")
+    if not session_renewal._token_refused(route, session_renewal.session_token(renewed)):
+        fail("sign-out left the renewed session usable on the server")
+    print("renewal: relayed sign-in stored a grant; renewed, restored and fetched; "
+          "re-sent after a real 401; sign-out ended the session and both grants")
+
+
 def cmd_session(args):
     etebase = real_sdk(args.sdk)
     fixture = Path(args.fixture)
     account = read_json(fixture / "account.json")
     if args.login:
+        # Before anything imports the Bridge for this fixture: the check uses its own data directory.
+        renewal_check(etebase, account)
         client = etebase.Client("silentsuite-bridge", account["server"])
         stored = etebase.Account.login(client, account["username"], account["password"]).save(None)
     else:

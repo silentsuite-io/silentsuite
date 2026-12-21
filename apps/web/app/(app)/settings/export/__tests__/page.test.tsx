@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useDomainSnapshotStore } from '@/app/stores/use-domain-snapshot-store'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
@@ -9,6 +9,7 @@ import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { serializeCalendarEvent, deserializeCalendarEvent, parseVCalendar, toVTodo, toVCard } from '@silentsuite/core'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import JSZip from 'jszip'
+import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import ExportPage from '../page'
 import { vEventToImportEvent } from '@/app/components/import/import-mappers'
 import { expandEventsForRange } from '@/app/(app)/calendar/lib/calendar-grid-events'
@@ -539,19 +540,19 @@ describe('ExportPage', () => {
       reader.onerror = () => reject(reader.error)
       reader.readAsArrayBuffer(blob)
     })
-    const customLinesOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes.slice(3)).split('\r\n').filter((line) => /^X-test/i.test(line))
+    const customLinesOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes).split('\r\n').filter((line) => /^X-test/i.test(line))
 
     render(<ExportPage />)
     fireEvent.click(screen.getByText(/Export Contacts/))
     const vcfBytes = await readBytes((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls[0][0] as Blob)
-    expect([...vcfBytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect(new TextDecoder().decode(vcfBytes.slice(0, 11))).toBe('BEGIN:VCARD')
     expect(customLinesOf(vcfBytes)).toEqual(extras)
 
     fireEvent.click(screen.getByText(/Export All Data/))
     const zip = vi.mocked(JSZip).mock.results.at(-1)!.value as { file: ReturnType<typeof vi.fn> }
     await vi.waitFor(() => expect(zip.file).toHaveBeenCalledWith('silentsuite-contacts.vcf', expect.anything()))
     const entry = zip.file.mock.calls.find((call) => call[0] === 'silentsuite-contacts.vcf')![1] as Uint8Array
-    expect([...entry.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect([...entry]).toEqual([...vcfBytes])
     expect(customLinesOf(entry)).toEqual(extras)
   })
 
@@ -613,6 +614,51 @@ describe('ExportPage', () => {
   })
 
   // ── Per-collection selection (issue #299) ──
+
+  it('leaves a retired Birthdays calendar out of the selector and of the calendar export', () => {
+    mockData.calendars = [
+      { id: 'default', name: 'Personal', color: '#10b981', visible: true },
+      { id: 'bday-old', name: 'Old Birthdays', color: '#f59e0b', visible: true },
+    ]
+    mockData.events = [
+      { ...mockData.events[0]!, id: '1', calendarId: 'default' },
+      { ...mockData.events[0]!, id: '2', title: 'Old birthday', calendarId: 'bday-old' },
+    ]
+    ;(etebaseMock.state as Record<string, unknown>).accountFingerprint = 'fp-a'
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'fp-a', activeIds: [], retiredIds: ['bday-old'] } })
+    try {
+      render(<ExportPage />)
+      const select = screen.getByLabelText('Calendar collection') as HTMLSelectElement
+      expect(Array.from(select.options).map((option) => option.value)).toEqual(['all', 'default'])
+      expect(screen.getByText(/Export Calendar \(1 event\)/)).toBeInTheDocument()
+    } finally {
+      delete (etebaseMock.state as Record<string, unknown>).accountFingerprint
+      useBirthdayMarkerStore.setState({ snapshot: null })
+    }
+  })
+
+  it('exports only generated birthdays of an active Birthdays calendar and everything of an ordinary one', () => {
+    mockData.calendars = [
+      { id: 'default', name: 'Birthdays', color: '#10b981', visible: true },
+      { id: 'bday-1', name: 'Birthdays', color: '#f59e0b', visible: true },
+    ]
+    mockData.events = [
+      { ...mockData.events[0]!, id: '1', uid: 'own@example.invalid', calendarId: 'default' },
+      { ...mockData.events[0]!, id: '2', uid: 'ss-bday1-0123456789abcdef0123456789abcdef', title: 'Generated birthday', calendarId: 'bday-1' },
+      { ...mockData.events[0]!, id: '3', uid: 'legacy@example.invalid', title: 'Legacy entry', calendarId: 'bday-1' },
+    ]
+    ;(etebaseMock.state as Record<string, unknown>).accountFingerprint = 'fp-a'
+    useBirthdayMarkerStore.setState({ snapshot: { epoch: getAccountEpoch(), fingerprint: 'fp-a', activeIds: ['bday-1'], retiredIds: [] } })
+    try {
+      render(<ExportPage />)
+      expect(screen.getByText(/Export Calendar \(2 events\)/)).toBeInTheDocument()
+      fireEvent.change(screen.getByLabelText('Calendar collection'), { target: { value: 'bday-1' } })
+      expect(screen.getByText(/Export Calendar \(1 event\)/)).toBeInTheDocument()
+    } finally {
+      delete (etebaseMock.state as Record<string, unknown>).accountFingerprint
+      useBirthdayMarkerStore.setState({ snapshot: null })
+    }
+  })
 
   it('updates the calendar count when a specific calendar is selected', () => {
     mockData.calendars = [
@@ -1113,6 +1159,21 @@ describe('ExportPage Notes export', () => {
       }
       return el
     })
+  })
+
+  it('lists the notebooks with the default first, then by name', () => {
+    addNotebook('t10', 'Test10')
+    addNotebook('work', 'Work')
+    addNotebook('t2', 'test2')
+    useNotebookStore.setState({ activeListId: 'work' })
+    render(<ExportPage />)
+
+    const select = document.getElementById('export-notes-select') as HTMLSelectElement
+    expect([...select.options].slice(1).map((option) => option.textContent)).toEqual(['Work', 'test2', 'Test10'])
+  })
+
+  afterEach(() => {
+    useNotebookStore.setState({ activeListId: 'all' })
   })
 
   it('leaves Notes out of the page and the ZIP when the account has no notebook', async () => {

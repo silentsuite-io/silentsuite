@@ -596,6 +596,43 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
     expect(await getAll(queueGuard())).toEqual([])
   })
 
+  it('copies text held after an error into the note\'s own notebook, then releases the held text and its record', async () => {
+    const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
+    server.seed(collection, [item])
+    installNoteAccount(account, collection, item)
+    showServerRow(collection, item, BASE_BODY)
+    const base = { title: BASE_TITLE, content: BASE_BODY, revision: item.etag as string }
+    const onLine = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine')
+    Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => true })
+    onTestFinished(() => {
+      if (onLine) Object.defineProperty(globalThis.navigator, 'onLine', onLine)
+      else delete (globalThis.navigator as any).onLine
+    })
+    failNextWrite()
+    const saved = await useNoteStore.getState().updateNote(item.uid, { title: DRAFT_TITLE, content: DRAFT_BODY }, { base })
+    expect(saved).toBe(false)
+    // As the editor holds it, with the reason the notice's Save as a copy passes in that state.
+    holdNoteDraft(item.uid, { draft: { title: DRAFT_TITLE, content: DRAFT_BODY }, base, failed: 'error' })
+    await settleNoteTextForCount()
+    expect((await getAll(queueGuard())).map((record) => [record.itemUid, record.held])).toEqual([[item.uid, 'retry-exhausted']])
+
+    const copied = await useNoteStore.getState().saveNoteCopy(item.uid, {
+      draft: { title: DRAFT_TITLE, content: DRAFT_BODY },
+      base,
+      failed: 'error',
+    })
+    await settleNoteTextForCount()
+
+    expect(copied.kind).toBe('copied')
+    const copies = await liveCopies(account, collection)
+    expect(copies).toHaveLength(1)
+    expect(new TextDecoder().decode(await copies[0].getContent())).toBe(DRAFT_BODY)
+    // The original note stays at its server version.
+    expect(await serverText(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(await getAll(queueGuard())).toEqual([])
+    expect(getHeldNoteDraft(item.uid)).toBeUndefined()
+  })
+
   it('counts a save as done when the banner\'s Retry already put the same text on the server', async () => {
     const { account, collection, item } = await makeSavedNote(BASE_TITLE, BASE_BODY)
     server.seed(collection, [item])
@@ -810,21 +847,22 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
     expect(await serverText(account, collection, landed.uid)).toBe(OTHER)
   })
 
-  it('never replaces text the copy already holds', async () => {
+  it.each(['closing', 'held'])('never replaces a %s edit on the copy', async (state) => {
     const { account, collection, item, base } = await refusedText()
     loseNextCopyResponse(item.uid)
     expect(await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!)).toEqual({ kind: 'failed', reason: 'unconfirmed' })
     EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
     const NEWER = `${DRAFT_BODY} typed after the lost response`
     holdNoteDraft(item.uid, { draft: { title: DRAFT_TITLE, content: NEWER }, base, failed: 'changed', copy: 'unconfirmed' })
-    // A sync listed the copy, and the user's own edit of it failed to save.
     const [landed] = await liveCopies(account, collection)
     const COPY_EDIT = 'TYPED IN THE COPY 1113'
-    holdNoteDraft(landed.uid, { draft: { title: COPY_TITLE, content: COPY_EDIT }, base: { title: COPY_TITLE, content: DRAFT_BODY, revision: landed.etag }, failed: 'error' })
+    if (state === 'closing') beginClosingNoteSave(landed.uid)
+    else holdNoteDraft(landed.uid, { draft: { title: COPY_TITLE, content: COPY_EDIT }, base: { title: COPY_TITLE, content: DRAFT_BODY, revision: landed.etag }, failed: 'error' })
 
     expect(await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!)).toEqual({ kind: 'failed', reason: 'unconfirmed' })
 
-    expect(getHeldNoteDraft(landed.uid)?.draft.content).toBe(COPY_EDIT)
+    if (state === 'closing') endClosingNoteSave(landed.uid)
+    expect(getHeldNoteDraft(landed.uid)?.draft.content).toBe(state === 'closing' ? undefined : COPY_EDIT)
     expect(getHeldNoteDraft(item.uid)?.draft.content).toBe(NEWER)
     expect(await serverText(account, collection, landed.uid)).toBe(DRAFT_BODY)
   })

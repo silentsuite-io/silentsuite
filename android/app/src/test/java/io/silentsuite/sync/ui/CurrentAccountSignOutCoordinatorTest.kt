@@ -19,11 +19,31 @@ class CurrentAccountSignOutCoordinatorTest {
     private val two = UnsyncedNotes(2, 7, false)
     private val uncounted = UnsyncedNotes(0, 0, unreadable = true)
 
+    @Test fun webCalendarVetoPrecedesNotesAndSyncSideEffects() {
+        val fake = Fake().apply {
+            webAllows = false
+            unsynced = two
+        }
+        val signOut = CurrentAccountSignOutCoordinator(fake)
+        signOut.begin()
+        assertEquals(CurrentAccountSignOutState.WebCalendarBlocked, signOut.state)
+        assertEquals(listOf("snapshot"), fake.events)
+        assertEquals(0, fake.removeCalls)
+        assertTrue(fake.discardedWith.isEmpty())
+        signOut.acknowledgeRefusal()
+        fake.webAllows = true
+        signOut.begin()
+        assertEquals(CurrentAccountSignOutState.Refused, signOut.state)
+        assertTrue("Notes resumes its own checks", "count" in fake.events)
+        assertTrue(fake.discardedWith.isEmpty())
+    }
+
     private inner class Fake : CurrentAccountSignOutCoordinator.Seams {
         val events = mutableListOf<String>()
         var captured: CurrentAccountSignOutSnapshot? = CurrentAccountSignOutSnapshot(
             target, listOf("child" to "book"), listOf(target, sibling))
         var absent = false
+        var webAllows = true
         var cache = true
         var status = true
         var active = true
@@ -54,6 +74,7 @@ class CurrentAccountSignOutCoordinatorTest {
             if (offMainNow()) offMainEvents += event
         }
         override fun snapshot() = captured.also { record("snapshot") }
+        override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = webAllows
         override fun cancelSync(identity: Pair<String, String>) {
             if (cancelThrows) throw IllegalStateException("cancel failed")
             record("cancel:${identity.first}:${identity.second}")
@@ -67,6 +88,9 @@ class CurrentAccountSignOutCoordinatorTest {
         override fun mainGenerationAbsent(main: ExactAccountIdentity) = absent.also { record("absent:$it") }
         override fun clearCache(main: ExactAccountIdentity) = cache.also { record("cache") }
         override fun clearStatus(main: ExactAccountIdentity) = status.also { record("status") }
+        /** The events seen at each Background refresh stop. */
+        val refreshStops = mutableListOf<List<String>>()
+        override fun stopBackgroundRefresh() { refreshStops += events.toList() }
         override fun reconcileActive(main: ExactAccountIdentity, replacement: ExactAccountIdentity?) =
             ActiveAccountReconciliation(active, reconciledActive).also { record("active:${replacement?.name}") }
         override fun removeAndVerifyChildren(snapshot: CurrentAccountSignOutSnapshot, callback: (Boolean) -> Unit) {
@@ -132,6 +156,8 @@ class CurrentAccountSignOutCoordinatorTest {
             listOf("absent:true", "cache", "status", "active:a@example.invalid", "children"), f.events.drop(7))
         assertEquals(CurrentAccountSignOutState.Complete(sibling), c.state)
         assertEquals(1, f.closeCalls)
+        assertEquals("Background refresh goes off once, after the row is confirmed gone and before its cleanup",
+            listOf(f.events.take(8)), f.refreshStops)
     }
 
     @Test fun `false callback and present row preserve every destructive seam and expose one failure`() {
@@ -146,6 +172,7 @@ class CurrentAccountSignOutCoordinatorTest {
         other.begin(); present.removeCallback!!(true)
         assertTrue(other.state is CurrentAccountSignOutState.RemovalFailed)
         assertFalse(present.events.contains("cache"))
+        assertTrue("a failed removal keeps Background refresh", f.refreshStops.isEmpty() && present.refreshStops.isEmpty())
     }
 
     @Test fun `delayed callback retains pending state and repeated tap cannot remove twice`() {
@@ -183,7 +210,7 @@ class CurrentAccountSignOutCoordinatorTest {
         assertTrue(c.state is CurrentAccountSignOutState.Complete)
     }
 
-    @Test fun `confirmed removal remains cleanup only even if presence later changes`() {
+    @Test fun `a cleanup retry stays cleanup only, and never cleans up while the main row is back`() {
         val f = Fake()
         val c = CurrentAccountSignOutCoordinator(f)
         c.begin()
@@ -192,12 +219,20 @@ class CurrentAccountSignOutCoordinatorTest {
         f.childrenCallback!!(false)
         assertTrue(c.state is CurrentAccountSignOutState.CleanupFailed)
 
-        f.absent = false
         c.begin()
         f.childrenCallback!!(true)
         assertEquals(1, f.removeCalls)
         assertEquals("the cleanup retry clears no store", 1, f.events.count { it == "discard" })
         assertTrue(c.state is CurrentAccountSignOutState.Complete)
+
+        val g = Fake()
+        val d = CurrentAccountSignOutCoordinator(g)
+        d.begin(); g.absent = true; g.removeCallback!!(true); g.childrenCallback!!(false)
+        val before = g.events.size
+        g.absent = false
+        d.begin()
+        assertTrue(d.state is CurrentAccountSignOutState.RemovalFailed)
+        assertEquals("no cleanup step while the row exists", listOf("absent:false"), g.events.drop(before))
     }
 
     @Test fun `cache status and active failures stop child cleanup and remain cleanup-only retryable`() {

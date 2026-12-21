@@ -19,6 +19,11 @@ import { getAccountEpoch } from '@/app/lib/account-epoch'
 // English copy.
 
 const manageAddressBooks = messages.Collections.manageAddressBooks
+const build = vi.hoisted(() => ({ android: false }))
+vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
+  get isAndroidBundle() { return build.android },
+}))
 
 const storeMock = vi.hoisted(() => ({
   contactState: {
@@ -45,9 +50,9 @@ const storeMock = vi.hoisted(() => ({
   },
 }))
 
-vi.mock('@/app/stores/use-contact-store', () => ({
+vi.mock('@/app/stores/use-contact-store', async (importOriginal) => ({
   useContactStore: (selector: (state: typeof storeMock.contactState) => unknown) => selector(storeMock.contactState),
-  getFilteredContacts: (contacts: unknown[]) => contacts,
+  getFilteredContacts: (await importOriginal<typeof import('@/app/stores/use-contact-store')>()).getFilteredContacts,
   // Detail ownership is exercised by the #744 rendered contact test.
   registerContactOwner: () => ({}),
   releaseContactOwnerWhenSettled: () => {},
@@ -182,7 +187,7 @@ describe('ContactsPage mobile reachability', () => {
     expect(screen.queryByText('Bob')).not.toBeInTheDocument()
   })
 
-  it('sorts by family name, then given name, then display name', () => {
+  it('preserves family, given and display name order and stable ties after a broad search', () => {
     const contact = (id: string, displayName: string, given: string, family: string, prefix = ''): Contact => ({ id, uid: id, displayName, name: { prefix, given, family, suffix: '' }, phones: [], emails: [], addresses: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null, listId: 'book', created_at: new Date(), updated_at: new Date() })
     storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
     storeMock.contactState.contacts = [
@@ -192,12 +197,20 @@ describe('ContactsPage mobile reachability', () => {
       contact('4', 'Acme Corp', '', ''),
       contact('5', 'Grace', 'Grace', ''),
       contact('6', 'Ada Lovelace (work)', 'Ada', 'Lovelace'),
+      contact('7', 'Zoë Lovelace', ' Zoë ', ' Lovelace '),
+      contact('8', 'ZOE LOVELACE', 'ZOE', 'LOVELACE'),
+      contact('9', 'Other Person', 'Other', 'Person'),
     ]
-    renderWithIntl(<ContactsPage />)
-
-    const order = screen.getAllByRole('button', { name: /to favorites$/ })
+    for (const contact of storeMock.contactState.contacts.slice(0, -1)) contact.organization = 'Directory'
+    const view = renderWithIntl(<ContactsPage />)
+    const renderedNames = () => screen.getAllByRole('button', { name: /to favorites$/ })
       .map((button) => button.getAttribute('aria-label')!.replace(/^Add (.*) to favorites$/, '$1'))
-    expect(order).toEqual(['Acme Corp', 'Charles Babbage', 'Grace', 'Ada Lovelace (work)', 'Dr. Ada Lovelace', 'Zoe Lovelace'])
+    const expected = ['Acme Corp', 'Charles Babbage', 'Grace', 'Ada Lovelace (work)', 'Dr. Ada Lovelace', 'Zoe Lovelace', 'Zoë Lovelace', 'ZOE LOVELACE']
+    expect(renderedNames()).toEqual([...expected, 'Other Person'])
+
+    storeMock.contactState.searchQuery = 'directory'
+    view.rerender(<ContactsPage />)
+    expect(renderedNames()).toEqual(expected)
   })
 
   it('shows the account total, including contacts in hidden address books', () => {
@@ -219,13 +232,75 @@ describe('ContactsPage mobile reachability', () => {
   it('shows no total after a failed load, even though the empty list is final', () => {
     useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
     renderWithIntl(<ContactsPage />)
+    expect(screen.getByText("Couldn't load your contacts")).toBeInTheDocument()
+    expect(screen.queryByText('No contacts yet')).not.toBeInTheDocument()
     expect(document.querySelector('.skeleton-shimmer')).toBeNull()
     expect(screen.queryByTestId('contact-total')).not.toBeInTheDocument()
   })
 
+  it('shows the load error and no "0 contacts" when a failed load follows an applied snapshot', () => {
+    useDomainSnapshotStore.getState().markApplied('contacts', getAccountEpoch())
+    useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
+    renderWithIntl(<ContactsPage />)
+    expect(screen.getByText(messages.CollectionLoad.contacts)).toBeInTheDocument()
+    expect(screen.queryByTestId('contact-total')).not.toBeInTheDocument()
+    expect(screen.queryByText(/0 contacts/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the last good contacts visible when a later download fails', () => {
+    useDomainSnapshotStore.getState().markApplied('contacts', getAccountEpoch())
+    useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'failed' } })
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [{ id: 'c', uid: 'c', displayName: 'Kept', name: { prefix: '', given: 'Kept', family: '', suffix: '' }, phones: [], emails: [], addresses: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null, listId: 'book', created_at: new Date(), updated_at: new Date() }]
+    renderWithIntl(<ContactsPage />)
+    expect(screen.getByText('Kept')).toBeInTheDocument()
+    expect(screen.queryByText(messages.CollectionLoad.contacts)).not.toBeInTheDocument()
+  })
+
+  it('keeps the healthy empty state for a loaded account without contacts', () => {
+    useDomainSnapshotStore.getState().markApplied('contacts', getAccountEpoch())
+    useEtebaseStore.setState({ isInitialized: true, domainLoadState: { ...useEtebaseStore.getState().domainLoadState, contacts: 'loaded' } })
+    renderWithIntl(<ContactsPage />)
+    expect(screen.getByText(messages.ContactsWorkspace.emptyTitle)).toBeInTheDocument()
+    expect(screen.queryByText(messages.CollectionLoad.contacts)).not.toBeInTheDocument()
+    expect(screen.getByTestId('contact-total')).toHaveTextContent('0 contacts')
+  })
+
+  it('offers a country for new and existing contacts without filling it silently', async () => {
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    const address = { type: 'home', street: '1 Road', city: '', state: '', postalCode: '', country: '' }
+    storeMock.contactState.contacts = [{
+      id: 'ada', uid: 'ada', displayName: 'Ada', listId: 'book',
+      name: { given: 'Ada', family: '', prefix: '', suffix: '' }, addresses: [address],
+      phones: [], emails: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null,
+      created_at: new Date(), updated_at: new Date(),
+    }]
+    renderWithIntl(<ContactsPage />)
+    const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    click('New Contact')
+    click('+ Add address')
+    const city = screen.getByPlaceholderText('City')
+    fireEvent.change(city, { target: { value: 'Berlin' } })
+    await screen.findByRole('button', { name: 'Add Germany' }, { timeout: 5000 })
+    expect(screen.getByPlaceholderText('Country')).toHaveValue('')
+    fireEvent.change(city, { target: { value: 'London' } })
+    expect(screen.queryByRole('button', { name: 'Add Germany' })).toBeNull()
+    fireEvent.change(city, { target: { value: 'Berlin' } })
+    click('Add Germany')
+    expect(screen.getByPlaceholderText('Country')).toHaveValue('Germany')
+    click('Close')
+    fireEvent.click(screen.getByText('Ada'))
+    click('Edit contact')
+    fireEvent.change(screen.getByPlaceholderText('City'), { target: { value: 'Berlin' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Germany' }))
+    expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('ada', expect.objectContaining({
+      addresses: [{ ...address, city: 'Berlin', country: 'Germany' }],
+    }))
+  })
+
   it('preserves imported custom and multiple types when editing a value', () => {
     storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
-    storeMock.contactState.contacts = [{ id: 'custom', uid: 'custom', displayName: 'Synthetic', name: { given: 'Synthetic', family: '', prefix: '', suffix: '' }, phones: [{ type: 'Desk: west', value: '111' }, { type: 'home,voice', value: '222' }], emails: [{ type: 'x-emergency', value: 'a@example.invalid' }], addresses: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null, created_at: new Date(), updated_at: new Date() }]
+    storeMock.contactState.contacts = [{ id: 'custom', uid: 'custom', displayName: 'Synthetic', name: { given: 'Synthetic', family: '', prefix: '', suffix: '' }, phones: [{ type: 'Desk: west', value: '111' }, { type: 'home,voice', value: '222' }], emails: [{ type: 'x-emergency', value: 'a@example.invalid' }, { type: 'constructor', value: 'b@example.invalid' }], addresses: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null, created_at: new Date(), updated_at: new Date() }]
     storeMock.contactState.contacts[0]!.listId = 'book'
     storeMock.contactState.contacts[0]!.addresses = [{ type: 'Postal desk', street: 'Street', city: '', state: '', postalCode: '', country: '' }]
     renderWithIntl(<ContactsPage />)
@@ -234,12 +309,29 @@ describe('ContactsPage mobile reachability', () => {
     expect(screen.getByDisplayValue('Desk: west')).toHaveValue('Desk: west')
     expect(screen.getByDisplayValue('Home,voice')).toHaveValue('home,voice')
     expect(screen.getByDisplayValue('X-emergency')).toHaveValue('x-emergency')
+    expect(screen.getByDisplayValue('Constructor')).toHaveValue('constructor')
     expect(screen.getByDisplayValue('Postal desk')).toHaveValue('Postal desk')
     fireEvent.change(screen.getByDisplayValue('111'), { target: { value: '333' } })
     fireEvent.blur(screen.getByDisplayValue('333'))
     expect(storeMock.contactState.updateContact).toHaveBeenCalledWith('custom', expect.objectContaining({ phones: [{ type: 'Desk: west', value: '333' }, { type: 'home,voice', value: '222' }] }))
     fireEvent.change(screen.getByDisplayValue('Desk: west'), { target: { value: 'work' } })
     expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('custom', expect.objectContaining({ phones: [{ type: 'work', value: '111' }, { type: 'home,voice', value: '222' }] }))
+  })
+
+  it('shows an organization once in the header and translates its contact kind', () => {
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [{
+      id: 'org', uid: 'org', displayName: 'Example Org', organization: 'Example Org',
+      name: { prefix: '', given: '', family: '', suffix: '' }, phones: [], emails: [], addresses: [],
+      title: '', notes: '', birthday: null, photoUrl: null, unknownProperties: ['KIND:org'],
+      listId: 'book', created_at: new Date(), updated_at: new Date(),
+    }]
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText('Example Org'))
+    const heading = screen.getByRole('heading', { name: 'Example Org' })
+    expect(heading.parentElement!.textContent).toBe('Example Org')
+    expect(screen.getByText('Organization')).toBeInTheDocument()
+    expect(screen.queryByText('org')).toBeNull()
   })
 
   it('shows retained custom properties as read-only Other fields rows (#865)', () => {
@@ -444,6 +536,7 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
 
   afterEach(() => {
     delete storeWithState.getState
+    build.android = false
   })
 
   it('portals the New Contact form to <body>, and Close or Cancel dismiss it without creating a contact', () => {
@@ -481,7 +574,7 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
 
     fireEvent.blur(given)
     expect(form.querySelector('#name-error')).toBe(slot)
-    expect(slot).toHaveTextContent('At least one name field is required.')
+    expect(slot).toHaveTextContent('Enter a given name, family name, or organization.')
     expect(given).toHaveAttribute('aria-invalid', 'true')
     expect(given).toHaveAttribute('aria-describedby', 'name-error')
 
@@ -490,6 +583,22 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
 
     fireEvent.change(given, { target: { value: 'Ada' } })
     expect(slot.textContent).toBe('')
+  })
+
+  it('refuses submission when the given name, family name, and organization are blank', () => {
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    const form = within(screen.getByRole('dialog', { name: 'New Contact' }))
+    const given = form.getByPlaceholderText('Given name')
+    const save = form.getByRole<HTMLButtonElement>('button', { name: 'Save Contact' })
+
+    expect(save).toBeDisabled()
+    fireEvent.change(given, { target: { value: '  ' } })
+    fireEvent.change(form.getByPlaceholderText('Family name'), { target: { value: '  ' } })
+    fireEvent.change(form.getByPlaceholderText('Organization'), { target: { value: '  ' } })
+    expect(save).toBeDisabled()
+    fireEvent.submit(save.form!)
+    expect(storeMock.contactState.createContact).not.toHaveBeenCalled()
   })
 
   it('portals the contact delete confirmation at its call site; cancel keeps the contact and confirm deletes once', async () => {
@@ -510,6 +619,39 @@ describe('ContactsPage overlays mount above the bottom nav', () => {
     expect(screen.queryByRole('dialog', { name: 'Delete contact?' })).not.toBeInTheDocument()
     await waitFor(() => expect(storeMock.contactState.deleteContact).toHaveBeenCalledTimes(1))
     expect(storeMock.contactState.deleteContact).toHaveBeenCalledWith('ada')
+  })
+
+  it('keeps Android photo display without upload and closes a nested confirmation before the detail', async () => {
+    build.android = true
+    window.history.pushState({ page: 'contacts' }, '', '/contacts/')
+    const photoUrl = 'data:image/png;base64,AA=='
+    storeMock.contactState.contacts = [{ ...ada, photoUrl }]
+    renderWithIntl(<ContactsPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    expect(screen.getByRole('dialog', { name: 'New Contact' }).querySelector('input[type=file]')).toBeNull()
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(1))
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New Contact' })).toBeNull())
+
+    fireEvent.click(screen.getByText('Ada'))
+    expect(document.querySelector(`img[src="${photoUrl}"]`)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Change photo' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
+    expect(document.querySelector('input[type=file]')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Change photo' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete contact' }))
+    await waitFor(() => expect(window.history.state.silentsuiteAndroidOverlays).toHaveLength(3))
+
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete contact?' })).toBeNull())
+    expect(screen.getByRole('button', { name: 'Done' })).toBeVisible()
+    window.history.back()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit contact' })).toBeVisible())
+    window.history.back()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit contact' })).toBeNull())
+    expect(window.location.pathname).toBe('/contacts/')
+    expect(storeMock.contactState.deleteContact).not.toHaveBeenCalled()
   })
 })
 
@@ -561,9 +703,49 @@ describe('ContactsPage address books shared read-only', () => {
     expect(screen.getByRole('button', { name: 'Delete contact' })).toBeInTheDocument()
   })
 
+  it('adds and removes optional fields in the create form and saves a typed website', async () => {
+    storeMock.contactState.createContact.mockResolvedValue({ kind: 'saved', contact: contactIn('new', 'Grace', 'book') })
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
+    const form = within(screen.getByRole('dialog'))
+    const add = (field: string) => {
+      fireEvent.click(form.getByRole('button', { name: 'More fields' }))
+      fireEvent.change(form.getByRole('combobox', { name: 'Add field' }), { target: { value: field } })
+    }
+    const fill = (name: string, value: string) => {
+      const field = form.getByRole('textbox', { name })
+      fireEvent.change(field, { target: { value } })
+      fireEvent.blur(field)
+    }
+    expect(form.queryByRole('textbox', { name: 'Website' })).toBeNull()
+    fill('Given name', 'Grace')
+    add('role')
+    fill('Role', 'Engineer')
+    fireEvent.click(form.getByRole('button', { name: 'Remove Role' }))
+    add('website')
+    fireEvent.change(form.getByRole('combobox', { name: 'Label' }), { target: { value: 'work' } })
+    fill('Website', 'https://example.org/')
+    fireEvent.click(form.getByRole('button', { name: 'Save Contact' }))
+    await waitFor(() => expect(storeMock.contactState.createContact).toHaveBeenCalledWith(
+      expect.objectContaining({ unknownProperties: ['URL;TYPE=work:https://example.org/'] })))
+  })
+
+  it('shows populated fields immediately, links safe profiles and keeps unknown lines when removing a URL', () => {
+    const raw = ['X-VENDOR:keep', 'URL:javascript:void(0)', 'X-SOCIALPROFILE:https://example.org/u']
+    storeMock.contactState.contacts = [{ ...contactIn('one', 'Grace', 'book'), unknownProperties: raw }]
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText('Grace'))
+    expect(screen.getByRole('link', { name: 'https://example.org/u' })).toHaveAttribute('href', 'https://example.org/u')
+    expect(screen.getByText('javascript:void(0)').closest('a')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
+    expect(screen.getByRole('textbox', { name: 'Website' })).toHaveValue('javascript:void(0)')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Website' }))
+    expect(storeMock.contactState.updateContact).toHaveBeenCalledWith('one', { unknownProperties: [raw[0], raw[2]] })
+  })
+
   it('creates a new contact only in a writable address book, even when the default one is read-only', async () => {
     storeMock.contactListState.activeListId = 'shared'
-    storeMock.contactState.createContact.mockResolvedValue(contactIn('new', 'Grace', 'book'))
+    storeMock.contactState.createContact.mockResolvedValue({ kind: 'saved', contact: contactIn('new', 'Grace', 'book') })
     renderWithIntl(<ContactsPage />)
 
     fireEvent.click(screen.getByRole('button', { name: 'New Contact' }))
@@ -623,7 +805,7 @@ describe('ContactsPage birthdays without a year', () => {
     storeMock.contactListState.activeListId = null
     storeMock.authState.canWrite.mockReturnValue(true)
     storeMock.contactState.createContact.mockReset()
-    storeMock.contactState.createContact.mockResolvedValue({ ...lin, id: 'new' })
+    storeMock.contactState.createContact.mockResolvedValue({ kind: 'saved', contact: { ...lin, id: 'new' } })
     storeMock.contactState.updateContact.mockReset()
   })
 

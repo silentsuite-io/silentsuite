@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
+import { useTranslations } from 'next-intl'
 import { CalendarListPanel } from './CalendarListPanel'
 import { TaskListPanel } from './TaskListPanel'
 import { ContactListPanel } from './ContactListPanel'
@@ -37,6 +38,9 @@ function isTextField(node: EventTarget | null) {
 
 function focusableIn(sheet: HTMLElement) {
   return Array.from(sheet.querySelectorAll<HTMLElement>(SHEET_FOCUSABLE)).filter((el) => {
+    // Out of the Tab order (a row's hidden color input): as an end of the wrap it would let
+    // Tab leave the sheet, since the browser skips it.
+    if (el.tabIndex < 0) return false
     if (el.closest('[hidden], [aria-hidden="true"]')) return false
     if (el.offsetParent !== null) return true
     const style = window.getComputedStyle(el)
@@ -45,7 +49,12 @@ function focusableIn(sheet: HTMLElement) {
 }
 
 export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionSheetProps) {
-  useAndroidOverlayBack(type === 'calendar' && open, onClose)
+  const t = useTranslations('SharedCollections')
+  const notesT = useTranslations('Notes')
+  // The notes sheet is named for what it lists, as the button that opens it is.
+  const title = type === 'notes' ? notesT('notebooks') : t('title')
+  const closeLabel = type === 'notes' ? notesT('closeNotebooks') : t('close')
+  useAndroidOverlayBack(type !== 'notes' && open, onClose)
   const sheetRef = useRef<HTMLDivElement>(null)
   const restoreRef = useRef<HTMLElement | null>(null)
   const onCloseRef = useRef(onClose)
@@ -65,7 +74,7 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
       if (document.activeElement instanceof Node && sheet.contains(document.activeElement)) return
       // Another open dialog owns focus, as it owns the keyboard in onKeyDown below.
       if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => el !== sheet)) return
-      sheet.querySelector<HTMLElement>('[aria-label="Close collections"]')?.focus()
+      sheet.querySelector<HTMLElement>('[data-sheet-close]')?.focus()
     })
     function onKeyDown(event: KeyboardEvent) {
       const sheet = sheetRef.current
@@ -121,34 +130,56 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
         aria-hidden="true"
       />
 
-      {/* Slide-up sheet; dvh tracks the mobile browser chrome and the safe-area
-          padding keeps the last row above the home indicator. */}
+      {/* Slide-up sheet; dvh tracks the mobile browser chrome. The list below the header scrolls and
+          carries the safe-area padding that keeps the last row above the home indicator. */}
       <div
         ref={sheetRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Collections"
-        className="fixed inset-x-0 bottom-0 z-[60] max-h-[80vh] overflow-y-auto rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] pb-[env(safe-area-inset-bottom)] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]"
+        aria-label={title}
+        className="fixed inset-x-0 bottom-0 z-[60] has-[[role=dialog]]:z-[70] flex max-h-[80vh] flex-col overflow-hidden rounded-t-xl border-t border-[rgb(var(--border))] bg-[rgb(var(--background))] shadow-2xl supports-[height:1dvh]:max-h-[80dvh]"
       >
-        {/* Header */}
-        <div className="sticky top-0 flex items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 py-3">
-          <span className="text-sm font-semibold text-[rgb(var(--foreground))]">Collections</span>
+        {/* Header. Outside the scrolling body, so no row can be drawn over the title and Close or
+            scrolled under them, whatever the engine does when it scrolls a focused row into view. */}
+        <div className="flex shrink-0 items-center justify-between border-b border-[rgb(var(--border))] bg-[rgb(var(--background))] px-4 py-3">
+          <span className="text-sm font-semibold text-[rgb(var(--foreground))]">{title}</span>
           <button
             type="button"
             onClick={onClose}
-            className="touch-target rounded-md text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-            aria-label="Close collections"
+            className="touch-target rounded-md text-[rgb(var(--muted))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+            aria-label={closeLabel}
+            data-sheet-close
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Context-aware collection panel (reused from the desktop sidebar) */}
-        <div className="pb-4">
-          {type === 'calendar' && <CalendarListPanel />}
-          {type === 'tasks' && <TaskListPanel />}
-          {type === 'contacts' && <ContactListPanel />}
-          {type === 'notes' && <NotebookListPanel />}
+        {/* Context-aware collection panel (reused from the desktop sidebar). This is the part that scrolls;
+            the safe-area padding keeps the last row above the home indicator. */}
+        <div
+          className="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]"
+          onFocus={(event) => {
+            // Tab and Shift+Tab can stop on a control that is only partly inside this scroller: Firefox
+            // and WebKit leave a row already partly in view where it is. Bring a keyboard-focused control
+            // fully in. A tapped button or row is not :focus-visible and stays put, or the tap could move it
+            // away from the finger. Text fields always match, so a field cut at the edge is scrolled in too.
+            const target = event.target
+            if (!(target instanceof HTMLElement)) return
+            try {
+              if (!target.matches(':focus-visible')) return
+            } catch {
+              // An engine without :focus-visible handles focus scrolling natively, as in the sidebar.
+              return
+            }
+            target.scrollIntoView?.({ block: 'nearest' })
+          }}
+        >
+          <div className="pb-4">
+            {type === 'calendar' && <CalendarListPanel />}
+            {type === 'tasks' && <TaskListPanel />}
+            {type === 'contacts' && <ContactListPanel />}
+            {type === 'notes' && <NotebookListPanel />}
+          </div>
         </div>
       </div>
     </>,

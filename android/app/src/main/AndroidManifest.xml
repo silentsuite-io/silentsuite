@@ -11,6 +11,7 @@
           xmlns:tools="http://schemas.android.com/tools"
           android:installLocation="internalOnly">
     <queries>
+        <provider android:authorities="com.android.calendar;com.android.contacts" />
         <package android:name="org.dmfs.tasks" />
         <package android:name="org.tasks" />
     </queries>
@@ -24,6 +25,8 @@
     <uses-permission android:name="android.permission.WRITE_SYNC_SETTINGS"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
     <!-- account management permissions not required for own accounts since API level 22 -->
     <uses-permission android:name="android.permission.AUTHENTICATE_ACCOUNTS" android:maxSdkVersion="22"/>
@@ -51,14 +54,36 @@
 
     <application
         android:name=".App"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="false"
         android:networkSecurityConfig="@xml/network_security_config"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:theme="@style/AppTheme"
         android:resizeableActivity="true"
         tools:ignore="UnusedAttribute">
+
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data android:name="autoStoreLocales" android:value="true" />
+        </service>
+
+        <activity android:name=".ui.webapp.ReminderOpenActivity" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true" android:noHistory="true" />
+        <receiver android:name=".ui.webapp.ReminderReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- Month widget: enabled by the shared per-account Experimental switch. -->
         <receiver
@@ -275,6 +300,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".externalcaldav.ReplicaStatusActivity" android:exported="false" />
+
         <activity
             android:name=".ui.etebase.CollectionActivity"
             android:exported="false"
@@ -321,6 +348,24 @@
             android:name=".ui.WebViewActivity"
             android:exported="false"
             />
+        <activity
+            android:name=".ui.webapp.WebSignInActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="false" />
+        <activity
+            android:name=".ui.webapp.WebAppActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
+        <activity
+            android:name=".ui.webapp.WebRecoveryActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Material3" />
+        <activity
+            android:name=".ui.webapp.WebCalendarChoiceActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.Material3" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -331,6 +376,57 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/log_paths" />
         </provider>
+        <activity android:name=".widgets.WidgetOptionsActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
+        <activity android:name=".widgets.SuiteActionActivity" android:exported="false"
+            android:excludeFromRecents="true" android:theme="@style/AppTheme.Material3" />
+        <service android:name=".widgets.SuiteWidgetService" android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+        <receiver android:name=".widgets.WeekWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_week">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.TasksWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_tasks">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.TodayWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_today">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.PinnedWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_pinned">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.RecentWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_recent">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.QuickWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_quick">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.NextWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_next">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_compact_info" />
+        </receiver>
+        <receiver android:name=".widgets.FavoritesWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_favorites">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
+        <receiver android:name=".widgets.BirthdaysWidget" android:enabled="false"
+            android:exported="false" android:label="@string/widget_birthdays">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_suite_info" />
+        </receiver>
         <!-- Experimental home-screen widgets: enabled by the per-account switch only. -->
         <receiver android:name=".widgets.AgendaWidgetProvider" android:enabled="false"
             android:exported="false" android:label="@string/widget_agenda_title">
@@ -340,6 +436,10 @@
         <service android:name=".widgets.AgendaWidgetService" android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
         <service android:name=".widgets.WidgetRefreshService" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".ui.webapp.BackgroundRefreshJobService" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".ServerSignOutRetryService" android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".widgets.WidgetRefreshReceiver" android:exported="false">
             <intent-filter>

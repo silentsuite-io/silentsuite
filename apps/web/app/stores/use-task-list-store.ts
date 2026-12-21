@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { registerScopedStore, tabScopedStateStorage } from '@/app/lib/session-scope'
-import { useAuthStore } from './use-auth-store'
 
 export interface TaskList {
   id: string
@@ -26,9 +25,6 @@ export const DEFAULT_TASK_LIST_COLORS = [
 interface TaskListState {
   lists: TaskList[]
   activeListId: string
-  addList: (name: string, color?: string) => void
-  removeList: (id: string) => void
-  updateList: (id: string, updates: Partial<TaskList>) => void
   setActiveList: (id: string) => void
   toggleVisibility: (id: string) => void
   replaceListsFromRemote: (lists: TaskList[]) => void
@@ -42,43 +38,6 @@ export const useTaskListStore = create<TaskListState>()(
         { id: 'default', name: 'My Tasks', color: '#3b82f6', visible: true },
       ],
       activeListId: 'all',
-
-      addList: (name, color) => {
-        const { canWrite } = useAuthStore.getState()
-        if (!canWrite()) throw new Error('Your subscription has ended. Renew to make changes.')
-        const nextColor = color || get().getNextColor()
-        set((state) => ({
-          lists: [
-            ...state.lists,
-            {
-              id: `tasklist_${Date.now()}`,
-              name,
-              color: nextColor,
-              visible: true,
-            },
-          ],
-        }))
-      },
-
-      removeList: (id) => {
-        const { canWrite } = useAuthStore.getState()
-        if (!canWrite()) throw new Error('Your subscription has ended. Renew to make changes.')
-        if (id === 'default') return
-        set((state) => ({
-          lists: state.lists.filter((l) => l.id !== id),
-          activeListId: state.activeListId === id ? 'default' : state.activeListId,
-        }))
-      },
-
-      updateList: (id, updates) => {
-        const { canWrite } = useAuthStore.getState()
-        if (!canWrite()) throw new Error('Your subscription has ended. Renew to make changes.')
-        set((state) => ({
-          lists: state.lists.map((l) =>
-            l.id === id ? { ...l, ...updates } : l,
-          ),
-        }))
-      },
 
       setActiveList: (id) => set({ activeListId: id }),
 

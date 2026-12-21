@@ -5,7 +5,7 @@ The fastest path from zero to a running SilentSuite server. Make sure you've met
 ## 1. Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/silent-suite/silentsuite/main/self-host/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh | bash
 ```
 
 The installer will:
@@ -114,7 +114,7 @@ exact addresses. Uvicorn also accepts CIDR subnets, but trusting an address or
 subnet is only safe if nothing except your proxy can reach the server from it.
 Never use `*`.
 
-See the [SELF-HOSTING.md](https://github.com/silent-suite/silentsuite/blob/main/self-host/SELF-HOSTING.md) in the repo for more reverse proxy examples (Traefik, security headers).
+See the [SELF-HOSTING.md](https://github.com/silentsuite-io/silentsuite/blob/main/self-host/SELF-HOSTING.md) in the repo for more reverse proxy examples (Traefik, security headers).
 
 Using NetBird, either its reverse proxy or as a private network for your own proxy? See [Using NetBird](./netbird.md).
 
@@ -150,7 +150,7 @@ web app or the mobile app and point it at your server:
 After the first account exists the bootstrap token is no longer needed; use the
 plain domain (`https://sync.example.com`) in your other apps.
 
-Your data is end-to-end encrypted. The server never sees your plaintext calendar entries, contacts, or tasks.
+Your data is end-to-end encrypted by default. [External sharing](../user-guide/external-sharing.md) is optional. The server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 
 ## 5. Close Signups
 

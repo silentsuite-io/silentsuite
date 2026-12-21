@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Resources
 import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
@@ -21,16 +22,24 @@ import android.system.OsConstants
 import android.widget.TextView
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.view.menu.MenuBuilder
 import androidx.core.app.NotificationManagerCompat
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceManager
 import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ActivityScenario
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
@@ -56,6 +65,8 @@ import io.silentsuite.sync.ui.settings.MigrationCommitStage
 import io.silentsuite.sync.ui.settings.SettingsCategory
 import io.silentsuite.sync.ui.setup.AuthenticatorResponseController
 import io.silentsuite.sync.ui.setup.GuardedRecoveryRemoval
+import io.silentsuite.sync.ui.webapp.WebAppActivity
+import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.ui.setup.LoginActivity
 import io.silentsuite.sync.ui.setup.LoginFlowOwnerRegistry
 import io.silentsuite.sync.ui.setup.SetupSecretHolder
@@ -92,6 +103,82 @@ private const val ANOTHER_PROCESS = "another-process"
 
 @RunWith(AndroidJUnit4::class)
 class SettingsRuntimeTest {
+    @Test
+    fun languagePickerAppliesBothLanguagesAndRestoresSystemDefault() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val intent = AppSettingsActivity.newIntent(context, SettingsCategory.APPEARANCE)
+        fun picker(activity: AppSettingsActivity): ListPreference? {
+            activity.supportFragmentManager.executePendingTransactions()
+            val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
+                as? AppSettingsActivity.CategoryFragment
+            return fragment?.findPreference<ListPreference>("app_language")
+        }
+        data class PickerState(val tags: String, val value: String?, val summary: String, val language: String)
+        fun readState(activity: AppSettingsActivity, row: ListPreference) = PickerState(
+            AppCompatDelegate.getApplicationLocales().toLanguageTags(),
+            row.value,
+            row.summary.toString(),
+            activity.resources.configuration.locales[0].language
+        )
+        fun awaitState(expected: (AppSettingsActivity) -> PickerState) {
+            val deadline = SystemClock.uptimeMillis() + 10_000
+            while (true) {
+                var want: PickerState? = null
+                var actual: PickerState? = null
+                // There may be no resumed Settings activity between the old and new configurations.
+                instrumentation.runOnMainSync {
+                    val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                        .filterIsInstance<AppSettingsActivity>().singleOrNull() ?: return@runOnMainSync
+                    want = expected(activity)
+                    picker(activity)?.let { actual = readState(activity, it) }
+                }
+                if (actual != null && actual == want) return
+                if (SystemClock.uptimeMillis() >= deadline) {
+                    assertNotNull("Timed out waiting for the language picker on a resumed Settings screen", actual)
+                    assertEquals("Language picker after locale change", want, actual)
+                }
+                SystemClock.sleep(50)
+            }
+        }
+        ActivityScenario.launch<AppSettingsActivity>(intent).use { scenario ->
+            val original = AppCompatDelegate.getApplicationLocales()
+            lateinit var originalState: PickerState
+            scenario.onActivity { activity -> originalState = readState(activity, requireNotNull(picker(activity))) }
+            val systemLanguage = Resources.getSystem().configuration.locales[0].language
+            try {
+                lateinit var systemDefault: String
+                scenario.onActivity { activity ->
+                    systemDefault = activity.getString(R.string.settings_theme_system)
+                    requireNotNull(picker(activity)).performClick()
+                }
+                for (label in listOf(systemDefault, "English", "Deutsch")) {
+                    onView(withText(label)).inRoot(isDialog()).check(matches(isDisplayed()))
+                }
+                pressBack()
+
+                for (tag in listOf("de", "en", "")) {
+                    scenario.onActivity { activity ->
+                        val row = requireNotNull(picker(activity))
+                        // Apply the dialog's selection callback directly after checking its entries above.
+                        if (row.callChangeListener(tag)) row.value = tag
+                    }
+                    awaitState { activity ->
+                        val summary = when (tag) {
+                            "de" -> "Deutsch"
+                            "en" -> "English"
+                            else -> activity.getString(R.string.settings_theme_system)
+                        }
+                        PickerState(tag, tag, summary, tag.ifEmpty { systemLanguage })
+                    }
+                }
+            } finally {
+                instrumentation.runOnMainSync { AppCompatDelegate.setApplicationLocales(original) }
+                awaitState { originalState }
+            }
+        }
+    }
+
     @Test
     fun exactAccountSyncSettingAndCategorySurviveRecreationWithoutChangingSibling() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -234,6 +321,10 @@ class SettingsRuntimeTest {
                 putString(AccountSettings.KEY_CREATION_ID, "settings-new")
             }))
             val replacement = manager.getAccountsByType(account.type).single { it == account }
+            // Wait only for missing fixture data. A stale non-null generation must fail immediately.
+            val deadline = SystemClock.uptimeMillis() + 5_000
+            while (manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID) == null &&
+                SystemClock.uptimeMillis() < deadline) SystemClock.sleep(25)
             assertEquals("settings-new", manager.getUserData(replacement, AccountSettings.KEY_CREATION_ID))
 
             listOf(directIntent, notificationIntent, legacyIntent).forEach { staleIntent ->
@@ -320,6 +411,9 @@ class SettingsRuntimeTest {
                 AppSettingsActivity.newIntent(context, account, "settings-generation-a", SettingsCategory.SYNC)
             ).use { scenario ->
                 scenario.onActivity { it.supportFragmentManager.executePendingTransactions() }
+                // The SYNC screen's Birthdays state check revalidates the account when it ends and finishes the screen
+                // for a removed one, so it must end before the removal: only the listener below may finish the screen.
+                awaitBirthdaysIdle(scenario)
                 removeAccountAndWait(manager, account)
                 val replacementAccount = Account(account.name, account.type)
                 replacement = replacementAccount
@@ -331,6 +425,7 @@ class SettingsRuntimeTest {
                     val fragment = activity.supportFragmentManager.findFragmentById(android.R.id.content)
                         as AppSettingsActivity.CategoryFragment
                     val wifiOnly = fragment.findPreference<SwitchPreferenceCompat>("sync_wifi_only")!!
+                    assertFalse("the screen was finishing before the listener ran", activity.isFinishing)
                     assertFalse(wifiOnly.callChangeListener(true))
                     assertTrue(activity.isFinishing)
                 }
@@ -1204,6 +1299,45 @@ class SettingsRuntimeTest {
             assertEquals(listOf(NotesRemovalSection.Row(account.type, account.name, NotesRemovalNotice.Kind.STORE)),
                 NotesRemovalSection.read(context).rows)
 
+            // A web veto on the same row leaves the existing Notes refusal and draft alone.
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val webCalendar = WebCalendar.get()
+            val row = ExactAccountIdentity(account.type, account.name, generation)
+            check(AccountSettings.writeVerified(manager, account, AccountSettings.KEY_URI, "https://server.silentsuite.io/"))
+            WebAppActivity.assetsOverride = instrumentation.context.assets
+            try {
+                val availability = java.util.concurrent.atomic.AtomicReference<WebCalendar.Availability>()
+                instrumentation.runOnMainSync {
+                    availability.set(webCalendar.availability(row))
+                    if (availability.get() == WebCalendar.Availability.AVAILABLE) assertTrue(webCalendar.enable(row))
+                    else assertEquals(WebCalendar.Availability.UNSUPPORTED_WEBVIEW, availability.get())
+                }
+                if (availability.get() == WebCalendar.Availability.AVAILABLE) {
+                    val existingNotice = awaitRefusalNotice(context)
+                    val checks = java.util.concurrent.atomic.AtomicInteger()
+                    notes.probe.listing = { dir ->
+                        if (dir.name == folder) checks.incrementAndGet()
+                        dir.listFiles()
+                    }
+                    try {
+                        assertFalse(removeThroughAndroid(manager, account))
+                        assertEquals("the web refusal never asks the Notes store", 0, checks.get())
+                        assertEquals(existingNotice.postTime, awaitRefusalNotice(context).postTime)
+                        assertTrue(account in manager.getAccountsByType(App.accountType))
+                        notes.assertFiles("after the web refusal", folder, files)
+                    } finally {
+                        notes.probe.listing = null
+                    }
+                    instrumentation.runOnMainSync {
+                        val choice = checkNotNull(webCalendar.beginChoice(row))
+                        checkNotNull(webCalendar.settleChoice(choice, delete = true))
+                    }
+                    assertFalse("the Notes veto still applies on the next request", removeThroughAndroid(manager, account))
+                }
+            } finally {
+                WebAppActivity.assetsOverride = null
+            }
+
             // 3. Discarded as Unsynced Notes does, it goes, and the notification with it.
             val shown = PendingNotesStore.forIdentity(context, account.type, account.name, generation).unsynced()
             assertSame(UnsyncedNotesDiscardPolicy.Result.Done,
@@ -1567,6 +1701,22 @@ class SettingsRuntimeTest {
         val deadline = SystemClock.uptimeMillis() + 5_000
         while (refusalNotice(context) != null) {
             if (SystemClock.uptimeMillis() > deadline) throw AssertionError("the refusal notification stayed")
+            SystemClock.sleep(50)
+        }
+    }
+
+    /** Until the SYNC screen's Birthdays state check has ended, for at most 10 s. */
+    private fun awaitBirthdaysIdle(scenario: ActivityScenario<AppSettingsActivity>) {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (true) {
+            var busy = true
+            scenario.onActivity { activity ->
+                busy = (activity.supportFragmentManager.findFragmentById(android.R.id.content)
+                    as AppSettingsActivity.CategoryFragment).birthdaysBusy
+            }
+            if (!busy) return
+            if (SystemClock.uptimeMillis() > deadline)
+                throw AssertionError("the Birthdays state check did not end in 10 s")
             SystemClock.sleep(50)
         }
     }

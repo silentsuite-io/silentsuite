@@ -6,6 +6,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { Check, Eye, EyeOff } from 'lucide-react'
 import { Button, Input } from '@silentsuite/ui'
+import { isMfaLoginCancelled } from '@/app/lib/mfa'
 
 const paidAccountSchema = z
   .object({
@@ -47,7 +48,7 @@ function PasswordStrength({ password }: { password: string }) {
                   ? 'bg-red-500'
                   : metCount === 3
                     ? 'bg-yellow-500'
-                    : 'bg-[rgb(var(--primary))]'
+                    : 'bg-[rgb(var(--success))]'
                 : 'bg-[rgb(var(--border))]'
             }`}
           />
@@ -57,7 +58,7 @@ function PasswordStrength({ password }: { password: string }) {
         {checks.map((check) => (
           <li
             key={check.label}
-            className={`flex items-center gap-1.5 text-xs ${check.met ? 'text-[rgb(var(--primary-text))]' : 'text-[rgb(var(--muted))]'}`}
+            className={`flex items-center gap-1.5 text-xs ${check.met ? 'text-[rgb(var(--success-text))]' : 'text-[rgb(var(--muted))]'}`}
           >
             {check.met ? <Check className="h-3 w-3" /> : <div className="h-3 w-3 rounded-full border border-[rgb(var(--border))]" />}
             {check.label}
@@ -75,6 +76,10 @@ export function StepCreatePaidAccount({
   continuation = 'payment-confirmed',
   initialData,
   accountReady = false,
+  free = false,
+  premiumUpfront,
+  retryFree,
+  planNext = false,
 }: {
   email: string
   onNext: (data: PaidAccountFormData) => Promise<void>
@@ -84,8 +89,14 @@ export function StepCreatePaidAccount({
   continuation?: 'payment-confirmed' | 'payment-return' | 'verified-no-card'
   /** This browser already created the account: ask for its existing password and sign in. */
   accountReady?: boolean
+  free?: boolean | null
+  premiumUpfront?: boolean
+  retryFree?: () => Promise<void>
+  /** The plan is chosen on its own screen after this one; nothing is created here. */
+  planNext?: boolean
 }) {
   const passwordOnly = continuation === 'verified-no-card' || accountReady
+  const [acknowledged, setAcknowledged] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(initialError ?? null)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const submittingRef = useRef(false)
@@ -112,7 +123,8 @@ export function StepCreatePaidAccount({
         </h2>
         <p className="text-sm text-[rgb(var(--muted))]">
           {continuation === 'verified-no-card'
-            ? <>Your email is verified. Choose a password, then select a trial or payment option for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>.</>
+            ? free !== false || premiumUpfront ? <>Your email is verified. Choose a password for {email}.</>
+              : <>Your email is verified. Choose a password, then select a trial or payment option for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span>.</>
             : accountReady
             ? <>Your account is already created. Enter the password you chose for <span className="font-medium text-[rgb(var(--foreground))]">{email}</span> to continue.</>
             : continuation === 'payment-return'
@@ -122,23 +134,24 @@ export function StepCreatePaidAccount({
       </div>
 
       <form onSubmit={handleSubmit(async (data) => {
-        if (submittingRef.current) return
+        if (submittingRef.current || free === null || (free && !acknowledged)) return
         submittingRef.current = true
         setSubmitError(null)
         setIsSubmitting(true)
         try {
-          await onNext(passwordOnly ? { ...data, confirmPassword: data.password } : data)
+          const values = passwordOnly ? { ...data, confirmPassword: data.password } : data
+          await onNext(values)
         } catch (err) {
-          setSubmitError(err instanceof Error ? err.message : 'Could not create account. Please try again.')
+          if (!isMfaLoginCancelled(err)) setSubmitError(err instanceof Error ? err.message : 'Could not create account. Please try again.')
         } finally {
           submittingRef.current = false
           setIsSubmitting(false)
         }
       })} className="space-y-4">
-        <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-sm">
+        {!free && <div className="space-y-2 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 text-sm">
           <p className="text-[rgb(var(--muted))]">Account email</p>
           <p className="font-medium text-[rgb(var(--foreground))]">{email}</p>
-        </div>
+        </div>}
 
         <div className="space-y-2">
           <label htmlFor="paid-signup-password" className="block text-sm font-medium text-[rgb(var(--foreground))]/80">
@@ -166,7 +179,7 @@ export function StepCreatePaidAccount({
             </button>
           </div>
           <p id="paid-signup-password-hint" className="text-xs text-[rgb(var(--muted))]">
-            We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.
+            {free ? 'Store your password in a password manager.' : <>We can&apos;t reset this password. If you lose it, your data can&apos;t be recovered. Store it in a password manager.</>}
           </p>
           {errors.password && <p id="paid-signup-password-error" role="alert" className="text-xs text-red-400">{errors.password.message}</p>}
           <PasswordStrength password={password} />
@@ -193,9 +206,23 @@ export function StepCreatePaidAccount({
           </div>
         )}
 
-        <Button type="submit" disabled={!isValid || isSubmitting} className="w-full">
-          {isSubmitting ? (accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? 'Continue to trial options' : accountReady ? 'Sign in and continue' : 'Create account and continue'}
-        </Button>
+        {free && <label className="flex items-start gap-3 text-sm">
+          <input type="checkbox" className="mt-1 shrink-0" checked={acknowledged}
+            onChange={event => setAcknowledged(event.target.checked)} />
+          I understand that SilentSuite cannot recover my password. If I lose it, I lose access to my encrypted data.
+        </label>}
+        {free === null && <div role="alert" className="space-y-2 text-sm">
+          <p>We couldn’t check whether Free signup is available. Try again.</p>
+          <Button type="button" className="w-full" disabled={isSubmitting} onClick={async () => {
+            if (submittingRef.current) return
+            submittingRef.current = true
+            setIsSubmitting(true)
+            try { await retryFree?.() } finally { submittingRef.current = false; setIsSubmitting(false) }
+          }}>Retry Free availability</Button>
+        </div>}
+        {free !== null && <Button type="submit" disabled={!isValid || isSubmitting || (free && !acknowledged)} className="w-full">
+          {isSubmitting ? (continuation === 'verified-no-card' ? 'Loading…' : accountReady ? 'Signing in...' : 'Creating account...') : continuation === 'verified-no-card' ? (planNext ? 'Continue' : free ? 'Create account' : premiumUpfront ? 'Continue to payment methods' : 'Continue to trial options') : accountReady ? 'Sign in and continue' : 'Create account and continue'}
+        </Button>}
       </form>
     </div>
   )

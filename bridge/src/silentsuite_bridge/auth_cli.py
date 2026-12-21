@@ -10,17 +10,54 @@ import sys
 
 from etebase import Account, Client
 
-from . import config
-from .accounts import store_authenticated_account
+from . import config, etebase_transport
+from .accounts import rotate_dav_password, store_authenticated_account
+from .local_cache import CacheServerIdentityError
 
 logger = logging.getLogger("silentsuite-bridge.auth")
+
+
+def _display_dav_password(password):
+    print(f"DAV password: {password}")
+    print("Save it now and use it in your calendar and contacts apps.")
+
+
+def reset_dav_password(username):
+    """Rotate one local DAV password and show it on an interactive terminal."""
+    if not sys.stdout.isatty():
+        print("Error: use an interactive terminal to receive the new DAV password.")
+        return 1
+    try:
+        password = rotate_dav_password(username)
+    except (OSError, ValueError):
+        print("Error: could not save the new DAV password.")
+        return 1
+    if password is None:
+        print("Error: account is not configured.")
+        return 1
+    _display_dav_password(password)
+    return 0
+
+
+def _ask_mfa_code():
+    """Return (method, code) for a 2FA sign-in, or None when nothing is entered."""
+    try:
+        # Codes are secrets too: read them without echo, like the password.
+        code = getpass.getpass('2FA code (or "r" to use a recovery code): ').strip()
+        method = "totp"
+        if code.lower() == "r":
+            code = getpass.getpass("Recovery code: ").strip()
+            method = "recovery"
+    except EOFError:
+        return None
+    return (method, code) if code else None
 
 
 def manual_login():
     """Interactive CLI login for development/testing.
 
-    Authenticates with the Etebase server, stores the session
-    token and password hash locally.
+    Authenticates with the Etebase server and stores the session and
+    a verifier for the dedicated DAV password.
     """
     config.ensure_data_dir()
 
@@ -42,23 +79,40 @@ def manual_login():
     print()
     print("Authenticating with server...")
 
-    try:
-        client = Client("silentsuite-bridge", config.ETEBASE_SERVER_URL)
-        etebase = Account.login(client, username, password)
-    except Exception:
-        print("Error: Authentication failed.")
-        sys.exit(1)
+    mfa = None
+    while True:
+        try:
+            stored_session = etebase_transport.login_session(
+                Account, Client, config.ETEBASE_SERVER_URL, username, password, mfa,
+            )
+            break
+        except etebase_transport.MfaRequired as exc:
+            if exc.invalid:
+                print(etebase_transport.MFA_INVALID_MESSAGE)
+            mfa = _ask_mfa_code()
+            if mfa is None:
+                print("Error: Authentication failed.")
+                sys.exit(1)
+        except (etebase_transport.ClientCertificateError, etebase_transport.MfaError) as exc:
+            print(f"Error: {exc.user_message}")
+            sys.exit(1)
+        except Exception:
+            print("Error: Authentication failed.")
+            sys.exit(1)
 
     print("Authentication successful!")
     print("Saving credentials...")
 
     try:
-        store_authenticated_account(
+        result = store_authenticated_account(
             username,
-            password,
-            etebase.save(None),
+            stored_session,
             config.ETEBASE_SERVER_URL,
         )
+    except CacheServerIdentityError as exc:
+        print(f"Error: {exc}")
+        print("Use silentsuite-bridge --list-accounts for local account removal options.")
+        sys.exit(1)
     except Exception:
         print("Error: Could not save the authenticated account.")
         sys.exit(1)
@@ -67,6 +121,11 @@ def manual_login():
     print("Account saved! Existing accounts were left unchanged.")
     print("Etebase server configured.")
     print("CalDAV/CardDAV account configured.")
-    print("Password: (your account password)")
+    if result.dav_password is not None and sys.stdout.isatty():
+        _display_dav_password(result.dav_password)
+    elif result.dav_password is not None:
+        print("To get a DAV password, start Bridge in a terminal with --reset-dav-password ACCOUNT.")
+    else:
+        print("Use your existing DAV password in your calendar and contacts apps.")
     print()
     print("Start the bridge with: silentsuite-bridge")

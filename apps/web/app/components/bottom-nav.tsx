@@ -1,35 +1,47 @@
 'use client'
 
+import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
-import { CalendarDays, CheckSquare, StickyNote, Users, Settings } from 'lucide-react'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { androidNavItems, browserDataNavItems, isAndroidNavItemActive, settingsNavItem } from './navigation-items'
 
-const items = [
-  { href: '/calendar', labelKey: 'calendar', icon: CalendarDays },
-  { href: '/tasks', labelKey: 'tasks', icon: CheckSquare },
-  { href: '/notes', labelKey: 'notes', icon: StickyNote },
-  { href: '/contacts', labelKey: 'contacts', icon: Users },
-  { href: '/settings', labelKey: 'settings', icon: Settings },
-]
+const browserItems = [...browserDataNavItems, settingsNavItem]
 
 export function BottomNav() {
   const notesEnabled = useNotesEnabled()
   const t = useTranslations('Navigation')
   const pathname = usePathname()
+  const navRef = useRef<HTMLElement>(null)
 
-  // The Android bundle has the calendar only, so there is nothing to switch between.
-  if (isAndroidBundle) return null
+  // The toast stack sits above this nav (Toast.tsx): publish the height it takes, safe-area
+  // padding included. It is 0 from md up, where the nav is hidden.
+  useEffect(() => {
+    const nav = navRef.current
+    if (!nav) return
+    const root = document.documentElement.style
+    const publish = () => root.setProperty('--bottom-nav-height', `${nav.offsetHeight}px`)
+    publish()
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish)
+    observer?.observe(nav, { box: 'border-box' })
+    return () => {
+      observer?.disconnect()
+      root.removeProperty('--bottom-nav-height')
+    }
+  }, [])
+
+  const visibleItems = isAndroidBundle ? androidNavItems(notesEnabled) : browserItems.filter(({ href }) => href !== '/notes' || notesEnabled)
 
   return (
     <nav
+      ref={navRef}
       aria-label={t('mobileNavigation')}
-      className="fixed inset-x-0 bottom-0 z-50 flex border-t border-[rgb(var(--border))] bg-[rgb(var(--background))]/95 backdrop-blur-sm bottom-nav-safe md:hidden"
+      className="fixed inset-x-0 bottom-0 z-50 flex bg-[rgb(var(--background))]/95 backdrop-blur-sm bottom-nav-safe md:hidden"
     >
-      {items.filter(({ href }) => href !== '/notes' || notesEnabled).map(({ href, labelKey, icon: Icon }) => {
-        const isActive = pathname.startsWith(href)
+      {visibleItems.map(({ href, labelKey, icon: Icon }) => {
+        const isActive = isAndroidBundle ? isAndroidNavItemActive(pathname, href) : pathname.startsWith(href)
         const label = t(labelKey)
         return (
           <Link

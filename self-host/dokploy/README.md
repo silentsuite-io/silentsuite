@@ -11,7 +11,8 @@ and PostgreSQL 16. The router serves the web app and the sync API from one HTTPS
 
 ## Install
 
-Until the blueprint is in the Dokploy catalogue, import it by hand:
+The blueprint is in the Dokploy template catalogue: in a project, choose **Create Service >
+Template** and pick SilentSuite. To install this copy instead, import it by hand:
 
 1. In this repository, run `python3 scripts/dokploy-template-render.py import` and copy the
    output. It is the same base64 "Import" text the Dokploy template site produces.
@@ -45,7 +46,7 @@ join when you sign them up with the installation password.
 
 ## Apps
 
-The Android app and the [Bridge](https://github.com/silent-suite/silentsuite/releases/latest)
+The Android app and the [Bridge](https://github.com/silentsuite-io/silentsuite/releases/latest)
 connect to `https://your-domain` directly. Calendar and address-book apps that speak CalDAV or
 CardDAV connect to the Bridge on your computer, and the Bridge syncs with this server.
 
@@ -79,7 +80,7 @@ mkdir -m 700 "$backup"
 docker compose stop silentsuite silentsuite-web silentsuite-server
 docker compose exec -T silentsuite-postgres pg_dump -U silentsuite -d silentsuite --format=custom > "$backup/db.dump"
 docker run --rm --network none --entrypoint tar --volumes-from "$(docker compose ps -aq silentsuite-init)" \
-  -v "$backup:/backup" postgres:16.16-alpine -C /data -cpf /backup/server-data.tar .
+  -v "$backup:/backup" postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e -C /data -cpf /backup/server-data.tar .
 docker compose start silentsuite-server silentsuite-web silentsuite
 ```
 
@@ -104,7 +105,7 @@ docker compose start silentsuite-postgres
 until docker compose exec -T silentsuite-postgres pg_isready -h 127.0.0.1 -U silentsuite -d silentsuite >/dev/null 2>&1; do sleep 2; done
 docker compose exec -T silentsuite-postgres pg_restore -U silentsuite -d silentsuite --no-owner --exit-on-error < "$backup/db.dump"
 docker run --rm --network none --entrypoint tar --volumes-from "$(docker compose ps -aq silentsuite-init)" \
-  -v "$backup:/backup:ro" postgres:16.16-alpine -C /data --numeric-owner -xpf /backup/server-data.tar
+  -v "$backup:/backup:ro" postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e -C /data --numeric-owner -xpf /backup/server-data.tar
 ```
 
 Then deploy the new service again in Dokploy. The wait uses TCP on purpose: on a new volume,
@@ -126,9 +127,9 @@ mkdir -m 700 "$backup"
 docker compose stop
 docker compose logs silentsuite-postgres | tail -n 5 | grep -q "database system is shut down"
 docker run --rm --network none --entrypoint tar --volumes-from "$(docker compose ps -aq silentsuite-postgres)" \
-  -v "$backup:/backup" postgres:16.16-alpine -C /var/lib/postgresql/data -cpf /backup/postgres-data.tar .
+  -v "$backup:/backup" postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e -C /var/lib/postgresql/data -cpf /backup/postgres-data.tar .
 docker run --rm --network none --entrypoint sh --volumes-from "$(docker compose ps -aq silentsuite-init)" \
-  -v "$backup:/backup" postgres:16.16-alpine -c 'tar -C /data -cpf /backup/server-data.tar . && tar -C /config -cpf /backup/server-config.tar .'
+  -v "$backup:/backup" postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e -c 'tar -C /data -cpf /backup/server-data.tar . && tar -C /config -cpf /backup/server-config.tar .'
 ```
 
 Then deploy the service again in Dokploy to start it.
@@ -152,9 +153,9 @@ users="$(docker compose exec -T silentsuite-postgres psql -U silentsuite -d sile
 docker compose down --volumes
 docker compose create
 docker run --rm --network none --entrypoint tar --volumes-from "$(docker compose ps -aq silentsuite-postgres)" \
-  -v "$backup:/backup:ro" postgres:16.16-alpine -C /var/lib/postgresql/data --numeric-owner -xpf /backup/postgres-data.tar
+  -v "$backup:/backup:ro" postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e -C /var/lib/postgresql/data --numeric-owner -xpf /backup/postgres-data.tar
 docker run --rm --network none --entrypoint sh --volumes-from "$(docker compose ps -aq silentsuite-init)" \
-  -v "$backup:/backup:ro" postgres:16.16-alpine -c 'tar -C /data --numeric-owner -xpf /backup/server-data.tar && tar -C /config --numeric-owner -xpf /backup/server-config.tar'
+  -v "$backup:/backup:ro" postgres:16.16-alpine@sha256:81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e -c 'tar -C /data --numeric-owner -xpf /backup/server-data.tar && tar -C /config --numeric-owner -xpf /backup/server-config.tar'
 ```
 
 Then deploy the new service in Dokploy. All three archives go into empty volumes before anything

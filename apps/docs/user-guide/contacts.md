@@ -1,6 +1,6 @@
 # How to Manage Your Contacts
 
-Your contacts are end-to-end encrypted. Only your devices can read them.
+Your contacts are end-to-end encrypted by default. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that address book.
 
 In the web app your address book is at [app.silentsuite.io/contacts](https://app.silentsuite.io/contacts). Names, emails, phone numbers, addresses, notes and photos are all encrypted on your device before sync.
 
@@ -37,9 +37,22 @@ On Android, starring an aggregate contact may also affect constituent raw contac
 2. Select delete.
 3. The deletion syncs across all your devices.
 
+## Linked Notes
+
+When Notes is turned on in this browser (see [Notes](./notes.md#turn-on-notes)), a contact's card in the web app shows **Linked notes**: the notes you linked to this contact, most recently edited first, each with the date it was last edited. Select a note to open it in Notes. To remove a link, select the **X** beside the note. Removing a link changes neither the contact nor the note. The section appears only when the contact has linked notes or when links could not be loaded. If they could not be loaded, it shows **Could not load links.** with **Reload links**.
+
+You link a note to contacts from the note, with **Link contacts…** in the note's **Note actions** menu ([Linked Contacts](./notes.md#linked-contacts) has the steps).
+
+- Links are private to your account. They are kept in a separate encrypted collection that the web app never shares, so people you share an address book with do not see them.
+- Links are in the web app only. The Android app and CardDAV clients through the Bridge do not show them, and linking does not change the contact's vCard.
+- Removing a link needs a connection. On the hosted service, it also needs an active subscription.
+- The card does not show links to notes in hidden notebooks.
+- If a linked note was deleted, the card shows **Unavailable note** in its place, with an **X** to remove that link. Deleting a contact does not remove its links: the notes it was linked to show **Unavailable contact**.
+- The `.vcf` export leaves links out.
+
 ## Import
 
-**Settings → Import** accepts vCard (`.vcf`) files, including one file holding many contacts. This makes it straightforward to migrate from other services or consolidate contacts from multiple sources. The file is parsed in your browser, so its contents never reach the server unencrypted.
+**Settings → Import** accepts vCard (`.vcf`) files, including one file holding many contacts. This makes it straightforward to migrate from other services or consolidate contacts from multiple sources. Your browser parses the file and encrypts the imported items for sync.
 
 If you imported into the wrong place, use **Settings → Import → Manage imported data** to clear an address book's contacts or delete an extra address book and everything inside it.
 
@@ -47,10 +60,10 @@ If you imported into the wrong place, use **Settings → Import → Manage impor
 
 Export your contacts at any time. Your data belongs to you, and you can take it with you. **Settings → Export** offers:
 
-- **Contacts (`.vcf`)**: all contacts as a single vCard file
-- **Everything (`.zip`)**: calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
+- **Export Contacts**: saves all contacts as a single vCard `.vcf` file
+- **Export All Data (.zip)**: saves calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
 
-Both are built from the data already decrypted on your device. When your account has notebooks, **Everything** also lists your notes from the server again, so it then needs a connection.
+Both are built from the data already decrypted on your device. When your account has notebooks, **Export All Data (.zip)** also lists your notes from the server again, so it then needs a connection. Neither includes [links to notes](#linked-notes).
 
 ## Desktop CardDAV Clients
 

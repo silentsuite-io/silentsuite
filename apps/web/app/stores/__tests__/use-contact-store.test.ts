@@ -51,7 +51,12 @@ function resetStore() {
 }
 
 function offlineAccount() {
-  useEtebaseStore.setState({ account: {}, accountFingerprint: TEST_FINGERPRINT, itemCache: new Map(), createItem: vi.fn((type, content, tempId, collectionUid) => enqueueCreateFromStore(type, collectionUid, content, tempId!)) } as any)
+  const createItem: ReturnType<typeof useEtebaseStore.getState>['createItem'] = async (type, content, tempId, collectionUid, _meta, _committed, options) => {
+    await enqueueCreateFromStore(type, collectionUid, content, tempId!)
+    options?.onQueued?.()
+    return null
+  }
+  useEtebaseStore.setState({ account: {}, accountFingerprint: TEST_FINGERPRINT, itemCache: new Map(), createItem })
 }
 
 /** The lower store's real protocol: commits report their item, accepted saves report their etag. */
@@ -83,8 +88,9 @@ describe('useContactStore', () => {
   })
 
   it('createContact adds a contact', async () => {
+    onlineAccount()
     const { createContact } = useContactStore.getState()
-    const contact = await createContact({
+    const result = await createContact({
       displayName: 'Jane Doe',
       emails: [{ type: 'home', value: 'jane@example.com' }],
     })
@@ -93,16 +99,22 @@ describe('useContactStore', () => {
     expect(contacts).toHaveLength(1)
     expect(contacts[0]!.displayName).toBe('Jane Doe')
     expect(contacts[0]!.emails[0]!.value).toBe('jane@example.com')
-    expect(contact.id).toBeDefined()
+    expect(result).toEqual({ kind: 'saved', contact: contacts[0] })
+  })
+
+  it('rejects a create with no active account and publishes nothing', async () => {
+    await expect(useContactStore.getState().createContact({ displayName: 'No account' })).resolves.toEqual({ kind: 'rejected' })
+    expect(useContactStore.getState().contacts).toEqual([])
   })
 
   it('updateContact modifies a contact', async () => {
     onlineAccount()
     const { createContact } = useContactStore.getState()
-    const contact = await createContact({ displayName: 'Original Name' })
+    const result = await createContact({ displayName: 'Original Name' })
+    if (result.kind !== 'saved') throw new Error('Expected confirmed contact')
 
     const { updateContact } = useContactStore.getState()
-    await updateContact(contact.id, { displayName: 'Updated Name' })
+    await updateContact(result.contact.id, { displayName: 'Updated Name' })
 
     const { contacts } = useContactStore.getState()
     expect(contacts[0]!.displayName).toBe('Updated Name')
@@ -111,10 +123,11 @@ describe('useContactStore', () => {
   it('deleteContact removes a contact', async () => {
     onlineAccount()
     const { createContact } = useContactStore.getState()
-    const contact = await createContact({ displayName: 'To Delete' })
+    const result = await createContact({ displayName: 'To Delete' })
+    if (result.kind !== 'saved') throw new Error('Expected confirmed contact')
 
     const { deleteContact } = useContactStore.getState()
-    await deleteContact(contact.id)
+    await deleteContact(result.contact.id)
 
     const { contacts } = useContactStore.getState()
     expect(contacts).toHaveLength(0)
@@ -133,7 +146,9 @@ describe('useContactStore', () => {
       updateItem,
     } as any)
 
-    const contact = await useContactStore.getState().createContact({ displayName: 'Sync Contact' })
+    const result = await useContactStore.getState().createContact({ displayName: 'Sync Contact' })
+    if (result.kind !== 'saved') throw new Error('Expected confirmed contact')
+    const { contact } = result
 
     expect(contact.id).toBe('remote-contact-item')
     expect(contact.uid).not.toBe('remote-contact-item')
@@ -148,6 +163,12 @@ describe('useContactStore', () => {
     const updatedContent = updateItem.mock.calls[0]![2] as string
     expect(updatedContent).toContain(`UID:${contact.uid}`)
     expect(updatedContent).not.toContain('UID:remote-contact-item')
+  })
+
+  it('keeps relative photo links when creating an imported contact', async () => {
+    const { createItem } = onlineAccount()
+    await useContactStore.getState().createContact({ displayName: 'Alex', photoUrl: 'icons/me', photoIsUri: true })
+    expect(createItem.mock.calls[0]![1]).toContain('PHOTO;VALUE=URI:icons/me')
   })
 
   it('keeps additional names and hidden address components through create and edit', async () => {

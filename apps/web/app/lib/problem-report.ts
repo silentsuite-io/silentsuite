@@ -4,8 +4,12 @@
  * Everything here is pure. Diagnostics are built only from allowlisted, finite
  * values: error codes come from explicit table lookups, never from error names,
  * messages, URLs, hostnames or account data. Anything unmapped becomes "other".
+ * A report link may name one code from REPORT_LINK_CODES; each is passed by a fixed place in the
+ * app (an error screen or one action's failure message), and a code read back from the URL is
+ * kept only when it is on that list.
  */
 
+import { buildWebSyncContext, type WebSyncContext } from './web-sync-context'
 import { APP_VERSION_RE, validActivityLog, type ActivityLog } from './activity-log'
 import { REPORT_RELAY_URL } from '@/app/lib/config'
 
@@ -22,8 +26,27 @@ export const DESCRIPTION_MAX_CHARS = 4000
 export const DESCRIPTION_MAX_BYTES = 16000
 export const CONTACT_MAX_CHARS = 254
 export const BODY_MAX_BYTES = 32768
+/**
+ * Sent as `description` when the user leaves it blank. The form treats the description as
+ * optional, but contract v1 and the relay require a non-empty one, so old and new relays
+ * accept the report unchanged. Fixed English text for the support inbox, never user data.
+ */
+export const NO_DESCRIPTION = '(No description provided)'
 
 export type ReportKind = 'problem' | 'feature'
+
+/**
+ * Codes a "Report this problem" link can name. Crash codes: one per error screen. Action codes:
+ * one per kind of action whose unexpected failure is shown inline; never for a mistake the
+ * person can fix, such as an invalid date or an empty field.
+ */
+export const REPORT_LINK_CODES = [
+  'page_crashed', 'app_crashed', 'calendar_crashed', 'contacts_crashed', 'tasks_crashed',
+  'event_save_failed', 'task_save_failed', 'contact_save_failed', 'note_save_failed',
+  'notebook_setup_failed', 'import_failed', 'subscription_failed',
+] as const
+export type ReportLinkCode = (typeof REPORT_LINK_CODES)[number]
+
 export type WebErrorCode =
   | 'sync_init_failed'
   | 'sync_failed'
@@ -32,7 +55,13 @@ export type WebErrorCode =
   | 'tasks_load_failed'
   | 'notes_load_failed'
   | 'restore_failed'
+  | ReportLinkCode
   | 'other'
+
+/** A code from a report link's URL, kept only when it is one of REPORT_LINK_CODES. */
+export function reportLinkCode(value: unknown): ReportLinkCode | undefined {
+  return (REPORT_LINK_CODES as readonly unknown[]).includes(value) ? (value as ReportLinkCode) : undefined
+}
 export type DomainLoad = 'unknown' | 'loaded' | 'failed'
 export type RestoreStatus = 'ok' | 'failed' | 'skipped' | 'none'
 export type SyncStatusBucket = 'synced' | 'syncing' | 'offline' | 'error' | 'unknown'
@@ -63,6 +92,7 @@ export interface ProblemReportPayload {
   summary: string
   description: string
   contact_email?: string
+  sync_context?: WebSyncContext
   activity_log?: ActivityLog
   diagnostics?: WebDiagnostics
 }
@@ -138,8 +168,12 @@ export function platformLabel(userAgent: string | undefined): string {
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
 
+/**
+ * The web app keeps the last successful sync in memory only, so a missing value means "not in this tab",
+ * never "never".
+ */
 export function lastSuccessBucket(lastSyncedAt: Date | null | undefined, nowMs: number): LastSuccessBucket {
-  if (lastSyncedAt == null) return 'never'
+  if (lastSyncedAt == null) return 'unknown'
   const at = lastSyncedAt instanceof Date ? lastSyncedAt.getTime() : NaN
   if (!Number.isFinite(at)) return 'unknown'
   const age = nowMs - at
@@ -165,12 +199,31 @@ export interface DiagnosticsInput {
   userAgent: string | undefined
   customServer: boolean
   isOnline: boolean
+  /** False until loading has settled in this tab; the sync status is only a default or passing value before. */
+  initialized: boolean
   syncStatus: unknown
   syncError: unknown
   lastSyncedAt: Date | null | undefined
   domainLoadState: Partial<Record<string, unknown>> | null | undefined
+  /** Whether a sync engine is running, so a 'synced' status was observed rather than the idle default. */
+  syncRunning: boolean
   restoreSnapshot: Parameters<typeof restoreStatus>[0]
   nowMs: number
+  /** The code the report link named, if any; it goes first. */
+  linkCode?: unknown
+}
+
+/**
+ * Before loading settles the status is only a default or passing value, so it is 'unknown'.
+ * 'synced' is also the idle value shown before sync starts and after a restore that yields no
+ * account; without a running engine or a recorded success it is reported as 'unknown'
+ * (the v1 schema has no 'starting'). 'syncing' and 'error' are only set by real sync activity.
+ */
+function syncStatusBucket(input: DiagnosticsInput): SyncStatusBucket {
+  if (!input.isOnline) return 'offline'
+  if (!input.initialized) return 'unknown'
+  const status = lookup(SYNC_STATUS_BUCKETS, input.syncStatus) ?? 'unknown'
+  return status === 'synced' && !input.syncRunning && input.lastSyncedAt == null ? 'unknown' : status
 }
 
 export function buildWebDiagnostics(input: DiagnosticsInput): WebDiagnostics {
@@ -178,6 +231,9 @@ export function buildWebDiagnostics(input: DiagnosticsInput): WebDiagnostics {
   const addCode = (code: WebErrorCode) => {
     if (!codes.includes(code) && codes.length < 10) codes.push(code)
   }
+
+  const linkCode = reportLinkCode(input.linkCode)
+  if (linkCode) addCode(linkCode)
 
   if (input.syncError != null && input.syncError !== '') addCode(lookup(SYNC_ERROR_CODES, input.syncError) ?? 'other')
 
@@ -197,7 +253,8 @@ export function buildWebDiagnostics(input: DiagnosticsInput): WebDiagnostics {
     app_version: appVersion,
     platform: platformLabel(input.userAgent),
     server: input.customServer ? 'custom' : 'hosted',
-    sync_status: input.isOnline ? lookup(SYNC_STATUS_BUCKETS, input.syncStatus) ?? 'unknown' : 'offline',
+    sync_status: syncStatusBucket(input),
+    // No recorded success reads 'unknown' (lastSuccessBucket): this tab cannot tell 'never' apart.
     last_success: lastSuccessBucket(input.lastSyncedAt, input.nowMs),
     error_codes: codes,
     fields: {
@@ -257,18 +314,22 @@ export interface ReportInput {
   summary: string
   description: string
   contactEmail: string
+  syncContext?: WebSyncContext
   activityLog?: ActivityLog | null
   diagnostics: WebDiagnostics | null
 }
 
 export type BuildResult =
   | { ok: true; payload: ProblemReportPayload; body: string }
-  | { ok: false; errors: { summary?: TextProblem; description?: TextProblem; contactEmail?: 'invalid'; body?: 'too_long' } }
+  | { ok: false; errors: { summary?: TextProblem; description?: TextProblem; contactEmail?: 'invalid'; body?: 'too_long' }; payload?: ProblemReportPayload }
 
 export function buildProblemReport(input: ReportInput): BuildResult {
   const errors: Extract<BuildResult, { ok: false }>['errors'] = {}
   const summaryProblem = checkUserText(input.summary, SUMMARY_MAX_CHARS, SUMMARY_MAX_BYTES)
-  const descriptionProblem = checkUserText(input.description, DESCRIPTION_MAX_CHARS, DESCRIPTION_MAX_BYTES)
+  const descriptionBlank = normalizeUserText(input.description).trim().length === 0
+  const descriptionProblem = descriptionBlank
+    ? null
+    : checkUserText(input.description, DESCRIPTION_MAX_CHARS, DESCRIPTION_MAX_BYTES)
   const contactProblem = checkContactEmail(input.contactEmail)
   if (summaryProblem) errors.summary = summaryProblem
   if (descriptionProblem) errors.description = descriptionProblem
@@ -276,18 +337,20 @@ export function buildProblemReport(input: ReportInput): BuildResult {
   if (Object.keys(errors).length > 0) return { ok: false, errors }
 
   const contact = input.contactEmail
+  const syncContext = input.kind === 'problem' ? buildWebSyncContext(input.syncContext) : undefined
   const payload: ProblemReportPayload = {
     schema: 1,
     kind: input.kind,
     surface: 'web',
     summary: normalizeUserText(input.summary),
-    description: normalizeUserText(input.description),
+    description: descriptionBlank ? NO_DESCRIPTION : normalizeUserText(input.description),
+    ...(syncContext && { sync_context: syncContext }),
     ...(validActivityLog(input.activityLog) ? { activity_log: input.activityLog } : {}),
     ...(contact ? { contact_email: contact } : {}),
     ...(input.diagnostics ? { diagnostics: input.diagnostics } : {}),
   }
   const body = JSON.stringify(payload)
-  if (utf8Bytes(body) > BODY_MAX_BYTES) return { ok: false, errors: { body: 'too_long' } }
+  if (utf8Bytes(body) > BODY_MAX_BYTES) return { ok: false, errors: { body: 'too_long' }, payload }
   return { ok: true, payload, body }
 }
 
@@ -304,6 +367,7 @@ export function formatReportText(payload: ProblemReportPayload): string {
   if (payload.contact_email) lines.push('', `Reply email: ${payload.contact_email}`)
   if (payload.diagnostics) lines.push('', 'Diagnostic info:', formatDiagnostics(payload.diagnostics))
   if (payload.activity_log) lines.push('', 'Recent activity log:', JSON.stringify(payload.activity_log, null, 2))
+  if (payload.sync_context) lines.push('', '--- Sync context ---', JSON.stringify(payload.sync_context, null, 2))
   return lines.join('\n')
 }
 

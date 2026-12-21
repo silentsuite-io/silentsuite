@@ -308,7 +308,7 @@ def test_dashboard_uses_every_exact_approved_pr1_copy_string():
         "dashboard_status_task_app_needed": "Task app needed",
         "dashboard_detail_task_provider": "Tasks don't sync on this device without a compatible task app, such as Tasks.org or OpenTasks.",
         "dashboard_status_authentication": "Sign in again",
-        "dashboard_detail_authentication": "This account couldn't authenticate. Open account settings or sign out and sign in again.",
+        "dashboard_detail_authentication": "Open account settings and choose Sign in again.",
         "dashboard_status_configuration": "Review sync settings",
         "dashboard_detail_configuration": "Android sync configuration is incomplete for this service.",
         "dashboard_status_interrupted": "Sync was interrupted",
@@ -481,13 +481,13 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         ("36", "x86_64", "first-run-setup"), ("36", "x86_64", "launcher-recovery"),
         ("36", "x86_64", "status-routes"), ("36", "x86_64", "sibling-routes"),
     ]
-    # Only API 29 account-dashboard models a named phone; every other row keeps the generic AVD.
+    # Keep the named phone profile scoped to the two API 29 shards that hit the generic AVD heap limit.
     # The runner's heap-size input writes hw.heapSize, which does not set the Android app heap.
     assert re.findall(r"^\s+profile:\s*(.+)$", step, re.MULTILINE) == ["${{ matrix.avd-profile }}"]
     assert re.findall(r"^\s+(?:heap-size|ram-size):", step, re.MULTILINE) == []
     profiled = re.findall(r"- api-level: (\d+)\n\s+arch: \S+\n\s+shard: (\S+)\n(?:\s+#.*\n)*\s+avd-profile: (\S+)", job)
-    assert profiled == [("29", "account-dashboard", "pixel")]
-    assert job.count("avd-profile:") == 1
+    assert profiled == [("29", "account-dashboard", "pixel"), ("29", "status-routes", "pixel")]
+    assert job.count("avd-profile:") == len(profiled)
     assert "name: Account recreation (API ${{ matrix.api-level }}, ${{ matrix.arch }}, ${{ matrix.shard }})" in job
     artifact = re.search(r"^\s+name: (account-recreation-androidTest-.+)$", job, re.MULTILINE).group(1)
     assert artifact == "account-recreation-androidTest-api${{ matrix.api-level }}-${{ matrix.arch }}-${{ matrix.shard }}-${{ github.sha }}"
@@ -516,8 +516,19 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 284
+    assert len(canonical) == len(runtime_methods) == ledger_size == 453
     assert canonical == runtime_methods
+    # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
+    # Without this, a new class that nobody adds to the ledger compiles but never executes.
+    dedicated = "".join(
+        (ROOT / "android/scripts" / name).read_text(encoding="utf-8")
+        for name in ("run-registry-process-boundary.sh", "run-color-parity-evidence.sh", "run-mtls-runtime.sh")
+    )
+    android_test_root = ROOT / "android/app/src/androidTest/java"
+    for source in android_test_root.rglob("*"):
+        if source.suffix in {".kt", ".java"} and "@Test" in source.read_text(encoding="utf-8"):
+            class_name = ".".join(source.relative_to(android_test_root).with_suffix("").parts)
+            assert class_name in ledger["classes"] or re.search(re.escape(class_name) + r"\b", dedicated), class_name
 
     mixed = {tuple(pair) for pair in ledger["shards"]["29:mixed"]}
     requested = {
@@ -535,11 +546,29 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 282, 284)
-    assert tuple(len(api36[key]) for key in api36) == (33, 20, 7, 161, 63)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 451, 453)
+    assert tuple(len(api36[key]) for key in api36) == (36, 39, 7, 226, 145)
+    linked_calendar_methods = {
+        "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
+        "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
+        "aMeetingDraftSurvivesRefreshAndAMalformedEventCannotBlockItsSibling",
+        "aMovedNativeProjectionKeepsTheOriginalAndCannotUploadFromItsDestination",
+        "anExistingInstallDiscoversLinkedCalendarsFromAnOldCursorAndKeepsNativeRows",
+        "aLinkedDeleteWaitsForConfirmationAndASchedulingObjectCannotQueueADelete",
+        "aLinkedEditWhoseTransactionAnswerIsLostKeepsItsOperationAndProviderBytes",
+        "aNativeInsertNeedsConfirmationAndARevokedCreatePermissionKeepsItsDraft",
+    }
+    assert {
+        ("io.silentsuite.sync.syncadapter.LostBatchAnswerDuplicateRuntimeTest", method)
+        for method in linked_calendar_methods
+    } <= api36["36:status-routes"]
     assert ledger["shards"]["36:sibling-routes"] == [
         "io.silentsuite.sync.ui.SiblingRoutesRuntimeTest",
         "io.silentsuite.sync.ui.importlocal.DeviceImportRuntimeTest",
+        "io.silentsuite.sync.ui.webapp.DeviceSignOutRuntimeTest",
+        "io.silentsuite.sync.ui.webapp.RefreshHostRuntimeTest",
+        "io.silentsuite.sync.ui.webapp.ReminderDeliveryTest",
+        "io.silentsuite.sync.ui.webapp.SyncProbeRuntimeTest",
         "io.silentsuite.sync.ui.webapp.WebAppActivityRuntimeTest",
     ]
     # The launcher recovery class runs on its own fresh API 36 emulator (#898).
@@ -569,8 +598,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 39, 20, 161, 63)
-    assert len(api29["29:account-dashboard"] - requested) == 38
+    assert tuple(len(part) for part in api29.values()) == (1, 42, 39, 226, 145)
+    assert len(api29["29:account-dashboard"] - requested) == 41
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
     wrapper_pairs = {tuple(wrapper.split("#", 1)) for wrapper in wrappers}
@@ -632,10 +661,10 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     assert "focused-runtime-ledger-v1.json" in assertion
     assert "object_pairs_hook=reject_duplicate_keys" in assertion
     assert "canonical={(class_name,method)" in assertion
-    assert "expected_sizes={'29:mixed':1,'29:account-dashboard':39,'29:first-run-setup':20,'29:status-routes':134,'29:sibling-routes':48,'35:all':242,'36:account-dashboard':33,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':48,'36:status-routes':134}" in assertion
+    assert "expected_sizes={'29:mixed':1,'29:account-dashboard':40,'29:first-run-setup':20,'29:status-routes':194,'29:sibling-routes':91,'35:all':346,'36:account-dashboard':34,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':91,'36:status-routes':194}" in assertion
     assert "API 29 execution shards are not a disjoint cover of the canonical runtime ledger" in assertion
     assert "elif key == '29:remaining'" not in assertion
-    assert '"29:account-dashboard": 38' in script and '"29:remaining":' not in script
+    assert '"29:account-dashboard": 41' in script and '"29:remaining":' not in script
     assert "io.silentsuite.sync.ui.ColorParityRuntimeTest" in ledger["shards"]["36:status-routes"]
     assert "com.android.internal.systemui.navbar.gestural" in navigation_wrapper
     assert "com.android.internal.systemui.navbar.threebutton" in navigation_wrapper
@@ -940,12 +969,14 @@ def test_review4_mutation_rebase_pending_copy_and_due_maintenance_contracts():
     assert "hasLifecycleFault(identity.storageKey, service)" in store
     assert "MutationResult.REJECTED" in adapter
     assert "signalPersistenceRetry" in adapter
-    assert "if (input.pending)" in reducer
-    assert "activeRequestId != null" not in reducer.split("if (input.pending)", 1)[1].split("if (status?.activeRequestId", 1)[0]
+    before_request, request_guard, _ = reducer.partition("if (input.permissionReady && status?.activeRequestId != null)")
+    assert request_guard
+    assert "if (input.permissionReady && input.pending)" in before_request
+    assert "activeRequestId != null" not in before_request
     assert "runDueLifecycleMaintenance(deadline)" in activity
     assert "lastImmediateLifecycleDeadline" in activity
     for text in (
-        "This account couldn\\'t authenticate. Open account settings or sign out and sign in again.",
+        "Open account settings and choose Sign in again.",
         "Android sync configuration is incomplete for this service.",
         "Allow %1$s access on this device.",
         "Review this account\\'s collections and Android integrations.",

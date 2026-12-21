@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test APK only. The mutual TLS runtime lane makes this test package the emulator's device
+     owner, so it can let the app under test install its own synthetic certificates (MtlsRuntimeTest). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <receiver
+            android:name="io.silentsuite.sync.mtls.MtlsDeviceAdmin"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/mtls_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+        <!-- Started by adb (shell) in the mutual TLS lane only. It does nothing unless this
+             package is the device owner. -->
+        <receiver
+            android:name="io.silentsuite.sync.mtls.MtlsCertificateDelegation"
+            android:exported="true" />
+    </application>
+</manifest>

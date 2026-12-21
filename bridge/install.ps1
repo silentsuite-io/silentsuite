@@ -1,10 +1,10 @@
 # SilentSuite Bridge — Windows PowerShell installer
 #
 # Usage:
-#   irm https://raw.githubusercontent.com/silent-suite/silentsuite/main/bridge/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/bridge/install.ps1 | iex
 #
 # Safer diagnostic usage if a one-liner fails:
-#   irm https://raw.githubusercontent.com/silent-suite/silentsuite/main/bridge/install.ps1 -OutFile $env:TEMP\silentsuite-bridge-install.ps1
+#   irm https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/bridge/install.ps1 -OutFile $env:TEMP\silentsuite-bridge-install.ps1
 #   powershell -ExecutionPolicy Bypass -File $env:TEMP\silentsuite-bridge-install.ps1
 #
 # This script:
@@ -20,7 +20,7 @@ $PreviousErrorActionPreference = $ErrorActionPreference
 $ErrorActionPreference = "Stop"
 
 # --- Configuration ---
-$Repo = "silent-suite/silentsuite"
+$Repo = "silentsuite-io/silentsuite"
 $BinaryName = "silentsuite-bridge"
 $InstallDir = if ($env:SILENTSUITE_INSTALL_DIR) { $env:SILENTSUITE_INSTALL_DIR } else { "$env:LOCALAPPDATA\SilentSuite" }
 $ExePath = "$InstallDir\$BinaryName.exe"
@@ -339,7 +339,7 @@ function Invoke-SilentSuiteBridgeInstall {
             $LoginOk = $false
         }
         if (-not $LoginOk) {
-            Write-Warn "Login did not complete. Sign in from the dashboard once the bridge is running, or run later: $BinaryName --login"
+            Write-Warn "Login did not complete. Try again with: $BinaryName --login"
         }
 
         # --background starts the bridge without a window (and outside this
@@ -377,18 +377,17 @@ function Invoke-SilentSuiteBridgeInstall {
             }
         }
         if ($DashboardReady) {
-            Write-Ok "Bridge is running in the background. Closing this window does not stop it. Dashboard: $BridgeDashboardUrl"
+            Write-Ok "Bridge is running in the background. Closing this window does not stop it."
         } else {
-            Write-Warn "Bridge started in the background but the dashboard did not respond yet. Open $BridgeDashboardUrl or check $BridgeLog before adding the URL to your calendar app."
+            Write-Warn "Bridge started in the background but the dashboard did not respond yet. Check $BridgeLog before adding the URL to your calendar app."
         }
 
         # --- Done ---
         Write-Step "Setup complete!"
         Write-Host ""
         Write-Host "  Bridge installed." -ForegroundColor Green
-        Write-Host "  Dashboard: " -NoNewline; Write-Host "$BridgeDashboardUrl" -ForegroundColor Cyan
         if (-not $LoginOk) {
-            Write-Host "  Sign in:   on the dashboard, or run " -NoNewline; Write-Host "$BinaryName --login" -ForegroundColor Cyan
+            Write-Host "  Sign in:   run " -NoNewline; Write-Host "$BinaryName --login" -ForegroundColor Cyan
         }
         Write-Host "  Install log: " -NoNewline; Write-Host "$InstallLog" -ForegroundColor Cyan
         Write-Host "  Bridge log:  " -NoNewline; Write-Host "$BridgeLog" -ForegroundColor Cyan

@@ -1,7 +1,17 @@
-// True only in the static copy bundled into the Android app (see
-// android-bundle/README.md). That copy carries the login and calendar pages
-// only, so links to every other page are left out.
+import appPages from './android-pages.json'
+
+// True only in the static copy bundled into the Android app.
 export const isAndroidBundle = process.env.NEXT_PUBLIC_ANDROID_BUNDLE === 'true'
+
+export function isAndroidAppPage(path: string): boolean {
+  return appPages.includes(path.replace(/\/?$/, '/'))
+}
+
+export function appPageHref(path: string): string {
+  return isAndroidBundle ? path.replace(/\/?$/, '/') : path
+}
+
+export const androidNotesSettingsHref = '/settings/experimental/#notes'
 
 let loginQueueOwner: { epoch: number; fingerprint: string | undefined } | undefined
 

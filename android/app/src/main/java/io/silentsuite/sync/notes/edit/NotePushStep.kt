@@ -32,10 +32,13 @@ import java.io.IOException
  *   new version ([PendingNotesStore.HeldBack]) is the entry's storage failure, with backoff and one line in the
  *   log, and the note waits as it is;
  * - a notebook gets one confirming fetch per run after a 403 or 404, and its result is reused;
+ * - a plain pending delete refused on a send that no earlier one of its revision may have landed before gets one fetch
+ *   of its note, which decides whether its drop can say it was not deleted ([shownNotLanded]);
  * - a move's delete of the original is sent only right after a fetch in the same run showed its copy alive on the
  *   server, and then one of the copy's notebook showed it there; a run fetches each at most once per send of the delete;
- * - a connection error, a temporary server error, or a 403 on the confirming fetch ends the step, so a
- *   run waits out at most one timeout here.
+ * - a connection error, a temporary server error, or a 403 on the confirming fetch ends the step, and so does a
+ *   connection error or a temporary server error on the fetch of a refused delete's note, so a run waits out at most
+ *   one timeout here.
  *
  * No Etebase item or manager appears: the network and the cryptography sit behind [Remote], so every
  * rule is unit-tested with a stand-in. The instance holds the state of one run, and [pass] is called
@@ -160,8 +163,10 @@ internal class NotePushStep(
      * A 401 is not recorded here; it is [Ended.NEEDS_AUTHENTICATION].
      * @property carriedFailure the last failure category of the most recently failed entry that was skipped
      * in backoff and is still waiting, so an automatic run does not record success over an entry that is stuck.
-     * @property deletesNotDone pending deletes dropped without deleting their note, by the reason the notebook list
-     * gives. A dropped delete is not a failure of the run: nothing is lost, and the note shows again.
+     * @property deletesNotDone pending deletes dropped, by the reason the notebook list gives. One whose revision is still
+     * counted as sent ([PendingNotesStore.dropRefusedSend]), from this run or an earlier one, may have landed before it was
+     * dropped (the reasons that end in DELETE_SENT, such as [DeleteNotDone.READ_ONLY_DELETE_SENT]). A dropped delete is
+     * not a failure of the run: no text is lost, and a note that was not deleted shows again.
      */
     data class Result(
         val ended: Ended,
@@ -277,8 +282,12 @@ internal class NotePushStep(
     /** [copyShown]: for a move's delete, the copy this run has just fetched, alive ([confirmMove]). */
     private fun send(uid: String, copyShown: PendingEntry.Move? = null) {
         ensureCurrent()
+        var firstSend = false
         val snapshot = when (val start = store.startSend(uid, copyShown)) {
-            is SendStart.Ready -> start.entry
+            is SendStart.Ready -> {
+                firstSend = start.firstSend
+                start.entry
+            }
             is SendStart.Refused -> {
                 when (start.reason) {
                     // Design 3.4: while the original's removal keeps failing, neither note is sent, and
@@ -287,7 +296,7 @@ internal class NotePushStep(
                     // A copy still waiting on its original, or on the write that clears its link, a file
                     // that cannot be read, and text confirmed for a discard that has not finished: the run
                     // does not record success over any of them.
-                    Refusal.LINKED_COPY, Refusal.UNREADABLE, Refusal.DISCARD_CONFIRMED -> noteFailure(FailureKind.LOCAL)
+                    Refusal.LINKED_COPY, Refusal.UNREADABLE, Refusal.DISCARD_CONFIRMED, Refusal.WRITER_UNAVAILABLE -> noteFailure(FailureKind.LOCAL)
                     Refusal.NOTHING -> Unit
                 }
                 settled += uid
@@ -300,14 +309,21 @@ internal class NotePushStep(
             }
         }
         val saved = try {
+            // The notebook may have been held after this run took its snapshot.
+            val current = (store.read(uid) as? PendingNotesStore.Read.Present)?.entry
+            if (current == null || current.held != null) {
+                settled += uid
+                return
+            }
             remote.upload(snapshot)
         } catch (e: Exception) {
-            uploadFailed(snapshot, e)
+            uploadFailed(snapshot, e, firstSend)
             return
         }
         ensureCurrent()
         if (!cacheFirst(snapshot, saved)) return
-        when (val outcome = store.completeSend(uid, snapshot.version, saved.revision, saved.blob, saved.deleted)) {
+        val sentDelete = snapshot.state == PendingEntry.State.DELETE
+        when (val outcome = store.completeSend(uid, snapshot.version, saved.revision, saved.blob, saved.deleted, sentDelete)) {
             SendOutcome.Done -> Unit
             // The user changed the note during the upload: the newer change is rebased onto the item
             // that just landed (3.3 step 5). The save that made it asks for its own run.
@@ -372,8 +388,32 @@ internal class NotePushStep(
         }
     }
 
-    private fun uploadFailed(snapshot: PendingEntry, error: Exception) {
+    /**
+     * [firstSend]: no upload before this one carried the snapshot's revision ([SendStart.Ready.firstSend]). A plain pending
+     * delete refused then as read-only, lost access or rejected has its revision taken out of the sent list before the
+     * answer is handled ([PendingNotesStore.dropRefusedSend]), so a drop of that delete, in this run or a later one, says
+     * it was not deleted. Only once the server's copy of the note shows the upload did not land ([shownNotLanded]): the
+     * HTTP client can send a request again after a dropped connection, so a refusal can answer a second attempt of an
+     * upload that landed. Every other answer leaves the revision there as one that may have landed: a 409 (an upload that
+     * landed can still be answered with one, and the conflict's decision needs the revision to know that server copy as
+     * ours), an answer classified as temporary, a 401, and a failure of this device. An edit or a new note keeps it for
+     * every answer, and so does a move's delete of the original: an attempt the server commits after the fetch can still
+     * have landed, and a notice that the original stays could then lead the user to delete the only copy left. A write of
+     * the list that fails before its rename leaves the revision there too; whatever the write did, the answer is still
+     * handled, and the run reports the failure.
+     */
+    private fun uploadFailed(snapshot: PendingEntry, error: Exception, firstSend: Boolean) {
         val kind = classified(error)
+        if (firstSend && snapshot.state == PendingEntry.State.DELETE && snapshot.move == null &&
+            (kind == FailureKind.READ_ONLY || kind == FailureKind.LOST_ACCESS || kind == FailureKind.REJECTED) &&
+            shownNotLanded(snapshot, kind)) {
+            try {
+                store.dropRefusedSend(snapshot.noteUid, snapshot.version, snapshot.revision)
+            } catch (e: IOException) {
+                classified(e)
+                noteFailure(FailureKind.LOCAL)
+            }
+        }
         when (kind) {
             FailureKind.CONFLICT -> conflict(snapshot)
             // A 401 is about the session, not this entry: no failure is recorded for it, and the step ends (design 3.3).
@@ -386,6 +426,33 @@ internal class NotePushStep(
             }
             FailureKind.CANCELLED -> throw error
         }
+    }
+
+    /**
+     * Whether the server's copy of [snapshot]'s note, fetched once after its upload was refused, shows that upload did not
+     * land: the note is there, not deleted, at another revision. A copy at the upload's revision or deleted, and a fetch
+     * that fails, do not show it. As on the conflict's fetch, a 401 ends the step, and so does a connection error or a
+     * temporary server error, which records a plain [refusal] (else a temporary failure) on the entry and reports
+     * temporary trouble for the run: its refusal is answered in a later run, where its revision still counts as sent.
+     * The run is checked again after the fetch, before the caller writes.
+     */
+    private fun shownNotLanded(snapshot: PendingEntry, refusal: FailureKind): Boolean {
+        ensureCurrent()
+        val server = try {
+            remote.fetch(snapshot)
+        } catch (e: Exception) {
+            if (classified(e) == FailureKind.AUTHENTICATION) throw EndPass(Ended.NEEDS_AUTHENTICATION)
+            if (NotePushPolicy.endsPushStep(e)) {
+                // A plain rejection stays on record: a failed fetch does not undo the server's answer, so the next
+                // rejection is the second in a row (NotePushPolicy.heldReasonFor). Read-only and lost-access answers
+                // keep the temporary record they had before. The run still reports temporary trouble.
+                fail(snapshot, if (refusal == FailureKind.REJECTED) refusal else FailureKind.TRANSIENT)
+                endStep(snapshot.noteUid, FailureKind.TRANSIENT)
+            }
+            return false
+        }
+        ensureCurrent()
+        return !server.deleted && server.revision != snapshot.revision
     }
 
     /** A 4xx about this content: one odd answer backs off, a second in a row for the same content holds the text. */
@@ -493,13 +560,13 @@ internal class NotePushStep(
             settled += uid
             return
         }
-        val decision = NotePushPolicy.decide(latest, store.landed(uid)?.revision,
-            NotePushPolicy.ServerCopy(server.revision, server.deleted))
+        val decision = NotePushPolicy.decide(latest, NotePushPolicy.ServerCopy(server.revision, server.deleted))
         when (decision) {
             // A pending delete whose note is deleted on the server is done as well: the deleted copy goes into the
             // cache, and the entry is dropped.
             ConflictOutcome.DONE, ConflictOutcome.ALREADY_DELETED -> if (cacheFirst(latest, server)) {
-                when (val outcome = store.completeSend(uid, latest.version, server.revision, server.blob, server.deleted)) {
+                val sentDelete = latest.state == PendingEntry.State.DELETE
+                when (val outcome = store.completeSend(uid, latest.version, server.revision, server.blob, server.deleted, sentDelete)) {
                     SendOutcome.Done -> Unit
                     // Saved since the read above: the newer change is rebased onto our copy, as in [send].
                     is SendOutcome.NewerLocalChange -> rebaseOntoLanded(outcome.entry, server)
@@ -637,8 +704,9 @@ internal class NotePushStep(
 
     /**
      * Drops the move's delete [entry], whose copy is not on the server for [reason], and counts it for the notebook list.
-     * A delete sent before ([PendingEntry.sent] holds its own revision, recorded by [PendingNotesStore.startSend]) may
-     * have landed though no answer came back, so its notice says the original may already be deleted, not that it stays.
+     * A delete sent before ([PendingEntry.sent] holds its own revision, recorded by [PendingNotesStore.startSend]; a move's
+     * delete never has it taken out again, [uploadFailed]) may have landed though no answer came back, so its notice says
+     * the original may already be deleted, not that it stays.
      * When the copy's text is in holding for a notebook deleted or gone for this account (a run held it before it was sent),
      * a move not done says so instead. Both come from the store as it found them under the lock of the drop
      * ([PendingNotesStore.dropMoveDelete]), never from an earlier read: the user can discard that held text meanwhile.
@@ -856,8 +924,9 @@ internal class NotePushStep(
         when (outcome) {
             HoldOutcome.HELD -> held++
             // A pending delete is dropped instead of held, and the note shows again; the notebook list says why, unless the
-            // notebook itself is gone for this account. A delete sent before may have landed: the policy says whether a
-            // move's notice can still say the original stays.
+            // notebook itself is gone for this account. A delete whose revision is still counted as sent may have landed
+            // ([PendingNotesStore.dropRefusedSend]): the policy says whether the notice can still say the note, or a move's
+            // original, stays.
             HoldOutcome.DELETE_DROPPED, HoldOutcome.SENT_DELETE_DROPPED, HoldOutcome.MOVE_DELETE_DROPPED,
             HoldOutcome.SENT_MOVE_DELETE_DROPPED ->
                 NotePushPolicy.deleteNotDoneFor(reason, outcome.moveDelete, sent = outcome.deleteSent)?.let(::deleteNotDone)

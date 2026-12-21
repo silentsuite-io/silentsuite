@@ -39,7 +39,7 @@ tests = sorted(
     for class_name, methods in ledger["classes"].items()
     for method in methods
 )
-if len(tests) != 284 or len(set(tests)) != 284:
+if len(set(tests)) != 453 or len(tests) != len(set(tests)):
     raise SystemExit(f"bad canonical runtime ledger size: {len(tests)}")
 
 mixed = [tuple(pair) for pair in ledger["shards"]["29:mixed"]]
@@ -62,7 +62,7 @@ api29_partition = [mixed, requested, api29_account_dashboard] + [owned(api29_gro
 api29_pairs = [pair for part in api29_partition for pair in part]
 if ledger["shards"]["29:remaining"] != "canonical-minus-mixed":
     raise SystemExit("unsupported API 29 coverage contract")
-if [len(part) for part in api29_partition] != [1, 1, 38, 20, 63, 161]:
+if [len(part) for part in api29_partition] != [1, 1, 41, 39, 145, 226]:
     raise SystemExit(f"bad API 29 partition sizes: {[len(part) for part in api29_partition]}")
 if len(api29_pairs) != len(set(api29_pairs)) or set(api29_pairs) != set(tests):
     raise SystemExit("API 29 execution shards are not a disjoint cover of the canonical runtime ledger")
@@ -84,13 +84,13 @@ else:
 expected = {
     "29:mixed": 1,
     "29:requested": 1,
-    "29:account-dashboard": 38,
-    "35:all": 284,
-    "36:account-dashboard": 33,
-    "36:first-run-setup": 20,
+    "29:account-dashboard": 41,
+    "35:all": 453,
+    "36:account-dashboard": 36,
+    "36:first-run-setup": 39,
     "36:launcher-recovery": 7,
-    "36:sibling-routes": 63,
-    "36:status-routes": 161,
+    "36:sibling-routes": 145,
+    "36:status-routes": 226,
 }[mode]
 if len(selected) != expected:
     raise SystemExit(f"bad selector count for {mode}: {len(selected)}")
@@ -129,7 +129,7 @@ scenario_args=(
   "-Pandroid.testInstrumentationRunnerArguments.scenarioShard=${selector_mode}"
 )
 
-# Diagnostic only, API 29 account dashboard: a content-free, read-only snapshot of the effective runtime
+# Diagnostic only, API 29: a content-free, read-only snapshot of the emulator's
 # memory configuration, printed to stdout with a fixed prefix. One remote read and two host reads per site,
 # each under a finite deadline; nothing is retried, polled or written to the device, and a read that times
 # out or fails is reported as such. It returns 0 and never touches the caller's status, but it does add
@@ -274,10 +274,43 @@ print(f"validated {len(expected)} focused runtime scenario records")
 PY
 }
 
+prepare_api29_runtime() {
+  # Android 10 can start Zygote with the 16 MiB fallback before Ranchu sets
+  # dalvik.vm.heapsize on boot. Recreate it once with the settled AVD settings
+  # on the disposable CI emulator, before installing or running any tests.
+  if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    device_profile before-restart
+    timeout --kill-after=5s 120s adb -e shell '
+      set -e
+      test "$(getprop ro.kernel.qemu)" = 1
+      test "$(getprop ro.build.version.sdk)" = 29
+      test "$(getprop sys.boot_completed)" = 1
+      test -n "$(getprop dalvik.vm.heapsize)"
+      old=$(pidof zygote)
+      test -n "$old"
+      su 0 setprop sys.boot_completed 0
+      test "$(getprop sys.boot_completed)" = 0
+      su 0 setprop ctl.restart zygote
+      until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 1; done
+      new=$(pidof zygote)
+      test -n "$new"
+      # pidof can also see a fork before it gets its own process name.
+      for pid in $old; do
+        case " $new " in
+          *" $pid "*) echo "Zygote PID $pid survived restart" >&2; exit 1 ;;
+        esac
+      done
+      echo "API 29 Zygote changed from $old to $new after boot"
+      input keyevent 82
+    '
+  fi
+}
+
 if [[ "${api_level}:${shard}" == "29:mixed" ]]; then
   timeout --signal=TERM --kill-after=10s 600s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${mixed_selector}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:account-dashboard" ]]; then
+  prepare_api29_runtime
   temp_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
   mkdir -p "${temp_root}"
   requested_results="$(mktemp -d "${temp_root%/}/pr567-api29-requested.XXXXXX")"
@@ -328,9 +361,11 @@ elif [[ "${api_level}:${shard}" == "29:first-run-setup" ]]; then
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_first_run_setup_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:status-routes" ]]; then
+  prepare_api29_runtime
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_status_routes_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "29:sibling-routes" ]]; then
+  prepare_api29_runtime
   timeout --signal=TERM --kill-after=10s 1500s \
     ./gradlew app:connectedDebugAndroidTest --no-daemon -PrequireEtebase16Kb=true -Pandroid.testInstrumentationRunnerArguments.class="${api36_sibling_routes_selectors}" "${scenario_args[@]}"
 elif [[ "${api_level}:${shard}" == "35:all" ]]; then

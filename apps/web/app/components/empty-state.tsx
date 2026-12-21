@@ -1,6 +1,9 @@
 'use client'
 
-import { CalendarDays, CheckSquare, StickyNote, Users, Search, type LucideIcon } from 'lucide-react'
+import { useTranslations } from 'next-intl'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useSyncStore } from '@/app/stores/use-sync-store'
+import { TriangleAlert, WifiOff, CalendarDays, CheckSquare, StickyNote, Users, Search, type LucideIcon } from 'lucide-react'
 
 interface EmptyStateProps {
   icon: LucideIcon
@@ -26,7 +29,7 @@ export function EmptyState({ icon: Icon, title, description, action }: EmptyStat
       {action && (
         <button
           onClick={action.onClick}
-          className="mt-5 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:ring-offset-2"
+          className="mt-5 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
         >
           {action.label}
         </button>
@@ -35,24 +38,44 @@ export function EmptyState({ icon: Icon, title, description, action }: EmptyStat
   )
 }
 
+function CollectionEmptyState({ domain, ...props }: EmptyStateProps & { domain: 'calendar' | 'notes' | 'contacts' }) {
+  const status = useEtebaseStore(state => state.domainLoadState[domain])
+  const online = useSyncStore(state => state.isOnline)
+  const t = useTranslations('CollectionLoad')
+  if (status === 'failed' || (status === 'unknown' && !online)) {
+    return (
+      <EmptyState
+        icon={online ? TriangleAlert : WifiOff}
+        title={t(domain)}
+        description={t(online ? 'failed' : 'offline')}
+        action={online ? { label: t('retry'), onClick: () => window.location.reload() } : undefined}
+      />
+    )
+  }
+  return <EmptyState {...props} />
+}
+
 // Pre-configured empty states for each section
 
 export function CalendarEmptyState({ canWrite = true }: { canWrite?: boolean }) {
+  const t = useTranslations('CalendarWorkspace')
   return (
-    <EmptyState
+    <CollectionEmptyState
+      domain="calendar"
       icon={CalendarDays}
-      title="No events today"
-      description={canWrite ? 'Your schedule is clear. Tap the + button to add your first event.' : 'Your schedule is clear.'}
+      title={t('emptyTitle')}
+      description={t(canWrite ? 'emptyWritableDescription' : 'emptyDescription')}
     />
   )
 }
 
 export function TasksEmptyState() {
+  const t = useTranslations('TasksWorkspace')
   return (
     <EmptyState
       icon={CheckSquare}
-      title="No tasks yet"
-      description="Stay on top of things. Add a task using the input above to get started."
+      title={t('emptyTitle')}
+      description={t('emptyDescription')}
     />
   )
 }
@@ -69,7 +92,8 @@ export function NotesEmptyState({
   actionLabel: string
 }) {
   return (
-    <EmptyState
+    <CollectionEmptyState
+      domain="notes"
       icon={StickyNote}
       title={title}
       description={description}
@@ -79,32 +103,36 @@ export function NotesEmptyState({
 }
 
 export function ContactsEmptyState({ onAddContact }: { onAddContact?: () => void }) {
+  const t = useTranslations('ContactsWorkspace')
   return (
-    <EmptyState
+    <CollectionEmptyState
+      domain="contacts"
       icon={Users}
-      title="No contacts yet"
-      description="Your address book is empty. Add your first contact to keep your people close."
-      action={onAddContact ? { label: 'Add Contact', onClick: onAddContact } : undefined}
+      title={t('emptyTitle')}
+      description={t('emptyDescription')}
+      action={onAddContact ? { label: t('addContact'), onClick: onAddContact } : undefined}
     />
   )
 }
 
 export function SearchEmptyState({ query }: { query: string }) {
+  const t = useTranslations('ContactsWorkspace')
   return (
     <EmptyState
       icon={Search}
-      title="No results found"
-      description={`No contacts match "${query}". Try a different search term.`}
+      title={t('noResults')}
+      description={t('noResultsDescription', { query })}
     />
   )
 }
 
 export function ContactDetailEmptyState() {
+  const t = useTranslations('ContactsWorkspace')
   return (
     <EmptyState
       icon={Users}
-      title="Select a contact"
-      description="Choose a contact from the list to view their details."
+      title={t('selectContact')}
+      description={t('selectContactDescription')}
     />
   )
 }

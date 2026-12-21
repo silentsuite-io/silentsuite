@@ -1,5 +1,7 @@
 package io.silentsuite.sync.ui.etebase
 
+import io.silentsuite.sync.HostedPlan
+import android.accounts.AccountManager
 import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import android.text.TextUtils
@@ -16,17 +18,26 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.ViewModel
 import androidx.fragment.app.commit
 import com.etebase.client.Collection
+import com.etebase.client.FetchOptions
 import com.etebase.client.exceptions.EtebaseException
+import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.CachedCollection
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
+import io.silentsuite.sync.birthdays.BirthdayCollections
 import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.edit.NoteMetaCodec
+import io.silentsuite.sync.notes.NativeNotesCustody
+import io.silentsuite.sync.notes.NotesSyncCoordinator
+import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
 import io.silentsuite.sync.resource.LocalCalendar
+import io.silentsuite.sync.syncadapter.CollectionListRefresh
+import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.syncadapter.requestSync
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.ProcessIncarnation
+import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDelete.ServerCall
 import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.After
 import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.Answer
 import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.Ended
@@ -36,11 +47,14 @@ import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.Start
 import io.silentsuite.sync.ui.etebase.NotebookLeaveOrDeletePolicy.Step
 import org.apache.commons.lang3.StringUtils
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import yuku.ambilwarna.AmbilWarnaDialog
+import java.util.UUID
 
 class EditCollectionFragment : Fragment() {
     private val model: AccountViewModel by activityViewModels()
@@ -87,6 +101,8 @@ class EditCollectionFragment : Fragment() {
             }
             updateTitle()
             initUi(view)
+            // Save and Delete are hidden for a Birthdays calendar, which is only known once it loads.
+            requireActivity().invalidateOptionsMenu()
         }
     }
 
@@ -202,6 +218,27 @@ class EditCollectionFragment : Fragment() {
         }
     }
 
+    override fun onPrepareOptionsMenu(menu: Menu) {
+        super.onPrepareOptionsMenu(menu)
+        if (!editsBirthdaysCalendar()) return
+        menu.findItem(R.id.on_delete)?.isVisible = false
+        menu.findItem(R.id.on_save)?.isVisible = false
+    }
+
+    /**
+     * Whether this screen edits a calendar that is not known to be ordinary: a Birthdays calendar (active or
+     * retired), one whose content cannot be read, or one not loaded yet. Such a calendar is never edited or
+     * deleted here, also on a screen Android restored.
+     */
+    private fun editsBirthdaysCalendar(): Boolean {
+        if (isCreating) return false
+        val identity = CollectionLifecycleIdentity.from(arguments) ?: return false
+        if (identity.collectionType != Constants.ETEBASE_TYPE_CALENDAR || runtimeFixture(requireContext(), identity) != null)
+            return false
+        val loaded = collectionModel.value ?: return true
+        return !BirthdayCollections.allowsCollectionActions(loaded.col)
+    }
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         when (item.itemId) {
             R.id.on_delete -> {
@@ -220,6 +257,8 @@ class EditCollectionFragment : Fragment() {
             askBeforeNotebookDelete(identity)
             return
         }
+        // A Birthdays calendar is never deleted here (the Notes branch above is for notebooks only).
+        if (editsBirthdaysCalendar()) return
         val meta = cachedCollection.meta
         val name = meta.name
 
@@ -241,6 +280,7 @@ class EditCollectionFragment : Fragment() {
             return
         }
         if (loadingModel.isLoading) return
+        if (editsBirthdaysCalendar()) return
         loadingModel.setLoading(true)
         val applicationContext = requireContext().applicationContext
         lifecycleScope.launch {
@@ -249,6 +289,9 @@ class EditCollectionFragment : Fragment() {
                     if (!identity.validate(applicationContext)) return@withContext false
                     // Delete a copy, so a delete that fails leaves the screen's collection as it was for a Save.
                     val onScreen = cachedCollection.col
+                    // A Birthdays calendar is never deleted here.
+                    if (cachedCollection.collectionType == Constants.ETEBASE_TYPE_CALENDAR &&
+                        !BirthdayCollections.allowsCollectionActions(onScreen)) return@withContext false
                     val colMgr = model.value!!.colMgr
                     val col = colMgr.cacheLoad(colMgr.cacheSave(onScreen))
                     val meta = col.meta
@@ -256,11 +299,8 @@ class EditCollectionFragment : Fragment() {
                     col.meta = meta
                     col.delete()
                     if (!uploadCollection(identity, applicationContext, col)) return@withContext false
-                    // The server has the delete. A screen that outlives this call (after a rotation) keeps
-                    // onScreen, so it is marked deleted too and a Save there cannot bring the collection back.
-                    onScreen.delete()
                     if (!identity.validate(applicationContext)) return@withContext false
-                    requestSync(applicationContext, model.value!!.account)
+                    requestSync(applicationContext, model.value!!.account, userInitiated = false)
                     true
                 }
                 if (!deleted) {
@@ -370,8 +410,9 @@ class EditCollectionFragment : Fragment() {
      * on IO in the order of [NotebookLeaveOrDelete.remove]. The server call deletes a copy of the collection, so a call
      * that fails leaves this screen's collection as it was, and a Save cannot delete it without a count. Once the call
      * went through, the screen's own collection is marked deleted as well, so a Save cannot bring the notebook back.
-     * The discard comes after that, and before the Notes run that requestSync starts. The result is posted from inside
-     * the IO block, so it can show after the screen is gone too.
+     * The discard comes after that, and before the Notes run that requestSync starts. A delete that found the notebook
+     * deleted already ([NotebookLeaveOrDelete.ServerCall.FOUND_DELETED]) discards nothing, and that run holds the text.
+     * The result is posted from inside the IO block, so it can show after the screen is gone too.
      */
     private fun deleteNotebook(identity: CollectionLifecycleIdentity, shown: UnsyncedNotes) {
         if (!identity.validate(requireContext())) {
@@ -385,34 +426,86 @@ class EditCollectionFragment : Fragment() {
         // Read on IO right before the server call: while a clear or a discard of the store has stopped in this
         // process, a failure of the call does not say that nothing was deleted.
         var stoppedBefore = false
+        // What asks again for the Notes run this delete canceled, if it canceled one: a delete that does not end as
+        // done starts that run again, as the same kind of run, and a forced refresh it owed is kept either way.
+        var resume: NotesSyncPolicy.Resume? = null
+        // Set once the delete ended as done: it then asks for its own sync below, and resumes nothing.
+        var endedAsDone = false
         lifecycleScope.launch {
             try {
                 val after = withContext(Dispatchers.IO) {
-                    val ended = NotebookLeaveOrDelete.remove(shown,
-                        validate = { identity.validate(applicationContext) },
-                        count = { NotebookLeaveOrDelete.count(applicationContext, identity) },
-                        running = { NotebookLeaveOrDelete.running(identity) },
-                        cancel = { NotebookLeaveOrDelete.cancel(identity) },
-                        server = {
-                            stoppedBefore = NotebookLeaveOrDelete.stopped(applicationContext, identity)
-                            val colMgr = model.value!!.colMgr
-                            val col = colMgr.cacheLoad(colMgr.cacheSave(cachedCollection.col))
-                            val meta = col.meta
-                            meta.mtime = System.currentTimeMillis()
-                            col.meta = meta
-                            col.delete()
-                            val uploaded = uploadCollection(identity, applicationContext, col)
-                            // Once the server has the delete, the screen's own collection is marked deleted too, and
-                            // never uploaded: a screen this block outlives, after a rotation or Back, keeps it deleted
-                            // on a Save.
-                            if (uploaded) cachedCollection.col.delete()
-                            uploaded
-                        },
-                        discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
-                    // As before, once the server call went through.
-                    val removed = ended is Ended.Removed || ended is Ended.DiscardFailed
+                    val ended = identity.withWriteAdmission(applicationContext) {
+                        NotebookLeaveOrDelete.remove(shown,
+                            validate = { identity.canWrite(applicationContext) },
+                            count = { NotebookLeaveOrDelete.holdForDiscard(applicationContext, identity, shown) },
+                            running = { NotebookLeaveOrDelete.running(identity) },
+                            cancel = { resume = NotebookLeaveOrDelete.cancel(identity) },
+                            server = {
+                                stoppedBefore = NotebookLeaveOrDelete.stopped(applicationContext, identity)
+                                val holder = model.value!!
+                                // The account check uploadCollection makes, before the check below sends any request.
+                                if (holder.account != identity.account) return@remove ServerCall.ACCOUNT_CHANGED
+                                val colMgr = holder.colMgr
+                                val cache = holder.etebaseLocalCache
+                                val notebookUid = requireNotNull(identity.collectionUid)
+                                val remote = NotebookDeleteCheck.Binding(colMgr)
+                                // Every collection read from the server passes its key pin before its key is used, as
+                                // on Save.
+                                val admit = { notebook: Collection ->
+                                    synchronized(cache) { cache.admitCollections(colMgr, listOf(notebook)) }
+                                }
+                                // The server's listing of the notebook first: one holding an item this device cannot
+                                // show is refused, and the deletion is sent only while the notebook is unchanged.
+                                val checked = NotebookDeleteCheck.check(remote, notebookUid, admit)
+                                // Set once the server may hold the notebook deleted: right before the deletion is
+                                // sent, and once a fetch finds it deleted already.
+                                var mayBeDeleted = false
+                                val send = { stoken: String ->
+                                    // The screen's own copy is re-encrypted below: it has to be this notebook, and
+                                    // passes its key pin as the fetched one did, before it is decoded.
+                                    val col = NotebookDeleteCheck.own(remote, notebookUid, admit,
+                                        colMgr.cacheLoad(colMgr.cacheSave(cachedCollection.col)))
+                                    val meta = col.meta
+                                    meta.mtime = System.currentTimeMillis()
+                                    col.meta = meta
+                                    col.delete()
+                                    mayBeDeleted = true
+                                    if (uploadCollection(identity, applicationContext, col, stoken)) ServerCall.TOOK
+                                    else ServerCall.ACCOUNT_CHANGED
+                                }
+                                // A notebook the server holds deleted already, or one a conflict's fresh fetch finds
+                                // deleted, counts as done, but that deletion may not be this one, so it discards
+                                // nothing (FOUND_DELETED).
+                                val call = try {
+                                    NotebookDeleteCheck.ifUnchanged(remote, notebookUid, admit, checked, send) {
+                                        mayBeDeleted = true
+                                        if (cacheDeletedNotebook(identity, applicationContext, it)) ServerCall.FOUND_DELETED
+                                        else ServerCall.ACCOUNT_CHANGED
+                                    }
+                                } catch (e: Exception) {
+                                    // Once the deletion was sent, a failure does not say the server did not take it,
+                                    // and once a fetch found the notebook deleted, a failure may be the cache's: either
+                                    // way the cache may still hold the notebook live. The next run lists the
+                                    // collections again, rather than reuse a listing from before, so its push step
+                                    // reads the notebook as the server holds it. A refusal after a conflict costs one
+                                    // listing more.
+                                    if (mayBeDeleted) CollectionListRefresh.forgetRecentListing(identity.account.name, identity.creationId)
+                                    throw e
+                                }
+                                // A conflict can confirm deletion without going through uploadCollection.
+                                if (call == ServerCall.FOUND_DELETED) cachedCollection.col.delete()
+                                call
+                            },
+                            discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
+                    } ?: Ended.AccountChanged
+                    // As before, once the server call went through. After a delete that found the notebook deleted,
+                    // this run is where the push step holds the text that was kept.
+                    val removed = ended is Ended.Removed || ended is Ended.DiscardFailed || ended is Ended.FoundDeleted
+                    endedAsDone = removed
                     if (removed && identity.validate(applicationContext)) {
-                        requestSync(applicationContext, model.value!!.account)
+                        // A forced refresh the canceled run owed joins this sync, which asks for a Notes run too.
+                        requestSync(applicationContext, model.value!!.account,
+                            forceCollectionRefresh = resume?.forceRefresh == true, userInitiated = false)
                     }
                     NotebookLeaveOrDeletePolicy.after(ended, askedAgain = false).also {
                         if (it is After.Say) NotebookLeaveOrDelete.postResult(applicationContext, it.text)
@@ -433,15 +526,113 @@ class EditCollectionFragment : Fragment() {
                 if (askAgain != null) {
                     NotebookLeaveOrDelete.postResult(applicationContext, R.string.notes_notebook_kept_changed)
                 }
+                // Unless the delete ended as done, how it ended is not known here, so the server may hold the notebook
+                // deleted.
+                if (!endedAsDone) resume?.let {
+                    restartNotesRun(applicationContext, identity, it, forceRefresh = true)
+                }
                 throw e
+            } catch (e: NotebookDeleteCheck.Refused) {
+                // Refused before the server had the deletion: nothing was deleted or discarded, and the screen stays.
+                Logger.log.info("Notebook delete refused: ${e.refusal}")
+                // The server did not take the deletion, so the run needs no new listing of the collections. It is asked
+                // first, as the dialog below can wait for good, and inside the try: once the screen is destroyed, the
+                // return from that request already ends with this coroutine's cancellation, after the run was asked for.
+                // A refusal that comes after the app was left waits for this screen to show again, so its dialog says
+                // why in full: a message in its place shows two lines at most from Android 12 on. A screen destroyed
+                // first, after Back or a rotation, ends the wait, and the message stands in for the dialog then.
+                val refuse = {
+                    NotebookLeaveOrDeleteDialogFragment.refused(this@EditCollectionFragment, applicationContext, identity,
+                        Kind.DELETE, e.refusal.text, kept = shown.anything, stopped = stoppedBefore)
+                }
+                var said = false
+                try {
+                    if (!endedAsDone) resume?.let {
+                        restartNotesRun(applicationContext, identity, it, forceRefresh = false)
+                    }
+                    lifecycle.withStarted {
+                        said = true
+                        refuse()
+                    }
+                } catch (destroyed: CancellationException) {
+                    if (!said) refuse()
+                    throw destroyed
+                }
             } catch (e: EtebaseException) {
                 Logger.log.warning("Notebook delete failed: ${e.javaClass.name}")
                 NotebookLeaveOrDeleteDialogFragment.failed(this@EditCollectionFragment, applicationContext, identity,
                     Kind.DELETE, e.localizedMessage, kept = shown.anything, stopped = stoppedBefore)
+                // The server may hold the notebook deleted by now, also when the cache could not record that.
+                if (!endedAsDone) resume?.let {
+                    restartNotesRun(applicationContext, identity, it, forceRefresh = true)
+                }
             } finally {
                 loadingModel.setLoading(false)
             }
         }
+    }
+
+    /**
+     * Asks again, once, for the Notes run a delete canceled ([NotebookLeaveOrDelete.cancel]) when the delete did not
+     * end as done, so the text the user kept syncs as before, with the trigger in [resume] that keeps that run's kind
+     * ([io.silentsuite.sync.notes.NotesSyncPolicy.resume]). It is asked on IO, also when the screen is gone
+     * by now, and for this exact generation under its custody, so once that generation is gone or Notes is off for
+     * it, nothing is recorded or asked. A run the user started is recorded as Sync now from the count records it
+     * ([NotebookLeaveOrDelete.syncNotesNow]); an automatic one is not, as no automatic trigger records one. With
+     * [forceRefresh] the run lists the collections again before its push step, also inside the window
+     * in which a listing a moment ago would be reused ([io.silentsuite.sync.syncadapter.CollectionListRefresh]):
+     * the server may hold the notebook deleted while the cache could not record it, and the push step holds the
+     * kept text, instead of sending it into the deleted notebook, only for a notebook the cache holds deleted. The
+     * run is forced as well when [resume] carries a forced refresh the canceled run owed.
+     */
+    private suspend fun restartNotesRun(
+        applicationContext: android.content.Context,
+        identity: CollectionLifecycleIdentity,
+        resume: NotesSyncPolicy.Resume,
+        forceRefresh: Boolean,
+    ) {
+        withContext(NonCancellable + Dispatchers.IO) {
+            val account = identity.account
+            val admission = NativeNotesCustody.acquire(applicationContext, account, identity.creationId)
+                ?: return@withContext
+            admission.use {
+                if (!AccountSettings.notesEnabled(AccountManager.get(applicationContext), account)) return@withContext
+                // A run the user started is recorded for the exact generation, the one the run reports under.
+                val manual = resume.trigger == NotesSyncPolicy.Trigger.MANUAL
+                val requestId = if (manual) UUID.randomUUID().toString() else null
+                if (requestId != null) {
+                    val statusStore = SyncStatusStore(applicationContext)
+                    statusStore.recordRequested(statusStore.identity(account, identity.creationId),
+                        setOf(SyncStatusStore.Service.NOTES), requestId, System.currentTimeMillis())
+                }
+                NotesSyncCoordinator.request(applicationContext, account, identity.creationId, resume.trigger,
+                    requestId, forceRefresh = forceRefresh || resume.forceRefresh)
+            }
+        }
+    }
+
+    /**
+     * Caches [notebook], which the server holds deleted, found so by the check or after the server answered the
+     * deletion with a conflict ([NotebookDeleteCheck.ifUnchanged]), as [uploadCollection] caches a deletion the
+     * server took: only while the screen's account is still there, under the same write admission. False is an
+     * account that changed.
+     */
+    private fun cacheDeletedNotebook(
+        identity: CollectionLifecycleIdentity,
+        applicationContext: android.content.Context,
+        notebook: Collection,
+    ): Boolean {
+        if (!identity.validate(applicationContext)) return false
+        val accountHolder = model.value!!
+        if (identity.account != accountHolder.account) return false
+        val etebaseLocalCache = accountHolder.etebaseLocalCache
+        val colMgr = accountHolder.colMgr
+        return identity.withWriteAdmission(applicationContext) {
+            synchronized(etebaseLocalCache) {
+                etebaseLocalCache.collectionSet(colMgr, notebook)
+            }
+            true
+        } ?: false
     }
 
     /**
@@ -468,8 +659,10 @@ class EditCollectionFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val ended = NotebookLeaveOrDelete.again(now, validate = { identity.validate(applicationContext) },
-                        discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
+                    val ended = identity.withWriteAdmission(applicationContext) {
+                        NotebookLeaveOrDelete.again(now, validate = { identity.canWrite(applicationContext) },
+                            discard = { NotebookLeaveOrDelete.discard(applicationContext, identity, it) })
+                    } ?: Ended.AccountChanged
                     val after = NotebookLeaveOrDeletePolicy.after(ended, askedAgain = true)
                     if (after is After.Say) NotebookLeaveOrDelete.postResult(applicationContext, after.text)
                 }
@@ -529,6 +722,7 @@ class EditCollectionFragment : Fragment() {
             saveFixtureCollection(identity)
             return
         }
+        if (editsBirthdaysCalendar()) return
 
         val view = requireView()
         val name = view.findViewById<EditText>(R.id.display_name).text.toString()
@@ -550,6 +744,7 @@ class EditCollectionFragment : Fragment() {
 
         loadingModel.setLoading(true)
         val applicationContext = requireContext().applicationContext
+        var refused = false
         lifecycleScope.launch {
             try {
                 val colUid = withContext(Dispatchers.IO) {
@@ -558,15 +753,49 @@ class EditCollectionFragment : Fragment() {
                     // Work on a copy: a refused merge or failed upload must not leave the screen's cached
                     // collection mutated, or let a later Save upload a partially changed object.
                     val onScreen = cachedCollection.col
+                    if (onScreen.isDeleted) return@withContext null
                     // Fetch the latest shared revision before merging, so a stale cache cannot overwrite
                     // metadata another client added since the last sync.
-                    val col = if (isCreating) {
+                    val creating = draft.needsCreate(isCreating, onScreen.uid)
+                    val hosted = HostedPlan.forId(identity.creationId)
+                    val plan = hosted.free.value
+                    var birthday: String? = null
+                    if (plan != null) {
+                        if (!creating && plan.paused(onScreen.uid))
+                            throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_paused))
+                        if (creating) {
+                            val local = model.value!!.etebaseLocalCache
+                            val owned = synchronized(local) {
+                                local.collections(colMgr, type = identity.collectionType)
+                                    .filter { it.uid in plan.owned && it.uid != onScreen.uid }
+                            }
+                            if (owned.isNotEmpty()) {
+                                val only = owned.singleOrNull()
+                                if (only == null || identity.collectionType != Constants.ETEBASE_TYPE_CALENDAR ||
+                                    BirthdayCollections.marker(only) == null)
+                                    throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_collection))
+                                birthday = only.uid.takeIf { it in plan.editable }
+                            }
+                        }
+                    }
+                    val col = if (creating) {
                         colMgr.cacheLoad(colMgr.cacheSave(onScreen))
                     } else {
                         colMgr.fetch(onScreen.uid)
                     }
                     if (col.uid != onScreen.uid || col.collectionType != cachedCollection.collectionType) {
                         throw CollectionMetadataWriteException("The server returned a different collection. Refresh and try again.")
+                    }
+                    if (col.isDeleted) return@withContext null
+                    // Its metadata is encrypted under this key below, so the key must pass its pin first.
+                    val cache = model.value!!.etebaseLocalCache
+                    synchronized(cache) { cache.admitCollections(colMgr, listOf(col)) }
+                    // The server's current content decides: a calendar that is a Birthdays calendar there is never
+                    // changed here, also from a screen Android restored with an older copy.
+                    if (!creating && col.collectionType == Constants.ETEBASE_TYPE_CALENDAR &&
+                        !BirthdayCollections.allowsCollectionActions(col)) {
+                        refused = true
+                        return@withContext null
                     }
                     when (val merged = NoteMetaCodec.mergeCollection(col.getMetaRaw(), name, description, mtime, color)) {
                         is NoteMetaCodec.Merge.Merged -> {
@@ -587,13 +816,24 @@ class EditCollectionFragment : Fragment() {
                             "Collection metadata is not a valid single MessagePack map (${merged.reason}). Nothing was uploaded."
                         )
                     }
+                    // Release only a verified sole generated calendar, after validating the new draft.
+                    // A retry after a confirmed release skips this step and never deletes the calendar.
+                    if (birthday != null && plan != null) {
+                        val generated = CollectionLifecycleIdentity.existing(identity.account, identity.creationId,
+                            birthday, Constants.ETEBASE_TYPE_CALENDAR)
+                        when (hosted.select(applicationContext, generated, plan.revision, vacate = true)) {
+                            HostedPlan.Selection.STALE -> throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_stale))
+                            HostedPlan.Selection.FAILED -> throw CollectionMetadataWriteException(applicationContext.getString(R.string.hosted_failed))
+                            HostedPlan.Selection.CONFIRMED -> Unit
+                        }
+                    }
                     if (!uploadCollection(identity, applicationContext, col)) return@withContext null
                     if (!identity.validate(applicationContext)) return@withContext null
-                    requestSync(applicationContext, model.value!!.account)
+                    requestSync(applicationContext, model.value!!.account, userInitiated = false)
                     col.uid
                 }
                 if (colUid == null) {
-                    activity?.finish()
+                    if (!refused) activity?.finish()
                     return@launch
                 }
                 // This ViewModel is already initialized for the same UID, so loadCollection() is a no-op.
@@ -610,28 +850,47 @@ class EditCollectionFragment : Fragment() {
                 if (isCreating) {
                     // Load the items since we just created it
                     itemsModel.loadItems(applicationContext, identity.account, identity.creationId, colUid, model.value!!, cachedCollection)
-                    parentFragmentManager.commit {
-                        val nextIdentity = CollectionLifecycleIdentity.existing(
-                            model.value!!.account,
-                            identity.creationId,
-                            colUid,
-                            cachedCollection.collectionType
-                        )
-                        replace(R.id.fragment_container, ViewCollectionFragment.newInstance(nextIdentity))
+                    val nextIdentity = CollectionLifecycleIdentity.existing(
+                        model.value!!.account,
+                        identity.creationId,
+                        colUid,
+                        cachedCollection.collectionType
+                    )
+                    navigateWhenStarted {
+                        parentFragmentManager.commit {
+                            replace(R.id.fragment_container, ViewCollectionFragment.newInstance(nextIdentity))
+                        }
                     }
                 } else {
-                    parentFragmentManager.popBackStack()
+                    navigateWhenStarted { parentFragmentManager.popBackStack() }
                 }
             } catch (e: EtebaseException) {
                 Logger.log.warning("Collection edit failed: ${e.javaClass.name}")
-                showCollectionSaveError(e.localizedMessage ?: "The collection could not be saved.")
+                showCollectionSaveError(if (HostedPlan.forId(identity.creationId).limited.value)
+                    applicationContext.getString(R.string.hosted_limit)
+                else e.localizedMessage ?: applicationContext.getString(R.string.collection_save_error))
+            } catch (e: java.io.IOException) {
+                Logger.log.warning("Collection storage failed: ${e.javaClass.name}")
+                showCollectionSaveError("Could not verify the collection key on this device. Try saving again.")
             } catch (e: CollectionMetadataWriteException) {
                 Logger.log.warning("Collection metadata save refused: ${e.message}")
-                showCollectionSaveError(e.message ?: "Collection metadata could not be saved safely.")
+                showCollectionSaveError(e.message ?: applicationContext.getString(R.string.collection_metadata_save_error))
             } finally {
                 loadingModel.setLoading(false)
             }
         }
+    }
+
+    /**
+     * Runs [navigate] while this screen is started. A Save that the server answers after the app was left resumes here
+     * with the fragment manager's state saved, where a pop or a replace throws and ends the app after the server took
+     * the Save. The navigation then waits for the screen to be shown again, so the user ends on the screen the Save was
+     * meant to reach. Starting clears the saved state before the fragments start (the minimum SDK stops before it
+     * saves), so the block runs with the state not saved. If the screen is destroyed first the wait is canceled with the
+     * coroutine, as it was before.
+     */
+    private suspend fun navigateWhenStarted(navigate: () -> Unit) {
+        lifecycle.withStarted(navigate)
     }
 
     private fun showCollectionSaveError(message: String) {
@@ -660,37 +919,57 @@ class EditCollectionFragment : Fragment() {
         lifecycleScope.launch {
             try {
                 val uid = withContext(Dispatchers.IO) {
-                    if (!identity.validate(applicationContext)) null else collectionMutationOverride?.invoke(
-                        applicationContext, identity, RuntimeCollectionMutation(name, description, color, isCreating))
+                    if (!identity.validate(applicationContext)) return@withContext null
+                    identity.withWriteAdmission(applicationContext) {
+                        collectionMutationOverride?.invoke(
+                            applicationContext, identity, RuntimeCollectionMutation(name, description, color, isCreating))
+                    }
                 }
                 if (uid == null || !identity.validate(applicationContext)) { activity?.finish(); return@launch }
                 val destination = CollectionLifecycleIdentity.existing(identity.account, identity.creationId, uid, identity.collectionType)
-                if (isCreating) parentFragmentManager.commit {
-                    replace(R.id.fragment_container, ViewCollectionFragment.newInstance(destination))
-                } else parentFragmentManager.popBackStack()
+                navigateWhenStarted {
+                    if (isCreating) parentFragmentManager.commit {
+                        replace(R.id.fragment_container, ViewCollectionFragment.newInstance(destination))
+                    } else parentFragmentManager.popBackStack()
+                }
             } finally {
                 loadingModel.setLoading(false)
             }
         }
     }
 
-    /** Revalidate immediately before the remote upload and local-cache mutation. */
+    /**
+     * Revalidate immediately before the remote upload and local-cache mutation. With [stoken], a sync token the caller
+     * read from the server before, the server takes the upload only while the collection is unchanged since then, and
+     * answers a conflict otherwise. Only the Notes branch of Delete passes one.
+     */
     private fun uploadCollection(
         identity: CollectionLifecycleIdentity,
         applicationContext: android.content.Context,
-        col: Collection
+        col: Collection,
+        stoken: String? = null,
     ): Boolean {
         if (!identity.validate(applicationContext)) return false
         val accountHolder = model.value!!
         if (identity.account != accountHolder.account) return false
         val etebaseLocalCache = accountHolder.etebaseLocalCache
         val colMgr = accountHolder.colMgr
-        colMgr.upload(col)
-        if (!identity.validate(applicationContext)) return false
-        synchronized(etebaseLocalCache) {
-            etebaseLocalCache.collectionSet(colMgr, col)
-        }
-        return true
+        val onScreen = if (col.isDeleted) cachedCollection.col else null
+        return identity.withWriteAdmission(applicationContext) {
+            if (stoken == null) colMgr.upload(col) else colMgr.upload(col, FetchOptions().stoken(stoken))
+            if (!identity.validate(applicationContext)) return@withWriteAdmission false
+            // The retained editor must know about a confirmed delete even if caching fails.
+            onScreen?.delete()
+            if (isCreating) draft.acknowledgeCreate(col.uid)
+            synchronized(etebaseLocalCache) {
+                try {
+                    etebaseLocalCache.collectionSet(colMgr, col)
+                } catch (e: java.io.IOException) {
+                    throw EtebaseException("The server accepted the change, but this device could not save it.")
+                }
+            }
+            true
+        } ?: false
     }
 
     companion object {
@@ -704,6 +983,16 @@ class EditCollectionFragment : Fragment() {
 }
 
 class CollectionDraftViewModel : ViewModel() {
+    // The IO upload can finish after rotation cancels navigation or before a failed cache reload.
+    // Keep the create destination, but fetch the now-existing collection on the next Save.
+    @Volatile private var createdUid: String? = null
+
+    internal fun needsCreate(isCreating: Boolean, uid: String) = isCreating && createdUid != uid
+
+    internal fun acknowledgeCreate(uid: String) {
+        createdUid = uid
+    }
+
     var name = ""
     var description: String? = null
     var color = 0

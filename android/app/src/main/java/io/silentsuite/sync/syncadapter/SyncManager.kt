@@ -30,6 +30,7 @@ import io.silentsuite.sync.resource.*
 import io.silentsuite.sync.ui.AccountsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.etebase.CollectionActivity
+import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.settings.AppPreferences
 import java.io.Closeable
 import java.io.FileNotFoundException
@@ -67,10 +68,27 @@ internal class UploadRun {
         accepted[uid]?.takeIf { it.etag == etag }?.isPending?.invoke() == true
 }
 
+/** Busy time can only be reported for a complete calendar upload within the server limit. */
+internal class CalendarUploadReport<T>(type: CollectionInfo.Type) {
+    private var changes = if (type == CollectionInfo.Type.CALENDAR) ArrayList<T>() else null
+
+    fun record(change: () -> T) {
+        val batch = changes ?: return
+        if (batch.size == SchedulingBusyAdd.MAX_CHANGED)
+            changes = null
+        else
+            batch.add(change())
+    }
+
+    fun complete(): List<T> = changes.orEmpty()
+}
+
 abstract class SyncManager<T: LocalResource<*>>
 constructor(protected val context: Context, protected val account: Account, protected val settings: AccountSettings, protected val extras: Bundle, protected val authority: String, protected val syncResult: SyncResult, journalUid: String, protected val serviceType: CollectionInfo.Type, accountName: String): Closeable {
 
-    private val accountCreationId = AccountManager.get(context)
+    // The session this sync authenticates with; a later 401 counts only while the row still holds it.
+    private val sessionUsed: String? = AccountManager.get(context).getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
+    protected val accountCreationId = AccountManager.get(context)
         .getUserData(account, AccountSettings.KEY_CREATION_ID)
         ?.takeIf { it.isNotBlank() }
 
@@ -80,6 +98,8 @@ constructor(protected val context: Context, protected val account: Account, prot
     protected var httpClient: HttpClient
 
     protected val etebaseLocalCache: EtebaseLocalCache
+    /** The session token the Etebase SDK sends, for owner API calls after an upload ([afterUpload]). */
+    internal val sessionToken = SessionTokenCapture()
     protected val etebase: com.etebase.client.Account
     protected val colMgr: CollectionManager
     protected val itemMgr: ItemManager
@@ -97,15 +117,21 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     private var remoteCTag: String? = null
 
-    /**
-     * Dirty and deleted resources. We need to save them so we safely ignore ones that were added after we started.
-     */
+    // Block uploads of skipped rows until their remote revisions have been applied.
+    private var blocked = emptySet<String>()
+    private val unresolved = mutableSetOf<String>()
+    protected val retryingItems get() = blocked.isNotEmpty()
+    private var retryOnly = false
+        private set
+
     private var localDeleted: List<T> = emptyList()
     private var uploads = UploadRun()
+    private lateinit var uploaded: CalendarUploadReport<Pair<Item, UploadedChange>>
 
     private class PushItem(
         val item: Item,
         val upload: UploadSnapshot?,
+        val base: UploadBase,
         val delete: (() -> Unit)? = null,
     )
     protected var localDirty: List<T> = LinkedList()
@@ -119,7 +145,8 @@ constructor(protected val context: Context, protected val account: Account, prot
         httpClient = HttpClient.Builder(context, settings).setForeground(false).build()
 
         etebaseLocalCache = EtebaseLocalCache.getInstance(context, accountName)
-        etebase = EtebaseLocalCache.getEtebase(context, httpClient.okHttpClient, settings)
+        etebase = EtebaseLocalCache.getEtebase(context,
+            httpClient.okHttpClient.newBuilder().addInterceptor(sessionToken).build(), settings)
         colMgr = etebase.collectionManager
         synchronized(etebaseLocalCache) {
             cachedCollection = etebaseLocalCache.collectionGet(colMgr, journalUid)!!
@@ -141,18 +168,22 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     fun performSync(): ProviderOutcome {
         uploads = UploadRun()
+        uploaded = CalendarUploadReport(serviceType)
         syncItemsTotal = 0
         syncItemsDeleted = 0
         syncItemsChanged = 0
 
         var syncPhase = R.string.sync_phase_prepare
         try {
+            SystemSyncPolicy.checkRun()
             Logger.log.info("Sync phase: " + context.getString(syncPhase))
+            specializedSync()?.let { return it }
             if (!prepare()) {
                 Logger.log.info("No reason to synchronize, aborting")
                 return ProviderOutcome.SKIPPED
             }
 
+            SystemSyncPolicy.checkRun()
             if (Thread.interrupted())
                 throw InterruptedException()
             syncPhase = R.string.sync_phase_prepare_fetch
@@ -164,11 +195,21 @@ constructor(protected val context: Context, protected val account: Account, prot
             val sharedToken = synchronized(etebaseLocalCache) {
                 etebaseLocalCache.collectionLoadStoken(cachedCollection.col.uid)
             }
-            replaying = replayFromStart(sharedToken)
+            blocked = when (serviceType) {
+                CollectionInfo.Type.CALENDAR, CollectionInfo.Type.ADDRESS_BOOK ->
+                    synchronized(etebaseLocalCache) { etebaseLocalCache.failedItems(cachedCollection.col.uid) }
+                else -> emptySet()
+            }
+            unresolved.clear()
+            unresolved.addAll(blocked)
+            val rebuild = replayFromStart(sharedToken)
+            retryOnly = retryingItems && !rebuild
+            replaying = rebuild || retryingItems
             var stoken = if (replaying) null else sharedToken
             // Push local changes
             var chunkPushItems: List<PushItem>
             do {
+                SystemSyncPolicy.checkRun()
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_prepare_local
@@ -176,21 +217,25 @@ constructor(protected val context: Context, protected val account: Account, prot
                 prepareLocal()
 
                 /* Create push items out of local changes. */
+                SystemSyncPolicy.checkRun()
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_create_local_entries
                 Logger.log.info("Sync phase: " + context.getString(syncPhase))
                 chunkPushItems = createPushItems()
 
+                SystemSyncPolicy.checkRun()
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_push_entries
                 Logger.log.info("Sync phase: " + context.getString(syncPhase))
                 pushItems(chunkPushItems)
             } while (chunkPushItems.size == MAX_PUSH)
+            uploaded.complete().takeIf { it.isNotEmpty() }?.let { afterUpload(it) }
 
             val paging = PagedListingGuard("item", stoken, PagedListingGuard.MAX_ITEM_PAGES)
             do {
+                SystemSyncPolicy.checkRun()
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_fetch_entries
@@ -200,14 +245,16 @@ constructor(protected val context: Context, protected val account: Account, prot
                     break
                 }
 
+                SystemSyncPolicy.checkRun()
                 if (Thread.interrupted())
                     throw InterruptedException()
                 syncPhase = R.string.sync_phase_apply_remote_entries
                 Logger.log.info("Sync phase: " + context.getString(syncPhase))
                 applyRemoteItems(itemList)
 
+                SystemSyncPolicy.checkRun()
                 stoken = itemList.stoken
-                if (stoken != null) {
+                if (stoken != null && unresolved.isEmpty() && !retryingItems) {
                     synchronized(etebaseLocalCache) {
                         etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, stoken)
                     }
@@ -216,14 +263,32 @@ constructor(protected val context: Context, protected val account: Account, prot
             } while (!itemList!!.isDone)
 
             /* Cleanup and finalize changes */
+            SystemSyncPolicy.checkRun()
             if (Thread.interrupted())
                 throw InterruptedException()
             syncPhase = R.string.sync_phase_post_processing
             Logger.log.info("Sync phase: " + context.getString(syncPhase))
+            if (unresolved.isNotEmpty()) {
+                synchronized(etebaseLocalCache) {
+                    for (uid in blocked - unresolved) etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, false)
+                }
+                syncResult.stats.numParseExceptions += unresolved.size.toLong()
+                val message = context.getString(R.string.sync_items_pending, unresolved.size)
+                notificationManager.setThrowable(IllegalArgumentException(message), authority)
+                notificationManager.setAccount(account, accountCreationId)
+                notificationManager.notify(syncErrorTitle, message, null, notificationManager.detailsIntent)
+                return ProviderOutcome.FAILURE
+            }
             postProcess()
+            SystemSyncPolicy.checkRun()
             if (Thread.interrupted())
                 throw InterruptedException()
             completeAppliedListing(itemList?.isDone, stoken, ::onListingCompleted)
+            // Keep the replay obligation through membership reconciliation and destination certification.
+            if (retryingItems && itemList?.isDone == true) synchronized(etebaseLocalCache) {
+                if (stoken != null) etebaseLocalCache.collectionSaveStoken(cachedCollection.col.uid, stoken)
+                for (uid in blocked) etebaseLocalCache.markFailed(cachedCollection.col.uid, uid, false)
+            }
 
             if (numDiscarded > 0) {
                 notifyDiscardedChange()
@@ -235,12 +300,17 @@ constructor(protected val context: Context, protected val account: Account, prot
         } catch (e: SSLHandshakeException) {
             syncResult.stats.numIoExceptions++
 
-            notificationManager.setThrowable(e)
-            notificationManager.setAccount(account, accountCreationId)
-            notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
+            // The adapter posts one client certificate notification for the whole attempt.
+            val alerts = ClientCertificateAlerts.current()
+            alerts?.record(LoginFailureMessagePolicy.clientCertificateAlert(e))
+            if (alerts?.current == null) {
+                notificationManager.setThrowable(e, authority)
+                notificationManager.setAccount(account, accountCreationId)
+                notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
+            }
             return ProviderOutcome.FAILURE
         } catch (e: FileNotFoundException) {
-            notificationManager.setThrowable(e)
+            notificationManager.setThrowable(e, authority)
             notificationManager.setAccount(account, accountCreationId)
             notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
             return ProviderOutcome.FAILURE
@@ -256,6 +326,8 @@ constructor(protected val context: Context, protected val account: Account, prot
             syncResult.stats.numIoExceptions++
             syncResult.delayUntil = Constants.DEFAULT_RETRY_DELAY
             return ProviderOutcome.FAILURE
+        } catch (_: StaleSyncRunException) {
+            return ProviderOutcome.CANCELLED
         } catch (e: InterruptedException) {
             // Restart sync if interrupted
             syncResult.fullSyncRequested = true
@@ -271,10 +343,11 @@ constructor(protected val context: Context, protected val account: Account, prot
                 syncResult.stats.numParseExceptions++
             }
 
-            notificationManager.setThrowable(e)
+            notificationManager.setThrowable(e, authority)
 
             val detailsIntent = notificationManager.detailsIntent
             notificationManager.setAccount(account, accountCreationId)
+            if (e is UnauthorizedException) notificationManager.setSessionUsed(account, sessionUsed)
             if (e !is UnauthorizedException) {
                 detailsIntent.putExtra(DebugInfoActivity.KEY_PHASE, syncPhase)
             }
@@ -283,7 +356,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             return ProviderOutcome.FAILURE
         } catch (e: OutOfMemoryError) {
             syncResult.stats.numParseExceptions++
-            notificationManager.setThrowable(e)
+            notificationManager.setThrowable(e, authority)
             notificationManager.setAccount(account, accountCreationId)
             notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
             return ProviderOutcome.FAILURE
@@ -315,12 +388,21 @@ constructor(protected val context: Context, protected val account: Account, prot
     }
 
     /**
+     * Called once for a complete, bounded calendar report, before it lists the server's changes.
+     * Must not throw or change sync state. Default: nothing.
+     */
+    internal open fun afterUpload(uploaded: List<Pair<Item, UploadedChange>>) {
+    }
+
+    /**
      * Prepares synchronization (for instance, allocates necessary resources).
      *
      * @return whether actual synchronization is required / can be made. true = synchronization
      * shall be continued, false = synchronization can be skipped
      */
     @Throws(ContactsStorageException::class, CalendarStorageException::class)
+    protected open fun specializedSync(): ProviderOutcome? = null
+
     protected open fun prepare(): Boolean {
         return true
     }
@@ -367,6 +449,7 @@ constructor(protected val context: Context, protected val account: Account, prot
         var i = 0
 
         for (item in items) {
+            SystemSyncPolicy.checkRun()
             if (Thread.interrupted()) {
                 throw InterruptedException()
             }
@@ -376,20 +459,39 @@ constructor(protected val context: Context, protected val account: Account, prot
             if (uploads.keepPending(item.uid, item.etag))
                 continue
 
+            if (item.uid in blocked && hasLocalChange(item)) continue
             if (keepsLocalChange(item)) {
                 // Neither applied nor cached: the cached copy stays the base of the local change's upload.
                 Logger.log.info("Keeping a local change over a server deletion for the next upload")
                 continue
             }
-            processItem(item)
+            try {
+                processItem(item)
+            } catch (e: Exception) {
+                if (serviceType != CollectionInfo.Type.CALENDAR && serviceType != CollectionInfo.Type.ADDRESS_BOOK) throw e
+                if (e !is InvalidRemoteItem && e !is at.bitfire.ical4android.ProviderRowTooLargeException &&
+                    e !is at.bitfire.vcard4android.ProviderRowTooLargeException) throw e
+                SystemSyncPolicy.checkRun()
+                synchronized(etebaseLocalCache) { etebaseLocalCache.markFailed(cachedCollection.col.uid, item.uid, true) }
+                unresolved.add(item.uid)
+                continue
+            }
             persistItem(item)
+            unresolved.remove(item.uid)
         }
     }
+
+    protected open fun hasLocalChange(item: Item): Boolean = false
+
+    protected fun canReuse(item: Item): Boolean = retryOnly && !item.isDeleted && item.uid !in blocked
 
     private fun pushItems(chunk: List<PushItem>) {
         if (chunk.isEmpty())
             return
+        SystemSyncPolicy.checkRun()
         itemMgr.batch(chunk.map { it.item }.toTypedArray())
+        // Finish bookkeeping for the batch already admitted, including confirmed deletions.
+        // Pausing waits for this adapter's lease before returning success.
 
         synchronized(etebaseLocalCache) {
             val colUid = cachedCollection.col.uid
@@ -404,6 +506,10 @@ constructor(protected val context: Context, protected val account: Account, prot
         for (pushed in chunk) {
             pushed.delete?.invoke()
             pushed.upload?.let { uploads.record(pushed.item.uid, pushed.item.etag, it) }
+            uploaded.record {
+                pushed.item to UploadedChange(pushed.item.uid,
+                    if (pushed.item.isDeleted) null else pushed.upload?.content, pushed.base)
+            }
         }
     }
 
@@ -413,20 +519,25 @@ constructor(protected val context: Context, protected val account: Account, prot
         item.meta = meta
     }
 
-    private fun prepareLocalItem(colUid: String, local: T): Item {
+    /** The item to upload for [local], and what that upload replaces on the server. */
+    private fun prepareLocalItem(colUid: String, local: T): Pair<Item, UploadBase> {
         val fileName = local.fileName
         val cacheItem = if (fileName != null) etebaseLocalCache.itemGet(itemMgr, colUid, fileName) else null
         // A new item whose upload was never confirmed: the server may have it or not. Uploading the
         // same item again (a batch does not check revisions) updates it or creates it, never a second one.
         val pending = if (cacheItem == null && fileName != null) etebaseLocalCache.pendingCreateLoad(colUid, fileName) else null
         val item: Item
+        val base: UploadBase
         if (cacheItem != null) {
             item = cacheItem.item
+            base = if (item.isDeleted) UploadBase.None else UploadBase.Content(cacheItem.content)
             itemUpdateMtime(item)
         } else if (pending != null) {
             item = itemMgr.cacheLoad(pending)
+            base = UploadBase.Unknown
             itemUpdateMtime(item)
         } else {
+            base = UploadBase.None
             val uid = local.uuid ?: UUID.randomUUID().toString()
             val meta = ItemMetadata()
             meta.name = uid
@@ -438,7 +549,7 @@ constructor(protected val context: Context, protected val account: Account, prot
             local.prepareForUpload(item.uid, uid)
         }
 
-        return item
+        return item to base
     }
 
     private fun createPushItems(): List<PushItem> {
@@ -447,17 +558,19 @@ constructor(protected val context: Context, protected val account: Account, prot
 
         synchronized(etebaseLocalCache) {
             for (local in localDeleted) {
-                val item = prepareLocalItem(colUid, local)
+                SystemSyncPolicy.checkRun()
+                val (item, base) = prepareLocalItem(colUid, local)
                 item.setContent(local.content)
                 item.delete()
-                result += PushItem(item, upload = null, delete = { local.delete() })
+                result += PushItem(item, upload = null, base = base, delete = { local.delete() })
 
                 if (result.size == MAX_PUSH)
                     return result
             }
 
             for (local in localDirty) {
-                val item = prepareLocalItem(colUid, local)
+                SystemSyncPolicy.checkRun()
+                val (item, base) = prepareLocalItem(colUid, local)
                 val upload = try {
                     local.captureUpload(item.uid)
                 } catch (e: Exception) {
@@ -465,7 +578,7 @@ constructor(protected val context: Context, protected val account: Account, prot
                     throw e
                 } ?: continue
                 item.setContent(upload.content)
-                result += PushItem(item, upload)
+                result += PushItem(item, upload, base)
 
                 if (result.size == MAX_PUSH)
                     return result
@@ -480,8 +593,8 @@ constructor(protected val context: Context, protected val account: Account, prot
     @Throws(CalendarStorageException::class, ContactsStorageException::class, FileNotFoundException::class)
     protected open fun prepareLocal() {
         localDeleted = processLocallyDeleted()
-        localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size)
-            .filterNot { local -> local.fileName?.let { it in uploads.deferred } == true }
+        localDirty = localCollection!!.findDirty(MAX_PUSH + uploads.deferred.size + blocked.size)
+            .filterNot { local -> local.fileName?.let { it in uploads.deferred || it in blocked } == true }
         // This is done after fetching the local dirty so all the ones we are using will be prepared
         prepareDirty()
     }
@@ -493,7 +606,7 @@ constructor(protected val context: Context, protected val account: Account, prot
      */
     @Throws(CalendarStorageException::class, ContactsStorageException::class)
     private fun processLocallyDeleted(): List<T> {
-        val localList = localCollection!!.findDeleted()
+        val localList = localCollection!!.findDeleted().filterNot { local -> local.fileName?.let { it in blocked } == true }
         val ret = ArrayList<T>(localList.size)
 
         val readOnly = discardsLocalChanges()
@@ -622,4 +735,21 @@ constructor(protected val context: Context, protected val account: Account, prot
 internal fun completeAppliedListing(done: Boolean?, token: String?, onComplete: (String?) -> Unit) {
     if (done == true)
         onComplete(token)
+}
+
+internal class InvalidRemoteItem : Exception()
+
+/** Only call with a reader over decrypted in-memory text. Provider and SDK failures stay fatal. */
+internal fun <T> decodeRemoteItem(read: () -> List<T>): T {
+    val parsed = try {
+        read()
+    } catch (e: Exception) {
+        when (e) {
+            is java.util.concurrent.CancellationException, is java.io.InterruptedIOException, is SecurityException -> throw e
+            is InvalidCalendarException, is net.fortuna.ical4j.data.ParserException,
+            is IOException, is RuntimeException -> throw InvalidRemoteItem()
+            else -> throw e
+        }
+    }
+    return parsed.firstOrNull() ?: throw InvalidRemoteItem()
 }

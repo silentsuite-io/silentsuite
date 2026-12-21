@@ -12,6 +12,7 @@ operator's disk, and if it leaves no temporary files behind when it does.
 from __future__ import annotations
 
 import io
+import json
 import os
 import re
 import subprocess
@@ -40,7 +41,7 @@ COMMIT = "a" * 40
 INDEX_DIGEST = "sha256:" + "1" * 64
 AMD64_DIGEST = "sha256:" + "2" * 64
 ARM64_DIGEST = "sha256:" + "3" * 64
-SERVER_IMAGE = f"ghcr.io/silent-suite/silentsuite-server@{INDEX_DIGEST}"
+SERVER_IMAGE = f"ghcr.io/silentsuite-io/silentsuite-server@{INDEX_DIGEST}"
 IDENTITY = ReleaseIdentity(TAG, COMMIT, INDEX_DIGEST, AMD64_DIGEST, ARM64_DIGEST)
 
 API = "https://api.github.com/repos/silent-suite/silentsuite"
@@ -374,6 +375,28 @@ def test_the_release_tag_is_confirmed_to_point_at_the_manifest_commit(workspace)
     assert f"confirmed to point at {COMMIT}" in result.stdout
 
 
+def test_large_release_metadata_does_not_break_on_an_early_match(workspace):
+    release = workspace["release"]
+    release.publish()
+    release.put(
+        f"{API}/releases/tags/{TAG}",
+        json.dumps(
+            {
+                "draft": False,
+                "tag_name": TAG,
+                "assets": [{"name": name} for name in release.assets],
+                "body": "Release notes. " * 4500,
+            },
+            indent=2,
+        ),
+    )
+
+    result = run_installer(workspace, "--version", TAG, "--stage-only", str(workspace["root"] / "staged"))
+
+    assert result.returncode == 0, result.stderr
+    assert "Broken pipe" not in result.stderr
+
+
 def test_a_manifest_naming_an_untagged_commit_is_rejected(workspace):
     workspace["release"].publish(
         compare='{\n  "status": "diverged",\n  "ahead_by": 3,\n  "behind_by": 1,\n  "total_commits": 3\n}\n'
@@ -454,6 +477,41 @@ def test_installation_verifies_the_registry_identity_before_writing_anything(wor
     assert result.returncode == 0, result.stderr
     docker_log = (workspace["fixtures"] / "docker.log").read_text()
     assert f"pull {SERVER_IMAGE}" in docker_log
+
+
+@pytest.mark.parametrize("namespace", ["silent-suite", "silentsuite-io"])
+def test_a_fresh_install_accepts_a_release_from_either_image_namespace(workspace, namespace):
+    repository = f"ghcr.io/{namespace}/silentsuite-server"
+    image = f"{repository}@{INDEX_DIGEST}"
+    release = workspace["release"]
+    release.manifest_text = re.sub(
+        r'"imageRepository": "[^"]+"', f'"imageRepository": "{repository}"', release.manifest_text,
+    )
+    release.publish()
+
+    result = run_installer(workspace, env={"SILENTSUITE_FAKE_REPO_DIGEST": image})
+
+    assert result.returncode == 0, result.stderr
+    assert f"SILENTSUITE_SERVER_IMAGE={image}\n" in (install_dir(workspace) / ".env").read_text()
+    assert f"pull {image}" in (workspace["fixtures"] / "docker.log").read_text()
+
+
+@pytest.mark.parametrize("repository", [
+    "ghcr.io/silentsuite/silentsuite-server",
+    "ghcr.io/silentsuite-io/silentsuite-web-selfhost",
+])
+def test_a_fresh_install_refuses_any_other_image_repository(workspace, repository):
+    release = workspace["release"]
+    release.manifest_text = re.sub(
+        r'"imageRepository": "[^"]+"', f'"imageRepository": "{repository}"', release.manifest_text,
+    )
+    release.publish()
+
+    result = run_installer(workspace, env={"SILENTSUITE_FAKE_REPO_DIGEST": f"{repository}@{INDEX_DIGEST}"})
+
+    assert result.returncode != 0
+    assert "image repository" in result.stderr
+    assert not install_dir(workspace).exists()
 
 
 def test_an_explicit_version_is_accepted(workspace):
@@ -597,7 +655,7 @@ def test_a_tampered_bundle_is_rejected(workspace):
         (lambda text: text.replace('"schemaVersion": 1', '"schemaVersion": 2'), "unsupported schema version"),
         (
             lambda text: text.replace(
-                '"imageRepository": "ghcr.io/silent-suite/silentsuite-server"',
+                '"imageRepository": "ghcr.io/silentsuite-io/silentsuite-server"',
                 '"imageRepository": "ghcr.io/attacker/silentsuite-server"',
             ),
             "image repository",
@@ -713,7 +771,7 @@ def test_a_missing_archive_member_stops_the_install(workspace):
     [
         ({"SILENTSUITE_FAKE_REVISION": "c" * 40}, "reports revision"),
         ({"SILENTSUITE_FAKE_PLATFORM": "linux/arm64"}, "is linux/arm64, expected linux/amd64"),
-        ({"SILENTSUITE_FAKE_REPO_DIGEST": "ghcr.io/silent-suite/silentsuite-server@sha256:" + "9" * 64}, "is not"),
+        ({"SILENTSUITE_FAKE_REPO_DIGEST": "ghcr.io/silentsuite-io/silentsuite-server@sha256:" + "9" * 64}, "is not"),
         ({"SILENTSUITE_FAKE_PULL_FAILS": "1"}, "could not pull"),
     ],
     ids=["wrong-revision", "wrong-architecture", "wrong-digest", "pull-fails"],
@@ -1447,10 +1505,14 @@ def test_installer_never_falls_back_to_branch_sources():
     assert 'echo "main"' not in source
 
 
-def test_installer_does_not_require_a_json_tool():
-    source = INSTALLER.read_text(encoding="utf-8")
-    assert not re.search(r"\bjq\b", source)
-    assert "python3 -c" not in source
+@pytest.mark.parametrize("stage_only", (False, True), ids=("install", "stage-only"))
+def test_normal_installer_does_not_call_a_json_tool(workspace, stage_only):
+    workspace["release"].publish()
+    write_stub(workspace["bin"], "jq", "#!/bin/bash\nexit 99\n")
+    write_stub(workspace["bin"], "python3", "#!/bin/bash\nexit 99\n")
+    args = ("--stage-only", str(workspace["root"] / "staged")) if stage_only else ()
+    result = run_installer(workspace, "--version", TAG, *args)
+    assert result.returncode == 0, result.stderr
 
 
 def test_installer_cleans_up_its_temporary_workspace_on_every_exit():
@@ -1465,3 +1527,47 @@ def test_installer_bundle_inventory_is_closed_in_both_directions():
     source = INSTALLER.read_text(encoding="utf-8")
     assert "does not contain the expected set of files" in source
     assert 'ACTUAL_MEMBERS" != "$EXPECTED_MEMBERS' in source
+
+
+def test_upgrade_publishers_and_transport_are_fixed_in_the_shipped_interface():
+    installer = INSTALLER.read_text(encoding="utf-8")
+    updater = (INSTALLER.parent / "update.sh").read_text(encoding="utf-8")
+    docs = [
+        INSTALLER.parent / "SELF-HOSTING.md",
+        ROOT / "apps" / "docs" / "self-hosting" / "updating.md",
+    ]
+
+    def assignments(source, name):
+        return re.findall(rf"(?m)^\s*(?:(?:readonly|export) )?{name}=(.+)$", source)
+
+    assert assignments(installer, "REPO") == [
+        '"silent-suite/silentsuite"',
+        '"silentsuite-io/silentsuite"',
+    ]
+    # Default, --verify-upgrade transferred, and a fresh install of an org-namespace release.
+    assert assignments(installer, "IMAGE_REPOSITORY") == [
+        '"ghcr.io/silent-suite/silentsuite-server"',
+        '"ghcr.io/silentsuite-io/silentsuite-server"',
+        '"ghcr.io/silentsuite-io/silentsuite-server"',
+    ]
+    assert assignments(installer, "DOWNLOAD_BASE") == [
+        '"https://github.com/${REPO}/releases/download/${VERSION}"',
+    ]
+    installed_code = "\n".join(line for line in installer.splitlines() if not line.lstrip().startswith("#"))
+    assert set(re.findall(r'\bcurl -fsSL "([^"]+)"', installed_code)) == {
+        "https://api.github.com/repos/${REPO}",
+        "https://api.github.com/repos/${REPO}/releases/tags/$1",
+        "https://api.github.com/repos/${REPO}/releases?per_page=20",
+        "$DOWNLOAD_BASE/$asset",
+        "https://api.github.com/repos/${REPO}/compare/${SOURCE_COMMIT}...${VERSION}",
+    }
+    assert set(re.findall(r"(?m)^\s+(--[\w-]+)(?:=\*)?\)", installed_code)) == {
+        "--verify-upgrade", "--version", "--stage-only",
+    }
+    assert set(re.findall(r"(?m)^\s+(--[\w-]+)\)", updater)) == {"--version", "--install-dir"}
+    for source in [installed_code, updater, *(path.read_text(encoding="utf-8") for path in docs)]:
+        assert not re.search(
+            r"--(?:publisher|repo(?:sitory)?|registry|api-(?:base|url)|endpoint)\b"
+            r"|\bSILENTSUITE_[A-Z_]*(?:PUBLISHER|REPO(?:SITORY)?|REGISTRY|API_(?:BASE|URL)|ENDPOINT)\b",
+            source,
+        )

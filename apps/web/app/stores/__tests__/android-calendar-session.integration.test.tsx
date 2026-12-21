@@ -12,9 +12,13 @@ import { SyncProvider } from '@/app/providers/sync-provider'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useAuthStore } from '../use-auth-store'
+import { setSessionScope } from '@/app/lib/session-scope'
+import { useCalendarListStore } from '../use-calendar-list-store'
+import { useLabelColorStore } from '../use-label-color-store'
 import { useCalendarStore } from '../use-calendar-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useSyncStore } from '../use-sync-store'
+import { publishAndroidPresentation } from '@/app/lib/android-presentation'
 
 const build = vi.hoisted(() => {
   vi.stubEnv('NEXT_PUBLIC_ANDROID_BUNDLE', 'true')
@@ -76,10 +80,17 @@ const remoteItems = ['event-a', 'event-b', 'ownerless'].map(item)
 const refresh = vi.fn()
 const exchange = vi.fn()
 const deleteSession = vi.fn()
+const syncLogout = vi.fn()
 const originalFetch = globalThis.fetch
 const offline = () => new TypeError('Failed to fetch')
 const billingUser = (overrides = {}) => ({ id: 'calendar-user', email, rememberDevice: true, ...overrides })
 const queueOwner = (accountFingerprint: string) => ({ accountEpoch: getAccountEpoch(), accountFingerprint })
+
+function listWithCalendars(calendars: unknown[]) {
+  return async (_account: unknown, types: string[]) => new Map(types.map(type => [
+    type, type === 'etebase.md.note' ? [] : type === 'etebase.vevent' ? calendars : [{ ...calendar, uid: type }],
+  ]))
+}
 
 beforeEach(async () => {
   build.android = true
@@ -100,6 +111,7 @@ beforeEach(async () => {
   refresh.mockReset().mockImplementation(async () => Response.json(billingUser()))
   exchange.mockReset().mockImplementation(async () => Response.json(billingUser()))
   deleteSession.mockReset().mockResolvedValue(new Response(null, { status: 204 }))
+  syncLogout.mockReset().mockResolvedValue(new Response(null, { status: 204 }))
   vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     if (url.endsWith('/auth/refresh')) return refresh()
@@ -107,15 +119,14 @@ beforeEach(async () => {
     if (url.endsWith('/auth/session')) return deleteSession()
     if (url.endsWith('/subscription')) return Promise.resolve(Response.json({ status: 'active' }))
     if (url.endsWith('/api/v1/billing/link-proof/')) return Promise.resolve(Response.json({ etebaseLinkProof: 'fixture-proof' }))
-    if (url.endsWith('/api/v1/authentication/logout/')) return Promise.resolve(new Response(null, { status: 204 }))
+    if (url.endsWith('/api/v1/authentication/logout/')) return syncLogout(input, init)
     return originalFetch(input, init)
   })
   sdk.logIn.mockReset().mockResolvedValue({ fingerprint: fingerprintA })
   sdk.saveSession.mockReset().mockImplementation(async ({ fingerprint }) => fingerprint)
-  sdk.restoreSession.mockReset().mockImplementation(async (_url, fingerprint) => ({ fingerprint, authToken: 'fixture-token' }))
+  sdk.restoreSession.mockReset().mockImplementation(async (_url, fingerprint) => ({ fingerprint, serverUrl: 'https://sync.example.test', authToken: 'fixture-token' }))
   sdk.getAccountFingerprint.mockReset().mockImplementation(({ fingerprint }) => fingerprint)
-  sdk.listCollections.mockReset().mockImplementation(async (_account, type: string) =>
-    type === 'etebase.md.note' ? [] : type === 'etebase.vevent' ? [calendar] : [{ ...calendar, uid: type }])
+  sdk.listCollections.mockReset().mockImplementation(listWithCalendars([calendar]))
   sdk.listItems.mockReset().mockImplementation(async (_account, collection) => ({
     items: collection.uid === calendar.uid ? remoteItems : [], done: true, stoken: null,
   }))
@@ -183,6 +194,89 @@ async function adoptOwnerlessDeletion(withNullFingerprint = false) {
 }
 
 describe('Android calendar session and offline deletions', () => {
+  it.each([{ email: 'changed@example.test' }, { etebasePrincipal: 'changed' }, { rememberDevice: false }])(
+    'rejects a stale unlock after a change to %o', async change => {
+      await useAuthStore.getState().restoreSession()
+      expect(useAuthStore.getState().user?.id).toBe('calendar-user')
+      sdk.logIn.mockImplementationOnce(async () => {
+        useAuthStore.setState({ user: { ...useAuthStore.getState().user!, ...change } })
+        return { fingerprint: fingerprintA }
+      })
+      await useAuthStore.getState().unlockEtebaseSession(email, 'fixture-password')
+      expect(await secureGet('etebase_session')).toBeNull()
+    },
+  )
+
+  it.each([true, false])('keeps only the same owner’s calendar preferences on cold restore (remembered %s)', async rememberDevice => {
+    const response = async () => Response.json(billingUser({ rememberDevice }))
+    exchange.mockImplementation(response)
+    refresh.mockImplementation(response)
+    await useAuthStore.getState().login(email, 'fixture-password', undefined, rememberDevice)
+    const lists = useCalendarListStore.getState()
+    lists.replaceCalendarsFromRemote(['a', 'z'].map(id => ({ id, name: id, color: '#ffffff', visible: true, accessLevel: 1 })))
+    lists.setDefaultCalendar('z')
+    lists.toggleVisibility('a')
+    useLabelColorStore.getState().setLabelColor('work', '#abcdef')
+    const storage = rememberDevice ? localStorage : sessionStorage
+    const keys = ['silentsuite-calendar-lists', 'silentsuite-label-colors']
+    const records = keys.map(key => JSON.parse(storage.getItem(key)!))
+    for (const owner of ['calendar-user', 'another-user', undefined]) {
+      useAuthStore.setState(useAuthStore.getInitialState())
+      setSessionScope(null)
+      keys.forEach((key, index) => storage.setItem(key, JSON.stringify({ ...records[index], owner })))
+      await useAuthStore.getState().restoreSession()
+      expect(useAuthStore.getState().user?.id).toBe('calendar-user')
+      const matched = owner === 'calendar-user'
+      expect(useCalendarListStore.getState().defaultCalendarId).toBe(matched ? 'z' : 'default')
+      expect(useCalendarListStore.getState().calendars[0]?.visible).toBe(!matched)
+      expect(useLabelColorStore.getState().colors).toEqual(matched ? { work: '#abcdef' } : {})
+    }
+    expect(records.map(record => record.owner)).toEqual(['calendar-user', 'calendar-user'])
+    await useAuthStore.getState().logout()
+    for (const key of keys) {
+      expect(localStorage.getItem(key)).toBeNull()
+      expect(sessionStorage.getItem(key)).toBeNull()
+    }
+  })
+
+  it('assigns stable calendar colours and a writable default without changing display order', async () => {
+    await login()
+    const calendars = [
+      { ...calendar, uid: '0', accessLevel: 0, getMeta: () => ({ color: '#10b981' }) },
+      { ...calendar, uid: 'z' }, { ...calendar, uid: 'a' },
+    ]
+    sdk.listCollections.mockImplementation(listWithCalendars(calendars))
+    await initializeVault()
+    const state = useCalendarListStore.getState()
+    expect(state.defaultCalendarId).toBe('a')
+    expect(state.calendars.map(c => [c.id, c.color])).toEqual([['0', '#10b981'], ['z', '#f59e0b'], ['a', '#3b82f6']])
+    state.setDefaultCalendar('z')
+    state.toggleVisibility('a')
+    state.replaceCalendarsFromRemote([...state.calendars].reverse())
+    expect(useCalendarListStore.getState().defaultCalendarId).toBe('z')
+    expect(useCalendarListStore.getState().calendars[0]?.visible).toBe(false)
+  })
+
+  it('unlocks tab-only tasks across a same-owner refresh during sign-in', async () => {
+    sessionStorage.setItem('silentsuite-hosted-validation-session', JSON.stringify({ userId: 'calendar-user', rememberDevice: false, validatedAt: Date.now() }))
+    refresh.mockImplementation(async () => Response.json(billingUser({ rememberDevice: false })))
+    await useAuthStore.getState().restoreSession()
+    expect(useAuthStore.getState().user?.id).toBe('calendar-user')
+    await useEtebaseStore.getState().initialize()
+    expect(useEtebaseStore.getState().restoreBlocked).toBe(true)
+    sdk.logIn.mockImplementationOnce(async () => {
+      expect(await useAuthStore.getState().refreshSession()).toBe(true)
+      return { fingerprint: fingerprintA }
+    })
+    await useAuthStore.getState().unlockEtebaseSession(email, 'fixture-password')
+    expect(useAuthStore.getState().error).toBeNull()
+    expect(await secureGet('etebase_session')).toBe(fingerprintA)
+    expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    await initializeVault()
+    expect(useEtebaseStore.getState().restoreBlocked).toBe(false)
+    expect(sdk.listCollections).toHaveBeenCalledWith(expect.anything(), expect.arrayContaining(['etebase.vtodo']), { pageTimeoutMs: 30_000 })
+  })
+
   it.each([401, 403, 400])('preserves an offline deletion when restore returns %s and replays it after signing back in', async (status) => {
     await login()
     await initializeVault()
@@ -264,6 +358,9 @@ describe('Android calendar session and offline deletions', () => {
     await waitFor(() => expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).not.toBeNull())
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+    expect(syncLogout).toHaveBeenCalledWith('https://sync.example.test/api/v1/authentication/logout/', expect.objectContaining({
+      headers: expect.objectContaining({ Authorization: 'Token fixture-token' }),
+    }))
     expect(calendarMounted).not.toHaveBeenCalled()
     expect(router.replace).toHaveBeenCalledWith('/login?returnTo=%2Fcalendar%2F')
     expect(await getAll(queueOwner(fingerprintA))).toEqual(queued)
@@ -318,9 +415,9 @@ describe('Android calendar session and offline deletions', () => {
   })
 })
 
-async function openLogoutWarning() {
+async function openLogoutWarning(menuLabel: string) {
   fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: menuLabel }))
   return screen.findByRole('dialog', { name: 'Log out with changes on this device?' })
 }
 
@@ -341,7 +438,7 @@ describe('Android calendar logout', () => {
     await initializeVault()
     await queueOfflineDeletion('event-b')
     renderWithIntl(<Header />)
-    const dialog = await openLogoutWarning()
+    const dialog = await openLogoutWarning('Sign out')
     expect(dialog).toHaveTextContent('1 change is only on this device.')
     return dialog
   }
@@ -357,11 +454,21 @@ describe('Android calendar logout', () => {
 
   it('syncs B before logging out and leaves A and ownerless records pending and untouched', async () => {
     const dialog = await openAsBWithBothAccountsPending()
+    const revocations: boolean[] = []
+    const port = Object.assign(new EventTarget(), {
+      postMessage(raw: string) {
+        const { operation, id, version } = JSON.parse(raw)
+        if (operation === 'revokeReminders') revocations.push(useAuthStore.getState().isAuthenticated)
+        port.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ version, id, ok: true }) }))
+      },
+    })
+    vi.stubGlobal('silentSuiteAndroidSettings', port)
     const earlierRecords = (await getAll()).filter((entry) => entry.accountFingerprint !== fingerprintB)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Sync now' }))
     await waitFor(() => expect(localStorage.getItem('silentsuite-hosted-auth-invalidated')).not.toBeNull())
     expect(useAuthStore.getState().isAuthenticated).toBe(false)
     expect(sdk.deleteItem).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ fingerprint: fingerprintB }), calendar, remoteItems[1])
+    expect(revocations).toEqual([true])
     expect(await getAll()).toEqual(earlierRecords)
   })
 
@@ -372,13 +479,43 @@ describe('Android calendar logout', () => {
     expect(sdk.deleteItem).not.toHaveBeenCalled()
   })
 
+  it('keeps other Android queue entries when login finishes an incomplete sign-out', async () => {
+    await adoptDeletion(fingerprintA, 'event-a')
+    await adoptOwnerlessDeletion(true)
+    await login(fingerprintB)
+    await initializeVault()
+    await queueOfflineDeletion('event-b')
+
+    const clear = IDBObjectStore.prototype.clear
+    let injected = false
+    const spy = vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementation(function (this: IDBObjectStore) {
+      const request = clear.call(this)
+      if (this.transaction.db.name === 'silentsuite-data-cache' && !injected) {
+        injected = true
+        request.addEventListener('success', () => this.transaction.abort())
+      }
+      return request
+    })
+    try { await useAuthStore.getState().logout() } finally { spy.mockRestore() }
+    expect(injected).toBe(true)
+    const generation = localStorage.getItem('silentsuite-logout-generation')
+    const marker = `silentsuite-device-signout-pending/${generation}`
+    expect(localStorage.getItem(marker)).toBe('1')
+    expect(await pendingItems()).toEqual(['event-a', 'ownerless'])
+
+    await login(fingerprintA)
+    expect(useAuthStore.getState().isAuthenticated).toBe(true)
+    expect(localStorage.getItem(marker)).toBeNull()
+    expect(await pendingItems()).toEqual(['event-a', 'ownerless'])
+  })
+
   it('clears nothing on confirmed Log out without a signed-in fingerprint', async () => {
     await adoptDeletion(fingerprintA, 'event-a')
     await adoptOwnerlessDeletion(true)
     await login()
     expect(useEtebaseStore.getState().accountFingerprint).toBeNull()
     renderWithIntl(<Header />)
-    expect(await openLogoutWarning()).toHaveTextContent('could not check for changes')
+    expect(await openLogoutWarning('Sign out')).toHaveTextContent('could not check for changes')
     await confirmLogout()
     expect(await pendingItems()).toEqual(['event-a', 'ownerless'])
   })
@@ -411,7 +548,7 @@ describe('hosted web session controls', () => {
     await adoptDeletion(fingerprintB, 'event-b')
     await adoptOwnerlessDeletion()
     renderWithIntl(<Header />)
-    await openLogoutWarning()
+    await openLogoutWarning('Log out')
     await confirmLogout()
     expect(await pendingItems()).toEqual([])
   })
@@ -423,5 +560,24 @@ describe('hosted web session controls', () => {
     renderWithIntl(<ProtectedRoute><h1>Calendar</h1></ProtectedRoute>)
     expect(screen.getByRole('heading', { name: 'Calendar' })).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+})
+
+describe('Android sync mode queue retention', () => {
+  it('keeps the queued Calendar deletion intact until Calendar becomes visible again', async () => {
+    await login()
+    await initializeVault()
+    await queueOfflineDeletion('event-a')
+    const before = await getAll()
+
+    publishAndroidPresentation({ calendar: false, tasks: true, contacts: true })
+    expect(await useSyncStore.getState().replayOfflineQueue()).toBe(0)
+    expect(sdk.deleteItem).not.toHaveBeenCalled()
+    expect(await getAll()).toEqual(before)
+
+    publishAndroidPresentation({ calendar: true, tasks: true, contacts: true })
+    expect(await useSyncStore.getState().replayOfflineQueue()).toBe(1)
+    expect(sdk.deleteItem).toHaveBeenCalledTimes(1)
+    expect(await pendingItems()).toEqual([])
   })
 })

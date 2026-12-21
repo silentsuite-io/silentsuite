@@ -24,6 +24,8 @@ RUN corepack enable && corepack prepare pnpm@10.34.9 --activate
 
 WORKDIR /app
 
+ENV NEXT_TELEMETRY_DISABLED=1
+
 ARG NEXT_PUBLIC_BILLING_API_URL=https://api.silentsuite.io
 ARG NEXT_PUBLIC_ETEBASE_SERVER_URL=https://server.silentsuite.io
 ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_51TAx8aPZr2w1sOdtvpdnjDy7I4P6zKxthjFpbdjwyxQA5HJaOCyIKA6Zg4nGG0ffjqnvtD9MdBut281pIqcyaBtt00WOqXFXWL
@@ -65,10 +67,27 @@ RUN rm -f ./apps/web/public/sw.js.map \
     ./apps/web/public/workbox-5194662c.js.map \
     ./apps/web/public/fallback-ce627215c0e4a9af.js.map
 
+# The pinned node:22-alpine3.24 base ships BusyBox 1.37.0-r31. Upgrade the BusyBox
+# family offline from signed Alpine v3.24 packages, as Dockerfile.server does:
+# r35 fixes CVE-2026-124747 on both architectures.
+FROM scratch AS web-alpine-apks
+ADD --checksum=sha256:a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r35.apk /amd64/busybox.apk
+ADD --checksum=sha256:be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r35.apk /amd64/busybox-binsh.apk
+ADD --checksum=sha256:80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r35.apk /amd64/ssl_client.apk
+ADD --checksum=sha256:98d432c13f7dfcfa0e8d2c5d7e10a4f7a8d82149fb29cf22ca717b94fd96c6c9 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-1.37.0-r35.apk /arm64/busybox.apk
+ADD --checksum=sha256:85d13cc9ae34f3d91be5faa35887691a8297cc88df1c0cafde5a9ee10850b238 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-binsh-1.37.0-r35.apk /arm64/busybox-binsh.apk
+ADD --checksum=sha256:f4b4e14d4497ae214c77ecd3b2a0715819f00dcd4034d6a41cc7a0273a3c7349 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/ssl_client-1.37.0-r35.apk /arm64/ssl_client.apk
+
 # ---- Production stage ----
 FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS runner
 
 WORKDIR /app
+
+ARG TARGETARCH
+RUN --network=none --mount=type=bind,from=web-alpine-apks,source=/,target=/mnt/apks \
+    apk add --no-network --repositories-file /dev/null \
+    "/mnt/apks/${TARGETARCH}/busybox.apk" "/mnt/apks/${TARGETARCH}/busybox-binsh.apk" \
+    "/mnt/apks/${TARGETARCH}/ssl_client.apk"
 
 ARG VCS_REF
 LABEL org.opencontainers.image.revision=$VCS_REF

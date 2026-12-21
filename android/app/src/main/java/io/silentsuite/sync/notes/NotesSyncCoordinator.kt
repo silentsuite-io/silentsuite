@@ -68,6 +68,14 @@ object NotesSyncCoordinator {
         forceRefresh: Boolean = false,
     ): NotesSyncPolicy.Decision {
         require(creationId.isNotBlank()) { "Notes sync needs the exact account generation" }
+        val admission = NativeNotesCustody.acquire(context, account, creationId) ?: return NotesSyncPolicy.Decision.DROPPED
+        return admission.use { enqueue(context, account, creationId, trigger, requestId, forceRefresh) }
+    }
+
+    private fun enqueue(
+        context: Context, account: Account, creationId: String, trigger: NotesSyncPolicy.Trigger,
+        requestId: String?, forceRefresh: Boolean,
+    ): NotesSyncPolicy.Decision {
         val identity = ExactAccountIdentity(account.type, account.name, creationId)
         val decision: NotesSyncPolicy.Decision
         synchronized(lock) {
@@ -94,15 +102,22 @@ object NotesSyncCoordinator {
         slots[identity]?.state == NotesSyncPolicy.State.PENDING
     }
 
-    fun cancel(identity: ExactAccountIdentity) {
+    /**
+     * Cancels the identity's run and the run queued after it. Returns the slot it removed, read under the lock as it
+     * was removed, or null: a caller that asks again for what it canceled ([NotesSyncPolicy.resume]) learns from it
+     * whether the user started that run or the one queued after it, and whether either owed a forced refresh.
+     */
+    fun cancel(identity: ExactAccountIdentity): NotesSyncPolicy.Slot? {
         val future: Future<*>?
+        val canceled: NotesSyncPolicy.Slot?
         synchronized(lock) {
             future = futures.remove(identity)
-            slots.remove(identity)
+            canceled = slots.remove(identity)
             runs.remove(identity)
         }
         future?.cancel(true)
         notify(identity)
+        return canceled
     }
 
     /** Sign-out only knows the account row; stop every generation that shares its name. */
@@ -164,12 +179,15 @@ object NotesSyncCoordinator {
         notify(identity)
         var listedCollections = false
         try {
-            val override = runnerOverride
-            listedCollections = if (override != null) {
-                override(appContext, account, identity.creationId, request)
-                true
-            } else {
-                NotesSyncRunner.run(appContext, account, identity.creationId, request)
+            val admission = NativeNotesCustody.acquire(appContext, account, identity.creationId) ?: return
+            admission.use {
+                val override = runnerOverride
+                listedCollections = if (override != null) {
+                    override(appContext, account, identity.creationId, request)
+                    true
+                } else {
+                    NotesSyncRunner.run(appContext, account, identity.creationId, request)
+                }
             }
         } catch (e: Throwable) {
             // The runner records its own outcomes; anything escaping it must not kill the executor.
@@ -194,6 +212,7 @@ object NotesSyncCoordinator {
             }
             Thread.interrupted() // clear a cancellation flag before the worker thread is reused
             notify(identity)
+            io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(appContext)
         }
     }
 

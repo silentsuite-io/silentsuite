@@ -19,6 +19,7 @@ import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.notes.edit.UnsyncedNotes
 import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.ui.webapp.WebCalendar
 import io.silentsuite.sync.utils.AndroidCompat
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +81,8 @@ internal class AndroidCurrentAccountSignOut(
         return CurrentAccountSignOutSnapshot(main, children, AccountSwitcherPolicy.ordered(siblings))
     }
 
+    override fun allowsWebCalendarRemoval(main: ExactAccountIdentity) = WebCalendar.get().allowsRemoval(main)
+
     override fun cancelSync(identity: Pair<String, String>) {
         ContentResolver.cancelSync(Account(identity.second, identity.first), null)
         // The in-app Notes job has no authority; stop it at the same account-name boundary.
@@ -96,7 +99,18 @@ internal class AndroidCurrentAccountSignOut(
             callback(false)
             return
         }
-        AndroidCompat.removeAccount(manager, row, NotesRemovalNotice.clearAfter(context, callback))
+        // Explicit removal pauses renewal and ends the session only after this generation is gone.
+        AndroidCompat.removeAccount(manager, row, main.creationId, NotesRemovalNotice.clearAfter(context, callback))
+    }
+
+    override fun announceLateOutcome(main: ExactAccountIdentity) {
+        val app = context.applicationContext
+        io.silentsuite.sync.DepartingSession.announceLate(main, { android.os.Handler(android.os.Looper.getMainLooper()).post(it) }) {
+            // The same messages as at completion: retried, or not confirmed with nothing stored to retry.
+            val text = if (it == io.silentsuite.sync.DepartingSession.Outcome.RETRYING) io.silentsuite.sync.R.string.server_sign_out_retries
+                else io.silentsuite.sync.R.string.device_sign_out_sessions_unverified
+            android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun mainGenerationAbsent(main: ExactAccountIdentity): Boolean {
@@ -117,6 +131,10 @@ internal class AndroidCurrentAccountSignOut(
     }
 
     override fun clearStatus(main: ExactAccountIdentity) = runCatching { statusCleanup.clear(main) }.getOrDefault(false)
+
+    override fun stopBackgroundRefresh() {
+        io.silentsuite.sync.ui.webapp.BackgroundRefresh.set(context.applicationContext, false)
+    }
 
     private fun pendingNotes(main: ExactAccountIdentity) =
         PendingNotesStore.forIdentity(context, main.type, main.name, main.creationId)
@@ -207,7 +225,7 @@ class CurrentAccountSignOutViewModel(application: Application) : AndroidViewMode
         }
     }
 
-    fun initialize(account: Account, creationId: String) {
+    internal fun initialize(account: Account, creationId: String, device: CurrentAccountSignOutCoordinator.DeviceSeams? = null) {
         val identity = ExactAccountIdentity(account.type, account.name, creationId)
         if (exactAccount == identity) return
         check(exactAccount == null) { "Sign-out owner cannot change exact account" }
@@ -217,6 +235,7 @@ class CurrentAccountSignOutViewModel(application: Application) : AndroidViewMode
             seamsFactory?.invoke(appContext, account, creationId)
                 ?: AndroidCurrentAccountSignOut(appContext, account, creationId),
             offMain,
+            device,
         ) { mutableState.postValue(it) }
     }
 
@@ -224,7 +243,8 @@ class CurrentAccountSignOutViewModel(application: Application) : AndroidViewMode
         exactAccount == ExactAccountIdentity(account.type, account.name, creationId)
 
     fun hasStarted() = coordinator?.state?.let {
-        it !is CurrentAccountSignOutState.Idle && it !is CurrentAccountSignOutState.Refused
+        it !is CurrentAccountSignOutState.Idle && it !is CurrentAccountSignOutState.Refused &&
+            it !is CurrentAccountSignOutState.WebCalendarBlocked
     } == true
 
     fun ownsCurrentGeneration() = exactAccount?.let { identity ->
@@ -263,6 +283,11 @@ class CurrentAccountSignOutViewModel(application: Application) : AndroidViewMode
     }
 
     internal fun acknowledgeRefusal() { coordinator?.acknowledgeRefusal() }
+
+    /** Device sign-out: the one native confirmation, for what the question showed (keys null: unknown). */
+    internal fun confirmDevice(notes: UnsyncedNotes, keys: Set<String>?) {
+        exactAccount?.let { coordinator?.confirmDevice(it, notes, keys) }
+    }
 
     /** A step in flight still uses the seams, so they are closed only once the last one ends. */
     override fun onCleared() {

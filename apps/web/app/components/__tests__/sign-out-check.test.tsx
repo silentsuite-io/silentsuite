@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { act, fireEvent, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * Node's realm for bytes, encoders and crypto, as the pinned SDK and libsodium
@@ -68,6 +68,7 @@ import { getHeldNoteDraft, holdNoteDraft, resetNoteLifecycle, settleNoteTextForC
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { FINGERPRINT, deleteDatabase, queueGuard } from '@/app/stores/__tests__/web744-sdk-fixture'
+import { installBroadcastChannels, installNamedLocks, type BroadcastChannels, type NamedLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 
 const mounted: { unmount: () => void }[] = []
 
@@ -115,8 +116,32 @@ function heldRecord(itemUid: string) {
 
 const dialog = () => ui().queryByRole('dialog')
 
+/** Another tab of this browser, with its own copy of the module that answers for its note text. */
+async function openOtherTab() {
+  vi.resetModules()
+  const otherTab = await import('@/app/lib/note-text-in-other-tabs')
+  const noteIds = new Set<string>()
+  return {
+    /** The other tab has (or no longer has) unsaved text in `id`. */
+    setNoteText(id: string, has: boolean) {
+      if (has) noteIds.add(id)
+      else noteIds.delete(id)
+      otherTab.noteTextInPageChanged(() => noteIds)
+    },
+  }
+}
+
 describe('#1113 D1 Log out counts changes only on this device first', () => {
   let logout: ReturnType<typeof vi.fn>
+  // Web Locks and BroadcastChannel as a browser has them, the same on every Node version:
+  // Node 24.5 and later has its own Web Locks, and Node's BroadcastChannel reaches other workers.
+  let locks: NamedLocks
+  let channels: BroadcastChannels
+
+  beforeAll(() => {
+    locks = installNamedLocks()
+    channels = installBroadcastChannels()
+  })
 
   beforeEach(async () => {
     await resetOfflineQueue()
@@ -135,6 +160,8 @@ describe('#1113 D1 Log out counts changes only on this device first', () => {
   })
 
   afterAll(() => {
+    channels.restore()
+    locks.restore()
     harness.restore()
   })
 
@@ -310,4 +337,36 @@ describe('#1113 D1 Log out counts changes only on this device first', () => {
     expect(logout).not.toHaveBeenCalled()
     expect(ui().getAllByText('1 change is only on this device. Logging out deletes it.').length).toBeGreaterThan(0)
   })
+
+  // Last: it loads another copy of the modules (vi.resetModules), which later tests must not get.
+  // Its six settle() calls wait on 120 timers of 5 ms, about 15.6 ms each on Windows: about 2 seconds
+  // alone. Under the whole web suite it took up to 5 seconds, once past Vitest's 5 second default.
+  it('asks again at Log out and delete when another tab has note text the user was not shown', async () => {
+    expect(await heldRecord('note-a')).toBe(true)
+    const otherTab = await openOtherTab()
+    renderHeader()
+    await clickLogOut()
+    fireEvent.click(ui().getByRole('button', { name: 'Log out and delete' }))
+    await settle()
+    expect(ui().getAllByText(/^1 change that is only on this device will be deleted/).length).toBeGreaterThan(0)
+
+    try {
+      // Typing in another tab after the user agreed: only that tab's page holds it.
+      otherTab.setNoteText('note-b', true)
+      await settle()
+      expect(locks.held()).toHaveLength(1)
+      fireEvent.click(ui().getByRole('button', { name: 'Delete and log out' }))
+      await settle()
+
+      expect(logout).not.toHaveBeenCalled()
+      expect(ui().getAllByText(/^2 changes that are only on this device will be deleted/).length).toBeGreaterThan(0)
+      fireEvent.click(ui().getByRole('button', { name: 'Delete and log out' }))
+      await settle()
+      expect(logout).toHaveBeenCalledTimes(1)
+    } finally {
+      otherTab.setNoteText('note-b', false)
+      await settle()
+    }
+    expect(locks.held()).toEqual([])
+  }, 15_000)
 })

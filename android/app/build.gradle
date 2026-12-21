@@ -23,14 +23,18 @@ android {
         minSdkVersion 29
         targetSdkVersion 36
 
-        versionCode 40
-        versionName "0.5.23-beta"
+        versionCode 44
+        versionName "0.5.27-beta"
 
         buildConfigField "boolean", "customCerts", "true"
     }
 
+    // Keep both picker languages available offline on Play installs, including Android 10–12.
+    bundle.language.enableSplit = false
+
     buildTypes {
         debug {
+            buildConfigField 'boolean', 'ALLOW_BUNDLED_WEB_HOME', 'true'
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.txt', 'proguard-debug-test-rules.pro'
             testProguardFile 'proguard-rules.txt'
@@ -48,6 +52,8 @@ android {
             }
         }
         release {
+            // Web home ships in release builds; users opt in under Settings > Experimental (off by default).
+            buildConfigField 'boolean', 'ALLOW_BUNDLED_WEB_HOME', 'true'
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.txt'
             testProguardFile 'proguard-rules.txt'
@@ -70,10 +76,11 @@ android {
         includeInBundle = false
     }
 
-    // Debug builds carry the bundled web app when it has been built
-    // (apps/web/android-bundle/build.mjs writes it there); release builds never do.
+    // Both variants use the same generated assets. Debug can build without
+    // them, while release checks the stamp before Android merges its assets.
     sourceSets {
         debug.assets.srcDirs += rootProject.file('../apps/web/android-bundle/dist')
+        release.assets.srcDirs += rootProject.file('../apps/web/android-bundle/dist')
     }
 
 
@@ -131,6 +138,31 @@ android {
         baseline file('lint-baseline.xml')
         disable 'GoogleAppIndexingWarning', 'GradleDependency', 'GradleDynamicVersion', 'IconColors', 'IconLauncherShape', 'IconMissingDensityFolder', 'ImpliedQuantity', 'MissingQuantity', 'MissingTranslation', 'ExtraTranslation', 'Recycle', 'RtlEnabled', 'RtlHardcoded', 'Typos', 'RestrictedApi'
     }
+}
+
+def webBundleRoot = rootProject.projectDir.parentFile
+def verifyReleaseWebBundle = tasks.register('verifyReleaseWebBundle') {
+    doLast {
+        def manifest = new File(webBundleRoot, 'apps/web/android-bundle/dist/webapp/manifest.json')
+        if (!manifest.isFile()) {
+            throw new GradleException('Build the release web bundle from the repository root with bash android/scripts/build-web-bundle.sh')
+        }
+        def stamp = providers.exec {
+            workingDir webBundleRoot
+            commandLine 'bash', 'android/scripts/web-bundle-inputs.sh'
+        }.standardOutput.asText.get().trim()
+        def metadata = new groovy.json.JsonSlurper().parse(manifest)
+        if (stamp != metadata.inputStamp) {
+            throw new GradleException('The release web bundle is stale. Run bash android/scripts/build-web-bundle.sh from the repository root.')
+        }
+        def assets = metadata.files?.values()*.asset
+        if (!assets || assets.any { !(it ==~ /files\/[0-9a-f]{64}\.[a-z0-9]+/) || !new File(manifest.parentFile, it).isFile() }) {
+            throw new GradleException('The release web bundle is incomplete. Run bash android/scripts/build-web-bundle.sh from the repository root.')
+        }
+    }
+}
+tasks.matching { it.name == 'mergeReleaseAssets' }.configureEach {
+    dependsOn verifyReleaseWebBundle
 }
 
 // Only the minified debug variant that is exercised by instrumentation tests may inherit
@@ -218,6 +250,17 @@ dependencies {
     implementation 'org.apache.commons:commons-lang3:3.8.1'
 
     implementation 'com.github.cachapa:ExpandableLayout:2.9.2'
+
+    // The Notes reading view's Markdown parser (BSD-2-Clause, no dependencies of its own), with the GFM tables, task
+    // list and strikethrough extensions. The app's own code turns the parsed nodes into views and applies the Notes
+    // Markdown profile's link, image and raw HTML rules; none of the library's renderers is used. 0.32.0 fixed an
+    // Android incompatibility with a minSdk below 30.
+    def commonmarkVersion = '0.32.0'
+    implementation "org.commonmark:commonmark:$commonmarkVersion"
+    implementation "org.commonmark:commonmark-ext-gfm-tables:$commonmarkVersion"
+    implementation "org.commonmark:commonmark-ext-gfm-strikethrough:$commonmarkVersion"
+    implementation "org.commonmark:commonmark-ext-task-list-items:$commonmarkVersion"
+
     implementation project(':cert4android')
     implementation project(':ical4android')
     implementation project(':vcard4android')
@@ -228,13 +271,13 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:${androidX.testExtJunit}"
     androidTestImplementation 'junit:junit:4.13.2'
     androidTestImplementation "com.squareup.okhttp3:mockwebserver:$okhttp3Version"
+    androidTestImplementation "com.squareup.okhttp3:okhttp-tls:$okhttp3Version"
     // UIAutomator for store screenshot capture instrumentation tests
     androidTestImplementation "androidx.test.uiautomator:uiautomator:${androidX.uiAutomator}"
     androidTestImplementation "androidx.test.espresso:espresso-core:${androidX.espresso}"
     androidTestImplementation 'net.sf.kxml:kxml2:2.3.0'
-    // Debug builds only: separate web storage profiles for the bundled web app screen
-    // (ui/webapp/WebAppActivity). Release builds do not carry this library.
-    debugImplementation 'androidx.webkit:webkit:1.11.0'
+    // Separate WebView storage profiles for the bundled web app in both variants.
+    implementation 'androidx.webkit:webkit:1.11.0'
 
     testImplementation 'junit:junit:4.13.2'
     // JSON parser for ProblemReport assertions only; nothing in the APK uses Gson.

@@ -69,8 +69,8 @@ describe('StartOS package manifest', () => {
 
   it('uses released SilentSuite images whose tag equals the package upstream version', () => {
     const tag = `v${upstreamVersion()}`
-    expect(imageRef('serverImage')).toMatch(new RegExp(`^ghcr\\.io/silent-suite/silentsuite-server:${tag}@`))
-    expect(imageRef('webImage')).toMatch(new RegExp(`^ghcr\\.io/silent-suite/silentsuite-web-selfhost:${tag}@`))
+    expect(imageRef('serverImage')).toMatch(new RegExp(`^ghcr\\.io/silentsuite-io/silentsuite-server:${tag}@`))
+    expect(imageRef('webImage')).toMatch(new RegExp(`^ghcr\\.io/silentsuite-io/silentsuite-web-selfhost:${tag}@`))
     expect(imageRef('postgresImage')).toMatch(/^postgres:16\.\d+-alpine@/)
   })
 
@@ -83,7 +83,7 @@ describe('StartOS package manifest', () => {
   it('links the package from the bundled guide by repository URL', () => {
     const guide = read('self-host/SELF-HOSTING.md')
     expect(guide).not.toMatch(/\]\(\.\/startos/)
-    expect(guide).toContain('https://github.com/silent-suite/silentsuite/tree/main/self-host/startos')
+    expect(guide).toContain('https://github.com/silentsuite-io/silentsuite/tree/main/self-host/startos')
   })
 
   it('names the license and keeps descriptions within the store limits', () => {
@@ -244,6 +244,8 @@ describe('StartOS package runtime wiring', () => {
       'CORS_ALLOWED_ORIGINS',
       'ETEBASE_SECURE_SSL_REDIRECT',
       'TRUSTED_PROXY_IPS',
+      'ETEBASE_MFA_ENROLLMENT_ENABLED',
+      'ETEBASE_MFA_ENCRYPTION_KEY',
     ]
     const block = main().slice(main().indexOf("addDaemon('server'"), main().indexOf("addDaemon('web'"))
     const packageNames = [...block.matchAll(/^\s+([A-Z][A-Z0-9_]+):/gm)].map((m) => m[1])
@@ -251,6 +253,8 @@ describe('StartOS package runtime wiring', () => {
     for (const name of names) expect(smoke()).toContain(`-e ${name}=`)
     expect(block).toContain("ETEBASE_DISABLE_DJANGO_ADMIN: 'true'")
     expect(block).toContain("TRUSTED_PROXY_IPS: '127.0.0.1'")
+    expect(block).toContain("ETEBASE_MFA_ENROLLMENT_ENABLED: 'false'")
+    expect(block).toContain("ETEBASE_MFA_ENCRYPTION_KEY: ''")
   })
 
   it('reuses the Umbrel bootstrap scripts with only the loopback database host changed', () => {

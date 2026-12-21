@@ -1,3 +1,5 @@
+import { isReferralCode } from './hosted-referrals'
+
 /**
  * Closed public client for Billing's annual-only v2 contract.  Prices, class,
  * promotions, terms and provider authority are intentionally never inferred
@@ -30,7 +32,12 @@ export interface AnnualOffer {
   expiresAt: string
 }
 
-export interface AnnualOfferResponse { contractVersion: 2; requestId: string; offer: AnnualOffer }
+export interface ReferralBenefit {
+  referralDays?: 0 | 30
+  referralEntitlementEndsAt?: string
+}
+
+export interface AnnualOfferResponse extends ReferralBenefit { contractVersion: 2; requestId: string; offer: AnnualOffer; premiumUpfront?: true }
 
 export interface AnnualDisclosure {
   kind: 'no_auto_charge' | 'card_trial' | 'charge_now' | 'prepaid'
@@ -45,7 +52,7 @@ export interface AnnualDisclosure {
   cancelByInclusive: false
   autoRenew: boolean
   prepaid: boolean
-  refundWindowDays: 30 | null
+  refundWindowDays: 14 | 30 | null
   bonusDays: 0 | 14
   periodEndRule: 'activation_plus_trial' | 'first_charge_plus_1_utc_calendar_year' | 'confirmation_plus_1_utc_calendar_year' | 'confirmation_bonus_then_1_utc_calendar_year' | 'account_confirmation_rules_v1'
   renewalAt: string | null
@@ -64,14 +71,14 @@ export interface AccountAnnualOffer {
 /** Activation returned terms other than the ones shown before the choice. */
 export class AccountTermsUnavailableError extends Error {}
 
-export interface AnnualCheckoutActivation {
+export interface AnnualCheckoutActivation extends ReferralBenefit {
   contractVersion: 2
   checkoutIntentToken: string
   expiresAt: string
   disclosure: AnnualDisclosure
 }
 
-export interface EmailOwnership { contractVersion: 2; emailOwnershipToken: string; expiresAt: string }
+export interface EmailOwnership extends ReferralBenefit { contractVersion: 2; emailOwnershipToken: string; expiresAt: string }
 
 export interface AnnualSelectionRelease { contractVersion: 2; requestId: string; checkoutIntentJti: string; state: 'released' }
 
@@ -89,7 +96,7 @@ export type AnonymousPaymentSessionRecovery = {
   // correlation. The local capability proves the recovery request instead.
   state: 'open' | 'confirmed' | 'closed' | 'released'
   release?: { requestKey: string; provider: AnnualProvider; providerObjectId: string | null }
-  continuation?: { requestKey: string; provider: AnnualProvider; providerObjectId: string; disclosure: AnnualDisclosure; clientSecret?: string; checkoutUrl?: string }
+  continuation?: ReferralBenefit & { requestKey: string; provider: AnnualProvider; providerObjectId: string; disclosure: AnnualDisclosure; clientSecret?: string; checkoutUrl?: string }
   flow: { provider: AnnualProvider; status: string } | null
 }
 
@@ -151,6 +158,25 @@ function hasExactKeys(value: Record<string, unknown>, keys: string[]) {
 function isUtcTimestamp(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(value) && !Number.isNaN(Date.parse(value))
 }
+/** These are Billing's presentation fields, separate from the signed annual disclosure. */
+export function readReferralBenefit(value: Record<string, unknown>, allowEndDate = false): ReferralBenefit | null {
+  const benefit: ReferralBenefit = {}
+  if ('referralDays' in value) {
+    if (value.referralDays !== 0 && value.referralDays !== 30) return null
+    benefit.referralDays = value.referralDays
+  }
+  if ('referralEntitlementEndsAt' in value) {
+    if (!allowEndDate || benefit.referralDays !== 30 || !isUtcTimestamp(value.referralEntitlementEndsAt)) return null
+    benefit.referralEntitlementEndsAt = value.referralEntitlementEndsAt
+  }
+  return benefit
+}
+
+function hasReferralResponseKeys(value: Record<string, unknown>, keys: string[], allowEndDate = false) {
+  const benefit = readReferralBenefit(value, allowEndDate)
+  return benefit !== null && hasExactKeys(value, [...keys, ...Object.keys(benefit)])
+}
+
 function isNullableTimestamp(value: unknown): value is string | null { return value === null || isUtcTimestamp(value) }
 function isUuid(value: unknown): value is string { return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value) }
 function isRecoveryToken(value: unknown): value is string { return typeof value === 'string' && /^[A-Za-z0-9_-]{43,128}$/.test(value) }
@@ -207,7 +233,7 @@ function sameProviders(value: unknown, expected: AnnualProvider[]): value is Ann
 }
 
 export function assertAnnualOfferResponse(value: unknown): asserts value is AnnualOfferResponse {
-  if (!isObject(value) || !hasExactKeys(value, ['contractVersion', 'requestId', 'offer']) || value.contractVersion !== 2 || !isUuid(value.requestId) || !isObject(value.offer)) throw new Error('Billing did not return a valid annual offer')
+  if (!isObject(value) || !hasReferralResponseKeys(value, ['contractVersion', 'requestId', 'offer', ...(value.premiumUpfront === true ? ['premiumUpfront'] : [])]) || value.contractVersion !== 2 || !isUuid(value.requestId) || !isObject(value.offer)) throw new Error('Billing did not return a valid annual offer')
   const offer = value.offer
   if (!hasExactKeys(offer, ['planId', 'customerClass', 'billingInterval', 'annualAmountMinor', 'monthlyEquivalentMinor', 'currency', 'providers', 'offerRevision', 'offerToken', 'expiresAt'])) throw new Error('Billing did not return a canonical annual offer')
   const early = offer.planId === 'early_annual' && offer.customerClass === 'early' && offer.annualAmountMinor === 3600 && offer.monthlyEquivalentMinor === 300 && sameProviders(offer.providers, ['stripe', 'btcpay'])
@@ -218,14 +244,14 @@ export function assertAnnualOfferResponse(value: unknown): asserts value is Annu
 export function assertAnnualDisclosure(value: unknown): asserts value is AnnualDisclosure {
   if (!isObject(value) || !hasExactKeys(value, ['kind', 'annualAmountMinor', 'firstChargeAmountMinor', 'renewalAmountMinor', 'monthlyEquivalentMinor', 'currency', 'trialEndsAt', 'firstChargeAt', 'cancelBy', 'cancelByInclusive', 'autoRenew', 'prepaid', 'refundWindowDays', 'bonusDays', 'periodEndRule', 'renewalAt', 'entitlementEndsAt'])) throw new Error('Billing did not return complete annual terms')
   const matchingTerms = (value.annualAmountMinor === 3600 && value.monthlyEquivalentMinor === 300) || (value.annualAmountMinor === 4800 && value.monthlyEquivalentMinor === 400)
-  const scalar = matchingTerms && value.currency === 'EUR' && typeof value.firstChargeAmountMinor === 'number' && (typeof value.renewalAmountMinor === 'number' || value.renewalAmountMinor === null) && isNullableTimestamp(value.trialEndsAt) && isNullableTimestamp(value.firstChargeAt) && isNullableTimestamp(value.cancelBy) && value.cancelByInclusive === false && typeof value.autoRenew === 'boolean' && typeof value.prepaid === 'boolean' && (value.refundWindowDays === 30 || value.refundWindowDays === null) && (value.bonusDays === 0 || value.bonusDays === 14) && ['activation_plus_trial', 'first_charge_plus_1_utc_calendar_year', 'confirmation_plus_1_utc_calendar_year', 'confirmation_bonus_then_1_utc_calendar_year'].includes(String(value.periodEndRule)) && isNullableTimestamp(value.renewalAt) && isNullableTimestamp(value.entitlementEndsAt)
+  const scalar = matchingTerms && value.currency === 'EUR' && typeof value.firstChargeAmountMinor === 'number' && (typeof value.renewalAmountMinor === 'number' || value.renewalAmountMinor === null) && isNullableTimestamp(value.trialEndsAt) && isNullableTimestamp(value.firstChargeAt) && isNullableTimestamp(value.cancelBy) && value.cancelByInclusive === false && typeof value.autoRenew === 'boolean' && typeof value.prepaid === 'boolean' && (value.bonusDays === 0 || value.bonusDays === 14) && ['activation_plus_trial', 'first_charge_plus_1_utc_calendar_year', 'confirmation_plus_1_utc_calendar_year', 'confirmation_bonus_then_1_utc_calendar_year'].includes(String(value.periodEndRule)) && isNullableTimestamp(value.renewalAt) && isNullableTimestamp(value.entitlementEndsAt)
   if (!scalar) throw new Error('Billing did not return complete annual terms')
   const amount = value.annualAmountMinor
   const noCard = value.kind === 'no_auto_charge' && value.firstChargeAmountMinor === 0 && value.renewalAmountMinor === null && value.trialEndsAt !== null && value.firstChargeAt === null && value.cancelBy === null && !value.autoRenew && !value.prepaid && value.refundWindowDays === null && value.bonusDays === 0 && value.periodEndRule === 'activation_plus_trial' && value.renewalAt === null && value.entitlementEndsAt === value.trialEndsAt
   const cardTrial = value.kind === 'card_trial' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === amount && value.trialEndsAt !== null && value.firstChargeAt === value.trialEndsAt && value.cancelBy === value.trialEndsAt && value.autoRenew && !value.prepaid && value.refundWindowDays === 30 && value.bonusDays === 0 && value.periodEndRule === 'first_charge_plus_1_utc_calendar_year' && value.renewalAt !== null && value.entitlementEndsAt === value.renewalAt
   const confirmationRule = value.bonusDays === 14 ? 'confirmation_bonus_then_1_utc_calendar_year' : 'confirmation_plus_1_utc_calendar_year'
-  const chargeNow = value.kind === 'charge_now' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === amount && value.trialEndsAt === null && value.firstChargeAt === null && value.cancelBy === null && value.autoRenew && !value.prepaid && value.refundWindowDays === 30 && value.periodEndRule === confirmationRule && value.renewalAt === null && value.entitlementEndsAt === null
-  const prepaid = value.kind === 'prepaid' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === null && value.trialEndsAt === null && value.firstChargeAt === null && value.cancelBy === null && !value.autoRenew && value.prepaid && value.refundWindowDays === 30 && value.periodEndRule === confirmationRule && value.renewalAt === null && value.entitlementEndsAt === null
+  const chargeNow = value.kind === 'charge_now' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === amount && value.trialEndsAt === null && value.firstChargeAt === null && value.cancelBy === null && value.autoRenew && !value.prepaid && (value.refundWindowDays === 30 || value.refundWindowDays === 14) && value.periodEndRule === confirmationRule && value.renewalAt === null && value.entitlementEndsAt === null
+  const prepaid = value.kind === 'prepaid' && value.firstChargeAmountMinor === amount && value.renewalAmountMinor === null && value.trialEndsAt === null && value.firstChargeAt === null && value.cancelBy === null && !value.autoRenew && value.prepaid && (value.refundWindowDays === 30 || value.refundWindowDays === 14) && value.periodEndRule === confirmationRule && value.renewalAt === null && value.entitlementEndsAt === null
   if (!noCard && !cardTrial && !chargeNow && !prepaid) throw new Error('Billing returned inconsistent annual terms')
 }
 
@@ -248,6 +274,7 @@ export function sameAnnualDisclosure(left: unknown, right: AnnualDisclosure): bo
 
 function readAccountProfileDisclosure(value: unknown, terms: { annualAmountMinor: 3600 | 4800; monthlyEquivalentMinor: 300 | 400 }, provider: AnnualProvider): AnnualDisclosure | null {
   const expected = accountProfileDisclosure(terms, provider)
+  if (isObject(value) && value.refundWindowDays === 14) expected.refundWindowDays = 14
   return sameAnnualDisclosure(value, expected) ? expected : null
 }
 
@@ -263,7 +290,7 @@ export function readFrozenAnnualDisclosure(value: unknown): AnnualDisclosure | n
 }
 
 function assertActivation(value: unknown): asserts value is AnnualCheckoutActivation {
-  if (!isObject(value) || !hasExactKeys(value, ['contractVersion', 'checkoutIntentToken', 'expiresAt', 'disclosure']) || value.contractVersion !== 2 || !isSignedAuthorityToken(value.checkoutIntentToken, 'checkout-intent') || !isUtcTimestamp(value.expiresAt)) throw new Error('Billing did not return a valid annual checkout authority')
+  if (!isObject(value) || !hasReferralResponseKeys(value, ['contractVersion', 'checkoutIntentToken', 'expiresAt', 'disclosure'], true) || value.contractVersion !== 2 || !isSignedAuthorityToken(value.checkoutIntentToken, 'checkout-intent') || !isUtcTimestamp(value.expiresAt)) throw new Error('Billing did not return a valid annual checkout authority')
   assertAnnualDisclosure(value.disclosure)
 }
 
@@ -353,10 +380,17 @@ export async function fetchAnonymousAnnualOffer(params: {
   billingApiUrl: string
   email: string
   requestId: string
+  emailOwnershipToken?: string
 }): Promise<AnnualOfferResponse> {
   const { fetcher } = params
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/offers/v2'), jsonInit('POST', { contractVersion: 2, email: params.email, requestId: params.requestId })))
+  const { emailOwnershipToken } = params
+  if (emailOwnershipToken !== undefined && !isSignedAuthorityToken(emailOwnershipToken, 'email-ownership')) throw new Error('Invalid email ownership proof')
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/offers/v2'), {
+    ...jsonInit('POST', { contractVersion: 2, email: params.email, requestId: params.requestId, ...(emailOwnershipToken ? { emailOwnershipToken } : {}) }),
+    redirect: 'error',
+  }))
   assertAnnualOfferResponse(body)
+  if (body.referralDays === 30 && !emailOwnershipToken) throw new Error('Billing returned referral terms without email ownership proof')
   if (body.requestId !== params.requestId) throw new Error('Billing returned an offer for another request')
   return body
 }
@@ -364,24 +398,55 @@ export async function fetchAnonymousAnnualOffer(params: {
 export async function activateAnnualCheckout(params: { fetcher: BillingV2Fetch; billingApiUrl: string; offer: AnnualOfferResponse; email: string; emailOwnershipToken: string; trialPath: AnnualTrialPath; provider: 'none' | AnnualProvider; behavior: AnnualBehavior }): Promise<AnnualCheckoutActivation> {
   const { fetcher } = params
   assertAnnualOfferResponse(params.offer)
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/offers/v2/activate'), jsonInit('POST', { contractVersion: 2, offerToken: params.offer.offer.offerToken, requestId: params.offer.requestId, email: params.email, emailOwnershipToken: params.emailOwnershipToken, trialPath: params.trialPath, provider: params.provider, behavior: params.behavior })))
+  const upfront = params.offer.premiumUpfront === true
+  const changed = () => new AccountTermsUnavailableError('Your payment terms changed. Review the current offer.')
+  const card = params.provider === 'stripe'
+  if (upfront && (params.trialPath !== 'immediate' || params.provider === 'none'
+    || params.behavior !== (card ? 'immediate_card' : 'prepaid_bitcoin'))) throw changed()
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/offers/v2/activate'), jsonInit('POST', { contractVersion: 2, offerToken: params.offer.offer.offerToken, requestId: params.offer.requestId, email: params.email, emailOwnershipToken: params.emailOwnershipToken, ...(upfront && { premiumUpfront: true }), trialPath: params.trialPath, provider: params.provider, behavior: params.behavior })))
   assertActivation(body)
+  const { disclosure } = body
+  const kind = params.provider === 'none' ? 'no_auto_charge' : !card ? 'prepaid'
+    : params.behavior === 'card_trial' ? 'card_trial' : 'charge_now'
+  if (disclosure.kind !== kind || disclosure.annualAmountMinor !== params.offer.offer.annualAmountMinor
+    || disclosure.refundWindowDays !== (kind === 'no_auto_charge' ? null : upfront ? 14 : 30)) throw changed()
+  if ((body.referralDays ?? 0) !== (params.offer.referralDays ?? 0)) throw new AccountTermsUnavailableError('Your invitation terms changed. Review the current offer.')
   return body
 }
 
-export async function requestSignupEmailOwnership(params: { fetcher: BillingV2Fetch; billingApiUrl: string; email: string; requestId: string }) {
-  const { fetcher } = params
-  const response = await fetcher(api(params.billingApiUrl, '/auth/signup-email-verifications/v2'), jsonInit('POST', { contractVersion: 2, email: params.email, requestId: params.requestId }))
+export async function requestSignupEmailOwnership(params: { fetcher: BillingV2Fetch; billingApiUrl: string; email: string; requestId: string; referralCode?: string }) {
+  const { fetcher, referralCode } = params
+  if (referralCode !== undefined && !isReferralCode(referralCode)) throw new Error('Invalid invitation code')
+  const response = await fetcher(api(params.billingApiUrl, '/auth/signup-email-verifications/v2'), {
+    ...jsonInit('POST', { contractVersion: 2, email: params.email, requestId: params.requestId, ...(referralCode ? { referralCode } : {}) }),
+    redirect: 'error',
+  })
   if (response.status !== 202) {
     await jsonOrThrow(response)
     throw new Error('Billing did not acknowledge email proof delivery')
   }
 }
 
+/**
+ * Back on the waiting screen retires the link that was just sent. Without it a
+ * link the user abandoned could still be completed in another browser by
+ * typing the address. Billing answers 202 whether or not a link matched.
+ */
+export async function retireSignupEmailOwnership(params: { fetcher: BillingV2Fetch; billingApiUrl: string; email: string; requestId: string }) {
+  const response = await params.fetcher(api(params.billingApiUrl, '/auth/signup-email-verifications/v2/retire'), {
+    ...jsonInit('POST', { contractVersion: 2, email: params.email, requestId: params.requestId }),
+    redirect: 'error',
+  })
+  if (response.status !== 202) {
+    await jsonOrThrow(response)
+    throw new Error('Billing did not acknowledge the link retirement')
+  }
+}
+
 export async function consumeSignupEmailOwnership(params: { fetcher: BillingV2Fetch; billingApiUrl: string; email: string; token: string }): Promise<EmailOwnership> {
   const { fetcher } = params
   const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/signup-email-verifications/v2/consume'), jsonInit('POST', { contractVersion: 2, email: params.email, token: params.token })))
-  if (!isObject(body) || !hasExactKeys(body, ['contractVersion', 'emailOwnershipToken', 'expiresAt']) || body.contractVersion !== 2 || !isSignedAuthorityToken(body.emailOwnershipToken, 'email-ownership') || !isUtcTimestamp(body.expiresAt)) throw new Error('Billing did not return valid email proof')
+  if (!isObject(body) || !hasReferralResponseKeys(body, ['contractVersion', 'emailOwnershipToken', 'expiresAt']) || body.contractVersion !== 2 || !isSignedAuthorityToken(body.emailOwnershipToken, 'email-ownership') || !isUtcTimestamp(body.expiresAt)) throw new Error('Billing did not return valid email proof')
   return body as unknown as EmailOwnership
 }
 
@@ -417,9 +482,10 @@ export async function fetchAuthenticatedAccountOffer(params: { fetcher: BillingV
   return { offer: base, accountDisclosures: disclosures }
 }
 
-export type ResumedAnnualPayment =
+export type ResumedAnnualPayment = ReferralBenefit & (
   | { kind: 'stripe'; authorityId: string; clientSecret: string; disclosure: AnnualDisclosure }
   | { kind: 'btcpay'; authorityId: string; checkoutUrl: string; invoiceId: string; invoiceLookupToken: string; disclosure: AnnualDisclosure }
+)
 
 /**
  * Resumes the exact owned authority Billing named on the current-flow reply.
@@ -433,27 +499,28 @@ export async function resumeAuthenticatedAnnualPayment(params: { fetcher: Billin
   const invalid = () => new Error('Billing did not return a valid payment continuation')
   if (!isObject(body) || body.contractVersion !== 2 || body.authorityId !== params.authorityId) throw invalid()
   const disclosure = readFrozenAnnualDisclosure(body.disclosure)
-  if (!disclosure) throw invalid()
+  const benefit = readReferralBenefit(body, true)
+  if (!disclosure || !benefit || benefit.referralDays === 0) throw invalid()
   if (body.kind === 'stripe') {
-    if (!hasExactKeys(body, ['contractVersion', 'kind', 'authorityId', 'clientSecret', 'disclosure']) || typeof body.clientSecret !== 'string' || !body.clientSecret) throw invalid()
-    return { kind: 'stripe', authorityId: params.authorityId, clientSecret: body.clientSecret, disclosure }
+    if (!hasExactKeys(body, ['contractVersion', 'kind', 'authorityId', 'clientSecret', 'disclosure', ...Object.keys(benefit)]) || typeof body.clientSecret !== 'string' || !body.clientSecret) throw invalid()
+    return { ...benefit, kind: 'stripe', authorityId: params.authorityId, clientSecret: body.clientSecret, disclosure }
   }
-  if (body.kind !== 'btcpay' || !hasExactKeys(body, ['contractVersion', 'kind', 'authorityId', 'checkoutUrl', 'invoiceId', 'invoiceLookupToken', 'disclosure'])
+  if (body.kind !== 'btcpay' || !hasExactKeys(body, ['contractVersion', 'kind', 'authorityId', 'checkoutUrl', 'invoiceId', 'invoiceLookupToken', 'disclosure', ...Object.keys(benefit)])
     || !isHttpsUrl(body.checkoutUrl) || typeof body.invoiceId !== 'string' || !body.invoiceId || typeof body.invoiceLookupToken !== 'string' || !body.invoiceLookupToken) throw invalid()
-  return { kind: 'btcpay', authorityId: params.authorityId, checkoutUrl: body.checkoutUrl, invoiceId: body.invoiceId, invoiceLookupToken: body.invoiceLookupToken, disclosure }
+  return { ...benefit, kind: 'btcpay', authorityId: params.authorityId, checkoutUrl: body.checkoutUrl, invoiceId: body.invoiceId, invoiceLookupToken: body.invoiceLookupToken, disclosure }
 }
 
 export async function activateAuthenticatedAnnualCheckout(params: { fetcher: BillingV2Fetch; billingApiUrl: string; offer: AnnualOfferResponse; trialPath: AnnualTrialPath; provider: 'none' | AnnualProvider; behavior: AnnualBehavior; accountTerms?: AnnualDisclosure }): Promise<AnnualCheckoutActivation> {
   const { fetcher } = params
   assertAnnualOfferResponse(params.offer)
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/subscription/offers/v2/activate'), jsonInit('POST', { contractVersion: 2, offerToken: params.offer.offer.offerToken, requestId: params.offer.requestId, trialPath: params.trialPath, provider: params.provider, behavior: params.behavior, ...(params.accountTerms ? { termsProfile: ACCOUNT_TERMS_PROFILE } : {}) })))
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/subscription/offers/v2/activate'), jsonInit('POST', { contractVersion: 2, offerToken: params.offer.offer.offerToken, requestId: params.offer.requestId, trialPath: params.trialPath, provider: params.provider, behavior: params.behavior, ...(params.accountTerms ? { termsProfile: ACCOUNT_TERMS_PROFILE } : {}), ...(params.accountTerms?.refundWindowDays === 14 ? { premiumUpfront: true } : {}) })))
   if (!params.accountTerms) {
     assertActivation(body)
     return body
   }
-  if (!isObject(body) || !hasExactKeys(body, ['contractVersion', 'checkoutIntentToken', 'expiresAt', 'disclosure']) || body.contractVersion !== 2 || !isSignedAuthorityToken(body.checkoutIntentToken, 'checkout-intent') || !isUtcTimestamp(body.expiresAt)) throw new Error('Billing did not return a valid annual checkout authority')
+  if (!isObject(body) || !hasReferralResponseKeys(body, ['contractVersion', 'checkoutIntentToken', 'expiresAt', 'disclosure'], true) || body.contractVersion !== 2 || !isSignedAuthorityToken(body.checkoutIntentToken, 'checkout-intent') || !isUtcTimestamp(body.expiresAt)) throw new Error('Billing did not return a valid annual checkout authority')
   // Payment starts only on exactly the terms shown before the choice.
-  if (!sameAnnualDisclosure(body.disclosure, params.accountTerms)) throw new AccountTermsUnavailableError('Billing returned annual terms other than the ones shown.')
+  if (!sameAnnualDisclosure(body.disclosure, params.accountTerms) || (body.referralDays ?? 0) !== (params.offer.referralDays ?? 0)) throw new AccountTermsUnavailableError('Billing returned annual terms other than the ones shown.')
   return body as unknown as AnnualCheckoutActivation
 }
 
@@ -506,7 +573,7 @@ function assertAnonymousPaymentRecovery(value: unknown): asserts value is Anonym
     if (value.state !== 'open' || !isObject(c) || !isObject(value.flow) || c.provider !== value.flow.provider
       || !isUuid(c.requestKey) || typeof c.providerObjectId !== 'string' || !c.providerObjectId) return invalid()
     const control = c.provider === 'stripe' ? 'clientSecret' : 'checkoutUrl'
-    if (!hasExactKeys(c, ['requestKey', 'provider', 'providerObjectId', 'disclosure', control]) || typeof c[control] !== 'string' || !c[control]) return invalid()
+    if (!hasReferralResponseKeys(c, ['requestKey', 'provider', 'providerObjectId', 'disclosure', control], true) || typeof c[control] !== 'string' || !c[control]) return invalid()
     assertAnnualDisclosure(c.disclosure)
     if (c.provider === 'stripe' && !['card_trial', 'charge_now'].includes(c.disclosure.kind)) return invalid()
     if (c.provider === 'btcpay') {
@@ -583,4 +650,52 @@ export function cancelAnonymousPaymentSessionRecovery(params: AnonymousPaymentSe
 
 export function reconcileAnonymousPaymentSessionRecovery(params: AnonymousPaymentSessionRecoveryRequest) {
   return anonymousPaymentSessionRecovery('/reconcile', params)
+}
+
+/** An earlier anonymous signup checkout still holding this email's checkout lock. */
+export type UnfinishedSignupCheckout =
+  | { contractVersion: 2; state: 'none' | 'needs-support' }
+  | { contractVersion: 2; state: 'restartable'; predecessor: { authorityId: string; requestKey: string; invoiceId: string } }
+
+type UnfinishedSignupCheckoutRequest = { fetcher: BillingV2Fetch; billingApiUrl: string; email: string; requestId: string; emailOwnershipToken: string }
+
+const BILLING_PROBLEM_PREFIX = 'https://api.silentsuite.io/errors/'
+
+/** Exact Billing problem-type match for a non-2xx reply. */
+export function isBillingProblem(error: unknown, status: number, code: string): error is BillingResponseError {
+  return error instanceof BillingResponseError && error.billingStatus === status
+    && error.billingProblemType === `${BILLING_PROBLEM_PREFIX}${code}`
+}
+
+function isUnfinishedSignupCheckout(value: unknown): value is UnfinishedSignupCheckout {
+  if (!isObject(value) || value.contractVersion !== 2) return false
+  if (value.state === 'none' || value.state === 'needs-support') return hasExactKeys(value, ['contractVersion', 'state'])
+  if (value.state !== 'restartable' || !hasExactKeys(value, ['contractVersion', 'state', 'predecessor'])) return false
+  const predecessor = value.predecessor
+  return isObject(predecessor) && hasExactKeys(predecessor, ['authorityId', 'requestKey', 'invoiceId'])
+    && isUuid(predecessor.authorityId) && isUuid(predecessor.requestKey)
+    // Same bounds as Billing's schema (1 to 128 characters, counted as code points); it is sent back verbatim on release.
+    && typeof predecessor.invoiceId === 'string' && [...predecessor.invoiceId].length >= 1 && [...predecessor.invoiceId].length <= 128
+}
+
+/** Read-only: which earlier checkout, if any, holds this email. Starts and releases nothing. */
+export async function inspectUnfinishedSignupCheckout(params: UnfinishedSignupCheckoutRequest): Promise<UnfinishedSignupCheckout> {
+  const { fetcher } = params
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/signup/unfinished-checkout/v2'), jsonInit('POST', {
+    contractVersion: 2, email: params.email, requestId: params.requestId, emailOwnershipToken: params.emailOwnershipToken,
+  })))
+  if (!isUnfinishedSignupCheckout(body)) throw new Error('Billing did not return a valid unfinished checkout state')
+  return body
+}
+
+/** Cancel exactly the predecessor named by inspect, after the person confirmed no cryptocurrency was sent. */
+export async function releaseUnfinishedSignupCheckout(params: UnfinishedSignupCheckoutRequest & { authorityId: string; invoiceId: string }): Promise<void> {
+  const { fetcher } = params
+  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/auth/signup/unfinished-checkout/v2/release'), jsonInit('POST', {
+    contractVersion: 2, email: params.email, requestId: params.requestId, emailOwnershipToken: params.emailOwnershipToken,
+    authorityId: params.authorityId, invoiceId: params.invoiceId, confirmNoBitcoinSent: true,
+  })))
+  if (!isObject(body) || !hasExactKeys(body, ['contractVersion', 'state']) || body.contractVersion !== 2 || body.state !== 'released') {
+    throw new Error('Billing did not confirm the earlier payment was cancelled')
+  }
 }

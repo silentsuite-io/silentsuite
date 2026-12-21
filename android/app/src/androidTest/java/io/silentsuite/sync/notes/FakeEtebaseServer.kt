@@ -110,6 +110,12 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
     /** "<method> <path>?<query>" of every request, in order. */
     val requests: MutableList<String> = CopyOnWriteArrayList()
 
+    /** Tokens a logout ended, in order. */
+    val loggedOut: MutableList<String> = CopyOnWriteArrayList()
+
+    /** Off by default: many tests share one fake token across accounts. */
+    @Volatile var enforceLogout = false
+
     inner class Hold internal constructor(
         private val predicate: (String, String) -> Boolean,
         internal val swallowInterrupt: Boolean,
@@ -226,6 +232,23 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
         store(collectionIn, hiddenFromIncremental)
     }
 
+    /** The three encrypted bodies accepted by the existing-install fixture, in original write order. */
+    fun snapshotDiscoveryFixture(personalUid: String, linkedUid: String): ByteArray = synchronized(lock) {
+        val personal = collections.getValue(personalUid)
+        TestMsgPack.encode(listOf(personal.body, personal.items.values.single().body, collections.getValue(linkedUid).body))
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun restoreDiscoveryFixture(bytes: ByteArray) = synchronized(lock) {
+        check(collections.isEmpty() && counter == 0L)
+        val bodies = TestMsgPack.decode(bytes) as List<Map<String, Any?>>
+        check(bodies.size == 3)
+        val (personal, event, linked) = bodies
+        store(personal, hiddenFromIncremental = false)
+        check(upload(collections.values.single(), mapOf("items" to listOf(event)), validateEtag = false).first == 200)
+        store(linked, hiddenFromIncremental = false)
+    }
+
     /**
      * As if an invitation to [uid] was just accepted: the collection changes now, but a listing that
      * starts from an earlier cursor does not show it, only one from scratch does. This is the case
@@ -274,6 +297,16 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
         val request = chain.request()
         if (request.url.host != host) throw IOException("the fake Etebase server has no route to ${request.url.host}")
         val path = request.url.encodedPath.removePrefix("/api/v1/")
+        // Logout ends the caller's token. It is answered first: a sign-out in the background (an account a test
+        // removed) never shows in [requests] or takes a hold meant for a sync. With [enforceLogout], a later
+        // request with that token gets 401, as on the server.
+        val token = request.header("Authorization")?.removePrefix("Token ")
+        if (request.method == "POST" && path == "authentication/logout/") {
+            if (token != null) loggedOut += token
+            return respond(request, 204, ByteArray(0))
+        }
+        if (enforceLogout && token != null && token in loggedOut)
+            return respond(request, 401, TestMsgPack.encode(linkedMapOf("code" to "not_authenticated", "detail" to "Invalid token")))
         val line = "${request.method} $path" + (request.url.encodedQuery?.let { "?$it" } ?: "")
         requests += line
         // Requests of different accounts arrive on different threads.
@@ -343,13 +376,16 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
                 ),
             ))
         }
+        method == "GET" && path == "invitation/outgoing/" ->
+            200 to TestMsgPack.encode(linkedMapOf("data" to emptyList<Any>(), "iterator" to null, "done" to true))
         method == "POST" && path == "collection/" -> {
             store(TestMsgPack.decode(body!!) as Map<String, Any?>, hiddenFromIncremental = false)
             201 to ByteArray(0)
         }
         method == "POST" && path == "collection/list_multi/" -> {
             val stoken = url.queryParameter("stoken")
-            val page = listCollections(stoken)
+            val types = (TestMsgPack.decode(body!!) as Map<*, *>)["collectionTypes"] as List<*>
+            val page = listCollections(stoken, types)
             stalledCollectionList?.let { stalled("collections", it, page, stoken ?: "f0") } ?: (200 to TestMsgPack.encode(page))
         }
         method == "POST" && ITEM_UPLOAD.matches(path) -> {
@@ -455,7 +491,7 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
             }
             if (stored.items[uid]?.let { revisionOf(it.body) } == revisionOf(item)) continue
             stored.items.remove(uid)
-            stored.items[uid] = StoredItem(item.filterKeys { it != "etag" }, ++counter)
+            stored.items[uid] = StoredItem(itemOut(item), ++counter)
             stored.itemStoken = "i$counter"
             stored.changedAt = counter
         }
@@ -465,13 +501,19 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
     @Suppress("UNCHECKED_CAST")
     private fun revisionOf(item: Map<String, Any?>): String? = (item["content"] as? Map<String, Any?>)?.get("uid") as? String
 
+    // CollectionItemOut returns explicit null even when the JS upload omits encryptionKey.
+    private fun itemOut(item: Map<String, Any?>) = LinkedHashMap(item).apply {
+        remove("etag")
+        if ("encryptionKey" !in this) put("encryptionKey", null)
+    }
+
     @Suppress("UNCHECKED_CAST")
     private fun collectionOut(stored: StoredCollection): Map<String, Any?> = linkedMapOf(
         "collectionType" to stored.body["collectionType"],
         "collectionKey" to stored.body["collectionKey"],
         "accessLevel" to stored.accessLevel,
         "stoken" to stored.itemStoken,
-        "item" to (stored.body["item"] as Map<String, Any?>).filterKeys { it != "etag" },
+        "item" to itemOut(stored.body["item"] as Map<String, Any?>),
     )
 
     @Suppress("UNCHECKED_CAST")
@@ -524,10 +566,14 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
      * listing from an earlier "s" cursor leaves out.
      */
     @Suppress("UNCHECKED_CAST")
-    private fun listCollections(stoken: String?): Map<String, Any?> {
+    private fun listCollections(stoken: String?, types: List<*>): Map<String, Any?> {
         val fromScratch = stoken == null || stoken.startsWith("f")
         val since = stoken?.drop(1)?.toLongOrNull()
         val changed = collections.values
+            .filter { stored ->
+                val type = stored.body["collectionType"] as? ByteArray
+                type == null || types.any { it is ByteArray && it.contentEquals(type) }
+            }
             .filter { it.removedAt == null && (since == null || it.changedAt > since) && (fromScratch || !it.hiddenFromIncremental) }
             .sortedBy { it.changedAt }
         val page = changed.take(collectionPageSize)

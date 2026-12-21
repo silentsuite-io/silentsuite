@@ -27,10 +27,10 @@ def _run_main(argv, monkeypatch):
 def test_list_accounts_prints_all_accounts(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
     accounts.store_authenticated_account(
-        "alice@example.com", "password", "alice-session", "https://server-a.test",
+        "alice@example.com", "alice-session", "https://server-a.test",
     )
     accounts.store_authenticated_account(
-        "bob@example.com", "password", "bob-session", "https://server-b.test",
+        "bob@example.com", "bob-session", "https://server-b.test",
     )
 
     code = _run_main(["--list-accounts"], monkeypatch)
@@ -217,8 +217,9 @@ def test_setup_macos_apple_accounts_success_non_darwin(tmp_path, monkeypatch, ca
     assert code == 0
     assert cert_path in out
     assert key_path in out
-    assert "Advanced" in out
-    assert "Use SSL" in out
+    assert "CardDAV Account > Manual" in out
+    assert "full HTTPS DAV URL" in out
+    assert "Bridge DAV password" in out
     assert "Keychain" in out or "Always Trust" in out
     assert "restart" in out.lower() or "Restart" in out
     assert "https://localhost:37358/" not in out
@@ -276,6 +277,13 @@ def test_setup_macos_apple_accounts_persists_ssl_settings_on_darwin(tmp_path, mo
     settings = config.get_settings()
     assert code == 0
     assert "Open the dashboard: https://[::1]:45454/" in out
+    assert "launchctl kickstart -k gui/$(id -u)/io.silentsuite.bridge" in out
+    assert "stop it with Ctrl+C" in out
+    assert out.index("CardDAV Account > Manual") < out.index("CalDAV Account > Manual")
+    assert "Server Address: paste the full HTTPS DAV URL" in out
+    assert "User Name: your SilentSuite account email" in out
+    assert "Password: your Bridge DAV password" in out
+    assert "Advanced" not in out
     assert config.SSL_ENABLED is True
     assert settings["sslEnabled"] is True
     assert settings["sslCertFile"] == cert_path
@@ -296,6 +304,7 @@ def test_setup_reuses_existing_cert_and_key(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(config, "SSL_ENABLED", False)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(main_module, "_cert_and_key_match", lambda c, k: True)
+    monkeypatch.setattr(main_module, "_check_localhost_certificate", lambda path: None)
 
     def fail_gen(c, k):
         raise AssertionError("should not regenerate when both files are readable")
@@ -307,6 +316,57 @@ def test_setup_reuses_existing_cert_and_key(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert code == 0
     assert "Reused" in out
+
+
+@pytest.mark.parametrize(("days", "name", "problem"), [
+    (-1, "localhost", "has expired"),
+    (20, "localhost", "within 30 days"),
+    (90, "other.test", "does not cover localhost"),
+    (90, "localhost", None),
+])
+def test_localhost_certificate_reuse(monkeypatch, days, name, problem):
+    from unittest.mock import Mock
+
+    cert = Mock()
+    cert.not_valid_after_utc = dt.datetime.now(dt.UTC) + dt.timedelta(days=days)
+    names = cert.extensions.get_extension_for_class.return_value.value
+    names.get_values_for_type.return_value = [name]
+    monkeypatch.setattr(main_module, "_read_certificate", lambda path: cert)
+    if problem:
+        with pytest.raises(RuntimeError, match=problem) as caught:
+            main_module._check_localhost_certificate("cert.pem")
+        assert "--replace-existing" in str(caught.value)
+    else:
+        main_module._check_localhost_certificate("cert.pem")
+
+
+def test_certificate_warning_at_threshold(monkeypatch, caplog):
+    from unittest.mock import Mock
+
+    cert = Mock()
+    monkeypatch.setattr(main_module, "_read_certificate", lambda path: cert)
+    timer = Mock()
+    monkeypatch.setattr(main_module.threading, "Timer", timer)
+    cert.not_valid_after_utc = dt.datetime.now(dt.UTC) + dt.timedelta(days=40)
+    main_module._certificate_warning_timer()
+    assert timer.call_args.args[0] == pytest.approx(10 * 86400, abs=2)
+    timer.return_value.start.assert_called_once_with()
+    cert.not_valid_after_utc -= dt.timedelta(days=11)
+    assert main_module._certificate_warning_timer() is None
+    assert "within 30 days" in caplog.text
+
+
+def test_explicit_localhost_renewal(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(config, "SSL_CERT_FILE", str(tmp_path / "cert.pem"))
+    monkeypatch.setattr(config, "SSL_KEY_FILE", str(tmp_path / "key.pem"))
+    (tmp_path / "cert.pem").write_text("old")
+    generate = Mock()
+    monkeypatch.setattr(main_module, "_generate_localhost_certificate", generate)
+    assert main_module.setup_macos_apple_accounts(["localhost"], replace_existing=True) == 0
+    generate.assert_called_once()
 
 
 def test_setup_regenerates_when_one_file_missing(tmp_path, monkeypatch):
@@ -382,7 +442,7 @@ def test_setup_command_dispatched_via_run_main(monkeypatch, capsys):
     code = _run_main(["--setup-macos-apple-accounts"], monkeypatch)
 
     assert code == 0
-    assert "Advanced" in capsys.readouterr().out
+    assert "CardDAV Account > Manual" in capsys.readouterr().out
 
 
 def test_normalize_certificate_sans_accepts_and_deduplicates_values():
@@ -531,10 +591,11 @@ def test_list_accounts_shows_signed_out_accounts_with_local_copy(
 
     monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
     accounts.store_authenticated_account(
-        "alice@example.com", "password", "alice-session", "https://server-a.test",
+        "alice@example.com", "alice-session", "https://server-a.test",
     )
     User.create(username="alice@example.com")
     User.create(username="bob@example.com")
+    User.create(username="o'brien@example.com")
 
     code = _run_main(["--list-accounts"], monkeypatch)
 
@@ -542,10 +603,10 @@ def test_list_accounts_shows_signed_out_accounts_with_local_copy(
     assert code == 0
     assert "alice@example.com (https://server-a.test)" in out
     assert "Signed out, local copy kept:" in out
-    assert (
-        "- bob@example.com (remove with: silentsuite-bridge --remove-account bob@example.com)"
-        in out
-    )
+    assert "- bob@example.com" in out
+    assert "- o'brien@example.com" in out
+    assert "silentsuite-bridge --remove-account ACCOUNT" in out
+    assert "--remove-account o'brien" not in out
     assert "alice@example.com (remove with" not in out
 
 
@@ -554,7 +615,7 @@ def test_list_accounts_survives_corrupt_cache(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
     accounts.store_authenticated_account(
-        "alice@example.com", "password", "alice-session", "https://server-a.test",
+        "alice@example.com", "alice-session", "https://server-a.test",
     )
     corrupt = tmp_path / "bridge_data.db"
     corrupt.write_bytes(b"not a sqlite database" * 100)
@@ -568,3 +629,30 @@ def test_list_accounts_survives_corrupt_cache(tmp_path, monkeypatch, capsys):
     assert "alice@example.com (https://server-a.test)" in captured.out
     assert "could not read the local cache" in captured.err
     assert corrupt.read_bytes() == b"not a sqlite database" * 100
+
+
+@pytest.mark.parametrize("pending", ["pending", None])
+def test_cli_sign_out_and_remove_print_the_retry_notice_only_when_pending(monkeypatch, capsys, pending):
+    from silentsuite_bridge.accounts import AccountOperationResult
+
+    monkeypatch.setattr(accounts, "logout_account", lambda user, **_: AccountOperationResult(
+        user, True, server_logout=pending))
+    monkeypatch.setattr(accounts, "remove_account", lambda user, **_: AccountOperationResult(
+        user, True, cache_cleared=True, cache_cleanup="cleared", server_logout=pending,
+        credentials_deleted=pending is None))
+    assert _run_main(["--logout", "a@x.test"], monkeypatch) == 0
+    assert _run_main(["--remove-account", "a@x.test"], monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert ("Server sign-out will retry." in out) is (pending == "pending")
+    assert ("Credentials and local cache were deleted." in out) is (pending is None)
+
+
+def test_cli_remove_of_a_signed_out_account_names_only_the_cache(monkeypatch, capsys):
+    from silentsuite_bridge.accounts import AccountOperationResult
+
+    monkeypatch.setattr(accounts, "remove_account", lambda user, **_: AccountOperationResult(
+        user, True, cache_cleared=True, cache_cleanup="cleared", credentials_deleted=False))
+    assert _run_main(["--remove-account", "a@x.test"], monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "Removed a@x.test. Local cache was deleted." in out
+    assert "Credentials" not in out and "Server sign-out" not in out

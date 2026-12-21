@@ -101,7 +101,7 @@ esac
 const jobContracts: Record<string, Record<string, { steps: string; permissions: string }>> = {
   'deploy-server.yml': {
     'build-and-push': { steps: 'eaaaecf8738fd3b7d25bfb6f383709911df7c00da94dff1cca81014fdb254a62', permissions: '005c397eb9ccf2cc53aad524b4ebcad817405ec025bb937a039a8a5ef8c69bca' },
-    deploy: { steps: '3388f73fc74265014da2ad5db98580d7d94c1a5d4a851b224997893825aedc3a', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
+    deploy: { steps: 'e730fea86b3d535ef851a0a21da0e91c0ed3cbb95e78fa16b67c9a4fa14992c0', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
   },
   'deploy-docs-standalone.yml': {
     admission: { steps: '73ab530335bd89541c24b3c6ffb70983a5d78802ec7f697b4d7686e760524702', permissions: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a' },
@@ -111,7 +111,7 @@ const jobContracts: Record<string, Record<string, { steps: string; permissions: 
 }
 
 const workflowContracts: Record<string, string> = {
-  'deploy-server.yml': '8c8b1fbf34b763ed707cbae73fa25cd44ae704ede94cd7d8d40e5d1e1dcbae35',
+  'deploy-server.yml': 'cf04dc888915a2a8fee1a7952d2b7b8686ec2968e1bd42ea5018060dbb2dec25',
   'deploy-docs-standalone.yml': 'f26f9bc78ecfe56d61086bebc1aa6d945bed216645f6f443f6de3d825469e9cd',
 }
 
@@ -250,11 +250,11 @@ function sshHostVerificationViolations(parsed: ParsedWorkflow): string[] {
 }
 
 // Complete parsed-object binding and separately readable effective controls for standalone Web.
-const standaloneWebWorkflowDigest = 'cd201baba4a5dd16f3723a387d7808b0a216ac0656afe8ddd5ffd8da393c3a30'
-const standaloneWebAuthorizationDigest = 'b7eb5ce5bef0fba7ece1736fee05cbf1b4cfd86b27d3a88ef6320c130774a069'
+const standaloneWebWorkflowDigest = 'c1d87d00b822d41b69d98648dcf7f622438a870fdde2f3e9c1dd1c578d38bab2'
+const standaloneWebAuthorizationDigest = '294ea34c5db737785094d1f48191e26bfdd44ff406a68d67b652d4951dfbbe9b'
 const standaloneWebPredicates = {
-  "build": "needs.admission.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silent-suite/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha",
-  "deploy": "needs['build-and-push'].result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silent-suite/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha"
+  "build": "needs.admission.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silentsuite-io/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha",
+  "deploy": "needs['build-and-push'].result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silentsuite-io/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha"
 }
 const standaloneWebControls = {
   "name": "Deploy Web standalone (production, no annual Stage A)",
@@ -274,7 +274,7 @@ const standaloneWebControls = {
     "cancel-in-progress": false
   },
   "env": {
-    "IMAGE_NAME": "ghcr.io/silent-suite/silentsuite-web"
+    "IMAGE_NAME": "ghcr.io/silentsuite-io/silentsuite-web"
   },
   "jobs": {
     "admission": {
@@ -294,7 +294,7 @@ const standaloneWebControls = {
       ]
     },
     "build-and-push": {
-      "if": "needs.admission.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silent-suite/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha",
+      "if": "needs.admission.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silentsuite-io/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha",
       "needs": "admission",
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 35,
@@ -448,7 +448,7 @@ const standaloneWebControls = {
       ]
     },
     "deploy": {
-      "if": "needs['build-and-push'].result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silent-suite/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha",
+      "if": "needs['build-and-push'].result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silentsuite-io/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha",
       "needs": "build-and-push",
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 20,
@@ -940,7 +940,7 @@ function standaloneAdmissionRun(): string {
 
 // Execute the real parsed SSH scalar against owned synthetic transports only.
 const webCutoverIdentities = {
-  imageName: 'ghcr.io/silent-suite/silentsuite-web',
+  imageName: 'ghcr.io/silentsuite-io/silentsuite-web',
   candidateSha: 'a'.repeat(40), previousSha: 'b'.repeat(40), wrongSha: 'c'.repeat(40),
   manifestDigest: 'sha256:' + 'd'.repeat(64),
   candidateConfigId: 'sha256:' + 'e'.repeat(64), previousConfigId: 'sha256:' + 'f'.repeat(64),
@@ -1194,8 +1194,8 @@ try {
 }
 
 const standaloneWebArmedEnvironment: Record<string, string> = {
-  GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'silent-suite/silentsuite',
-  GITHUB_WORKFLOW_REF: 'silent-suite/silentsuite/.github/workflows/deploy-web-standalone.yml@refs/heads/main',
+  GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REPOSITORY: 'silentsuite-io/silentsuite',
+  GITHUB_WORKFLOW_REF: 'silentsuite-io/silentsuite/.github/workflows/deploy-web-standalone.yml@refs/heads/main',
   GITHUB_WORKFLOW_SHA: admittedSha, GITHUB_REF: 'refs/heads/main', GITHUB_SHA: admittedSha,
   EXPECTED_SHA: admittedSha, WEB_STANDALONE_DEPLOY_APPROVED_SHA: admittedSha,
 }
@@ -1235,7 +1235,7 @@ const standaloneWebAdmissionCases: [string, Record<string, string | undefined>][
   ['event', { GITHUB_EVENT_NAME: 'push' }],
   ['ref', { GITHUB_REF: 'refs/heads/attacker' }],
   ['repository', { GITHUB_REPOSITORY: 'silent-suite/other' }],
-  ['workflow path', { GITHUB_WORKFLOW_REF: 'silent-suite/silentsuite/.github/workflows/deploy-web.yml@refs/heads/main' }],
+  ['workflow path', { GITHUB_WORKFLOW_REF: 'silentsuite-io/silentsuite/.github/workflows/deploy-web.yml@refs/heads/main' }],
   ['workflow source', { GITHUB_WORKFLOW_SHA: otherSha }],
   ['dispatch head', { GITHUB_SHA: otherSha }],
   ['unset expected', { EXPECTED_SHA: undefined }],
@@ -1763,16 +1763,15 @@ jobs:
     expect(deployRunbook).not.toContain('health/link-proof')
   })
 
-  it('keeps the Billing verifier through the previous-image rollback window', () => {
-    expect(billingLinkRollout).toContain('0025_retain_etebase_session_verifier.sql')
-    expect(billingLinkRollout).toContain('rollback-eligible Billing image')
-    expect(billingLinkRollout).toContain('later reviewed contract release')
-    expect(billingLinkRollout).toContain('At least 48 hours of clean post-cutover production soak')
-    expect(billingLinkRollout).toContain('owner explicitly closes the previous-image rollback window')
-    expect(billingLinkRollout).toContain('declares the prior Billing image non-restorable')
-    expect(billingLinkRollout).toContain('silent-suite/silentsuite#621')
-    expect(billingLinkRollout).toContain('If any condition is missing, preserve the rollback-compatible code and verifier')
-    expect(billingLinkRollout).not.toContain('0025_remove_etebase_session_verifier.sql')
+  it('documents the proof-only Billing identity path', () => {
+    expect(billingLinkRollout).toContain('ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY')
+    expect(billingLinkRollout).toContain('/health/link-proof')
+    expect(billingLinkRollout).toContain('fail closed')
+    expect(billingLinkRollout).toContain('## Status proofs')
+    expect(billingLinkRollout).toContain('have been removed')
+    expect(billingLinkRollout).not.toContain('ETEBASE_LEGACY_BEARER_ROLLOUT_ENABLED')
+    expect(billingLinkRollout).not.toContain('0025_retain_etebase_session_verifier.sql')
+    expect(billingLinkRollout).not.toContain('silent-suite/silentsuite#621')
   })
 
   it.each([

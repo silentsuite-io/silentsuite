@@ -1,10 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><activity android:name="io.silentsuite.sync.ui.setup.StaleLoginHarnessActivity" android:exported="false" />
-        <!-- Debug builds only. Exported so `adb shell am start` can open it; it reads one
-             extra, an account name it looks up among the app's own accounts. -->
+        <!-- The target must precede its alias in the merged manifest. -->
         <activity
             android:name="io.silentsuite.sync.ui.webapp.WebAppActivity"
+            android:exported="false" />
+        <!-- Debug builds only. The target validates the exact account supplied by QA. -->
+        <activity-alias
+            android:name="io.silentsuite.sync.ui.webapp.DebugWebAppActivity"
             android:exported="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@style/AppTheme.NoActionBar"
-            android:windowSoftInputMode="adjustResize" />
+            android:targetActivity="io.silentsuite.sync.ui.webapp.WebAppActivity" />
+        <!-- Debug builds only: background sync probe, off until QA switches it on. -->
+        <service android:name="io.silentsuite.sync.ui.webapp.SyncProbeJobService" android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name="io.silentsuite.sync.ui.webapp.SyncProbeToggleReceiver" android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter><action android:name="io.silentsuite.sync.debug.SYNC_PROBE" /></intent-filter>
+        </receiver>
 </application></manifest>

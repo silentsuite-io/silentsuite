@@ -1,5 +1,7 @@
 'use client'
 
+import { isIOSStore } from '@/app/lib/ios-store'
+import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser'
@@ -17,6 +19,7 @@ import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { normalizeLabels } from '@/app/components/LabelEditor'
 import type { ImportIncompleteError, ImportPositionOutcome } from '@/app/lib/import-outcome'
+import { importOutcome, startImportReport } from '@/app/lib/import-report'
 
 // Large address books with long notes can exceed 10 MB; each batch still uploads separately.
 export const MAX_CONTACT_IMPORT_FILE_BYTES = 50 * 1024 * 1024
@@ -139,6 +142,12 @@ const PLATFORM_INSTRUCTIONS = [
 export default function ContactImport({ onImportComplete, heading }: ContactImportProps) {
   const [contacts, setContacts] = useState<VCard[]>([])
   const [error, setError] = useState<string | null>(null)
+  // The message of a save that failed: only that message, not a file or choice problem, offers a report.
+  const [failedSave, setFailedSave] = useState<string | null>(null)
+  const failSave = useCallback((message: string) => {
+    setError(message)
+    setFailedSave(message)
+  }, [])
   const [isImporting, setIsImporting] = useState(false)
   const [importedCount, setImportedCount] = useState<number | null>(null)
   const [openAccordion, setOpenAccordion] = useState<string | null>(null)
@@ -249,11 +258,13 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
     setError(null)
     let toImport = contacts
     const fromFile = !hasProviderContacts(contacts)
+    const report = startImportReport('contacts')
     if (!fromFile) {
       // Read the server first: a save whose acknowledgement was lost is there, though not shown here.
       const onServer = await serverImportSourceKeys('contacts')
       if (!onServer) {
-        setError(RECONCILE_FAILED_MESSAGE)
+        report.finish('not_saved')
+        failSave(RECONCILE_FAILED_MESSAGE)
         setIsImporting(false)
         return
       }
@@ -261,6 +272,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
       toImport = withoutImported(contacts, known).contacts
     }
     if (toImport.length === 0) {
+      report.finish('saved')
       setContacts([])
       setProviderNotice('Everything listed was already imported.')
       setIsImporting(false)
@@ -292,12 +304,14 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
           country: a.country,
         })),
         organization: contact.org ?? '',
+        departments: contact.departments,
         title: contact.title ?? '',
         notes: contact.note ?? '',
         birthday: contact.bday ?? null,
         birthdayIsText: contact.bdayIsText === true,
         photoUrl: contact.photo ?? null,
         photoSourceLine: contact.photoSourceLine,
+        photoIsUri: contact.photoIsUri,
         categories: normalizeLabels(contact.categories ?? []),
         favorite: contact.favorite === true,
         unknownProperties: contact.unknownProperties,
@@ -308,8 +322,11 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
             fileImport: {
               onSkipped: (skipped) => setProviderNotice(`${skipped} already imported ${skipped === 1 ? 'contact was' : 'contacts were'} skipped.`),
             },
+            report: report.facts,
           })
-        : await importContacts(newContacts)
+        : await importContacts(newContacts, { report: report.facts })
+      // Includes a file whose cards were all on the server already: the import finished.
+      report.finish('saved')
       if (fromFile && count === 0) {
         // Everything was already on the server; the skipped notice says so.
         setContacts([])
@@ -321,21 +338,23 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
       if (isImportIncomplete(err)) {
         // Keep only the original contacts that were not acknowledged, so a retry never resends saved
         // ones. Positions are original preview positions; skipped cards are never listed again.
+        report.finish(importOutcome(err.saved, err.unsaved.length, err.uncertain))
         const unsaved = new Set(err.unsaved)
         setContacts(toImport.filter((_, position) => unsaved.has(position)))
-        setError(fromFile && err.outcomes ? fileIncompleteMessage(err.outcomes) : incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain))
+        failSave(fromFile && err.outcomes ? fileIncompleteMessage(err.outcomes) : incompleteImportMessage(err.saved, err.unsaved.length, err.uncertain))
       } else if (fromFile && isAlreadyRunning(err)) {
         setError('An import into this contact list is already running. Wait for it to finish, then try again.')
       } else if (fromFile && isReconcileFailed(err)) {
-        setError(RECONCILE_FAILED_MESSAGE)
+        report.finish('not_saved')
+        failSave(RECONCILE_FAILED_MESSAGE)
       } else {
         console.error('[contact-import] Import failed', getSafeErrorDetails(err))
-        setError('An error occurred while importing contacts. Please try again.')
+        failSave('An error occurred while importing contacts. Please try again.')
       }
     } finally {
       setIsImporting(false)
     }
-  }, [contacts, importContacts, onImportComplete, selectedListId])
+  }, [contacts, importContacts, onImportComplete, selectedListId, failSave])
 
   const handleCreateList = useCallback(async (name: string, color: string) => {
     const uid = await createCollection('contacts', name, color)
@@ -358,7 +377,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
           {heading}
         </h2>
       )}
-      <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
+      {!isIOSStore && <div className="space-y-1 rounded-lg bg-[rgb(var(--surface))]/50 p-1">
         {PLATFORM_INSTRUCTIONS.map((platform) => (
           <div key={platform.name}>
             <button
@@ -380,7 +399,7 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
             )}
           </div>
         ))}
-      </div>
+      </div>}
 
       <ImportListSelector
         lists={contactLists}
@@ -392,9 +411,9 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
 
       <FileDropZone accept=".vcf" onFiles={handleFiles} disabled={busy} />
 
-      <GoogleImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Google') }} onLoaded={(loaded) => { if (providerIsCurrent('Google')) handleProviderLoaded('Google', loaded) }} onError={(message) => { if (providerIsCurrent('Google')) setError(message) }} />
+      {!isIOSStore && <GoogleImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Google') }} onLoaded={(loaded) => { if (providerIsCurrent('Google')) handleProviderLoaded('Google', loaded) }} onError={(message) => { if (providerIsCurrent('Google')) setError(message) }} />}
 
-      <MicrosoftImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Microsoft') }} onLoaded={(loaded) => { if (providerIsCurrent('Microsoft')) handleProviderLoaded('Microsoft', loaded) }} onError={(message) => { if (providerIsCurrent('Microsoft')) setError(message) }} />
+      {!isIOSStore && <MicrosoftImportButton kind="contacts" disabled={busy} onStart={() => { startProvider('Microsoft') }} onLoaded={(loaded) => { if (providerIsCurrent('Microsoft')) handleProviderLoaded('Microsoft', loaded) }} onError={(message) => { if (providerIsCurrent('Microsoft')) setError(message) }} />}
 
       {runningImport && !isImporting && (
         // Reopened while an import started earlier is still running: show it instead of an idle form.
@@ -420,7 +439,10 @@ export default function ContactImport({ onImportComplete, heading }: ContactImpo
       )}
 
       {error && (
-        <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-400">{error}</p>
+        <div>
+          <p className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-400">{error}</p>
+          {error === failedSave && <ReportFailureLink code="import_failed" newTab />}
+        </div>
       )}
 
       {contacts.length > 0 && (

@@ -1,5 +1,6 @@
 package io.silentsuite.sync.notes
 
+import io.silentsuite.sync.HostedPlan
 import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.Context
@@ -12,6 +13,7 @@ import com.etebase.client.exceptions.PermissionDeniedException
 import com.etebase.client.exceptions.TemporaryServerErrorException
 import com.etebase.client.exceptions.UnauthorizedException
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.ClientCertificateAlerts
 import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
@@ -22,6 +24,7 @@ import io.silentsuite.sync.log.Logger
 import io.silentsuite.sync.notes.edit.EtebasePushRemote
 import io.silentsuite.sync.notes.edit.NotePushPolicy
 import io.silentsuite.sync.notes.edit.NotePushStep
+import io.silentsuite.sync.notes.edit.PendingEntry
 import io.silentsuite.sync.notes.edit.PendingNotesStore
 import io.silentsuite.sync.syncadapter.CollectionListRefresh
 import io.silentsuite.sync.syncadapter.CollectionRefreshIncompleteException
@@ -30,6 +33,7 @@ import io.silentsuite.sync.syncadapter.PagedListingStalledException
 import io.silentsuite.sync.syncadapter.StaleSyncRunException
 import io.silentsuite.sync.syncadapter.SyncRunGuard
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SyncNotification
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import java.io.IOException
@@ -69,6 +73,16 @@ internal object NotesSyncRunner {
      * stay owed to the next run (see [NotesSyncPolicy.finished]).
      */
     fun run(context: Context, account: Account, creationId: String, request: Request): Boolean {
+        // The push and fetch steps reduce failures to a status, so the alert is read from the clients.
+        val certificateAlerts = ClientCertificateAlerts()
+        val listed = ClientCertificateAlerts.track(certificateAlerts) { runAttempt(context, account, creationId, request) }
+        val certificate = certificateAlerts.current
+        if (certificate != null && !Thread.currentThread().isInterrupted && request.stillScheduled())
+            SyncNotification.notifyClientCertificate(context.applicationContext, account, creationId, certificate)
+        return listed
+    }
+
+    private fun runAttempt(context: Context, account: Account, creationId: String, request: Request): Boolean {
         val appContext = context.applicationContext
         val manager = AccountManager.get(appContext)
         fun exactGenerationStillCurrent() =
@@ -107,7 +121,8 @@ internal object NotesSyncRunner {
         // off), Notes is off, or the exact account generation is gone: a same-name account that
         // replaced this one shares the cache directory, its cursors, and the discovery key.
         fun cancelled() = Thread.currentThread().isInterrupted || !request.stillScheduled()
-        fun stillWanted() = !cancelled() && AccountSettings.notesEnabled(manager, account)
+        fun stillWanted() = !cancelled() && NativeNotesCustody.canWrite(manager, account, creationId) &&
+            AccountSettings.notesEnabled(manager, account)
         val guard = SyncRunGuard(appContext, account, creationId, ::stillWanted)
         var listedCollections = false
         var push: NotePushStep.Result? = null
@@ -150,9 +165,12 @@ internal object NotesSyncRunner {
                 val cache = EtebaseLocalCache.getInstance(appContext, account.name)
                 val etebase = EtebaseLocalCache.getEtebase(appContext, httpClient.okHttpClient, settings)
                 val colMgr = etebase.collectionManager
+                val hosted = HostedPlan.forId(creationId)
+                val choicesReady = hosted.free.value != null &&
+                    hosted.notes.refresh(colMgr, cache, settings, guard)
                 // Pushed before the fetch, as the adapters push before they fetch (design 3.3).
                 push = try {
-                    pushPending(appContext, account, creationId, request, cache, colMgr, guard)
+                    pushPending(appContext, account, creationId, request, cache, colMgr, guard, choicesReady)
                 } catch (e: IOException) {
                     // The store could not be read at the start of the step: a storage failure, and the
                     // fetch still runs (design 3.3). A cancelled call is no failure.
@@ -241,7 +259,9 @@ internal object NotesSyncRunner {
         cache: EtebaseLocalCache,
         colMgr: CollectionManager,
         guard: SyncRunGuard,
+        choicesReady: Boolean,
     ): NotePushStep.Result? {
+        if (!guard.mayWrite()) return null
         val store = PendingNotesStore.forIdentity(context, account.type, account.name, creationId)
         val waiting = waitingIn(store) ?: return null
         if (nothingToPush(waiting)) return null
@@ -251,7 +271,57 @@ internal object NotesSyncRunner {
         // written: no screen of another generation shows it.
         val notices = NoteDeleteNotices.of(context)
         val identity = ExactAccountIdentity(account.type, account.name, creationId)
-        val result = NotePushStep(store, EtebasePushRemote(cache, colMgr, store, guard), memory,
+        // The guard rereads custody after refreshing the notebook copies.
+        if (!guard.mayWrite()) return null
+        val hosted = HostedPlan.forId(creationId)
+        // Refresh before counting so an offline create cannot silently become the eleventh note.
+        // Leave the pending store alone. Its encrypted revisions remain the base for conflict handling.
+        val checked = HashSet<String>()
+        val remote = EtebasePushRemote(cache, colMgr, store, guard, beforeUpload = { entry ->
+            val plan = hosted.free.value
+            val uid = entry.notebookUid
+            if (plan != null && entry.state != PendingEntry.State.DELETE) {
+                if (uid !in plan.editable) throw NoteLimitReached()
+                if (uid in plan.owned) {
+                    val book = synchronized(cache) { cache.collectionGet(colMgr, uid).col }
+                    if (uid !in checked) {
+                        fetchNotebookItems(cache, colMgr, book, guard)
+                        checked += uid
+                    }
+                    val ids = synchronized(cache) { cache.noteIds(colMgr.getItemManager(book), uid) }
+                    val allowed = if (entry.noteUid in ids) {
+                        // Updating an existing note consumes no new space in the ten-note allowance.
+                        ids.size <= FreeNotes.MAX || (choicesReady && entry.noteUid in hosted.notes.editable(ids))
+                    } else {
+                        // Refresh other owned books once per pass, including paused books. Recount
+                        // after each accepted upload, which the push step writes through to the cache.
+                        val others = synchronized(cache) {
+                            cache.collections(colMgr, type = Constants.ETEBASE_TYPE_NOTES)
+                                .filter { it.uid in plan.owned && it.uid !in checked }
+                        }
+                        try {
+                            for (other in others) {
+                                fetchNotebookItems(cache, colMgr, other, guard)
+                                checked += other.uid
+                            }
+                            hosted.free.value?.revision == plan.revision &&
+                                !synchronized(cache) { FreeNotes.atLimit(plan, cache, colMgr) }
+                        } catch (e: Exception) {
+                            // A sibling's 403/404 says nothing about the destination. Never move or
+                            // discard its pending edit on the strength of a failed allowance read.
+                            if (e is InterruptedException || e is InterruptedIOException ||
+                                e is UnauthorizedException || e is StaleSyncRunException) throw e
+                            throw TemporaryServerErrorException("Cannot verify the account note count")
+                        }
+                    }
+                    if (!allowed) {
+                        hosted.limited.value = true
+                        throw NoteLimitReached()
+                    }
+                }
+            }
+        })
+        val result = NotePushStep(store, remote, memory,
             userInitiated = request.manual, mayWrite = guard::mayWrite,
             onDeleteNotDone = { reason -> notices.add(identity, mapOf(reason to 1)) }).pass()
         // Counts only: no title, notebook name or text is ever logged.
@@ -467,6 +537,7 @@ internal object NotesSyncRunner {
                 confirmNotebookGone(e, guard::check) {
                     val col = colMgr.fetch(colUid)
                     check(col.uid == colUid && col.collectionType == Constants.ETEBASE_TYPE_NOTES) { "the server answered with another collection" }
+                    synchronized(cache) { cache.admitCollections(colMgr, listOf(col)) }
                     col.isDeleted
                 }
             }

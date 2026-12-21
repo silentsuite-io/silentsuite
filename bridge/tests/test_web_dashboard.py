@@ -220,6 +220,24 @@ def test_successful_account_does_not_clear_another_account_failure():
     assert _bridge_status["error"] == "One or more configured accounts failed to sync"
 
 
+def test_error_banner_links_to_problem_report(tmp_path, monkeypatch):
+    _reset_status()
+    monkeypatch.setitem(_bridge_status, "account_states", {})
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    monkeypatch.setattr(web_module, "_account_fingerprint", lambda _creds, _username: None)
+    creds = Credentials()
+    creds.set_etebase("failed@example.com", "failed-session", "https://server.test")
+    creds.save()
+    update_status("error", error="SyncFailure", account="failed@example.com")
+
+    html = _render_dashboard()
+
+    assert (
+        '<div class="error-banner">One or more configured accounts failed to sync '
+        '<a href="/.web/report">Report this problem</a></div>'
+    ) in html
+
+
 def _account_card(page, username):
     start = page.index(f"<h4>{username}</h4>")
     return page[start:page.index('<div class="account-actions">', start)]
@@ -293,7 +311,8 @@ def test_render_dashboard_uses_https_urls_when_ssl_enabled(tmp_path, monkeypatch
 
     assert "https://127.0.0.1:37358/alice@example.com/" in html
     assert "http://127.0.0.1:37358/alice@example.com/" not in html
-    assert "Advanced setup with SSL" in html
+    assert "choose Manual and paste the full HTTPS DAV URL into Server Address" in html
+    assert "Add CardDAV first, then CalDAV" in html
 
 
 def test_render_dashboard_handles_no_accounts(tmp_path, monkeypatch):
@@ -932,6 +951,28 @@ def test_dashboard_account_login_rejects_invalid_json():
     assert json.loads(response_body)["error"] == "Invalid JSON"
 
 
+def test_dashboard_cannot_reset_dav_password(tmp_path, monkeypatch):
+    # Any loopback caller can reach the dashboard, so reset is CLI-only.
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    creds = Credentials()
+    creds.set_etebase("alice@example.com", "alice-session", "https://server.test")
+    creds.set_dav_password("alice@example.com", "salt", "verifier")
+    creds.save()
+    before = Credentials().content["users"]["alice@example.com"]
+    web = Web.__new__(Web)
+    body = json.dumps({"username": "alice@example.com"}).encode()
+
+    status, _, response = web.post(
+        _post_environ(body=body, csrf_token=_dashboard_csrf_token),
+        "",
+        "/.web/api/accounts/dav-password",
+        None,
+    )
+
+    assert (status, response) == (404, b"Not found")
+    assert Credentials().content["users"]["alice@example.com"] == before
+
+
 @pytest.mark.parametrize("payload", [{"email": "", "password": "secret"}, {"email": "alice@example.com"}])
 def test_dashboard_account_login_requires_email_and_password(payload):
     web = Web.__new__(Web)
@@ -975,7 +1016,7 @@ def test_dashboard_account_login_authenticates_and_refreshes_sync(monkeypatch):
 
     def fake_auth(email, password, server_url=None):
         auth_calls.append((email, password, server_url))
-        return AuthenticatedAccount(username="bob@example.com", server_url="https://server.test")
+        return AuthenticatedAccount("bob@example.com", "https://server.test", "generated-dav-password")
 
     monkeypatch.setattr(auth_browser, "authenticate_and_store_account", fake_auth)
     monkeypatch.setattr(storage, "refresh_sync_thread", refresh_calls.append)
@@ -996,11 +1037,13 @@ def test_dashboard_account_login_authenticates_and_refreshes_sync(monkeypatch):
     payload = json.loads(response_body)
     assert status == 200
     assert headers["Content-Type"] == "application/json"
+    assert headers["Cache-Control"] == "no-store"
     assert payload["ok"] is True
     assert payload["username"] == "bob@example.com"
     assert payload["serverUrl"] == "https://server.test"
     assert payload["syncStarted"] is True
-    assert "password" not in payload
+    assert payload["davPassword"] == "generated-dav-password"
+    assert "secret" not in response_body.decode()
     assert auth_calls == [("bob@example.com", "secret", "https://server.test")]
     assert refresh_calls == ["bob@example.com"]
 
@@ -1191,7 +1234,6 @@ def test_dashboard_lock_setting_saves_reloads_and_renders(tmp_path, monkeypatch,
     settings_file.write_text(json.dumps({"syncInterval": 900}), encoding="utf-8")
     monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
     monkeypatch.setattr(config, "E2EE_LOCK_PREFIX", not enabled)
-    monkeypatch.setattr(config, "EXPERIMENTAL_BIRTHDAYS", config.EXPERIMENTAL_BIRTHDAYS)
     body = json.dumps({"e2eeLockPrefix": enabled}).encode()
     web = Web.__new__(Web)
 
@@ -1240,6 +1282,269 @@ def test_dashboard_lock_setting_requires_csrf(tmp_path, monkeypatch):
     assert status == 403
     assert not settings_file.exists()
     assert config.E2EE_LOCK_PREFIX is True
+
+
+def test_dashboard_external_sharing_setting_defaults_off_and_saves(tmp_path, monkeypatch):
+    settings_file = _isolated_settings(tmp_path, monkeypatch)
+    original = {"network": {"listenPort": 45123}}
+    settings_file.write_text(json.dumps(original), encoding="utf-8")
+    key = config.OUTBOUND_SHARING_SETTING
+    web = Web.__new__(Web)
+    route = "/.web/api/settings"
+
+    def post(body, csrf=None):
+        return web.post(_post_environ(body=json.dumps(body).encode(), csrf_token=csrf), "", route, None)
+
+    status, _, response = web.get(_get_environ(), "", route, None)
+    assert status == 200 and json.loads(response)[key] is False
+    assert json.loads(response)["outboundSharingStatus"] == {"shareCount": 0, "lastSuccessfulUpdateAt": None}
+    assert post({key: True})[0] == 403
+    assert post({key: "true"}, _dashboard_csrf_token)[0] == 400
+    assert json.loads(settings_file.read_text(encoding="utf-8")) == original
+
+    for wanted in (True, False):
+        status, _, response = post({key: wanted}, _dashboard_csrf_token)
+        assert status == 200 and json.loads(response)[key] is wanted
+        assert json.loads(settings_file.read_text(encoding="utf-8")) == {**original, key: wanted}
+        assert config.outbound_sharing_enabled() is wanted
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_dashboard_external_sharing_card_renders_the_saved_setting(tmp_path, monkeypatch, enabled):
+    settings_file = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    if enabled:
+        settings_file.write_text(json.dumps({config.OUTBOUND_SHARING_SETTING: True}), encoding="utf-8")
+    html = _render_dashboard()
+    checked = " checked" if enabled else ""
+    assert (
+        f'<input type="checkbox" id="outboundSharingEnabled" onchange="updateOutboundSharing(this)"{checked}>'
+        " Keep my shares up to date from this computer</label>"
+    ) in html
+    assert ">Experimental</h3>" in html
+    assert ">External sharing</h4>" in html
+    assert (
+        "While the Bridge runs, it publishes the collections you've shared and saves changes from apps and"
+        " agents, so no browser tab needs to stay open. It only affects collections you've already shared in"
+        " the web app."
+    ) in html
+    assert '<div id="outboundSharingStatus" role="status"' in html
+
+
+def _run_sharing_card_js(harness):
+    html = _render_dashboard()
+    functions = "\n".join(_extract_js_function(html, name) for name in (
+        "handleJsonResponse", "outboundSharingStatusText", "showOutboundSharingStatus", "updateOutboundSharing",
+    ))
+    prelude = r"""
+const assert = require('node:assert/strict');
+var outboundSharingReads = 0;
+const elements = {
+    outboundSharingEnabled: {checked: true, disabled: false},
+    outboundSharingSaveStatus: {textContent: '', style: {}},
+    outboundSharingStatus: {textContent: ''},
+};
+global.document = {getElementById: (id) => elements[id]};
+global.window = {SILENTSUITE_DASHBOARD_CSRF: 'csrf-test'};
+const status = (enabled, shareCount, lastSuccessfulUpdateAt) => ({
+    outboundSharingEnabled: enabled, outboundSharingStatus: {shareCount, lastSuccessfulUpdateAt},
+});
+const reply = (ok, body) => ({ok, status: ok ? 200 : 500, json: async () => body});
+"""
+    result = subprocess.run(
+        [NODE, "-e", functions + prelude + harness], capture_output=True, text=True, timeout=30, env={"TZ": "UTC"},
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
+def test_dashboard_external_sharing_status_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    _run_sharing_card_js(r"""
+assert.equal(outboundSharingStatusText(status(false, 0, null)), '');
+assert.equal(outboundSharingStatusText(status(true, 0, null)), 'Publishing 0 shares');
+assert.equal(outboundSharingStatusText(status(true, 1, '2026-12-12T08:05:00+00:00')),
+    'Publishing 1 share \u00b7 last update 08:05');
+assert.equal(outboundSharingStatusText(status(true, 3, '2026-12-12T17:42:09+00:00')),
+    'Publishing 3 shares \u00b7 last update 17:42');
+""")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
+def test_dashboard_external_sharing_status_refreshes_while_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    timer = _extract_js_function(_render_dashboard(), "pollDashboard")
+    _run_sharing_card_js("var outboundSharingTicks = 0;\n" + timer + r"""
+let progress = 0;
+global.pollProgress = () => { progress += 1; };
+const counts = [1];
+let reads = 0;
+global.fetch = async (url) => {
+    assert.equal(url, '/.web/api/settings');
+    reads += 1;
+    return reply(true, status(true, counts[0], '2026-12-12T09:30:00+00:00'));
+};
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+(async () => {
+    // The publisher started after the page loaded with "Publishing 0 shares".
+    elements.outboundSharingStatus.textContent = 'Publishing 0 shares';
+    for (let tick = 0; tick < 4; tick++) pollDashboard();
+    await flush();
+    assert.equal(reads, 0);
+    pollDashboard();
+    await flush();
+    assert.equal(progress, 5);
+    assert.equal(reads, 1);
+    assert.equal(elements.outboundSharingStatus.textContent, 'Publishing 1 share \u00b7 last update 09:30');
+    // Nothing is read while the setting is off.
+    elements.outboundSharingEnabled.checked = false;
+    for (let tick = 0; tick < 10; tick++) pollDashboard();
+    await flush();
+    assert.equal(reads, 1);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
+def test_dashboard_external_sharing_ignores_a_status_read_older_than_a_save(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    timer = _extract_js_function(_render_dashboard(), "pollDashboard")
+    _run_sharing_card_js("var outboundSharingTicks = 0;\n" + timer + r"""
+global.pollProgress = () => {};
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+let release;
+let enabled = true;
+global.fetch = (url, options) => {
+    if (options) {
+        enabled = JSON.parse(options.body).outboundSharingEnabled;
+        return Promise.resolve(reply(true, {ok: true, outboundSharingEnabled: enabled}));
+    }
+    const answer = reply(true, status(enabled, 2, '2026-12-12T09:30:00+00:00'));
+    // Hold the first (timer) read until after the save below.
+    if (!release) return new Promise((resolve) => { release = () => resolve(answer); });
+    return Promise.resolve(answer);
+};
+(async () => {
+    const box = elements.outboundSharingEnabled;
+    for (let tick = 0; tick < 5; tick++) pollDashboard();
+    assert.ok(release);
+    box.checked = false;
+    await updateOutboundSharing(box);
+    assert.equal(elements.outboundSharingStatus.textContent, '');
+    release();
+    await flush();
+    assert.equal(box.checked, false);
+    assert.equal(elements.outboundSharingSaveStatus.textContent, 'Saved');
+    assert.equal(elements.outboundSharingStatus.textContent, '');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
+def test_dashboard_external_sharing_follows_a_change_from_another_dashboard(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    focus = _extract_js_function(_render_dashboard(), "readOutboundSharingOnFocus")
+    _run_sharing_card_js(focus + r"""
+let saved = true;
+let reads = 0;
+global.fetch = async (url, options) => {
+    assert.equal(url, '/.web/api/settings');
+    assert.equal(options, undefined);
+    reads += 1;
+    return reply(true, status(saved, 1, null));
+};
+(async () => {
+    const box = elements.outboundSharingEnabled;
+    // This page shows the setting off; another page turned it on.
+    box.checked = false;
+    readOutboundSharingOnFocus();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(reads, 1);
+    assert.equal(box.checked, true);
+    assert.equal(elements.outboundSharingStatus.textContent, 'Publishing 1 share');
+    // Turned off elsewhere: the next read unchecks this page too.
+    saved = false;
+    await showOutboundSharingStatus();
+    assert.equal(box.checked, false);
+    assert.equal(elements.outboundSharingStatus.textContent, '');
+    // A page that is saving keeps the user's choice until the save answers.
+    box.disabled = true;
+    box.checked = true;
+    readOutboundSharingOnFocus();
+    await showOutboundSharingStatus();
+    assert.equal(box.checked, true);
+    assert.equal(reads, 3);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
+def test_dashboard_external_sharing_save_shows_a_later_save_from_another_dashboard(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    _run_sharing_card_js(r"""
+(async () => {
+    const box = elements.outboundSharingEnabled;
+    global.fetch = async (url, options) => {
+        // This page turns sharing off; another page turns it on before the read-back.
+        if (options) return reply(true, {ok: true, outboundSharingEnabled: false});
+        return reply(true, status(true, 1, null));
+    };
+    box.checked = false;
+    await updateOutboundSharing(box);
+    assert.equal(box.checked, true);
+    assert.equal(box.disabled, false);
+    assert.equal(elements.outboundSharingSaveStatus.textContent, 'Saved');
+    assert.equal(elements.outboundSharingStatus.textContent, 'Publishing 1 share');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""")
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to execute dashboard JavaScript")
+@pytest.mark.parametrize("post,read_back,checked,message,shown", [
+    # Saved and confirmed.
+    ("ok", "on", True, "Saved", "Publishing 2 shares \u00b7 last update 09:30"),
+    # Written but not confirmed durable (HTTP 500 after the file is visible).
+    ("durability", "on", True, "Changed, but not confirmed: not confirmed durable",
+     "Publishing 2 shares \u00b7 last update 09:30"),
+    # The response was lost after the Bridge saved the change.
+    ("lost", "on", True, "Changed, but not confirmed: network down", "Publishing 2 shares \u00b7 last update 09:30"),
+    # Refused and unchanged.
+    ("locked", "off", False, "Not saved: busy", ""),
+    # Neither the save nor the read-back answered.
+    ("lost", "unreadable", True, "Not sure if saved: network down. Reload the page to check.", "unchanged"),
+])
+def test_dashboard_external_sharing_toggle_reconciles_with_read_back(
+    tmp_path, monkeypatch, post, read_back, checked, message, shown,
+):
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    _run_sharing_card_js(f"""
+const post = {json.dumps(post)}, readBack = {json.dumps(read_back)};
+elements.outboundSharingStatus.textContent = 'unchanged';
+(async () => {{
+    const box = elements.outboundSharingEnabled;
+    const requests = [];
+    global.fetch = async (url, options) => {{
+        assert.equal(url, '/.web/api/settings');
+        requests.push(options ? options.method : 'GET');
+        if (!options) {{
+            if (readBack === 'unreadable') throw new Error('network down');
+            return reply(true, status(readBack === 'on', 2, '2026-12-12T09:30:00+00:00'));
+        }}
+        assert.equal(options.headers['X-SilentSuite-CSRF'], 'csrf-test');
+        assert.deepEqual(JSON.parse(options.body), {{outboundSharingEnabled: true}});
+        if (post === 'lost') throw new Error('network down');
+        if (post === 'durability') return reply(false, {{error: 'not confirmed durable'}});
+        if (post === 'locked') return reply(false, {{error: 'busy'}});
+        return reply(true, {{ok: true, outboundSharingEnabled: true}});
+    }};
+    await updateOutboundSharing(box);
+    assert.deepEqual(requests, ['POST', 'GET']);
+    assert.equal(box.checked, {json.dumps(checked)});
+    assert.equal(box.disabled, false);
+    assert.equal(elements.outboundSharingSaveStatus.textContent, {json.dumps(message)});
+    assert.equal(elements.outboundSharingStatus.textContent, {json.dumps(shown)});
+}})().catch(error => {{ console.error(error); process.exitCode = 1; }});
+""")
 
 
 @pytest.mark.parametrize("error,status_code", [
@@ -1316,6 +1621,15 @@ const cases = [
     for (const [data, label, reloads] of cases) {
         let reloaded = 0;
         global.location = {reload: () => { reloaded += 1; }};
+        global.document = {
+            getElementById: () => ({replaceChildren: (errors, separator, report) => {
+                assert.equal(errors.textContent, 'See account sync errors');
+                assert.equal(separator, ' \u00b7 ');
+                assert.equal(report.textContent, 'Report this problem');
+                assert.equal(report.href, '/.web/report');
+            }}),
+            createElement: () => ({addEventListener: () => {}}),
+        };
         global.setTimeout = (fn) => { fn(); };
         global.fetch = async (url) => {
             assert.equal(url, '/.web/api/sync/request-1');
@@ -2615,3 +2929,306 @@ def test_report_and_sign_in_pages_use_the_dashboard_secondary_grey(page):
     text_colours = re.findall(r"(?<![-\w])color:\s*(#[0-9a-fA-F]{3,6})", page)
     assert "#888" in text_colours
     assert not {"#555", "#666", "#777"} & set(text_colours)
+
+
+@pytest.mark.parametrize(("length", "status"), [("-1", 400), ("invalid", 400), ("65537", 413), ("9", 400)])
+def test_dashboard_account_login_validates_request_body_length(length, status):
+    environ = _post_environ(body=b"{}", csrf_token=_dashboard_csrf_token)
+    environ["CONTENT_LENGTH"] = length
+
+    response, _, _ = Web.__new__(Web).post(environ, "", "/.web/api/accounts/login", None)
+
+    assert response == status
+
+
+def test_dashboard_rejects_non_ascii_csrf_header():
+    environ = _post_environ(body=b"{}", csrf_token="café")
+
+    status, _, _ = Web.__new__(Web).post(environ, "", "/.web/api/accounts/login", None)
+
+    assert status == 403
+
+
+# ---------------------------------------------------------------------------
+# Birthdays calendar: a Settings card with one checkbox per configured account
+# ---------------------------------------------------------------------------
+
+
+def _two_account_dashboard(tmp_path, monkeypatch, users=("alice@example.com", "bob@example.com")):
+    _reset_status()
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    monkeypatch.setattr(web_module, "_account_fingerprint", lambda _creds, username: f"fingerprint for {username}")
+    creds = Credentials()
+    for user in users:
+        creds.set_etebase(user, f"{user}-session", "https://server.test")
+    creds.save()
+    return _render_dashboard()
+
+
+def _birthdays_card(html):
+    start = html.index('<div class="status-card" id="birthdaysSettings">')
+    return html[start:html.index('<script>', start)]
+
+
+def test_dashboard_birthdays_settings_card_has_one_checkbox_per_account(tmp_path, monkeypatch):
+    html = _two_account_dashboard(tmp_path, monkeypatch)
+
+    card = _birthdays_card(html)
+    assert ">Birthdays calendar</h3>" in card
+    assert card.count('<input type="checkbox"') == 2
+    for index, user in enumerate(("alice@example.com", "bob@example.com")):
+        # Unticked and disabled until the page has read the account's state from the server.
+        assert (f'<input type="checkbox" id="birthdaysCalendar{index}" data-birthdays-account="{user}" '
+                f'data-birthdays-status="birthdaysCalendarStatus{index}" '
+                f'onchange="setBirthdaysCalendar(this)" disabled> {user}</label>') in card
+        assert f'<span id="birthdaysCalendarStatus{index}" role="status"' in card
+    # No helper text, no Experimental label on Birthdays, no old global checkbox.
+    # (The External sharing card has its own Experimental heading.)
+    assert "fingerprint-help" not in card
+    assert "Experimental" not in card
+    assert "experimentalBirthdays" not in html
+    assert "updateExperimentalBirthdays" not in html
+
+
+def test_dashboard_account_cards_have_no_birthdays_controls(tmp_path, monkeypatch):
+    html = _two_account_dashboard(tmp_path, monkeypatch)
+
+    assert not hasattr(web_module, "BIRTHDAYS_BUTTONS_HELP_TEXT")
+    assert "Turn on Birthdays calendar" not in html
+    assert "Turn off Birthdays calendar" not in html
+    assert "data-birthdays-action" not in html
+    assert "setBirthdays(" not in html
+    assert "confirm('Turn off the Birthdays calendar" not in html
+    assert "Birthdays calendar turned" not in html
+    # Each account card ends right after its Log out / Remove account actions.
+    assert html.count('Remove account</button></div></div>') == 2
+    # The only Birthdays controls are the two Settings checkboxes.
+    assert html.count("data-birthdays-account=") == _birthdays_card(html).count("data-birthdays-account=") == 2
+
+
+def test_dashboard_birthdays_card_escapes_account_names(tmp_path, monkeypatch):
+    username = "evil\"'<account@example.com"
+    html = _two_account_dashboard(tmp_path, monkeypatch, users=(username,))
+
+    card = _birthdays_card(html)
+    assert 'data-birthdays-account="evil&quot;&#x27;&lt;account@example.com"' in card
+    assert "disabled> evil&quot;&#x27;&lt;account@example.com</label>" in card
+    assert username not in html
+
+
+def test_dashboard_without_accounts_has_no_birthdays_card(tmp_path, monkeypatch):
+    _reset_status()
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+
+    html = _render_dashboard()
+
+    assert 'id="birthdaysSettings"' not in html
+    assert "{{BIRTHDAYS_SETTINGS}}" not in html
+
+
+def _birthdays_state_get(query, csrf=True, host=_LOCAL_HOST):
+    environ = _get_environ(host=host)
+    environ["QUERY_STRING"] = query
+    if csrf:
+        environ["HTTP_X_SILENTSUITE_CSRF"] = _dashboard_csrf_token
+    return Web.__new__(Web).get(environ, "", "/.web/api/accounts/birthdays", None)
+
+
+@pytest.mark.parametrize("state, shown", [("on", "on"), ("off", "off"), ("unknown", "unknown"),
+                                          ("pending", "unknown"), (None, "unknown")])
+def test_birthdays_state_route_reports_on_off_or_unknown(monkeypatch, state, shown):
+    from silentsuite_bridge import birthdays
+
+    calls = []
+    monkeypatch.setattr(birthdays, "birthdays_state", lambda username: calls.append(username) or state)
+
+    status, _headers, body = _birthdays_state_get("username=alice%40example.com")
+
+    assert status == 200
+    assert json.loads(body) == {"state": shown}
+    assert calls == ["alice@example.com"]
+
+
+def test_birthdays_state_route_failure_is_unknown_without_details(monkeypatch):
+    from silentsuite_bridge import birthdays
+
+    def boom(username):
+        raise RuntimeError("private detail " + username)
+
+    monkeypatch.setattr(birthdays, "birthdays_state", boom)
+
+    status, _headers, body = _birthdays_state_get("username=alice%40example.com")
+
+    assert status == 200
+    assert json.loads(body) == {"state": "unknown"}
+    assert b"alice" not in body
+
+
+@pytest.mark.parametrize("query", ["", "username=", "username=%20", "username=a%40x&username=b%40x"])
+def test_birthdays_state_route_needs_exactly_one_username(monkeypatch, query):
+    from silentsuite_bridge import birthdays
+
+    calls = []
+    monkeypatch.setattr(birthdays, "birthdays_state", lambda username: calls.append(username) or "on")
+
+    status, _headers, _body = _birthdays_state_get(query)
+
+    assert status == 400
+    assert calls == []
+
+
+def test_birthdays_state_route_requires_csrf_and_local_access(monkeypatch):
+    from silentsuite_bridge import birthdays
+
+    calls = []
+    monkeypatch.setattr(birthdays, "birthdays_state", lambda username: calls.append(username) or "on")
+
+    status, _headers, body = _birthdays_state_get("username=alice%40example.com", csrf=False)
+    assert status == 403
+    assert json.loads(body)["error"] == "Invalid dashboard CSRF token"
+
+    status, _headers, _body = _birthdays_state_get("username=alice%40example.com", host="evil.example.com")
+    assert status == 404
+    assert calls == []
+
+
+def test_birthdays_state_route_reads_under_the_exclusive_account_session(monkeypatch):
+    """The real state read: same exclusive per-account session as turn on/off, no writes."""
+    from tests.test_birthdays import USERNAME, _account, _configured_account
+
+    calendar, account = _account()
+    service, calls = _configured_account(monkeypatch, account)
+
+    status, _headers, body = _birthdays_state_get("username=" + USERNAME.replace("@", "%40"))
+
+    assert status == 200
+    assert json.loads(body) == {"state": "on"}
+    assert calls == [{"user": USERNAME, "exclusive": True, "read_only": True}]
+    account.col_mgr.transaction.assert_not_called()
+    account.col_mgr.create.assert_not_called()
+    service.sync_collection_list.assert_not_called()
+
+
+def test_birthdays_post_works_without_any_birthdays_setting(monkeypatch):
+    """The old global switch is gone: the route no longer answers 404, and CSRF still comes first."""
+    from silentsuite_bridge import birthdays
+
+    calls = []
+    monkeypatch.setattr(birthdays, "set_dashboard_birthdays",
+                        lambda username, act: calls.append((username, act)) or {"status": "done"})
+    body = json.dumps({"username": "alice@example.com", "action": "on"}).encode()
+
+    status, _headers, response = Web.__new__(Web).post(
+        _post_environ(body=body), "", "/.web/api/accounts/birthdays", None)
+    assert status == 403
+    assert calls == []
+
+    status, _headers, response = Web.__new__(Web).post(
+        _post_environ(body=body, csrf_token=_dashboard_csrf_token), "", "/.web/api/accounts/birthdays", None)
+    assert status == 200
+    assert json.loads(response) == {"ok": True, "status": "done"}
+    assert calls == [("alice@example.com", "on")]
+
+
+@pytest.mark.parametrize("value", [True, False, "yes"])
+def test_settings_route_neither_accepts_nor_returns_experimental_birthdays(tmp_path, monkeypatch, value):
+    settings_file = _isolated_settings(tmp_path, monkeypatch)
+    body = json.dumps({"experimentalBirthdays": value}).encode()
+    web = Web.__new__(Web)
+
+    status, _headers, response = web.post(
+        _post_environ(body=body, csrf_token=_dashboard_csrf_token), "", "/.web/api/settings", None)
+
+    assert status == 200
+    assert "experimentalBirthdays" not in json.loads(response)
+    assert not settings_file.exists()
+    assert not hasattr(config, "EXPERIMENTAL_BIRTHDAYS")
+    status, _headers, response = web.get(_get_environ(), "", "/.web/api/settings", None)
+    assert status == 200
+    assert "experimentalBirthdays" not in json.loads(response)
+
+
+def test_old_experimental_birthdays_value_is_ignored_and_preserved(tmp_path, monkeypatch):
+    settings_file = _isolated_settings(tmp_path, monkeypatch)
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    monkeypatch.setattr(config, "E2EE_LOCK_PREFIX", config.E2EE_LOCK_PREFIX)
+    settings_file.write_text(json.dumps({"syncInterval": 300, "experimentalBirthdays": True}), encoding="utf-8")
+    before = settings_file.read_bytes()
+
+    config.load_settings()
+
+    # No migration write, and no global Birthdays switch comes back from the old value.
+    assert settings_file.read_bytes() == before
+    assert not hasattr(config, "EXPERIMENTAL_BIRTHDAYS")
+    status, _headers, response = Web.__new__(Web).get(_get_environ(), "", "/.web/api/settings", None)
+    assert "experimentalBirthdays" not in json.loads(response)
+    html = _render_dashboard()
+    # No global Birthdays switch; the only Experimental heading is External sharing's.
+    assert "experimentalBirthdays" not in html
+    assert "updateExperimentalBirthdays" not in html
+    assert html.count("Experimental") == html.count(">Experimental</h3>") == 1
+
+    status, _headers, _response = _post_interval(60)
+    assert status == 200
+    assert json.loads(settings_file.read_text(encoding="utf-8")) == {"syncInterval": 60, "experimentalBirthdays": True}
+
+
+# --- Client certificate line in the sign-in form ---------------------------------
+
+from tests.mtls_fixtures import SERVER_URL as _MTLS_SERVER_URL  # noqa: E402
+from tests.mtls_fixtures import use_settings as _use_mtls_settings  # noqa: E402
+
+
+def _client_certificate(web, server_url, csrf_token=_dashboard_csrf_token):
+    body = json.dumps({"serverUrl": server_url}).encode()
+    return web.post(_post_environ(body, csrf_token=csrf_token), "", "/.web/api/accounts/client-certificate", None)
+
+
+@pytest.mark.parametrize("server_url, default, configured", [
+    (_MTLS_SERVER_URL, "https://server.silentsuite.io", True),
+    ("https://dav.example.test:8443/sync", "https://server.silentsuite.io", True),
+    ("https://dav.example.test/sync/", "https://server.silentsuite.io", False),
+    ("https://dav.example.test:8443/", "https://server.silentsuite.io", False),
+    ("https://other.example.test:8443/sync/", "https://server.silentsuite.io", False),
+    # An empty field signs in to the default server.
+    ("", _MTLS_SERVER_URL, True),
+    ("  ", "https://server.silentsuite.io", False),
+    ("not a url", "https://server.silentsuite.io", False),
+])
+def test_client_certificate_status_answers_only_a_boolean(tmp_path, monkeypatch, server_url, default, configured):
+    certificate = str(tmp_path / "private-device.p12")
+    _use_mtls_settings(monkeypatch, config, tmp_path, {
+        "clientCertServerUrl": _MTLS_SERVER_URL, "clientPkcs12File": certificate,
+    })
+    monkeypatch.setattr(config, "ETEBASE_SERVER_URL", default)
+    status, headers, body = _client_certificate(Web.__new__(Web), server_url)
+    assert status == 200
+    assert json.loads(body) == {"configured": configured}
+    assert b"private-device" not in body and b"dav.example.test" not in body
+
+
+def test_client_certificate_status_needs_the_dashboard_token(tmp_path, monkeypatch):
+    _use_mtls_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=_MTLS_SERVER_URL, PKCS12="/d.p12")
+    status, _, body = _client_certificate(Web.__new__(Web), _MTLS_SERVER_URL, csrf_token="wrong")
+    assert status == 403 and b"configured" not in body
+
+
+def test_client_certificate_status_without_profile_or_with_invalid_one(tmp_path, monkeypatch):
+    _use_mtls_settings(monkeypatch, config, tmp_path, {})
+    assert json.loads(_client_certificate(Web.__new__(Web), _MTLS_SERVER_URL)[2]) == {"configured": False}
+    _use_mtls_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=_MTLS_SERVER_URL)
+    assert json.loads(_client_certificate(Web.__new__(Web), _MTLS_SERVER_URL)[2]) == {"configured": False}
+
+
+def test_sign_in_form_shows_the_client_certificate_line(tmp_path, monkeypatch):
+    _reset_status()
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    html = _render_dashboard()
+    advanced = html.index("<summary>Advanced</summary>")
+    line = html.index('id="dashboardClientCert"')
+    assert advanced < html.index('id="dashboardServerUrl"') < line < html.index("</details>", advanced)
+    assert "Client certificate configured for this server" in html
+    assert 'href="https://docs.silentsuite.io/self-hosting/mtls"' in html
+    assert 'oninput="scheduleClientCertificateCheck()"' in html
+    # Display only: the sign-in request still sends email, password and server URL.
+    assert "fetch('/.web/api/accounts/client-certificate'" in html

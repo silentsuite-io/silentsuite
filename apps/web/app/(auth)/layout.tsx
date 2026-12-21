@@ -72,7 +72,8 @@ export default function AuthLayout({
         <Shield className={`absolute bottom-[8%] right-[40%] h-6 w-6 ${isDark ? 'text-emerald-400/[0.08]' : 'text-emerald-500/[0.12]'} rotate-[-5deg]`} />
       </div>
 
-      <div className="relative z-10 w-full max-w-2xl px-3 sm:px-4">
+      {/* The signup plan screen (data-plan-compare) widens the card on desktop so both plans fit side by side. */}
+      <div className="relative z-10 w-full max-w-2xl px-3 sm:px-4 lg:has-[[data-plan-compare]]:max-w-4xl">
         {/* Theme toggle */}
         {mounted && (
           <div className="absolute top-4 right-4 sm:top-2 sm:right-0">
@@ -100,8 +101,8 @@ export default function AuthLayout({
             </span>
           </div>
           <div className="mt-2 sm:mt-3 flex items-center gap-1.5">
-            <ShieldCheck className="h-4 w-4 text-emerald-500" aria-hidden="true" />
-            <p className="text-sm font-medium text-emerald-500">
+            <ShieldCheck className="h-4 w-4 text-success-500" aria-hidden="true" />
+            <p className="text-sm font-medium text-success-500">
               End-to-End Encrypted Productivity
             </p>
           </div>

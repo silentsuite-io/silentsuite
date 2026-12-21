@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { act, fireEvent, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
+import { NextIntlClientProvider } from 'next-intl'
+import messages from '../../../messages/en.json'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -63,6 +65,7 @@ import { PendingSyncBanner } from '../PendingSyncBanner'
 import { _resetForTests as resetOfflineQueue, casStub, insertIfNoOutstanding, removeItemMutations } from '@/app/lib/offline-queue'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
 import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import * as otherTabs from '@/app/lib/note-text-in-other-tabs'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useNoteStore } from '@/app/stores/use-note-store'
 import { useNotebookStore } from '@/app/stores/use-notebook-store'
@@ -98,7 +101,11 @@ function renderBanner() {
   const container = document.body.appendChild(document.createElement('div'))
   const root = harness.createRoot(container)
   act(() => {
-    root.render(<PendingSyncBanner />)
+    root.render(
+      <NextIntlClientProvider locale="en" messages={messages}>
+        <PendingSyncBanner />
+      </NextIntlClientProvider>,
+    )
   })
   const view = {
     unmount: () => {
@@ -262,6 +269,27 @@ describe('#744 the pending sync banner lists kept and legacy offline changes', (
     expect(document.body.textContent).not.toMatch(/not (saved|on) (to )?the server/i)
   })
 
+  it('says held note text is kept because its notebook is gone, once the loaded notebook list no longer has it', async () => {
+    const { collection, item } = await savedNote()
+    // A save refused because the notebook was deleted elsewhere is held with this same reason.
+    expect(await insertIfNoOutstanding(
+      { type: 'sealed-update', collectionType: 'notes', collectionUid: collection.uid, itemUid: item.uid, sealed: { iv: [1], ct: [1] }, rev: 1 },
+      queueGuard(),
+    )).toBe(true)
+    const [record] = await queueRecords()
+    expect(await casStub(record.id, 1, { held: 'retry-exhausted' }, queueGuard())).toBe(true)
+    const { collections } = useEtebaseStore.getState()
+    useEtebaseStore.setState({ collections: { ...collections, notes: [] } } as any)
+    // Precondition: Notes has loaded, so a notebook it does not list is gone.
+    expect(useEtebaseStore.getState().domainLoadState.notes).toBe('loaded')
+
+    renderBanner()
+    await settle()
+
+    expect(ui().queryByText(TARGET_MISSING_TEXT)).not.toBeNull()
+    expect(ui().queryByText("The server didn't confirm this change. Kept on this device.")).toBeNull()
+  })
+
   it('#744 retries a held edit only by making it eligible, and replay holds it again without overwriting', async () => {
     const { account, collection, item, held } = await noteWithHeldEdit()
     renderBanner()
@@ -296,6 +324,29 @@ describe('#744 the pending sync banner lists kept and legacy offline changes', (
     await settle()
     expect(await queueRecords()).toEqual([])
     expect(ui().queryByText(BASE_CHANGED_TEXT)).toBeNull()
+  })
+
+  it('tells the other tabs of this browser which note record its Discard deleted, and only after it did', async () => {
+    const posted = vi.spyOn(otherTabs, 'postHeldRecordDiscarded').mockImplementation(() => {})
+    try {
+      const { item, held } = await noteWithHeldEdit()
+      renderBanner()
+      await settle()
+
+      // A stale Discard deletes nothing and tells no one.
+      expect(await casStub(held.id, held.rev, { retryCount: 1 }, queueGuard())).toBe(true)
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+      expect(posted).not.toHaveBeenCalled()
+
+      fireEvent.click(ui().getByRole('button', { name: 'Discard' }))
+      await settle()
+
+      expect(await queueRecords()).toEqual([])
+      expect(posted.mock.calls).toEqual([[item.uid, held.id]])
+    } finally {
+      posted.mockRestore()
+    }
   })
 
   it('#744 ignores a held-row action after the account changed', async () => {

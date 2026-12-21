@@ -12,6 +12,10 @@ import java.util.Locale
 internal object MonthGrid {
     data class Day(val date: LocalDate, val inMonth: Boolean, val isToday: Boolean)
 
+    /** Reserve a line for overflow when not all titles fit. */
+    fun titleCount(size: Int, lines: Int): Int =
+        if (size <= minOf(lines, 2)) size else (lines - 1).coerceIn(0, 2)
+
     fun firstDay(locale: Locale): DayOfWeek = WeekFields.of(locale).firstDayOfWeek
 
     fun days(month: YearMonth, firstDay: DayOfWeek, clock: Clock): List<Day> {

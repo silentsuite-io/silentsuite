@@ -79,7 +79,7 @@ export interface VAlarm {
 
 // ── Escaping ──
 
-function escapeText(text: string): string {
+export function escapeText(text: string): string {
   return text
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
@@ -87,7 +87,7 @@ function escapeText(text: string): string {
     .replace(/\n/g, '\\n');
 }
 
-function unescapeText(text: string): string {
+export function unescapeText(text: string): string {
   return text
     .replace(/\\n/gi, '\n')
     .replace(/\\,/g, ',')
@@ -147,7 +147,7 @@ interface ParsedProperty {
   value: string;
 }
 
-function parseProperty(line: string): ParsedProperty {
+export function parseProperty(line: string): ParsedProperty {
   // property format: NAME;PARAM=VALUE;...:value
   const colonIdx = findPropertyColon(line);
   const left = line.slice(0, colonIdx);
@@ -205,7 +205,7 @@ function splitParams(paramStr: string): string[] {
 }
 
 /** Read ACTION, TRIGGER and DESCRIPTION from one complete VALARM block's own lines. */
-function parseVAlarmBlock(block: string[]): VAlarm {
+export function parseVAlarmBlock(block: string[]): VAlarm {
   const alarm: VAlarm = { action: '', trigger: '' };
   let depth = 0;
   for (const line of block) {

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 
 const build = vi.hoisted(() => ({ android: false }))
 vi.mock('@/app/lib/android-bundle', () => ({ get isAndroidBundle() { return build.android } }))
@@ -40,21 +41,21 @@ import { MobileCollectionSheet } from '../MobileCollectionSheet'
 
 describe('MobileCollectionSheet', () => {
   it('renders the calendar panel when open with type "calendar"', () => {
-    render(<MobileCollectionSheet type="calendar" open onClose={() => {}} />)
+    renderWithIntl(<MobileCollectionSheet type="calendar" open onClose={() => {}} />)
     expect(screen.getByTestId('cal-panel')).toBeInTheDocument()
     expect(screen.queryByTestId('task-panel')).not.toBeInTheDocument()
     expect(screen.queryByTestId('contact-panel')).not.toBeInTheDocument()
   })
 
   it('renders the task panel when open with type "tasks"', () => {
-    render(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
+    renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
     expect(screen.getByTestId('task-panel')).toBeInTheDocument()
     expect(screen.queryByTestId('cal-panel')).not.toBeInTheDocument()
     expect(screen.queryByTestId('contact-panel')).not.toBeInTheDocument()
   })
 
   it('renders the contact panel when open with type "contacts"', () => {
-    render(<MobileCollectionSheet type="contacts" open onClose={() => {}} />)
+    renderWithIntl(<MobileCollectionSheet type="contacts" open onClose={() => {}} />)
     expect(screen.getByTestId('contact-panel')).toBeInTheDocument()
     expect(screen.queryByTestId('cal-panel')).not.toBeInTheDocument()
     expect(screen.queryByTestId('task-panel')).not.toBeInTheDocument()
@@ -62,7 +63,7 @@ describe('MobileCollectionSheet', () => {
   })
 
   it('renders the notebook panel when open with type "notes"', () => {
-    render(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
+    renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
     expect(screen.getByTestId('note-panel')).toBeInTheDocument()
     expect(screen.queryByTestId('cal-panel')).not.toBeInTheDocument()
     expect(screen.queryByTestId('task-panel')).not.toBeInTheDocument()
@@ -70,14 +71,25 @@ describe('MobileCollectionSheet', () => {
   })
 
   it('renders the Collections header and close button when open', () => {
-    render(<MobileCollectionSheet type="calendar" open onClose={() => {}} />)
+    renderWithIntl(<MobileCollectionSheet type="calendar" open onClose={() => {}} />)
     expect(screen.getByText('Collections')).toBeInTheDocument()
     expect(screen.getByLabelText('Close collections')).toBeInTheDocument()
   })
 
+  it('names the notes sheet for its notebooks, and the others for their collections', () => {
+    const { unmount } = renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
+    expect(screen.getByRole('dialog', { name: 'Notebooks' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Close notebooks')).toBeInTheDocument()
+    expect(screen.queryByText('Collections')).not.toBeInTheDocument()
+    unmount()
+    renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
+    expect(screen.getByRole('dialog', { name: 'Collections' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Close collections')).toBeInTheDocument()
+  })
+
   it('renders into the body above the bottom nav and pads for the safe area', () => {
-    const { container } = render(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
-    const sheet = screen.getByRole('dialog', { name: 'Collections' })
+    const { container } = renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
+    const sheet = screen.getByRole('dialog', { name: 'Notebooks' })
     const backdrop = sheet.previousElementSibling!
     // The page's main element is a stacking context, so the sheet must leave it
     // (portal) and outrank the z-50 bottom nav to be visible and tappable.
@@ -86,35 +98,102 @@ describe('MobileCollectionSheet', () => {
     expect(sheet.className).toContain('z-[60]')
     expect(backdrop.getAttribute('aria-hidden')).toBe('true')
     expect(backdrop.className).toContain('z-[60]')
-    expect(sheet.className).toContain('pb-[env(safe-area-inset-bottom)]')
+    // The safe-area padding sits on the scrolling body, so the last row clears the home indicator.
+    const scroller = screen.getByTestId('note-panel').closest('.overflow-y-auto')
+    expect(scroller?.className).toContain('pb-[env(safe-area-inset-bottom)]')
+    // ...and only there: the sheet itself no longer scrolls, so it carries no bottom padding of its own.
+    expect(sheet.className).not.toContain('pb-[env(safe-area-inset-bottom)]')
     // vh is the baseline; dvh only where the engine supports it, so older engines still get a height cap.
     expect(sheet.className).toContain('max-h-[80vh]')
     expect(sheet.className).toContain('supports-[height:1dvh]:max-h-[80dvh]')
   })
 
+  it('keeps the header outside the scrolling body, so rows can never be drawn over it or scrolled under it', () => {
+    renderWithIntl(<MobileCollectionSheet type="notes" open onClose={() => {}} />)
+    const sheet = screen.getByRole('dialog', { name: 'Notebooks' })
+    const header = screen.getByText('Notebooks').parentElement!
+    const scroller = screen.getByTestId('note-panel').closest('.overflow-y-auto')!
+    // Before, the sheet itself scrolled and the header was sticky inside it. Rows are position: relative with
+    // no z-index, so they painted over the header's title and Close once the sheet scrolled. A header that
+    // is not in the scroller cannot be painted over by a row.
+    expect(scroller).not.toBe(sheet)
+    expect(sheet.contains(scroller)).toBe(true)
+    expect(scroller.contains(header)).toBe(false)
+    expect(sheet.className).toMatch(/(^|\s)flex(\s|$)/)
+    expect(sheet.className).toMatch(/(^|\s)flex-col(\s|$)/)
+    expect(sheet.className).toMatch(/(^|\s)max-h-\[80vh\](\s|$)/)
+    expect(sheet.className).toMatch(/(^|\s)overflow-hidden(\s|$)/)
+    expect(scroller.className).toMatch(/(^|\s)min-h-0(\s|$)/)
+    expect(scroller.className).toMatch(/(^|\s)flex-1(\s|$)/)
+    expect(header.className).toMatch(/(^|\s)shrink-0(\s|$)/)
+    expect(header.className).not.toMatch(/(^|\s)sticky(\s|$)/)
+    expect(header.className).toContain('bg-[rgb(var(--background))]')
+    expect(header.contains(screen.getByLabelText('Close notebooks'))).toBe(true)
+  })
+
+  it('scrolls a keyboard-focused control fully into view inside the scrolling body, and leaves the header alone', async () => {
+    const scrollIntoView = vi.fn()
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoView
+    try {
+      renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
+      const field = screen.getByLabelText('Rename task list')
+      await waitFor(() => expect(screen.getByLabelText('Close collections')).toHaveFocus())
+      // Focus on the header's Close button is outside the scroller and needs no scrolling.
+      expect(scrollIntoView).not.toHaveBeenCalled()
+
+      act(() => field.focus())
+
+      expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      expect(scrollIntoView.mock.instances[0]).toBe(field)
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' })
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+  })
+
+  it('leaves a pointer-focused control where it is, and an engine without :focus-visible to the browser', () => {
+    renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
+    const row = screen.getByRole('button', { name: 'Open row menu' })
+    const scrolled = vi.fn()
+    row.scrollIntoView = scrolled
+    // A clicked button is not :focus-visible; :focus would also match it.
+    const focusVisible = vi.spyOn(row, 'matches').mockReturnValue(false)
+
+    fireEvent.focusIn(row)
+    expect(scrolled).not.toHaveBeenCalled()
+    focusVisible.mockImplementationOnce(() => { throw new DOMException('Unsupported selector', 'SyntaxError') })
+    fireEvent.focusIn(row)
+    expect(scrolled).not.toHaveBeenCalled()
+    focusVisible.mockReturnValue(true)
+    fireEvent.focusIn(row)
+    expect(scrolled).toHaveBeenCalledWith({ block: 'nearest' })
+    expect(focusVisible).toHaveBeenCalledWith(':focus-visible')
+  })
+
   it('calls onClose when the close button is clicked', () => {
     const onClose = vi.fn()
-    render(<MobileCollectionSheet type="calendar" open onClose={onClose} />)
+    renderWithIntl(<MobileCollectionSheet type="calendar" open onClose={onClose} />)
     fireEvent.click(screen.getByLabelText('Close collections'))
     expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('renders nothing when closed', () => {
-    const { container } = render(
+    const { container } = renderWithIntl(
       <MobileCollectionSheet type="calendar" open={false} onClose={() => {}} />,
     )
     expect(container).toBeEmptyDOMElement()
   })
 })
 
-describe('calendar collection sheet Back', () => {
-  function Calendar() {
+describe('collection sheet Back', () => {
+  function Calendar({ type = 'calendar' }: { type?: 'calendar' | 'tasks' | 'contacts' }) {
     const [open, setOpen] = useState(false)
     return (
       <main>
         <h1>Calendar</h1>
         <button onClick={() => setOpen(true)}>Open collections</button>
-        <MobileCollectionSheet type="calendar" open={open} onClose={() => setOpen(false)} />
+        <MobileCollectionSheet type={type} open={open} onClose={() => setOpen(false)} />
       </main>
     )
   }
@@ -126,24 +205,25 @@ describe('calendar collection sheet Back', () => {
 
   afterEach(() => { build.android = false })
 
-  it('closes the Android collection sheet and leaves the calendar open', async () => {
+  it.each(['calendar', 'tasks', 'contacts'] as const)('closes the Android %s sheet and leaves its page open', async (type) => {
     build.android = true
+    window.history.replaceState({ page: type }, '', `/${type}/`)
     const length = window.history.length
-    render(<Calendar />)
+    renderWithIntl(<Calendar type={type} />)
     fireEvent.click(screen.getByRole('button', { name: 'Open collections' }))
     expect(screen.getByRole('dialog', { name: 'Collections' })).toBeVisible()
     await waitFor(() => expect(window.history.length).toBe(length + 1))
 
     window.history.back()
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Collections' })).toBeNull())
-    expect(window.location.pathname).toBe('/calendar/')
-    expect(window.history.state).toEqual({ calendar: true })
+    expect(window.location.pathname).toBe(`/${type}/`)
+    expect(window.history.state).toEqual({ page: type })
     expect(screen.getByRole('heading', { name: 'Calendar' })).toBeVisible()
   })
 
   it('leaves history alone in the hosted collection sheet', async () => {
     const length = window.history.length
-    render(<Calendar />)
+    renderWithIntl(<Calendar />)
     fireEvent.click(screen.getByRole('button', { name: 'Open collections' }))
     expect(screen.getByRole('dialog', { name: 'Collections' })).toBeVisible()
     await Promise.resolve()
@@ -173,7 +253,7 @@ describe('MobileCollectionSheet keyboard ownership', () => {
   }
 
   it('focuses Close collections when opened from a focused opener, and restores that opener on close', async () => {
-    render(<Harness />)
+    renderWithIntl(<Harness />)
     const opener = screen.getByRole('button', { name: 'Open collections' })
     opener.focus()
     fireEvent.click(opener)
@@ -188,7 +268,7 @@ describe('MobileCollectionSheet keyboard ownership', () => {
   })
 
   it('closes on Escape from a sheet control, but not from an input or an open menu', async () => {
-    render(<Harness startOpen />)
+    renderWithIntl(<Harness startOpen />)
     screen.getByRole('button', { name: 'Close collections' }).focus()
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Collections' })).not.toBeInTheDocument())
@@ -205,7 +285,7 @@ describe('MobileCollectionSheet keyboard ownership', () => {
   })
 
   it('wraps Tab inside the sheet and pulls outside focus back in', async () => {
-    render(<Harness startOpen />)
+    renderWithIntl(<Harness startOpen />)
     const close = screen.getByRole('button', { name: 'Close collections' })
     const last = screen.getByRole('button', { name: 'Open row menu' })
 
@@ -224,7 +304,7 @@ describe('MobileCollectionSheet keyboard ownership', () => {
   it('keeps a focused rename field when only the close callback identity changes', async () => {
     const firstClose = vi.fn()
     const latestClose = vi.fn()
-    const view = render(<MobileCollectionSheet type="tasks" open onClose={firstClose} />)
+    const view = renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={firstClose} />)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Close collections' })).toHaveFocus())
 
     const rename = screen.getByLabelText('Rename task list')
@@ -272,7 +352,7 @@ describe('MobileCollectionSheet initial focus timing', () => {
   })
 
   it('keeps focus on a sheet field the user reached before the first frame runs', () => {
-    render(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
+    renderWithIntl(<MobileCollectionSheet type="tasks" open onClose={() => {}} />)
 
     // Opening the sheet requested its initial-focus frame; it has not run yet.
     expect(pendingFrames.size).toBe(1)

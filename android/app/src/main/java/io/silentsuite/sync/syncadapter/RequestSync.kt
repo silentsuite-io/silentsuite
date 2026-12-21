@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.provider.CalendarContract
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.App
+import io.silentsuite.sync.notes.NativeNotesCustody
 import io.silentsuite.sync.notes.NotesSyncCoordinator
 import io.silentsuite.sync.notes.NotesSyncPolicy
 import io.silentsuite.sync.utils.TaskProviderHandling
@@ -31,16 +32,11 @@ fun requestSync(
     forceCollectionRefresh: Boolean = false,
     explicitRequestId: String? = null,
     notesOnly: Boolean = false,
+    userInitiated: Boolean = true,
 ) {
     // Notes alone, with no adapter recorded or dispatched: Sync now while an adapter sync runs.
-    val authorities = if (notesOnly) linkedMapOf<String, SyncStatusStore.Service>() else linkedMapOf(
-        App.addressBooksAuthority to SyncStatusStore.Service.CONTACTS,
-        CalendarContract.AUTHORITY to SyncStatusStore.Service.CALENDAR,
-    ).apply {
-        TaskProviderHandling.getWantedTaskSyncProvider(context)?.authority?.let {
-            put(it, SyncStatusStore.Service.TASKS)
-        }
-    }
+    val authorities = if (notesOnly) linkedMapOf<String, SyncStatusStore.Service>() else systemAuthorities(context)
+    val policy = SystemSyncPolicy(context)
     val requestId = explicitRequestId ?: UUID.randomUUID().toString()
     val statusStore = account?.let { SyncStatusStore(context) }
     val requestedIdentity = account?.let { statusStore?.identity(it) }
@@ -49,32 +45,80 @@ fun requestSync(
     val notesEnabled = account != null && AccountSettings.notesEnabled(accountManager, account)
     val notesCreationId = account?.takeIf { notesEnabled }
         ?.let { accountManager.getUserData(it, AccountSettings.KEY_CREATION_ID) }
-        ?.takeIf { it.isNotBlank() }
+        ?.takeIf { account != null && NativeNotesCustody.canWrite(accountManager, account, it) }
 
-    // Durable UI evidence must lead scheduling, but a storage failure never blocks real sync.
-    requestedIdentity?.let {
-        statusStore?.recordRequested(it, authorities.values.toSet(), requestId, System.currentTimeMillis())
-        if (notesCreationId != null)
-            statusStore?.recordRequested(it, setOf(SyncStatusStore.Service.NOTES), requestId, System.currentTimeMillis())
-    }
+    policy.whileScheduling {
+        if (account != null)
+            authorities.keys.retainAll { policy.allowsRequest(account, it, userInitiated) }
 
-    for ((authority, _) in authorities) {
-        val extras = Bundle()
-        extras.putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)        // manual sync
-        extras.putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)     // run immediately (don't queue)
-        if (forceCollectionRefresh) {
-            extras.putBoolean(EXTRA_FORCE_COLLECTION_REFRESH, true)
-        }
+        // Durable UI evidence must lead scheduling, but a storage failure never blocks real sync.
         requestedIdentity?.let {
-            putSyncRequestId(extras, requestId)
-            putSyncMainIdentity(extras, it)
+            statusStore?.recordRequested(it, authorities.values.toSet(), requestId, System.currentTimeMillis())
+            if (notesCreationId != null)
+                statusStore?.recordRequested(it, setOf(SyncStatusStore.Service.NOTES), requestId, System.currentTimeMillis())
         }
-        requestSyncDispatchOverride?.invoke(account, authority, extras)
-            ?: ContentResolver.requestSync(account, authority, extras)
+
+        for ((authority, _) in authorities) {
+            val extras = Bundle()
+            if (userInitiated || account == null || !policy.hasManagedModes(account))
+                extras.putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+            extras.putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)     // run immediately (don't queue)
+            if (forceCollectionRefresh) {
+                extras.putBoolean(EXTRA_FORCE_COLLECTION_REFRESH, true)
+            }
+            requestedIdentity?.let {
+                putSyncRequestId(extras, requestId)
+                putSyncMainIdentity(extras, it)
+            }
+            val dispatch = { dispatchSync(account, authority, extras) }
+            if (account == null) dispatch()
+            else policy.dispatch(account, authority, extras, userInitiated, dispatch)
+        }
     }
 
     if (account != null && notesCreationId != null) {
         NotesSyncCoordinator.request(context, account, notesCreationId, NotesSyncPolicy.Trigger.MANUAL, requestId,
             forceRefresh = forceCollectionRefresh)
+    }
+}
+
+private fun systemAuthorities(context: Context) = linkedMapOf(
+    App.addressBooksAuthority to SyncStatusStore.Service.CONTACTS,
+    CalendarContract.AUTHORITY to SyncStatusStore.Service.CALENDAR,
+).apply {
+    TaskProviderHandling.getWantedTaskSyncProvider(context)?.authority?.let {
+        put(it, SyncStatusStore.Service.TASKS)
+    }
+}
+
+private fun dispatchSync(account: Account?, authority: String, extras: Bundle) {
+    requestSyncDispatchOverride?.invoke(account, authority, extras)
+        ?: ContentResolver.requestSync(account, authority, extras)
+}
+
+/** A single system tab must never enqueue Notes or publish a request for a sibling service. */
+internal fun requestSystemSync(context: Context, account: Account, creationId: String, type: SystemSyncPolicy.Type): Boolean {
+    val policy = SystemSyncPolicy(context)
+    return policy.whileScheduling {
+        val state = policy.read(account, creationId)?.takeIf { it.readable }?.types?.get(type)
+            ?: return@whileScheduling false
+        if (state.mode != SystemSyncPolicy.Mode.ANDROID_ONLY || !state.manual) return@whileScheduling false
+        val service = SyncStatusStore.Service.valueOf(type.name)
+        val authority = systemAuthorities(context).entries.singleOrNull { it.value == service }?.key
+            ?: return@whileScheduling false
+        val store = SyncStatusStore(context)
+        val identity = store.identity(account, creationId)
+        val id = UUID.randomUUID().toString()
+        val extras = Bundle().apply {
+            putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+            putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+            putBoolean(EXTRA_FORCE_COLLECTION_REFRESH, true)
+            putSyncRequestId(this, id)
+            putSyncMainIdentity(this, identity)
+        }
+        policy.dispatch(account, authority, extras, userInitiated = true) {
+            store.recordRequested(identity, setOf(service), id, System.currentTimeMillis())
+            dispatchSync(account, authority, extras)
+        }
     }
 }

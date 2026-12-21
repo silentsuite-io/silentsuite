@@ -76,4 +76,37 @@ Use Safari.
 4. On iPadOS 26 or later, leave **Open as Web App** turned on.
 5. Tap **Add**.
 
+### Safari or the Home Screen app
+
+- **Use the Home Screen app for Notes.** Safari deletes a website's stored data after seven days of Safari use without a tap, click or key press on that website. WebKit says a web app added to the Home Screen is exempt.
+- **The two keep separate data.** Text marked **Not saved** in a Safari tab is not in the Home Screen app. In Safari, save it first, or use **Save as a copy**.
+
 The installed web app does not sync SilentSuite data into the native iOS Calendar, Contacts, or Reminders apps. See [SilentSuite for iOS](./ios.md) for what is on the roadmap.
+
+## Offline
+
+Once you have opened SilentSuite online, the browser keeps a copy of each app page you opened, so the web app also opens there without a connection, in a tab or installed. When you move to a page inside the app, the browser fetches that page once more in the background to keep it. A page waits up to 3 seconds for the server, then opens from the copy. Without a connection, the start page opens Calendar. If the server does not answer at all, the start page and then Calendar each wait 3 seconds. A page you have not opened online yet, Calendar included, shows that you are offline. The sign-in pages are not part of the copy.
+
+The copy is the app itself: it holds none of your events, contacts, tasks or notes, and no account details, so logging out leaves it in place, together with the times pages were last saved to it or opened from it. To open your account offline, the browser must still hold your sign-in ([What a Signed-In Browser Keeps](../encryption-explained.md#what-a-signed-in-browser-keeps) says when it does). Unless you [keep an offline copy](#keep-an-offline-copy-experimental) of your data, your items appear once the app reaches the server again. After an update, or when you change the language, the browser fetches the kept pages again in the background.
+
+On a self-hosted server, this needs the address you open SilentSuite at to use HTTPS: browsers keep pages for offline use only on a secure connection, which plain HTTP is not except on `localhost`.
+
+### Keep an Offline Copy (Experimental)
+
+The browser can also keep an encrypted copy of your data, so you can read it without a connection. It is off by default.
+
+Before you turn it on, read [who can read the copy](../encryption-explained.md#the-offline-copy-experimental).
+
+1. Open **Settings → Experimental**.
+2. Turn on **Keep an offline copy on this device**.
+3. Wait for **Offline copy ready.**
+
+- **Where the switch appears:** the browser must remember your sign-in. On the hosted service, sign in with **Keep me signed in on this device** selected. On a self-hosted server, the browser remembers it without asking if the address you open SilentSuite at uses HTTPS or is on `localhost`.
+- **Self-hosted servers:** the switch needs SilentSuite's own server. A server without that support gives **Could not save an offline copy. Check your connection and browser storage, then try again.**
+- **What it holds:** your calendar events, tasks and contacts, and your notes while [Notes](../notes.md#turn-on-notes) is on.
+- **Pages:** turning it on also saves the Calendar, Tasks, Contacts, Notes and Experimental settings pages for offline use, including ones you have not opened. **Offline copy ready.** covers only your data: the browser fetches these pages separately in the background, so if you disconnect right away, a page you have not opened yet may still need a connection. A page it could not fetch is tried again the next time SilentSuite opens online.
+- **Read-only:** after you open or reload the app, the copy shows first and you can't change it until the server has answered. Without a connection, it stays read-only.
+- **Changes made before a reload:** a note edit that is waiting to sync still shows after the reload, and is sent when you reconnect. See [Offline](../notes.md#offline) in the Notes guide.
+- **Age:** the data can be out of date. Once every section is saved, **Settings → Experimental** shows **Last synced** with the time of the oldest one.
+- **Safari:** its [seven-day deletion of website data](#safari-or-the-home-screen-app) can remove the copy too.
+- **Turning it off:** this removes the copy. Changes waiting to sync are kept, and you stay signed in.

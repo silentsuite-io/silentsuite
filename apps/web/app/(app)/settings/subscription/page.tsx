@@ -1,11 +1,15 @@
 'use client'
 
+import { FreeTrialButton } from './free-trial'
+import { FreePlanDetails } from '@/app/components/free-plan'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
+import { createPortal } from 'react-dom'
 import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
 import { BILLING_API_URL } from '@/app/lib/config'
 import { formatDate as formatDateUtil } from '@/app/lib/date'
+import { SUPPORT_EMAIL } from '@/app/lib/problem-report'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { classifyEndedHistory, ENDED_TITLES, parseAccountNotice, parseBillingDate, type BillingDate } from '@/app/lib/account-notice'
 import { fetchAuthenticatedAccountOffer } from '@/app/lib/billing-v2'
@@ -18,7 +22,9 @@ import { ModalDialog } from '@/app/components/modal-dialog'
 import PaymentChoicePanel, { readCurrentPaymentFlow } from '@/app/components/payment-choice-panel'
 import { useReportCardEndedNotice } from '@/app/components/read-only-overlay'
 import { getPaidBonusAccessDate } from './bonus-access'
+import { ReferralSettings } from './referral-settings'
 import { SubscriptionEntry } from './subscription-entry'
+import { ReportFailureLink } from '@/app/components/report-failure-link'
 
 interface SubscriptionCapabilities {
   trialActive: boolean
@@ -32,6 +38,8 @@ interface SubscriptionCapabilities {
 }
 
 interface SubscriptionData {
+  hostedPlan?: 'free' | 'premium'
+  canStartFreeTrial?: boolean
   plan: string | null
   planLabel: string
   billingInterval: 'monthly' | 'annual'
@@ -78,7 +86,7 @@ const TRIAL_PATH_LABELS: Record<string, string> = {
 }
 
 const STATUS_STYLES: Record<string, string> = {
-  active: 'bg-[rgb(var(--primary))]/20 text-emerald-800 dark:text-emerald-400',
+  active: 'bg-[rgb(var(--success))]/20 text-success-800 dark:text-success-400',
   trialing: 'bg-amber-500/20 text-amber-700 dark:text-amber-400',
   past_due: 'bg-red-500/20 text-red-700 dark:text-red-400',
   cancelled: 'bg-neutral-500/20 text-neutral-600 dark:text-neutral-400',
@@ -201,7 +209,11 @@ function CancelDialog({
           <p>Your data stays safe and encrypted. You can export it anytime.</p>
         </div>
         {error !== null && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error || tError('description')}</p>
+          <div>
+            <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error || tError('description')}</p>
+            {/* A Billing explanation (detail) is something the person can act on; only an unexplained failure offers a report. */}
+            {error === '' && <ReportFailureLink code="subscription_failed" />}
+          </div>
         )}
         <div className="flex gap-3 pt-2">
           <Button
@@ -269,9 +281,12 @@ function PaymentChoiceDialog({
   onBusyChange: (busy: boolean) => void
   restoreFocusTo: HTMLElement | null
 }) {
-  return (
+  // The settings pane sits below the fixed mobile navigation. Keep checkout
+  // outside that stacking context so its controls stay reachable.
+  return createPortal(
     <ModalDialog
       title="Choose how to pay"
+      className="max-h-[90dvh] overflow-y-auto max-sm:mx-0 max-sm:p-4"
       description="Choose a payment method for your annual plan."
       onClose={onClose}
       closeOnEscape={dismissible}
@@ -296,7 +311,8 @@ function PaymentChoiceDialog({
           Close
         </Button>
       )}
-    </ModalDialog>
+    </ModalDialog>,
+    document.body,
   )
 }
 
@@ -310,6 +326,7 @@ export default function SubscriptionPage() {
   const [loading, setLoading] = useState(true)
   const [offerQuote, setOfferQuote] = useState<{ price: string; planName: string; owner: OperationOwner; sequence: number } | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState(false)
+  const [cancelledHere, setCancelledHere] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<{ owner: OperationOwner; message: string } | null>(null)
   const [showPlanSelection, setShowPlanSelection] = useState(false)
@@ -397,7 +414,7 @@ export default function SubscriptionPage() {
   // exactly as in navigation; the raw status badge and the date rows remain.
   const liveUser = useAuthStore((state) => state.user)
   const pageOwned = (liveUser?.id ?? null) === principal.id && getAccountEpoch() === principal.epoch
-  const notice = useEligibleAccountNotice(data && pageOwned ? parseAccountNotice(data.accountNotice) : null)
+  const notice = useEligibleAccountNotice(data && data.hostedPlan !== 'free' && pageOwned ? parseAccountNotice(data.accountNotice) : null)
   const countdown = useTrialCountdown(notice)
   const expiredTrialEndsAt = notice?.kind === 'trial_days_left' && !countdown ? notice.trialEndsAt : null
 
@@ -627,6 +644,7 @@ export default function SubscriptionPage() {
       if (!ownerCurrent(owner)) return
       if (res.ok) {
         setShowCancelDialog(false)
+        setCancelledHere(true)
         await fetchSubscription(owner)
       } else {
         let detail: unknown
@@ -713,8 +731,9 @@ export default function SubscriptionPage() {
   // Next to a purchase action the stored plan is often a legacy one (say "Standard Monthly") that
   // isn't what the price below offers. Name the plan from the signed offer that prices it, and
   // show no stored interval: hosted plans are annual-only.
-  const planName = purchaseAction ? liveOffer?.planName ?? null : data.planLabel
-  const showBillingRow = !purchaseAction && !!data.plan && !data.planLabel.toLowerCase().includes(data.billingInterval)
+  const free = data.hostedPlan === 'free'
+  const planName = free ? null : purchaseAction ? liveOffer?.planName ?? null : data.planLabel
+  const showBillingRow = !free && !purchaseAction && !!data.plan && !data.planLabel.toLowerCase().includes(data.billingInterval)
   const endedHistory = classifyEndedHistory(data)
   // Only Billing's notice (seven-day countdown or a verified end) replaces the raw status badge.
   const headline = countdown
@@ -730,14 +749,21 @@ export default function SubscriptionPage() {
   const trialEnded = data.status === 'trialing'
     && (capabilities.trialExpired || (!data.trial.active && trialEndsAtMs <= Date.now()))
   const isCancelled = data.status === 'cancelled' || data.status === 'expired'
-  const hasLiveSubscriptionActions = (data.status === 'active' || data.status === 'trialing')
+  // Premium earned through referrals on an account without a subscription of its own.
+  const referralPremium = data.hostedPlan === 'premium' && data.status === 'none'
+  // Billing dates an active plan that won't renew as "Access until": prepaid access
+  // (Bitcoin) with no recurring subscription, so Billing refuses a cancellation.
+  const prepaidAccess = data.status === 'active' && !data.cancelAtPeriodEnd
+    && parseBillingDate(data.billingDate)?.kind === 'access_until'
+  const hasLiveSubscriptionActions = !free && (data.status === 'active' || data.status === 'trialing')
     && !data.cancelAtPeriodEnd
+    && !prepaidAccess
     && !capabilities.canSetupCard
     && !capabilities.trialExpired
     && !capabilities.canRetryPayment
     && !capabilities.canStartPaidSubscription
   // Reactivate only for an ended subscription; an ended trial or an unfinished payment subscribes.
-  const paidRecoveryLabel = capabilities.canRetryPayment
+  const paidRecoveryLabel = free && !capabilities.canRetryPayment ? 'Upgrade to Premium' : capabilities.canRetryPayment
     ? 'Retry payment'
     : endedHistory === 'subscription'
       ? 'Reactivate'
@@ -760,14 +786,29 @@ export default function SubscriptionPage() {
           <h2 ref={cardHeadingRef} tabIndex={-1} className="text-sm font-semibold text-[rgb(var(--foreground))] focus:outline-none">Subscription</h2>
           {!notice && (
             <span
-              className={`rounded-full px-2 py-0.5 text-xs font-medium ${trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
+              className={`rounded-full px-2 py-0.5 text-xs font-medium ${free || referralPremium ? STATUS_STYLES.active : trialEnded ? STATUS_STYLES.expired : STATUS_STYLES[data.status] ?? STATUS_STYLES.none}`}
             >
-              {trialEnded ? 'Trial ended' : STATUS_LABELS[data.status] ?? data.status}
+              {free ? 'Free' : referralPremium ? 'Premium' : trialEnded ? 'Trial ended' : STATUS_LABELS[data.status] ?? data.status}
             </span>
           )}
         </div>
 
-        {!notice && trialEnded && data.trial.endsAt && Number.isFinite(trialEndsAtMs) && (
+        {free && pageOwned && <FreePlanDetails />}
+        {pageOwned && data.hostedPlan === 'premium' && (data.cancelAtPeriodEnd || data.trial.active || prepaidAccess) && (
+          <details className="space-y-3 text-sm">
+            <summary className="cursor-pointer font-medium">Choose what to edit if you return to Free</summary>
+            <FreePlanDetails preview />
+          </details>
+        )}
+        {free && pageOwned && data.canStartFreeTrial === true && (
+          <FreeTrialButton onStarted={() => {
+            const owner = captureOwner()
+            if (!owner) return
+            void useAuthStore.getState().fetchSubscription()
+            void fetchSubscription(owner)
+          }} />
+        )}
+        {!free && !notice && trialEnded && data.trial.endsAt && Number.isFinite(trialEndsAtMs) && (
           <p className="text-sm text-[rgb(var(--muted))]">Your free trial ended on {formatDateStr(data.trial.endsAt)}.</p>
         )}
 
@@ -868,9 +909,22 @@ export default function SubscriptionPage() {
           )}
         </div>
 
-        {purchaseAction && (
+        {pageOwned && cancelledHere && (data.cancelAtPeriodEnd || data.status === 'cancelled') && (
+          <p className="text-sm text-[rgb(var(--muted))]">
+            What made you cancel?{' '}
+            <a
+              href={`mailto:${SUPPORT_EMAIL}?subject=Subscription%20feedback`}
+              className="font-medium text-[rgb(var(--primary-text))] underline underline-offset-4"
+            >
+              Email feedback
+            </a>{' '}
+            (optional)
+          </p>
+        )}
+
+        {purchaseAction && (!free || offerPrice) && (
           <div className="space-y-1 border-t border-[rgb(var(--border))] pt-4">
-            <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>
+            {!free && <p className="text-sm text-[rgb(var(--foreground))]">{SUBSCRIBE_REASON}</p>}
             {offerPrice && <p className="text-sm font-medium text-[rgb(var(--foreground))]">{offerPrice}</p>}
           </div>
         )}
@@ -891,7 +945,7 @@ export default function SubscriptionPage() {
         {(showPaidRecovery || hasLiveSubscriptionActions) && (
           <div className="flex flex-col gap-3 sm:flex-row">
             {showPaidRecovery && (
-              <Button size="sm" className="w-full sm:w-auto min-h-11" onClick={openPaymentRecovery}>
+              <Button size="sm" className="w-full sm:w-auto min-h-11 max-md:scroll-mb-20" onClick={openPaymentRecovery}>
                 {paidRecoveryLabel}
               </Button>
             )}
@@ -929,6 +983,10 @@ export default function SubscriptionPage() {
             </Button>
           </div>
         </div>
+      )}
+
+      {pageOwned && principal.id && !liveUser?.isAdmin && isHostedBillingAccount() && (
+        <ReferralSettings key={principal.epoch} account={principal.id} epoch={principal.epoch} />
       )}
 
       {capabilities.canRetryPayment && !paymentConfirmationPending && !paymentReturnFailure && (

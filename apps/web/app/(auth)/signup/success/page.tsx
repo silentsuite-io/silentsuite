@@ -57,7 +57,10 @@ function SignupSuccessInner() {
       setPassword('')
       setState('vault')
     } catch (error) {
-      setSessionError(error instanceof Error ? error.message : 'Could not finish signing in. Please retry.')
+      // Back in the 2FA code step is a choice, not an error: keep the retry screen without an alert.
+      if (!(error instanceof Error && error.name === 'MfaLoginCancelled')) {
+        setSessionError(error instanceof Error ? error.message : 'Could not finish signing in. Please retry.')
+      }
       setState('session')
     } finally {
       recoveryInFlight.current = false
@@ -114,7 +117,7 @@ function SignupSuccessInner() {
     return (
       <div className="max-w-md mx-auto flex flex-col items-center justify-center py-12">
         {checkoutReturn}
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary))] border-t-transparent" />
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
         <p className="mt-4 text-sm text-[rgb(var(--muted))]">Completing setup...</p>
       </div>
     )
@@ -140,8 +143,8 @@ function SignupSuccessInner() {
     return (
       <div className="max-w-md mx-auto space-y-6">
         {checkoutReturn}
-        <div className="flex items-center gap-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4">
-          <CheckCircle className="h-5 w-5 text-emerald-500 shrink-0" />
+        <div className="flex items-center gap-3 rounded-lg border border-success-500/20 bg-success-500/5 p-4">
+          <CheckCircle className="h-5 w-5 text-success-500 shrink-0" />
           <div>
             <p className="text-sm font-medium text-[rgb(var(--foreground))]">Continue account setup</p>
             <p className="text-xs text-[rgb(var(--muted))]">One last account step before your vault setup.</p>
@@ -159,8 +162,8 @@ function SignupSuccessInner() {
       <div className="max-w-md mx-auto space-y-6">
         {checkoutReturn}
         {/* Brief success confirmation before vault */}
-        <div className="flex items-center gap-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-4">
-          <CheckCircle className="h-5 w-5 text-emerald-500 shrink-0" />
+        <div className="flex items-center gap-3 rounded-lg border border-success-500/20 bg-success-500/5 p-4">
+          <CheckCircle className="h-5 w-5 text-success-500 shrink-0" />
           <div>
             <p className="text-sm font-medium text-[rgb(var(--foreground))]">Account session confirmed</p>
             <p className="text-xs text-[rgb(var(--muted))]">One last step — set up your vault.</p>
@@ -221,7 +224,7 @@ export default function SignupSuccessPage() {
       <Suspense
         fallback={
           <div className="max-w-md mx-auto flex flex-col items-center justify-center py-12">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary))] border-t-transparent" />
+            <div className="h-8 w-8 animate-spin rounded-full border-2 border-[rgb(var(--primary-text))] border-t-transparent" />
             <p className="mt-4 text-sm text-[rgb(var(--muted))]">Loading...</p>
           </div>
         }

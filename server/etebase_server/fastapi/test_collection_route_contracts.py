@@ -52,8 +52,8 @@ COLLECTION_PREFIX = "/api/v1/collection"
 # `create_application()` mounts these routers in production. Keep this as a
 # complete inventory rather than a smoke-test sentinel: `iter_route_contexts`
 # expands included routers lazily, so seeing one route of each kind would not
-# detect a branch that stopped expanding. The 18 HTTP routes are collection
-# (1), item (9), member (4), and invitation (4); the WebSocket router adds 1.
+# detect a branch that stopped expanding. The 25 HTTP routes are collection
+# (1), item (9), member (4), invitation (4), and hosted calendar (7); the WebSocket router adds 1.
 EXPECTED_TEMPLATED_HTTP_ROUTES = (
     (("GET",), "/api/v1/collection/{collection_uid}/", ("collection_uid",)),
     (("GET",), "/api/v1/collection/{collection_uid}/item/", ("collection_uid",)),
@@ -73,6 +73,8 @@ EXPECTED_TEMPLATED_HTTP_ROUTES = (
     (("DELETE",), "/api/v1/invitation/incoming/{invitation_uid}/", ("invitation_uid",)),
     (("GET",), "/api/v1/invitation/incoming/{invitation_uid}/", ("invitation_uid",)),
     (("DELETE",), "/api/v1/invitation/outgoing/{invitation_uid}/", ("invitation_uid",)),
+    *((("POST",), f"/api/v1/hosted-caldav/sources/{{source_id}}/{action}", ("source_id",))
+      for action in ("changes", "pause", "resume", "disconnect", "reauthorize", "operations", "operation-status")),
 )
 EXPECTED_TEMPLATED_WEBSOCKET_ROUTES = (
     ("/api/v1/ws/{ticket}/", ("ticket",)),
@@ -175,8 +177,8 @@ def test_mounted_route_template_parameters_are_not_query_parameters(monkeypatch,
                 f"template parameters in query metadata: {sorted(conflicting_query_names)}"
             )
 
-    assert len(templated_http_routes) == 18, (
-        "Expected 18 templated HTTP routes from the production application; observed:\n"
+    assert len(templated_http_routes) == 25, (
+        "Expected 25 templated HTTP routes from the production application; observed:\n"
         + _format_route_inventory(templated_http_routes)
     )
     assert sorted(templated_http_routes) == sorted(EXPECTED_TEMPLATED_HTTP_ROUTES), (
@@ -488,6 +490,30 @@ class CollectionRouteContractTests(TransactionTestCase):
         assert response.status_code == 200, response.content
         assert self.col_b.items.filter(uid=new_uid).exists()
         assert not self.col_a.items.filter(uid=new_uid).exists()
+
+    def test_transaction_rejects_second_insert_at_same_collection_stoken(self):
+        root_url = f"{COLLECTION_PREFIX}/{self.col_a.uid}/"
+        second_token = AuthToken.objects.create(user=self.alice).key
+        second_client = TestClient(_make_app())
+        first_read = self._get(root_url, self.alice_token)
+        second_read = second_client.get(root_url, headers=self._headers(second_token))
+        assert first_read.status_code == second_read.status_code == 200
+        stoken = msgpack_decode(first_read.content)["stoken"]
+        assert stoken and msgpack_decode(second_read.content)["stoken"] == stoken
+
+        url = f"{root_url}item/transaction/?stoken={stoken}"
+        first_uid = _uid("item-stoken-first")
+        second_uid = _uid("item-stoken-second")
+        first_write = self._post(url, self.alice_token, self._batch_body(first_uid, _uid("rev-stoken-first")))
+        assert first_write.status_code == 200, first_write.content
+        second_write = second_client.post(
+            url,
+            content=msgpack_encode(self._batch_body(second_uid, _uid("rev-stoken-second"))),
+            headers=self._headers(second_token),
+        )
+        assert second_write.status_code == 409, second_write.content
+        assert msgpack_decode(second_write.content)["code"] == "stale_stoken"
+        assert list(self.col_a.items.filter(uid__in=[first_uid, second_uid]).values_list("uid", flat=True)) == [first_uid]
 
     # --- item_router: Depends(get_collection) from the router prefix --------
 

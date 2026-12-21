@@ -1,10 +1,10 @@
 annotations:
   min_scale_version: 24.10.2.2
-app_version: v0.5.22-beta
+app_version: v0.5.26-beta
 capabilities: []
 categories:
 - productivity
-changelog_url: https://github.com/silent-suite/silentsuite/releases
+changelog_url: https://github.com/silentsuite-io/silentsuite/releases
 date_added: '2026-11-27'
 description: End-to-end encrypted calendar, contacts, tasks and notes, built on the
   Etebase protocol.
@@ -18,8 +18,8 @@ keywords:
 - notes
 - etebase
 - encryption
-lib_version: 2.3.22
-lib_version_hash: 9e1c926d174eeac7c158a956a7aa3e2d87b01c2e99c733dd500f388468e95213
+lib_version: 2.3.24
+lib_version_hash: db4ec788888efcd8e6d0f822f634ae2253d781907c9974c1c9901c9ad48cf4f7
 maintainers:
 - email: dev@truenas.com
   name: truenas
@@ -49,10 +49,10 @@ run_as_context:
 screenshots: []
 sources:
 - https://apps.truenas.com/catalog/silentsuite_community/
-- https://github.com/silent-suite/silentsuite
-- https://github.com/silent-suite/silentsuite/pkgs/container/silentsuite-server
-- https://github.com/silent-suite/silentsuite/pkgs/container/silentsuite-web-selfhost
+- https://github.com/silentsuite-io/silentsuite
+- https://github.com/silentsuite-io/silentsuite/pkgs/container/silentsuite-server
+- https://github.com/silentsuite-io/silentsuite/pkgs/container/silentsuite-web-selfhost
 title: SilentSuite
 train: community
-version: 1.0.0
+version: 1.0.1
 risks: []

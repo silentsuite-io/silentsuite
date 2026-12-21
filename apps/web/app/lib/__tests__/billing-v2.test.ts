@@ -1,6 +1,6 @@
 import { emailOwnershipToken as signedEmailProof, checkoutIntentToken as signedCheckoutIntent } from '@/src/__tests__/fixtures/annual-authority'
 import { describe, expect, it, vi } from 'vitest'
-import { BillingResponseError, cancelUnclaimedAnnualSelection, activateAnnualCheckout, activateAuthenticatedAnnualCheckout, buildSameOriginReturnUrl, cancelAnonymousPaymentSessionRecovery, consumeSignupEmailOwnership, fetchAnonymousAnnualOffer, fetchAuthenticatedAnnualOffer, getAnonymousPaymentSessionRecovery, isAnnualOfferAuthenticationError, isRenewableAnnualOfferError, reconcileAnonymousPaymentSessionRecovery, requestSignupEmailOwnership, startAuthenticatedAnnualPayment, startSignupAnnualPayment, type BillingV2Fetch } from '../billing-v2'
+import { readFrozenAnnualDisclosure, fetchAuthenticatedAccountOffer, AccountTermsUnavailableError, BillingResponseError, inspectUnfinishedSignupCheckout, isBillingProblem, releaseUnfinishedSignupCheckout, cancelUnclaimedAnnualSelection, activateAnnualCheckout, activateAuthenticatedAnnualCheckout, buildSameOriginReturnUrl, cancelAnonymousPaymentSessionRecovery, consumeSignupEmailOwnership, fetchAnonymousAnnualOffer, fetchAuthenticatedAnnualOffer, getAnonymousPaymentSessionRecovery, isAnnualOfferAuthenticationError, isRenewableAnnualOfferError, reconcileAnonymousPaymentSessionRecovery, requestSignupEmailOwnership, startAuthenticatedAnnualPayment, startSignupAnnualPayment, type BillingV2Fetch } from '../billing-v2'
 
 const requestId = 'e91a6d70-0d4e-4352-9bdc-426d1f76d771'
 const requestKey = '5fd4d86d-34de-4b82-9a66-9598ddf6e02f'
@@ -125,6 +125,33 @@ describe('billing v2 public authority client', () => {
     ['another contract version', { ...authenticatedStripe, contractVersion: 3 }],
   ])('rejects an authenticated payment response with %s', async (_label, body) => {
     await expect(startAuthenticated(body)).rejects.toThrow('valid payment session')
+  })
+
+  it('keeps the referral and conversion days separate, and requires renewed consent if eligibility changes', async () => {
+    const billingApiUrl = 'https://billing.example.test'
+    const email = 'buyer@example.test'
+    const quoted = await fetchAnonymousAnnualOffer({ fetcher: async () => Response.json({ ...offer, referralDays: 30 }), billingApiUrl, email, requestId, emailOwnershipToken: signedEmailProof })
+    const params = { billingApiUrl, email, emailOwnershipToken: signedEmailProof, offer: quoted,
+      trialPath: 'immediate', provider: 'btcpay', behavior: 'prepaid_bitcoin' } as const
+    const activation = {
+      contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: '2027-01-01T00:00:00Z',
+      disclosure: { ...prepaidDisclosure, bonusDays: 14, periodEndRule: 'confirmation_bonus_then_1_utc_calendar_year' },
+      referralDays: 30,
+    }
+    const fetcher = vi.fn<BillingV2Fetch>(async () => Response.json(activation))
+    const result = await activateAnnualCheckout({ ...params, fetcher })
+    expect(result).toMatchObject({ referralDays: 30, disclosure: { bonusDays: 14, firstChargeAmountMinor: 3600 } })
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).not.toHaveProperty('referralDays')
+    fetcher.mockResolvedValueOnce(Response.json({ ...activation, referralDays: 0 }))
+    await expect(activateAnnualCheckout({ ...params, fetcher })).rejects.toThrow('invitation terms changed')
+  })
+
+  it('rejects malformed or identifying additions to a referral offer', async () => {
+    for (const extra of [{ referralDays: 31 }, { referralDays: null }, { referralDays: 30, referralCode: 'ABCDEFGHIJKLMNOP' },
+      { referralDays: 30, referralEntitlementEndsAt: '2028-03-01T00:00:00Z' }]) {
+      await expect(fetchAnonymousAnnualOffer({ fetcher: async () => Response.json({ ...offer, ...extra }), billingApiUrl: 'https://billing.example.test',
+        email: 'buyer@example.test', requestId })).rejects.toThrow('annual offer')
+    }
   })
 
   it('accepts email-proof delivery only at 202', async () => {
@@ -280,4 +307,107 @@ describe('billing v2 public authority client', () => {
     await expect(cancelAnonymousPaymentSessionRecovery({ ...params, paymentSessionToken: 'Z'.repeat(43) })).rejects.toThrow('recovery context')
     expect(fetcher).toHaveBeenCalledTimes(2)
   })
+})
+
+describe('unfinished signup checkout client', () => {
+  const params = { billingApiUrl: 'https://billing.example.test/', email: 'customer@example.test', requestId, emailOwnershipToken: signedEmailProof }
+  const predecessor = { authorityId, requestKey, invoiceId: 'Inv0ld42' }
+  const reply = (body: unknown, status = 200) => vi.fn<BillingV2Fetch>(async () => new Response(JSON.stringify(body), { status }))
+
+  it('inspects with the exact closed body and accepts only closed states', async () => {
+    const fetcher = reply({ contractVersion: 2, state: 'restartable', predecessor })
+    await expect(inspectUnfinishedSignupCheckout({ ...params, fetcher })).resolves.toEqual({ contractVersion: 2, state: 'restartable', predecessor })
+    expect(fetcher.mock.calls[0][0]).toBe('https://billing.example.test/auth/signup/unfinished-checkout/v2')
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({ contractVersion: 2, email: params.email, requestId, emailOwnershipToken: signedEmailProof })
+    for (const state of ['none', 'needs-support']) {
+      await expect(inspectUnfinishedSignupCheckout({ ...params, fetcher: reply({ contractVersion: 2, state }) })).resolves.toEqual({ contractVersion: 2, state })
+    }
+  })
+
+  it.each(['inv.2026:a/b+c', 'x'.repeat(128)])('accepts any invoice id Billing accepts: %s', async (invoiceId) => {
+    const body = { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, invoiceId } }
+    await expect(inspectUnfinishedSignupCheckout({ ...params, fetcher: reply(body) })).resolves.toEqual(body)
+  })
+
+  it.each([
+    { contractVersion: 2, state: 'restartable' },
+    { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, invoiceId: '' } },
+    { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, invoiceId: 'x'.repeat(129) } },
+    { contractVersion: 2, state: 'needs-support', predecessor },
+    { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, requestKey: 'not-a-uuid' } },
+    { contractVersion: 2, state: 'restartable', predecessor: { ...predecessor, extra: true } },
+    { contractVersion: 1, state: 'none' },
+    { contractVersion: 2, state: 'released' },
+  ])('rejects a malformed inspect reply %#', async (body) => {
+    await expect(inspectUnfinishedSignupCheckout({ ...params, fetcher: reply(body) })).rejects.toThrow('valid unfinished checkout state')
+  })
+
+  it('releases with literal confirmation and surfaces typed refusals', async () => {
+    const fetcher = reply({ contractVersion: 2, state: 'released' })
+    await releaseUnfinishedSignupCheckout({ ...params, fetcher, authorityId, invoiceId: 'Inv0ld42' })
+    expect(fetcher.mock.calls[0][0]).toBe('https://billing.example.test/auth/signup/unfinished-checkout/v2/release')
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+      contractVersion: 2, email: params.email, requestId, emailOwnershipToken: signedEmailProof, authorityId, invoiceId: 'Inv0ld42', confirmNoBitcoinSent: true,
+    })
+    const refused = releaseUnfinishedSignupCheckout({ ...params, authorityId, invoiceId: 'Inv0ld42',
+      fetcher: reply({ type: 'https://api.silentsuite.io/errors/checkout-changed', detail: 'changed' }, 409) })
+    await expect(refused).rejects.toSatisfy((err: unknown) => isBillingProblem(err, 409, 'checkout-changed'))
+    await expect(releaseUnfinishedSignupCheckout({ ...params, authorityId, invoiceId: 'Inv0ld42', fetcher: reply({ contractVersion: 2, state: 'open' }) }))
+      .rejects.toThrow('did not confirm')
+  })
+})
+
+describe('Premium first payment terms', () => {
+  it.each([14, 30])('preserves %i days in account previews and frozen flows', async refundWindowDays => {
+    const accountTermsProfile = 'account_confirmation_rules_v1'
+    const accountDisclosures = {
+      stripe: { ...chargeNowDisclosure, refundWindowDays, periodEndRule: accountTermsProfile },
+      btcpay: { ...prepaidDisclosure, refundWindowDays, periodEndRule: accountTermsProfile },
+    }
+    const fetcher = async () => Response.json({ ...offer, accountTermsProfile, accountDisclosures })
+    const preview = await fetchAuthenticatedAccountOffer({ fetcher, billingApiUrl: '' })
+    expect(preview.accountDisclosures).toEqual(accountDisclosures)
+    const activate = vi.fn<BillingV2Fetch>(async () => Response.json({
+      contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: '2026-08-10T12:05:00Z',
+      disclosure: accountDisclosures.stripe,
+    }))
+    await activateAuthenticatedAnnualCheckout({ fetcher: activate, billingApiUrl: '', offer: preview.offer,
+      trialPath: 'immediate', provider: 'stripe', behavior: 'immediate_card', accountTerms: preview.accountDisclosures!.stripe })
+    expect(JSON.parse(String(activate.mock.calls[0][1]?.body)).premiumUpfront).toBe(refundWindowDays === 14 ? true : undefined)
+    for (const disclosure of [...Object.values(accountDisclosures), { ...chargeNowDisclosure, refundWindowDays }, { ...prepaidDisclosure, refundWindowDays }]) {
+      expect(readFrozenAnnualDisclosure(disclosure)).toEqual(disclosure)
+      expect(readFrozenAnnualDisclosure({ ...disclosure, refundWindowDays: 15 })).toBeNull()
+    }
+  })
+
+  it('keeps the original 30 days on frozen card trials', () => {
+    const end = '2026-08-11T12:00:00Z'
+    const renewal = '2027-08-11T12:00:00Z'
+    const trial = { ...chargeNowDisclosure, kind: 'card_trial', trialEndsAt: end, firstChargeAt: end, cancelBy: end,
+      periodEndRule: 'first_charge_plus_1_utc_calendar_year', renewalAt: renewal, entitlementEndsAt: renewal }
+    expect(readFrozenAnnualDisclosure(trial)).toEqual(trial)
+    expect(readFrozenAnnualDisclosure({ ...trial, refundWindowDays: 14 })).toBeNull()
+  })
+})
+
+it.each(['stripe', 'btcpay'] as const)('binds anonymous %s activation to the upfront offer and guarantee', async provider => {
+  const params = { billingApiUrl: '', email: 'buyer@example.test', emailOwnershipToken: signedEmailProof, requestId }
+  const quoted = await fetchAnonymousAnnualOffer({ ...params, fetcher: async () => Response.json({ ...offer, premiumUpfront: true, referralDays: 30 }) })
+  const original = provider === 'stripe' ? chargeNowDisclosure : prepaidDisclosure
+  const activation = { contractVersion: 2, checkoutIntentToken: signedCheckoutIntent, expiresAt: '2027-01-01T00:00:00Z',
+    disclosure: { ...original, refundWindowDays: 14 }, referralDays: 30 }
+  const fetcher = vi.fn<BillingV2Fetch>(async () => Response.json(activation))
+  const choice = { ...params, offer: quoted, fetcher, provider, trialPath: 'immediate',
+    behavior: provider === 'stripe' ? 'immediate_card' : 'prepaid_bitcoin' } as const
+  await expect(activateAnnualCheckout(choice)).resolves.toEqual(activation)
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ premiumUpfront: true, provider, behavior: choice.behavior })
+  fetcher.mockResolvedValueOnce(Response.json({ ...activation, disclosure: original }))
+  await expect(activateAnnualCheckout(choice)).rejects.toBeInstanceOf(AccountTermsUnavailableError)
+  const { premiumUpfront, ...legacy } = quoted
+  expect(premiumUpfront).toBe(true)
+  await expect(activateAnnualCheckout({ ...choice, offer: legacy })).rejects.toBeInstanceOf(AccountTermsUnavailableError)
+  await expect(activateAnnualCheckout({ ...choice, trialPath: 'trial_30day_card', behavior: 'card_trial' })).rejects.toBeInstanceOf(AccountTermsUnavailableError)
+  fetcher.mockResolvedValueOnce(Response.json({ ...activation, disclosure: chargeNowDisclosure }))
+  await expect(activateAnnualCheckout({ ...choice, offer: legacy, provider: 'stripe', trialPath: 'trial_30day_card', behavior: 'card_trial' })).rejects.toBeInstanceOf(AccountTermsUnavailableError)
+  expect(fetcher).toHaveBeenCalledTimes(4)
 })

@@ -1,10 +1,13 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
+import { NextIntlClientProvider } from 'next-intl'
+import deMessages from '@/messages/de.json'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { StrictMode, useSyncExternalStore } from 'react'
 import type { CalendarEvent } from '@silentsuite/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CalendarGrid } from '../CalendarGrid'
+import { CalendarGrid, scheduleXLocaleFor } from '../CalendarGrid'
 
 const packageJson = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
   dependencies: Record<string, string>
@@ -22,6 +25,7 @@ const mocks = vi.hoisted(() => {
     setCurrentView: vi.fn(),
     setCurrentDate: vi.fn(),
     updateEvent: vi.fn(),
+    events: [] as Array<{ id: string; unknownProperties?: string[] }>,
   }
   const preferencesState = {
     timeFormat: '24h' as const,
@@ -258,6 +262,42 @@ describe('CalendarGrid timed-event integration', () => {
     expect(container.firstElementChild).toBe(instance)
   })
 
+  it('keeps Schedule-X on en-US with the 12-hour preference so event chips show AM/PM in German', () => {
+    mocks.preferencesState.timeFormat = '12h'
+    mocks.setLocale('en-US')
+    render(
+      <NextIntlClientProvider locale="de" messages={deMessages}>
+        <CalendarGrid events={[]} />
+      </NextIntlClientProvider>,
+      { wrapper: undefined },
+    )
+    expect(mocks.latestConfig?.locale).toBe('en-US')
+    expect(mocks.latestConfig?.weekOptions.timeAxisFormatOptions).toEqual({ hour: 'numeric', hour12: true })
+    expect(mocks.localeAssignments).toEqual([])
+    expect(mocks.calendar.$app.config.weekOptions.value.timeAxisFormatOptions).toEqual({ hour: 'numeric', hour12: true })
+  })
+
+  it('passes the app language to Schedule-X with the 24-hour preference', () => {
+    mocks.preferencesState.timeFormat = '24h'
+    mocks.setLocale('en-GB')
+    render(
+      <NextIntlClientProvider locale="de" messages={deMessages}>
+        <CalendarGrid events={[]} />
+      </NextIntlClientProvider>,
+      { wrapper: undefined },
+    )
+    expect(mocks.latestConfig?.locale).toBe('de-DE')
+    expect(mocks.latestConfig?.weekOptions.timeAxisFormatOptions).toEqual({ hour: 'numeric', hour12: false })
+    expect(mocks.localeAssignments).toEqual(['de-DE'])
+  })
+
+  it.each([
+    ['en', '12h', 'en-US'], ['de', '12h', 'en-US'], ['it', '12h', 'en-US'],
+    ['en', '24h', 'en-GB'], ['de', '24h', 'de-DE'], ['it', '24h', 'it-IT'],
+  ] as const)('picks the Schedule-X locale for %s with %s time', (appLocale, timeFormat, expected) => {
+    expect(scheduleXLocaleFor(appLocale, timeFormat)).toBe(expected)
+  })
+
   it('does not assign an equal locale during unrelated rerenders', () => {
     const { rerender } = render(<CalendarGrid events={[]} />)
     rerender(<CalendarGrid events={[]} />)
@@ -331,6 +371,16 @@ describe('CalendarGrid timed-event integration', () => {
     mocks.calendarState.setSelectedEvent.mockClear()
     act(() => mocks.latestConfig?.callbacks.onEventClick({ id: 'unknown-render-id' }))
     expect(mocks.calendarState.setSelectedEvent).not.toHaveBeenCalled()
+  })
+
+  it('opens the selected week on the phone without changing the desktop view', () => {
+    const openWeek = vi.fn()
+    render(<CalendarGrid events={[]} displayView="month" onOpenWeek={openWeek} />)
+    expect(mocks.latestConfig?.defaultView).toBe('month-grid')
+    act(() => mocks.latestConfig?.callbacks.onClickDate(Temporal.PlainDate.from('2026-07-18')))
+    expect(mocks.calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2026, 6, 18))
+    expect(openWeek).toHaveBeenCalledOnce()
+    expect(mocks.calendarState.setCurrentView).not.toHaveBeenCalled()
   })
 
   it('pushes live timezone and view changes through the Schedule-X signals', async () => {

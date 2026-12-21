@@ -3,7 +3,9 @@
 import base64
 import hashlib
 import io
+import logging
 import xml.etree.ElementTree as ET
+from contextlib import nullcontext
 from unittest.mock import MagicMock
 from urllib.parse import quote
 
@@ -12,6 +14,7 @@ import pytest
 from silentsuite_bridge import __main__ as bridge_main
 from silentsuite_bridge import config
 from silentsuite_bridge.radicale import application as bridge_application
+from silentsuite_bridge.radicale import rights as bridge_rights
 from silentsuite_bridge.radicale import storage as bridge_storage
 from silentsuite_bridge.radicale.application import Application
 from silentsuite_bridge.radicale.creds import Credentials
@@ -181,6 +184,15 @@ def _normalized_propfind_response(body: bytes) -> tuple:
     return tuple(sorted(normalized_responses))
 
 
+@pytest.mark.parametrize("username", ["alice?tag@example.test", "anne.o'neil@example.test", "alice+tag@example.test"])
+def test_discovery_accepts_punctuation_in_account_names(tmp_path, monkeypatch, username):
+    monkeypatch.setitem(globals(), "USERNAME", username)
+    app = _application(tmp_path, monkeypatch)
+    status, _, body = _request(app, f"/{username}/", body=APPLE_PRINCIPAL_BODY, auth=_basic_auth(username))
+    assert status == "207 Multi-Status"
+    assert set(_response_hrefs(body)) == {f"/{quote(username)}/"}
+
+
 def test_authenticated_apple_principal_container_points_to_canonical_home(tmp_path, monkeypatch):
     app = _application(tmp_path, monkeypatch)
     start_sync_thread = MagicMock()
@@ -276,6 +288,26 @@ def test_authenticated_propname_exposes_only_static_property_names(tmp_path, mon
         f"{DAV}owner",
     }
     assert _response_hrefs(body) == ["/principals/"]
+
+
+def test_principal_discovery_rejects_explicit_server_metadata(tmp_path, monkeypatch):
+    app = _application(tmp_path, monkeypatch)
+    requested = (
+        b'<D:propfind xmlns:D="DAV:" xmlns:R="http://radicale.org/ns/"'
+        b' xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><R:version/>'
+        b'<C:max-resource-size/></D:prop></D:propfind>'
+    )
+
+    status, _headers, body = _request(app, "/principals/", body=requested, auth=_basic_auth())
+
+    assert status == "207 Multi-Status"
+    propstats = ET.fromstring(body).findall(f".//{DAV}propstat")
+    assert len(propstats) == 1
+    assert propstats[0].findtext(f"{DAV}status") == "HTTP/1.1 404 Not Found"
+    assert set(_prop_names(body)) == {
+        "{http://radicale.org/ns/}version",
+        "{urn:ietf:params:xml:ns:caldav}max-resource-size",
+    }
 
 
 def test_authenticated_depth_forms_never_enumerate_principals(tmp_path, monkeypatch):
@@ -511,3 +543,77 @@ def test_existing_well_known_redirects_are_preserved(tmp_path, monkeypatch):
                 )
                 assert status == "301 Moved Permanently"
                 assert headers["Location"] == "/"
+
+
+def test_apple_contacts_discovery_and_sync_logs_bounded_steps(tmp_path, monkeypatch, caplog):
+    app = _application(tmp_path, monkeypatch)
+    monkeypatch.setattr(bridge_application, "monotonic", lambda: 10.0)
+    caplog.set_level(logging.INFO, logger="silentsuite-bridge.dav")
+
+    book = MagicMock(uid="private-address-book", col_type="etebase.vcard", meta={}, read_only=False)
+    etesync = MagicMock()
+    etesync.list.side_effect = [[], [book], [book]]
+    etesync.get.return_value = book
+    for backend in (bridge_storage, bridge_rights):
+        monkeypatch.setattr(backend, "etesync_for_user", lambda *_args, **_kwargs: nullcontext((etesync, False)))
+    monkeypatch.setattr(bridge_storage.Collection, "sync", lambda _self, _token: ("private-sync-token", []))
+
+    home = f"/{USERNAME}/"
+    collection = f"{home}{book.uid}/"
+    accounts = ("macOS/15.7.7 accountsd/1.0", "apple_accounts")
+    contacts = ("macOS/15.7.7 AddressBookCore/2695.500.71", "apple_contacts")
+    sync = ("macOS/15.7.7 dataaccessd/1.0", "apple_sync")
+    without_types = b'<d:propfind xmlns:d="DAV:"><d:prop><d:displayname/></d:prop></d:propfind>'
+    sync_report = b'<d:sync-collection xmlns:d="DAV:"><d:sync-level>1</d:sync-level></d:sync-collection>'
+    multiget = b'<cr:addressbook-multiget xmlns:cr="urn:ietf:params:xml:ns:carddav"/>'
+    steps = [
+        ("PROPFIND", "/.well-known/carddav", "0", APPLE_PRINCIPAL_BODY, accounts, "301", "well_known", ""),
+        ("PROPFIND", f"/principals{home}", "0", APPLE_PRINCIPAL_BODY, accounts, "207", "principal_alias",
+         "body=prop responses=1 "),
+        ("PROPFIND", home, "1", APPLE_PRINCIPAL_BODY, contacts, "207", "home",
+         "body=prop responses=1 addressbooks=0 "),
+        ("PROPFIND", home, "1", without_types, contacts, "207", "home", "body=prop responses=2_to_10 "),
+        ("PROPFIND", home, "1", APPLE_PRINCIPAL_BODY, contacts, "207", "home",
+         "body=prop responses=2_to_10 addressbooks=1 "),
+        ("PROPFIND", collection, "0", APPLE_PRINCIPAL_BODY, contacts, "207", "collection",
+         "body=prop responses=1 "),
+        ("REPORT", collection, "1", sync_report, contacts, "207", "collection",
+         "report=sync_collection responses=0 "),
+        ("REPORT", collection, "1", multiget, sync, "207", "collection",
+         "report=addressbook_multiget responses=0 "),
+    ]
+
+    expected = []
+    for method, path, level, body, (agent, client), code, target, result in steps:
+        status, _, _ = _request(
+            app, path, method=method, body=body, depth=level, user_agent=agent, auth=_basic_auth(),
+        )
+        assert status.startswith(f"{code} ")
+        fields = f"method={method} target={target} level={level} client={client}"
+        drain = "drain=drained " if code == "301" else ""
+        expected.extend((
+            f"DAV request received ({fields})",
+            f"DAV request completed ({fields} {result}duration=under_1s {drain}status={code})",
+        ))
+
+    assert [record.getMessage() for record in caplog.records if record.name == "silentsuite-bridge.dav"] == expected
+
+
+def test_slash_account_and_literal_alias_have_separate_dav_homes(tmp_path, monkeypatch):
+    username = "team/calendar@example.test"
+    principal = config.dav_principal(username)
+    monkeypatch.setitem(globals(), "USERNAME", username)
+    app = _application(tmp_path, monkeypatch)
+    path = config.account_dav_url("", username)
+    assert path == f"/{principal}/"
+    assert config.dav_account(principal) == username
+    status, _, body = _request(app, path, body=APPLE_PRINCIPAL_BODY, auth=_basic_auth(username))
+    assert status == "207 Multi-Status"
+    assert set(_response_hrefs(body)) == {path}
+
+    monkeypatch.setitem(globals(), "USERNAME", principal)
+    _seed_user(config.CREDS_FILE)
+    other_path = config.account_dav_url("", principal)
+    assert other_path != path
+    assert _request(app, other_path, auth=_basic_auth(principal))[0] == "207 Multi-Status"
+    assert _request(app, path, auth=_basic_auth(principal))[0].startswith("403")

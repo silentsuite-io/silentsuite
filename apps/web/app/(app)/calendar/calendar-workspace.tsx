@@ -1,13 +1,15 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
 import { ChevronLeft, ChevronRight, Plus, Folder, PanelRightOpen, Search as SearchIcon } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
-import { formatDate, startOfWeek, getWeekNumber } from '@/app/lib/date'
+import { formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
 import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
+import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar/shown'
+import { useCalendarViews } from '@/app/hooks/use-calendar-views'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
@@ -16,18 +18,25 @@ import { CalendarViewSwitcher } from './components/CalendarViewSwitcher'
 import { CalendarGrid, type SlotClickEvent, type EventClickInfo } from './components/CalendarGrid'
 import { AgendaView } from './components/AgendaView'
 import { EventDialog } from './components/EventDialog'
+import { InvitationFollowUpDialog } from './components/InvitationFollowUpDialog'
 import { FloatingAddButton } from './components/FloatingAddButton'
+import { useConnectedCalendars } from '@/app/stores/connected-calendars'
+import { useHostedEvents } from '@/app/stores/hosted-events'
+import { ConnectedCalendarStatus } from './components/ConnectedCalendarStatus'
+import { HostedCalendarStatus } from './components/HostedCalendarStatus'
 import { CalendarTimezoneNote } from './components/CalendarTimezoneNote'
 import { resolveUserTimezone } from '@/app/lib/tz'
 import { logCalendarPaintTiming } from '@/app/lib/sync-timing'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { usePlanningDisposition, usePlanningDuration, usePlanningEnabled } from '@/app/hooks/use-planning-enabled'
 import { showErrorToast, showSuccessToast } from '@/app/stores/use-toast-store'
-import { PlanningPanel } from './components/PlanningPanel'
+import { PLANNING_DURATION_MAX, PLANNING_DURATION_MIN } from '@/app/stores/use-experimental-store'
+import { PlanningPanel, type PlanNote } from './components/PlanningPanel'
+import type { ArmedPlaceOptions, PlaceOptions } from './components/PlaceTaskForm'
 import { RightSidebarPortal } from '@/app/components/right-sidebar'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { planTask, plannableCalendars, TASK_DRAG_TYPE } from './lib/plan-task'
-import { floatingToDisplay } from './lib/calendar-grid-events'
+import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
+import { floatingFromDisplay } from './lib/calendar-grid-events'
 import { toSearchResults } from './lib/search-results'
 
 const PLANNING_SIDEBAR_KEY = 'silentsuite-planning-sidebar-open-v1'
@@ -56,11 +65,12 @@ function formatSearchResultDate(
   timeFormat: string,
   timeZone: string,
   allDay: boolean,
+  locale: string,
 ): string {
-  const dateLabel = formatDate(date, dateFormat, { dateStyle: 'medium' })
+  const dateLabel = formatDate(allDay ? date : floatingFromDisplay(date, timeZone), dateFormat, { dateStyle: 'medium' })
   if (allDay) return dateLabel
 
-  const timeLabel = date.toLocaleTimeString('en-US', {
+  const timeLabel = date.toLocaleTimeString(locale, {
     hour: 'numeric',
     minute: '2-digit',
     hour12: timeFormat !== '24h',
@@ -70,7 +80,7 @@ function formatSearchResultDate(
 }
 
 type CalendarDateLabelView = 'week' | 'month' | 'threeDay' | 'sevenDay'
-type MobileCalendarMode = 'agenda' | 'threeDay' | 'sevenDay'
+type MobileCalendarMode = 'agenda' | CalendarDateLabelView
 
 function addDays(date: Date, days: number): Date {
   const next = new Date(date)
@@ -158,8 +168,18 @@ interface CreateDialogState {
 
 function CalendarPageBody() {
   const t = useTranslations('Collections')
+  const calendarText = useTranslations('CalendarWorkspace')
+  const viewText = useTranslations('CalendarViewsSwitcher')
+  const planningText = useTranslations('CalendarViewsPlanning')
+  const locale = useLocale()
   const canWrite = useAuthStore((s) => s.canWrite())
-  const events = useCalendarStore((s) => s.events)
+  const nativeEvents = useCalendarStore((s) => s.events)
+  const bridge = useConnectedCalendars()
+  const hosted = useHostedEvents()
+  const connected = useMemo(() => ({ events: [...bridge.events, ...hosted.events], calendars: [...bridge.calendars, ...hosted.calendars] }), [bridge, hosted])
+  // Keep the connected replica events while hiding retired Birthdays calendars and
+  // non-generated events from an active Birthdays calendar.
+  const events = useShownEventsOf(useMemo(() => [...nativeEvents, ...connected.events], [nativeEvents, connected.events]))
   const isLoading = useDomainInitializing('calendar') && events.length === 0
   const currentView = useCalendarStore((s) => s.currentView)
   const currentDate = useCalendarStore((s) => s.currentDate)
@@ -169,7 +189,8 @@ function CalendarPageBody() {
   const setCurrentDate = useCalendarStore((s) => s.setCurrentDate)
   const selectedEventId = useCalendarStore((s) => s.selectedEventId)
   const setSelectedEvent = useCalendarStore((s) => s.setSelectedEvent)
-  const calendars = useCalendarListStore((s) => s.calendars)
+  const shownNativeCalendars = useShownCalendars()
+  const calendars = useMemo(() => [...shownNativeCalendars, ...connected.calendars], [shownNativeCalendars, connected.calendars])
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const timeFormat = usePreferencesStore((s) => s.timeFormat)
   const defaultTimezonePref = usePreferencesStore((s) => s.defaultTimezone)
@@ -180,6 +201,28 @@ function CalendarPageBody() {
   const [eventInstanceDate, setEventInstanceDate] = useState<Date | undefined>(undefined)
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   const [mobileCalendarMode, setMobileCalendarMode] = useState<MobileCalendarMode>('agenda')
+  const customText = useTranslations('CustomCalendarViews')
+  const { enabled, views } = useCalendarViews()
+  const [selectedView, setSelectedView] = useState('')
+  const custom = enabled ? views.find(view => view.name === selectedView) : undefined
+  useEffect(() => {
+    if (!custom) setSelectedView('')
+  }, [custom])
+  const customPicker = enabled && views.length > 0 && (
+    <select
+      aria-label={customText('title')}
+      value={custom?.name ?? ''}
+      onChange={event => setSelectedView(event.target.value)}
+      className="min-h-11 max-w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-2 text-sm md:min-h-9 md:max-w-36"
+    >
+      <option value="">{customText('title')}</option>
+      {views.map(view => <option key={view.name} value={view.name}>{view.name}</option>)}
+    </select>
+  )
+  const mobileViews = [
+    ['agenda', calendarText('agenda')], ['week', viewText('week')], ['month', viewText('month')],
+    ['threeDay', calendarText('threeDays')], ['sevenDay', calendarText('sevenDays')],
+  ] as const
   const firstContentPaintLoggedRef = useRef(false)
 
   // Experimental planning view (#286): tasks beside the desktop week grid.
@@ -193,12 +236,22 @@ function CalendarPageBody() {
   const [planCalendarId, setPlanCalendarId] = useState<string | undefined>(undefined)
   const [armedTaskId, setArmedTaskId] = useState<string | null>(null)
   const [pendingTaskIds, setPendingTaskIds] = useState<ReadonlySet<string>>(new Set())
+  // The last placement's outcome, shown in the sidebar until the next planning action.
+  const [planNote, setPlanNote] = useState<PlanNote | null>(null)
   const showPlanning = planningEnabled && planningOpen && canWrite
+  // A placement's result goes to the sidebar only while the sidebar is shown and nothing newer
+  // happened there; otherwise (another placement, a new Place, closing it, leaving Calendar) it is a toast.
+  const showPlanningRef = useRef(showPlanning)
+  const planActionRef = useRef(0)
+  useEffect(() => { showPlanningRef.current = showPlanning }, [showPlanning])
+  useEffect(() => () => { showPlanningRef.current = false }, [])
   // Tasks land in a time slot, so placing works only in the week view; the sidebar stays open in month view.
-  const canPlace = showPlanning && currentView === 'week'
+  const canPlace = showPlanning && !custom && currentView === 'week'
   const setPlanningOpen = useCallback((open: boolean) => {
     setPlanningOpenState(open)
     setArmedTaskId(null)
+    setPlanNote(null)
+    planActionRef.current += 1
     try { localStorage.setItem(PLANNING_SIDEBAR_KEY, open ? '1' : '0') } catch { /* this browser only; not saving is harmless */ }
   }, [])
   const effectivePlanCalendarId = useMemo(() => {
@@ -208,17 +261,29 @@ function CalendarPageBody() {
     return (options.find((c) => c.id === defaultCalendarId) ?? options[0])?.id
   }, [showPlanning, planCalendarId, defaultCalendarId, calendars]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const placeTask = useCallback(async (taskId: string, start: Date) => {
-    if (!effectivePlanCalendarId) return
+  // The armed task's Place form may pick another calendar or length for its one event; a slot click
+  // then uses them too. Drags keep the sidebar defaults, which the grid's drop preview shows. Null
+  // while no form is shown.
+  const armedOptionsRef = useRef<ArmedPlaceOptions | null>(null)
+  const setArmedOptions = useCallback((options: ArmedPlaceOptions | null) => { armedOptionsRef.current = options }, [])
+
+  const placeTask = useCallback(async (taskId: string, start: Date, options?: PlaceOptions): Promise<'done' | 'error' | undefined> => {
+    const calendarId = options?.calendarId ?? effectivePlanCalendarId
+    if (!calendarId) return undefined
     setArmedTaskId(null)
+    setPlanNote(null)
+    const action = ++planActionRef.current
     setPendingTaskIds((ids) => new Set(ids).add(taskId))
     const epoch = getAccountEpoch()
     try {
-      const result = await planTask(taskId, start, effectivePlanCalendarId, planningDisposition, planningDuration)
-      // Results name the task: never show them after a sign-out or account switch.
-      if (!isCurrentAccountEpoch(epoch)) return
-      if (result.kind === 'done') showSuccessToast(result.message)
-      else showErrorToast(result.message)
+      const result = await planTask(taskId, start, calendarId, planningDisposition, options?.durationMinutes ?? planningDuration)
+      // Results describe this account's data: never show them after a sign-out or account switch.
+      if (!isCurrentAccountEpoch(epoch)) return undefined
+      const message = planTaskMessage(result, planningText, formatLocale(locale))
+      if (result.kind === 'error') showErrorToast(message)
+      else if (showPlanningRef.current && planActionRef.current === action) setPlanNote({ taskId, message, hidesTask: resultHidesTask(result) })
+      else showSuccessToast(`${result.title || planningText('untitled')}: ${message}`)
+      return result.kind
     } finally {
       setPendingTaskIds((ids) => {
         const next = new Set(ids)
@@ -226,13 +291,33 @@ function CalendarPageBody() {
         return next
       })
     }
-  }, [effectivePlanCalendarId, planningDisposition, planningDuration])
+  }, [effectivePlanCalendarId, planningDisposition, planningDuration, planningText, locale])
+  const armTask = useCallback((taskId: string | null) => {
+    if (taskId) {
+      setPlanNote(null)
+      planActionRef.current += 1
+    }
+    setArmedTaskId(taskId)
+  }, [])
+
+  /** The armed task's form options for a slot click; false when its length is invalid. */
+  const armedPlaceOptions = useCallback((): PlaceOptions | undefined | false => {
+    const options = armedOptionsRef.current
+    if (!options) return undefined
+    if (options.durationMinutes === null) {
+      showErrorToast(planningText('placeForm.durationError', { min: PLANNING_DURATION_MIN, max: PLANNING_DURATION_MAX }))
+      return false
+    }
+    return { calendarId: options.calendarId, durationMinutes: options.durationMinutes }
+  }, [planningText])
 
   const handleTaskDrop = useCallback((start: Date, dataTransfer: DataTransfer) => {
     const taskId = dataTransfer.getData(TASK_DRAG_TYPE)
     if (taskId) void placeTask(taskId, start)
   }, [placeTask])
 
+  const customLabel = custom && new Intl.DateTimeFormat(formatLocale(locale), { dateStyle: 'medium' })
+    .formatRange(currentDate, addDays(currentDate, custom.days - 1))
   const dateLabel = useMemo(
     () => formatDateRange(currentDate, currentView, dateFormat, firstDayOfWeek),
     [currentDate, currentView, dateFormat, firstDayOfWeek],
@@ -249,6 +334,12 @@ function CalendarPageBody() {
 
   const currentDateForNote = currentDate instanceof Date ? currentDate : new Date(currentDate)
 
+  // The Place form starts on a day of the week on screen.
+  const planWeekStart = useMemo(
+    () => startOfWeek(currentDate instanceof Date ? currentDate : new Date(currentDate), firstDayOfWeek),
+    [currentDate, firstDayOfWeek],
+  )
+
   // Active calendar-week indicator (#292). Shown in week view; respects the
   // first-day-of-week preference (ISO-8601 for Monday-start). Updates as the
   // user navigates because it derives from currentDate.
@@ -257,17 +348,17 @@ function CalendarPageBody() {
     [currentView, currentDate, firstDayOfWeek],
   )
 
-  const visibleCalendarIds = useMemo(
-    () => {
-      const visibleIds = calendars.filter((calendar) => calendar.visible).map((calendar) => calendar.id)
-      return new Set(calendars.length === 0 ? ['default', ...visibleIds] : visibleIds)
-    },
-    [calendars],
-  )
+  // Search covers all visible calendars, even when the agenda shows a subset.
+  const visibleCalendarIds = useMemo(() => new Set(calendars.length === 0
+    ? ['default']
+    : calendars.filter(calendar => calendar.visible).map(calendar => calendar.id)), [calendars])
+  const viewCalendarIds = useMemo(() => custom?.calendars.length
+    ? new Set(custom.calendars.filter(id => visibleCalendarIds.has(id)))
+    : visibleCalendarIds, [custom, visibleCalendarIds])
 
   const visibleEvents = useMemo(
-    () => events.filter((event) => visibleCalendarIds.has(event.calendarId ?? 'default')),
-    [events, visibleCalendarIds],
+    () => events.filter((event) => viewCalendarIds.has(event.calendarId ?? 'default')),
+    [events, viewCalendarIds],
   )
 
   useEffect(() => {
@@ -301,7 +392,12 @@ function CalendarPageBody() {
   const setSearchQuery = useCalendarStore((s) => s.setSearchQuery)
   // getFilteredEvents builds a new array for a non-empty query; shallow comparison keeps the
   // selected snapshot stable while its events are unchanged, so typing a search cannot loop.
-  const filteredEvents = useCalendarStore(useShallow((s) => s.getFilteredEvents()))
+  const nativeResults = useCalendarStore(useShallow((s) => s.getFilteredEvents()))
+  const filteredEvents = useShownEventsOf(useMemo(() => {
+    const query = searchQuery.trim().toLowerCase()
+    return [...nativeResults, ...connected.events.filter(event => [event.title, event.location, event.description, ...(event.categories ?? [])]
+      .some(text => text?.toLowerCase().includes(query)))]
+  }, [nativeResults, connected.events, searchQuery]))
   const calendarColors = useMemo(() => {
     const colors = new Map<string, string>()
     for (const calendar of calendars) colors.set(calendar.id, calendar.color)
@@ -313,15 +409,16 @@ function CalendarPageBody() {
   const searching = searchQuery.trim() !== ''
   const visibleSearchResults = useMemo(
     () => searching
-      ? toSearchResults(filteredEvents.filter((event) => visibleCalendarIds.has(event.calendarId ?? 'default')))
+      ? toSearchResults(filteredEvents.filter((event) => visibleCalendarIds.has(event.calendarId ?? 'default')), new Date(), userTz)
       : [],
-    [searching, filteredEvents, visibleCalendarIds],
+    [searching, filteredEvents, visibleCalendarIds, userTz],
   )
 
   const handleSlotClick = useCallback((slot: SlotClickEvent) => {
     if (!canWrite) return
     if (canPlace && armedTaskId && !slot.allDay) {
-      void placeTask(armedTaskId, slot.startDate)
+      const options = armedPlaceOptions()
+      if (options !== false) void placeTask(armedTaskId, slot.startDate, options)
       return
     }
     setCreateDialog({
@@ -329,7 +426,7 @@ function CalendarPageBody() {
       endDate: slot.endDate,
       allDay: slot.allDay,
     })
-  }, [canWrite, canPlace, armedTaskId, placeTask])
+  }, [canWrite, canPlace, armedTaskId, placeTask, armedPlaceOptions])
 
   const handleCreateDialogClose = useCallback(() => {
     setCreateDialog(null)
@@ -351,21 +448,22 @@ function CalendarPageBody() {
     [selectedEventId, events],
   )
 
-  const handleMobileNavigateBackward = useCallback(() => {
-    if (mobileCalendarMode !== 'agenda') {
-      setCurrentDate(addDays(currentDate, mobileCalendarMode === 'threeDay' ? -3 : -7))
-      return
+  function navigate(direction: 1 | -1, mobile = false) {
+    if (custom) {
+      setCurrentDate(addDays(currentDate, direction * custom.days))
+    } else if (!mobile || mobileCalendarMode === 'agenda') {
+      if (direction === 1) navigateForward()
+      else navigateBackward()
+    } else if (mobileCalendarMode === 'month') {
+      // Moving from the 31st must not roll past a shorter month.
+      const next = new Date(currentDate)
+      next.setMonth(next.getMonth() + direction + 1, 0)
+      next.setDate(Math.min(currentDate.getDate(), next.getDate()))
+      setCurrentDate(next)
+    } else {
+      setCurrentDate(addDays(currentDate, direction * (mobileCalendarMode === 'threeDay' ? 3 : 7)))
     }
-    navigateBackward()
-  }, [currentDate, mobileCalendarMode, navigateBackward, setCurrentDate])
-
-  const handleMobileNavigateForward = useCallback(() => {
-    if (mobileCalendarMode !== 'agenda') {
-      setCurrentDate(addDays(currentDate, mobileCalendarMode === 'threeDay' ? 3 : 7))
-      return
-    }
-    navigateForward()
-  }, [currentDate, mobileCalendarMode, navigateForward, setCurrentDate])
+  }
 
   const searchResults = searchQuery.trim() !== '' ? (
     <div className="mt-2 max-w-md space-y-1">
@@ -377,7 +475,7 @@ function CalendarPageBody() {
             key={e.id}
             type="button"
             onClick={() => {
-              useCalendarStore.getState().setCurrentDate(new Date(startDate))
+              useCalendarStore.getState().setCurrentDate(e.allDay ? new Date(startDate) : floatingFromDisplay(startDate, userTz))
               useCalendarStore.getState().setSelectedEvent(e.id)
               setEventInstanceDate(instanceDate)
             }}
@@ -389,16 +487,16 @@ function CalendarPageBody() {
                 className="h-2.5 w-2.5 shrink-0 rounded-full"
                 style={{ backgroundColor: calendarColors.get(calendarId) ?? '#10b981' }}
               />
-              <span className="text-sm font-medium text-[rgb(var(--foreground))] truncate">{e.title || 'Untitled'}</span>
+              <span className="text-sm font-medium text-[rgb(var(--foreground))] truncate">{e.title || calendarText('untitled')}</span>
             </div>
             <div className="ml-4 text-xs text-[rgb(var(--muted))] truncate">
-              {calendarName ? `${calendarName} · ` : ''}{formatSearchResultDate(e.floating && !e.allDay ? floatingToDisplay(startDate, userTz) : startDate, dateFormat, timeFormat, userTz, e.allDay)}
+              {calendarName ? `${calendarName} · ` : ''}{formatSearchResultDate(startDate, dateFormat, timeFormat, userTz, e.allDay, locale)}
             </div>
           </button>
         )
       })}
       {visibleSearchResults.length === 0 && (
-        <div className="text-xs text-[rgb(var(--muted))]">No results</div>
+        <div className="text-xs text-[rgb(var(--muted))]">{calendarText('noResults')}</div>
       )}
     </div>
   ) : null
@@ -412,35 +510,36 @@ function CalendarPageBody() {
             onClick={navigateToday}
             className="no-min-size rounded-md border border-[rgb(var(--border))] px-3 py-1.5 text-sm font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
           >
-            Today
+            {calendarText('today')}
           </button>
           <button
-            onClick={navigateBackward}
+            onClick={() => navigate(-1)}
             className="no-min-size rounded-md p-1.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-            aria-label="Previous"
+            aria-label={calendarText('previous')}
           >
             <ChevronLeft className="h-5 w-5" />
           </button>
           <button
-            onClick={navigateForward}
+            onClick={() => navigate(1)}
             className="no-min-size rounded-md p-1.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-            aria-label="Next"
+            aria-label={calendarText('next')}
           >
             <ChevronRight className="h-5 w-5" />
           </button>
-          <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{dateLabel}</h2>
-          {weekNumber !== null && (
+          <h2 className="text-lg font-semibold text-[rgb(var(--foreground))]">{customLabel ?? dateLabel}</h2>
+          {!custom && weekNumber !== null && (
             <span
               className="rounded-md bg-[rgb(var(--surface))] px-2 py-0.5 text-xs font-medium text-[rgb(var(--muted))]"
-              title="Calendar week"
+              title={calendarText('calendarWeek')}
             >
-              Week {weekNumber}
+              {calendarText('week', { number: weekNumber })}
             </span>
           )}
           <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} />
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <CalendarViewSwitcher />
+          <CalendarViewSwitcher customActive={!!custom} onSelect={() => setSelectedView('')} />
+          {customPicker}
           {/* Read-only accounts can't create events; the read-only banner explains why. */}
           {canWrite && (
             <button
@@ -452,10 +551,10 @@ function CalendarPageBody() {
                 setCreateDialog({ startDate: start, endDate: end, allDay: false })
               }}
               className="flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2"
-              aria-label="New event"
+              aria-label={calendarText('newEvent')}
             >
               <Plus className="h-4 w-4" />
-              <span className="hidden lg:inline">New event</span>
+              <span className="hidden lg:inline">{calendarText('newEvent')}</span>
             </button>
           )}
         </div>
@@ -466,9 +565,9 @@ function CalendarPageBody() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1">
             <button
-              onClick={handleMobileNavigateBackward}
+              onClick={() => navigate(-1, true)}
               className="max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))] transition-colors"
-              aria-label="Previous"
+              aria-label={calendarText('previous')}
             >
               <ChevronLeft className="h-5 w-5" />
             </button>
@@ -476,12 +575,12 @@ function CalendarPageBody() {
               onClick={navigateToday}
               className="max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center rounded-md px-3 text-sm font-medium text-[rgb(var(--foreground))] hover:bg-[rgb(var(--surface))] active:bg-[rgb(var(--border))] transition-colors"
             >
-              Today
+              {calendarText('today')}
             </button>
             <button
-              onClick={handleMobileNavigateForward}
+              onClick={() => navigate(1, true)}
               className="max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center rounded-md text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))] transition-colors"
-              aria-label="Next"
+              aria-label={calendarText('next')}
             >
               <ChevronRight className="h-5 w-5" />
             </button>
@@ -495,56 +594,39 @@ function CalendarPageBody() {
           </button>
         </div>
         <div className="flex items-center gap-2 px-1">
-          <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{mobileDateLabel}</h2>
-          {mobileCalendarMode === 'agenda' && weekNumber !== null && (
+          <h2 className="text-base font-semibold text-[rgb(var(--foreground))]">{customLabel ?? mobileDateLabel}</h2>
+          {!custom && mobileCalendarMode === 'agenda' && weekNumber !== null && (
             <span
               className="rounded-md bg-[rgb(var(--surface))] px-2 py-0.5 text-xs font-medium text-[rgb(var(--muted))]"
-              title="Calendar week"
+              title={calendarText('calendarWeek')}
             >
-              Week {weekNumber}
+              {calendarText('week', { number: weekNumber })}
             </span>
           )}
         </div>
         <CalendarTimezoneNote displayTz={userTz} refDate={currentDateForNote} className="px-1" />
-        <div className="flex items-center gap-1 px-1" role="group" aria-label="Mobile calendar view">
-          <button
-            type="button"
-            onClick={() => setMobileCalendarMode('agenda')}
-            aria-pressed={mobileCalendarMode === 'agenda'}
-            className={`max-md:min-h-[44px] rounded-md px-3 text-sm font-medium transition-colors ${
-              mobileCalendarMode === 'agenda'
-                ? 'bg-[rgb(var(--primary-strong))] text-white'
-                : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
-            }`}
-          >
-            Agenda
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileCalendarMode('threeDay')}
-            aria-pressed={mobileCalendarMode === 'threeDay'}
-            className={`max-md:min-h-[44px] rounded-md px-3 text-sm font-medium transition-colors ${
-              mobileCalendarMode === 'threeDay'
-                ? 'bg-[rgb(var(--primary-strong))] text-white'
-                : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
-            }`}
-          >
-            3 days
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileCalendarMode('sevenDay')}
-            aria-pressed={mobileCalendarMode === 'sevenDay'}
-            className={`max-md:min-h-[44px] rounded-md px-3 text-sm font-medium transition-colors ${
-              mobileCalendarMode === 'sevenDay'
-                ? 'bg-[rgb(var(--primary-strong))] text-white'
-                : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
-            }`}
-          >
-            7 days
-          </button>
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label={calendarText('mobileView')}>
+          {mobileViews.map(([view, label]) => (
+            <button
+              key={view}
+              type="button"
+              onClick={() => { setSelectedView(''); setMobileCalendarMode(view) }}
+              aria-pressed={!custom && mobileCalendarMode === view}
+              className={`max-md:min-h-[44px] grow rounded-md px-1 text-sm max-[380px]:text-xs font-medium transition-colors ${
+                !custom && mobileCalendarMode === view
+                  ? 'bg-[rgb(var(--primary-strong))] text-white'
+                  : 'text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] active:bg-[rgb(var(--surface))]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+          {customPicker}
         </div>
       </div>
+
+      <ConnectedCalendarStatus />
+      <HostedCalendarStatus />
 
       {/* Content */}
       {isLoading ? (
@@ -560,8 +642,8 @@ function CalendarPageBody() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search events..."
-                  aria-label="Search events"
+                  placeholder={calendarText('searchPlaceholder')}
+                  aria-label={calendarText('search')}
                   className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-9 pr-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                 />
               </div>
@@ -576,8 +658,8 @@ function CalendarPageBody() {
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search events..."
-                  aria-label="Search events"
+                  placeholder={calendarText('searchPlaceholder')}
+                  aria-label={calendarText('search')}
                   className="w-full rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-9 pr-3 py-2 text-sm text-[rgb(var(--foreground))] placeholder:text-[rgb(var(--muted))] focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
                 />
               </div>
@@ -586,7 +668,7 @@ function CalendarPageBody() {
           </div>
 
           {/* Desktop: schedule-x grid */}
-          <div className="hidden md:flex md:flex-1 md:min-h-0">
+          {!custom && <div className="hidden md:flex md:flex-1 md:min-h-0">
             <CalendarGrid
               events={visibleEvents}
               onSlotClick={handleSlotClick}
@@ -602,10 +684,16 @@ function CalendarPageBody() {
                     calendarId={effectivePlanCalendarId}
                     onCalendarChange={setPlanCalendarId}
                     armedTaskId={armedTaskId}
-                    onArm={setArmedTaskId}
+                    onArm={armTask}
                     pendingTaskIds={pendingTaskIds}
+                    note={planNote}
+                    onNoteDone={() => setPlanNote(null)}
                     canPlace={canPlace}
                     onClose={() => setPlanningOpen(false)}
+                    duration={planningDuration}
+                    weekStart={planWeekStart}
+                    onPlace={placeTask}
+                    onArmedOptionsChange={setArmedOptions}
                   />
                 ) : (
                   <div className="flex w-14 shrink-0 flex-col items-center border-l border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-3">
@@ -613,39 +701,44 @@ function CalendarPageBody() {
                       type="button"
                       onClick={() => setPlanningOpen(true)}
                       aria-expanded={false}
-                      aria-label="Show tasks sidebar"
-                      title="Show tasks"
+                      aria-label={calendarText('showTasksSidebar')}
+                      title={calendarText('showTasks')}
                       className="no-min-size flex flex-col items-center gap-2 rounded-md px-2 py-2 text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--background))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
                     >
                       <PanelRightOpen className="h-5 w-5" aria-hidden="true" />
-                      <span className="text-xs font-medium [writing-mode:vertical-rl]">Tasks</span>
+                      <span className="text-xs font-medium [writing-mode:vertical-rl]">{calendarText('tasks')}</span>
                     </button>
                   </div>
                 )}
               </RightSidebarPortal>
             )}
-          </div>
+          </div>}
 
-          {/* Mobile: upcoming agenda list or multi-day grid */}
-          <div className="flex flex-col flex-1 min-h-0 md:hidden">
-            {mobileCalendarMode === 'agenda' ? (
+          {/* Named agendas are shared by both layouts. */}
+          <div className={`flex flex-col flex-1 min-h-0 ${custom ? 'md:overflow-y-auto' : 'md:hidden'}`}>
+            {custom || mobileCalendarMode === 'agenda' ? (
               <PullToRefresh>
-                <AgendaView
-                  events={visibleEvents}
-                  currentDate={currentDate}
-                  calendars={calendars}
-                  mode="upcoming"
-                  onEventClick={(id, instanceDate) => {
-                    setSelectedEvent(id)
-                    setEventInstanceDate(instanceDate)
-                  }}
-                />
+                {custom?.calendars.length && viewCalendarIds.size === 0 ? (
+                  <p className="p-4 text-center text-sm text-[rgb(var(--muted))]">{customText('unavailable')}</p>
+                ) : (
+                  <AgendaView
+                    events={visibleEvents}
+                    currentDate={currentDate}
+                    calendars={calendars}
+                    mode={custom?.days ?? 'upcoming'}
+                    onEventClick={(id, instanceDate) => {
+                      setSelectedEvent(id)
+                      setEventInstanceDate(instanceDate)
+                    }}
+                  />
+                )}
               </PullToRefresh>
             ) : (
               <div className="mobile-calendar-grid-scroll flex flex-1 min-h-[520px] overflow-x-auto overflow-y-hidden pb-1">
                 <CalendarGrid
                   key={mobileCalendarMode}
                   displayView={mobileCalendarMode}
+                  onOpenWeek={() => setMobileCalendarMode('week')}
                   events={visibleEvents}
                   onSlotClick={handleSlotClick}
                   onEventClick={handleEventClick}
@@ -670,12 +763,16 @@ function CalendarPageBody() {
       {/* Edit event dialog (GNOME-style centered modal) */}
       {selectedEvent && (
         <EventDialog
+          key={selectedEvent.id}
           mode="edit"
           event={selectedEvent}
           instanceDate={eventInstanceDate}
           onClose={handleEventDetailClose}
         />
       )}
+
+      {/* Cancellations for a deleted event's guests, after its editor closed */}
+      <InvitationFollowUpDialog />
 
       {/* Mobile floating add button */}
       <FloatingAddButton />

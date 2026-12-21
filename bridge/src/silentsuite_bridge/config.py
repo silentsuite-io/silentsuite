@@ -11,11 +11,16 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
+from dataclasses import dataclass, field
 from ipaddress import ip_address
+from urllib.parse import quote
 
 from appdirs import user_data_dir
+
+from .external_caldav_wire import COLLECTION_TYPE as EXTERNAL_CALENDAR_TYPE
 
 # Exclusive file locking is platform specific: flock on POSIX, byte-range
 # locking on Windows. Exactly one of the two modules exists on any platform.
@@ -31,7 +36,7 @@ except ImportError:  # POSIX
 # --- Server ---
 BUILT_IN_SERVER_URL = "https://server.silentsuite.io"
 SERVER_URL_ENV = "SILENTSUITE_SERVER_URL"
-ETEBASE_SERVER_URL = os.environ.get(SERVER_URL_ENV, BUILT_IN_SERVER_URL)
+ETEBASE_STARTUP_SERVER_URL = ETEBASE_SERVER_URL = os.environ.get(SERVER_URL_ENV, BUILT_IN_SERVER_URL)
 
 # The default server for NEW sign-ins is tracked apart from ETEBASE_SERVER_URL.
 # That global is also the fallback destination of legacy credential entries
@@ -416,11 +421,7 @@ DAV_CHANGE_RETENTION = 10_000
 
 # Display a lock in DAV clients; only an explicit JSON false disables it.
 E2EE_LOCK_PREFIX = True
-
-# --- Experimental features ---
-# Birthdays calendar (#738) is an opt-in experiment; anything but a JSON true in
-# settings.json ("experimentalBirthdays") means off.
-EXPERIMENTAL_BIRTHDAYS = False
+OUTBOUND_SHARING_SETTING = "outboundSharingEnabled"
 
 # --- Settings file ---
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
@@ -438,12 +439,15 @@ SETTINGS_LOCK_TIMEOUT = 30.0
 _SETTINGS_LOCK_POLL = 0.02
 
 # --- Collection types ---
-# These must match the Etebase collection types used by SilentSuite
+# These must match the Etebase collection types used by SilentSuite. Only these are
+# synced and served over DAV; never add the External sharing approval records
+# (sharing_approvals.COLLECTION_TYPE), which the Bridge only reads to verify shares.
 COL_TYPES = [
     "etebase.vevent",   # Calendars
     "etebase.vtodo",    # Tasks
     "etebase.vcard",    # Contacts
 ]
+DAV_DISCOVERY_TYPES = [*COL_TYPES, EXTERNAL_CALENDAR_TYPE]
 
 # --- Logging ---
 LOG_LEVEL = os.environ.get("SILENTSUITE_LOG_LEVEL", "INFO")
@@ -856,6 +860,28 @@ def local_base_url(host: str | None = None) -> str:
     return f"{dav_scheme()}://{host}:{LISTEN_PORT}"
 
 
+_DAV_ACCOUNT_PREFIX = "~dav~"
+
+
+def dav_principal(username: str) -> str:
+    """Return one principal component even after the HTTP server decodes the URL."""
+    if "/" in username or username in {".", ".."} or username.startswith(_DAV_ACCOUNT_PREFIX):
+        return _DAV_ACCOUNT_PREFIX + username.encode("utf-8").hex()
+    return username
+
+
+def dav_account(principal: str) -> str:
+    """Recover the account name from a principal returned by DAV authentication."""
+    if principal.startswith(_DAV_ACCOUNT_PREFIX):
+        return bytes.fromhex(principal[len(_DAV_ACCOUNT_PREFIX):]).decode("utf-8")
+    return principal
+
+
+def account_dav_url(base_url: str, username: str) -> str:
+    """Append the account identifier as one DAV URL path segment."""
+    return f"{base_url.rstrip('/')}/{quote(dav_principal(username), safe='@+')}/"
+
+
 def validate_ssl_config() -> None:
     """Fail closed with actionable text when SSL is enabled but cert/key are unusable.
 
@@ -898,7 +924,7 @@ def load_settings():
     listener. Loading never raises, so ``--remove-autostart`` stays usable.
     """
     global SYNC_INTERVAL, SSL_ENABLED, SSL_CERT_FILE, SSL_KEY_FILE, SAVED_SERVER_URL
-    global EXPERIMENTAL_BIRTHDAYS, E2EE_LOCK_PREFIX
+    global E2EE_LOCK_PREFIX
     settings_error: str | None = None
     try:
         settings = read_settings_strict()
@@ -918,7 +944,6 @@ def load_settings():
         )
     except ValueError:
         SAVED_SERVER_URL = None
-    EXPERIMENTAL_BIRTHDAYS = settings.get("experimentalBirthdays") is True
     E2EE_LOCK_PREFIX = settings.get("e2eeLockPrefix") is not False
     _resolve_network(settings, settings_error)
     # Environment variables override settings even if tests/processes set them
@@ -998,17 +1023,28 @@ def exclusive_settings_lock(path: str | None = None, timeout: float | None = Non
     ``timeout`` seconds (default SETTINGS_LOCK_TIMEOUT) and then raises
     SettingsLockError, an OSError, before anything has been read or written.
     """
-    lock_path = settings_lock_path(path)
+    with exclusive_profile_file_lock(
+        SETTINGS_FILE if path is None else path,
+        SettingsLockError(
+            "another bridge process is updating settings.json and did not finish in time; "
+            "nothing was written, retry shortly"
+        ),
+        timeout=timeout,
+    ):
+        yield
+
+
+@contextlib.contextmanager
+def exclusive_profile_file_lock(path: str, busy_error: OSError, *, timeout: float | None = None):
+    """Serialize profile file updates with a sibling OS-level lock."""
+    lock_path = path + SETTINGS_LOCK_SUFFIX
     wait = SETTINGS_LOCK_TIMEOUT if timeout is None else timeout
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         deadline = time.monotonic() + wait
         while not _try_lock_fd(fd):
             if time.monotonic() >= deadline:
-                raise SettingsLockError(
-                    "another bridge process is updating settings.json and did not finish in time; "
-                    "nothing was written, retry shortly"
-                )
+                raise busy_error
             time.sleep(_SETTINGS_LOCK_POLL)
         try:
             yield
@@ -1134,6 +1170,13 @@ def get_settings():
         return {}
 
 
+def outbound_sharing_enabled():
+    try:
+        return read_settings_strict().get(OUTBOUND_SHARING_SETTING) is True
+    except (SettingsFileError, OSError):
+        return False
+
+
 def get_platform() -> str:
     """Return normalized platform name."""
     if sys.platform == "darwin":
@@ -1142,6 +1185,125 @@ def get_platform() -> str:
         return "windows"
     else:
         return "linux"
+
+
+# --- Client certificate for one self-hosted server (mTLS) ---
+# One profile per process, from the environment or settings.json, never a mix.
+# Restart Bridge to change or remove it.
+MTLS_ENV_PREFIX = "SILENTSUITE_BRIDGE_MTLS_"
+MTLS_PASSWORD_ENV = MTLS_ENV_PREFIX + "PKCS12_PASSWORD"
+# (environment suffix, settings.json key) for the server URL, PEM pair and PKCS#12 bundle.
+_MTLS_FIELDS = (
+    ("SERVER_URL", "clientCertServerUrl"),
+    ("CERT", "clientCertFile"),
+    ("KEY", "clientKeyFile"),
+    ("PKCS12", "clientPkcs12File"),
+)
+
+
+def mtls_removal_pending_file() -> str:
+    """Empty marker: a saved PKCS#12 password still has to be removed from the OS store."""
+    return os.path.join(DATA_DIR, ".mtls-removal-pending")
+
+
+class ClientIdentityConfigError(ValueError):
+    """The client certificate settings cannot be used. The text names settings only."""
+
+
+@dataclass(frozen=True, repr=False)
+class ClientIdentityProfile:
+    server_url: str
+    cert_file: str | None = None
+    key_file: str | None = None
+    pkcs12_file: str | None = None
+    from_environment: bool = False
+    # A runtime override for the PKCS#12 password. Never written anywhere.
+    password: str | None = field(default=None, compare=False)
+
+    def __repr__(self):
+        return f"ClientIdentityProfile(from_environment={self.from_environment})"
+
+
+_mtls_lock = threading.Lock()
+_mtls_resolved = False
+_mtls_profile: ClientIdentityProfile | None = None
+_mtls_error: str | None = None
+# Taken out of the environment as soon as Bridge loads its settings, before any
+# command runs, so no helper, browser or other child process inherits it.
+_mtls_password: str | None = os.environ.pop(MTLS_PASSWORD_ENV, None)
+
+
+def _resolve_client_identity(environ, password) -> ClientIdentityProfile | None:
+    from .etebase_transport import _server_key
+
+    names = [MTLS_ENV_PREFIX + suffix for suffix, _ in _MTLS_FIELDS]
+    from_environment = any(name in environ for name in names)
+    if from_environment:
+        values = [environ.get(name) for name in names]
+        where = "the SILENTSUITE_BRIDGE_MTLS_* environment variables"
+    else:
+        try:
+            settings = read_settings_strict()
+        except (SettingsFileError, OSError):
+            raise ClientIdentityConfigError(
+                "settings.json could not be read, so its client certificate settings are unknown; repair it first"
+            ) from None
+        values = [settings.get(key) for _, key in _MTLS_FIELDS]
+        where = "the client certificate settings in settings.json"
+        if all(value is None for value in values):
+            if password is not None:
+                raise ClientIdentityConfigError(f"{MTLS_PASSWORD_ENV} is set but no PKCS#12 file is configured")
+            return None
+    url, cert, key, bundle = values
+    if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in values):
+        raise ClientIdentityConfigError(f"Empty or invalid value in {where}")
+    try:
+        server = None if url is None else _server_key(url)
+    except ValueError:
+        # A bad port or IPv6 bracket in the URL: report it as a settings error.
+        server = None
+    if server is None:
+        raise ClientIdentityConfigError(f"{where} need an exact https:// server URL without credentials or query")
+    if bundle is not None and (cert is not None or key is not None):
+        raise ClientIdentityConfigError(f"Use either a certificate and key or a PKCS#12 file in {where}, not both")
+    if bundle is None and (cert is None or key is None):
+        raise ClientIdentityConfigError(f"{where} need both a certificate file and a key file, or a PKCS#12 file")
+    if password is not None and bundle is None:
+        raise ClientIdentityConfigError(f"{MTLS_PASSWORD_ENV} is set but no PKCS#12 file is configured")
+
+    def absolute(path):
+        # A link chosen by the operator is followed once here; a link put in
+        # place of the file later is refused when the file is opened.
+        return None if path is None else os.path.realpath(os.path.expanduser(path))
+
+    return ClientIdentityProfile(
+        url, absolute(cert), absolute(key), absolute(bundle), from_environment, password,
+    )
+
+
+def client_identity_profile() -> ClientIdentityProfile | None:
+    """Return this process's client certificate profile, resolved once.
+
+    The PKCS#12 password variable was removed from the environment when this
+    module loaded; one set later is removed here. Raise
+    ClientIdentityConfigError for a profile that cannot be used: network use
+    then fails instead of connecting without it. Any other failure is recorded
+    as that error too, so a later call cannot mistake it for no profile.
+    """
+    global _mtls_resolved, _mtls_profile, _mtls_error
+    with _mtls_lock:
+        if not _mtls_resolved:
+            password = os.environ.pop(MTLS_PASSWORD_ENV, _mtls_password)
+            try:
+                _mtls_profile = _resolve_client_identity(os.environ, password)
+            except ClientIdentityConfigError as exc:
+                _mtls_error = str(exc)
+            except Exception:
+                _mtls_error = "The client certificate settings could not be read"
+            _mtls_resolved = True
+        if _mtls_error is not None:
+            raise ClientIdentityConfigError(_mtls_error)
+        return _mtls_profile
 
 
 # Load settings on import to apply overrides

@@ -1,9 +1,18 @@
-import type { AnnualDisclosure, AnnualOffer, AnnualProvider } from './billing-v2'
+import type { AnnualDisclosure, AnnualOffer, AnnualProvider, ReferralBenefit } from './billing-v2'
 
 /**
  * Presentation-only helpers for the signed annual offer.  The public client
  * never substitutes a customer class, price, interval, or provider list.
  */
+export const upfrontGuarantee = '14-day money-back guarantee from your first payment. Email info@silentsuite.io for a full refund.'
+
+function guaranteeCopy(disclosure: AnnualDisclosure): string {
+  if (disclosure.refundWindowDays !== 14) return ''
+  return disclosure.periodEndRule === 'account_confirmation_rules_v1'
+    ? ` ${upfrontGuarantee} If you were promised 30 days, that guarantee still applies.`
+    : ` ${upfrontGuarantee}`
+}
+
 function formatMinorAmount(amountMinor: number, currency: string): string {
   return new Intl.NumberFormat('en-US', {
     style: 'currency',
@@ -39,6 +48,14 @@ export function annualOfferRenewalCopy(offer: AnnualOffer): string {
   return `${annualOfferAnnualLabel(offer)}, billed annually (${annualOfferMonthlyLabel(offer)})`
 }
 
+export function referralBenefitCopy(benefit?: ReferralBenefit | null): string | null {
+  if (benefit?.referralDays !== 30) return null
+  const terms = 'Your invitation adds 30 days of paid access after your first annual payment.'
+  if (!benefit.referralEntitlementEndsAt) return terms
+  const date = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(benefit.referralEntitlementEndsAt))
+  return `${terms} With that payment, your paid term ends on ${date}.`
+}
+
 /** Amount charged now under a signed disclosure; never today's offer. */
 export function formatDisclosureAmount(disclosure: AnnualDisclosure): string {
   return formatMinorAmount(disclosure.firstChargeAmountMinor, disclosure.currency)
@@ -59,7 +76,7 @@ export function annualTermsCopy(disclosure: AnnualDisclosure): string {
     : disclosure.renewalAmountMinor === null
       ? `${amount(disclosure.firstChargeAmountMinor)} now.`
       : `${amount(disclosure.firstChargeAmountMinor)} now, then ${amount(disclosure.renewalAmountMinor)} every year until you cancel.`
-  const refund = disclosure.refundWindowDays === null ? '' : ` ${disclosure.refundWindowDays}-day refund window.`
+  const refund = disclosure.refundWindowDays === 30 ? ' 30-day refund window.' : guaranteeCopy(disclosure)
   if (disclosure.periodEndRule === 'account_confirmation_rules_v1') {
     return disclosure.prepaid
       ? `${terms} If a current subscription period is still running when payment is confirmed, your year starts when it ends, without a bonus. Otherwise your year starts at confirmation; accounts from the 7‑day trial first keep any remaining trial days plus a 14‑day bonus.${refund}`
@@ -70,14 +87,15 @@ export function annualTermsCopy(disclosure: AnnualDisclosure): string {
 
 /** Compact existing-account payment summary; never changes the signed terms. */
 export function compactAnnualPaymentCopy(disclosure: AnnualDisclosure): string {
+  const guarantee = guaranteeCopy(disclosure)
   if (disclosure.kind === 'prepaid') {
-    return `${formatMinorAmount(disclosure.annualAmountMinor, disclosure.currency)} for one year · no automatic renewal.`
+    return `${formatMinorAmount(disclosure.annualAmountMinor, disclosure.currency)} for one year · no automatic renewal.${guarantee}`
   }
   if (disclosure.kind === 'charge_now') {
     const charge = formatDisclosureAmount(disclosure)
     return disclosure.autoRenew && disclosure.renewalAmountMinor !== null
-      ? `${charge} now · renews at ${formatMinorAmount(disclosure.renewalAmountMinor, disclosure.currency)}/year until cancelled.`
-      : `${charge} now · no automatic renewal.`
+      ? `${charge} now · renews at ${formatMinorAmount(disclosure.renewalAmountMinor, disclosure.currency)}/year until cancelled.${guarantee}`
+      : `${charge} now · no automatic renewal.${guarantee}`
   }
   return annualTermsCopy(disclosure)
 }
