@@ -1,9 +1,5 @@
 {
-  "admission": {
-    "candidate_manifest_sha256": "c8696bc864190693e3892bfb45ebedf8fe8c179d121f58e555e2d1636420afeb",
-    "review": "admission-v14-c8696bc8"
-  },
-  "admitted": true,
+  "admitted": false,
   "platforms": {
     "linux-x86_64": "notices/policy-linux-x86_64.json",
     "windows-x86_64": "notices/policy-windows-x86_64.json"

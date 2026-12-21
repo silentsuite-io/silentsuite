@@ -99,6 +99,11 @@ a = Analysis(  # noqa: F821
         *safe_copy_metadata("pika"),
     ],
     hiddenimports=[
+        # Radicale loads the default plugins by name. HostStore does the same for keyring.
+        "radicale.group.none",
+        "radicale.sharing.none",
+        "radicale.web.none",
+        "keyring",
         # etebase — the Rust extension exposes submodules dynamically
         "etebase",
         "etebase.etebase_python",
@@ -214,7 +219,7 @@ a = Analysis(  # noqa: F821
         "wsgiref.handlers",
         "wsgiref.util",
     ],
-    hookspath=[],
+    hookspath=["packaging/hooks"],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
@@ -288,8 +293,14 @@ a.datas = [entry for entry in a.datas if not _excluded_qt_family(entry[0])]
 # Host Mesa and its LLVM driver need the host C++ runtime and X11 stack.
 # Older copies ahead of them in LD_LIBRARY_PATH can leave GLX with no configs.
 if sys.platform.startswith("linux"):
-    host_libs = ("libstdc++.so", "libgcc_s.so", "libX", "libxcb", "libxkb")
-    a.binaries = [entry for entry in a.binaries if not Path(entry[0]).name.startswith(host_libs)]
+    # Keep Qt's optional XCB utilities (notably xcb-cursor) for minimal desktops.
+    host_libs = {
+        "libstdc++", "libgcc_s", "libX11", "libX11-xcb", "libXext", "libXfixes",
+        "libXxf86vm", "libxshmfence", "libxcb", "libxcb-glx", "libxcb-dri2",
+        "libxcb-dri3", "libxcb-present", "libxcb-sync", "libxcb-xfixes",
+        "libxcb-shm", "libxcb-randr",
+    }
+    a.binaries = [entry for entry in a.binaries if Path(entry[0]).name.partition(".so")[0] not in host_libs]
 
 # W1 (Windows only): drop exactly these 44 + 2 bundled DLLs, matched on the
 # destination basename (case-insensitive, as Windows file names are).

@@ -368,7 +368,7 @@ def test_new_sign_in_default_is_reported_correctly_after_an_account_signs_in_els
     monkeypatch.setattr(
         auth_browser,
         "store_authenticated_account",
-        lambda email, password, session, server_url: types.SimpleNamespace(username=email),
+        lambda email, session, server_url: types.SimpleNamespace(username=email, dav_password=None),
     )
 
     result = auth_browser.authenticate_and_store_account("bob@example.invalid", "synthetic", account_host)

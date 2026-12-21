@@ -47,6 +47,12 @@ def apt_pins(policy) -> list[str]:
     alsa_version = versions.get("libasound2:amd64")
     if alsa_version and versions.setdefault("libasound2-data:all", alsa_version) != alsa_version:
         raise InputError("libasound2-data:all must match the pinned libasound2:amd64 version")
+    # Jammy requires the session bus and daemon to match libdbus exactly.
+    dbus_version = versions.get("libdbus-1-3:amd64")
+    if dbus_version:
+        for package in ("dbus:amd64", "dbus-user-session:amd64"):
+            if versions.setdefault(package, dbus_version) != dbus_version:
+                raise InputError(f"{package} must match the pinned libdbus-1-3:amd64 version")
     return [f"{package}={version}" for package, version in sorted(versions.items())]
 
 

@@ -159,6 +159,10 @@ def _install_launch_trap(executable, launches):
             return original(*args, **kwargs)
         return wrapper
 
+    # Windows asyncio subclasses Popen when Radicale imports it. Load it before wrapping Popen.
+    if sys.platform == "win32":
+        import asyncio  # noqa: F401
+
     for name in ("run", "Popen", "call", "check_call", "check_output"):
         setattr(subprocess, name, guard(getattr(subprocess, name)))
     if hasattr(os, "startfile"):
