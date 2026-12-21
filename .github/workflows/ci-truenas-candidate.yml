@@ -36,9 +36,9 @@ jobs:
     timeout-minutes: 60
     env:
       HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      # truenas/apps master, 2026-11-27 (contribution guide, library 2.3.22, ci.py).
-      TRUENAS_APPS_SHA: bf0166f91e64e51e5d428d3423e20bec54e4df0c
-      # ghcr.io/truenas/apps_validation:slim on 2026-11-27, pinned.
+      # truenas/apps master, 2026-12-21 (contribution guide, library 2.3.24, ci.py).
+      TRUENAS_APPS_SHA: 7bcade0f52f08c6aea6179f2fe0f1c5f2fa2df4f
+      # ghcr.io/truenas/apps_validation:slim, unchanged on 2026-12-21, pinned.
       RENDERER_IMAGE: ghcr.io/truenas/apps_validation@sha256:7e572762185554700b1357250ff2dca995695ac556cc9a82ffbedeb976223c26
 
     steps:
