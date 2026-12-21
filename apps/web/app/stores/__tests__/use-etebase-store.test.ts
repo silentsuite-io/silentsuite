@@ -11,6 +11,7 @@ import { bindNoteContactLinkSync } from '@/app/lib/note-contact-links/trigger'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
 
 const offlineQueueMock = vi.hoisted(() => ({
+  calendarCreateBinding: vi.fn(() => 'draft binding'),
   enqueue: vi.fn(async () => {}),
   reopenAfterSessionEnd: vi.fn(async () => {}),
   getAll: vi.fn(async () => []),
@@ -69,6 +70,7 @@ const toastStoreMock = vi.hoisted(() => ({
 }))
 
 const dataCacheMock = vi.hoisted(() => ({
+  sealQueuePayload: vi.fn(async () => ({ iv: [1], ct: [2] })),
   ensureEncryptedEnvelope: vi.fn(async () => true),
   ensureFingerprint: vi.fn(async () => true),
   putItem: vi.fn(async () => {}),
@@ -1253,12 +1255,12 @@ describe('useEtebaseStore nested offline queue boundary errors', () => {
     useEtebaseStore.setState({
       account: { id: 'old' } as any,
       accountFingerprint: 'old-fingerprint',
-      collections: { calendar: [{ uid: 'old-calendar' }] as any[], tasks: [], contacts: [], notes: [], preferences: [] },
+      collections: { calendar: [{ uid: 'old-calendar', accessLevel: 1 }] as any[], tasks: [], contacts: [], notes: [], preferences: [] },
     })
 
     await expect(useEtebaseStore.getState().createItem('calendar', 'OLD', 'old-temp')).resolves.toBeNull()
 
-    expect(offlineQueueMock.enqueue).toHaveBeenCalledWith(expect.objectContaining({ tempId: 'old-temp' }), {
+    expect(offlineQueueMock.enqueue).toHaveBeenCalledWith(expect.objectContaining({ tempId: 'old-temp', sealed: { iv: [1], ct: [2] } }), {
       accountEpoch: expect.any(Number),
       accountFingerprint: 'old-fingerprint',
     })

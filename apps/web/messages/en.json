@@ -551,6 +551,7 @@
     "next": "Next"
   },
   "AndroidSettings": {
+    "notRecommended": "Not recommended",
     "reminders": "Reminders",
     "disableReminders": "Turn off reminders",
     "enableReminders": "Notify me in SilentSuite",

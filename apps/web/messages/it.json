@@ -551,6 +551,7 @@
     "next": "Avanti"
   },
   "AndroidSettings": {
+    "notRecommended": "Non consigliato",
     "reminders": "Promemoria",
     "disableReminders": "Disattiva promemoria",
     "enableReminders": "Avvisami in SilentSuite",

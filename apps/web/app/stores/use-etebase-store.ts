@@ -32,6 +32,7 @@ import type {
   ScopedCalendarItems,
 } from '@silentsuite/core'
 import {
+  calendarCreateBinding,
   enqueue,
   casStub,
   getAll as getQueuedMutations,
@@ -2347,6 +2348,20 @@ function parseSealedFavoritePayload(plaintext: string): SealedFavoritePayload | 
   return value as SealedFavoritePayload
 }
 
+function pimUid(content: string): string | null {
+  const unfolded = content.replace(/\r?\n[ \t]/g, '')
+  const match = unfolded.match(/^UID(?:;[^:]*)?:(.*)$/im)
+  return match?.[1]?.trim() || null
+}
+
+async function calendarCreateContent(entry: QueueEntry, guard: OfflineQueueAccountGuard) {
+  if (!entry.sealed) return entry.content
+  if (!entry.tempId || !entry.collectionUid) return undefined
+  const opened = await cacheOpenQueuePayload(entry.sealed,
+    calendarCreateBinding(guard.accountFingerprint, entry.collectionUid, entry.tempId), guard.accountEpoch)
+  return opened.kind === 'opened' ? opened.plaintext : undefined
+}
+
 // Display only. The SDK maps, server revisions and resume cursors always belong
 // to the remote base. A queued body cannot prove a later conditional write.
 // `report.unreadable` counts queued edits whose text could not be read and so are not shown: the
@@ -2377,7 +2392,13 @@ async function withQueuedEdits(
     if (!collectionUid || !owners.has(collectionUid)) continue
     let content = entry.content
     let meta: ItemMeta | undefined
-    if (entry.type === 'sealed-update') {
+    if (entry.type === 'create' && type === 'calendar') {
+      content = await calendarCreateContent(entry, guard)
+      check()
+      // A refresh may already include a create whose upload response was lost.
+      const eventUid = content && pimUid(content)
+      if (eventUid && items.some(item => item.collectionUid === collectionUid && pimUid(item.content) === eventUid)) continue
+    } else if (entry.type === 'sealed-update') {
       // Held text and prepared copies have their own recovery UI. Never
       // substitute the display cache for a missing or unreadable seal.
       if (entry.held || !entry.sealed || !entry.itemUid) continue
@@ -3998,8 +4019,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               itemCollectionMap: new Map<string, string>(),
             }
             const localCollections = snapshot.collections.map(({ collection, items }) => {
-              // Restore for display only. Online discovery supplies current permissions.
-              collection.encryptedCollection.accessLevel = 0
+              // The verified SDK snapshot carries the last known access. Allow local event
+              // drafts, never administration. Replay waits for fresh permissions.
+              collection.encryptedCollection.accessLevel = key === 'calendar' && canWriteCollection(collection) ? 2 : 0
               for (const item of items) {
                 if (key === 'notes' && !core.isMarkdownNoteItem(item.getMeta())) continue
                 maps.itemCache.set(item.uid, item)
@@ -5255,9 +5277,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
     const logicalUid = (content: string): string | null => {
       if (entry.collectionType !== 'calendar' && entry.collectionType !== 'tasks' && entry.collectionType !== 'contacts') return null
-      const unfolded = content.replace(/\r?\n[ \t]/g, '')
-      const match = unfolded.match(/^UID(?:;[^:]*)?:(.*)$/im)
-      return match?.[1]?.trim() || null
+      return pimUid(content)
     }
     const findRemoteItem = async (collection: any, wantedContent: string, confirmedUid?: string) => {
       const wantedLogicalUid = logicalUid(wantedContent)
@@ -5393,16 +5413,19 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
     switch (entry.type) {
       case 'create': {
-        if (typeof entry.content !== 'string') throw new ReplayNotConfirmedError('Replay create content is unavailable')
+        const content = entry.collectionType === 'calendar' ? await calendarCreateContent(entry, guard) : entry.content
+        assertOfflineQueueAccountGuard(guard, get())
+        if (typeof content !== 'string') throw new ReplayNotConfirmedError('Replay create content is unavailable')
         const collection = requireCollection(entry.collectionUid, 'target')
-        let created = await findRemoteItem(collection, entry.content, entry.confirmedTargetUid)
+        if (entry.sealed && !canWriteCollection(collection)) throw new ReplayNotConfirmedError('Collection access changed')
+        let created = await findRemoteItem(collection, content, entry.confirmedTargetUid)
         if (!created) {
           if (entry.collectionType === 'notes' && useAuthStore.getState().hostedPlan === 'free'
             && !await canAddFreeNotes(collection.uid, 1, guard, true)) {
             throw new ReplayNotConfirmedError('Free note allowance reached. Your change remains queued.')
           }
           assertOfflineQueueAccountGuard(guard, get())
-          created = await replayCreate(collection, entry.content)
+          created = await replayCreate(collection, content)
         }
         const createdUid = created?.uid
         if (!createdUid) throw new ReplayNotConfirmedError('Replay create did not return a server UID')
@@ -5715,7 +5738,20 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       const queueTempId = tempId ?? `pending-${Date.now()}`
       try {
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
-        await enqueue({ type: 'create', collectionType: type, collectionUid: collection.uid, content, tempId: queueTempId }, offlineQueueGuard)
+        if (type === 'calendar' && tempId) {
+          if (!canWriteCollection(collection)) return null
+          await cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (!await cacheEnsureEncryptedEnvelope(accountEpoch)) throw new Error('Offline encryption unavailable')
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          const sealed = await cacheSealQueuePayload(content,
+            calendarCreateBinding(offlineQueueGuard.accountFingerprint, collection.uid, tempId), accountEpoch)
+          assertOfflineQueueAccountGuard(offlineQueueGuard, get())
+          if (!sealed) throw new Error('Offline encryption unavailable')
+          await enqueue({ type: 'create', collectionType: type, collectionUid: collection.uid, sealed, rev: 1, tempId }, offlineQueueGuard)
+        } else {
+          await enqueue({ type: 'create', collectionType: type, collectionUid: collection.uid, content, tempId: queueTempId }, offlineQueueGuard)
+        }
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
         logger.warn(`[etebase-store] Offline — queued create for ${type} (tempId: ${queueTempId})`)
         options?.onQueued?.()
@@ -5730,6 +5766,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
 
     let dispatched = retry
     try {
+      if (type === 'calendar' && tempId && (!navigator.onLine || get().offlineReplayBlocked)) return queueCreate()
       if (contactAttempt && !navigator.onLine) return retry ? null : queueCreate()
       const core = await import('@silentsuite/core')
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
