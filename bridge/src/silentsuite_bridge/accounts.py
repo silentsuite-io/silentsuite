@@ -26,7 +26,7 @@ from .local_cache import (
 from .privacy_logging import bounded_exception_class
 from .radicale.creds import CREDENTIALS_LOCK, Credentials
 from .radicale.etesync_cache import account_maintenance, forget_etesync_user
-from .radicale.storage import stop_sync_thread
+from .radicale.storage import forget_rendered_uids, stop_sync_thread
 
 _account_lock = threading.RLock()
 _pending_cache_cleanups = set()
@@ -130,6 +130,14 @@ class AccountOperationResult:
     cache_cleared: bool = False
     cache_cleanup: str = "not_requested"
     dav_password: str | None = field(default=None, repr=False)
+    # "pending" while an unconfirmed server sign-out is kept for retries.
+    server_logout: str | None = None
+    # Removal: False when no signed-in account was removed (cache only) or a
+    # server credential was kept for the retry, so no "credentials deleted" claim.
+    credentials_deleted: bool = True
+
+
+SERVER_LOGOUT_PENDING = "Server sign-out will retry."
 
 
 def _normalize_username(username: str) -> str:
@@ -301,13 +309,24 @@ def logout_account(
 
         # Under the renewal lock: no renewal starts after this, and the server
         # logout uses the latest saved pair, not one a renewal already rotated.
-        with session_renewal.optional_renewal_lock(getattr(creds, "filename", None)), CREDENTIALS_LOCK:
+        creds_path = getattr(creds, "filename", None)
+        pending = None
+        with session_renewal.optional_renewal_lock(creds_path), CREDENTIALS_LOCK:
             _reload_credentials(creds)
             existed = normalized in creds.list_users()
             owner = creds.report_generation(normalized)
             stored, grant = creds.get_etebase(normalized), creds.get_refresh_token(normalized)
+            # Read with the pair: another process may have replaced the account since the read above.
+            session_server = creds.get_server_url(normalized)
             if existed:
                 creds.delete(normalized)
+                record = session_renewal.pending_logout(session_server, stored, grant) if creds_path else None
+                if record is not None:
+                    # In the same save as the delete, before any attempt: the retry exists
+                    # as soon as the account is gone. It names only this session's origin
+                    # and credential, never the account slot, so a later answer cannot
+                    # touch a new sign-in of the same or another account.
+                    pending = (creds.add_pending_logout(record), record)
             if cache_cleanup_pending:
                 creds.mark_cache_cleanup(normalized)
             if existed or cache_cleanup_pending:
@@ -315,13 +334,24 @@ def logout_account(
             if existed:
                 activity.forget(owner)
             forget_etesync_user(normalized)
+            # Rows are keyed by collection id, not account; the cache rebuilds cheaply.
+            forget_rendered_uids()
+        server_logout = None
         if existed:
-            session_renewal.logout_on_server(server, stored, grant)
+            thread = session_renewal.logout_on_server(
+                session_server, stored, grant, pending=pending, creds_path=creds_path,
+            )
+            if pending is not None:
+                if thread is not None:
+                    thread.join(session_renewal.LOGOUT_WAIT)
+                if getattr(thread, "outcome", None) is None:
+                    server_logout = "pending"
 
     return AccountOperationResult(
         username=normalized,
         existed=existed,
         sync_stopped=sync_stopped and _external_calendar_idle(server, normalized),
+        server_logout=server_logout,
     )
 
 
@@ -378,4 +408,7 @@ def remove_account(
         sync_stopped=logout_result.sync_stopped,
         cache_cleared=cache_cleared,
         cache_cleanup=cache_cleanup,
+        server_logout=logout_result.server_logout,
+        # Saved sign-outs carry no account, so another one's record is never counted here.
+        credentials_deleted=logout_result.existed and logout_result.server_logout is None,
     )

@@ -154,3 +154,15 @@ it('checks the exact Android asset with the patched JS SDK, including stale web 
   await verify('first', first, second);
   await verify('second', second);
 });
+
+// Android's own save of the handed-over "first" session, logged by
+// WebSessionAdmissionRuntimeTest#aNativeSaveOfTheHandedSessionKeepsTheAccount. The web home
+// restores exactly this format when it adopts the account's session.
+const nativeAsset = new URL('../../../../android/app/src/androidTest/assets/native-session.json', import.meta.url);
+
+it('restores and decrypts Android\'s own save of a handed-over session with the patched JS SDK', async () => {
+  const { first, second } = JSON.parse(readFileSync(asset, 'utf8'));
+  const native = JSON.parse(readFileSync(nativeAsset, 'utf8'));
+  expect(native.saved !== first.saved).toBe(true);
+  await verify('first', { ...first, saved: native.saved }, second);
+});

@@ -14,6 +14,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import { ThemeToggle } from '@/app/components/theme-toggle'
 import { SyncIndicator } from '@/app/components/SyncIndicator'
 import { SignOutDialog } from '@/app/components/SignOutDialog'
+import { reviewDeviceSignOut, watchDeviceSignOutSync } from '@/app/lib/android-device-sign-out'
 import {
   captureSignOutAccount,
   isSignOutAccountCurrent,
@@ -81,10 +82,17 @@ export function Header() {
   // browser's tabs, so it counts them first; a count that fails counts as having
   // changes (#1113 D1).
   const logoutCheckRunning = useRef(false)
+  // In the Android web home, sign-out ends the whole device and Android asks the question.
+  useEffect(() => isAndroidBundle ? watchDeviceSignOutSync() : undefined, [])
   const handleLogout = async () => {
     if (logoutCheckRunning.current) return
     logoutCheckRunning.current = true
     try {
+      if (isAndroidBundle) {
+        const review = await reviewDeviceSignOut()
+        if (review === 'failed') showErrorToast(android('controlUnavailable'))
+        if (review !== 'unavailable') return
+      }
       const account = captureSignOutAccount()
       const changes = await readLocalOnlyChanges(account)
       if (!isSignOutAccountCurrent(account)) return

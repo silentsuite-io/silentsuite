@@ -41,7 +41,7 @@ class WebCalendarRemovalTest {
             "ui/AndroidCurrentAccountSignOut.kt" to 2, // one main row and one child
             "ui/NotesRemovalOffer.kt" to 1, // calls AccountManager, which asks the authenticator
             "ui/setup/PostLoginSetupViewModel.kt" to 1,
-            "utils/AndroidCompat.kt" to 2,
+            "DepartingSession.kt" to 1, // the one explicit removal; both AndroidCompat helpers call it
         ), callers)
 
         val authenticator = main.resolve("syncadapter/AccountAuthenticatorService.kt").readText()

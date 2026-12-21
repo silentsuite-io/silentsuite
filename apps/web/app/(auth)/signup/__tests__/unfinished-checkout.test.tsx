@@ -365,8 +365,20 @@ describe('restart journeys through replacement checkout, finalize and login', ()
     expect(screen.queryByText(/was not cancelled/)).not.toBeInTheDocument()
     expect(identities().map(identity => identity.requestKey)).toContain(predecessor.requestKey)
 
+    // Reload the same address: storage survives, memory does not. The password
+    // is never stored, so the page asks for the email again and starts nothing.
+    const reloadUrl = window.location.href
+    const callsBeforeReload = api.calls.length
     first.unmount()
     useAuthStore.setState({ pendingSignup: null })
+    window.history.replaceState({}, '', reloadUrl)
+    const reloaded = render(<SignupPage />)
+    await screen.findByRole('heading', { name: 'Create your account' })
+    expect(api.calls.slice(callsBeforeReload).filter(call => call.path.startsWith('/auth/'))).toEqual([])
+    expect(identities().map(identity => identity.requestKey)).toContain(predecessor.requestKey)
+
+    // A new email link then continues with the retired identity still stored.
+    reloaded.unmount()
     openEmailLink(reloadRequestId)
     await choosePassword(PASSWORD)
     await openMethods()

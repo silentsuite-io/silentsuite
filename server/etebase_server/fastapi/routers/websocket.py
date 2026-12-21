@@ -31,6 +31,8 @@ websocket_router = APIRouter(route_class=MsgpackRoute, responses=permission_resp
 
 
 TICKET_VALIDITY_SECONDS = 10
+# The URL-safe base64 form of the 32 random bytes `get_ticket` issues.
+TICKET_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}=")
 HINT_PROTOCOL = "silentsuite.hints.v1"
 
 
@@ -74,6 +76,10 @@ async def load_websocket_ticket(websocket: WebSocket, ticket: str) -> t.Optional
     # Without Redis no ticket can exist; refuse like an unknown ticket instead
     # of failing with a server error.
     if not redisw.is_active:
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return None
+    # Only a value in the issued ticket format is looked up or deleted in Redis.
+    if not TICKET_PATTERN.fullmatch(ticket):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return None
     # Read and delete in one MULTI/EXEC transaction so a ticket can be redeemed

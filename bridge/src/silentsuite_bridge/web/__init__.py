@@ -583,9 +583,13 @@ def _read_json_body(environ):
 
 
 def _account_mutation_response(action, result):
+    from ..accounts import SERVER_LOGOUT_PENDING
+
     if action == "logout":
         if result.existed:
             message = f"Logged out {result.username}. Local bridge cache was kept."
+            if result.server_logout == "pending":
+                message += " " + SERVER_LOGOUT_PENDING
             log_sync_event("info", "Logged out configured account")
         else:
             message = f"No configured account found for {result.username}; nothing changed."
@@ -595,11 +599,17 @@ def _account_mutation_response(action, result):
             "username": result.username,
             "existed": result.existed,
             "syncStopped": result.sync_stopped,
+            "serverLogout": result.server_logout,
             "message": message,
         })
 
     if result.existed:
-        if result.cache_cleanup == "deferred":
+        if result.cache_cleanup == "deferred" and not result.credentials_deleted:
+            # A signed-out account's cache, or a server credential kept for the retry:
+            # no "credentials were deleted" claim.
+            message = f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
+            log_message = "Removed account; cache cleanup deferred"
+        elif result.cache_cleanup == "deferred":
             message = (
                 f"Removed {result.username}. Credentials were deleted, but local "
                 "cache cleanup is deferred until the active sync exits."
@@ -611,6 +621,8 @@ def _account_mutation_response(action, result):
         else:
             message = f"Removed {result.username}. No local bridge cache rows were found for this account."
             log_message = "Removed account with no cache rows"
+        if result.server_logout == "pending":
+            message += " " + SERVER_LOGOUT_PENDING
         log_sync_event("info", log_message)
     else:
         message = f"No configured account found for {result.username}; nothing changed."
@@ -622,6 +634,7 @@ def _account_mutation_response(action, result):
         "syncStopped": result.sync_stopped,
         "cacheCleared": result.cache_cleared,
         "cacheCleanup": result.cache_cleanup,
+        "serverLogout": result.server_logout,
         "message": message,
     })
 
@@ -1124,6 +1137,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             outline: none;
         }
         .login-panel details { margin-bottom: 12px; }
+        .client-cert-status { font-size: 13px; margin: -4px 0 4px; }
+        .client-cert-status a { color: #4ade80; text-decoration: none; }
+        .client-cert-status .when-configured { color: #4ade80; }
+        .client-cert-status .when-configured,
+        .client-cert-status.configured .when-missing { display: none; }
+        .client-cert-status.configured .when-configured { display: inline; }
         .login-panel summary {
             color: #888;
             cursor: pointer;
@@ -1225,7 +1244,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         <details>
                             <summary>Advanced</summary>
                             <label for="dashboardServerUrl">Server URL</label>
-                            <input type="url" id="dashboardServerUrl" name="serverUrl" value="{{SERVER_URL}}" placeholder="https://server.silentsuite.io">
+                            <input type="url" id="dashboardServerUrl" name="serverUrl" value="{{SERVER_URL}}" placeholder="https://server.silentsuite.io" oninput="scheduleClientCertificateCheck()">
+                            <p id="dashboardClientCert" class="client-cert-status"><span class="when-configured">Client certificate configured for this server</span><a class="when-missing" href="https://docs.silentsuite.io/self-hosting/mtls" target="_blank" rel="noopener">Client certificate setup</a></p>
                         </details>
                         <div class="login-actions">
                             <button id="dashboardLoginSubmit" class="account-action-btn primary" type="submit">Sign in</button>
@@ -1308,6 +1328,33 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     return data;
                 });
             }
+            // Read-only: the local Bridge answers only whether its client
+            // certificate is enrolled for exactly this server URL.
+            var clientCertificateCheck = 0;
+            var clientCertificateTimer = null;
+            function checkClientCertificate() {
+                var input = document.getElementById('dashboardServerUrl');
+                var line = document.getElementById('dashboardClientCert');
+                if (!input || !line) return;
+                var check = ++clientCertificateCheck;
+                fetch('/.web/api/accounts/client-certificate', {
+                    method:'POST',
+                    headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF},
+                    body: JSON.stringify({serverUrl: input.value})
+                })
+                    .then(handleJsonResponse)
+                    .then(function(data) {
+                        if (check === clientCertificateCheck) line.classList.toggle('configured', data.configured === true);
+                    })
+                    .catch(function() {
+                        if (check === clientCertificateCheck) line.classList.remove('configured');
+                    });
+            }
+            function scheduleClientCertificateCheck() {
+                clearTimeout(clientCertificateTimer);
+                clientCertificateTimer = setTimeout(checkClientCertificate, 300);
+            }
+            checkClientCertificate();
             function showLoginPanel() {
                 var panel = document.getElementById('dashboardLoginPanel');
                 if (!panel) return;
@@ -1456,6 +1503,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     .then(handleJsonResponse)
                     .then(function(data) {
                         setAccountStatus(data.message || 'Account updated.', false);
+                        if (data.serverLogout === 'pending') {
+                            // Keep the retry notice readable across the reload below.
+                            try { sessionStorage.setItem('silentsuiteAccountNotice', data.message); } catch (e) {}
+                        }
                         setTimeout(function() { location.reload(); }, 900);
                     })
                     .catch(function(error) {
@@ -1463,23 +1514,32 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         button.disabled = false;
                     });
             }
+            document.addEventListener('DOMContentLoaded', function() {
+                try {
+                    var notice = sessionStorage.getItem('silentsuiteAccountNotice');
+                    if (notice) {
+                        sessionStorage.removeItem('silentsuiteAccountNotice');
+                        setAccountStatus(notice, false);
+                    }
+                } catch (e) {}
+            });
             function logoutAccount(button) {
                 accountAction(
                     '/.web/api/accounts/logout',
                     button,
-                    'Log out {account} on this computer? Bridge credentials are removed and the local cache is kept. ' +
-                    'Server-session revocation is separate.'
+                    'Log out {account} on this computer? The local cache is kept.'
                 );
             }
             function removeAccount(button) {
                 accountAction(
                     '/.web/api/accounts/remove',
                     button,
-                    'Remove {account}? This deletes local bridge credentials and that account\\'s local decrypted bridge cache on this computer. Other accounts are not affected.'
+                    'Remove {account}? This deletes that account\\'s local decrypted bridge cache on this computer. Other accounts are not affected.'
                 );
             }
             // Birthdays calendar (Settings): each box shows what the server says. The state is
-            // read fresh (on / off / unknown); unknown leaves the box disabled.
+            // read fresh (on / off / unknown); unknown leaves the box disabled and keeps its last
+            // known tick, so a failed read never looks like "off".
             function readBirthdays(box) {
                 var account = box.getAttribute('data-birthdays-account');
                 box.disabled = true;
@@ -1492,7 +1552,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         return (data && (data.state === 'on' || data.state === 'off')) ? data.state : 'unknown';
                     }, function() { return 'unknown'; })
                     .then(function(state) {
-                        box.checked = state === 'on';
+                        if (state !== 'unknown') box.checked = state === 'on';
                         box.disabled = state === 'unknown';
                         return state;
                     });
@@ -1509,13 +1569,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     body: JSON.stringify({username: account, action: wanted})
                 })
                     .then(handleJsonResponse)
-                    .then(null, function() { return null; })
+                    .then(function(data) { return !!(data && data.ok === true); }, function() { return false; })
                     // Whatever the call returned, show what the server now holds.
-                    .then(function() { return readBirthdays(box); })
-                    .then(function(state) {
-                        if (st && state !== wanted) {
-                            st.textContent = wanted === 'on' ? 'Could not turn it on. Try again.' : 'Could not turn it off. Try again.';
-                        }
+                    .then(function(done) {
+                        return readBirthdays(box).then(function(state) {
+                            // Same rule as the web app: a re-read that fails after a confirmed
+                            // change is no error. Any other state that differs from the one asked
+                            // for is shown as one, so the box never flips back without a reason.
+                            if (state === 'unknown') box.checked = done ? wanted === 'on' : wanted !== 'on';
+                            if (st && state !== wanted && !(done && state === 'unknown')) {
+                                st.textContent = 'Could not turn it ' + wanted + '. Try again.';
+                            }
+                        });
                     });
             }
             function toggleFingerprint(id, button) {
@@ -3275,6 +3340,17 @@ class Web(BaseWeb):
             if not _has_valid_csrf(environ):
                 return _csrf_error()
             return _handle_account_login(environ, mfa_step=True)
+
+        # Whether the client certificate is enrolled for the sign-in form's server
+        if path == "/.web/api/accounts/client-certificate":
+            if not _has_valid_csrf(environ):
+                return _csrf_error()
+            data, error_response = _read_json_body(environ)
+            if error_response:
+                return error_response
+            server_url = data.get("serverUrl") if isinstance(data, dict) else None
+            server_url = (server_url.strip() if isinstance(server_url, str) else "") or config.ETEBASE_SERVER_URL
+            return _json_response(200, {"configured": etebase_transport.client_certificate_configured(server_url)})
 
         # Local account actions
         if path == "/.web/api/accounts/logout":

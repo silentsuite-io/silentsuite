@@ -1,7 +1,7 @@
 'use client'
 
 import { isIOSStore } from '@/app/lib/ios-store'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useTranslations } from 'next-intl'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
@@ -18,6 +18,7 @@ import { AUTH_REFRESH_RETRY_MESSAGE, useAuthStore } from '@/app/stores/use-auth-
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { safeReturnTo } from '@/app/lib/login-return'
 import { androidBoundAccount, isAndroidBundle, isLoginAllowedForAndroidAccount } from '@/app/lib/android-bundle'
+import { adoptAndroidSession, androidSetupBridge, handOffSession } from '@/app/lib/android-setup'
 
 type LoginFormData = { email: string; password: string }
 
@@ -53,9 +54,12 @@ function DesktopLoginNotice() {
   )
 }
 
+const ADOPT_TRIES = 5
+const ADOPT_RETRY_MS = 1_000
+
 export default function LoginPage() {
   const t = useTranslations('Login')
-  const loginSchema = z.object({
+const loginSchema = z.object({
     email: z.string().email(t('invalidEmail')),
     password: z.string().min(1, t('requiredPassword')),
   })
@@ -73,7 +77,7 @@ export default function LoginPage() {
     handleSubmit,
     setError,
     setValue,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema) as any,
     mode: 'onBlur',
@@ -95,11 +99,50 @@ export default function LoginPage() {
 
   // Inside the Android app this view belongs to one Android account.
   const [androidAccount, setAndroidAccount] = useState<string | null>(null)
+  // The Android sign-in screen: the new Android account always keeps its session, so the
+  // remember choice would have no effect there. It is replaced by a plain statement.
+  const [androidSetup, setAndroidSetup] = useState(false)
   useEffect(() => {
     const bound = androidBoundAccount()
     setAndroidAccount(bound)
     if (bound) setValue('email', bound)
+    setAndroidSetup(androidSetupBridge() !== null)
   }, [setValue])
+
+  // An account made by the Android web sign-in already holds the session: its empty web home
+  // takes a copy once instead of asking for the password again.
+  useEffect(() => {
+    // Wait for the startup restore: a remembered session always wins.
+    if (!isAndroidBundle || isAuthenticated || isUnlock || isLoading) return
+    const bound = androidBoundAccount()
+    if (!bound) return
+    // Android answers only once its page check has passed and the app is in front (a permission
+    // prompt pauses it). It sends focus when that changes; a few timed tries cover the rest.
+    // Android hands the session over at most once per page load, so retries never mint a second one.
+    let cancelled = false
+    let running = false
+    let tries = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const attempt = () => {
+      if (cancelled || running) return
+      running = true
+      clearTimeout(timer)
+      void adoptAndroidSession().then((adopted) => {
+        running = false
+        const state = useAuthStore.getState()
+        if (cancelled || state.isAuthenticated || state.isLoading) return
+        if (adopted) return login(bound, '', undefined, true, adopted)
+        if (++tries < ADOPT_TRIES) timer = setTimeout(attempt, ADOPT_RETRY_MS)
+      })
+    }
+    attempt()
+    window.addEventListener('focus', attempt)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      window.removeEventListener('focus', attempt)
+    }
+  }, [isAuthenticated, isUnlock, isLoading, login])
 
   // The automatic restore gave up on a transient refresh problem: offer the
   // same restore again, as the app runs it at startup. The form stays usable.
@@ -115,7 +158,34 @@ export default function LoginPage() {
     }
   }
 
+  // One Android handoff at a time: a second submission's begin would be refused while the
+  // first is admitted, and the first attempt would read that refusal and end its own session.
+  const setupInFlight = useRef(false)
+
   const onSubmit = async (data: LoginFormData) => {
+    // The Android sign-in screen: sign in once here and hand the session to the new account.
+    const setup = androidSetupBridge()
+    if (setup) {
+      if (setupInFlight.current) return
+      setupInFlight.current = true
+      try {
+        const { etebaseLogIn } = await import('@/app/lib/etebase-auth')
+        const result = await etebaseLogIn(data.email.trim(), data.password)
+        if (!result.accountFingerprint) throw new Error('fingerprint')
+        const outcome = await handOffSession(setup, {
+          username: data.email.trim(),
+          fingerprint: result.accountFingerprint,
+          savedSession: result.savedSession,
+        })
+        if (outcome === 'rejected') setError('email', { message: t('setupFailed') })
+      } catch {
+        // A cancelled 2FA step or wrong password: nothing was handed over.
+        setError('password', { message: t('setupSignInFailed') })
+      } finally {
+        setupInFlight.current = false
+      }
+      return
+    }
     if (!isLoginAllowedForAndroidAccount(data.email, androidAccount)) {
       setError('email', {
         message: androidAccount
@@ -226,7 +296,11 @@ export default function LoginPage() {
           )}
         </div>
 
-        {!serverUrl.trim() && (
+        {androidSetup && (
+          <p className="text-xs text-[rgb(var(--muted))]">{t('setupStaysSignedIn')}</p>
+        )}
+
+        {!serverUrl.trim() && !androidSetup && (
           <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))]/40 p-3 text-sm text-[rgb(var(--foreground))]/80">
             <input
               type="checkbox"
@@ -238,7 +312,7 @@ export default function LoginPage() {
           </label>
         )}
 
-        <Button type="submit" disabled={isLoading} className="w-full">
+        <Button type="submit" disabled={isLoading || (androidSetup && isSubmitting)} className="w-full">
           {isLoading ? t('loggingIn') : t('login')}
         </Button>
 

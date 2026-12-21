@@ -501,3 +501,26 @@ class TestSessionLifecycle:
             "/whoami_with_token", headers={"Authorization": f"Token {token2}"}
         )
         assert whoami2.status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_one_plain_token_serves_two_clients_until_one_logout(session_client, user_factory, signing_key):
+    # The Android web sign-in hands the web app's own session to Android, so two clients hold one
+    # token. That stays consistent only while renewal extends the same key and logout ends it for both.
+    user_factory()
+    token = _login_and_get_token(session_client, signing_key)
+    row = AuthToken.objects.get(key=token)
+    assert row.refresh_digest is None
+    aged = timezone.now() + timezone.timedelta(days=1)
+    AuthToken.objects.filter(pk=row.pk).update(expiry=aged)
+    headers = {"Authorization": f"Token {token}"}
+    for _client in ("web", "android"):
+        response = session_client.get("/whoami_with_token", headers=headers)
+        assert response.status_code == 200
+        assert response.json()["token_key"] == token
+    renewed = AuthToken.objects.get(pk=row.pk)
+    assert renewed.key == token
+    assert renewed.expiry > aged
+    assert msgpack_post(session_client, f"{AUTH_PREFIX}/logout/", None, headers=headers).status_code == 204
+    for _client in ("web", "android"):
+        assert session_client.get("/whoami_with_token", headers=headers).status_code == 401

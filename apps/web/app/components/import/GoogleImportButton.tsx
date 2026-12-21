@@ -1,11 +1,7 @@
 'use client'
 
 import { GOOGLE_IMPORT_CLIENT_ID } from '@/app/lib/config'
-import ProviderImportButton, { providerImportEnabled, type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
-
-export function googleImportEnabled(clientId: string = GOOGLE_IMPORT_CLIENT_ID): boolean {
-  return providerImportEnabled(clientId)
-}
+import ProviderImportButton, { type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
 
 /** Where a user removes the permission at Google; ending the import does not revoke it. */
 export const GOOGLE_CONNECTIONS_URL = 'https://myaccount.google.com/connections'

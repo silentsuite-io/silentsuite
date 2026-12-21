@@ -541,18 +541,19 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       })
     }
 
-    function scheduleDiscoveryRetry() {
-      // With no engine there is no poll timer or engine backoff. Each call
-      // follows a failed discovery (startup or the previous retry, even one
-      // that failed at once), so double the poll cadence up to the engine's
-      // 5-minute collection-retry cap until discovery succeeds. Retry and
-      // browser reconnect still act sooner; they bypass this timer.
-      discoveryFailures += 1
+    function scheduleDiscoveryRetry(failed = true) {
+      // With no engine there is no poll timer or engine backoff. Each failed
+      // discovery (startup or the previous retry, even one that failed at
+      // once) doubles the poll cadence up to the engine's 5-minute
+      // collection-retry cap until discovery succeeds. Retry and browser
+      // reconnect still act sooner; they bypass this timer.
+      if (failed) discoveryFailures += 1
       const delay = Math.min(30_000 * 2 ** (discoveryFailures - 1), 5 * 60_000)
       discoveryRetryTimer = setTimeout(() => {
         if (wiring.disposed || !isCurrentAccountEpoch(accountEpoch) || useEtebaseStore.getState().syncEngine) return
-        useSyncStore.getState().simulateSyncCycle('background-recovery')
-        scheduleDiscoveryRetry()
+        // A tick skipped while offline or during a running refresh made no
+        // attempt, so it keeps the current delay instead of doubling it.
+        scheduleDiscoveryRetry(useSyncStore.getState().simulateSyncCycle('background-recovery'))
       }, delay)
     }
 

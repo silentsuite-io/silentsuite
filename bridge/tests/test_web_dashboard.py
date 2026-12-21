@@ -3171,3 +3171,64 @@ def test_old_experimental_birthdays_value_is_ignored_and_preserved(tmp_path, mon
     status, _headers, _response = _post_interval(60)
     assert status == 200
     assert json.loads(settings_file.read_text(encoding="utf-8")) == {"syncInterval": 60, "experimentalBirthdays": True}
+
+
+# --- Client certificate line in the sign-in form ---------------------------------
+
+from tests.mtls_fixtures import SERVER_URL as _MTLS_SERVER_URL  # noqa: E402
+from tests.mtls_fixtures import use_settings as _use_mtls_settings  # noqa: E402
+
+
+def _client_certificate(web, server_url, csrf_token=_dashboard_csrf_token):
+    body = json.dumps({"serverUrl": server_url}).encode()
+    return web.post(_post_environ(body, csrf_token=csrf_token), "", "/.web/api/accounts/client-certificate", None)
+
+
+@pytest.mark.parametrize("server_url, default, configured", [
+    (_MTLS_SERVER_URL, "https://server.silentsuite.io", True),
+    ("https://dav.example.test:8443/sync", "https://server.silentsuite.io", True),
+    ("https://dav.example.test/sync/", "https://server.silentsuite.io", False),
+    ("https://dav.example.test:8443/", "https://server.silentsuite.io", False),
+    ("https://other.example.test:8443/sync/", "https://server.silentsuite.io", False),
+    # An empty field signs in to the default server.
+    ("", _MTLS_SERVER_URL, True),
+    ("  ", "https://server.silentsuite.io", False),
+    ("not a url", "https://server.silentsuite.io", False),
+])
+def test_client_certificate_status_answers_only_a_boolean(tmp_path, monkeypatch, server_url, default, configured):
+    certificate = str(tmp_path / "private-device.p12")
+    _use_mtls_settings(monkeypatch, config, tmp_path, {
+        "clientCertServerUrl": _MTLS_SERVER_URL, "clientPkcs12File": certificate,
+    })
+    monkeypatch.setattr(config, "ETEBASE_SERVER_URL", default)
+    status, headers, body = _client_certificate(Web.__new__(Web), server_url)
+    assert status == 200
+    assert json.loads(body) == {"configured": configured}
+    assert b"private-device" not in body and b"dav.example.test" not in body
+
+
+def test_client_certificate_status_needs_the_dashboard_token(tmp_path, monkeypatch):
+    _use_mtls_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=_MTLS_SERVER_URL, PKCS12="/d.p12")
+    status, _, body = _client_certificate(Web.__new__(Web), _MTLS_SERVER_URL, csrf_token="wrong")
+    assert status == 403 and b"configured" not in body
+
+
+def test_client_certificate_status_without_profile_or_with_invalid_one(tmp_path, monkeypatch):
+    _use_mtls_settings(monkeypatch, config, tmp_path, {})
+    assert json.loads(_client_certificate(Web.__new__(Web), _MTLS_SERVER_URL)[2]) == {"configured": False}
+    _use_mtls_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=_MTLS_SERVER_URL)
+    assert json.loads(_client_certificate(Web.__new__(Web), _MTLS_SERVER_URL)[2]) == {"configured": False}
+
+
+def test_sign_in_form_shows_the_client_certificate_line(tmp_path, monkeypatch):
+    _reset_status()
+    monkeypatch.setattr(config, "CREDS_FILE", str(tmp_path / "creds.json"))
+    html = _render_dashboard()
+    advanced = html.index("<summary>Advanced</summary>")
+    line = html.index('id="dashboardClientCert"')
+    assert advanced < html.index('id="dashboardServerUrl"') < line < html.index("</details>", advanced)
+    assert "Client certificate configured for this server" in html
+    assert 'href="https://docs.silentsuite.io/self-hosting/mtls"' in html
+    assert 'oninput="scheduleClientCertificateCheck()"' in html
+    # Display only: the sign-in request still sends email, password and server URL.
+    assert "fetch('/.web/api/accounts/client-certificate'" in html

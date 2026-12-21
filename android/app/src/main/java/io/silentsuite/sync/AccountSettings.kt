@@ -211,6 +211,8 @@ constructor(internal val context: Context, internal val account: Account) {
         internal const val KEY_NOTES_EDITOR = "android_notes_editor_v1"
         const val KEY_WEB_CALENDAR_ENABLED = "web_calendar_enabled_v1"
         private const val KEY_WEB_HOME = "android_web_home_v1"
+        /** [io.silentsuite.sync.ui.setup.SharedSessionRows.MARKER] on rows created by the web sign-in. */
+        const val KEY_SESSION_SHARED = "web_shared_session_v1"
         const val KEY_WIDGETS_ENABLED = "home_screen_widgets_enabled_v1"
         const val KEY_COLLECTION_LIST_TYPES = "collection_list_types_v1"
         const val KEY_NOTES_AUTOMATIC_NETWORK = "notes_automatic_network_v1"
@@ -263,6 +265,10 @@ constructor(internal val context: Context, internal val account: Account) {
                 "$creationId:android" -> false
                 else -> null
             }
+
+        /** The web-home choice as a creation field, written before ACCOUNT_CREATED by the web sign-in. */
+        internal fun webHomeChoiceField(creationId: String, enabled: Boolean): Pair<String, String> =
+            KEY_WEB_HOME to "$creationId:${if (enabled) "web" else "android"}"
 
         internal fun writeWebHomeChoice(
             manager: AccountManager, account: Account, creationId: String, enabled: Boolean,

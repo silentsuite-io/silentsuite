@@ -133,11 +133,18 @@ export async function verifyAndroidOfflineAccount(binding: string, email: string
   const fingerprint = (await readMeta())?.accountFingerprint
   if (!fingerprint) return null
   const profile = await sealedPayloadDigest(['android-replica-v1', fingerprint, binding])
-  const entry = await devicePurposeKey(REPLICA_KEY, server, profile, expires, current, async (session, identity) => {
+  // Admission binds the key to the server URL exactly as the stored session names it. A session
+  // saved by the Android account (one sign-in shared with the web home) ends it with a slash, one
+  // saved by the web app does not, so take it from the stored session and compare only its base.
+  const stored = await secureGetSessionWithIdentity()
+  if (!stored || !current()) return null
+  const core = await import('@silentsuite/core')
+  const keyServer = (await core.restoreSession(server, stored.session)).serverUrl
+  if (!keyServer || serverBase(keyServer) !== server || !current()) return null
+  const entry = await devicePurposeKey(REPLICA_KEY, keyServer, profile, expires, current, async (session, identity) => {
     if (!identity || !current() || (user.etebasePrincipal != null && user.etebasePrincipal !== String(identity.id))) return null
-    const core = await import('@silentsuite/core')
     const saved = await core.restoreSession(server, session)
-    return saved.authToken && saved.serverUrl === server && saved.user?.username === identity.username
+    return saved.authToken && saved.serverUrl === keyServer && saved.user?.username === identity.username
       && core.getAccountFingerprint(saved) === fingerprint ? identity : null
   }, undefined, binding, true)
   if (!entry || !current()) return null

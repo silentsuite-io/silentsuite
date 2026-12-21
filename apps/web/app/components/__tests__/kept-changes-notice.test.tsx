@@ -109,6 +109,38 @@ describe('sign-in page notice for kept changes (#1267)', () => {
     expect(region).toHaveTextContent(messages.KeptChanges.title)
   })
 
+  // The email field below must not move when the notice goes in a second after the page.
+  it('keeps the place of a notice known at the first render, unseen and unread, until it goes in', () => {
+    useKeptChangesStore.setState({ summary: { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] } })
+    mountNotice()
+    const region = screen.getByTestId('kept-changes-live')
+    const place = screen.getByTestId('kept-changes-place')
+    expect(place).toHaveClass('invisible')
+    expect(place).toHaveAttribute('aria-hidden', 'true')
+    expect(place).toHaveAttribute('inert')
+    expect(place).toHaveTextContent(messages.KeptChanges.title)
+    expect(place.compareDocumentPosition(region) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(region).toBeEmptyDOMElement()
+
+    act(() => { vi.advanceTimersByTime(1000) })
+
+    expect(screen.queryByTestId('kept-changes-place')).toBeNull()
+    expect(region).toContainElement(screen.getByTestId('kept-changes-notice'))
+    expect(screen.getByRole('button', { name: 'Delete now' })).toBeInTheDocument()
+  })
+
+  // A store read that ends after the wait has no place kept for it: the notice goes in when it arrives.
+  it('adds a notice that arrives after the wait at once, with no place kept for it', () => {
+    renderNotice()
+    expect(screen.queryByTestId('kept-changes-place')).toBeNull()
+
+    act(() => { useKeptChangesStore.setState({ summary: { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] } }) })
+
+    expect(screen.queryByTestId('kept-changes-place')).toBeNull()
+    expect(screen.getByTestId('kept-changes-live')).toContainElement(screen.getByTestId('kept-changes-notice'))
+  })
+
   it('changes nothing in the notice when the same kept changes are read again', () => {
     const summary = { count: 1, keptUntil: Date.UTC(2027, 0, 6, 12), ids: ['kept-1'] }
     useKeptChangesStore.setState({ summary })

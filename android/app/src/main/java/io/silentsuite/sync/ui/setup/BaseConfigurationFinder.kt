@@ -10,13 +10,13 @@ package io.silentsuite.sync.ui.setup
 import android.content.Context
 import com.etebase.client.Account
 import com.etebase.client.exceptions.UnauthorizedException
+import io.silentsuite.sync.ClientCertificateAlerts
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseClientCertificates
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.log.Logger
-import java.io.IOException
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.net.URI
-import java.util.concurrent.atomic.AtomicReference
 
 class BaseConfigurationFinder(
     protected val context: Context,
@@ -34,19 +34,12 @@ class BaseConfigurationFinder(
         var etebaseSession: String? = null
         var refreshGrant: String? = null
         HttpClient.Builder(context).build().use { httpClient ->
-            // The SDK can flatten OkHttp exceptions into its own connection error.
-            // Capture only a classified TLS alert, scoped to this login attempt.
-            val tlsFailure = AtomicReference<LoginFailureMessagePolicy.Message?>()
+            // Capture only a classified TLS alert from this server, scoped to this login attempt.
+            val tlsFailure = ClientCertificateAlerts()
             val mfa = MfaLoginInterceptor(mfaCodes)
             val renewable = RenewableLogin()
-            val loginHttp = httpClient.okHttpClient.newBuilder().addInterceptor { chain ->
-                try {
-                    chain.proceed(chain.request())
-                } catch (error: IOException) {
-                    LoginFailureMessagePolicy.clientCertificateAlert(error)?.let(tlsFailure::set)
-                    throw error
-                }
-            }.apply {
+            val origin = uri.toString().toHttpUrlOrNull()?.let(EtebaseClientCertificates::origin)
+            val loginHttp = httpClient.okHttpClient.newBuilder().addInterceptor(tlsFailure.interceptor(origin)).apply {
                 // Outside MFA so the final verification response is visible as a successful login.
                 if (canonical != null) addInterceptor(canonical)
                 addInterceptor(renewable)
@@ -59,7 +52,7 @@ class BaseConfigurationFinder(
             } catch (e: java.lang.Exception) {
                 Logger.log.warning("Configuration lookup failed: ${e.javaClass.name}")
                 exception = mfa.failure() ?: if (e is UnauthorizedException) e
-                else tlsFailure.get()?.let { LoginFailureMessagePolicy.ClientCertificateFailure(it) } ?: e
+                else tlsFailure.current?.let { LoginFailureMessagePolicy.ClientCertificateFailure(it) } ?: e
             }
         }
 

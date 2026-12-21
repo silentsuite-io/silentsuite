@@ -137,6 +137,8 @@ def test_consume_requires_correct_machine_key_without_burning_proof(user_factory
 
     assert consume(client, proof, key=None).status_code == 401
     assert consume(client, proof, key="wrong-machine-key").status_code == 401
+    # A non-ASCII header value must be refused as 401, not crash the comparison with a 500.
+    assert consume(client, proof, key="wrong-kéy".encode("utf-8")).status_code == 401
 
     response = consume(client, proof)
     assert response.status_code == 200

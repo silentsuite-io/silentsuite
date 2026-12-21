@@ -139,7 +139,7 @@ copy on this device**.
 - **Sections you turn off later:** a section you set to **Only sync to Android** stays in the copy, not shown, until you remove the copy.
 - **Who can read it:** anyone who can open the app on this device.
 - **Password changes:** changing your password does not stop that while the device can't reach the server, for example when it stays offline.
-- **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Turning the clock back before opening the app gets past this.
+- **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
 - **Removal:** turning the switch off or choosing **Sign out of web app** removes the copy.
 
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
@@ -288,7 +288,7 @@ With the default settings, an edit you save on mobile data waits for Wi-Fi unles
 
 ## Sign Out
 
-Android sign-out stops sync and removes the selected account from this device. It also ends the session on the server when the server can be reached.
+Android sign-out stops sync and removes the selected account from this device. It also tries to end the session on the server. If the server does not confirm it, the app usually retries about hourly. It deletes the key once the server confirms, or after 7 days.
 
 Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
 

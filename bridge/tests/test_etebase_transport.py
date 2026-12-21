@@ -1,4 +1,6 @@
+import hashlib
 import http.client
+import json
 import os
 import ssl
 import subprocess
@@ -9,9 +11,13 @@ from urllib.parse import urlsplit
 
 import msgpack
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import pkcs12
 
 from silentsuite_bridge import etebase_transport
+from tests.mtls_fixtures import PKCS12_PASSWORD
 from tests.test_listener_isolation import _generate_localhost_certificate, _has_openssl
 
 
@@ -98,12 +104,14 @@ def test_restore_never_retargets_legacy_session(monkeypatch):
 
 
 @pytest.mark.skipif(not _has_openssl(), reason="openssl required to generate test certificates")
-def test_real_sdk_signs_in_with_mtls_and_syncs_after_bridge_restart(tmp_path):
+@pytest.mark.parametrize("source", ["pem-environment", "pkcs12-settings"])
+def test_real_sdk_signs_in_with_mtls_and_syncs_after_bridge_restart(tmp_path, source):
     server_dir, client_dir, data_dir = (tmp_path / name for name in ("server", "client", "data"))
     for directory in (server_dir, client_dir, data_dir):
         directory.mkdir()
     server_cert, server_key = _generate_localhost_certificate(server_dir)
     client_cert, client_key = _generate_localhost_certificate(client_dir)
+    os.chmod(client_key, 0o600)
     user = {}
     events = []
     errors = []
@@ -169,12 +177,31 @@ def test_real_sdk_signs_in_with_mtls_and_syncs_after_bridge_restart(tmp_path):
         thread = threading.Thread(target=upstream.serve_forever, daemon=True)
         thread.start()
         server_url = f"https://localhost:{upstream.server_port}/sync/"
+        if source == "pem-environment":
+            enrollment = {
+                "SILENTSUITE_BRIDGE_MTLS_SERVER_URL": server_url,
+                "SILENTSUITE_BRIDGE_MTLS_CERT": str(client_cert),
+                "SILENTSUITE_BRIDGE_MTLS_KEY": str(client_key),
+            }
+        else:
+            bundle = client_dir / "device.p12"
+            bundle.write_bytes(pkcs12.serialize_key_and_certificates(
+                b"device",
+                serialization.load_pem_private_key(client_key.read_bytes(), None),
+                x509.load_pem_x509_certificate(client_cert.read_bytes()),
+                None,
+                serialization.BestAvailableEncryption(PKCS12_PASSWORD.encode()),
+            ))
+            os.chmod(bundle, 0o600)
+            (data_dir / "settings.json").write_text(json.dumps({
+                "clientCertServerUrl": server_url, "clientPkcs12File": str(bundle),
+            }))
+            # A runtime override: each Bridge process takes it out of its environment.
+            enrollment = {"SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD": PKCS12_PASSWORD}
         env = {
-            **os.environ,
+            **{k: v for k, v in os.environ.items() if not k.startswith("SILENTSUITE_BRIDGE_MTLS_")},
             "SILENTSUITE_DATA_DIR": str(data_dir),
-            "SILENTSUITE_BRIDGE_MTLS_SERVER_URL": server_url,
-            "SILENTSUITE_BRIDGE_MTLS_CERT": str(client_cert),
-            "SILENTSUITE_BRIDGE_MTLS_KEY": str(client_key),
+            **enrollment,
             "SSL_CERT_FILE": str(server_cert),
             "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1",
             "HTTP_PROXY": "http://127.0.0.1:1", "http_proxy": "http://127.0.0.1:1",
@@ -197,10 +224,16 @@ def test_real_sdk_signs_in_with_mtls_and_syncs_after_bridge_restart(tmp_path):
                 bridge("""
 import os
 import sys
+from silentsuite_bridge import config
 from silentsuite_bridge.auth_browser import AuthenticationError, authenticate_and_store_account
 
 url, username, password = sys.argv[1:]
-os.environ.pop("SILENTSUITE_BRIDGE_MTLS_SERVER_URL")
+# This process has no client certificate enrolled.
+for key in list(os.environ):
+    if key.startswith("SILENTSUITE_BRIDGE_MTLS_"):
+        del os.environ[key]
+config._mtls_password = None  # Already taken from the environment at import.
+config.SETTINGS_FILE += ".absent"
 for key in ("NO_PROXY", "no_proxy"):
     os.environ[key] = "localhost,127.0.0.1"
 try:
@@ -328,3 +361,340 @@ def test_certificate_alert_does_not_confuse_server_trust_or_generic_handshake():
     invalid_server = ssl.SSLCertVerificationError("untrusted server")
     invalid_server.reason = "CERTIFICATE_VERIFY_FAILED"
     assert etebase_transport._certificate_alert(invalid_server) is None
+
+
+# --- Client identity files ------------------------------------------------------
+
+from silentsuite_bridge import config  # noqa: E402
+from silentsuite_bridge import external_host_store  # noqa: E402
+from tests import mtls_fixtures  # noqa: E402
+from tests.mtls_fixtures import SERVER_URL, MemoryKeyring, use_settings, write_pem, write_pkcs12  # noqa: E402
+
+_posix = pytest.mark.skipif(os.name != "posix", reason="POSIX owner and mode check")
+
+
+def _settings_pkcs12(tmp_path, monkeypatch, bundle, **environ):
+    use_settings(monkeypatch, config, tmp_path, {"clientCertServerUrl": SERVER_URL, "clientPkcs12File": str(bundle)})
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    return config.client_identity_profile()
+
+
+def _spki(certificate_or_key):
+    public = getattr(certificate_or_key, "public_key")()
+    return public.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+@pytest.mark.parametrize("mode", [0o600, 0o400])
+def test_pem_identity_loads_into_private_copies(tmp_path, monkeypatch, mode):
+    identity = mtls_fixtures.make_identity()
+    cert, key = write_pem(tmp_path, identity, key_mode=mode)
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, CERT=str(cert), KEY=str(key))
+    with etebase_transport.client_identity_files(config.client_identity_profile()) as (cert_copy, key_copy, secret):
+        directory = os.path.dirname(cert_copy)
+        if os.name == "posix":
+            assert os.stat(directory).st_mode & 0o777 == 0o700
+            assert os.stat(key_copy).st_mode & 0o777 == 0o600
+        # The copy of the key is encrypted with a random password.
+        with pytest.raises(TypeError):
+            serialization.load_pem_private_key(open(key_copy, "rb").read(), None)
+        copied = serialization.load_pem_private_key(open(key_copy, "rb").read(), secret.encode())
+        assert _spki(copied) == _spki(identity[1])
+        ssl.create_default_context().load_cert_chain(cert_copy, key_copy, password=secret)
+    assert not os.path.exists(directory)
+
+
+@_posix
+@pytest.mark.parametrize("source", ["pem-environment", "pkcs12-settings"])
+@pytest.mark.parametrize("mode", [0o644, 0o640, 0o700, 0o604])
+def test_identity_key_readable_by_others_is_refused(tmp_path, monkeypatch, source, mode):
+    if source == "pem-environment":
+        # Bridge already shipped this source: existing installations get the same rule.
+        cert, key = write_pem(tmp_path, key_mode=mode)
+        use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, CERT=str(cert), KEY=str(key))
+        private = key
+    else:
+        private = write_pkcs12(tmp_path, mode=mode)
+        _settings_pkcs12(tmp_path, monkeypatch, private, SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD="x")
+    with pytest.raises(etebase_transport.ClientIdentityError) as exc:
+        with etebase_transport.client_identity_files(config.client_identity_profile()):
+            pytest.fail("Unsafe key accepted")
+    assert exc.value.user_message == (
+        f"Bridge client identity file '{os.path.realpath(private)}' must be owned by the user running Bridge and have mode 0400 or 0600."
+    )
+
+
+@_posix
+def test_identity_key_of_another_user_is_refused(tmp_path, monkeypatch):
+    cert, key = write_pem(tmp_path)
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, CERT=str(cert), KEY=str(key))
+    monkeypatch.setattr(etebase_transport.os, "geteuid", lambda: os.stat(key).st_uid + 1)
+    with pytest.raises(etebase_transport.ClientIdentityError, match="must be owned by the user running Bridge"):
+        etebase_transport.load_client_identity(config.client_identity_profile())
+
+
+@_posix
+def test_public_chain_may_be_readable(tmp_path, monkeypatch):
+    cert, key = write_pem(tmp_path)
+    os.chmod(cert, 0o644)
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, CERT=str(cert), KEY=str(key))
+    etebase_transport.load_client_identity(config.client_identity_profile())
+
+
+@_posix
+def test_link_swapped_in_after_startup_and_non_files_are_refused(tmp_path, monkeypatch):
+    cert, key = write_pem(tmp_path)
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, CERT=str(cert), KEY=str(key))
+    profile = config.client_identity_profile()
+    moved = tmp_path / "moved-key.pem"
+    os.replace(key, moved)
+    os.symlink(moved, key)
+    with pytest.raises(etebase_transport.ClientIdentityError, match="missing, unreadable or a link"):
+        etebase_transport.load_client_identity(profile)
+    os.unlink(key)
+    os.mkfifo(key, 0o600)
+    with pytest.raises(etebase_transport.ClientIdentityError, match="regular file"):
+        etebase_transport.load_client_identity(profile)
+
+
+def test_control_characters_in_file_name_are_escaped(tmp_path, monkeypatch):
+    missing = str(tmp_path / "bad\nname\x1b.pem")
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, CERT=missing, KEY=missing)
+    with pytest.raises(etebase_transport.ClientIdentityError) as exc:
+        etebase_transport.load_client_identity(config.client_identity_profile())
+    message = exc.value.user_message
+    assert "\n" not in message and "\x1b" not in message and "bad\\nname\\x1b.pem" in message
+
+
+@pytest.mark.parametrize("problem", ["mismatch", "encrypted-key", "not-pem"])
+def test_unusable_pem_identity_is_refused(tmp_path, monkeypatch, problem):
+    cert, key = write_pem(tmp_path)
+    if problem == "mismatch":
+        other = tmp_path / "other"
+        other.mkdir()
+        os.replace(write_pem(other)[1], key)
+    elif problem == "encrypted-key":
+        loaded = serialization.load_pem_private_key(key.read_bytes(), None)
+        key.write_bytes(loaded.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+            serialization.BestAvailableEncryption(b"synthetic"),
+        ))
+    else:
+        cert.write_bytes(b"not a certificate")
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, CERT=str(cert), KEY=str(key))
+    with pytest.raises(etebase_transport.ClientIdentityError):
+        etebase_transport.load_client_identity(config.client_identity_profile())
+
+
+def test_pkcs12_chain_is_ordered_and_bound_to_its_key(tmp_path, monkeypatch):
+    identity = mtls_fixtures.make_identity()
+    bundle = write_pkcs12(tmp_path, identity)
+    profile = _settings_pkcs12(tmp_path, monkeypatch, bundle,
+                               SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD=mtls_fixtures.PKCS12_PASSWORD)
+    key, chain, fingerprint = etebase_transport.load_client_identity(profile)
+    assert [c.subject for c in chain] == [c.subject for c in identity[1:]]
+    assert _spki(key) == _spki(identity[1])
+    assert fingerprint == hashlib.sha256(bundle.read_bytes()).hexdigest()
+
+
+def test_replacing_the_source_after_validation_does_not_change_what_is_loaded(tmp_path, monkeypatch):
+    first = mtls_fixtures.make_identity("first-device")
+    bundle = write_pkcs12(tmp_path, first)
+    profile = _settings_pkcs12(tmp_path, monkeypatch, bundle,
+                               SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD=mtls_fixtures.PKCS12_PASSWORD)
+    with etebase_transport.client_identity_files(profile) as (cert_copy, key_copy, secret):
+        write_pkcs12(tmp_path, mtls_fixtures.make_identity("second-device"), name="replacement.p12")
+        os.replace(tmp_path / "replacement.p12", bundle)
+        loaded = x509.load_pem_x509_certificates(open(cert_copy, "rb").read())[0]
+        assert loaded.subject == first[1].subject
+
+
+@pytest.mark.parametrize("password", ["wrong-password", ""])
+def test_bad_password_override_fails_without_falling_back(tmp_path, monkeypatch, password):
+    bundle = write_pkcs12(tmp_path)
+    keyring = MemoryKeyring()
+    monkeypatch.setattr(external_host_store, "_native_backend", lambda: keyring)
+    profile = _settings_pkcs12(tmp_path, monkeypatch, bundle, SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD=password)
+    fingerprint = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    external_host_store.save_client_certificate_password(
+        etebase_transport._server_key(SERVER_URL), fingerprint, mtls_fixtures.PKCS12_PASSWORD,
+    )
+    with pytest.raises(etebase_transport.ClientIdentityError, match="could not be opened"):
+        etebase_transport.load_client_identity(profile)
+
+
+def test_saved_password_unlocks_only_its_server_and_bundle(tmp_path, monkeypatch):
+    bundle = write_pkcs12(tmp_path)
+    keyring = MemoryKeyring()
+    monkeypatch.setattr(external_host_store, "_native_backend", lambda: keyring)
+    profile = _settings_pkcs12(tmp_path, monkeypatch, bundle)
+    with pytest.raises(etebase_transport.ClientIdentityError, match="--save-client-certificate-password"):
+        etebase_transport.load_client_identity(profile)
+    server = etebase_transport._server_key(SERVER_URL)
+    fingerprint = hashlib.sha256(bundle.read_bytes()).hexdigest()
+    external_host_store.save_client_certificate_password(server, fingerprint, mtls_fixtures.PKCS12_PASSWORD)
+    assert etebase_transport.load_client_identity(profile)[2] == fingerprint
+    # A replaced bundle reads the saved password as absent.
+    write_pkcs12(tmp_path, name="device.p12")
+    with pytest.raises(etebase_transport.ClientIdentityError, match="--save-client-certificate-password"):
+        etebase_transport.load_client_identity(profile)
+    keyring.locked = True
+    with pytest.raises(etebase_transport.ClientIdentityError, match="Unlock the operating system credential store"):
+        etebase_transport.load_client_identity(profile)
+
+
+@pytest.mark.parametrize("url, configured", [
+    (SERVER_URL, True),
+    ("https://dav.example.test:8443/sync", True),
+    ("https://DAV.example.test:8443/sync/", True),
+    ("https://dav.example.test/sync/", False),
+    ("https://dav.example.test:9443/sync/", False),
+    ("https://dav.example.test:8443/other/", False),
+    ("https://other.example.test:8443/sync/", False),
+    ("http://dav.example.test:8443/sync/", False),
+    ("", False),
+    (None, False),
+])
+def test_client_certificate_configured_matches_the_exact_server(tmp_path, monkeypatch, url, configured):
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, PKCS12="/d.p12")
+    assert etebase_transport.client_certificate_configured(url) is configured
+    # A different server never loads the identity or starts a relay.
+    if not configured and isinstance(url, str) and url:
+        assert etebase_transport._relay(url) is None
+
+
+def test_invalid_profile_refuses_network_use(tmp_path, monkeypatch):
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL="http://dav.example.test/", PKCS12="/d.p12")
+    assert etebase_transport.client_certificate_configured("http://dav.example.test/") is False
+    with pytest.raises(etebase_transport.ClientIdentityError):
+        etebase_transport._relay("https://server.silentsuite.io")
+
+
+@pytest.mark.parametrize("url", ["https://dav.example.test:bad/", "https://[::1/"])
+def test_malformed_enrollment_url_does_not_stop_startup(tmp_path, monkeypatch, url):
+    use_settings(monkeypatch, config, tmp_path, {"clientCertServerUrl": url, "clientPkcs12File": "/d.p12"})
+    etebase_transport.reconcile_saved_password()
+    with pytest.raises(etebase_transport.ClientIdentityError):
+        etebase_transport._relay("https://server.silentsuite.io")
+
+
+def test_password_never_reaches_a_child_process(tmp_path, monkeypatch):
+    bundle = write_pkcs12(tmp_path)
+    _settings_pkcs12(tmp_path, monkeypatch, bundle, SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD="sentinel-password")
+    process, pipe = etebase_transport._start_worker(mtls_fixtures.report_environment)
+    try:
+        assert etebase_transport._receive_worker(pipe, 30) is False
+    finally:
+        etebase_transport._stop_worker(process)
+
+
+class _FakeProcess:
+    def __init__(self, events):
+        self.events = events
+
+    def is_alive(self):
+        return True
+
+    def terminate(self):
+        self.events.append("terminate")
+
+    def join(self):
+        self.events.append("join")
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("outcome", ["ok", "load-failed", "timeout"])
+def test_relay_copies_last_until_the_worker_answers(tmp_path, monkeypatch, outcome):
+    cert, key = write_pem(tmp_path)
+    use_settings(monkeypatch, config, tmp_path, {}, SERVER_URL=SERVER_URL, CERT=str(cert), KEY=str(key))
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr(etebase_transport, "_transport", None)
+    events, started = [], {}
+
+    def start(_target, _enrolled, cert_copy, key_copy, secret, _endpoint):
+        started.update(cert=cert_copy, key=key_copy)
+        return _FakeProcess(events), None
+
+    def receive(_pipe, _timeout):
+        assert os.path.exists(started["cert"]) and os.path.exists(started["key"])
+        events.append("received")
+        if outcome == "timeout":
+            raise ConnectionError("Bridge mTLS worker did not respond")
+        return ("127.0.0.1", 1) if outcome == "ok" else None
+
+    real_rmtree = etebase_transport.shutil.rmtree
+
+    def rmtree(path, **kwargs):
+        events.append("cleanup")
+        real_rmtree(path, **kwargs)
+
+    monkeypatch.setattr(etebase_transport, "_start_worker", start)
+    monkeypatch.setattr(etebase_transport, "_receive_worker", receive)
+    monkeypatch.setattr(etebase_transport.shutil, "rmtree", rmtree)
+    try:
+        if outcome == "ok":
+            assert etebase_transport._relay(SERVER_URL) == ("127.0.0.1", 1)
+            assert events == ["received", "cleanup"]
+        else:
+            with pytest.raises((ValueError, ConnectionError)):
+                etebase_transport._relay(SERVER_URL)
+            # The worker is stopped and joined before its files are removed.
+            assert events == ["received", "terminate", "join", "cleanup"]
+        assert not os.path.exists(started["cert"]) and not os.path.exists(started["key"])
+    finally:
+        if etebase_transport._transport is not None:
+            etebase_transport._transport[3].close()
+        monkeypatch.setattr(etebase_transport, "_transport", None)
+
+
+@pytest.mark.skipif(not _has_openssl(), reason="openssl required to generate test certificates")
+def test_pkcs12_relay_presents_the_bundle_identity(tmp_path, monkeypatch):
+    server_cert, server_key = _generate_localhost_certificate(tmp_path)
+    identity = mtls_fixtures.make_identity()
+    bundle = write_pkcs12(tmp_path, identity)
+    seen = []
+
+    class SyncServer(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append(self.connection.getpeercert(binary_form=True))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), SyncServer) as upstream:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(server_cert, server_key)
+        root = identity[3].public_bytes(serialization.Encoding.PEM).decode()
+        tls.load_verify_locations(cadata=root)
+        tls.verify_mode = ssl.CERT_REQUIRED
+        upstream.socket = tls.wrap_socket(upstream.socket, server_side=True)
+        thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        thread.start()
+        url = f"https://localhost:{upstream.server_port}/sync/"
+        use_settings(monkeypatch, config, tmp_path, {"clientCertServerUrl": url, "clientPkcs12File": str(bundle)})
+        monkeypatch.setenv("SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD", mtls_fixtures.PKCS12_PASSWORD)
+        monkeypatch.setenv("SSL_CERT_FILE", str(server_cert))
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+        monkeypatch.setattr(etebase_transport, "_transport", None)
+        try:
+            relay_url = etebase_transport._relay(url)[0]
+            address = urlsplit(relay_url)
+            connection = http.client.HTTPConnection(address.hostname, address.port, timeout=10)
+            connection.request("GET", address.path + "api/v1/authentication/is_etebase/")
+            assert connection.getresponse().status == 204
+            connection.close()
+            assert seen == [identity[1].public_bytes(serialization.Encoding.DER)]
+        finally:
+            if etebase_transport._transport is not None:
+                _, process, _, endpoint = etebase_transport._transport
+                etebase_transport._stop_worker(process)
+                endpoint.close()
+            monkeypatch.setattr(etebase_transport, "_transport", None)
+            upstream.shutdown()
+            thread.join()

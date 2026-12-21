@@ -142,6 +142,8 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           fingerprint: ${{ secrets.VPS_SSH_FINGERPRINT }}
+          # Covers a 15-minute wait for the maintenance lock plus the deploy itself.
+          command_timeout: 30m
           envs: IMAGE_NAME,DEPLOY_SHA,IMAGE_DIGEST
           script: |
             bash -se <<'BASH'
@@ -154,6 +156,20 @@ jobs:
               echo "Deploy configuration error: IMAGE_DIGEST is not immutable"
               exit 1
             fi
+            # A host running the connected-calendar worker provides this script. It owns the
+            # worker's intended state and pre-start checks. Every deploy and dump job takes the
+            # same lock, so maintenance runs one job at a time. Without the script, nothing changes.
+            MAINTENANCE=/home/deploy/.local/bin/hosted-caldav-maintenance
+            WORKER_HOST=0
+            if [ -x "$MAINTENANCE" ]; then
+              WORKER_HOST=1
+              exec 9>>/home/deploy/.local/state/hosted-caldav/maintenance.lock
+              if ! flock -w 900 9; then
+                echo "Deploy blocked: another maintenance job holds the lock"
+                exit 1
+              fi
+              export HOSTED_CALDAV_LOCK_HELD=1
+            fi
             cd ~/etebase
             PREVIOUS_CONTAINER=$(docker compose ps -q silentsuite-server)
             PREVIOUS_IMAGE_ID=$(docker inspect "$PREVIOUS_CONTAINER" --format '{{.Image}}')
@@ -165,6 +181,10 @@ jobs:
             ROLLBACK_OVERRIDE=$(mktemp)
             cleanup() { rm -f "$DEPLOY_OVERRIDE" "$ROLLBACK_OVERRIDE"; }
             trap cleanup EXIT
+            if [ "$WORKER_HOST" = 1 ]; then
+              # Same-database update: remove the worker without a rollback before any migration.
+              "$MAINTENANCE" stop --deploy
+            fi
             docker pull "${IMAGE_NAME}@${IMAGE_DIGEST}"
             PULLED_REVISION=$(docker inspect "${IMAGE_NAME}@${IMAGE_DIGEST}" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')
             if [ "$PULLED_REVISION" != "$DEPLOY_SHA" ]; then
@@ -190,6 +210,7 @@ jobs:
               done
               return 1
             }
+            # Never start the worker on this path. It stays stopped until an operator recovers.
             rollback() {
               failure_status=$?
               trap - ERR
@@ -210,6 +231,12 @@ jobs:
             [ "$RUNNING_REVISION" = "$DEPLOY_SHA" ]
             wait_for_server
             trap - ERR
+            if [ "$WORKER_HOST" = 1 ]; then
+              # The script waits until the removed worker's heartbeat is stale, starts a worker
+              # at the same generation and requires a fresh heartbeat within 90 seconds.
+              # The API stays deployed. On failure the worker stays stopped and the job fails.
+              "$MAINTENANCE" start --digest "$IMAGE_DIGEST"
+            fi
             echo "SilentSuite server deployed successfully"
             BASH
 

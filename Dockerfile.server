@@ -25,8 +25,8 @@ COPY server/requirements.txt /requirements.txt
 RUN pip install --no-cache-dir --require-hashes --only-binary=:all: -r /requirements.txt
 
 # Alpine 3.24 fixes CVE-2026-107494 in OpenSSL 3.5.10-r0, CVE-2026-140044 in
-# BusyBox 1.37.0-r32 (CVE-2026-124747 needs r35), the 2026 krb5 advisories in krb5-libs 1.22.3-r0 and
-# CVE-2026-119373/119374/119379 in SQLite 3.54.1-r0. Keep the signed packages in
+# BusyBox 1.37.0-r32 and CVE-2026-124747 in r35, the 2026 krb5 advisories in krb5-libs 1.22.3-r0,
+# CVE-2026-119373/119374/119379 in SQLite 3.54.1-r0 and CVE-2026-119586 in r1. Keep the signed packages in
 # a separate stage until the official Python base includes the fixes.
 # Pin each architecture to its published revision at or above those minimums.
 FROM scratch AS alpine-apks
@@ -37,13 +37,13 @@ ADD --checksum=sha256:4d83ddbbfb98473a7a203abcef0388a1ded210d9e08d9605cc3efb1f59
 ADD --checksum=sha256:f854b75592662f5cf4057386deda2af70b88cf24c688ab516c45bb08039534a4 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libssl3-3.5.10-r0.apk /amd64/libssl3.apk
 ADD --checksum=sha256:c5a1ead1ac402f4afe3974f4d10c2de3d29bd48c04bfb62501202c88dccc1b37 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/krb5-libs-1.22.4-r0.apk /amd64/krb5-libs.apk
 ADD --checksum=sha256:62a785ac27234323eff314f85dde8ab5f90b5a85874d7823e796707a77b209e5 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-libs-3.54.1-r1.apk /amd64/sqlite-libs.apk
-ADD --checksum=sha256:eaeb4010d202044699cf0d58dcf4359bc05091d30cc32f1697daa984a7ec1d00 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-1.37.0-r32.apk /arm64/busybox.apk
-ADD --checksum=sha256:532756e34e7416f67a49a95823a37930657edb122b59c43f4c30488558ad52c5 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-binsh-1.37.0-r32.apk /arm64/busybox-binsh.apk
-ADD --checksum=sha256:35ae2327d35ec12592ee3e46718dbcb42cac665ec16a1b0b430c331cd4628a97 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/ssl_client-1.37.0-r32.apk /arm64/ssl_client.apk
+ADD --checksum=sha256:98d432c13f7dfcfa0e8d2c5d7e10a4f7a8d82149fb29cf22ca717b94fd96c6c9 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-1.37.0-r35.apk /arm64/busybox.apk
+ADD --checksum=sha256:85d13cc9ae34f3d91be5faa35887691a8297cc88df1c0cafde5a9ee10850b238 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-binsh-1.37.0-r35.apk /arm64/busybox-binsh.apk
+ADD --checksum=sha256:f4b4e14d4497ae214c77ecd3b2a0715819f00dcd4034d6a41cc7a0273a3c7349 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/ssl_client-1.37.0-r35.apk /arm64/ssl_client.apk
 ADD --checksum=sha256:98038bb712e8e3e9c89e892760c509c4ae2f48a8052d5a5d10973b69c0379ee2 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libcrypto3-3.5.10-r0.apk /arm64/libcrypto3.apk
 ADD --checksum=sha256:48f49e5943321632c10d331fe6b27e4e5340df1573f5ee3a42fbe37b63311dc4 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/libssl3-3.5.10-r0.apk /arm64/libssl3.apk
 ADD --checksum=sha256:7f2a9e3f392569faa3c74fe97d4349cc69052e1036c4a0b39d528431e027425d https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/krb5-libs-1.22.4-r0.apk /arm64/krb5-libs.apk
-ADD --checksum=sha256:eca7a0df6fcb81a895c2700bc862ee24ba96610f894eee9ba1ca2601473e07e9 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/sqlite-libs-3.54.1-r0.apk /arm64/sqlite-libs.apk
+ADD --checksum=sha256:16c0b81b2fc1ef923a95cdc483d938c6a0450c650b03f8c4d8ac313f2bf348d7 https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/sqlite-libs-3.54.1-r1.apk /arm64/sqlite-libs.apk
 
 # --- Production stage ---
 FROM python:3.12-alpine@sha256:e064671ca452259bab50e8e2c7bd896e39e9a343bb06ca25234adf6fe18d0fc7

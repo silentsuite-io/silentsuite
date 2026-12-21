@@ -299,6 +299,21 @@ class NoteEditorContractTest {
         assertTrue(confirmed.contains("identity != ExactAccountIdentity(account.type, account.name, creationId)"))
     }
 
+    @Test fun `the notices about moved notes count notes and never guess how many notebooks they came from or went to`() {
+        // The notice keeps a count of notes per reason only: several notes may share one notebook or come from several.
+        val singular = mapOf("values" to listOf("the place", "to it"), "values-de" to listOf("das Ziel", "darauf"))
+        for ((file, notebook) in listOf("values" to "notebook", "values-de" to "Notizb")) {
+            val moves = read("src/main/res/$file/plurals.xml").split("<plurals name=\"notes_moves_not_done").drop(1)
+            assertEquals("$file has all eight moved-notes notices", 8, moves.size)
+            for (block in moves) {
+                val other = block.substringBefore("</plurals>").substringAfter("<item quantity=\"other\">").substringBefore("</item>")
+                assertTrue("$file has an other form: $block", other.startsWith("%d "))
+                assertFalse("$file names no notebook: $other", other.contains(notebook, ignoreCase = true))
+                for (word in singular.getValue(file)) assertFalse("$file assumes one destination: $other", other.contains(word, ignoreCase = true))
+            }
+        }
+    }
+
     @Test fun `the notebook list says a sent delete stopped by a read-only notebook may already be deleted`() {
         val list = read("src/main/java/io/silentsuite/sync/ui/notes/NotebookListFragment.kt")
         assertTrue(list.contains("NotePushPolicy.DeleteNotDone.READ_ONLY_DELETE_SENT -> R.plurals.notes_deletes_not_done_read_only_sent"))
@@ -307,8 +322,21 @@ class NoteEditorContractTest {
         assertEquals("one and other", 2, sent.split("<item quantity=").size - 1)
         for (item in sent.split("</item>").filter { it.contains("<item") }) {
             assertTrue("it says the note may already be deleted: $item", item.contains("may already be deleted"))
-            assertTrue("it says where to check: $item", item.contains("Check their notebooks.") || item.contains("Check its notebook."))
+            assertTrue("it says where to check: $item", item.contains("Check where they were.") || item.contains("Check its notebook."))
             assertFalse("it never says the note was not deleted: $item", item.contains("not deleted"))
+        }
+    }
+
+    @Test fun `the read-only delete notices count notes and never guess how many notebooks they came from`() {
+        // The notice keeps a count of notes per reason only: several notes may share one notebook or come from several.
+        for ((file, notebook) in listOf("values" to "notebook", "values-de" to "Notizb")) {
+            val plurals = read("src/main/res/$file/plurals.xml")
+            for (name in listOf("notes_deletes_not_done_read_only", "notes_deletes_not_done_read_only_sent")) {
+                val other = plurals.substringAfter("<plurals name=\"$name\">").substringBefore("</plurals>")
+                    .substringAfter("<item quantity=\"other\">").substringBefore("</item>")
+                assertTrue("$file $name has an other form", other.startsWith("%d "))
+                assertFalse("$file $name names no notebook: $other", other.contains(notebook, ignoreCase = true))
+            }
         }
     }
 

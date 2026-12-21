@@ -516,8 +516,19 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
             for method in re.findall(r"@Test\s+fun\s+(\w+)", source.read_text(encoding="utf-8"))
         )
     ledger_size = sum(len(methods) for methods in ledger["classes"].values())
-    assert len(canonical) == len(runtime_methods) == ledger_size == 396
+    assert len(canonical) == len(runtime_methods) == ledger_size == 438
     assert canonical == runtime_methods
+    # Every instrumentation test class must run somewhere: the ledger, or a dedicated runner script.
+    # Without this, a new class that nobody adds to the ledger compiles but never executes.
+    dedicated = "".join(
+        (ROOT / "android/scripts" / name).read_text(encoding="utf-8")
+        for name in ("run-registry-process-boundary.sh", "run-color-parity-evidence.sh", "run-mtls-runtime.sh")
+    )
+    android_test_root = ROOT / "android/app/src/androidTest/java"
+    for source in android_test_root.rglob("*"):
+        if source.suffix in {".kt", ".java"} and "@Test" in source.read_text(encoding="utf-8"):
+            class_name = ".".join(source.relative_to(android_test_root).with_suffix("").parts)
+            assert class_name in ledger["classes"] or re.search(re.escape(class_name) + r"\b", dedicated), class_name
 
     mixed = {tuple(pair) for pair in ledger["shards"]["29:mixed"]}
     requested = {
@@ -535,8 +546,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         sum(len(ledger["classes"][class_name]) for class_name in ledger["shards"][key])
         for key in api36
     )
-    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 394, 396)
-    assert tuple(len(api36[key]) for key in api36) == (34, 34, 7, 222, 99)
+    assert (len(mixed), len(requested), len(canonical - mixed - requested), len(canonical)) == (1, 1, 436, 438)
+    assert tuple(len(api36[key]) for key in api36) == (36, 39, 7, 224, 132)
     linked_calendar_methods = {
         "anAppliedLinkedEditProjectsOnceAndLaterProviderRefreshesStayClean",
         "aCreateReceiptPreservesANewerDeviceEditWithoutDuplicatingTheNativeEvent",
@@ -554,7 +565,9 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     assert ledger["shards"]["36:sibling-routes"] == [
         "io.silentsuite.sync.ui.SiblingRoutesRuntimeTest",
         "io.silentsuite.sync.ui.importlocal.DeviceImportRuntimeTest",
+        "io.silentsuite.sync.ui.webapp.DeviceSignOutRuntimeTest",
         "io.silentsuite.sync.ui.webapp.ReminderDeliveryTest",
+        "io.silentsuite.sync.ui.webapp.SyncProbeRuntimeTest",
         "io.silentsuite.sync.ui.webapp.WebAppActivityRuntimeTest",
     ]
     # The launcher recovery class runs on its own fresh API 36 emulator (#898).
@@ -584,8 +597,8 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
         "29:sibling-routes": api36["36:sibling-routes"],
     }
     assert requested <= api29["29:account-dashboard"]
-    assert tuple(len(part) for part in api29.values()) == (1, 40, 34, 222, 99)
-    assert len(api29["29:account-dashboard"] - requested) == 39
+    assert tuple(len(part) for part in api29.values()) == (1, 42, 39, 224, 132)
+    assert len(api29["29:account-dashboard"] - requested) == 41
     assert sum(len(part) for part in api29.values()) == len(set().union(*api29.values())) == len(canonical)
     assert set().union(*api29.values()) == canonical
     wrapper_pairs = {tuple(wrapper.split("#", 1)) for wrapper in wrappers}
@@ -650,7 +663,7 @@ def test_fresh_emulator_runtime_shards_are_ledger_derived_and_preserve_remaining
     assert "expected_sizes={'29:mixed':1,'29:account-dashboard':40,'29:first-run-setup':20,'29:status-routes':194,'29:sibling-routes':91,'35:all':346,'36:account-dashboard':34,'36:first-run-setup':20,'36:launcher-recovery':7,'36:sibling-routes':91,'36:status-routes':194}" in assertion
     assert "API 29 execution shards are not a disjoint cover of the canonical runtime ledger" in assertion
     assert "elif key == '29:remaining'" not in assertion
-    assert '"29:account-dashboard": 39' in script and '"29:remaining":' not in script
+    assert '"29:account-dashboard": 41' in script and '"29:remaining":' not in script
     assert "io.silentsuite.sync.ui.ColorParityRuntimeTest" in ledger["shards"]["36:status-routes"]
     assert "com.android.internal.systemui.navbar.gestural" in navigation_wrapper
     assert "com.android.internal.systemui.navbar.threebutton" in navigation_wrapper

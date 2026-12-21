@@ -30,6 +30,7 @@ import io.silentsuite.sync.resource.*
 import io.silentsuite.sync.ui.AccountsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.etebase.CollectionActivity
+import io.silentsuite.sync.ui.setup.LoginFailureMessagePolicy
 import io.silentsuite.sync.ui.settings.AppPreferences
 import java.io.Closeable
 import java.io.FileNotFoundException
@@ -85,6 +86,8 @@ internal class CalendarUploadReport<T>(type: CollectionInfo.Type) {
 abstract class SyncManager<T: LocalResource<*>>
 constructor(protected val context: Context, protected val account: Account, protected val settings: AccountSettings, protected val extras: Bundle, protected val authority: String, protected val syncResult: SyncResult, journalUid: String, protected val serviceType: CollectionInfo.Type, accountName: String): Closeable {
 
+    // The session this sync authenticates with; a later 401 counts only while the row still holds it.
+    private val sessionUsed: String? = AccountManager.get(context).getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)
     protected val accountCreationId = AccountManager.get(context)
         .getUserData(account, AccountSettings.KEY_CREATION_ID)
         ?.takeIf { it.isNotBlank() }
@@ -297,9 +300,14 @@ constructor(protected val context: Context, protected val account: Account, prot
         } catch (e: SSLHandshakeException) {
             syncResult.stats.numIoExceptions++
 
-            notificationManager.setThrowable(e, authority)
-            notificationManager.setAccount(account, accountCreationId)
-            notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
+            // The adapter posts one client certificate notification for the whole attempt.
+            val alerts = ClientCertificateAlerts.current()
+            alerts?.record(LoginFailureMessagePolicy.clientCertificateAlert(e))
+            if (alerts?.current == null) {
+                notificationManager.setThrowable(e, authority)
+                notificationManager.setAccount(account, accountCreationId)
+                notificationManager.notify(syncErrorTitle, context.getString(syncPhase))
+            }
             return ProviderOutcome.FAILURE
         } catch (e: FileNotFoundException) {
             notificationManager.setThrowable(e, authority)
@@ -339,6 +347,7 @@ constructor(protected val context: Context, protected val account: Account, prot
 
             val detailsIntent = notificationManager.detailsIntent
             notificationManager.setAccount(account, accountCreationId)
+            if (e is UnauthorizedException) notificationManager.setSessionUsed(account, sessionUsed)
             if (e !is UnauthorizedException) {
                 detailsIntent.putExtra(DebugInfoActivity.KEY_PHASE, syncPhase)
             }

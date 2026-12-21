@@ -103,7 +103,10 @@ def forbidden() -> None:
 
 def require_machine_key(x_etebase_billing_key: str | None) -> None:
     configured = os.environ.get("ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY")
-    if not configured or not x_etebase_billing_key or not hmac.compare_digest(configured, x_etebase_billing_key):
+    if not configured or not x_etebase_billing_key:
+        forbidden()
+    # Compare bytes: compare_digest raises TypeError for non-ASCII str, which would answer 500 instead of 401.
+    if not hmac.compare_digest(configured.encode("utf-8"), x_etebase_billing_key.encode("utf-8")):
         forbidden()
 
 

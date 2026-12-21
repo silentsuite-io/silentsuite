@@ -332,7 +332,10 @@ Reconcile the approved inventory, then run the same command with
 snapshot. With both services on one PostgreSQL database, the provisioning role
 needs SELECT, INSERT and UPDATE on `public.django_etebase_hostedaccount`.
 Provision each verified principal and its legacy decision in the same Billing
-transaction. To enroll an existing account, lock its row, require legacy=true,
+transaction. Once both plan settings are set, sync signup writes a
+legacy marker in the new account's own transaction, so an account whose signup
+never reaches Billing still has one; provisioning keeps an existing marker and
+refuses a different policy. To enroll an existing account, lock its row, require legacy=true,
 and clear legacy and increment revision in that transaction. Never infer legacy
 from missing linkage or an unreachable service. Verify the restricted role and
 both enrollment paths before resuming registration.

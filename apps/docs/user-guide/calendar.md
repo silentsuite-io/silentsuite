@@ -4,7 +4,7 @@ Your calendar events are end-to-end encrypted by default. If you use [External s
 
 ## Overview
 
-In the web app your calendar is at [app.silentsuite.io/calendar](https://app.silentsuite.io/calendar). Title, location, description, attendees and alarms are all encrypted on your device before sync.
+In the web app your calendar is at [app.silentsuite.io/calendar](https://app.silentsuite.io/calendar). Title, location, description, guests and alarms are all encrypted on your device before sync.
 
 The view switcher in the calendar header offers **Week** and **Month** views. On narrow screens the calendar shows a vertical agenda of upcoming events instead. The sidebar includes a mini calendar for quick navigation and a calendar list where you can toggle visibility of individual calendars.
 
@@ -91,7 +91,24 @@ Members see the same calendar, end-to-end encrypted to the public keys you confi
 
 The generated Birthdays calendar cannot be shared.
 
-Event invitations and RSVP are not supported yet. Sharing gives another account access to a whole calendar; you cannot invite someone to a single event.
+Sharing gives another account access to a whole calendar. To invite someone to a single event, see [Invite people by email](#invite-people-by-email-experimental).
+
+## Invite people by email (experimental)
+
+Turn on **Settings → Experimental → Event invitations** (off by default, per browser). Events in calendars you own then have **Invite people** below the location. An event with guests cannot be moved to a calendar someone shared with you. Enter up to 10 email addresses and save the event. Once the server has confirmed the save, choose how to tell your guests:
+
+- **Send invitation** (Premium on SilentSuite's hosted service): SilentSuite emails each guest an invitation file. **This is not end-to-end encrypted.** SilentSuite, its email provider and each guest's mail and calendar providers can read the title, time, place and, if you include it, the description. Replies go to your own inbox.
+- **Use my email app**: your device creates one `invite.ics` file per guest. Download or share it, select **Email** and attach the file. SilentSuite never receives the invitation, but your and your guests' email and calendar providers can read it. This option is not offered in the Android and iOS apps. Self-hosted servers offer only this option.
+
+Each guest receives only their own address, never the other guests'. The description is sent only when you select **Include description**. The guest list is stored inside the encrypted event, so anyone with access to the calendar can see it.
+
+For a recurring event, choose **This event** or **All events**. Inviting people to one date of a series that has no guests yet turns that date into a separate event.
+
+When you change the time, place, title or description, remove a guest, or delete the event, SilentSuite offers to send an update or a cancellation. A cancellation cannot recall an invitation the guest has already received. Invited events cannot be moved by dragging; open them to change the time.
+
+Invitations are sent only after the server confirms the save. If you saved offline, open the event again after it syncs and select **Send again**. Removed guests can be notified only from the screen that appears right after the change. Changes made in other apps do not notify guests.
+
+Each guest shows **Sent**, **Couldn't send** or **Delivery unknown**. **Retry** sends the same message again, without creating a second invitation. SilentSuite does not collect replies. Invitations between SilentSuite users without email, and with end-to-end encryption, are [planned](https://github.com/silentsuite-io/silentsuite/issues/574).
 
 ## Desktop CalDAV Clients
 
