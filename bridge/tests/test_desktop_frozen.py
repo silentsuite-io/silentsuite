@@ -184,7 +184,11 @@ def test_canonical_spec_builds_a_windowed_onedir_bundle(canonical):
         assert (bundle["root"] / "_internal").is_dir(), "not a onedir layout (no _internal folder)"
     if sys.platform == "win32":
         assert _pe_subsystem(bundle["exe"]) == PE_SUBSYSTEM_GUI, "the Windows executable is not a GUI (windowed) binary"
-    # Linux: windowed has no binary property; nothing further is claimed.
+    if sys.platform.startswith("linux"):
+        # A same-release smoke can pass even when these break newer Mesa.
+        shadowed = [p.name for p in bundle["root"].rglob("*.so*")
+                    if p.name.startswith(("libstdc++.so", "libgcc_s.so", "libX", "libxcb", "libxkb"))]
+        assert not shadowed, shadowed
 
 
 def test_frozen_bundle_contains_qt_webengine_runtime(canonical):

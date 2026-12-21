@@ -945,6 +945,10 @@ def _account_fingerprint(creds, username):
         return None
 
 
+BOOKMARK_TIP = """<div style="background:#111;border:1px solid #2a2a2a;border-radius:8px;padding:10px 14px;margin-bottom:20px;font-size:13px;color:#888;">
+            Tip: Bookmark this page to easily find your connection details.
+        </div>"""
+
 DASHBOARD_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1242,9 +1246,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <div class="container">
         <h1>SilentSuite Bridge</h1>
         <div class="version">v{{VERSION}}</div>
-        <div style="background:#111;border:1px solid #2a2a2a;border-radius:8px;padding:10px 14px;margin-bottom:20px;font-size:13px;color:#888;">
-            Tip: Bookmark this page to easily find your connection details.
-        </div>
+        {{BOOKMARK_TIP}}
 
         {{ERROR_BANNER}}
 
@@ -1255,9 +1257,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             </div>
             <div class="info-grid">
                 <span class="info-label">Last sync</span>
-                <span class="info-value">{{LAST_SYNC}}</span>
+                <span class="info-value" id="lastSync">{{LAST_SYNC}}</span>
                 <span class="info-label">{{COLLECTIONS_LABEL}}</span>
-                <span class="info-value">{{COLLECTIONS}}</span>
+                <span class="info-value" id="collectionCounts">{{COLLECTIONS}}</span>
                 <span class="info-label">Sync interval</span>
                 <span class="info-value" id="syncIntervalValue">{{SYNC_INTERVAL_DISPLAY}}</span>
             </div>
@@ -1893,10 +1895,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     });
             }
             showOutboundSharingStatus();
-            // Live sync-status pill. Polls /api/progress every 2s so users see
-            // a running sync without waiting for the 30s full-page refresh.
+            // Keep the header current without reloading open forms.
             function pollProgress() {
                 fetch('/.web/api/progress').then(function(r) { return r.json(); }).then(function(p) {
+                    if (p.state && document.getElementById('dashboardLoginPanel').dataset.required !== 'true') {
+                        document.querySelector('.status-dot').className = 'status-dot ' + p.state;
+                        document.querySelector('.status-text').textContent = p.status_text;
+                        document.getElementById('lastSync').textContent = p.last_sync || 'Never';
+                        document.getElementById('collectionCounts').textContent = p.collection_text;
+                    }
                     var el = document.getElementById('syncProgress');
                     if (!el) return;
                     if (p.is_syncing) {
@@ -2291,6 +2298,26 @@ def _render_start_at_login(start_at_login) -> str:
     )
 
 
+def _status_text(state):
+    status_map = {
+        "starting": "Starting...",
+        "connected": "Connected",
+        "error": "Error",
+        "disconnected": "Disconnected",
+    }
+    return status_map.get(state, state)
+
+def _collection_text(cols):
+    def count(n, one, many):
+        return f"{n} {one if n == 1 else many}"
+
+    return " \u00b7 ".join([
+        count(cols.get("calendars", 0), "calendar", "calendars"),
+        count(cols.get("contacts", 0), "address book", "address books"),
+        count(cols.get("tasks", 0), "task list", "task lists"),
+    ])
+
+
 def _render_dashboard(start_at_login=None):
     """Render the dashboard HTML with current status."""
     from .. import __version__
@@ -2341,25 +2368,11 @@ def _render_dashboard(start_at_login=None):
         collections_scope = "no configured accounts"
         status_error = None
 
-    status_map = {
-        "starting": "Starting...",
-        "connected": "Connected",
-        "error": "Error",
-        "disconnected": "Disconnected",
-    }
-    status_text = status_map.get(state, state)
-
+    status_text = _status_text(state)
     filtered_account_cols = [account_cols[user] for user in users if user in account_cols]
     if filtered_account_cols:
         cols = _aggregate_collections(filtered_account_cols)
-    def count(n, one, many):
-        return f"{n} {one if n == 1 else many}"
-
-    col_text = " \u00b7 ".join([
-        count(cols.get("calendars", 0), "calendar", "calendars"),
-        count(cols.get("contacts", 0), "address book", "address books"),
-        count(cols.get("tasks", 0), "task list", "task lists"),
-    ])
+    col_text = _collection_text(cols)
     collections_label = f"Collections ({collections_scope})"
 
     error_banner = ""
@@ -2550,7 +2563,7 @@ def _render_dashboard(start_at_login=None):
             '</div>'
         )
 
-    page = DASHBOARD_HTML
+    page = DASHBOARD_HTML.replace("{{BOOKMARK_TIP}}", BOOKMARK_TIP if start_at_login is None else "")
     page = page.replace("{{VERSION}}", esc(__version__))
     page = page.replace("{{ERROR_BANNER}}", error_banner)
     page = page.replace("{{STATUS_STATE}}", esc(state))
@@ -3454,6 +3467,10 @@ class Web(BaseWeb):
             }
             with _bridge_status_lock:
                 data["collections"] = dict(_bridge_status.get("collections", {}))
+                data["state"] = _bridge_status["state"]
+                data["last_sync"] = _bridge_status.get("last_sync")
+            data["status_text"] = _status_text(data["state"])
+            data["collection_text"] = _collection_text(data["collections"])
             return (
                 200,
                 {"Content-Type": "application/json"},

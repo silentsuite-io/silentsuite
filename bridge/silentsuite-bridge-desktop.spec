@@ -285,6 +285,12 @@ def _excluded_qt_family(destination):
 a.binaries = [entry for entry in a.binaries if not _excluded_qt_family(entry[0])]
 a.datas = [entry for entry in a.datas if not _excluded_qt_family(entry[0])]
 
+# Host Mesa and its LLVM driver need the host C++ runtime and X11 stack.
+# Older copies ahead of them in LD_LIBRARY_PATH can leave GLX with no configs.
+if sys.platform.startswith("linux"):
+    host_libs = ("libstdc++.so", "libgcc_s.so", "libX", "libxcb", "libxkb")
+    a.binaries = [entry for entry in a.binaries if not Path(entry[0]).name.startswith(host_libs)]
+
 # W1 (Windows only): drop exactly these 44 + 2 bundled DLLs, matched on the
 # destination basename (case-insensitive, as Windows file names are).
 #  - W1a: Windows API-set forwarders and ucrtbase.dll; the system copies are

@@ -13,6 +13,7 @@ import datetime as dt
 import errno
 import ipaddress
 import logging
+import logging.handlers
 import os
 import re
 import subprocess
@@ -80,7 +81,7 @@ def _unknown_option(args):
     return None
 
 
-class BridgeLogFileHandler(logging.FileHandler):
+class BridgeLogFileHandler(logging.handlers.RotatingFileHandler):
     """Append to a log file, creating it with owner-only permissions."""
 
     def _open(self):
@@ -150,7 +151,9 @@ def configure_logging(default_log_file=None):
                 log_warning = "Log files unavailable; writing to standard error instead"
     elif default_log_file:
         try:
-            handlers.append(logging.FileHandler(default_log_file, encoding="utf-8"))
+            handlers.append(BridgeLogFileHandler(
+                default_log_file, encoding="utf-8", maxBytes=2 * 1024 * 1024, backupCount=2,
+            ))
         except OSError:
             pass  # no file log rather than a failed desktop start
 
