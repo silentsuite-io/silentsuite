@@ -12,8 +12,6 @@ import {
   fetchMfaStatus,
   isAmbiguousMfaError,
   normalizeTotp,
-  readMfaExperiment,
-  writeMfaExperiment,
   regenerateRecoveryCodes,
   startMfaEnrollment,
   type MfaEnrollment,
@@ -77,11 +75,6 @@ export function useMfaStatus(): MfaStatusState {
   return { status: state.status, check: state.check, reload }
 }
 
-export function MfaExperimentSetting() {
-  const mfa = useMfaStatus()
-  return <TwoFactorSection {...mfa} />
-}
-
 const LOW_CODES = 2
 
 function groupKey(secret: string): string {
@@ -97,8 +90,6 @@ type View =
 export function TwoFactorSection({ status, check = 'known', reload }: { status: MfaStatus | null; check?: MfaStatusCheck; reload: MfaStatusState['reload'] }) {
   const t = useTranslations('TwoFactor')
   const errorText = useMfaErrorText()
-  const [experiment, setExperiment] = useState(false)
-  useEffect(() => setExperiment(readMfaExperiment()), [])
   const [view, setView] = useState<View>({ kind: 'idle' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<MfaError | null>(null)
@@ -116,7 +107,7 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
 
   // Enrolled accounts always need access to management, even on a new device.
   const known = check === 'known'
-  if (known && !status) return null
+  if (known && !status?.enabled && !status?.enrollmentAvailable) return null
   const actions = !isAndroidBundle
 
   const reset = (next: View) => {
@@ -157,12 +148,19 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
     else setError(result.error)
   })
 
+  const showCodes = (codes: string[]) => {
+    setUnseenCodes(null)
+    reset({ kind: 'codes', codes })
+    // Password changes need fresh status even before the user dismisses the codes.
+    reload({ unconfirmed: true })
+  }
+
   const confirmEnrollment = (event: FormEvent, enrollment: MfaEnrollment) => {
     event.preventDefault()
     if (code.length !== 6) return
     void run(async (account) => {
       const result = await confirmMfaEnrollment(account, enrollment.enrollmentToken, code)
-      if (result.ok) { setUnseenCodes(null); reset({ kind: 'codes', codes: result.codes }) }
+      if (result.ok) showCodes(result.codes)
       else if (isAmbiguousMfaError(result.error)) answerLost('confirm')
       else if (result.error.kind === 'enroll-expired') {
         // The setup is gone on the server: drop its key and offer Turn on again, with the reason.
@@ -190,16 +188,11 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
         reload({ disabled: true })
       } else {
         const result = await regenerateRecoveryCodes(account, factor)
-        if (result.ok) { setUnseenCodes(null); reset({ kind: 'codes', codes: result.codes }) }
+        if (result.ok) showCodes(result.codes)
         else if (isAmbiguousMfaError(result.error)) answerLost('regenerate')
         else setError(result.error)
       }
     }, action)
-  }
-
-  const finishCodes = () => {
-    reset({ kind: 'idle' })
-    reload({ unconfirmed: true })
   }
 
   const copyText = (text: string) => { void navigator.clipboard?.writeText(text).catch(() => undefined) }
@@ -212,7 +205,7 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
     URL.revokeObjectURL(url)
   }
 
-  if (!known || !status) {
+  if (!status || (!known && view.kind !== 'codes')) {
     return (
       <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-3" aria-labelledby="two-factor-title">
         <h2 id="two-factor-title" className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
@@ -235,18 +228,14 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
   return (
     <section className="rounded-lg border border-[rgb(var(--border))] p-4 space-y-4" aria-label={t('title')}>
       <div className="flex items-start justify-between gap-4">
-        {!status.enabled && view.kind === 'idle' ? (
-          <ExperimentSwitch enabled={experiment} onChange={setExperiment} disabled={busy} />
-        ) : (
-          <h2 id="two-factor-title" className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
-        )}
-        {status.enabled && <span className="text-xs font-medium text-[rgb(var(--success-text))]">{t('on')}</span>}
+        <h2 id="two-factor-title" className="text-sm font-semibold text-[rgb(var(--foreground))]">{t('title')}</h2>
+        {known && status.enabled && <span className="text-xs font-medium text-[rgb(var(--success-text))]">{t('on')}</span>}
       </div>
 
-      {view.kind === 'idle' && !status.enabled && experiment && (
+      {view.kind === 'idle' && !status.enabled && (
         <div className="flex flex-wrap items-end justify-between gap-3">
-          <p className="text-xs text-[rgb(var(--muted))]">{isAndroidBundle ? t('androidHint') : status.enrollmentAvailable ? t('offHint') : t('unavailableHint')}</p>
-          {actions && status.enrollmentAvailable && (
+          <p className="text-xs text-[rgb(var(--muted))]">{isAndroidBundle ? t('androidHint') : t('offHint')}</p>
+          {actions && (
             <Button type="button" size="sm" className={buttonClass} disabled={busy} onClick={() => { void turnOn() }}>{t('turnOn')}</Button>
           )}
         </div>
@@ -271,7 +260,7 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
         </div>
       )}
 
-      {view.kind === 'idle' && (status.enabled || experiment) && errorLine}
+      {view.kind === 'idle' && errorLine}
 
       {view.kind === 'enroll' && (
         <form className="space-y-3" onSubmit={(event) => confirmEnrollment(event, view.enrollment)}>
@@ -322,7 +311,7 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
             {t('saved')}
           </label>
           <div className="flex justify-end">
-            <Button type="button" size="sm" className={buttonClass} disabled={!saved} onClick={finishCodes}>{t('done')}</Button>
+            <Button type="button" size="sm" className={buttonClass} disabled={!saved} onClick={() => reset({ kind: 'idle' })}>{t('done')}</Button>
           </div>
         </div>
       )}
@@ -349,38 +338,5 @@ export function TwoFactorSection({ status, check = 'known', reload }: { status: 
         </form>
       )}
     </section>
-  )
-}
-
-function ExperimentSwitch({ enabled, onChange, disabled }: { enabled: boolean; onChange: (enabled: boolean) => void; disabled: boolean }) {
-  const t = useTranslations('TwoFactor')
-  const [error, setError] = useState(false)
-  const toggle = () => {
-    try {
-      writeMfaExperiment(!enabled)
-      onChange(!enabled)
-      setError(false)
-    } catch {
-      setError(true)
-    }
-  }
-  return (
-    <div className="w-full space-y-3">
-      <div className="flex items-center justify-between gap-4">
-        <label htmlFor="enable-2fa-settings" className="font-medium text-[rgb(var(--foreground))]">{t('expTitle')}</label>
-        <input
-          id="enable-2fa-settings"
-          type="checkbox"
-          role="switch"
-          checked={enabled}
-          disabled={disabled}
-          onChange={toggle}
-          aria-describedby="2fa-experiment-description"
-          className="h-5 w-5 shrink-0 accent-emerald-600 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-500"
-        />
-      </div>
-      <p id="2fa-experiment-description" className="text-sm text-[rgb(var(--muted))]">{t('expHint')}</p>
-      {error && <p role="alert" className="text-sm text-[rgb(var(--foreground))]">{t('errStorage')}</p>}
-    </div>
   )
 }

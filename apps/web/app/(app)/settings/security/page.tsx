@@ -16,7 +16,7 @@ import { withSessionLock } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { DeleteAccountSection } from '@/app/(app)/settings/security/delete-account-section'
-import { useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
+import { TwoFactorSection, useMfaStatus } from '@/app/(app)/settings/security/two-factor-section'
 import { MfaCodeField, mfaFactor, useMfaErrorText, useReauthFailureText } from '@/app/components/mfa-code-field'
 import { mfaErrorFromSdk, reauthFailure, type MfaError, type MfaMethod, type MfaStatus } from '@/app/lib/mfa'
 import { captureAccountOwner, classifyAccountMode, isAccountOwner, readStoredServerUrl, type AccountMode } from './account-mode'
@@ -435,7 +435,9 @@ function ChangePasswordSection({ mfaStatus, onRecoveryCodeSent }: { mfaStatus: M
 // ---------------------------------------------------------------------------
 
 export default function SecurityPage() {
-  return isIOSStore ? <IOSSecurityPage /> : <WebSecurityPage />
+  const fingerprint = useEtebaseStore((s) => s.accountFingerprint)
+  // Discard the previous account's status, setup secret and one-time codes together.
+  return isIOSStore ? <IOSSecurityPage /> : <WebSecurityPage key={fingerprint ?? 'no-account'} />
 }
 
 function IOSSecurityPage() {
@@ -479,6 +481,7 @@ function WebSecurityPage() {
   return (
     <div className="space-y-6">
       <AccountFingerprintSection />
+      <TwoFactorSection {...mfa} />
       <RestoreDiagnosticsSection />
       {/* A status that is not confirmed counts as unknown: the server asks for a code if needed. */}
       <ChangePasswordSection mfaStatus={mfa.check === 'known' ? mfa.status : null} onRecoveryCodeSent={mfa.reload} />

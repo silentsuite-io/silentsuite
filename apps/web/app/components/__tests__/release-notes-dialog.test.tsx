@@ -55,6 +55,11 @@ beforeEach(() => {
 })
 
 describe('web release notes', () => {
+  it('keeps the removed authenticator switch out of every bundled locale', async () => {
+    const notes = await vi.importActual<typeof import('@/release-notes/current.json')>('@/release-notes/current.json')
+    expect(JSON.stringify(notes.default)).not.toContain('#enable-2fa-settings')
+  })
+
   it('waits for the remote read and stays closed when another device dismissed the release', async () => {
     renderWithIntl(<ReleaseNotesDialog />)
     expect(screen.queryByRole('dialog')).toBeNull()

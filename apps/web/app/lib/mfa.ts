@@ -405,22 +405,3 @@ export function formatRetryAfter(seconds: number | undefined, locale: string): s
 export function normalizeTotp(input: string): string {
   return input.replace(/\D/g, '').slice(0, 6)
 }
-
-// ---------------------------------------------------------------------------
-// Settings › Experimental switch (per browser, off by default)
-// ---------------------------------------------------------------------------
-
-const EXPERIMENT_KEY = 'silentsuite-experimental-2fa-v1'
-
-export function readMfaExperiment(): boolean {
-  try {
-    return localStorage.getItem(EXPERIMENT_KEY) === 'on'
-  } catch {
-    return false
-  }
-}
-
-export function writeMfaExperiment(enabled: boolean): void {
-  if (enabled) localStorage.setItem(EXPERIMENT_KEY, 'on')
-  else localStorage.removeItem(EXPERIMENT_KEY)
-}

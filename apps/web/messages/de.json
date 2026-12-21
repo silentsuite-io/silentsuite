@@ -1432,11 +1432,8 @@
   },
   "TwoFactor": {
     "title": "Zwei-Faktor-Authentifizierung",
-    "expTitle": "Zwei-Faktor-Authentifizierung (2FA)",
-    "expHint": "Einstellungen für Authenticator-Apps anzeigen.",
-    "androidHint": "Richte 2FA in der Web-App unter Einstellungen → Experimentell ein.",
-    "unavailableHint": "Auf diesem Server lässt sich 2FA derzeit nicht einrichten.",
-    "offHint": "Beim Anmelden auf einem neuen Gerät wird ein Code aus einer Authenticator-App abgefragt.",
+    "androidHint": "Verwalte 2FA in der Web-App unter Einstellungen → Sicherheit.",
+    "offHint": "Ein Code aus deiner Authenticator-App schützt die Anmeldung. Dein Passwort entschlüsselt weiterhin deine Daten.",
     "turnOn": "Aktivieren",
     "turnOff": "Deaktivieren",
     "on": "Aktiv",
@@ -1478,8 +1475,7 @@
     "errUnreachable": "Der Server ist nicht erreichbar. Prüf deine Verbindung und versuch es erneut.",
     "errUnavailable": "Die Zwei-Faktor-Anmeldung ist gerade nicht verfügbar. Versuch es später erneut.",
     "errEnrollExpired": "Die Einrichtung hat zu lange gedauert. Starte sie neu.",
-    "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal.",
-    "errStorage": "Die Einstellung konnte nicht gespeichert werden. Prüfe, ob der Browserspeicher verfügbar ist, und versuche es erneut."
+    "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal."
   },
   "SyncSetup": {
     "title": "Wo sollen diese Daten liegen?",

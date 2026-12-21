@@ -1432,11 +1432,8 @@
   },
   "TwoFactor": {
     "title": "Two-factor authentication",
-    "expTitle": "Two-factor authentication (2FA)",
-    "expHint": "Show settings for authenticator apps.",
-    "androidHint": "Set up 2FA in the web app under Settings → Experimental.",
-    "unavailableHint": "This server isn’t accepting new 2FA setups.",
-    "offHint": "Ask for a code from an authenticator app when you sign in on a new device.",
+    "androidHint": "Manage 2FA in the web app under Settings → Security.",
+    "offHint": "An authenticator code protects sign-in, and your password still unlocks your encrypted data.",
     "turnOn": "Turn on",
     "turnOff": "Turn off",
     "on": "On",
@@ -1478,8 +1475,7 @@
     "errUnreachable": "Couldn't reach the server. Check your connection and try again.",
     "errUnavailable": "Two-factor sign-in isn't available right now. Try again later.",
     "errEnrollExpired": "This setup took too long. Start again.",
-    "errFailed": "Something went wrong. Try again.",
-    "errStorage": "Could not save this setting. Check that browser storage is available and try again."
+    "errFailed": "Something went wrong. Try again."
   },
   "SyncSetup": {
     "title": "Where should these live?",

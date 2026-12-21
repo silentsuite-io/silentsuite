@@ -19,7 +19,7 @@ vi.mock('@/app/stores/use-etebase-store', () => {
   return { useEtebaseStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => state }) }
 })
 
-import { MfaExperimentSetting, TwoFactorSection } from '../two-factor-section'
+import { TwoFactorSection, useMfaStatus } from '../two-factor-section'
 import type { MfaStatus } from '@/app/lib/mfa'
 
 function deferred<T>() {
@@ -34,8 +34,13 @@ function renderCard(status: MfaStatus) {
   return reload
 }
 
+function LiveCard() {
+  const mfa = useMfaStatus()
+  return <TwoFactorSection {...mfa} />
+}
+
 function renderLive() {
-  render(<NextIntlClientProvider locale="en" messages={en}><MfaExperimentSetting /></NextIntlClientProvider>)
+  render(<NextIntlClientProvider locale="en" messages={en}><LiveCard /></NextIntlClientProvider>)
 }
 
 const ON: MfaStatus = { enabled: true, methods: ['totp', 'recovery'], recoveryCodesRemaining: 7, enrollmentAvailable: false }
@@ -48,33 +53,27 @@ beforeEach(() => {
 })
 
 describe('TwoFactorSection', () => {
-  it('shows setup only after opting in and hides it again without enrolling', async () => {
-    mocks.fetchMfaStatus.mockResolvedValueOnce(OFF)
-    renderLive()
-    const toggle = await screen.findByRole('switch')
-    expect(toggle).not.toBeChecked()
-    expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument()
-    fireEvent.click(toggle)
+  it.each([null, 'on'])('offers setup without changing the old preference (%s)', (value) => {
+    const key = 'silentsuite-experimental-2fa-v1'
+    if (value) localStorage.setItem(key, value)
+    renderCard(OFF)
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Turn on' })).toBeEnabled()
-    expect(localStorage.getItem('silentsuite-experimental-2fa-v1')).toBe('on')
-    fireEvent.click(toggle)
-    expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument()
+    expect(localStorage.getItem(key)).toBe(value)
     expect(mocks.startMfaEnrollment).not.toHaveBeenCalled()
   })
 
-  it('respects disabled server enrollment after opt-in', () => {
+  it.each([false, true])('hides unavailable enrollment (Android %s)', (android) => {
+    platform.isAndroidBundle = android
     renderCard({ ...OFF, enrollmentAvailable: false })
-    fireEvent.click(screen.getByRole('switch'))
-    expect(screen.getByText(en.TwoFactor.unavailableHint)).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    expect(screen.queryByText(en.TwoFactor.androidHint)).not.toBeInTheDocument()
   })
 
-  it('offers web instructions on Android only after opt-in', () => {
+  it('directs Android users to Security on the web', () => {
     platform.isAndroidBundle = true
     renderCard(OFF)
-    expect(screen.queryByText(en.TwoFactor.androidHint)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('switch'))
-    expect(screen.getByText(en.TwoFactor.androidHint)).toBeInTheDocument()
+    expect(screen.getByText(/Settings → Security/)).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
@@ -99,7 +98,6 @@ describe('TwoFactorSection', () => {
   })
 
   it('drops an expired setup and offers Turn on again', async () => {
-    localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
     mocks.startMfaEnrollment.mockResolvedValue({ ok: true, enrollment: { secret: 'JBSWY3DPEHPK3PXP', provisioningUri: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP', enrollmentToken: 'e1' } })
     mocks.confirmMfaEnrollment.mockResolvedValueOnce({ ok: false, error: { kind: 'enroll-expired' } })
     renderCard(OFF)
@@ -150,7 +148,6 @@ describe('TwoFactorSection', () => {
     })
 
     it('Turn off committed: shows Off from the server, not On and the old count', async () => {
-      localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
       const reread = deferred<MfaStatus | null>()
       mocks.fetchMfaStatus.mockResolvedValueOnce(ON).mockReturnValueOnce(reread.promise)
       mocks.disableMfa.mockResolvedValueOnce(LOST)
@@ -172,13 +169,12 @@ describe('TwoFactorSection', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check two-factor status.")
       expectNeitherOnNorCount()
       expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
-      // Experiment off: once the server says Off, the card goes away as for any account without 2FA.
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })) })
-      expect(screen.queryByText('Two-factor authentication')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Turn on' })).toBeEnabled()
     })
 
     it('New codes committed: warns that the old codes may be replaced and offers new ones', async () => {
-      mocks.fetchMfaStatus.mockResolvedValueOnce(ON).mockResolvedValueOnce({ ...ON, recoveryCodesRemaining: 10 })
+      mocks.fetchMfaStatus.mockResolvedValueOnce(ON).mockResolvedValue({ ...ON, recoveryCodesRemaining: 10 })
       mocks.regenerateRecoveryCodes.mockResolvedValueOnce(LOST)
       renderLive()
       await confirmStepUp('New recovery codes')
@@ -203,7 +199,6 @@ describe('TwoFactorSection', () => {
 
     it('setup confirmed: drops the stale setup, shows On and says the codes were not shown', async () => {
       mocks.fetchMfaStatus.mockResolvedValueOnce(OFF).mockResolvedValueOnce({ ...ON, recoveryCodesRemaining: 10 })
-      localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
       renderLive()
       await confirmSetup()
       expect(await screen.findByText('On')).toBeInTheDocument()
@@ -214,7 +209,6 @@ describe('TwoFactorSection', () => {
 
     it('setup confirm, status unreachable: no stale setup and no On', async () => {
       mocks.fetchMfaStatus.mockResolvedValueOnce(OFF).mockResolvedValueOnce(null)
-      localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
       renderLive()
       await confirmSetup()
       expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check two-factor status.")
