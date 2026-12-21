@@ -21,6 +21,8 @@ type IntegrationMode = typeof integrationModes[number]
 type NotesNetwork = typeof notesNetworkPolicies[number]
 type Theme = typeof themeModes[number]
 type SyncInterval = typeof syncIntervals[number]
+export const setupModes = ['androidOnly', 'webOnly'] as const
+export type SetupMode = typeof setupModes[number]
 type NoArgs = Record<string, never>
 
 export interface AndroidSettingsArgs {
@@ -53,6 +55,8 @@ export interface AndroidSettingsArgs {
   addAccount: NoArgs
   openSubscription: NoArgs
   setUseWebHome: { enabled: boolean }
+  // Only the bundled /setup/ page of a new account in setup may send this.
+  saveSetupModes: Record<Integration, SetupMode>
   reviewWebAppData: NoArgs
   syncNativeNotesForHandoff: NoArgs
   beginNotesHandoff: { owner: 'native' | 'web' }
@@ -63,6 +67,7 @@ export interface AndroidSettingsArgs {
   setNotesSyncNowNetwork: { policy: NotesNetwork }
   setBirthdaysEnabled: { enabled: boolean }
   setWidgetsEnabled: { enabled: boolean }
+  setBackgroundRefresh: { enabled: boolean }
   setSystemSync: { type: Integration; mode: IntegrationMode }
   openIntegrationPermissions: { type: Integration }
   setSyncInterval: { seconds: SyncInterval }
@@ -86,6 +91,9 @@ export interface AndroidSettingsArgs {
   openSchedulingDiagnostics: NoArgs
   openDebugInfo: NoArgs
   reviewRemoveAccount: NoArgs
+  adoptSession: NoArgs
+  reviewDeviceSignOut: { webCount: number; webToken?: string }
+  awaitDeviceSync: NoArgs
 }
 
 export type AndroidSettingsOperation = keyof AndroidSettingsArgs
@@ -164,6 +172,7 @@ export const androidSettingsReadResults = {
     notesAutomaticNetwork: z.enum(notesNetworkPolicies),
     notesSyncNowNetwork: z.enum(notesNetworkPolicies),
     widgetsEnabled: z.boolean(),
+    backgroundRefresh: z.boolean().optional(),
     calendarWidgetsAvailable: z.boolean(),
     repairs: z.object({
       unreadable: z.boolean(),
@@ -191,6 +200,8 @@ const androidSettingsResults = {
     calendar: z.string(), tasks: z.string(), destination: z.enum(['calendar', 'tasks']).optional(),
   }).strict(),
   beginReminders: z.object({ lease: z.string().uuid() }).strict(),
+  // The account's own session for an empty web home of an account made by the web sign-in.
+  adoptSession: z.object({ session: z.string().max(7000).regex(/^[A-Za-z0-9_\-+/=]+$/) }).strict(),
   // Web → native returns the token that the bound view must settle.
   beginNotesHandoff: z.object({ attemptId: z.string().uuid() }).strict().nullable(),
 }

@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
 import {
+  Smartphone,
   Calendar,
   Users,
   CheckSquare,
@@ -11,9 +12,9 @@ import {
   Check,
   X,
 } from 'lucide-react'
-import { useCalendarStore } from '@/app/stores/use-calendar-store'
-import { useContactStore } from '@/app/stores/use-contact-store'
-import { useTaskStore } from '@/app/stores/use-task-store'
+import { useTranslations } from 'next-intl'
+import { completedImports, importsChanged } from '@/app/lib/onboarding-import'
+import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 
 interface ChecklistItem {
@@ -51,63 +52,33 @@ export function OnboardingChecklistAt({ width }: { width: 'md-up' | 'below-md' }
 export function OnboardingChecklist() {
   const [isOpen, setIsOpen] = useState(true)
   const [dismissed, setDismissed] = useState(false)
-  const [completedItems, setCompletedItems] = useState<Set<string>>(new Set())
+  const owner = useEtebaseStore((s) => s.accountFingerprint)
+  const [progress, setProgress] = useState<{ owner: typeof owner; items: Set<string> }>()
+  const completedItems = progress?.owner === owner ? progress?.items : undefined
 
-  const hasEvents = useCalendarStore((s) => s.events.length > 0)
-  const hasContacts = useContactStore((s) => s.contacts.length > 0)
-  const hasTasks = useTaskStore((s) => s.tasks.length > 0)
+  const t = useTranslations('Onboarding')
   // Imports can't run while the account is read-only, so don't suggest them.
   // Hidden, not dismissed: the checklist comes back once writes work again.
   const readOnly = useAuthStore((s) => s.isReadOnly())
 
-  // Auto-complete import steps once the corresponding store has data, so the
-  // checklist doesn't linger after a user imports via the normal flow.
   useEffect(() => {
-    const toAdd: string[] = []
-    if (hasEvents) toAdd.push('import-calendar')
-    if (hasContacts) toAdd.push('import-contacts')
-    if (hasTasks) toAdd.push('import-tasks')
-    if (toAdd.length === 0) return
-    setCompletedItems((prev) => {
-      let changed = false
-      const next = new Set(prev)
-      for (const id of toAdd) {
-        if (!next.has(id)) {
-          next.add(id)
-          changed = true
-        }
-      }
-      return changed ? next : prev
-    })
-  }, [hasEvents, hasContacts, hasTasks])
-
-  // Load completed items from localStorage
-  useEffect(() => {
+    const refresh = () => setProgress({ owner, items: new Set(completedImports(owner)) })
+    refresh()
+    window.addEventListener(importsChanged, refresh)
     try {
-      const stored = localStorage.getItem('silentsuite-onboarding-checklist')
-      if (stored) {
-        const parsed = JSON.parse(stored)
-        if (parsed.dismissed) {
-          setDismissed(true)
-          return
-        }
-        if (Array.isArray(parsed.completed)) {
-          setCompletedItems((prev) => new Set([...prev, ...parsed.completed]))
-        }
+      if (JSON.parse(localStorage.getItem('silentsuite-onboarding-checklist') ?? '{}').dismissed) {
+        setDismissed(true)
       }
     } catch {}
-  }, [])
+    return () => window.removeEventListener(importsChanged, refresh)
+  }, [owner])
 
-  // Save to localStorage
-  useEffect(() => {
-    localStorage.setItem(
-      'silentsuite-onboarding-checklist',
-      JSON.stringify({
-        dismissed,
-        completed: Array.from(completedItems),
-      }),
-    )
-  }, [completedItems, dismissed])
+  function dismiss() {
+    setDismissed(true)
+    try {
+      localStorage.setItem('silentsuite-onboarding-checklist', JSON.stringify({ dismissed: true }))
+    } catch {}
+  }
 
   if (dismissed || readOnly) return null
 
@@ -118,7 +89,7 @@ export function OnboardingChecklist() {
       description: 'Bring your events from Google, Apple, or Outlook',
       icon: Calendar,
       href: '/settings/import',
-      completed: completedItems.has('import-calendar'),
+      completed: !!completedItems?.has('import-calendar'),
     },
     {
       id: 'import-contacts',
@@ -126,7 +97,7 @@ export function OnboardingChecklist() {
       description: 'Bring your contacts from other apps',
       icon: Users,
       href: '/settings/import',
-      completed: completedItems.has('import-contacts'),
+      completed: !!completedItems?.has('import-contacts'),
     },
     {
       id: 'import-tasks',
@@ -134,7 +105,7 @@ export function OnboardingChecklist() {
       description: 'Bring your tasks from Todoist or other apps',
       icon: CheckSquare,
       href: '/settings/import',
-      completed: completedItems.has('import-tasks'),
+      completed: !!completedItems?.has('import-tasks'),
     },
   ]
 
@@ -169,7 +140,7 @@ export function OnboardingChecklist() {
         </button>
         <button
           type="button"
-          onClick={() => setDismissed(true)}
+          onClick={dismiss}
           className="rounded p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label="Dismiss checklist"
         >
@@ -221,21 +192,17 @@ export function OnboardingChecklist() {
               )
             }
 
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  if (!item.completed) {
-                    setCompletedItems((prev) => new Set([...prev, item.id]))
-                  }
-                }}
-                className="w-full"
-              >
-                {content}
-              </button>
-            )
+            return <div key={item.id}>{content}</div>
           })}
+          <DesktopBrowserLink
+            href="/settings/mobile"
+            className="flex items-center gap-2.5 rounded-md px-2 py-2 text-xs font-medium hover:bg-[rgb(var(--background))]"
+          >
+            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[rgb(var(--background))]">
+              <Smartphone className="h-3 w-3 text-[rgb(var(--muted))]" />
+            </span>
+            {t('connect')}
+          </DesktopBrowserLink>
         </div>
       )}
     </div>

@@ -103,7 +103,10 @@ def forbidden() -> None:
 
 def require_machine_key(x_etebase_billing_key: str | None) -> None:
     configured = os.environ.get("ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY")
-    if not configured or not x_etebase_billing_key or not hmac.compare_digest(configured, x_etebase_billing_key):
+    if not configured or not x_etebase_billing_key:
+        forbidden()
+    # Compare bytes: compare_digest raises TypeError for non-ASCII str, which would answer 500 instead of 401.
+    if not hmac.compare_digest(configured.encode("utf-8"), x_etebase_billing_key.encode("utf-8")):
         forbidden()
 
 
@@ -189,15 +192,6 @@ def consume_status_proof(payload: StatusConsumeIn, x_etebase_billing_key: str | 
 def proof_ready(x_etebase_billing_key: str | None = Header(default=None)):
     require_machine_key(x_etebase_billing_key)
     return {"ready": True}
-
-
-@billing_link_router.get("/billing-identity/", response_model=IdentityOut)
-@django_db_cleanup_decorator
-def legacy_identity(user: UserType = Depends(get_authenticated_user)):
-    # Temporary production rollout escape hatch.  It is intentionally opt-in.
-    if os.environ.get("ETEBASE_LEGACY_BEARER_IDENTITY_ROLLOUT_ENABLED") != "true":
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
-    return IdentityOut(username=user.username, email=user.email)
 
 
 # ---- Hosted login email change. The web app signs the request with the current login key;
@@ -484,6 +478,7 @@ def login_email_commit(payload: LoginEmailCommitIn, x_etebase_billing_key: str |
                     user.save(update_fields=["username", "email", "first_name"])
             except IntegrityError:
                 return refuse(row, "taken")
+            mfa_service.invalidate_pending_logins(user)
             info.login_version = row.from_version + 1
             info.save(update_fields=["login_version"])
             # Returning to a name you hold ends that hold; the name you leave is held for you for good.

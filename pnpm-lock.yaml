@@ -37,7 +37,7 @@ patchedDependencies:
     hash: 00379a6565da333c7a8a7d701771eb7bfbfecd1627bcab191ced1b94fc3e3ea6
     path: patches/braces@3.0.3.patch
   etebase@0.43.1:
-    hash: 632dad353163d41f2c1a7437d4cf4144d3b5d64fed1a78f70fea8c87b2558f8a
+    hash: 3104d879fac432f622e00d0b6c5e446fd9d73f76eee9ca6cae2035334cfc162d
     path: patches/etebase@0.43.1.patch
 
 importers:
@@ -228,7 +228,7 @@ importers:
         version: 1.12.2
       etebase:
         specifier: ^0.43.1
-        version: 0.43.1(patch_hash=632dad353163d41f2c1a7437d4cf4144d3b5d64fed1a78f70fea8c87b2558f8a)
+        version: 0.43.1(patch_hash=3104d879fac432f622e00d0b6c5e446fd9d73f76eee9ca6cae2035334cfc162d)
     devDependencies:
       '@types/node':
         specifier: ^22.0.0
@@ -9906,7 +9906,7 @@ snapshots:
 
   esutils@2.0.3: {}
 
-  etebase@0.43.1(patch_hash=632dad353163d41f2c1a7437d4cf4144d3b5d64fed1a78f70fea8c87b2558f8a):
+  etebase@0.43.1(patch_hash=3104d879fac432f622e00d0b6c5e446fd9d73f76eee9ca6cae2035334cfc162d):
     dependencies:
       '@msgpack/msgpack': 1.12.2
       '@types/urijs': 1.19.26

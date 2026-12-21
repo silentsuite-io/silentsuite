@@ -52,6 +52,8 @@ internal class SystemSyncPolicy(
         val manual: Boolean,
         val automatic: Boolean,
         val waiting: Boolean,
+        /** Web-only since setup: Android never held a copy of this type for the row. */
+        val webFromSetup: Boolean = false,
     )
     data class Snapshot(val types: Map<Type, Effective>, val interval: Long, val readable: Boolean)
 
@@ -155,7 +157,8 @@ internal class SystemSyncPolicy(
                 val waiting = setting.change != null || (!setting.mode.allowsAndroid &&
                     targets(row, type).any { it.syncableValue() != 0 || it.automatic() || it.busy() })
                 Effective(setting.mode, available, permitted, manual,
-                    manual && ContentResolver.getMasterSyncAutomatically() && target?.automatic() == true, waiting)
+                    manual && ContentResolver.getMasterSyncAutomatically() && target?.automatic() == true, waiting,
+                    setting.webFromSetup)
             }
             Snapshot(types, record.interval, persisted.isSuccess).takeIf { current(account, creationId) == row }
         }.getOrNull()

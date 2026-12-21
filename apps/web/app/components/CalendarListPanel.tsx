@@ -43,13 +43,16 @@ export function CalendarListPanel() {
     await deleteCollection('calendar', id)
   }, [calendars.length, deleteCollection, managedIds, t])
 
+  // A managed calendar's name and color belong to the Birthdays setting, like its default and delete.
   const handleColorChange = useCallback((id: string, color: string) => {
+    if (managedIds.includes(id)) return
     void updateCollectionMeta('calendar', id, { color })
-  }, [updateCollectionMeta])
+  }, [managedIds, updateCollectionMeta])
 
   const handleRename = useCallback((id: string, name: string) => {
+    if (managedIds.includes(id)) return
     void updateCollectionMeta('calendar', id, { name })
-  }, [updateCollectionMeta])
+  }, [managedIds, updateCollectionMeta])
 
   const handleSetDefault = useCallback((id: string) => {
     // New events never default into a managed (read-only) calendar.

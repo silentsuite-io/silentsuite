@@ -306,6 +306,28 @@ export async function ensureEncryptedEnvelope(accountEpoch?: number): Promise<bo
   }
 }
 
+/**
+ * Read-only access for the Android Background refresh: use the envelope key already stored for
+ * `accountFingerprint`'s cache. It never generates, stores or adopts a key and never seeds the
+ * cache's account record; false when there is no key or the cache belongs to another account.
+ */
+export async function openStoredEnvelope(accountFingerprint: string, accountEpoch: number): Promise<boolean> {
+  assertCurrentAccountEpoch(accountEpoch)
+  if (!hasWebCrypto()) return false
+  try {
+    const meta = await readMeta()
+    const key = meta?.accountFingerprint === accountFingerprint ? await getStoredEnvelopeKey() : null
+    assertCurrentAccountEpoch(accountEpoch)
+    if (!key) return false
+    envelopeKey = key
+    envelopeReady = true
+    return true
+  } catch (err) {
+    if (err instanceof AccountBoundaryChangedError) throw err
+    return false
+  }
+}
+
 async function encryptContent(content: string): Promise<{ iv: number[]; ct: number[] }> {
   if (!envelopeKey) throw new Error('Encrypted cache envelope is unavailable')
   const iv = new Uint8Array(12)

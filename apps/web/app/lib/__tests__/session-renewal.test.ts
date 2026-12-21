@@ -29,7 +29,7 @@ vi.mock('@/app/lib/session-scope', () => ({ getSessionScope: () => 'device', get
 vi.mock('@/app/lib/desktop-bundle', () => ({ isDesktopBundle: false }))
 
 import { beginPendingSignOut, bumpAccountEpoch, establishLogoutGeneration, readLogoutGeneration, writeLogoutGeneration } from '@/app/lib/account-epoch'
-import { adoptStoredSession, bindSessionAccount, fetchWithSessionRenewal, installSessionRenewal, onSessionRotated, renewSavedSession, renewSyncSession, sessionRotationCount } from '../session-renewal'
+import { adoptStoredSession, bindSessionAccount, disableSessionRenewal, fetchWithSessionRenewal, installSessionRenewal, onSessionRotated, renewSavedSession, renewSyncSession, sessionRotationCount } from '../session-renewal'
 
 const server = 'https://sync.example.invalid'
 const account = (token = 'old-token', grant: string | null = 'g'.repeat(43), fp = 'fp-1'): Fake => ({ serverUrl: server, authToken: token, refreshToken: grant, fp })
@@ -281,5 +281,26 @@ describe('rotation events (desktop principal, live calendar hints)', () => {
     const result = await renewSavedSession(save(account()), 'old-token', 'device')
     expect(result).toEqual({ token: 'new-token', saved: store.saved })
     await expect(renewSavedSession(save(account()), 'other-token', 'device')).resolves.toBeNull()
+  })
+})
+
+// Last in this file: the switch is permanent for the page, as in the one-run refresh document.
+describe('disableSessionRenewal (Android Background refresh document)', () => {
+  it('keeps every 401: no refresh, no adoption, no sign-in storage write', async () => {
+    disableSessionRenewal()
+    const mine = account()
+    refreshSession.mockResolvedValue({ token: 'new-token', refreshToken: 'h'.repeat(43) })
+    const before = store.saved
+    await expect(renew(mine)).resolves.toBeNull()
+    store.saved = save(account('renewed-elsewhere', 'h'.repeat(43)))
+    await expect(renew(mine)).resolves.toBeNull()
+    await expect(adoptStoredSession(mine as never, account('renewed-elsewhere') as never)).resolves.toBe(false)
+    const send = vi.fn(async () => new Response(null, { status: 401 }))
+    expect((await fetchWithSessionRenewal(mine as never, send)).status).toBe(401)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(refreshSession).not.toHaveBeenCalled()
+    expect(store.writes).toBe(0)
+    expect(mine.authToken).toBe('old-token')
+    expect(before).not.toBeNull()
   })
 })

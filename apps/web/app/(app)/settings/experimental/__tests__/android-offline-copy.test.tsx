@@ -154,14 +154,22 @@ it('shows progress while the native account check is pending', async () => {
   expect(screen.queryByRole('heading')).toBeNull()
 })
 
-it('opens the saved copy after a cold offline restore without a Billing email or a network check', async () => {
+// A session the Android account saved (one web sign-in, shared with the web home) names the
+// server with a trailing slash; one the web app saved itself does not.
+it.each([
+  ['web', ETEBASE_SERVER_URL],
+  ['Android', ETEBASE_SERVER_URL + '/'],
+])('opens the saved copy after a cold offline restore without a Billing email or a network check (%s session)', async (_, serverUrl) => {
+  const saved = { ...account, serverUrl }
+  vi.mocked(core.restoreSession).mockResolvedValue(saved as never)
+  useEtebaseStore.setState({ account: saved })
   const { sealed, network } = await reopenOffline()
   openProtectedHome()
   expect(await screen.findByRole('heading', { name: 'Calendar' })).toBeVisible()
   expect(useAuthStore.getState().user?.email).toBe('')
   act(() => {
     establishLogoutGeneration(null)
-    useEtebaseStore.setState({ account, accountFingerprint: 'fingerprint', isInitialized: true })
+    useEtebaseStore.setState({ account: saved, accountFingerprint: 'fingerprint', isInitialized: true })
   })
   const restored = (await admitOfflineCopy())!
   expect(new TextDecoder().decode(await restored.open('record', sealed))).toBe('saved calendar')

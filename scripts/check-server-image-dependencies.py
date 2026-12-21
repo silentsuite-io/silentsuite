@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import importlib.machinery
 import importlib.metadata
+import os
 import re
 import sys
 from pathlib import Path
@@ -33,7 +35,9 @@ BASE_IMAGE_DISTRIBUTIONS = {"pip", "setuptools", "wheel"}
 
 # Distribution name -> the module whose import actually loads native code.
 NATIVE_IMPORTS = {
+    "cbor2": "cbor2._cbor2",
     "cffi": "cffi",
+    "cryptography": "cryptography.hazmat.bindings._rust",
     "httptools": "httptools",
     "msgpack": "msgpack",
     "psycopg2-binary": "psycopg2",
@@ -93,16 +97,24 @@ def main() -> int:
             problems.append(f"{distribution} is no longer pinned; update NATIVE_IMPORTS")
             continue
         try:
-            importlib.import_module(module)
+            loaded = importlib.import_module(module)
+            if distribution in {"cbor2", "cryptography"} and not isinstance(
+                loaded.__loader__, importlib.machinery.ExtensionFileLoader
+            ):
+                problems.append(f"{module} did not load a native extension")
         except Exception as error:  # noqa: BLE001 - any import failure is fatal here
             problems.append(f"{module} ({distribution}) failed to import: {error!r}")
 
     # The application itself has to load, not just its dependencies.
     try:
-        importlib.import_module("django")
+        sys.path.insert(0, "/app")
+        os.environ["DJANGO_SETTINGS_MODULE"] = "etebase_server.settings"
+        importlib.import_module("django").setup()
         importlib.import_module("fastapi")
+        importlib.import_module("webauthn")
+        importlib.import_module("etebase_server.fastapi.webauthn_service")
     except Exception as error:  # noqa: BLE001
-        problems.append(f"the application framework failed to import: {error!r}")
+        problems.append(f"the server application failed to import: {error!r}")
 
     if problems:
         print("Server image dependency check failed:", file=sys.stderr)

@@ -5,6 +5,8 @@ its collision check while it holds the name lock, prove the competitor waits, th
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from django.db import connection
 
@@ -36,6 +38,17 @@ def client(settings, tmp_path, monkeypatch):
     return make_app_client(settings, tmp_path, monkeypatch)
 
 
+class TimedPause(Pause):
+    """A Pause that records when the paused call resumed."""
+
+    def __call__(self, *args, **kwargs):
+        from django.utils import timezone
+
+        result = super().__call__(*args, **kwargs)
+        self.resumed_at = timezone.now()
+        return result
+
+
 def consumed() -> int:
     return SignupPass.objects.filter(consumed_at__isnull=False).count()
 
@@ -63,27 +76,27 @@ def test_two_signups_for_one_address_create_one_account(client, login_pubkey, us
 
 
 def test_issue_after_waiting_for_the_name_lock_gets_the_full_lifetime(client, login_pubkey, user_salt, monkeypatch):
-    from django.utils import timezone
-
-    from etebase_server.fastapi.routers import authentication
+    from etebase_server.fastapi.routers import authentication, billing_link
 
     value = issued(client)
+    pause = TimedPause(authentication, "signup_identity_taken")
 
     # The paused signup holds the name lock, then fails (username differs from the pass address) and
     # rolls back, so the waiting issue goes ahead.
     refused, issued_late = overlap(
         monkeypatch,
-        Pause(authentication, "signup_identity_taken"),
+        pause,
         lambda: signup(fresh(client), login_pubkey, user_salt, email="other@example.com", passes=[value]),
         lambda: issue(fresh(client), EMAIL),
     )
-    finished = timezone.now()
 
     assert refused.status_code == 403
     assert issued_late.status_code == 200
     row = SignupPass.objects.get(pass_hash=sha256_hex(issued_late.json()["signupPass"]))
-    # overlap() keeps the issue waiting at least 0.5 s; none of that comes off the lifetime.
-    assert (row.expires_at - finished).total_seconds() > 599.7
+    # The issue could only take the name lock after the signup resumed, so its full lifetime counts
+    # from then. Compared with the resume time, not the end of the requests, so a slow runner can't
+    # fail it.
+    assert row.expires_at >= pause.resumed_at + timedelta(seconds=billing_link.SIGNUP_PASS_TTL_SECONDS)
 
 
 def test_held_name_is_not_found_by_invitation_lookup(client, user_factory, signing_key):

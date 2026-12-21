@@ -49,7 +49,9 @@ ALL_ENVIRONMENTS = (*RELEASE_ENVIRONMENTS, CI_ENVIRONMENT)
 # Distributions with compiled extensions: each needs one wheel per environment,
 # so each must carry at least three recorded hashes.
 NATIVE_DISTRIBUTIONS = {
+    "cbor2",
     "cffi",
+    "cryptography",
     "httptools",
     "msgpack",
     "psycopg2-binary",
@@ -114,7 +116,7 @@ def test_the_image_installs_only_checksum_pinned_alpine_packages_offline():
         # Alpine publishes new package revisions separately for each architecture.
         for target_arch, apk_arch, busybox, sqlite in (
             ("amd64", "x86_64", "1.37.0-r35", "3.54.1-r1"),
-            ("arm64", "aarch64", "1.37.0-r32", "3.54.1-r0"),
+            ("arm64", "aarch64", "1.37.0-r35", "3.54.1-r1"),
         )
         for package, version in (
             ("busybox", busybox),

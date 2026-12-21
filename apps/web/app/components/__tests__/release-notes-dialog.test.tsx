@@ -55,6 +55,11 @@ beforeEach(() => {
 })
 
 describe('web release notes', () => {
+  it('keeps the removed authenticator switch out of every bundled locale', async () => {
+    const notes = await vi.importActual<typeof import('@/release-notes/current.json')>('@/release-notes/current.json')
+    expect(JSON.stringify(notes.default)).not.toContain('#enable-2fa-settings')
+  })
+
   it('waits for the remote read and stays closed when another device dismissed the release', async () => {
     renderWithIntl(<ReleaseNotesDialog />)
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -63,7 +68,7 @@ describe('web release notes', () => {
     expect(pushNow).not.toHaveBeenCalled()
   })
 
-  it('saves a dismissal that a fresh browser can read from the same account', async () => {
+  it('silently saves a first release that a fresh browser can read from the same account', async () => {
     const remote: { uid: string; content: string; collectionUid: string; revision: null }[] = []
     const refreshCollection = vi.fn(async () => remote)
     const createItem = vi.fn(async (_domain: string, content: string) => {
@@ -78,8 +83,7 @@ describe('web release notes', () => {
     usePreferencesSyncStore.setState({ pushNow: usePreferencesSyncStore.getInitialState().pushNow })
     renderWithIntl(<ReleaseNotesDialog />)
     await act(() => usePreferencesSyncStore.getState().initialize())
-    expect(createItem).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
     await waitFor(() => expect(createItem).toHaveBeenCalledTimes(1))
     act(() => {
       usePreferencesSyncStore.getState().destroy()
@@ -112,8 +116,9 @@ describe('web release notes', () => {
       createItem,
     })
     usePreferencesSyncStore.setState({ pushNow: usePreferencesSyncStore.getInitialState().pushNow })
-    renderWithIntl(<ReleaseNotesDialog />)
     await act(() => usePreferencesSyncStore.getState().initialize())
+    act(() => usePreferencesStore.getState().markReleaseNotesSeen('0.1.0'))
+    renderWithIntl(<ReleaseNotesDialog />)
     overlap = true
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     await waitFor(() => expect(createItem).toHaveBeenCalledTimes(1))
@@ -131,7 +136,7 @@ describe('web release notes', () => {
     })
     usePreferencesSyncStore.setState({ pushNow: usePreferencesSyncStore.getInitialState().pushNow })
     renderWithIntl(<ReleaseNotesDialog />)
-    await load()
+    await load('0.1.0')
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     await waitFor(() => expect(useToastStore.getState().toasts).toHaveLength(1))
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -139,6 +144,16 @@ describe('web release notes', () => {
       expect.objectContaining({ variant: 'warning', message: expect.stringContaining('Could not sync your dismissal') }),
     ])
     consoleError.mockRestore()
+  })
+
+  it('retries a failed first save quietly', async () => {
+    pushNow.mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('offline'))
+    renderWithIntl(<ReleaseNotesDialog />)
+    await load()
+    await waitFor(() => expect(pushNow).toHaveBeenCalledTimes(2))
+    expect(pushNow).toHaveBeenNthCalledWith(2, { suppressErrorToast: true })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(useToastStore.getState().toasts).toEqual([])
   })
 
   it('stays closed for a failed read, an earlier account, and a newer release', async () => {

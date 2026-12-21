@@ -28,6 +28,7 @@ import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalEvent
 import io.silentsuite.sync.utils.EventEmailInvitation
+import io.silentsuite.sync.utils.canEmailAttendees
 import okhttp3.HttpUrl
 import java.io.IOException
 import java.io.StringReader
@@ -106,7 +107,7 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
         // The active Birthdays calendar presents contact birthdays only: a local copy of anything else
         // stored in it (an older build downloaded every item) is removed. The server keeps its bytes.
         if (birthdaysActive) {
-            val removed = localCalendar().removeNonGeneratedEvents()
+            val removed = localCalendar().removeNonGeneratedEvents(::restoresBirthday)
             if (removed > 0)
                 Logger.log.info("Removed $removed non-birthday events from the active Birthdays calendar")
         }
@@ -165,6 +166,15 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     }
 
     // helpers
+
+    /** Whether this calendar's cached server copy of [itemUid] is a generated birthday, which [restoreLocalFromRemote] reapplies. */
+    private fun restoresBirthday(itemUid: String): Boolean {
+        val cached = synchronized(etebaseLocalCache) {
+            etebaseLocalCache.itemGet(itemMgr, cachedCollection.col.uid, itemUid)
+        }
+        return cached != null && !cached.item.isDeleted &&
+            BirthdayCalendar.isGeneratedUid(BirthdayCalendar.eventFields(cached.content)?.uid)
+    }
 
     private fun localCalendar(): LocalCalendar {
         return localCollection as LocalCalendar
@@ -249,9 +259,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     @Throws(CalendarStorageException::class, ContactsStorageException::class, IOException::class)
     private fun createInviteAttendeesNotification() {
         for (local in localDirty) {
-            val event = local.event
+            val event = local.event ?: continue
 
-            if (event?.attendees.isNullOrEmpty() || event?.organizer?.value?.replace("mailto:", "") != account.name) {
+            if (!event.canEmailAttendees() || event.organizer?.value?.replace("mailto:", "") != account.name) {
                 continue
             }
             local.prepareOutgoingSequence()

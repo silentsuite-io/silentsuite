@@ -47,6 +47,7 @@ _FLAG_OPTIONS = frozenset({
     "--remove-autostart", "--no-tray", "--background",
     "--background-child",  # internal: the windowless copy --background starts
     "--setup-macos-apple-accounts", "--replace-existing",
+    "--save-client-certificate-password", "--forget-client-certificate-password",
 })
 _VALUE_OPTIONS = frozenset({
     "--server", "--logout", "--remove-account", "--reset-dav-password", "--dns-san", "--ip-san",
@@ -464,11 +465,65 @@ def _prepare_server_start(open_browser=True):
     from .accounts import resume_pending_cache_cleanups
 
     resume_pending_cache_cleanups()
+    _reconcile_client_certificate_password()
     return check_credentials(open_browser=open_browser)
+
+
+def _reconcile_client_certificate_password():
+    from .etebase_transport import reconcile_saved_password
+    from .external_host_store import StoreError
+
+    try:
+        reconcile_saved_password()
+    except StoreError as exc:
+        # Fixed text: never a path or secret. Sign-in retries before any reuse.
+        logger.warning("Saved client certificate password: %s", exc)
+
+
+def _client_certificate_password_command(action) -> int:
+    """Save (after checking it opens the configured bundle) or forget the PKCS#12 password."""
+    from .etebase_transport import ClientIdentityError, _server_key, load_client_identity
+    from .external_host_store import (
+        StoreError,
+        forget_client_certificate_password,
+        save_client_certificate_password,
+    )
+
+    try:
+        if action == "forget":
+            # Works without settings: the entry name depends on the data directory only.
+            forget_client_certificate_password()
+            print("The saved client certificate password was removed.")
+            return 0
+        try:
+            profile = config.client_identity_profile()
+        except config.ClientIdentityConfigError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        if profile is None or not profile.pkcs12_file:
+            print("Error: No PKCS#12 client certificate is configured.", file=sys.stderr)
+            return 1
+        import getpass
+
+        password = getpass.getpass("PKCS#12 password: ")
+        if not password:
+            print("Error: No password entered.", file=sys.stderr)
+            return 1
+        _, _, fingerprint = load_client_identity(profile, password)
+        save_client_certificate_password(_server_key(profile.server_url), fingerprint, password)
+    except ClientIdentityError as exc:
+        print(f"Error: {exc.user_message}", file=sys.stderr)
+        return 1
+    except StoreError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    print("Password saved in the operating system credential store. Restart Bridge to use it.")
+    return 0
 
 
 def _initial_status_check():
     """Run an initial Etebase sync and update dashboard status at startup."""
+    from . import birthdays
     from .radicale.creds import Credentials
     from .radicale.etesync_cache import etesync_for_user
     from .web import log_sync_event, update_status
@@ -488,6 +543,9 @@ def _initial_status_check():
                 etesync.sync()
                 collections = {"calendars": 0, "contacts": 0, "tasks": 0}
                 for col in etesync.list():
+                    # Count what DAV discovery lists: a turned-off Birthdays calendar is hidden.
+                    if birthdays.is_retired_birthdays_collection(col.col):
+                        continue
                     if col.col_type == "etebase.vevent":
                         collections["calendars"] += 1
                     elif col.col_type == "etebase.vcard":
@@ -1086,6 +1144,11 @@ def run_server():
 
     stop_external = start_polling()
 
+    from .session_renewal import start_logout_retries
+
+    # Unconfirmed server sign-outs, including ones a CLI sign-out left: now, then hourly.
+    stop_logout_retries = start_logout_retries()
+
     # Start system tray (non-blocking)
     tray = None
     if "--no-tray" not in sys.argv:
@@ -1113,6 +1176,7 @@ def run_server():
         if warning is not None:
             warning.cancel()
         stop_external.set()
+        stop_logout_retries.set()
 
 
 def _serve_radicale_with_bridge_application(configuration, shutdown_socket=None) -> None:
@@ -1328,6 +1392,11 @@ def main():
         print("  --dns-san HOST        Add a DNS name to the certificate (repeatable)")
         print("  --ip-san ADDRESS      Add an IP address to the certificate (repeatable)")
         print("  --replace-existing    Confirm replacing an existing certificate")
+        print("  --save-client-certificate-password")
+        print("                        Check and save the password of the configured PKCS#12")
+        print("                        client certificate in the operating system credential store")
+        print("  --forget-client-certificate-password")
+        print("                        Remove that saved password")
         print()
         print("Environment variables:")
         print("  SILENTSUITE_SERVER_URL       Etebase server URL")
@@ -1346,6 +1415,10 @@ def main():
         print("  SILENTSUITE_BRIDGE_SSL       Enable HTTPS for the bridge listener (opt-in)")
         print("  SILENTSUITE_BRIDGE_SSL_CERT  Path to the SSL certificate file")
         print("  SILENTSUITE_BRIDGE_SSL_KEY   Path to the SSL private key file")
+        print("  SILENTSUITE_BRIDGE_MTLS_SERVER_URL, _MTLS_CERT and _MTLS_KEY, or _MTLS_PKCS12")
+        print("                              Client certificate for one self-hosted server")
+        print("  SILENTSUITE_BRIDGE_MTLS_PKCS12_PASSWORD")
+        print("                              Password of that PKCS#12 file for this run only")
         sys.exit(0)
 
     if "--external-calendar" in sys.argv:
@@ -1355,6 +1428,16 @@ def main():
         from .external_host import cli
 
         sys.exit(cli())
+
+    for flag, action in (
+        ("--save-client-certificate-password", "save"),
+        ("--forget-client-certificate-password", "forget"),
+    ):
+        if flag in sys.argv:
+            if sys.argv[1:] != [flag]:
+                print(f"Run {flag} on its own. Enter the password at the prompt.", file=sys.stderr)
+                sys.exit(2)
+            sys.exit(_client_certificate_password_command(action))
 
     unknown = _unknown_option(sys.argv[1:])
     if unknown is not None:
@@ -1549,6 +1632,10 @@ def main():
         result = logout_account(sys.argv[idx + 1])
         if result.existed:
             print(f"Logged out {result.username} on this computer. Local cache was retained.")
+            if result.server_logout == "pending":
+                from .accounts import SERVER_LOGOUT_PENDING
+
+                print(SERVER_LOGOUT_PENDING)
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:
@@ -1565,15 +1652,28 @@ def main():
 
         result = remove_account(sys.argv[idx + 1])
         if result.existed:
+            # Claim deleted credentials only when they were: not for a signed-out account's
+            # cache, and not while a server credential is kept for the retry.
+            claim = result.credentials_deleted
             if result.cache_cleanup == "deferred":
                 print(
                     f"Removed {result.username}. Credentials were deleted; local cache "
                     "cleanup is deferred until the active sync exits."
+                    if claim else
+                    f"Removed {result.username}. Local cache cleanup is deferred until the active sync exits."
                 )
             elif result.cache_cleared:
-                print(f"Removed {result.username}. Credentials and local cache were deleted.")
-            else:
+                print(f"Removed {result.username}. " + (
+                    "Credentials and local cache were deleted." if claim else "Local cache was deleted."
+                ))
+            elif claim:
                 print(f"Removed {result.username}. Credentials were deleted; no cache rows were found.")
+            else:
+                print(f"Removed {result.username}. No cache rows were found.")
+            if result.server_logout == "pending":
+                from .accounts import SERVER_LOGOUT_PENDING
+
+                print(SERVER_LOGOUT_PENDING)
             if not result.sync_stopped:
                 print("Warning: sync thread is still shutting down; no duplicate will be started.")
         else:

@@ -75,7 +75,7 @@ class BirthdayCollectionActionsTest {
         val manager = source("syncadapter/CalendarSyncManager.kt")
         val prepare = manager.substringAfter("override fun prepare()").substringBefore("override fun discardsLocalChanges")
         assertTrue("existing non-birthday rows go before any local change is read",
-            prepare.contains("if (birthdaysActive) {") && prepare.contains("removeNonGeneratedEvents()"))
+            prepare.contains("if (birthdaysActive) {") && prepare.contains("removeNonGeneratedEvents(::restoresBirthday)"))
         val process = manager.substringAfter("override fun processItem(item: Item)").substringBefore("override fun prepareLocal()")
         assertTrue("a non-birthday item gets no row", process.indexOf("isGeneratedUid(event.uid)") in 0 until process.indexOf("processEvent(item, event, local)"))
     }

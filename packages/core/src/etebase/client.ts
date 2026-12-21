@@ -137,10 +137,9 @@ export async function signLoginEmailChange(
  */
 export async function signMfaAction(
   account: Etebase.Account,
-  action: 'mfaEnroll' | 'mfaDisable' | 'mfaRegenerate',
-  mfa?: MfaFactor,
+  ...args: Parameters<Etebase.Account['signMfaAction']>
 ): Promise<LoginEmailChangeSignature> {
-  return await account.signMfaAction(action, mfa);
+  return await account.signMfaAction(...args);
 }
 
 function msgpackBin(bytes: Uint8Array): number[] {
@@ -167,7 +166,10 @@ export function encodeLoginEmailChangeRequest(signed: LoginEmailChangeSignature)
 }
 
 /** Msgpack body of a 2FA request that is not signed (verify, confirm). */
-export function encodeMfaRequest(body: Record<string, string>): Uint8Array {
+export function encodeMfaRequest(body:
+  | Record<string, string>
+  | { mfaToken: string; method: 'webauthn'; assertion: { id: string; rawId: string; response: object } }
+  | { name: string; credential: { id: string; rawId: string; response: object } }): Uint8Array {
   return msgpackEncode(body);
 }
 

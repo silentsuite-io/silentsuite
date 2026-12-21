@@ -46,6 +46,18 @@ beforeEach(() => {
   authState.checkDesktopAccount.mockClear()
 })
 
+it('keeps the first blur quiet and validates an empty login on submit', async () => {
+  renderWithIntl(<LoginPage />)
+  const email = screen.getByLabelText(messages.Login.email)
+  fireEvent.blur(email)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('link', { name: 'Forgot password?' })).toHaveAttribute(
+    'href', 'https://docs.silentsuite.io/user-guide/faq#can-i-reset-my-password',
+  )
+  fireEvent.submit(email.closest('form')!)
+  expect(await screen.findByText(messages.Login.invalidEmail)).toBeVisible()
+})
+
 describe('login for an unfinished paid signup', () => {
   it('shows a plain /signup "Continue signup" link with no email in it', () => {
     authState.error = UNFINISHED

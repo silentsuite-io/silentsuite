@@ -13,6 +13,7 @@ import android.accounts.Account
 import android.accounts.AccountManager
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Instrumentation
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -50,6 +51,7 @@ import androidx.preference.SwitchPreferenceCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
@@ -108,6 +110,7 @@ import io.silentsuite.sync.ui.setup.PostLoginSyncConfigurator
 import io.silentsuite.sync.utils.AndroidCompat
 import io.silentsuite.sync.utils.NotificationUtils
 import io.silentsuite.sync.utils.TaskProviderHandling
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -118,6 +121,7 @@ import org.json.JSONTokener
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -345,7 +349,8 @@ class WebAppActivityRuntimeTest {
         pauseHomeType(account, SystemSyncPolicy.Type.CONTACTS)
         pauseHomeType(account, SystemSyncPolicy.Type.TASKS)
         withHomeFixture {
-            assertTrue(onMain { WebHome.setChoice(context, identity(account), enabled = true) })
+            val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
+            check(AccountSettings.writeVerified(manager, account, key, value))
             val notifications = HomeNotificationRegistry()
             withHomePermissionFixture(notifications) { requests ->
                 launchWebHome(account).use { scenario ->
@@ -388,7 +393,8 @@ class WebAppActivityRuntimeTest {
             for (account in listOf(limited, replaced)) {
                 val notifications = HomeNotificationRegistry()
                 withHomePermissionFixture(notifications) { requests ->
-                    assertTrue(onMain { WebHome.setChoice(context, identity(account), enabled = true) })
+                    val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
+            check(AccountSettings.writeVerified(manager, account, key, value))
                     launchWebHome(account).use { scenario ->
                         scenario.onActivity {
                             assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), notifications.inputs)
@@ -416,7 +422,7 @@ class WebAppActivityRuntimeTest {
     }
 
     @Test
-    fun webHomeFallsBackWithUnsupportedWebViewOrLostRendererAndKeepsProfile() {
+    fun webHomeShowsRecoveryWithUnsupportedWebViewOrLostRendererAndKeepsProfile() {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val account = addHostedAccount("home-fallback")
         val row = identity(account)
@@ -427,7 +433,7 @@ class WebAppActivityRuntimeTest {
                 assertTrue(ActiveAccountManager.setActiveAccount(context, row))
                 WebHome.settingsChannelSupportedForTesting = false
                 launchHomeEntry()
-                finishExactOverview(account, launchedFromPackage = true)
+                finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_OUTDATED))
             } finally {
                 WebHome.settingsChannelSupportedForTesting = null
             }
@@ -457,11 +463,157 @@ class WebAppActivityRuntimeTest {
                     assertTrue(webView.webViewClient.onRenderProcessGone(webView, detail))
                     assertNull(home.webViewForTesting)
                 }
-                finishExactOverview(account)
+                finishRecovery(awaitRecovery(row, WebHome.RecoveryReason.RENDERER_CRASHED))
                 assertEquals(true, WebHome.choice(context, row))
                 assertEquals(profile, WebCalendar.get().ownProfile(row))
             }
         }
+    }
+
+    @Test
+    fun recoveryOpensWebHomeOnlyOnTryAgainAndKeepsEveryOtherRouteAndTheProfile() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        val account = addHostedAccount("home-recovery")
+        val row = identity(account)
+        val homeLaunches = instrumentation.addMonitor(WebAppActivity::class.java.name, null, false)
+        fun launches() = homeLaunches.hits
+        fun pauseAndResume(recovery: WebRecoveryActivity) = onMain {
+            instrumentation.callActivityOnPause(recovery)
+            instrumentation.callActivityOnResume(recovery)
+        }
+        fun tapRetry(recovery: WebRecoveryActivity) = onMain {
+            assertTrue(recovery.findViewById<View>(R.id.web_recovery_retry).performClick())
+        }
+        fun awaitHome() = await("web home for the recovered row") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<WebAppActivity>().singleOrNull()?.takeIf { it.matchesBoundRow(row) }
+            }
+        }
+        try {
+            withHomeFixture {
+                assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
+                val profile = checkNotNull(WebCalendar.get().ownProfile(row))
+                assertTrue(ActiveAccountManager.setActiveAccount(context, row))
+
+                // (a, c, d) A missing bundle reaches recovery from the launcher; Try again stays while it is missing.
+                WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                launchHomeEntry()
+                val missing = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
+                pauseAndResume(missing)
+                tapRetry(missing)
+                assertEquals(WebHome.RecoveryReason.BUNDLE, onMain { missing.reasonForTesting })
+                assertFalse(onMain { missing.isFinishing })
+                assertEquals(0, launches())
+                WebAppActivity.assetsOverride = instrumentation.context.assets
+                pauseAndResume(missing)
+                assertEquals(0, launches())
+                tapRetry(missing)
+                awaitHome().let { home -> onMain { home.finish() } }
+                assertEquals(1, launches())
+
+                // (f) Renderer loss and a failed start page: no launch on display or resume, one per tap.
+                for (reason in listOf(WebHome.RecoveryReason.RENDERER_CRASHED, WebHome.RecoveryReason.START_FAILED)) {
+                    launchWebHome(account).use { scenario ->
+                        awaitPage(scenario, START_TITLE)
+                        val before = launches()
+                        scenario.onActivity { home -> failRunningHome(home, reason) }
+                        val recovery = awaitRecovery(row, reason)
+                        pauseAndResume(recovery)
+                        assertEquals(before, launches())
+                        tapRetry(recovery)
+                        awaitHome().let { home -> onMain { home.finish() } }
+                        assertEquals(before + 1, launches())
+                    }
+                }
+
+                // (g) A WebView that cannot be created keeps failing: every tap is exactly one attempt.
+                WebAppActivity.webViewCreationFailsForTesting = true
+                try {
+                    launchHomeEntry()
+                    var recovery = awaitRecovery(row, WebHome.RecoveryReason.WEBVIEW_MISSING)
+                    val before = launches()
+                    pauseAndResume(recovery)
+                    assertEquals(before, launches())
+                    repeat(2) { tap ->
+                        val previous = recovery
+                        tapRetry(previous)
+                        recovery = await("the next recovery screen") {
+                            onMain {
+                                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                                    .filterIsInstance<WebRecoveryActivity>().singleOrNull()?.takeIf { it !== previous }
+                            }
+                        }
+                        assertEquals(WebHome.RecoveryReason.WEBVIEW_MISSING, onMain { recovery.reasonForTesting })
+                        assertEquals(before + tap + 1, launches())
+                    }
+                    finishRecovery(recovery)
+                } finally {
+                    WebAppActivity.webViewCreationFailsForTesting = false
+                }
+
+                // (h) Recovery deleted nothing.
+                assertEquals(true, WebHome.choice(context, row))
+                assertEquals(profile, WebCalendar.get().ownProfile(row))
+
+                // (e) The recovery screen can switch web home off for this row only and open the native overview;
+                // with the choice off, the same failure keeps the native overview from the launcher.
+                WebAppActivity.assetsOverride = context.createPackageContext("android", 0).assets
+                launchHomeEntry()
+                val stuck = awaitRecovery(row, WebHome.RecoveryReason.BUNDLE)
+                onMain { assertTrue(stuck.findViewById<View>(R.id.web_recovery_native).performClick()) }
+                finishExactOverview(account)
+                assertEquals(false, WebHome.choice(context, row))
+                assertEquals(profile, WebCalendar.get().ownProfile(row))
+                assertNull(onMain { WebHome.recoveryReason(context, row) })
+                launchHomeEntry()
+                finishExactOverview(account, launchedFromPackage = true)
+            }
+        } finally {
+            WebAppActivity.assetsOverride = instrumentation.context.assets
+            instrumentation.removeMonitor(homeLaunches)
+        }
+    }
+
+    private fun failRunningHome(home: WebAppActivity, reason: WebHome.RecoveryReason) {
+        val view = checkNotNull(home.webViewForTesting)
+        when (reason) {
+            WebHome.RecoveryReason.RENDERER_CRASHED -> {
+                @Suppress("DEPRECATION")
+                val detail = object : RenderProcessGoneDetail() {
+                    override fun didCrash() = true
+                    override fun rendererPriorityAtExit() = WebView.RENDERER_PRIORITY_BOUND
+                }
+                assertTrue(view.webViewClient.onRenderProcessGone(view, detail))
+            }
+            WebHome.RecoveryReason.START_FAILED -> {
+                val start = object : WebResourceRequest {
+                    override fun getUrl(): Uri = Uri.parse("$ORIGIN/login/")
+                    override fun isForMainFrame() = true
+                    override fun isRedirect() = false
+                    override fun hasGesture() = false
+                    override fun getMethod() = "GET"
+                    override fun getRequestHeaders(): Map<String, String> = emptyMap()
+                }
+                view.webViewClient.onReceivedHttpError(view, start,
+                    WebResourceResponse("text/plain", "utf-8", 500, "Error", emptyMap(), null))
+            }
+            else -> error("not a runtime failure: $reason")
+        }
+    }
+
+    private fun awaitRecovery(row: ExactAccountIdentity, reason: WebHome.RecoveryReason): WebRecoveryActivity =
+        await("the recovery screen for $reason") {
+            onMain {
+                ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
+                    .filterIsInstance<WebRecoveryActivity>().singleOrNull()
+                    ?.takeIf { it.reasonForTesting == reason && it.intent.getStringExtra("creationId") == row.creationId }
+            }
+        }
+
+    private fun finishRecovery(recovery: WebRecoveryActivity) {
+        onMain { recovery.finish() }
+        instrumentation.waitForIdleSync()
     }
 
     @Test
@@ -491,6 +643,58 @@ class WebAppActivityRuntimeTest {
                 assertTrue("native overview must work before the document issues a Settings command", replies.isEmpty())
                 assertEquals(true, WebHome.choice(context, row))
                 assertTrue(WebCalendar.get().enabledProfile(row) != null)
+            }
+        }
+    }
+
+    @Test
+    fun startupWithoutAWebViewProviderTreatsWebViewAsUnsupportedAndOffersRecovery() {
+        if (refusedByAWebViewWithoutProfiles()) return
+        val account = addHostedAccount("no-webview-provider")
+        val row = identity(account)
+        withHomeFixture {
+            WebCalendar.webViewProviderOverride = false
+            try {
+                // The same start App.onCreate runs; with no provider it must not reach any WebView API.
+                onMain { WebCalendar.start(context) }
+                assertFalse(WebCalendar.supportsProfiles())
+                assertEquals(WebCalendar.Availability.UNSUPPORTED_WEBVIEW, WebCalendar.get().availability(row))
+                assertFalse(WebHome.eligible(row))
+                assertNotNull(WebHome.capabilityFailure(context, row))
+            } finally {
+                WebCalendar.webViewProviderOverride = null
+                onMain { WebCalendar.start(context) }
+            }
+            assertEquals(WebCalendar.Availability.AVAILABLE, WebCalendar.get().availability(row))
+        }
+    }
+
+    @Test
+    fun sharedRowStartPageAdoptsTheAccountSessionOnceOverTheSettingsChannel() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        val shared = addHostedAccount("adopt-shared")
+        val legacy = addHostedAccount("adopt-legacy")
+        for (account in listOf(shared, legacy)) {
+            AccountSettings(context, account).etebaseSession = "fixture-session-${account.name}"
+            val (key, value) = AccountSettings.webHomeChoiceField(identity(account).creationId, enabled = true)
+            check(AccountSettings.writeVerified(manager, account, key, value))
+        }
+        check(AccountSettings.writeVerified(manager, shared, AccountSettings.KEY_SESSION_SHARED,
+            io.silentsuite.sync.ui.setup.SharedSessionRows.MARKER))
+        withHomeFixture {
+            launch(shared).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                // The empty start page asks as the login page does; the row's own session comes back once.
+                val first = await("the shared session") {
+                    settingsCommand(scenario, "adoptSession").optJSONObject("result")
+                }
+                assertEquals("fixture-session-${shared.name}", first.getString("session"))
+                assertEquals("unavailable", settingsCommand(scenario, "adoptSession").getString("error"))
+            }
+            // A row with its own web session never hands the native one to the page.
+            launch(legacy).use { scenario ->
+                awaitPage(scenario, START_TITLE)
+                assertEquals("unavailable", settingsCommand(scenario, "adoptSession").getString("error"))
             }
         }
     }
@@ -1110,8 +1314,151 @@ class WebAppActivityRuntimeTest {
     }
 
     @Test
-    fun setupAfterAnEarlierWebHomeChoiceSavesThreeModesBeforeConfiguringAndroid() {
-        val account = addHostedAccount("web-home-setup", optIn = false)
+    fun firstOpenChoiceSavesFromTheBundledPageBeforeConfiguringAndroid() = firstOpenSetup("setup-save") { f ->
+        ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
+            val page = setupPage(f)
+            assertNothingConfigured(f)
+            // The setup document runs nothing else, the reminder teardown included, and only its exact shape.
+            for ((operation, args) in listOf("revokeReminders" to "{}", "readPresentation" to "{}",
+                    "setNotesEnabled" to """{"enabled":true}""", "saveSetupModes" to """{"calendar":"both","contacts":"webOnly","tasks":"webOnly"}""")) {
+                assertEquals(operation, "unavailable", setupReply(page, operation, args)?.getString("error"))
+            }
+            assertNothingConfigured(f)
+            saveOnSetupPage(f, page)
+            val snapshot = await("configuration after the saved choice") { f.configured.get() }
+            assertEquals(mapOf(
+                SystemSyncPolicy.Type.CALENDAR to SystemSyncPolicy.Mode.WEB_ONLY,
+                SystemSyncPolicy.Type.CONTACTS to SystemSyncPolicy.Mode.ANDROID_ONLY,
+                SystemSyncPolicy.Type.TASKS to SystemSyncPolicy.Mode.ANDROID_ONLY,
+            ), snapshot.types.mapValues { (_, type) -> type.mode })
+            assertEquals(true, WebHome.choice(context, f.row))
+            assertEquals(1, f.monitor.hits)
+        }
+    }
+
+    @Test
+    fun setupWaitsWithoutTheWebViewChannelAndOpensOnlyOnTryAgain() = firstOpenSetup("setup-unsupported") { f ->
+        WebHome.settingsChannelSupportedForTesting = false
+        ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use { scenario ->
+            assertSetupDialog(failed = true)
+            scenario.recreate()
+            assertSetupDialog(failed = true)
+            assertEquals(0, f.monitor.hits)
+            assertNothingConfigured(f)
+            WebHome.settingsChannelSupportedForTesting = null
+            onView(withText(R.string.dashboard_retry_sync)).inRoot(isDialog()).perform(click())
+            saveOnSetupPage(f, setupPage(f))
+            await("configuration after the saved choice") { f.configured.get() }
+            assertEquals(1, f.monitor.hits)
+        }
+    }
+
+    @Test
+    fun aMissingWebProfileWaitsWithoutRelaunchingThePage() = firstOpenSetup("setup-profile") { f ->
+        // Without its consent the web profile is no longer enabled; the web-home choice stays on.
+        val consent = manager.getUserData(f.account, AccountSettings.KEY_WEB_CALENDAR_ENABLED)
+        assertTrue(AccountSettings.writeVerified(manager, f.account, AccountSettings.KEY_WEB_CALENDAR_ENABLED, null))
+        assertNull(onMain { WebCalendar.get().enabledProfile(f.row) })
+        try {
+            ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use { scenario ->
+                assertSetupDialog(failed = true)
+                repeat(2) {
+                    scenario.moveToState(Lifecycle.State.CREATED)
+                    scenario.moveToState(Lifecycle.State.RESUMED)
+                    assertSetupDialog(failed = true)
+                }
+                assertEquals(0, f.monitor.hits)
+                assertNothingConfigured(f)
+            }
+        } finally {
+            check(AccountSettings.writeVerified(manager, f.account, AccountSettings.KEY_WEB_CALENDAR_ENABLED, consent))
+        }
+    }
+
+    @Test
+    fun rendererLossAndBackOnTheSetupPageAskAgainWithoutConfiguring() = firstOpenSetup("setup-renderer") { f ->
+        ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
+            val first = setupPage(f)
+            onMain {
+                val webView = checkNotNull(first.webViewForTesting)
+                @Suppress("DEPRECATION")
+                val detail = object : RenderProcessGoneDetail() {
+                    override fun didCrash() = true
+                    override fun rendererPriorityAtExit() = WebView.RENDERER_PRIORITY_BOUND
+                }
+                assertTrue(webView.webViewClient.onRenderProcessGone(webView, detail))
+            }
+            assertSetupDialog(failed = true)
+            assertNothingConfigured(f)
+            assertEquals(1, f.monitor.hits)
+
+            onView(withText(R.string.dashboard_retry_sync)).inRoot(isDialog()).perform(click())
+            val second = setupPage(f)
+            onMain { second.onBackPressedDispatcher.onBackPressed() }
+            assertSetupDialog(failed = false)
+            assertNothingConfigured(f)
+            assertEquals(2, f.monitor.hits)
+
+            // The explicit, explained legacy route is the only way on without the page.
+            onView(withText(R.string.web_home_keep_android)).inRoot(isDialog()).perform(click())
+            await("legacy configuration after Keep Android home") { true.takeIf { f.calls.get() > 0 } }
+            assertEquals(false, WebHome.choice(context, f.row))
+            assertFalse(SystemSyncPolicy(context).hasManagedModes(f.account))
+        }
+    }
+
+    @Test
+    fun aStaleResultForARowThatStillWaitsAsksInsteadOfReopening() = firstOpenSetup("setup-stale") { f ->
+        ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
+            val page = setupPage(f)
+            onMain { page.endSetup(WebAppActivity.SetupOutcome.STALE) }
+            assertSetupDialog(failed = false)
+            assertEquals(1, f.monitor.hits)
+            assertNothingConfigured(f)
+        }
+    }
+
+    @Test
+    fun aBuildWithoutWebHomeOffersOnlyKeepAndroidHome() = firstOpenSetup("setup-build") { f ->
+        WebHomeGateOverride.forceOff = true
+        ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
+            assertSetupDialog(failed = true)
+            onView(withText(R.string.dashboard_retry_sync)).inRoot(isDialog()).check(doesNotExist())
+            assertEquals(0, f.monitor.hits)
+            assertNothingConfigured(f)
+            onView(withText(R.string.web_home_keep_android)).inRoot(isDialog()).perform(click())
+            await("legacy configuration after Keep Android home") { true.takeIf { f.calls.get() > 0 } }
+            assertEquals(false, WebHome.choice(context, f.row))
+        }
+    }
+
+    @Test
+    fun appPagesCannotSaveSetupModes() {
+        val account = addHostedAccount("setup-home")
+        val row = identity(account)
+        if (!onMain { WebHome.eligible(row) }) return
+        launch(account).use { scenario ->
+            loadSettings(scenario)
+            assertEquals("unavailable", settingsCommand(scenario, "saveSetupModes", SETUP_MODES).getString("error"))
+            // The setup document is not admitted by an ordinary channel either.
+            scenario.onActivity { checkNotNull(it.webViewForTesting).loadUrl("$ORIGIN/setup/") }
+            awaitPage(scenario, "fixture setup")
+            assertEquals("unavailable", settingsCommand(scenario, "saveSetupModes", SETUP_MODES).getString("error"))
+            assertFalse(SystemSyncPolicy(context).hasManagedModes(account))
+        }
+    }
+
+    private class SetupFixture(
+        val account: Account,
+        val row: ExactAccountIdentity,
+        val configured: AtomicReference<SystemSyncPolicy.Snapshot?>,
+        val calls: AtomicInteger,
+        val monitor: Instrumentation.ActivityMonitor,
+    )
+
+    /** A new web-home row at ACCOUNT_CREATED, with the configurator replaced by a recorder. */
+    private fun firstOpenSetup(prefix: String, test: (SetupFixture) -> Unit) {
+        val account = addHostedAccount(prefix, optIn = false)
         val row = identity(account)
         if (!onMain { WebHome.eligible(row) }) {
             assertFalse(WebHome.canOpen(context, row))
@@ -1120,41 +1467,91 @@ class WebAppActivityRuntimeTest {
         assertTrue(onMain { WebHome.setChoice(context, row, enabled = true) })
         assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
         val configured = AtomicReference<SystemSyncPolicy.Snapshot?>()
+        val calls = AtomicInteger()
         val previous = PostLoginSyncConfigurator.configureOverride
         PostLoginSyncConfigurator.configureOverride = { configContext, exact ->
-            if (exact == account) configured.set(SystemSyncPolicy(configContext).read(exact, row.creationId))
+            if (exact == account) {
+                calls.incrementAndGet()
+                configured.set(SystemSyncPolicy(configContext).read(exact, row.creationId))
+            }
             false
         }
+        val monitor = instrumentation.addMonitor(WebAppActivity::class.java.name, null, false)
         try {
-            ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, account, row.creationId)).use {
-                onView(withText(R.string.web_home_setup_modes_title)).inRoot(isDialog()).check(matches(isDisplayed()))
-                assertNull(configured.get())
-                fun select(label: Int, choice: Int) {
-                    onView(withContentDescription(context.getString(label))).inRoot(isDialog()).perform(click())
-                    val device = UiDevice.getInstance(instrumentation)
-                    val option = checkNotNull(device.wait(Until.findObject(By.text(context.getString(choice))), 5_000L)) {
-                        "the setup picker did not display the requested choice"
-                    }
-                    option.click()
-                }
-                select(R.string.settings_caldav, R.string.web_home_mode_web_only)
-                select(R.string.settings_carddav, R.string.web_home_mode_android_only)
-                onView(withText(R.string.post_login_setup_continue)).inRoot(isDialog()).perform(click())
-
-                val snapshot = await("the provider configurator to observe the durable choices") { configured.get() }
-                assertEquals(mapOf(
-                    SystemSyncPolicy.Type.CALENDAR to SystemSyncPolicy.Mode.WEB_ONLY,
-                    SystemSyncPolicy.Type.CONTACTS to SystemSyncPolicy.Mode.ANDROID_ONLY,
-                    SystemSyncPolicy.Type.TASKS to SystemSyncPolicy.Mode.BOTH,
-                ), snapshot.types.mapValues { (_, type) -> type.mode })
-                assertEquals(true, WebHome.choice(context, row))
-                assertFalse("a row that is still in setup cannot launch home", WebHome.canOpen(context, row))
-            }
+            test(SetupFixture(account, row, configured, calls, monitor))
         } finally {
+            instrumentation.removeMonitor(monitor)
             PostLoginSyncConfigurator.configureOverride = previous
+            WebHome.settingsChannelSupportedForTesting = null
+            WebHomeGateOverride.forceOff = false
             // Restore the fixture to the same route through which tearDown removes its profile.
             check(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.COMPLETE))
         }
+    }
+
+    private fun assertNothingConfigured(f: SetupFixture) {
+        assertEquals(0, f.calls.get())
+        assertEquals(PostLoginSetupState.ACCOUNT_CREATED, AccountSettings.setupState(manager, f.account, true))
+        assertEquals(true, WebHome.choice(context, f.row))
+        assertFalse(SystemSyncPolicy(context).hasManagedModes(f.account))
+    }
+
+    private fun assertSetupDialog(failed: Boolean) {
+        val notice = context.getString(R.string.web_home_setup_keep_android_notice)
+        val message = if (failed) context.getString(R.string.web_home_setup_page_failed) + "\n\n" + notice else notice
+        onView(withText(message)).inRoot(isDialog()).check(matches(isDisplayed()))
+    }
+
+    private fun setupPage(f: SetupFixture): WebAppActivity {
+        val page = checkNotNull(f.monitor.waitForActivityWithTimeout(15_000) as? WebAppActivity) { "the setup page did not open" }
+        await("the bundled setup document") { true.takeIf { evaluateIn(page, "document.title") == "fixture setup" } }
+        return page
+    }
+
+    private fun saveOnSetupPage(f: SetupFixture, page: WebAppActivity) {
+        // Admission waits for the verified document; the save is idempotent for the same choice.
+        // A saved choice closes the page and destroys its WebView straight after the reply, so the
+        // reply can be gone before it is read: then the closed page and the durable choice count.
+        await("the setup page to save the choice") {
+            setupReply(page, "saveSetupModes", SETUP_MODES)?.takeIf { it.optBoolean("ok") }
+                ?: true.takeIf { onMain { page.isFinishing || page.isDestroyed } &&
+                    SystemSyncPolicy(context).hasManagedModes(f.account) }
+        }
+    }
+
+    private fun setupReply(page: WebAppActivity, operation: String, args: String): JSONObject? {
+        val id = UUID.randomUUID().toString()
+        val raw = settingsMessage(id, operation, args)
+        val posted = evaluateIn(page, """
+            (() => {
+                const port = window.silentSuiteAndroidSettings
+                if (!port) return false
+                window.fixtureSettingsReplies ||= {}
+                port.onmessage = event => { window.fixtureSettingsReplies[JSON.parse(event.data).id] = event.data }
+                port.postMessage(${JSONObject.quote(raw)})
+                return true
+            })()
+        """.trimIndent())
+        if (posted != true) return null
+        val deadline = SystemClock.uptimeMillis() + 5_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            (evaluateIn(page, "window.fixtureSettingsReplies?.[${JSONObject.quote(id)}]") as? String)?.let { return JSONObject(it) }
+            SystemClock.sleep(100)
+        }
+        return null
+    }
+
+    private fun evaluateIn(page: WebAppActivity, script: String): Any? {
+        val answered = CountDownLatch(1)
+        val answer = AtomicReference<String?>()
+        val present = onMain {
+            page.webViewForTesting?.evaluateJavascript(script) { value ->
+                answer.set(value ?: "null")
+                answered.countDown()
+            } != null
+        }
+        if (!present || !answered.await(5, TimeUnit.SECONDS)) return null
+        return decode(answer.get()!!)
     }
 
     @Test
@@ -2056,9 +2453,13 @@ class WebAppActivityRuntimeTest {
                 }
                 try {
                     assertEquals(account, dashboard.intent.getParcelableExtra<Account>(AccountActivity.EXTRA_ACCOUNT))
-                    assertCalendarChoiceActions()
+                    // The one device sign-out question of this exact row; Cancel keeps everything.
+                    onView(withText(R.string.account_delete_confirmation_title)).inRoot(isDialog()).check { view, missing ->
+                        if (missing != null) throw missing
+                        assertTrue(view.isShown)
+                    }
                     assertTrue(onMain { WebCalendar.get().enabledProfile(identity(sibling)) != null })
-                    onView(withId(R.id.web_calendar_choice_keep)).inRoot(isDialog()).perform(click())
+                    onView(withText(android.R.string.cancel)).inRoot(isDialog()).perform(click())
                     assertTrue(onMain { WebCalendar.get().enabledProfile(identity(account)) != null })
                     assertTrue(account in manager.getAccountsByType(App.accountType))
                 } finally {
@@ -3242,6 +3643,7 @@ class WebAppActivityRuntimeTest {
         const val START_TITLE = "fixture start"
         const val SECOND_TITLE = "fixture second"
         const val SETTINGS_TITLE = "fixture settings"
+        const val SETUP_MODES = """{"calendar":"webOnly","contacts":"androidOnly","tasks":"androidOnly"}"""
         const val NOT_FOUND_TITLE = "fixture not found"
         const val NEEDS_ACCOUNT = "These screens require a hosted SilentSuite account."
         const val NEEDS_NEWER_WEBVIEW = "This screen needs a newer Android System WebView."

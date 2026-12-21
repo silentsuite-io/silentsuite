@@ -34,7 +34,11 @@ internal class WebSettingsChannel(
     private val row: ExactAccountIdentity,
     private val currentRow: () -> Boolean,
     private val actions: WebSettingsActions,
+    /** The first-open choice: admits only [SETUP_PATH] and only [Operation.saveSetupModes]. */
+    private val setup: Boolean = false,
 ) {
+    private val protectedPaths = if (setup) setOf(SETUP_PATH) else appPaths
+
     private data class Proof(val load: Long, val path: String, val marker: String)
 
     // Resource interception is on a background thread. Invalidate admission as soon as a
@@ -48,6 +52,7 @@ internal class WebSettingsChannel(
     private var resumed = false
     private var closed = false
     private var contactsWriterObserver: Job? = null
+    private var adoptedLoad = -1L
 
     fun register(scope: CoroutineScope) {
         WebViewCompat.addWebMessageListener(view, WebSettingsProtocol.BRIDGE, setOf(bundle.originUrl)) {
@@ -151,6 +156,10 @@ internal class WebSettingsChannel(
         resumed = true
         actions.resume()
         refresh()
+        // Sync first, chosen on the native sign-out question: the page syncs and asks again.
+        val document = committed ?: return
+        if (admitted(document) && DeviceSignOut.takeSyncFirst(row, actions.profileName))
+            view.evaluateJavascript("window.dispatchEvent(new Event('devicesignoutsync'))", null)
     }
 
     fun pause() {
@@ -175,7 +184,10 @@ internal class WebSettingsChannel(
 
     private fun refresh() {
         val document = committed ?: return
-        if (admitted(document))
+        // The start page too: its one session adoption is refused until the document is verified and the
+        // Activity resumed (for example after the notification permission prompt), so it asks again on focus.
+        if (admitted(document) || (!closed && resumed && loads.get() == document.load &&
+                path(view.url) == bundle.startPath && isShippedPage(view.url, documentPaths) && currentRow()))
             view.evaluateJavascript("window.dispatchEvent(new Event('focus'))", null)
     }
 
@@ -183,12 +195,38 @@ internal class WebSettingsChannel(
         if (closed) return
         val (id, request) = raw?.let(WebSettingsProtocol::decode) ?: return
         val document = committed
+        // Checked before every other path, including the reminder teardown below.
+        if (setup) {
+            if (request?.operation != Operation.saveSetupModes || document == null || !admitted(document) ||
+                path(view.url) != SETUP_PATH) {
+                send(reply, id, error = Error.UNAVAILABLE)
+                return
+            }
+            // A saved choice ends the pending setup, so admission is false by the time the reply is
+            // ready. Answer the same verified document anyway; Android then closes the page.
+            actions.run(row, request, false, { admitted(document) }) { result, error ->
+                if (!closed && committed === document && loads.get() == document.load) send(reply, id, result, error)
+            }
+            return
+        }
         // A logout message can reach Android just after the client switched back to login.
         // This path can only destroy the sending profile's schedule, never publish or read it.
         if (request?.operation == Operation.revokeReminders && document != null &&
             loads.get() == document.load && isShippedPage(view.url, documentPaths) && currentRow()) {
             actions.revokeReminders(row)
             send(reply, id)
+            return
+        }
+        // An empty web home asks once per verified sign-in document for the account's own session.
+        // See SharedSessionRows.allowsAdopt; this never replaces a session the page holds.
+        if (request?.operation == Operation.adoptSession) {
+            val load = document?.load
+            val session = if (load != null && resumed && loads.get() == load && adoptedLoad != load &&
+                path(view.url) == bundle.startPath && isShippedPage(view.url, documentPaths) && currentRow())
+                actions.adoptSession(row) else null
+            if (session == null || load == null) return send(reply, id, error = Error.UNAVAILABLE)
+            adoptedLoad = load
+            send(reply, id, JSONObject().put("session", session))
             return
         }
         val route = path(view.url)
@@ -256,7 +294,7 @@ internal class WebSettingsChannel(
 
     // Login swaps to an app route in the same document. Its verified HTML can establish
     // provenance, while admitted() still requires a protected live route for every command.
-    private val documentPaths = protectedPaths + bundle.startPath
+    private val documentPaths = if (setup) protectedPaths else protectedPaths + bundle.startPath
 
     companion object {
         @Volatile
@@ -268,6 +306,7 @@ internal class WebSettingsChannel(
 
         private val settingsPaths = setOf("/settings/", "/settings/account/", "/settings/security/",
             "/settings/sharing/", "/settings/experimental/", "/settings/android/")
-        private val protectedPaths = settingsPaths + setOf("/calendar/", "/tasks/", "/contacts/", "/notes/")
+        private val appPaths = settingsPaths + setOf("/calendar/", "/tasks/", "/contacts/", "/notes/")
+        const val SETUP_PATH = "/setup/"
     }
 }

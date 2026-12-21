@@ -11,6 +11,9 @@
 # process that made it: a slot minted in one process is refused in the next. Its steps have their
 # own test class, output and exact inventory, run before the registry's, and end with a cleanup step.
 #
+# An interrupted device sign-out of the web home runs first, with its own class, output and inventory: each
+# step ends its process, and the next real app start must ask again or finish only the cleanup.
+#
 # Last, the app upgrade migrations get their own in-place reinstall of the same APK: an older app
 # version is stored, the APK is installed over the existing data, and the first app process after it
 # must find the migration done (own class, output and inventory). They run after the registry steps
@@ -32,16 +35,19 @@ notes_output="app/build/outputs/androidTest-results/notes-removal-process-bounda
 upgrade_class="io.silentsuite.sync.AppUpgradeProcessBoundaryRuntimeTest"
 upgrade_output="app/build/outputs/androidTest-results/app-upgrade-boundary"
 web_calendar_class="io.silentsuite.sync.ui.webapp.WebCalendarProcessBoundaryRuntimeTest"
+device_class="io.silentsuite.sync.ui.webapp.DeviceSignOutProcessBoundaryRuntimeTest"
+device_output="app/build/outputs/androidTest-results/device-sign-out-process-boundary"
 
 command -v timeout >/dev/null 2>&1
-rm -rf -- "${output}" "${notes_output}" "${upgrade_output}"
-mkdir -p -- "${output}" "${notes_output}" "${upgrade_output}"
+rm -rf -- "${output}" "${notes_output}" "${upgrade_output}" "${device_output}"
+mkdir -p -- "${output}" "${notes_output}" "${upgrade_output}" "${device_output}"
 
 # The inventories are written on every exit path, so an early failure is recorded, not absent.
 write_inventory() {
   status=$?
   trap - EXIT
   python3 "${script_dir}/check-notes-removal-process-boundary.py" "${notes_output}" "${api_level}" || status=1
+  python3 "${script_dir}/check-device-sign-out-process-boundary.py" "${device_output}" "${api_level}" || status=1
   python3 "${script_dir}/check-app-upgrade-boundary.py" "${upgrade_output}" "${api_level}" || status=1
   python3 "${script_dir}/check-registry-process-boundary.py" "${output}" "${api_level}" || status=1
   exit "${status}"
@@ -103,13 +109,33 @@ run_notes_step() {
 # checker. A failure there fails the lane through the inventory, never the steps after it.
 run_upgrade_step() {
   local step="$1" method="$2" command_status=0
+  shift 2
   terminate_app_process || command_status=$?
   timeout --signal=TERM --kill-after=10s 300s \
     adb shell am instrument -w -r \
-      -e class "${upgrade_class}#${method}" \
+      -e class "${upgrade_class}#${method}" "$@" \
       "${component}" > "${upgrade_output}/${step}.txt" 2>&1 || command_status=$?
   printf '%s\n' "${command_status}" > "${upgrade_output}/${step}.exit"
+  # The transcripts are not uploaded: a failure's message and first frames go to the job log.
+  tr -d '\r' < "${upgrade_output}/${step}.txt" | sed -n '/^INSTRUMENTATION_STATUS: stack=/,+12p'
   tr -d '\r' < "${upgrade_output}/${step}.txt" | tail -n 5
+}
+
+# A device sign-out step: its own terminated app process, recorded for its own checker. A failure fails the
+# lane through the inventory and never stops the steps after it.
+run_device_step() {
+  local step="$1" method="$2" command_status=0
+  terminate_app_process || command_status=$?
+  timeout --signal=TERM --kill-after=10s 300s \
+    adb shell am instrument -w -r \
+      -e class "${device_class}#${method}" \
+      "${component}" > "${device_output}/${step}.txt" 2>&1 || command_status=$?
+  printf '%s\n' "${command_status}" > "${device_output}/${step}.exit"
+  tr -d '\r' < "${device_output}/${step}.txt" | tail -n 5
+  # The step transcripts are not uploaded: print a failure's stack into the job log.
+  if [ "${command_status}" != 0 ] || grep -q 'FAILURES!!!' "${device_output}/${step}.txt"; then
+    tr -d '\r' < "${device_output}/${step}.txt" | grep -A 25 -m 1 'INSTRUMENTATION_STATUS: stack=' || true
+  fi
 }
 
 install_times() {
@@ -140,6 +166,25 @@ PY
     return 1
   fi
 }
+
+# An interrupted device sign-out asks again or finishes only its cleanup, across real app starts.
+run_device_step step01 killAfterMarkerBeforeRemoval
+run_device_step step02 nextStartKeepsRowAndMarkerAndForgetsTheWebPart
+run_device_step step03 killAfterRemovalBeforeProfileWipe
+run_device_step step04 nextStartFinishesCleanupOnlyForTheExactGeneration
+run_device_step step05 sameNameReplacementAfterKillIsNeverTouched
+run_device_step step06 authenticatorAllowanceInOneProcessNeverRevokesFromAnother
+run_device_step step07 killAfterNotesClearBeforeRemoval
+run_device_step step08 nextStartKeepsTheRowAndTheNotesClearingMarker
+run_device_step step09 killAfterProfileDeleteBeforeCleanup
+run_device_step step10 nextStartFinishesCleanupWithoutWipingAgain
+run_device_step step11 laterColdStartSeesProfileGoneAndDropsTheRecord
+# A server sign-out retry: none on a normal start, and a stored one survives a killed process.
+run_device_step step12 normalStartKeepsNoServerSignOutRetry
+run_device_step step13 explicitRemovalAgainstAClosedPortStoresTheRetry
+run_device_step step14 retryRecordsWrittenThenKilled
+run_device_step step15 nextStartSendsOnlyTheRemovedGenerationsCredential
+run_device_step step16 refusedRemovalAndA401LeaveNoRetry
 
 # The profile writer leaves an unanswered choice and a separate confirmed deletion.
 # The following processes run the real Application startup sweeper.
@@ -197,15 +242,16 @@ sleep 2
 timeout --signal=TERM --kill-after=10s 300s adb install -r "${apk}" | tr -d '\r' | grep -Fx Success
 run_checked_step "${linked_class}" "${linked_method}" -e linkedDiscoveryPhase read
 
-# Last: a value no decoder accepts is seeded and must still be unreadable and unchanged after a
-# restart. It runs after every other step so no later writer can inherit that state.
-run_step malformed-write writerSeedsMalformedRegistryValue
-run_step malformed-read readerKeepsMalformedRegistryUnreadableAndUntouchedInFreshProcess
-
 # App upgrade: an old stored version and an account, the calendar and contacts permissions revoked, an
 # in-place reinstall, the first process after it, then the permissions granted and a fresh process.
 run_upgrade_step tester-seed seedsAnIndependentWebNotesTesterProfileBeforeReinstall
-run_upgrade_step seed seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade
+# Background refresh: a web-home row with an offline copy and a stored reminder schedule. This APK has no web
+# bundle, and a start without one keeps the profile and drops the schedule, so the refresh steps and every app
+# process between them get the fixture bundle before Application.onCreate, as a released build has the real one.
+# Before the old-version seed: an app start after it with the permissions granted would finish the migration.
+bundle_at_start=(-e webFixtureBundleAtStart true)
+run_upgrade_step refresh-seed seedsABackgroundRefreshRowWithAnOfflineCopyAndAReminderScheduleBeforeReinstall "${bundle_at_start[@]}"
+run_upgrade_step seed seedsAnOldAppVersionAndAnAccountBeforeTheUpgrade "${bundle_at_start[@]}"
 upgrade_permissions="android.permission.READ_CALENDAR android.permission.WRITE_CALENDAR android.permission.READ_CONTACTS android.permission.WRITE_CONTACTS"
 # Granted first, so the revoke starts from a known state on every API level.
 set_upgrade_permissions() {
@@ -225,12 +271,19 @@ sleep 2
 timeout --signal=TERM --kill-after=10s 300s adb install -r "${apk}" > "${upgrade_output}/upgrade-install.txt" 2>&1 || upgrade_status=$?
 printf '%s\n' "${upgrade_status}" > "${upgrade_output}/upgrade-install.exit"
 install_times > "${upgrade_output}/upgrade-after.txt"
-run_upgrade_step revoked withoutCalendarAndContactsPermissionsTheAppStartsAndKeepsTheOldVersion
+run_upgrade_step revoked withoutCalendarAndContactsPermissionsTheAppStartsAndKeepsTheOldVersion "${bundle_at_start[@]}"
 permission_status=0
 set_upgrade_permissions grant > "${upgrade_output}/grant.txt" 2>&1 || permission_status=$?
 printf '%s\n' "${permission_status}" > "${upgrade_output}/grant.exit"
-run_upgrade_step check afterTheGrantTheUpgradeMigrationCompletesInAFreshProcess
+run_upgrade_step check afterTheGrantTheUpgradeMigrationCompletesInAFreshProcess "${bundle_at_start[@]}"
+run_upgrade_step refresh-check afterTheUpgradeTheOfflineCopyAndScheduleRemainAndBackgroundRefreshRunsWithoutLosingThem "${bundle_at_start[@]}"
 run_upgrade_step tester-check theTesterProfileKeepsWebNotesCustodyDuringAReinstallWithoutTheBundle
+
+# Last: a value no decoder accepts is seeded and must still be unreadable and unchanged after a
+# restart. It runs after every other step, the app upgrade ones included, so no later step inherits
+# that state: with it every app start fails the post-login bootstrap closed and opens no web home.
+run_step malformed-write writerSeedsMalformedRegistryValue
+run_step malformed-read readerKeepsMalformedRegistryUnreadableAndUntouchedInFreshProcess
 
 
 # API 35 additionally uses an actual predecessor code tree. Its APK shares this job's test signer.

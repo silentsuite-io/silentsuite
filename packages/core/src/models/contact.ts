@@ -153,34 +153,6 @@ export function deserializeContact(content: string): Contact {
   return fromVCard(content);
 }
 
-/**
- * Get 1-2 letter initials from a contact's name.
- */
-export function getContactInitials(contact: Contact): string {
-  const { given, family } = contact.name;
-
-  if (given && family) {
-    return `${given[0]}${family[0]}`.toUpperCase();
-  }
-  if (given) {
-    return given[0]!.toUpperCase();
-  }
-  if (family) {
-    return family[0]!.toUpperCase();
-  }
-
-  // Fallback to displayName
-  const parts = contact.displayName.trim().split(/\s+/);
-  if (parts.length >= 2) {
-    return `${parts[0]![0]}${parts[parts.length - 1]![0]}`.toUpperCase();
-  }
-  if (parts.length === 1 && parts[0]) {
-    return parts[0][0]!.toUpperCase();
-  }
-
-  return '?';
-}
-
 // ── Helpers ──
 
 function formatRevTimestamp(date: Date): string {

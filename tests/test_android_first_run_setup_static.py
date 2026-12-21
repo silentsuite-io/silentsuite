@@ -481,7 +481,8 @@ def test_setup_durable_evidence_contains_no_secrets_or_secret_extras():
 
 
 def test_creation_coordinator_and_authenticator_delivery_boundaries_are_retained():
-    create = source(SETUP / "CreateAccountFragment.kt")
+    # Native login and the web sign-in share the row creation seams.
+    create = source(SETUP / "CreateAccountFragment.kt") + source(SETUP / "AccountRowCreation.kt")
     login = source(SETUP / "LoginActivity.kt")
     setup = source(SETUP / "PostLoginSetupActivity.kt")
     orchestrator = source(SETUP / "PostLoginSetupOrchestrator.kt")

@@ -344,16 +344,26 @@ class LocalCalendar private constructor(
      * Removes this calendar's events whose UID is not the generated birthday form, with their exception
      * rows, for the active Birthdays calendar, which presents contact birthdays only. Its local changes
      * are never uploaded and the server keeps every item, so nothing is lost. Returns how many were removed.
+     *
+     * A locally changed row whose file name [restores] stays: the same sync puts the server's birthday back
+     * over the change, so another app that changes a birthday's UID to another value does not remove it from
+     * the phone. One whose UID another app cleared is still deleted later in the sync. Any
+     * other changed row is still removed here, since restoring it would fail without its server copy.
      */
     @Throws(CalendarStorageException::class)
-    fun removeNonGeneratedEvents(): Int {
+    fun removeNonGeneratedEvents(restores: (fileName: String) -> Boolean): Int {
         val ids = try {
-            provider.query(syncAdapterURI(Events.CONTENT_URI), arrayOf(Events._ID, COLUMN_UID),
+            provider.query(syncAdapterURI(Events.CONTENT_URI), arrayOf(Events._ID, COLUMN_UID, Events._SYNC_ID, Events.DIRTY, LocalEvent.COLUMN_UPLOAD),
                     "${Events.CALENDAR_ID}=? AND ${Events.ORIGINAL_ID} IS NULL", arrayOf(id.toString()), null)?.use { cursor ->
                 val found = mutableListOf<Long>()
-                while (cursor.moveToNext())
-                    if (!BirthdayCalendar.isGeneratedUid(cursor.getString(1)))
-                        found += cursor.getLong(0)
+                while (cursor.moveToNext()) {
+                    if (BirthdayCalendar.isGeneratedUid(cursor.getString(1)))
+                        continue
+                    val fileName = cursor.getString(2)
+                    if (fileName != null && isPendingUpload(cursor.getInt(3) != 0, cursor.getString(4)) && restores(fileName))
+                        continue
+                    found += cursor.getLong(0)
+                }
                 found
             } ?: throw CalendarStorageException("Couldn't read the calendar's events")
         } catch (e: RemoteException) {

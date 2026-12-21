@@ -31,7 +31,7 @@ export DOCKER_CONFIG="$work/docker-config"
 mkdir -m 700 "$DOCKER_CONFIG" "$work/state" "$work/probe"
 project=""
 compose=""
-port=30634
+port=30684
 
 down() {
   if [ -n "$project" ] && [ -f "$compose" ]; then

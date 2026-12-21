@@ -1,11 +1,7 @@
 'use client'
 
 import { MICROSOFT_IMPORT_CLIENT_ID } from '@/app/lib/config'
-import ProviderImportButton, { providerImportEnabled, type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
-
-export function microsoftImportEnabled(clientId: string | undefined = MICROSOFT_IMPORT_CLIENT_ID): boolean {
-  return providerImportEnabled(clientId)
-}
+import ProviderImportButton, { type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
 
 /** Where a user removes the permission: personal Microsoft accounts, and work or school accounts. */
 export const MICROSOFT_PERSONAL_CONSENT_URL = 'https://account.live.com/consent/Manage'

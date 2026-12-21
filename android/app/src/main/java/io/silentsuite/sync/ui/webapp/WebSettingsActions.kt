@@ -76,8 +76,12 @@ internal class WebSettingsActions(
         fun valid() = clock() - issued < 60_000L && allowed()
     }
 
+    val profileName get() = profile
     private val reminders = ReminderBridge(activity, profile)
     fun invalidateReminders() = reminders.invalidate()
+    /** The account's session for its own empty web home, or null. Shared rows only. */
+    fun adoptSession(row: ExactAccountIdentity): String? = sharedRowSession(activity, row)
+
     fun revokeReminders(row: ExactAccountIdentity) {
         reminders.invalidate()
         ReminderDelivery.disable(activity.applicationContext, ReminderDelivery.Owner(row, profile))
@@ -185,6 +189,16 @@ internal class WebSettingsActions(
                 Operation.openExactAlarms -> done(android.os.Build.VERSION.SDK_INT >= 31 &&
                     open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${activity.packageName}"))))
                 Operation.revokeReminders -> unavailable() // Only WebSettingsChannel admits the teardown path.
+                Operation.saveSetupModes -> {
+                    val modes = SystemSyncPolicy.Type.entries.associateWith { type ->
+                        if (request.string(type.name.lowercase()) == "androidOnly") SystemSyncPolicy.Mode.ANDROID_ONLY
+                        else SystemSyncPolicy.Mode.WEB_ONLY
+                    }
+                    if (allowed() && policy.saveSetupModes(account, row.creationId, modes) == SystemSyncPolicy.Result.APPLIED) {
+                        done()
+                        activity.endSetup(WebAppActivity.SetupOutcome.SAVED)
+                    } else done(false)
+                }
                 Operation.readReminders, Operation.setReminders, Operation.beginReminders,
                 Operation.stageReminder, Operation.commitReminders ->
                     reminders.run(row, request, allowed, complete)
@@ -563,6 +577,9 @@ internal class WebSettingsActions(
                                     SystemSyncPolicy.Result.UNAVAILABLE, SystemSyncPolicy.Result.STALE -> false
                                 }
                             }
+                            // Background refresh follows the account's interval: a job for the new one
+                            // now, or none for manual sync, not only at the next home resume.
+                            if (confirmed) BackgroundRefresh.schedule(activity.applicationContext)
                             if (allowed()) done(confirmed)
                         }
                         return
@@ -572,21 +589,26 @@ internal class WebSettingsActions(
                         .filter { settings.getSyncInterval(it) != null }
                     if (authorities.isEmpty()) unavailable()
                     else {
-                        done(authorities.all { authority ->
+                        val confirmed = authorities.all { authority ->
                             if (!allowed()) false
                             else {
                                 if (settings.getSyncInterval(authority) != seconds)
                                     settings.setSyncInterval(authority, seconds)
                                 settings.getSyncInterval(authority) == seconds
                             }
-                        })
+                        }
+                        if (confirmed) BackgroundRefresh.schedule(activity.applicationContext)
+                        done(confirmed)
                     }
                 }
                 WebSettingsProtocol.Operation.setSyncWifiOnly -> {
                     val settings = AccountSettings(activity, account)
                     settings.setSyncWiFiOnly(request.enabled)
+                    BackgroundRefresh.schedule(activity.applicationContext)
                     done(settings.syncWifiOnly == request.enabled)
                 }
+                WebSettingsProtocol.Operation.setBackgroundRefresh ->
+                    done(BackgroundRefresh.set(activity.applicationContext, request.enabled))
                 WebSettingsProtocol.Operation.clearLegacyWifiNetwork -> {
                     val settings = AccountSettings(activity, account)
                     val before = settings.syncWifiOnlySSID
@@ -678,8 +700,20 @@ internal class WebSettingsActions(
                     }
                 WebSettingsProtocol.Operation.openSchedulingDiagnostics -> done(open(DebugInfoActivity.newSchedulingIntent(activity)))
                 WebSettingsProtocol.Operation.openDebugInfo -> done(open(DebugInfoActivity.newWebSettingsIntent(activity)))
-                WebSettingsProtocol.Operation.reviewRemoveAccount ->
-                    done(open(AccountActivity.webSettingsIntent(activity, row, AccountActivity.WebSettingsDestination.REMOVAL)))
+                // Both open the one native sign-out question. Nothing the page sends can remove anything: only
+                // the tap on that native screen can. The old entry has no count, so its count is unknown.
+                WebSettingsProtocol.Operation.reviewRemoveAccount, WebSettingsProtocol.Operation.reviewDeviceSignOut -> {
+                    val count = (request.args["webCount"] as? Long)?.takeIf { it in 0L..1_000_000L }
+                    val opened = DeviceSignOut.open(activity, DeviceSignOut.Review(row, profile, count, request.args["webToken"] as? String))
+                    if (opened) openingNativeScreen = true
+                    done(opened)
+                }
+                WebSettingsProtocol.Operation.awaitDeviceSync -> activity.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) { DeviceSignOut.awaitSyncs(activity, row) }
+                    complete(null, null)
+                }
+                // Answered by the channel before admission, on the sign-in document only.
+                WebSettingsProtocol.Operation.adoptSession -> unavailable()
             }
         } catch (_: Exception) {
             done(false)
@@ -792,6 +826,7 @@ internal class WebSettingsActions(
             }
             .put("syncInterval", interval?.takeIf { it in WebSettingsProtocol.intervals } ?: AccountSettings.SYNC_INTERVAL_MANUALLY)
             .put("syncWifiOnly", settings.syncWifiOnly)
+            .put("backgroundRefresh", BackgroundRefresh.enabled(activity))
             .put("hasLegacyWifiNetwork", settings.syncWifiOnlySSID != null)
             .put("canRecoverDeletedContacts", bound && !settings.etebaseSession.isNullOrBlank())
             .put("hasUnsyncedNotes", hasUnsyncedNotes)
@@ -872,3 +907,26 @@ internal class WebSettingsActions(
             }
     }
 }
+
+/** Fits the Settings channel's reply limit with room for the envelope. */
+/**
+ * The shared session a web sign-in row holds, for a view whose profile is already bound to that exact
+ * row (the web home's channel, or the probe host), or null. Shared rows only.
+ */
+internal fun sharedRowSession(context: android.content.Context, row: ExactAccountIdentity): String? = runCatching {
+    val manager = AccountManager.get(context)
+    val account = android.accounts.Account(row.name, row.type)
+    val evidence = io.silentsuite.sync.ui.setup.SharedSessionRows.Evidence(
+        manager.getUserData(account, AccountSettings.KEY_CREATION_ID), row.creationId,
+        AccountSettings.setupState(manager, account,
+            io.silentsuite.sync.ui.setup.PostLoginSetupMigration.isBootstrapped(context)),
+        manager.getUserData(account, AccountSettings.KEY_SESSION_SHARED),
+        AccountSettings.webHomeChoice(manager, account, row.creationId),
+    )
+    // The caller has already bound its view's profile to the exact row.
+    if (!io.silentsuite.sync.ui.setup.SharedSessionRows.allowsAdopt(evidence, profileBoundToRow = true, pageHasSession = false))
+        return@runCatching null
+    manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.takeIf { it.length <= ADOPT_SESSION_CHARS }
+}.getOrNull()
+
+private const val ADOPT_SESSION_CHARS = 7000

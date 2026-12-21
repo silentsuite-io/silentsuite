@@ -811,6 +811,31 @@ export async function getAll(guard?: OfflineQueueAccountGuard): Promise<QueueEnt
 }
 
 /**
+ * The queue as the Android Background refresh document sees it: one read-only transaction that
+ * neither purges nor migrates anything, so the open app later finds the store exactly as it left
+ * it. Legacy plaintext rows that `getAll` would purge are returned unchanged; to the page consumer
+ * they are pending work, so the rows they name stay protected.
+ */
+export async function readQueueProjection(guard: OfflineQueueAccountGuard): Promise<QueueEntry[]> {
+  assertGuard(guard)
+  const db = await openDB()
+  assertGuard(guard)
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly')
+    failOnStorageError(tx, reject)
+    const request = tx.objectStore(STORE_NAME).getAll()
+    let entries: QueueEntry[] = []
+    request.onsuccess = () => {
+      entries = (request.result as QueueEntry[])
+        .filter((entry) => !isSessionEndedRecord(entry) && entry.accountFingerprint === guard.accountFingerprint)
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    }
+    request.onerror = () => reject(request.error)
+    tx.oncomplete = () => resolve(entries)
+  })
+}
+
+/**
  * A legacy content-free note or contact update (#744 §12). Its body exists only in
  * the display cache, so it cannot be verified: it is never sent automatically, it
  * pauses writes to its item, and only an explicit Dismiss removes it. Creates,

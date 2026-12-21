@@ -28,7 +28,7 @@ function waitForPort(port, timeoutMs = 120000) {
   })
 }
 
-function syncServer({ name, port, hosts, cors, work, python, ca, machineKey, control }) {
+function syncServer({ name, port, hosts, cors, work, python, ca, machineKey, control, webApp }) {
   const dir = path.join(work, `sync-${name}`)
   for (const sub of ['media', 'static']) mkdirSync(path.join(dir, sub), { recursive: true })
   writeFileSync(path.join(dir, 'etebase-server.ini'), [
@@ -44,6 +44,11 @@ function syncServer({ name, port, hosts, cors, work, python, ca, machineKey, con
     ...process.env,
     ETEBASE_EASY_CONFIG_PATH: path.join(dir, 'etebase-server.ini'),
     ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY: machineKey,
+    ...(webApp && {
+      ETEBASE_MFA_ENCRYPTION_KEY: randomBytes(32).toString('base64url'),
+      ETEBASE_MFA_ENROLLMENT_ENABLED: 'true',
+      ETEBASE_WEBAUTHN_ORIGIN: WEB_ORIGIN,
+    }),
     CORS_ALLOWED_ORIGINS: cors,
     PYTHONDONTWRITEBYTECODE: '1',
     PYTHONPATH: [here, serverDir].join(path.delimiter),
@@ -57,7 +62,7 @@ function syncServer({ name, port, hosts, cors, work, python, ca, machineKey, con
   { cwd: serverDir, env, stdio: ['ignore', 'inherit', 'inherit'] })
 }
 
-export async function startFixtures({ work, ca, python, bundle, browserBaseline = false }) {
+export async function startFixtures({ work, ca, python, bundle, browserBaseline = false, webApp = false }) {
   const logs = path.join(work, 'logs')
   mkdirSync(logs, { recursive: true })
   const billingState = path.join(work, 'billing-state.json')
@@ -78,8 +83,15 @@ export async function startFixtures({ work, ca, python, bundle, browserBaseline 
   try {
     setBilling('active')
     changePrincipal(false)
-    children.push(syncServer({ name: 'a', port: 8445, hosts: ['server.ss-fixture.test', 'hosted.ss-fixture.test'],
+    const hosts = ['server.ss-fixture.test', 'hosted.ss-fixture.test']
+    if (webApp) hosts.push(new URL(WEB_ORIGIN).hostname)
+    children.push(syncServer({ name: 'a', port: 8445, hosts, webApp,
       cors: [APP_ORIGIN, WEB_ORIGIN].join(','), work, python, ca, machineKey, control: syncState }))
+    if (webApp) {
+      children.push(spawn(process.execPath, [path.join(here, 'web-server.mjs'), ca], { stdio: 'inherit' }))
+      await Promise.all([8443, 8445].map(port => waitForPort(port)))
+      return { stop }
+    }
     children.push(syncServer({ name: 'b', port: 8447, hosts: ['appliance.ss-fixture.test'], cors: '',
       work, python, ca, machineKey, control: syncState }))
     children.push(spawn(process.execPath, [path.join(here, 'billing-fixture.mjs'),

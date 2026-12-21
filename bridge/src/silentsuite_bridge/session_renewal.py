@@ -35,11 +35,13 @@ import json
 import logging
 import os
 import threading
+import time
 from urllib.parse import urlsplit
 
 import msgpack
 
 from . import config, etebase_transport, scheduler_busy
+from .privacy_logging import bounded_exception_class
 from .tls import https_context
 
 logger = logging.getLogger("silentsuite-bridge.renewal")
@@ -47,6 +49,12 @@ logger = logging.getLogger("silentsuite-bridge.renewal")
 _AUTH_API = "/api/v1/authentication/"
 _TIMEOUT = 15
 _LOGOUT_TIMEOUT = 5
+# How long a sign-out waits for the server before it reports a pending retry.
+LOGOUT_WAIT = _LOGOUT_TIMEOUT + 1
+_RETRY_EVERY = 3600
+# An unconfirmed server sign-out is retried for 7 days, then its saved credential is
+# deleted unconfirmed (owner decision; the server's own expiry may be later).
+_PENDING_FOR = 7 * 24 * 3600
 _LOCK_WAIT = 45
 _MAX_REPLY = 64 * 1024
 
@@ -105,6 +113,28 @@ def with_session_token(stored, token):
     return wrap(packed)
 
 
+def _session_origin(server_url, stored):
+    """(server, relayed): where this session's requests go, before any proxy or relay port."""
+    prefix = etebase_transport._SESSION_PREFIX
+    if stored.startswith(prefix):
+        return json.loads(stored[len(prefix):])[0], True
+    base = _open(stored)[1].get("serverUrl")
+    return (base if isinstance(base, str) else server_url), False
+
+
+def _origin_route(server, relayed):
+    if relayed:
+        relay = etebase_transport._relay(server)
+        if relay is None:
+            raise ConnectionError("The Bridge mTLS server is no longer enrolled")
+        return relay[0], None
+    route = etebase_transport._plain_login_route(server)
+    if route is None:
+        # A proxy setup the relay cannot use: never bypass it with a direct connection.
+        raise ConnectionError("The configured proxy cannot carry Bridge session renewal")
+    return server, route[1]
+
+
 def _session_route(server_url, stored):
     """(API base, upstream proxy or None) for this session's renewal requests.
 
@@ -112,20 +142,7 @@ def _session_route(server_url, stored):
     local relay (which holds the client certificate), any other server directly
     or through the user's proxy, as the login relay reaches it.
     """
-    prefix = etebase_transport._SESSION_PREFIX
-    if stored.startswith(prefix):
-        original_url = json.loads(stored[len(prefix):])[0]
-        relay = etebase_transport._relay(original_url)
-        if relay is None:
-            raise ConnectionError("The Bridge mTLS server is no longer enrolled")
-        return relay[0], None
-    base = _open(stored)[1].get("serverUrl")
-    base = base if isinstance(base, str) else server_url
-    route = etebase_transport._plain_login_route(base)
-    if route is None:
-        # A proxy setup the relay cannot use: never bypass it with a direct connection.
-        raise ConnectionError("The configured proxy cannot carry Bridge session renewal")
-    return base, route[1]
+    return _origin_route(*_session_origin(server_url, stored))
 
 
 # --- Authentication requests ---------------------------------------------------
@@ -195,42 +212,161 @@ def _refresh(route, grant):
 
 
 def _logout(route, authorization):
+    """One logout request: "ended" (2xx), "credential_rejected" (401) or None (unconfirmed).
+
+    A 401 means only that the credential this Bridge held no longer works; it is
+    never reported as a revocation. A 401 from a proxy or auth gateway in front
+    of a self-hosted server reads the same (accepted).
+    """
     try:
-        _auth_call(route, "POST", "logout/", authorization, _LOGOUT_TIMEOUT)
-    except Exception:  # noqa: BLE001 - best effort; never log credentials or details
-        logger.warning("Could not sign out a Bridge session on the server")
+        status, _ = _auth_call(route, "POST", "logout/", authorization, _LOGOUT_TIMEOUT)
+    except Exception:  # noqa: BLE001 - never log credentials or details
+        logger.warning("Could not confirm a Bridge session sign-out on the server")
+        return None
+    if 200 <= status < 300:
+        return "ended"
+    if status == 401:
+        return "credential_rejected"
+    logger.warning("Could not confirm a Bridge session sign-out on the server (HTTP %s)", status)
+    return None
 
 
-def logout_on_server(server_url, stored, grant):
-    """Best-effort server logout of a signed-out session.
+def pending_logout(server_url, stored, grant, *, now=None):
+    """What a later server logout of this signed-out session needs, or None if nothing can be ended.
 
-    With the grant, so a copied grant dies too (it works even after the
-    session token expired); a session without a grant logs out with its token.
-    Runs in a short-lived non-daemon thread: local sign-out never waits on the
-    network, and a CLI process still sends it before exiting.
+    Only the origin and one credential: the grant where it may travel (so a
+    copied grant dies too, even after the token expired), else the token.
+    Never the saved session, which holds the account keys. An unreadable
+    session gives None and never blocks the local sign-out.
     """
     if not isinstance(stored, str):
         return None
     grant = grant if isinstance(grant, str) and grant else None
-    token = session_token(stored)
-    if grant is None and not token:
+    try:
+        # All of it guarded: a malformed session or URL must never block the local sign-out.
+        server, relayed = _session_origin(server_url, stored)
+        if not isinstance(server, str):
+            return None
+        token = session_token(stored)
+        if grant is not None and (relayed or etebase_transport.grant_route_ok(server)):
+            authorization = f"Refresh {grant}"
+        elif token:
+            # Remote plain http never carries the grant; the token logout still ends the session.
+            authorization = f"Token {token}"
+        else:
+            return None
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not read a signed-out Bridge session")
+        return None
+    now = time.time() if now is None else now
+    return {"server": server, "relay": relayed, "authorization": authorization, "until": int(now) + _PENDING_FOR}
+
+
+def _valid_pending(record, now):
+    return (
+        isinstance(record, dict)
+        and isinstance(record.get("server"), str)
+        and isinstance(record.get("relay"), bool)
+        and isinstance(record.get("authorization"), str)
+        and record["authorization"].startswith(("Refresh ", "Token "))
+        and type(record.get("until")) is int
+        # Further ahead than a new record can be: the clock moved back, or not ours.
+        and record["until"] <= now + _PENDING_FOR
+    )
+
+
+def _attempt(record):
+    try:
+        route = _origin_route(record["server"], record["relay"])
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not confirm a Bridge session sign-out on the server")
+        return None
+    return _logout(route, record["authorization"])
+
+
+def _drop_pending(creds_path, keys):
+    """Remove these saved sign-outs only; one another process already removed is fine."""
+    from .radicale.creds import CREDENTIALS_LOCK, Credentials
+
+    with CREDENTIALS_LOCK:
+        creds = Credentials(creds_path)
+        present = [key for key in keys if key in creds.pending_logouts()]
+        if present:
+            for key in present:
+                creds.remove_pending_logout(key)
+            creds.save()
+
+
+def logout_on_server(server_url, stored, grant, *, pending=None, creds_path=None):
+    """Server logout of a signed-out session: the thread (``outcome`` set once answered), or None.
+
+    ``pending`` is ``(id, record)`` from ``pending_logout``, already saved in
+    ``creds_path``. Its attempt runs in a daemon thread: the caller waits at
+    most ``LOGOUT_WAIT``, a stalled attempt never holds a CLI process open, and
+    the retry loop owns the rest. An answer, even a late one, removes that
+    record and no other. Without it, a best-effort attempt in a non-daemon
+    thread, so a CLI process still sends it before exiting.
+    """
+    record = pending[1] if pending is not None else pending_logout(server_url, stored, grant)
+    if record is None:
         return None
 
     def run():
-        try:
-            route = _session_route(server_url, stored)
-        except Exception:  # noqa: BLE001
-            logger.warning("Could not sign out a Bridge session on the server")
-            return
-        if grant is not None and etebase_transport.grant_route_ok(route[0]):
-            _logout(route, f"Refresh {grant}")
-        elif token:
-            # Remote plain http never carries the grant; the token logout still ends the session.
-            _logout(route, f"Token {token}")
+        outcome = _attempt(record)
+        if pending is not None and outcome is not None:
+            try:
+                _drop_pending(_creds_path(creds_path), [pending[0]])
+            except Exception as exc:  # noqa: BLE001 - the next retry pass gets the same answer
+                logger.warning("Could not clear a finished server sign-out (%s)", bounded_exception_class(exc))
+                # The record is still on disk: report it as pending, not as done.
+                outcome = None
+        # Published only once the record is gone (or there is none to keep).
+        thread.outcome = outcome
 
-    thread = threading.Thread(target=run, name="silentsuite-server-logout")
+    thread = threading.Thread(target=run, name="silentsuite-server-logout", daemon=pending is not None)
+    thread.outcome = None
     thread.start()
     return thread
+
+
+def retry_pending_logouts(creds_path=None, *, now=None):
+    """One pass over the saved unconfirmed sign-outs, read fresh (a CLI sign-out's too).
+
+    Expired or malformed records are dropped without a request; every other
+    record gets one attempt, and an answer removes it. A failing record never
+    stops the others.
+    """
+    from .radicale.creds import CREDENTIALS_LOCK, Credentials
+
+    path = _creds_path(creds_path)
+    with CREDENTIALS_LOCK:
+        pending = Credentials(path).pending_logouts()
+    now = time.time() if now is None else now
+    done = []
+    for key, record in pending.items():
+        try:
+            if not _valid_pending(record, now) or record["until"] <= now or _attempt(record) is not None:
+                done.append(key)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Server sign-out retry failed (%s)", bounded_exception_class(exc))
+    if done:
+        _drop_pending(path, done)
+
+
+def start_logout_retries(creds_path=None):
+    """Retry unconfirmed server sign-outs now, then hourly, until the returned event is set."""
+    stop = threading.Event()
+
+    def loop():
+        while not stop.is_set():
+            try:
+                retry_pending_logouts(creds_path)
+            except Exception as exc:  # noqa: BLE001 - a failed pass (busy or unreadable file) waits for the next
+                logger.warning("Server sign-out retry failed (%s)", bounded_exception_class(exc))
+            stop.wait(_RETRY_EVERY)
+
+    threading.Thread(target=loop, name="silentsuite-server-logout-retry", daemon=True).start()
+    return stop
 
 
 # --- Renewal ------------------------------------------------------------------

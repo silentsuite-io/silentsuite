@@ -6,6 +6,7 @@ import com.etebase.client.Collection
 import com.etebase.client.exceptions.EtebaseException
 import com.etebase.client.exceptions.UrlParseException
 import io.silentsuite.sync.log.Logger
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.FileOutputStream
@@ -350,12 +351,18 @@ class EtebaseLocalCache private constructor(context: Context, username: String) 
             httpClient: OkHttpClient,
             settings: AccountSettings,
             sessionOverride: String? = null,
+            /** Records client certificate alerts for a background attempt ([ClientCertificateAlerts.track]). */
+            alerts: ClientCertificateAlerts? = ClientCertificateAlerts.current(),
         ): Account {
             val url = settings.uri?.toString()
             val generation = if (HostedPlan.hosted(url))
                 settings.accountManager.getUserData(settings.account, AccountSettings.KEY_CREATION_ID) else null
             val observed = if (generation.isNullOrBlank()) httpClient else HostedPlan.forId(generation).observe(httpClient)
-            val http = SessionRenewal.client(context, settings, observed)
+            val renewed = SessionRenewal.client(context, settings, observed)
+            val http = alerts?.let {
+                val origin = url?.toHttpUrlOrNull()?.let(EtebaseClientCertificates::origin)
+                renewed.newBuilder().addInterceptor(it.interceptor(origin)).build()
+            } ?: renewed
             val client = EtebaseClientCertificates.client(context, http, url)
             // On first login AccountManager.setUserData hasn't always landed by the time
             // the next activity reads it back, so accept an in-memory override from the

@@ -114,11 +114,8 @@ class AccountAuthenticatorService: Service(), OnAccountsUpdateListener {
                 val allowed = WebCalendarRemoval.allowsSystemRemoval(context, account) {
                     NotesRemovalAnswer.allowedOnDevice(context, account)
                 }
-                // Removal from Android settings: end session renewal before the row goes (best effort).
-                if (allowed && account != null && account.type == io.silentsuite.sync.App.accountType) runCatching {
-                    AccountManager.get(context).getUserData(account, io.silentsuite.sync.AccountSettings.KEY_CREATION_ID)
-                        ?.let { io.silentsuite.sync.SessionRenewal.endSession(context, account, it) }
-                }
+                // Pause renewal during observation. An allowance alone must never log the account out.
+                if (allowed) io.silentsuite.sync.DepartingSession.allowedRemoval(context, account)
                 putBoolean(AccountManager.KEY_BOOLEAN_RESULT, allowed)
             }
     }

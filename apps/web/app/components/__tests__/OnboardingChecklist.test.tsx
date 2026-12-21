@@ -1,4 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
+import { recordImport } from '@/app/lib/onboarding-import'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
@@ -7,9 +9,17 @@ const state = vi.hoisted(() => ({
   tasks: [] as unknown[],
   readOnly: false,
   wide: false,
+  accountFingerprint: 'sample-a' as string | null,
+  epoch: 1,
   listeners: new Set<() => void>(),
 }))
 
+vi.mock('@/app/lib/account-epoch', () => ({
+  isCurrentAccountEpoch: (epoch: number) => epoch === state.epoch,
+}))
+vi.mock('@/app/stores/use-etebase-store', () => ({
+  useEtebaseStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }),
+}))
 vi.mock('@/app/stores/use-calendar-store', () => ({
   useCalendarStore: (selector: (value: { events: unknown[] }) => unknown) => selector({ events: state.events }),
 }))
@@ -28,6 +38,8 @@ import { OnboardingChecklist, OnboardingChecklistAt } from '../OnboardingCheckli
 describe('OnboardingChecklist', () => {
   beforeEach(() => {
     localStorage.clear()
+    state.accountFingerprint = 'sample-a'
+    state.epoch = 1
     state.events = []
     state.contacts = []
     state.tasks = []
@@ -38,7 +50,7 @@ describe('OnboardingChecklist', () => {
     render(<OnboardingChecklist />)
 
     expect(screen.getByText('0/3')).toBeInTheDocument()
-    expect(screen.queryByText('Get the mobile app')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Connect your phone or computer' })).toHaveAttribute('href', '/settings/mobile')
   })
 
   it('keeps checklist controls as separate interactive elements', () => {
@@ -61,48 +73,36 @@ describe('OnboardingChecklist', () => {
     expect(screen.queryByText('Get the mobile app')).not.toBeInTheDocument()
   })
 
-  it('preserves automatic completion for imported data', async () => {
+  it('ignores manual entries, legacy guesses and zero imports, and persists successful imports', () => {
+    localStorage.setItem('silentsuite-onboarding-checklist', JSON.stringify({ completed: ['import-calendar'] }))
     state.events = [{}]
     state.contacts = [{}]
     state.tasks = [{}]
-
+    const view = render(<OnboardingChecklist />)
+    act(() => recordImport(1, 'tasks', 0))
+    expect(screen.getByText('0/3')).toBeVisible()
+    act(() => recordImport(1, 'contacts', 1))
+    expect(screen.getByText('1/3')).toBeVisible()
+    view.unmount()
     render(<OnboardingChecklist />)
-
-    await waitFor(() => {
-      expect(screen.queryByText('Get started')).not.toBeInTheDocument()
-    })
+    expect(screen.getByText('1/3')).toBeVisible()
   })
 
-  it('combines imported data with legacy mobile completion during hydration', async () => {
-    localStorage.setItem(
-      'silentsuite-onboarding-checklist',
-      JSON.stringify({ dismissed: false, completed: ['download-app'] }),
-    )
-    state.events = [{}]
-    state.contacts = [{}]
-    state.tasks = [{}]
-
-    render(<OnboardingChecklist />)
-
-    await waitFor(() => {
-      expect(screen.queryByText('Get started')).not.toBeInTheDocument()
-    })
-  })
-
-  it('ignores malformed persisted completion without losing imported data', async () => {
-    localStorage.setItem(
-      'silentsuite-onboarding-checklist',
-      JSON.stringify({ dismissed: false, completed: {} }),
-    )
-    state.events = [{}]
-    state.contacts = [{}]
-    state.tasks = [{}]
-
-    render(<OnboardingChecklist />)
-
-    await waitFor(() => {
-      expect(screen.queryByText('Get started')).not.toBeInTheDocument()
-    })
+  it('isolates imports on logout and rejects callbacks from a previous account', () => {
+    recordImport(1, 'contacts', 1)
+    const view = render(<OnboardingChecklist />)
+    expect(screen.getByText('1/3')).toBeVisible()
+    state.epoch++
+    state.accountFingerprint = null
+    view.rerender(<OnboardingChecklist />)
+    expect(screen.getByText('0/3')).toBeVisible()
+    state.accountFingerprint = 'sample-b'
+    view.rerender(<OnboardingChecklist />)
+    act(() => recordImport(1, 'calendar', 1))
+    expect(screen.getByText('0/3')).toBeVisible()
+    act(() => recordImport(2, 'tasks', 1))
+    expect(screen.getByText('1/3')).toBeVisible()
+    expect(screen.getByText('Import your tasks')).toHaveClass('line-through')
   })
 
   it('stays hidden while the account is read-only, without dismissing it', () => {
@@ -111,7 +111,7 @@ describe('OnboardingChecklist', () => {
 
     expect(screen.queryByText('Get started')).not.toBeInTheDocument()
     expect(screen.queryByText('Import your calendar')).not.toBeInTheDocument()
-    expect(JSON.parse(localStorage.getItem('silentsuite-onboarding-checklist') ?? '{}').dismissed).toBe(false)
+    expect(localStorage.getItem('silentsuite-onboarding-checklist')).toBeNull()
 
     state.readOnly = false
     rendered.rerender(<OnboardingChecklist />)
@@ -137,6 +137,8 @@ describe('OnboardingChecklistAt', () => {
 
   beforeEach(() => {
     localStorage.clear()
+    state.accountFingerprint = 'sample-a'
+    state.epoch = 1
     state.events = []
     state.contacts = []
     state.tasks = []
@@ -191,9 +193,9 @@ describe('OnboardingChecklistAt', () => {
   })
 
   it('disappears on the phone once every step is done', async () => {
-    state.events = [{}]
-    state.contacts = [{}]
-    state.tasks = [{}]
+    recordImport(1, 'calendar', 1)
+    recordImport(1, 'tasks', 1)
+    recordImport(1, 'contacts', 1)
     renderBoth()
 
     await waitFor(() => {

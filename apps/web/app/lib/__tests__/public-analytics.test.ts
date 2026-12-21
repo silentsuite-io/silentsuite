@@ -8,7 +8,6 @@ import {
   buildSubscriptionManagementEntryPayload,
   canonicalizeCampaignParams,
   canonicalizeReferrer,
-  classifyReferrer,
   sanitizedSignupPageUrl,
 } from '../public-analytics'
 
@@ -69,16 +68,6 @@ describe('public analytics privacy contract', () => {
     expect(sanitizedSignupPageUrl('https://evil.test/signup/customer@example.com')).toBe(
       'https://app.silentsuite.io/signup',
     )
-  })
-
-  it('classifies the referrer without retaining its path', () => {
-    expect(classifyReferrer('https://github.com/silent-suite/silentsuite/issues/123?token=secret')).toBe(
-      'github',
-    )
-    expect(classifyReferrer('https://new.reddit.com/r/privacy/comments/1/opaque')).toBe('other')
-    expect(classifyReferrer('https://news.ycombinator.com/item?id=1')).toBe('other')
-    expect(classifyReferrer('https://evil.test/reset/user@example.com')).toBe('other')
-    expect(classifyReferrer('bad url')).toBeUndefined()
   })
 
   it('builds the exact identity-free signup pageview payload without custom properties', () => {

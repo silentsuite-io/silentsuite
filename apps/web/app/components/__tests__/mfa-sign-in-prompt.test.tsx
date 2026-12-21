@@ -65,3 +65,96 @@ describe('MfaSignInPrompt', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   })
 })
+
+describe('security key sign-in', () => {
+  const get = vi.fn()
+  const options = { publicKey: { challenge: '-_8', rpId: location.hostname, allowCredentials: [{ id: 'AQ', type: 'public-key' }] } }
+  const bytes = Uint8Array.of(1).buffer
+  const credential = { type: 'public-key', id: 'AQ', rawId: bytes, authenticatorAttachment: 'cross-platform',
+    response: { clientDataJSON: bytes, authenticatorData: bytes, signature: bytes, userHandle: null } }
+  const start = () => completeMfaLogin('https://server.test', { mfaToken: 'pending', methods: ['totp', 'recovery'] })
+  beforeEach(() => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('PublicKeyCredential', class {})
+    vi.stubGlobal('navigator', { credentials: { get: get.mockReset(), create: vi.fn() } })
+    localStorage.setItem('silentsuite-experimental-security-keys-v1', 'on')
+    renderPrompt()
+  })
+  afterEach(() => localStorage.clear())
+
+  it('only prompts on click, verifies a binary assertion without a code and returns the session', async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, options)).mockResolvedValueOnce(reply(200, LOGIN))
+    get.mockResolvedValueOnce(credential)
+    const login = start()
+    const button = await screen.findByText('Use a security key')
+    expect(get).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    await expect(login).resolves.toEqual(LOGIN)
+    const { publicKey } = get.mock.calls[0][0]
+    expect([...new Uint8Array(publicKey.challenge)]).toEqual([251, 255])
+    expect([...new Uint8Array(publicKey.allowCredentials[0].id)]).toEqual([1])
+    expect(fetchMock.mock.calls[0][0]).toMatch(/webauthn\/options\/$/)
+    expect(JSON.parse(new TextDecoder().decode(fetchMock.mock.calls[1][1].body))).toEqual({
+      mfaToken: 'pending', method: 'webauthn', assertion: expect.objectContaining({
+        id: 'AQ', rawId: 'AQ', authenticatorAttachment: 'cross-platform',
+        response: { clientDataJSON: 'AQ', authenticatorData: 'AQ', signature: 'AQ', userHandle: null },
+      }),
+    })
+  })
+
+  it('aborts on Back and ignores a late credential', async () => {
+    const pending = deferred<unknown>()
+    get.mockReturnValueOnce(pending.promise)
+    fetchMock.mockResolvedValueOnce(reply(200, options))
+    const login = start().catch(e => e)
+    fireEvent.click(await screen.findByText('Use a security key'))
+    fireEvent.click(screen.getByText('Back'))
+    expect((await login).name).toBe('MfaLoginCancelled')
+    expect(get.mock.calls[0][0].signal.aborted).toBe(true)
+    await act(async () => pending.resolve(credential))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps codes available after a refusal without sending the credential', async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, options)).mockResolvedValueOnce(reply(200, LOGIN))
+    get.mockRejectedValueOnce(new Error('private'))
+    const login = start()
+    fireEvent.click(await screen.findByText('Use a security key'))
+    expect(await screen.findByRole('alert')).not.toHaveTextContent('private')
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByText('Verify'))
+    await expect(login).resolves.toEqual(LOGIN)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([200, 404])('never stalls or resets typed input for late options (%i)', async status => {
+    const pending = deferred<Response>()
+    fetchMock.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(reply(200, LOGIN))
+    const login = start()
+    const field = await screen.findByLabelText(/6-digit code/)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    fireEvent.change(field, { target: { value: '123456' } })
+    await act(async () => pending.resolve(reply(status, options)))
+    expect(screen.queryByText('Use a security key')).toBeNull()
+    expect(field).toHaveValue('123456')
+    fireEvent.click(screen.getByText('Verify'))
+    await expect(login).resolves.toEqual(LOGIN)
+  })
+
+  it('lets a recovery code finish the pending login after an assertion rejection', async () => {
+    fetchMock.mockResolvedValueOnce(reply(200, options)).mockResolvedValueOnce(reply(401, { code: 'mfa_invalid_code' }))
+      .mockResolvedValueOnce(reply(200, options)).mockResolvedValueOnce(reply(200, LOGIN))
+    get.mockResolvedValueOnce(credential)
+    const login = start()
+    fireEvent.click(await screen.findByText('Use a security key'))
+    expect(await screen.findByRole('alert')).toHaveTextContent(en.TwoFactor.keyFailed)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3))
+    fireEvent.click(screen.getByText('Use a recovery code'))
+    fireEvent.change(screen.getByLabelText(/Enter one of your recovery/), { target: { value: 'backup' } })
+    fireEvent.click(screen.getByText('Verify'))
+    await expect(login).resolves.toEqual(LOGIN)
+    expect(JSON.parse(new TextDecoder().decode(fetchMock.mock.calls[3][1].body))).toEqual({
+      mfaToken: 'pending', method: 'recovery', code: 'BACKUP',
+    })
+  })
+})

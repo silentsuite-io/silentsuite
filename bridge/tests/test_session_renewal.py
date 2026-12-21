@@ -388,8 +388,10 @@ def test_sign_out_clears_the_pair_and_logs_out_on_the_server_with_the_latest_gra
     sent = []
     monkeypatch.setattr(accounts, "stop_sync_thread", lambda _user: True)
     monkeypatch.setattr(accounts, "_external_calendar_idle", lambda *_: True)
-    monkeypatch.setattr(accounts.session_renewal, "logout_on_server",
-                        lambda server, stored, grant: sent.append((server, session_renewal.session_token(stored), grant)))
+    monkeypatch.setattr(
+        accounts.session_renewal, "logout_on_server",
+        lambda server, stored, grant, **_: sent.append((server, session_renewal.session_token(stored), grant)),
+    )
     accounts.logout_account("u@example.com", credentials=Credentials(creds_path))
     assert "u@example.com" not in Credentials(creds_path).list_users()
     assert sent == [(SERVER, NEW, "grant-latest")]

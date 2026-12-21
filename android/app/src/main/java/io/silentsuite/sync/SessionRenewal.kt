@@ -18,7 +18,6 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 /**
  * Renews an expired sync session with the renewal grant the server returned at sign-in, so the
@@ -50,7 +49,10 @@ internal object SessionRenewal {
 
     fun signOutPending(name: String, creationId: String) = marker(name, creationId) in signOutPending
 
-    /** A sign-out that marked [endSession] and then did not remove the row lets renewal adopt again. */
+    fun markSignOutPending(name: String, creationId: String) {
+        signOutPending.add(marker(name, creationId))
+    }
+
     fun signOutAbandoned(name: String, creationId: String) {
         signOutPending.remove(marker(name, creationId))
     }
@@ -161,35 +163,6 @@ internal object SessionRenewal {
 
     /** The SDK's API root: the server URL joined with `api/v1/`, as the SDK does. */
     fun apiBase(serverUrl: String?): HttpUrl? = serverUrl?.toHttpUrlOrNull()?.resolve("api/v1/")
-
-    /**
-     * Sign-out and removal: marks the generation so no renewal starts, clears the grant locally from
-     * the latest stored pair, then makes one best-effort, short server logout with it so a copy of
-     * the grant dies too. A session without a usable grant (signed in before renewal, or after a
-     * password change) is logged out with its access token instead. Failure never blocks the local
-     * sign-out.
-     */
-    fun endSession(context: Context, account: Account, creationId: String) {
-        val manager = AccountManager.get(context)
-        val (api, authorization) = synchronized(pairLock(account.name)) {
-            signOutPending.add(marker(account.name, creationId))
-            if (manager.getUserData(account, AccountSettings.KEY_CREATION_ID) != creationId) return
-            val stored = manager.getUserData(account, AccountSettings.KEY_ETEBASE_REFRESH)
-            val token = manager.getUserData(account, AccountSettings.KEY_ETEBASE_SESSION)?.let(SessionBlob::token)
-            if (stored != null) AccountSettings.writeVerified(manager, account, AccountSettings.KEY_ETEBASE_REFRESH, null)
-            apiBase(manager.getUserData(account, AccountSettings.KEY_URI)) to logoutAuthorization(stored, token)
-        }
-        if (api == null || authorization == null) return
-        val app = context.applicationContext
-        thread(name = "session-logout") {
-            runCatching {
-                HttpClient.Builder(app).build().use { http ->
-                    http.okHttpClient.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
-                        .newCall(logoutRequest(api, authorization)).execute().close()
-                }
-            }
-        }
-    }
 
     /** The grant when it belongs to [token], else the access token itself; null when neither is usable. */
     internal fun logoutAuthorization(storedGrant: String?, token: String?): String? =

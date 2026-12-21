@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.view.Menu
 import android.view.MenuItem
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.MainThread
 import androidx.annotation.VisibleForTesting
 import androidx.fragment.app.Fragment
@@ -29,6 +30,7 @@ import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.ui.UnsyncedNotesEntry
 import io.silentsuite.sync.ui.WebViewActivity
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 
 /** Sole owner of account-entry navigation, secrets, authenticator delivery and hosted signup. */
 open class LoginActivity : BaseActivity() {
@@ -647,11 +649,33 @@ open class LoginActivity : BaseActivity() {
 
     fun cancelBeforeAccountCreated() = finish()
 
+    // The web sign-in creates the account itself and returns its exact row.
+    private val webSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val name = result.data?.getStringExtra(WebSignInActivity.EXTRA_ACCOUNT)
+        val id = result.data?.getStringExtra(WebSignInActivity.EXTRA_CREATION_ID)
+        if (result.resultCode != RESULT_OK || name == null || id == null) return@registerForActivityResult
+        val account = android.accounts.Account(name, App.accountType)
+        onAccountCreated(account, id)
+        startActivity(PostLoginSetupActivity.newIntent(this, account, id))
+        setResult(RESULT_OK)
+        finish()
+    }
+
     /**
      * Help, and Unsynced Notes in the overflow, in every mode: also when Android's Add account opened the screen.
      * Unsynced Notes hides only while there is certainly nothing on this device to show there ([UnsyncedNotesEntry]).
      */
+    /** The experimental web sign-in, only in debug builds that allow the web home. */
+    private fun addWebSignIn(menu: Menu) {
+        if (!WebSignInActivity.entryAllowed()) return
+        menu.add(R.string.web_sign_in).setOnMenuItemClickListener {
+            webSignIn.launch(WebSignInActivity.newIntent(this))
+            true
+        }
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        addWebSignIn(menu)
         menuInflater.inflate(R.menu.activity_login, menu)
         unsyncedNotes.addTo(menu)
         return true

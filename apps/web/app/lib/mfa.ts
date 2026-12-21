@@ -1,21 +1,22 @@
 /**
  * Two-factor authentication (2FA) for the web app: the server's /mfa/ routes,
- * the sign-in code step and the Experimental settings switch.
+ * the sign-in prompt and the experimental security key switch.
  *
  * Sign-in: the server answers a correct password with `401 mfa_required` and a
  * short-lived `mfaToken`. The SDK hands that answer to `completeMfaLogin`, which
- * asks the user for a code through `useMfaPromptStore`, posts it to
+ * asks for a code or security key through `useMfaPromptStore`, posts it to
  * `/mfa/verify/` and returns the normal login response, so the SDK keeps the
  * keys it derived from the password.
  */
 import { create } from 'zustand'
+import { securityKeysEnabled, type createSecurityKey, type requestSecurityKey } from './webauthn'
 import { serverBase } from '@/app/lib/sync-session-identity'
 import { getAccountEpoch, isCurrentAccountEpoch, LOGOUT_GENERATION_KEY, readLogoutGeneration } from '@/app/lib/account-epoch'
 
 export type MfaMethod = 'totp' | 'recovery'
 export interface MfaFactor { method: MfaMethod; code: string }
 
-export type MfaErrorKind = 'invalid' | 'expired' | 'locked' | 'unavailable' | 'enroll-expired' | 'required' | 'failed'
+export type MfaErrorKind = 'key' | 'invalid' | 'expired' | 'locked' | 'unavailable' | 'enroll-expired' | 'required' | 'failed'
 export interface MfaError {
   kind: MfaErrorKind
   retryAfterSeconds?: number
@@ -91,6 +92,7 @@ export function mfaErrorMessage(
   locale: string,
 ): string {
   switch (error.kind) {
+    case 'key': return t('keyFailed')
     case 'invalid': return t('errInvalid')
     case 'expired': return t('errExpired')
     case 'enroll-expired': return t('errEnrollExpired')
@@ -151,19 +153,23 @@ export function reauthFailureMessage(
 async function call(
   session: MfaSession,
   route: string,
-  init: { method: 'GET' | 'POST'; body?: Uint8Array },
+  init: { method: 'GET' | 'POST'; body?: Uint8Array; signal?: AbortSignal; current?: () => boolean },
 ): Promise<{ ok: true; status: number; body: unknown } | { ok: false; error: MfaError }> {
   const core = await import('@silentsuite/core')
   let res: Response
-  const send = (token: string | null) => fetch(mfaUrl(session.serverUrl, route), {
-    method: init.method,
-    headers: {
-      Accept: 'application/msgpack',
-      ...(init.body ? { 'Content-Type': 'application/msgpack' } : {}),
-      ...(token ? { Authorization: 'Token ' + token } : {}),
-    },
-    body: init.body as BodyInit | undefined,
-  })
+  const send = (token: string | null) => {
+    if (init.current && !init.current()) throw new MfaLoginCancelled()
+    return fetch(mfaUrl(session.serverUrl, route), {
+      signal: init.signal, cache: 'no-store', redirect: 'error',
+      method: init.method,
+      headers: {
+        Accept: 'application/msgpack',
+        ...(init.body ? { 'Content-Type': 'application/msgpack' } : {}),
+        ...(token ? { Authorization: 'Token ' + token } : {}),
+      },
+      body: init.body as BodyInit | undefined,
+    })
+  }
   try {
     if (session.authToken) {
       // Settings calls pass the signed-in account: a 401 renews its session once and re-sends this
@@ -188,12 +194,23 @@ function isLoginResponse(value: unknown): value is { token: string; user: any } 
   return !!v && typeof v.token === 'string' && !!v.user && typeof v.user === 'object'
 }
 
-/** Finish a pending sign-in with one code. */
-export async function verifyMfaLogin(serverUrl: string, mfaToken: string, factor: MfaFactor) {
+type LoginFactor = MfaFactor | { method: 'webauthn'; assertion: Awaited<ReturnType<typeof requestSecurityKey>> }
+
+async function loginOptions(serverUrl: string, mfaToken: string, current: () => boolean, signal: AbortSignal) {
+  const core = await import('@silentsuite/core')
+  const result = await call({ serverUrl, authToken: null }, 'webauthn/options', {
+    method: 'POST', body: core.encodeMfaRequest({ mfaToken }), signal, current,
+  })
+  if (!result.ok || !current()) return null
+  const options = (result.body as { publicKey?: PublicKeyCredentialRequestOptionsJSON } | null)?.publicKey
+  return options?.rpId === location.hostname && options.allowCredentials?.length ? options : null
+}
+
+export async function verifyMfaLogin(serverUrl: string, mfaToken: string, factor: LoginFactor, current?: () => boolean) {
   const core = await import('@silentsuite/core')
   const result = await call({ serverUrl, authToken: null }, 'verify', {
     method: 'POST',
-    body: core.encodeMfaRequest({ mfaToken, method: factor.method, code: factor.code }),
+    body: core.encodeMfaRequest({ mfaToken, ...factor }), current,
   })
   if (!result.ok) return result
   return isLoginResponse(result.body)
@@ -208,7 +225,8 @@ export async function verifyMfaLogin(serverUrl: string, mfaToken: string, factor
 export interface MfaChallenge {
   methods: MfaMethod[]
   error: MfaError | null
-  answer: (factor: MfaFactor | null) => void
+  loadOptions?: (signal: AbortSignal) => Promise<PublicKeyCredentialRequestOptionsJSON | null>
+  answer: (factor: LoginFactor | null) => void
 }
 
 export const useMfaPromptStore = create<{ challenge: MfaChallenge | null }>(() => ({ challenge: null }))
@@ -233,6 +251,8 @@ function attemptCurrent(attempt: MfaAttempt): boolean {
 /** One sign-in at the code step, bound to the attempt that started it. */
 interface MfaSignIn {
   attempt: MfaAttempt
+  serverUrl: string
+  mfaToken: string
   cancelled: boolean
   challenge: MfaChallenge | null
   /** Settles a waiting code step as cancelled. */
@@ -284,12 +304,16 @@ function stopWatchingLogouts(): void {
   watchingLogouts = false
 }
 
-function askForCode(methods: MfaMethod[], error: MfaError | null, signIn?: MfaSignIn): Promise<MfaFactor | null> {
+function askForCode(methods: MfaMethod[], error: MfaError | null, signIn?: MfaSignIn): Promise<LoginFactor | null> {
   return new Promise((resolve) => {
     const challenge: MfaChallenge = { methods, error, answer: resolve }
     if (signIn) {
       // One code step at a time: a sign-in it replaces ends as cancelled.
       for (const other of [...waitingSignIns]) if (other !== signIn) cancel(other)
+      if (securityKeysEnabled() && error?.kind !== 'expired') {
+        const current = () => owned(signIn) && signIn.challenge === challenge && securityKeysEnabled()
+        challenge.loadOptions = signal => loginOptions(signIn.serverUrl, signIn.mfaToken, current, signal)
+      }
       signIn.challenge = challenge
       signIn.settle = () => resolve(null)
     }
@@ -311,7 +335,7 @@ export async function completeMfaLogin(
 ): Promise<{ token: string; user: any }> {
   const methods = (content.methods ?? ['totp']).filter((m): m is MfaMethod => m === 'totp' || m === 'recovery')
   if (!content.mfaToken) throw new MfaLoginCancelled()
-  const signIn: MfaSignIn = { attempt, cancelled: false, challenge: null, settle: null }
+  const signIn: MfaSignIn = { attempt, serverUrl, mfaToken: content.mfaToken, cancelled: false, challenge: null, settle: null }
   if (!owned(signIn)) throw new MfaLoginCancelled()
   waitingSignIns.add(signIn)
   watchLogouts()
@@ -323,9 +347,12 @@ export async function completeMfaLogin(
       signIn.settle = null
       // Checked right before the POST: a code typed for a session that ended is never sent.
       if (!factor || !owned(signIn)) throw new MfaLoginCancelled()
-      const result = await verifyMfaLogin(serverUrl, content.mfaToken, factor)
+      const current = () => owned(signIn) && (factor.method !== 'webauthn' || securityKeysEnabled())
+      const result = await verifyMfaLogin(serverUrl, content.mfaToken, factor, current)
+      if (!owned(signIn)) throw new MfaLoginCancelled()
       if (result.ok) return result.login
-      error = result.error
+      error = factor.method === 'webauthn' && !['locked', 'expired'].includes(result.error.kind)
+        ? { kind: 'key' } : result.error
     }
   } finally {
     waitingSignIns.delete(signIn)
@@ -406,21 +433,47 @@ export function normalizeTotp(input: string): string {
   return input.replace(/\D/g, '').slice(0, 6)
 }
 
-// ---------------------------------------------------------------------------
-// Settings › Experimental switch (per browser, off by default)
-// ---------------------------------------------------------------------------
-
-const EXPERIMENT_KEY = 'silentsuite-experimental-2fa-v1'
-
-export function readMfaExperiment(): boolean {
-  try {
-    return localStorage.getItem(EXPERIMENT_KEY) === 'on'
-  } catch {
-    return false
-  }
+export interface SecurityKey {
+  keyId: number
+  name: string
+  createdAt: string
+  lastUsedAt: string | null
+  usable: boolean
 }
 
-export function writeMfaExperiment(enabled: boolean): void {
-  if (enabled) localStorage.setItem(EXPERIMENT_KEY, 'on')
-  else localStorage.removeItem(EXPERIMENT_KEY)
+export interface SecurityKeyStatus { canRegister: boolean; keys: SecurityKey[] }
+
+export async function fetchSecurityKeys(account: LiveAccount, signal: AbortSignal) {
+  const core = await import('@silentsuite/core')
+  const result = await call(account, 'webauthn/status', { method: 'POST', body: core.encodeMfaRequest({}), signal })
+  if (!result.ok) return null
+  const body = result.body as SecurityKeyStatus | null
+  if (typeof body?.canRegister !== 'boolean' || !Array.isArray(body.keys) || body.keys.length > 5 ||
+    !body.keys.every(key => Number.isSafeInteger(key?.keyId) && typeof key.name === 'string' &&
+      typeof key.usable === 'boolean' && typeof key.createdAt === 'string' &&
+      (key.lastUsedAt === null || typeof key.lastUsedAt === 'string'))) return null
+  return body
+}
+
+type KeyAction =
+  | { kind: 'begin'; factor: MfaFactor }
+  | { kind: 'remove'; factor: MfaFactor; keyId: number }
+  | { kind: 'finish'; name: string; credential: Awaited<ReturnType<typeof createSecurityKey>> }
+
+export async function changeSecurityKey(account: LiveAccount, action: KeyAction, current: () => boolean) {
+  const core = await import('@silentsuite/core')
+  if (!current()) throw new MfaLoginCancelled()
+  const signer = account as Parameters<typeof core.signMfaAction>[0]
+  const body = action.kind === 'finish'
+    ? core.encodeMfaRequest({ name: action.name, credential: action.credential })
+    : core.encodeLoginEmailChangeRequest(action.kind === 'remove'
+      ? await core.signMfaAction(signer, 'mfaWebauthnRemove', action.factor, action.keyId)
+      : await core.signMfaAction(signer, 'mfaWebauthnRegister', action.factor))
+  const route = action.kind === 'remove' ? 'remove' : `register/${action.kind}`
+  const result = await call(account, 'webauthn/' + route, { method: 'POST', body, current })
+  if (!result.ok) return result
+  if (action.kind !== 'begin' && result.status === 204) return { ok: true as const }
+  const options = (result.body as { publicKey?: PublicKeyCredentialCreationOptionsJSON } | null)?.publicKey
+  if (action.kind === 'begin' && options?.rp?.id === location.hostname) return { ok: true as const, options }
+  return { ok: false as const, error: { kind: 'failed' as const } }
 }

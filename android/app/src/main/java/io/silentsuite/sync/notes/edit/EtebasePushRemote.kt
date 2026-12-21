@@ -195,8 +195,9 @@ internal class EtebasePushRemote(
         requireReadBack(name, mtime) { readBack(item.metaRaw) { item.meta.mtime } }
 
     companion object {
-        private const val UNTITLED = "Untitled"
-        private const val CONFLICTED_COPY = "(conflicted copy)"
+        // Also the name a note editor writes when it saves over another editor's item in a deleted copy (NoteEditorViewModel.build).
+        internal const val UNTITLED = "Untitled"
+        internal const val CONFLICTED_COPY = "(conflicted copy)"
 
         /**
          * [fetchMoved]'s check of the server's answer for [move]'s copy. That answer lets the original be deleted, so it

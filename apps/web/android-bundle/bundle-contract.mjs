@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto'
 import appPages from '../app/lib/android-pages.json' with { type: 'json' }
 
 /** Pages the bundle carries. Everything else the web app has stays out. */
-export const ALLOWED_PAGES = ['/login/', ...appPages]
+// /setup/ is the first-open sync choice. It is no app page, so it gets no app navigation.
+// /sync-probe/ (debug-only probe) and /background-refresh/ are UI-less documents; only their headless hosts load them.
+export const ALLOWED_PAGES = ['/login/', '/setup/', '/sync-probe/', '/background-refresh/', ...appPages]
 
 export const BUNDLE_NOTICES = {
   'LICENSE-AGPL-3.0.txt': '../../LICENSE',

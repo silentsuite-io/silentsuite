@@ -41,6 +41,7 @@ import io.silentsuite.sync.EtebaseLocalCache
 import io.silentsuite.sync.HttpClient
 import io.silentsuite.sync.R
 import io.silentsuite.sync.log.Logger
+import io.silentsuite.sync.notes.edit.EtebasePushRemote
 import io.silentsuite.sync.notes.edit.HeldReason
 import io.silentsuite.sync.notes.edit.NoteMetaCodec
 import io.silentsuite.sync.notes.edit.NotePushPolicy
@@ -5112,6 +5113,234 @@ class NotesSyncBoundaryRuntimeTest {
         } finally {
             probe.uninstall()
             runs.uninstall()
+        }
+    }
+
+    /**
+     * An editor whose text a conflict moved to a conflicted copy while its screen was stopped follows its text there, but
+     * pins no item of the copy: its screen loads the copy again only once it starts. Another window deletes the copy
+     * meanwhile, and that delete lands. Back on the editor, its load of the deleted copy fails and it stays as it was; what
+     * the user types is saved on this device, and the next run gives it a note of its own, under the copy's name (apps/docs
+     * android.md, "a window that saves nothing until the delete has synced"). The copy stays deleted.
+     */
+    @Test fun anEditorThatFollowedItsTextToACopyKeepsWhatItTypesAsANewNoteOnceAnotherWindowsDeleteOfTheCopyLands() {
+        val generation = "gen-follower-copy-deleted"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val store = pending(account, generation)
+        val notebook = uploadNotebook("Work")
+        val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        syncNow(account, generation)
+        // Only the case's own manual runs send: automatic ones wait for Wi-Fi.
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs()
+        val probe = MainThreadStoreProbe().apply { install() }
+        try {
+            var closing = 0
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, generation)).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                editOnAnotherDevice(notebook, note.uid, "Edited on the web")
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Edited on the phone") }
+                val first = awaitSave(scenario, "the phone's edit to be saved")
+                assertTrue("saved on this device: $first", first is SaveResult.Saved)
+
+                // The screen stops (the user went to another window). The run's conflict gives the phone's text a copy, and
+                // the editor's handle follows it there; the stopped screen does not load the copy, so it pins no item of it.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                syncNow(account, generation)
+                val copyUid = (fake.itemUids(notebook) - note.uid).single()
+                assertEquals(listOf("Plan (conflicted copy)", "Edited on the phone"),
+                    itemManager(notebook).fetch(copyUid).let { listOf(it.meta.name, it.contentString) })
+                assertNotNull("the copy's upload landed while the editor was open on it", store.landed(copyUid))
+
+                // Another window opens the copy and deletes it, and the next run sends that delete.
+                deleteInAnotherWindow(account, generation, notebook, copyUid)
+                syncNow(account, generation)
+                assertTrue("the copy is deleted on the server", itemManager(notebook).fetch(copyUid).isDeleted)
+                assertEquals(PendingNotesStore.Read.Missing, store.read(copyUid))
+                assertNull("no landed record of a deleted item", store.landed(copyUid))
+
+                // The screen starts again. Its load of the deleted copy fails, and the editor stays as it was.
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                waitUntil("the editor to load again, on the copy") { onEditor(scenario) { it.editorModel.noteUid } == copyUid }
+                assertEquals("the editor keeps its text", "Edited on the phone", onEditor(scenario) { it.editorModel.core.body })
+                assertEquals("the editor stays the editor", true, onEditor(scenario) { it.editing })
+                // Delete asks over the item the delete replaced, which holds this editor's own text: its confirmation shows,
+                // and is canceled.
+                afterQueuedEditorSteps(scenario)
+
+                // The user types. The save goes onto the item the delete replaced: saved on this device, never left on screen
+                // as Not saved.
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Typed after the delete") }
+                var answer: SaveResult? = null
+                waitUntil("the editor's save after the delete to answer") {
+                    answer = onEditor(scenario) { f -> f.editorModel.core.lastResult?.takeIf { it != first } }
+                    answer != null
+                }
+                assertTrue("saved on this device: $answer", answer is SaveResult.Saved)
+
+                syncNow(account, generation)
+                val newUid = (fake.itemUids(notebook) - note.uid - copyUid).single()
+                val made = itemManager(notebook).fetch(newUid)
+                assertEquals("the text has a note of its own, under the copy's name", listOf("Plan (conflicted copy)", "Typed after the delete"),
+                    listOf(NoteMetaCodec.peek(made.metaRaw)?.name, made.contentString))
+                assertTrue("the copy stays deleted", itemManager(notebook).fetch(copyUid).isDeleted)
+                assertEquals("the other device's version stays", "Edited on the web", itemManager(notebook).fetch(note.uid).contentString)
+                waitUntil("the editor to follow its text to the new note") { onEditor(scenario) { it.editorModel.noteUid } == newUid }
+                assertTrue("nothing is left waiting", pendingHeaders(account, generation).isEmpty())
+                closing = runs.size
+            }
+            awaitClosingRun(identity, runs, closing)
+            probe.assertNoneOnMain()
+        } finally {
+            probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * As above, but the other window renamed the copy and saved its own text into it, and that save landed, before it deleted
+     * the copy: the item the delete replaced is that window's save, which the editor never showed. Its Delete and Move offer
+     * nothing over it: each says the note changed, and nothing is recorded or moved. What the user types is still saved on
+     * this device, and the next run gives it a note of its own under the copy's name, as above, never the other window's.
+     */
+    @Test fun aFollowerOffersNoDeleteOrMoveOverAnotherWindowsSaveOnceThatWindowsDeleteOfTheCopyLands() {
+        val generation = "gen-follower-copy-saved-deleted"
+        val account = newAccount(generation)
+        val identity = ExactAccountIdentity(account.type, account.name, generation)
+        val store = pending(account, generation)
+        val notebook = uploadNotebook("Work")
+        val home = uploadNotebook("Home")
+        val note = uploadNote(notebook, "Plan", "First draft", mtime = 1_000L)
+        syncNow(account, generation)
+        // Only the case's own manual runs send: automatic ones wait for Wi-Fi.
+        pinNetwork(NotesNetworkPolicy.Connection.OTHER)
+        val runs = Runs()
+        val probe = MainThreadStoreProbe().apply { install() }
+        try {
+            var closing = 0
+            ActivityScenario.launch<NotesActivity>(NotesActivity.newIntent(context, account, generation)).use { scenario ->
+                awaitSettled(identity)
+                openEditor(scenario, "Work", note.uid)
+                editOnAnotherDevice(notebook, note.uid, "Edited on the web")
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Edited on the phone") }
+                val first = awaitSave(scenario, "the phone's edit to be saved")
+                assertTrue("saved on this device: $first", first is SaveResult.Saved)
+
+                // The screen stops, and the run's conflict gives the phone's text a copy, which the editor's handle follows.
+                scenario.moveToState(Lifecycle.State.CREATED)
+                syncNow(account, generation)
+                val copyUid = (fake.itemUids(notebook) - note.uid).single()
+                assertNotNull("the copy's upload landed while the editor was open on it", store.landed(copyUid))
+
+                // Another window opens the copy, renames it and saves its own text into it, and the next run sends that save.
+                // Then it deletes the copy, over that save, and the next run sends the delete.
+                saveInAnotherWindow(account, generation, notebook, copyUid, "Renamed in another window", "Typed in another window")
+                syncNow(account, generation)
+                assertEquals(listOf("Renamed in another window", "Typed in another window"),
+                    itemManager(notebook).fetch(copyUid).let { listOf(NoteMetaCodec.peek(it.metaRaw)?.name, it.contentString) })
+                deleteInAnotherWindow(account, generation, notebook, copyUid)
+                syncNow(account, generation)
+                assertTrue("the copy is deleted on the server", itemManager(notebook).fetch(copyUid).isDeleted)
+                assertEquals(PendingNotesStore.Read.Missing, store.read(copyUid))
+                assertNull("no landed record of a deleted item", store.landed(copyUid))
+
+                // The screen starts again. Its load of the deleted copy fails, and the editor stays as it was.
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                waitUntil("the editor to load again, on the copy") { onEditor(scenario) { it.editorModel.noteUid } == copyUid }
+                assertEquals("the editor keeps its text", "Edited on the phone", onEditor(scenario) { it.editorModel.core.body })
+                assertEquals("the editor stays the editor", true, onEditor(scenario) { it.editing })
+
+                // Delete asks nothing over the other window's save, which this editor never showed: it says the note changed.
+                chooseDeleteFromMenu(scenario)
+                waitUntil("the delete to answer") {
+                    deleteDialog(scenario)?.isShowing == true ||
+                        onEditor(scenario) { it.renderedDeleteMessage } == context.getString(R.string.notes_delete_changed)
+                }
+                assertNull("Delete asked over another window's save", deleteDialog(scenario))
+                // Nor does Move offer a notebook.
+                chooseMoveFromMenu(scenario)
+                waitUntil("the move to answer") {
+                    moveDialog(scenario)?.isShowing == true ||
+                        onEditor(scenario) { it.renderedMoveMessage } == context.getString(R.string.notes_move_changed)
+                }
+                assertNull("Move offered notebooks over another window's save", moveDialog(scenario))
+                assertEquals("nothing recorded", PendingNotesStore.Read.Missing, store.read(copyUid))
+                assertEquals("the editor keeps its text", "Edited on the phone", onEditor(scenario) { it.editorModel.core.body })
+
+                // What the user types is still saved on this device, and the next run gives it a note of its own, named as a
+                // copy of the title the editor shows, as over the editor's own text. The other window's name stays with the
+                // deleted copy.
+                assertEquals("the editor's title", "Plan", onEditor(scenario) { it.editorModel.core.title })
+                scenario.onActivity { it.findViewById<EditText>(R.id.note_body_edit).setText("Typed after the delete") }
+                var answer: SaveResult? = null
+                waitUntil("the editor's save after the delete to answer") {
+                    answer = onEditor(scenario) { f -> f.editorModel.core.lastResult?.takeIf { it != first } }
+                    answer != null
+                }
+                assertTrue("saved on this device: $answer", answer is SaveResult.Saved)
+                syncNow(account, generation)
+                val newUid = (fake.itemUids(notebook) - note.uid - copyUid).single()
+                assertEquals("the text has a note of its own, under the copy's name", listOf("Plan (conflicted copy)", "Typed after the delete"),
+                    itemManager(notebook).fetch(newUid).let { listOf(NoteMetaCodec.peek(it.metaRaw)?.name, it.contentString) })
+                assertTrue("the copy stays deleted", itemManager(notebook).fetch(copyUid).isDeleted)
+                assertTrue("nothing was moved", fake.itemUids(home).isEmpty())
+                waitUntil("the editor to follow its text to the new note") { onEditor(scenario) { it.editorModel.noteUid } == newUid }
+                assertTrue("nothing is left waiting", pendingHeaders(account, generation).isEmpty())
+                closing = runs.size
+            }
+            awaitClosingRun(identity, runs, closing)
+            probe.assertNoneOnMain()
+        } finally {
+            probe.uninstall()
+            runs.uninstall()
+        }
+    }
+
+    /**
+     * Another window's save of [title] and [body] into [note], which has no entry: that window opens on the note and builds
+     * on the item it shows, the note's landed record. Its handle closes after it.
+     */
+    private fun saveInAnotherWindow(account: Account, generation: String, notebook: String, note: String, title: String, body: String) {
+        val store = pending(account, generation)
+        val window = store.editorOpened(note)
+        try {
+            val landed = checkNotNull(store.landed(note)) { "the note's landed record" }
+            val cache = cache(account)
+            val colMgr = server.collectionManager
+            val col = synchronized(cache) { cache.collectionGet(colMgr, notebook).col }
+            val itemMgr = colMgr.getItemManager(col)
+            val item = itemMgr.cacheLoad(landed.blob)
+            item.setContent(body)
+            item.setMetaRaw((NoteMetaCodec.merge(item.metaRaw, title, 4_000L) as NoteMetaCodec.Merge.Merged).bytes)
+            val blob = itemMgr.cacheSaveWithContent(item)
+            val saved = store.saveLocal(window, note, notebook, item.etag, blob, isCreate = false)
+            assertTrue("the other window's save: $saved", saved is PendingNotesStore.SaveOutcome.Saved)
+        } finally {
+            store.editorClosed(window)
+        }
+    }
+
+    /**
+     * Another window's confirmed delete of [note], which has no entry: the store call that window makes, with the item it
+     * shows (the note's landed record) marked deleted, over the landed record it read. Its handle closes after it.
+     */
+    private fun deleteInAnotherWindow(account: Account, generation: String, notebook: String, note: String) {
+        val store = pending(account, generation)
+        val window = store.editorOpened(note)
+        try {
+            val landed = checkNotNull(store.landed(note)) { "the note's landed record" }
+            val cache = cache(account)
+            val colMgr = server.collectionManager
+            val col = synchronized(cache) { cache.collectionGet(colMgr, notebook).col }
+            val itemMgr = colMgr.getItemManager(col)
+            val item = itemMgr.cacheLoad(landed.blob)
+            EtebasePushRemote.markDeleted(item, System.currentTimeMillis())
+            assertEquals(PendingNotesStore.NoteDelete.Recorded, store.deleteNote(note, notebook, null, null, discardConfirmed = false,
+                revision = item.etag, deleted = itemMgr.cacheSaveWithContent(item), landedRevision = landed.revision))
+        } finally {
+            store.editorClosed(window)
         }
     }
 

@@ -13,6 +13,8 @@ mkdirSync(evidence)
 const work = mkdtempSync(path.join(scratch, 'desktop-work-'))
 const python = path.join(scratch, 'desktop-venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
 const suites = [['core', 'core-results.json'], ['proxy', 'proxy-results.json'], ['flows', 'flow-results.json']]
+// WebAuthn needs a separate web build. One Chromium runner covers both API origins.
+if (process.platform === 'linux') suites.push(['web-mfa', 'web-mfa-results.json'])
 const knownGaps = ['pac']
 const status = {}
 for (const [suite, result] of suites) {

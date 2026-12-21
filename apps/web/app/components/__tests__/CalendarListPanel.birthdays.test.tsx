@@ -101,6 +101,20 @@ describe('CalendarListPanel Birthdays control (#738)', () => {
     confirm.mockRestore()
   })
 
+  it('a managed calendar cannot be renamed or recolored from the sidebar', () => {
+    setup({ active: ['bday-1'], own: ['bday-1'] })
+    render(<CalendarListPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open Birthdays actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /rename/i }))
+    const field = screen.getByDisplayValue('Birthdays')
+    fireEvent.change(field, { target: { value: 'Renamed' } })
+    fireEvent.keyDown(field, { key: 'Enter' })
+    expect(useEtebaseStore.getState().updateCollectionMeta).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open Birthdays actions' }))
+    fireEvent.change(screen.getByLabelText(/birthdays/i, { selector: 'input[type="color"]' }), { target: { value: '#000000' } })
+    expect(useEtebaseStore.getState().updateCollectionMeta).not.toHaveBeenCalled()
+  })
+
   it('the mobile collection sheet embeds the real panel without a Birthdays control', async () => {
     setup({ active: ['bday-1'], own: ['bday-1'] })
     const { MobileCollectionSheet } = await import('../MobileCollectionSheet')

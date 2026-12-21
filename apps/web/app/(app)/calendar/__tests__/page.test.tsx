@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import CalendarPage from '../calendar-workspace'
@@ -346,6 +346,15 @@ describe('CalendarPage loading skeleton (#747)', () => {
     settle()
     renderWithIntl(<CalendarPage />)
     expect(hasSkeleton()).toBe(false)
+    expect(screen.getByTestId('desktop-grid')).toBeInTheDocument()
+  })
+
+  it('waits for downloaded calendar items to reach the grid, even for an empty calendar', () => {
+    calendarDomain('loaded')
+    useEtebaseStore.setState({ applyingInitialCalendar: true })
+    renderWithIntl(<CalendarPage />)
+    expect(hasSkeleton()).toBe(true)
+    act(() => useEtebaseStore.setState({ applyingInitialCalendar: false }))
     expect(screen.getByTestId('desktop-grid')).toBeInTheDocument()
   })
 

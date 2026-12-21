@@ -3,6 +3,8 @@
 import { useState, useCallback } from 'react'
 import { PageToast } from '@/app/components/Toast'
 import { Calendar, CheckSquare, Trash2, Users } from 'lucide-react'
+import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { recordImport } from '@/app/lib/onboarding-import'
 import CalendarImport from '@/app/components/import/CalendarImport'
 import TaskImport from '@/app/components/import/TaskImport'
 import ContactImport from '@/app/components/import/ContactImport'
@@ -188,6 +190,7 @@ function ManageImportedDataSection({ showToast }: { showToast: (message: string)
 }
 
 export default function ImportPage() {
+  const epoch = getAccountEpoch()
   const [toasts, setToasts] = useState<Toast[]>([])
 
   const showToast = useCallback((message: string) => {
@@ -217,7 +220,10 @@ export default function ImportPage() {
           <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Calendar Events</h3>
         </div>
         <CalendarImport
-          onImportComplete={(count) => showToast(`Successfully imported ${count} calendar events`)}
+          onImportComplete={(count) => {
+            recordImport(epoch, 'calendar', count)
+            showToast(`Successfully imported ${count} calendar events`)
+          }}
         />
       </section>
 
@@ -230,7 +236,10 @@ export default function ImportPage() {
           <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Tasks</h3>
         </div>
         <TaskImport
-          onImportComplete={(count) => showToast(`Successfully imported ${count} tasks`)}
+          onImportComplete={(count) => {
+            recordImport(epoch, 'tasks', count)
+            showToast(`Successfully imported ${count} tasks`)
+          }}
         />
       </section>
 
@@ -243,7 +252,10 @@ export default function ImportPage() {
           <h3 className="text-sm font-medium text-[rgb(var(--foreground))]">Contacts</h3>
         </div>
         <ContactImport
-          onImportComplete={(count) => showToast(`Successfully imported ${count} contacts`)}
+          onImportComplete={(count) => {
+            recordImport(epoch, 'contacts', count)
+            showToast(`Successfully imported ${count} contacts`)
+          }}
         />
       </section>
 

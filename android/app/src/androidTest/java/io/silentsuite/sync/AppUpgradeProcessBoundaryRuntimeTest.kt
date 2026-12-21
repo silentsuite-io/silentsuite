@@ -31,6 +31,16 @@ import org.junit.Test
  * the oldest migration needs those providers. The script grants the permissions again, and the third
  * step, in a fresh process, finds the migration done. Only the script runs these steps, in this
  * order; they are not part of the focused runtime ledger.
+ *
+ * Background refresh has its own pair around the same reinstall: a web-home row with an offline
+ * copy in its profile's page storage and a stored calendar reminder schedule, then, after the
+ * upgrade, both still there and a refresh run that leaves them as they were. This lane's APK has
+ * no web bundle, and a start without one keeps the profile and drops its schedule, so the runner
+ * hands the fixture bundle to the refresh steps and every app process between them before
+ * Application.onCreate (SilentSuiteTestRunner), as a released build carries the real bundle. The
+ * refresh seed runs before the old-version seed, whose migration a later start would finish. Its
+ * code is in [UpgradeRefreshFixture]: this class also runs against an older APK on API 35, where
+ * JUnit's scan of its methods must not meet a type that build lacks.
  */
 class AppUpgradeProcessBoundaryRuntimeTest {
 
@@ -142,6 +152,12 @@ class AppUpgradeProcessBoundaryRuntimeTest {
             assertTrue(manager.removeAccountExplicitly(account))
         }
     }
+
+    @Test fun seedsABackgroundRefreshRowWithAnOfflineCopyAndAReminderScheduleBeforeReinstall() =
+        UpgradeRefreshFixture.seed(context) { account, row -> seedNotesRow(account, row) }
+
+    @Test fun afterTheUpgradeTheOfflineCopyAndScheduleRemainAndBackgroundRefreshRunsWithoutLosingThem() =
+        UpgradeRefreshFixture.check(context)
 
     private fun seedNotesRow(account: Account, creationId: String) {
         val manager = AccountManager.get(context)

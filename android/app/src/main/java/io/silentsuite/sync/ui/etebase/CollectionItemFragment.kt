@@ -28,6 +28,7 @@ import io.silentsuite.sync.birthdays.BirthdayCollections
 import io.silentsuite.sync.resource.*
 import io.silentsuite.sync.ui.BaseActivity
 import io.silentsuite.sync.utils.EventEmailInvitation
+import io.silentsuite.sync.utils.canEmailAttendees
 import io.silentsuite.sync.utils.TaskProviderHandling
 import com.etebase.client.CollectionAccessLevel
 import com.google.android.material.tabs.TabLayout
@@ -503,7 +504,7 @@ class PrettyFragment : Fragment() {
             }
             setTextViewText(view, R.id.reminders, sb.toString())
 
-            if (event.attendees.isNotEmpty()) {
+            if (event.canEmailAttendees()) {
                 (parentFragment as? CollectionItemFragment)?.allowSendEmail(event, content)
             }
         }

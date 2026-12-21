@@ -204,6 +204,9 @@ cp "$FIXTURE_WORK/override" docker-compose.override.yml
 # Only their disabled defaults may arrive, so a value set early is drift.
 drift="The target changes the installed Compose services or resource bindings."
 cp .env "$FIXTURE_WORK/env"
+printf 'ETEBASE_WEBAUTHN_ORIGIN=https://cloud.example.org\n' >> .env
+rejected_with "$drift" "${upgrade[@]}"
+cp "$FIXTURE_WORK/env" .env
 printf 'ETEBASE_MFA_ENROLLMENT_ENABLED=true\n' >> .env
 rejected_with "$drift" "${upgrade[@]}"
 cp "$FIXTURE_WORK/env" .env
@@ -227,6 +230,7 @@ assert_original_bindings
 "$FIXTURE_REAL_DOCKER" inspect --format '{{range .Config.Env}}{{println .}}{{end}}' silentsuite-server > "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_MFA_ENROLLMENT_ENABLED=false "$FIXTURE_WORK/server-env"
 grep -qxF ETEBASE_MFA_ENCRYPTION_KEY= "$FIXTURE_WORK/server-env"
+grep -qxF ETEBASE_WEBAUTHN_ORIGIN= "$FIXTURE_WORK/server-env"
 rm -- "$FIXTURE_WORK/server-env"
 probe read
 retry_rejected ./update.sh upgrade --version "$PRIOR"

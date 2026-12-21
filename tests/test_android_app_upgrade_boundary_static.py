@@ -59,7 +59,7 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     runtime = RUNTIME.read_text(encoding="utf-8")
     checker = _checker()
 
-    steps = re.findall(r"^run_upgrade_step (\S+) (\S+)$", script, flags=re.MULTILINE)
+    steps = re.findall(r"^run_upgrade_step (\S+) (\S+)(?: .*)?$", script, flags=re.MULTILINE)
     assert tuple(steps) == checker.EXPECTED_STEPS
     previous_build_methods = (
         "priorBuildStoresPendingNativeNotes",
@@ -77,7 +77,9 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     assert f'upgrade_class="{checker.TEST_CLASS}"' in script
     assert "AppUpgradeProcessBoundaryRuntimeTest" not in json.loads(LEDGER.read_text(encoding="utf-8"))["classes"]
 
-    # After the registry's last step, so no extra app start falls between its legacy writer and reader: the
+    # After the registry's reinstall pair and before its malformed pair, so no extra app start falls between a
+    # registry writer and reader and every upgrade step starts with a readable registry (an unreadable one fails
+    # the post-login bootstrap closed, and no web home opens): the
     # seed, the permissions granted then revoked, its own in-place reinstall of the same APK, the first process
     # after it, the permissions granted again, then a fresh process.
     seed = script.index("run_upgrade_step seed ")
@@ -88,7 +90,24 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
     check = script.index("run_upgrade_step check ")
     tester_seed = script.index("run_upgrade_step tester-seed ")
     tester_check = script.index("run_upgrade_step tester-check ")
-    assert script.index("run_step malformed-read") < tester_seed < seed < revoke < install < revoked < grant < check < tester_check
+    assert script.index("run_step reinstall-read") < tester_seed < seed < revoke < install < revoked < grant < check < tester_check
+    assert tester_check < script.index("run_step malformed-write") < script.index("run_step malformed-read")
+    assert script.index("run_step malformed-read") < script.index('if [[ "${api_level}" == 35 &&')
+    # Background refresh (G1): its seed and check, and every app process between them, start with the fixture
+    # bundle (this APK has none); the tester steps, which cover a reinstall without the bundle, never do. Its seed
+    # comes before the old-version seed: a start after that one with the permissions granted ends the migration.
+    refresh_seed = script.index("run_upgrade_step refresh-seed ")
+    refresh_check = script.index("run_upgrade_step refresh-check ")
+    assert tester_seed < refresh_seed < seed and check < refresh_check < tester_check
+    bundle = '"${bundle_at_start[@]}"'
+    assert "bundle_at_start=(-e webFixtureBundleAtStart true)" in script[:refresh_seed]
+    for step, _ in checker.EXPECTED_STEPS:
+        line = re.search(rf"^run_upgrade_step {step} .*$", script, flags=re.MULTILINE).group(0)
+        assert line.endswith(bundle) == (step in ("refresh-seed", "seed", "revoked", "check", "refresh-check")), line
+    runner = (ROOT / "android/app/src/androidTest/java/io/silentsuite/sync/SilentSuiteTestRunner.kt").read_text(encoding="utf-8")
+    assert 'WEB_FIXTURE_AT_START = "webFixtureBundleAtStart"' in runner
+    on_create = runner.split("override fun callApplicationOnCreate(app: Application) {", 1)[1]
+    assert on_create.index("WebAppActivity.assetsOverride = context.assets") < on_create.index("super.callApplicationOnCreate(app)")
     for permission in ("READ_CALENDAR", "WRITE_CALENDAR", "READ_CONTACTS", "WRITE_CONTACTS"):
         assert f"android.permission.{permission}" in script[seed:revoke]
     assert script.index('adb install -r "${apk}"') < script.index("run_step reinstall-read") < seed
@@ -96,7 +115,7 @@ def test_upgrade_steps_run_last_around_their_own_in_place_reinstall():
 
     body = script.split("run_upgrade_step() {", 1)[1].split("\n}\n", 1)[0]
     assert body.index("terminate_app_process || command_status=$?") < body.index("adb shell am instrument -w -r")
-    assert '-e class "${upgrade_class}#${method}"' in body
+    assert '-e class "${upgrade_class}#${method}" "$@"' in body
     inventory = script.split("write_inventory() {", 1)[1].split("\n}\n", 1)[0]
     assert ('python3 "${script_dir}/check-app-upgrade-boundary.py" "${upgrade_output}" "${api_level}" '
             "|| status=1") in inventory
@@ -148,7 +167,8 @@ def test_app_upgrade_boundary_checker_fails_closed(tmp_path):
     assert checker.main(["checker", str(good), "36"]) == 0
     inventory = json.loads((good / checker.INVENTORY).read_text(encoding="utf-8"))
     assert inventory["outcome"] == "PASS" and inventory["upgrade"]["outcome"] == "PASS"
-    assert [item["step"] for item in inventory["steps"]] == ["tester-seed", "seed", "revoked", "check", "tester-check"]
+    assert [item["step"] for item in inventory["steps"]] == [
+        "tester-seed", "refresh-seed", "seed", "revoked", "check", "refresh-check", "tester-check"]
 
     def failing(name, mutate):
         directory = tmp_path / name

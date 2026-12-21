@@ -29,6 +29,7 @@ from etebase_server.django.models import (
     MfaPendingLogin,
     MfaRateLimitEvent,
     MfaRecoveryCode,
+    MfaSecurityKey,
     MfaState,
     UserInfo,
     sha256_hex,
@@ -70,6 +71,8 @@ LOCKOUT_MAX = timedelta(hours=24)
 RATE_LIMITS = {
     "mfa_verify": (10, 30),
     "mfa_enroll_confirm": (20, 60),
+    "mfa_key_register": (10, 30),
+    "mfa_key_remove": (10, 30),
     "mfa_disable": (10, 30),
     "mfa_regenerate": (10, 30),
     "mfa_change_password": (10, 30),
@@ -207,6 +210,19 @@ def lock_mfa_state(user: UserType, *, scope: str) -> MfaState:
     return state
 
 
+def lock_pending(pending: MfaPendingLogin):
+    """Serialize options and verification with factor changes, then recheck the challenge."""
+    try:
+        state = lock_mfa_state(pending.user, scope="mfa_verify")
+        locked = MfaPendingLogin.objects.select_for_update().get(pk=pending.pk, user=pending.user)
+    except (MfaNotEnabled, MfaPendingLogin.DoesNotExist):
+        raise MfaChallengeExpired() from None
+    pending_login_result(locked)
+    if not type(pending.user).objects.filter(pk=state.user_id, is_active=True).exists():
+        raise MfaChallengeExpired()
+    return state, locked
+
+
 def check_factor(state: MfaState, method: str, code: str, *, scope: str, ip_hash: str | None) -> bool:
     """Verify a factor under :func:`lock_mfa_state` and record the outcome.
 
@@ -214,7 +230,11 @@ def check_factor(state: MfaState, method: str, code: str, *, scope: str, ip_hash
     caller's transaction.  On False the caller must let that transaction
     commit (raise only after leaving it), or the failure is lost.
     """
-    if verify_factor(state, method, code):
+    return record_factor_result(state, verify_factor(state, method, code), scope=scope, ip_hash=ip_hash)
+
+
+def record_factor_result(state: MfaState, valid: bool, *, scope: str, ip_hash: str | None) -> bool:
+    if valid:
         if state.failed_attempts or state.locked_until is not None:
             MfaState.objects.filter(pk=state.pk).update(failed_attempts=0, locked_until=None)
         return True
@@ -316,7 +336,7 @@ def invalidate_pending_logins(user: UserType) -> None:
     returns, where the caller's session revocation sees it, or finds its
     challenge consumed.
     """
-    MfaState.objects.select_for_update().filter(user=user).first()
+    MfaState.objects.filter(user=user).update(**MfaState.EMPTY_REGISTRATION)
     MfaPendingLogin.objects.filter(user=user, consumed_at__isnull=True).update(consumed_at=timezone.now())
 
 
@@ -558,6 +578,8 @@ def disable_mfa(user: UserType, *, keep_key: str | None = None) -> None:
         state = MfaState.objects.select_for_update().filter(user=user, totp_enabled_at__isnull=False).first()
         if state is None:
             raise MfaNotEnabled()
+        MfaSecurityKey.objects.filter(user=user).delete()
+        state.webauthn_handle = None
         state.totp_secret = None
         state.totp_enabled_at = None
         state.last_accepted_totp_step = None
@@ -565,6 +587,7 @@ def disable_mfa(user: UserType, *, keep_key: str | None = None) -> None:
         state.enrollment_token_hash = None
         state.save(
             update_fields=[
+                "webauthn_handle",
                 "totp_secret",
                 "totp_enabled_at",
                 "last_accepted_totp_step",

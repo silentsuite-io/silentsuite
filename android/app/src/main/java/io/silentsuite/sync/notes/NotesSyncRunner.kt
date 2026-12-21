@@ -13,6 +13,7 @@ import com.etebase.client.exceptions.PermissionDeniedException
 import com.etebase.client.exceptions.TemporaryServerErrorException
 import com.etebase.client.exceptions.UnauthorizedException
 import io.silentsuite.sync.AccountSettings
+import io.silentsuite.sync.ClientCertificateAlerts
 import io.silentsuite.sync.App
 import io.silentsuite.sync.Constants
 import io.silentsuite.sync.EtebaseLocalCache
@@ -32,6 +33,7 @@ import io.silentsuite.sync.syncadapter.PagedListingStalledException
 import io.silentsuite.sync.syncadapter.StaleSyncRunException
 import io.silentsuite.sync.syncadapter.SyncRunGuard
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import io.silentsuite.sync.syncadapter.SyncNotification
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.setup.ExactAccountRouting
 import java.io.IOException
@@ -71,6 +73,16 @@ internal object NotesSyncRunner {
      * stay owed to the next run (see [NotesSyncPolicy.finished]).
      */
     fun run(context: Context, account: Account, creationId: String, request: Request): Boolean {
+        // The push and fetch steps reduce failures to a status, so the alert is read from the clients.
+        val certificateAlerts = ClientCertificateAlerts()
+        val listed = ClientCertificateAlerts.track(certificateAlerts) { runAttempt(context, account, creationId, request) }
+        val certificate = certificateAlerts.current
+        if (certificate != null && !Thread.currentThread().isInterrupted && request.stillScheduled())
+            SyncNotification.notifyClientCertificate(context.applicationContext, account, creationId, certificate)
+        return listed
+    }
+
+    private fun runAttempt(context: Context, account: Account, creationId: String, request: Request): Boolean {
         val appContext = context.applicationContext
         val manager = AccountManager.get(appContext)
         fun exactGenerationStillCurrent() =

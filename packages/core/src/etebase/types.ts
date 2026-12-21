@@ -25,6 +25,11 @@ export interface SyncEngineOptions {
    * then read by timer polls only after a growing delay (manual syncs read it at once).
    */
   readTimeoutsMs?: Record<string, number>;
+  /**
+   * Pages one collection listing may take. A listing that would need more is abandoned before any
+   * of it is applied and fails with `SyncListingTooLargeError`. Default: far above any real collection.
+   */
+  maxListPages?: number;
 }
 
 /**

@@ -22,12 +22,13 @@ test('getting-started docs preserve the mandatory hosted email-verification sign
       `${file} must say that a link opened on another device or browser asks for the email address`)
     assert.match(content, /plan[^.\n]{0,160}(?:unlocks?|locked)|(?:unlocks?|locked)[^.\n]{0,160}plan/i,
       `${file} must state that plan selection stays locked until the emailed link is opened`)
-    assert.match(content, /re-?enter[^.\n]{0,80}password|password[^.\n]{0,80}re-?enter/i,
-      `${file} must describe password re-entry after the email-link continuation`)
     const verifyIndex = content.search(/verification link/i)
-    const planChoiceIndex = content.search(/choose[^.\n]{0,60}(?:plan|trial)/i)
-    assert.ok(verifyIndex !== -1 && planChoiceIndex > verifyIndex,
-      `${file} must describe email verification before plan/trial selection`)
+    const passwordChoiceIndex = content.search(/choose[^.\n]{0,40}password/i)
+    const planChoiceIndex = content.search(/choose (?:your |a |the )?(?:plan|trial)\b/i)
+    assert.ok(verifyIndex !== -1 && passwordChoiceIndex > verifyIndex,
+      `${file} must describe choosing a password only after email verification`)
+    assert.ok(planChoiceIndex > passwordChoiceIndex,
+      `${file} must describe choosing a password before plan/trial selection`)
     assert.doesNotMatch(content, /verify your email[^.\n]{0,140}banner|banner[^.\n]{0,140}until you (?:click|open)/i,
       `${file} must not present hosted email verification as an optional post-signup banner`)
   }

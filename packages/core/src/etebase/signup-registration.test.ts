@@ -28,6 +28,7 @@ const requests: RecordedRequest[] = [];
 let codec: Codec;
 let signupBody: any;
 let loginChallengeStatus = 200;
+let requireFactor = false;
 let challenge: Uint8Array;
 
 function respond(req: RecordedRequest): { status: number; body: Uint8Array } {
@@ -51,6 +52,7 @@ function respond(req: RecordedRequest): { status: number; body: Uint8Array } {
         body: codec.msgpackEncode({ salt: signupBody.salt, challenge, version: 1 }),
       };
     case '/api/v1/authentication/login/':
+      if (requireFactor) return { status: 401, body: codec.msgpackEncode({ code: 'mfa_required', mfaToken: 'pending', methods: ['totp'] }) };
       return { status: 200, body: codec.msgpackEncode({ token: 'synthetic-auth-token-2', user: user() }) };
     case '/api/v1/collection/':
       return { status: 201, body: new Uint8Array() };
@@ -114,6 +116,7 @@ beforeEach(() => {
   requests.length = 0;
   signupBody = undefined;
   loginChallengeStatus = 200;
+  requireFactor = false;
   challenge = new Uint8Array(32);
 });
 
@@ -334,3 +337,40 @@ it('exports a bearer-free account that signs a fresh login challenge', async () 
 it('verifies the Android login fixture against the signup key and restored JS account', async () => {
   await checkLoginVector(JSON.parse(readFileSync(loginAsset, 'utf8')));
 });
+
+it('binds the web security key action, code and removal target in every SDK build', async () => {
+  const { saved, signup } = JSON.parse(readFileSync(loginAsset, 'utf8'));
+  signupBody = codec.msgpackDecode(bytes(signup));
+  const { LoginCryptoManager } = require('etebase/dist/lib-cjs/Crypto.js');
+  const esm = await import('etebase/dist/lib/Etebase.js');
+  vi.stubGlobal('self', globalThis);
+  const umd = require('etebase/dist/umd/Etebase.js');
+  for (const sdk of [Etebase, esm, umd]) {
+    await sdk.ready;
+    const restored = await sdk.Account.restore(saved);
+    const factor = { method: 'totp', code: '012345' } as const;
+    for (const action of ['mfaWebauthnRegister', 'mfaWebauthnRemove'] as const) {
+      const signed = action === 'mfaWebauthnRemove'
+        ? await core.signMfaAction(restored, action, factor, 42)
+        : await core.signMfaAction(restored, action, factor);
+      const decoded = codec.msgpackDecode(signed.response);
+      expect(decoded).toEqual({
+        username: 'device@example.invalid', challenge, host: 'umbrel.test.invalid',
+        action, mfaMethod: factor.method, mfaCode: factor.code,
+        ...(action === 'mfaWebauthnRemove' ? { keyId: 42 } : {}),
+      });
+      expect(LoginCryptoManager.verifyDetached(signed.response, signed.signature, signupBody.loginPubkey)).toBe(true);
+    }
+  }
+}, 60_000);
+
+it('retains the password-derived account and renewal grant across the SDK second-factor callback', async () => {
+  const account = await core.signUp(SERVER_URL, 'synthetic@example.invalid', PASSWORD);
+  requireFactor = true;
+  const onMfaRequired = vi.fn(async () => ({ token: 'verified', user: account.user, refreshToken: 'g'.repeat(43) }));
+  const verified = await core.logIn(SERVER_URL, account.user.username, PASSWORD, { refreshable: true, onMfaRequired });
+  expect(onMfaRequired).toHaveBeenCalledWith(expect.objectContaining({ mfaToken: 'pending', methods: ['totp'] }));
+  expect(verified.authToken).toBe('verified');
+  expect(core.sessionRefreshToken(verified)).toBe('g'.repeat(43));
+  expect(core.getAccountFingerprint(verified)).toBe(core.getAccountFingerprint(account));
+}, 60_000);

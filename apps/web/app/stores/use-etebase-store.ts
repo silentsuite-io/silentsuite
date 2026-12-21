@@ -59,12 +59,14 @@ import { bindSessionAccount, installSessionRenewal } from '@/app/lib/session-ren
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
-import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+import { androidDomainVisible, assertAndroidNotesAccess, captureAndroidNotesAccess, publishAndroidOfflineBinding, publishAndroidPresentation, runAndroidDomainWrite } from '@/app/lib/android-presentation'
+import type { PageConsumerHost } from '@/app/lib/sync-page-consumer'
 import { logger } from '@/app/lib/logger'
 import { parseVCard, splitVCardFile } from '@silentsuite/core/utils/vcard-parser'
 import {
   collectionKeyPinStore,
   ensureEncryptedEnvelope as cacheEnsureEncryptedEnvelope,
+  openStoredEnvelope as cacheOpenStoredEnvelope,
   ensureFingerprint as cacheEnsureFingerprint,
   putItem as cachePutItem,
   getItemsByType as cacheGetItemsByType,
@@ -294,6 +296,9 @@ let syncSession: {
   seeds: Map<string, string | null>
   offline?: OfflineResume
   checkKept?: () => Promise<void>
+  /** Android Background refresh only: the consumer's host parts and the per-listing page cap. */
+  host?: PageConsumerHost
+  maxListPages?: number
 } | undefined
 
 // Report only committed coverage. A successful poll alone cannot tell
@@ -329,13 +334,14 @@ async function startSyncEngine(
   onSuccessfulPoll?: () => void,
 ): Promise<any | null> {
   const session = syncSession?.epoch === accountEpoch ? syncSession : undefined
-  const consumer = session ? (await import('../lib/sync-page-consumer')).createWebPageConsumer(core, account, accountEpoch, () => syncSession === session && (session.isActive?.() ?? true), session) : undefined
+  const consumer = session ? (await import('../lib/sync-page-consumer')).createWebPageConsumer(core, account, accountEpoch, () => syncSession === session && (session.isActive?.() ?? true), session, session.host) : undefined
   assertCurrentAccountEpoch(accountEpoch)
   const engine = new core.SyncEngine({
     serverUrl: isDesktopBundle ? account.serverUrl : serverUrl,
     pollIntervalMs: 30_000,
     // Contacts metadata and list requests share the startup/refresh bound; a timeout fails the poll into its backoff.
     readTimeoutsMs: { 'etebase.vcard': CONTACTS_REQUEST_TIMEOUT_MS },
+    ...(session?.maxListPages && { maxListPages: session.maxListPages }),
   }, success => {
     recordSyncOutcome(accountEpoch, success ? 'success' : 'sync_failed')
     requestNoteContactLinkRefresh(accountEpoch)
@@ -2343,12 +2349,16 @@ function parseSealedFavoritePayload(plaintext: string): SealedFavoritePayload | 
 
 // Display only. The SDK maps, server revisions and resume cursors always belong
 // to the remote base. A queued body cannot prove a later conditional write.
+// `report.unreadable` counts queued edits whose text could not be read and so are not shown: the
+// Background refresh must not replace a reminder schedule from a view that lacks one (B7).
 async function withQueuedEdits(
-  type: CollectionTypeKey, items: CachedContentItem[], guard: OfflineQueueAccountGuard,
+  type: CollectionTypeKey, items: CachedContentItem[], guard: OfflineQueueAccountGuard, report?: { unreadable: number },
 ): Promise<CachedContentItem[]> {
+  const omit = () => { if (report) report.unreadable++ }
   const state = useEtebaseStore.getState()
   const check = () => assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
-  const entries = await getQueuedMutations(guard)
+  // The Background refresh document reads the queue through its read-only projection (B4).
+  const entries = await (syncSession?.host?.queue ?? getQueuedMutations)(guard)
   check()
   const rows = new Map(items.map(item => [item.uid, item]))
   const owners = new Set(state.collections[type].map(c => c.uid))
@@ -2373,10 +2383,10 @@ async function withQueuedEdits(
       if (entry.held || !entry.sealed || !entry.itemUid) continue
       const opened = await cacheOpenQueuePayload(entry.sealed, guard.accountFingerprint + '|' + type + '|' + uid, guard.accountEpoch)
       check()
-      if (opened.kind !== 'opened') continue
+      if (opened.kind !== 'opened') { omit(); continue }
       const payload = type === 'notes' ? parseSealedNotePayload(opened.plaintext)
         : type === 'contacts' ? parseSealedFavoritePayload(opened.plaintext) : null
-      if (!payload) continue
+      if (!payload) { omit(); continue }
       content = payload.body.content
       if (payload.kind === 'note') meta = payload.body.meta
     } else if (content === undefined && entry.type === 'update' && (type === 'calendar' || type === 'tasks')) {
@@ -2384,7 +2394,7 @@ async function withQueuedEdits(
       check()
       content = cached.find(row => row.itemUid === uid && row.collectionUid === collectionUid)?.content
     }
-    if (content === undefined) continue
+    if (content === undefined) { omit(); continue }
     // A move may have copied the target before the source delete failed.
     // Keep the optimistic id until replay replaces it exactly once.
     if (entry.confirmedTargetUid && rows.get(entry.confirmedTargetUid)?.collectionUid === collectionUid) {
@@ -2881,6 +2891,14 @@ function isMarkedBirthdayCalendar(collectionUid: string, accountEpoch: number, a
   const snapshot = useBirthdayMarkerStore.getState().snapshot
   return selectManagedBirthdayCalendarIds(snapshot, accountEpoch, accountFingerprint).includes(collectionUid)
     || selectRetiredBirthdayCalendarIds(snapshot, accountEpoch, accountFingerprint).includes(collectionUid)
+}
+
+/** A calendar whose marker this session has not read: unreadable, or discovered after the last read. */
+function isUnclassifiedCalendar(collectionUid: string, accountEpoch: number, accountFingerprint: string | null): boolean {
+  const snapshot = useBirthdayMarkerStore.getState().snapshot
+  if (!isBirthdayProjectionReady(snapshot, accountEpoch, accountFingerprint)) return true
+  return Boolean(snapshot?.unreadableIds?.includes(collectionUid)
+    || (snapshot?.readIds && !snapshot.readIds.includes(collectionUid)))
 }
 
 function getCollectionAccessLevel(collection: any): number | undefined {
@@ -3421,6 +3439,7 @@ interface EtebaseState {
   itemTypeMap: Map<string, CollectionTypeKey>
   // Tracks the concrete collection UID each item belongs to for update/delete routing
   itemCollectionMap: Map<string, string>
+  applyingInitialCalendar: boolean
   // Whether initial data load from server is complete
   isInitialized: boolean
   // True when the encrypted session could not be restored on this browser
@@ -3695,7 +3714,7 @@ interface EtebaseActions {
   /**
    * Fetch all items from the local cache for a collection type.
    */
-  fetchAllItems: (type: CollectionTypeKey, accountEpoch?: number, display?: boolean) => Promise<CachedContentItem[]>
+  fetchAllItems: (type: CollectionTypeKey, accountEpoch?: number, display?: boolean, report?: { unreadable: number }) => Promise<CachedContentItem[]>
 
   /**
    * Re-fetch all items from the Etebase server for a collection type.
@@ -3766,6 +3785,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
   itemCache: new Map(),
   itemTypeMap: new Map(),
   itemCollectionMap: new Map(),
+  applyingInitialCalendar: false,
   isInitialized: false,
   restoreBlocked: false,
   domainLoadState: unknownDomainLoadState(),
@@ -3992,16 +4012,21 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             if (!current()) continue
             set(state => ({
               ...buildInitialDomainPublish(state, key, maps, { ...state.domainLoadState, [key]: 'loaded' }, 'loaded'),
+              applyingInitialCalendar: key === 'calendar',
               collections: { ...state.collections, [key]: localCollections },
             }))
             await hydrateListStores(get().collections, accountEpoch, key, current)
             assertSession()
-            if (!current()) continue
+            if (!current()) {
+              if (key === 'calendar') set({ applyingInitialCalendar: false })
+              continue
+            }
             const applied = await options?.onDomainLoaded?.({
               type: key, status: 'loaded', itemCount: maps.itemCache.size, pageCount: 0,
               collectionCount: localCollections.length, local: { syncedAt: snapshot.syncedAt, current },
             })
             assertSession()
+            if (key === 'calendar') set({ applyingInitialCalendar: false })
             if (!current()) continue
             if (!applied) {
               set(state => ({ domainLoadState: { ...state.domainLoadState, [key]: 'failed' } }))
@@ -4165,7 +4190,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         if (coverageEpoch !== offline?.coverageEpoch(domain)) continue
         const persist = status === 'loaded' && capture
           ? offline?.prepare(domain, capture, typedCollections.map(c => c.uid)) : undefined
-        set((state) => buildInitialDomainPublish(state, key, loadedMaps, domainLoadState, status))
+        // The downloaded cache is visible before the provider has parsed events for the grid.
+        set((state) => ({
+          ...buildInitialDomainPublish(state, key, loadedMaps, domainLoadState, status),
+          applyingInitialCalendar: key === 'calendar' && status === 'loaded',
+        }))
 
         const applyStartedAt = Date.now()
         let applied: boolean | void
@@ -4183,6 +4212,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
           throw error
         }
+        if (key === 'calendar' && isCurrentAccountEpoch(accountEpoch)) set({ applyingInitialCalendar: false })
         if (status === 'loaded' && typeof applied === 'boolean') {
           recordWebSyncStep(accountEpoch, 'apply', applied ? 'recovered' : 'failed', applyStartedAt, key)
         }
@@ -4240,7 +4270,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       }
       const isSessionRestoreFailure =
         !isOfflineError(err) && (failedPhase === 'sessionRead' || failedPhase === 'restoreSession')
-      set({ isInitialized: true, restoreBlocked: isSessionRestoreFailure })
+      set({ applyingInitialCalendar: false, isInitialized: true, restoreBlocked: isSessionRestoreFailure })
       if (!isOfflineError(err)) {
         showErrorToast('Failed to restore session. Please try signing in again.')
       }
@@ -4501,8 +4531,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       for (const [type, colType] of COLLECTION_DEFINITIONS) {
         if (scope && type !== scope) continue
         if (!androidDomainVisible(type)) {
-          // Keep the queued work and cached items while the tab is hidden.
-          for (const { uid } of previousCollections[type]) untrackCollectionWithSyncEngine(syncEngine, uid)
+          // Keep the queued work and cached items while the tab is hidden. Untrack from the engine the
+          // store holds now: one published during the listing tracks the tab and would keep polling it.
+          for (const { uid } of previousCollections[type]) untrackCollectionWithSyncEngine(get().syncEngine, uid)
           continue
         }
         const activeUids = new Set(activeCollections[type].map((collection) => collection.uid))
@@ -5172,6 +5203,22 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
     if (entry.collectionType === 'calendar' && [entry.collectionUid, entry.targetCollectionUid, entry.itemUid, entry.tempId].some(isConnectedId)) {
       throw new ReplayNotConfirmedError('Connected calendars require an encrypted provider operation.')
+    }
+    // Only the Birthdays setting writes to a Birthdays calendar, also for edits queued by an older build.
+    // Such an edit is left for Retry or Discard rather than sent or kept pending; a delete still goes out.
+    // An edit for a calendar whose marker is not yet read stays pending until it is.
+    if (entry.collectionType === 'calendar' && entry.type !== 'delete') {
+      if (!isBirthdayProjectionReady(useBirthdayMarkerStore.getState().snapshot, guard.accountEpoch, guard.accountFingerprint)) {
+        throw new ReplayNotConfirmedError('Waiting for collection discovery')
+      }
+      const uids = [entry.collectionUid, entry.targetCollectionUid].filter((uid): uid is string => Boolean(uid))
+      if (uids.some(uid => isMarkedBirthdayCalendar(uid, guard.accountEpoch, guard.accountFingerprint))) {
+        await checkpoint({ status: 'failed' })
+        throw new ReplayNotConfirmedError('The Birthdays calendar is managed in Settings')
+      }
+      if (uids.some(uid => isUnclassifiedCalendar(uid, guard.accountEpoch, guard.accountFingerprint))) {
+        throw new ReplayNotConfirmedError('Waiting for collection discovery')
+      }
     }
 
     if (entry.type !== 'delete' && useAuthStore.getState().hostedPlan === 'free'
@@ -6515,7 +6562,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  fetchAllItems: async (type: CollectionTypeKey, accountEpoch = getAccountEpoch(), display = false) => {
+  fetchAllItems: async (type: CollectionTypeKey, accountEpoch = getAccountEpoch(), display = false, report?: { unreadable: number }) => {
     assertCurrentAccountEpoch(accountEpoch)
     const notesAccess = captureAndroidNotesAccess(type)
     if (!notesAccess() || !androidDomainVisible(type)) return []
@@ -6537,6 +6584,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
         // Skip items that fail to decode
+        if (report) report.unreadable++
       }
     }
 
@@ -6544,7 +6592,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     if (display && notesAccess() && get().offlineReplayBlocked !== undefined) {
       const guard = captureOfflineQueueAccountGuard(get(), type)
       if (!guard || guard.accountEpoch !== accountEpoch) throw new AccountBoundaryChangedError()
-      return withQueuedEdits(type, results, guard)
+      return withQueuedEdits(type, results, guard, report)
     }
     return notesAccess() ? results : []
   },
@@ -6724,6 +6772,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         itemCache: new Map(),
         itemTypeMap: new Map(),
         itemCollectionMap: new Map(),
+        applyingInitialCalendar: false,
         isInitialized: false,
         restoreBlocked: false,
         domainLoadState: unknownDomainLoadState(),
@@ -6757,3 +6806,144 @@ installSessionRenewal(() => useEtebaseStore.getState().account)
 useEtebaseStore.subscribe((state, previous) => {
   if (state.account && state.account !== previous.account) bindSessionAccount(state.account)
 })
+
+export interface BackgroundRefreshStart {
+  session: string
+  offlineBinding: string
+  /** Types whose choice is "In SilentSuite", as the native host read them. */
+  types: readonly VisibleCollectionTypeKey[]
+  maxPages: number
+  host: PageConsumerHost
+  active: () => boolean
+  committed: (domain: string, revision: string | null) => void
+}
+
+/**
+ * Android Background refresh (Settings > Experimental): the host-mode bootstrap of the UI-less
+ * refresh document. It runs the open app's engine, page consumer and offline-copy chain once,
+ * differing from `initialize` only where the refresh rules require it: the session comes from the
+ * native host and Billing is not asked; the existing offline admission runs in its verify-only mode
+ * with the host's binding, so it never enables, rebuilds or deletes a copy generation; collections and cursors
+ * come from the offline copy and are never reconciled, so no collection (not even a default one) is
+ * created; kept changes are not restored and the queue is only read through the host's projection.
+ * Returns the domains whose listings started from the copy with the collections each started with,
+ * or null when nothing is eligible.
+ */
+export async function runBackgroundRefresh(start: BackgroundRefreshStart): Promise<{ domain: string; collections: string[] }[] | null> {
+  if (!isAndroidBundle || useEtebaseStore.getState().account) return null
+  // No renewal and no sign-in storage write in this document (B9): a 401 ends the run.
+  ;(await import('@/app/lib/session-renewal')).disableSessionRenewal()
+  const accountEpoch = getAccountEpoch()
+  const generation = readLogoutGeneration()
+  const boundary = captureSessionBoundary(true, generation)
+  // A copy that is off, or whose rebuild or deletion is pending, is left for the open app (B1).
+  const marker = offlineGeneration()
+  if (!marker || marker.startsWith('deleting:') || marker.startsWith('rebuild:')) return null
+  const { restoreBackgroundRefreshAuth } = await import('./use-auth-store')
+  if (!restoreBackgroundRefreshAuth()) return null
+  const core = await import('@silentsuite/core')
+  core.setCollectionKeyPinStore(collectionKeyPinStore)
+  const account = await core.restoreSession(getServerUrl(), start.session)
+  const accountFingerprint = core.getAccountFingerprint(account)
+  if (!boundary() || !isCurrentAccountEpoch(accountEpoch) || !start.active()) return null
+  establishLogoutGeneration(generation)
+  publishAndroidPresentation({ calendar: start.types.includes('calendar'), tasks: start.types.includes('tasks'),
+    contacts: start.types.includes('contacts') })
+  publishAndroidOfflineBinding(start.offlineBinding, () => useEtebaseStore.getState().accountFingerprint)
+  useEtebaseStore.setState({ account, accountFingerprint, offlineCopy: null, offlineReplayBlocked: true })
+  const session: NonNullable<typeof syncSession> = {
+    epoch: accountEpoch, onEngineReady: () => {}, isActive: start.active, seeds: new Map(),
+    host: start.host, maxListPages: start.maxPages,
+  }
+  syncSession = session
+  const active = () => syncSession === session && start.active() && boundary() && isCurrentAccountEpoch(accountEpoch)
+  const { resumeOfflineCopy } = await import('../lib/offline-resume')
+  // Verify only: a copy whose key, opt-in or binding no longer matches is refused unchanged (B1, B9).
+  const offline = await resumeOfflineCopy(account, active, false, true)
+  if (!offline?.current() || offline.generation !== marker) return null
+  session.offline = offline
+  offline.onCommitted = start.committed
+  // A failed copy write (storage full) is a run failure with its own code (B9).
+  offline.onFailed = (domain, error) => start.host.failed(domain, error)
+  const collections = { ...useEtebaseStore.getState().collections }
+  const started: { domain: string; collections: string[] }[] = []
+  // One read-only collection list per run, the same listing the open app's discovery reads. A type
+  // whose listed collections (or their access levels) differ from the copy's is stopped as
+  // "membership changed" with no write; the open app reconciles it (B6). Only a type the copy
+  // holds is compared, so a listing failure fails the run before any type is written.
+  let listed: Map<string, any[]> | undefined
+  const listedOf = async () => listed ??= await core.listCollections(
+    account, COLLECTION_DEFINITIONS.map(([, type]) => type), { pageTimeoutMs: CONTACTS_REQUEST_TIMEOUT_MS },
+  )
+  const stores = await Promise.all([import('./use-calendar-store'), import('./use-task-store'), import('./use-contact-store')])
+  let envelopeOpened = false
+  for (const [key, domain] of COLLECTION_DEFINITIONS) {
+    if (key === 'notes' || !start.types.includes(key) || !offline.allowed(domain)) continue
+    const snapshot = await offline.read(domain)
+    if (!active()) return null
+    // No stored copy for the type: a first listing is the open app's job.
+    if (!snapshot) continue
+    const current = new Map((await listedOf()).get(domain)!.map(c => [c.uid, c.accessLevel]))
+    if (!active()) return null
+    if (current.size !== snapshot.collections.length ||
+      snapshot.collections.some(({ collection }) => current.get(collection.uid) !== collection.accessLevel)) {
+      start.host.membershipChanged(domain)
+      continue
+    }
+    const maps = { itemCache: new Map<string, any>(), itemTypeMap: new Map<string, CollectionTypeKey>(), itemCollectionMap: new Map<string, string>() }
+    collections[key] = snapshot.collections.map(({ collection, items }) => {
+      // Unlike the open app (which sets 0 for display until discovery supplies the current level),
+      // the stored level is kept: the consumer compares it with each fresh read, so a changed
+      // access level stops the type instead of every owned collection looking changed (B6).
+      for (const item of items) {
+        maps.itemCache.set(item.uid, item)
+        maps.itemTypeMap.set(item.uid, key)
+        maps.itemCollectionMap.set(item.uid, collection.uid)
+      }
+      return collection
+    })
+    useEtebaseStore.setState(state => ({
+      ...buildInitialDomainPublish(state, key as VisibleCollectionTypeKey, maps, { ...state.domainLoadState, [key]: 'loaded' }, 'loaded'),
+      collections: { ...state.collections, [key]: collections[key] },
+    }))
+    // The list stores the page consumer patches and the reminder transfer reads, built as the open
+    // app builds them from the copy (sync-provider `loadDomainIntoStore`): the copy's items with
+    // the queued edits laid over them, pending creates included, the queue read only through the
+    // host's projection. These stores are memory only; the persisted list stores and the display
+    // cache are not written (`hydrateListStores` is not run). A copy item that does not parse is
+    // counted as omitted, so this run never replaces that type's reminder schedule (B7).
+    // A copy item that fails to decrypt counts as omitted too (B7).
+    // A queued calendar or task edit keeps its text only in the encrypted display cache, so the
+    // overlay needs that envelope's stored key. A cold document opens it read-only (no key is
+    // created); an edit whose text is still missing or unreadable counts as omitted (B7).
+    if (!envelopeOpened) envelopeOpened = await cacheOpenStoredEnvelope(accountFingerprint, accountEpoch)
+    if (!active()) return null
+    const report = { unreadable: 0 }
+    const rows = await useEtebaseStore.getState().fetchAllItems(key, accountEpoch, true, report)
+    if (!active()) return null
+    for (let i = 0; i < report.unreadable; i++) start.host.omitted(domain)
+    const parse = <T,>(build: (row: CachedContentItem) => T) => rows.flatMap(row => {
+      try { return [build(row)] } catch { start.host.omitted(domain); return [] }
+    })
+    if (key === 'calendar') stores[0].useCalendarStore.getState().syncFromRemote(parse(row => ({
+      ...core.deserializeCalendarEvent(row.content), id: row.uid, calendarId: row.collectionUid, ...(row.revision ? { revision: row.revision } : {}),
+    })))
+    else if (key === 'tasks') stores[1].useTaskStore.getState().syncFromRemote(parse(row => ({
+      ...core.deserializeTask(row.content), id: row.uid, listId: row.collectionUid,
+    })))
+    else stores[2].useContactStore.getState().syncFromRemote(parse(row => ({
+      ...core.deserializeContact(row.content), id: row.uid, listId: row.collectionUid, revision: row.revision,
+    })))
+    offline.covered.add(domain)
+    for (const { collection, cursor } of snapshot.collections) session.seeds.set(collection.uid, cursor)
+    started.push({ domain, collections: snapshot.collections.map(({ collection }) => collection.uid) })
+  }
+  if (!started.length) return null
+  const tracked = Object.fromEntries(COLLECTION_DEFINITIONS.map(([key, domain]) =>
+    [key, started.some(entry => entry.domain === domain) ? collections[key] : []])) as Record<CollectionTypeKey, any[]>
+  // One poll: `start` resolves after the first cycle; the engine is stopped before any timer poll.
+  const engine = await startSyncEngine(core, account, getServerUrl(), tracked, accountEpoch)
+  engine?.stop()
+  await offline.settled()
+  return started
+}

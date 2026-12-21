@@ -506,7 +506,9 @@ internal class NoteEditorViewModel(
      * landed record of its own. On the note it pinned, another editor's save that landed since the pin is not the base:
      * the save goes on the pin, the store does not count that save as this one's own ([PendingNotesStore.saveLocal]), and
      * the push that meets it on the server keeps both. Two cases still take another editor's text as the base, as before: an entry,
-     * whoever saved it, and on a conflict copy this editor has no pin for, the copy's landed record.
+     * whoever saved it, and on a conflict copy this editor has no pin for, the copy's landed record. On such a copy with
+     * neither, the item a delete of it on this device replaced ([PendingNotesStore.replacedItem]), whoever saved it; over
+     * another editor's text there, the save does not keep that item's name ([build]).
      */
     private fun attempt(draft: NoteEditorCore.Draft): Pair<SaveOutcome, Boolean> {
         val store = checkNotNull(session.store)
@@ -516,6 +518,8 @@ internal class NoteEditorViewModel(
         store.removalOf(handle)?.let { return it to false }
         val target = handle.noteUid
         val read = store.read(target)
+        // Set when the base is the item a delete replaced and that item holds another editor's text ([build]).
+        var unowned = false
         val base = when (read) {
             is PendingNotesStore.Read.Present -> {
                 if (read.entry.notebookUid != notebookUid) throw IOException("the note's entry is in another notebook")
@@ -528,17 +532,23 @@ internal class NoteEditorViewModel(
                 val pinned = session.pinned.takeIf { target == session.pinnedUid }
                 // The landed record when this editor's own upload landed since the pin; otherwise the pin, which is at least
                 // as new as anything this editor showed. With no pin for the note (a conflict copy this editor's text moved
-                // to), the copy's landed record is the only item there is.
+                // to), the copy's landed record is the only item there is, and once a delete of the copy on this device has
+                // landed, the item that delete replaced, whoever saved it: the save carries this editor's text, the push meets
+                // the deleted copy, and the text becomes a note of its own, as it does from a pin. Over another editor's text
+                // the save does not keep that item's name, which is the other editor's, maybe a rename it discarded with the
+                // delete ([build]).
                 if (landed != null && (pinned == null || landed.revision != session.landedAtPin && store.owns(handle, landed.version))) {
                     landed.blob
                 } else {
-                    pinned ?: throw IOException("nothing to save the note onto")
+                    val replaced = if (pinned == null) store.replacedItem(handle, target) else null
+                    unowned = replaced != null && !store.owns(handle, replaced.version)
+                    pinned ?: replaced?.blob ?: throw IOException("nothing to save the note onto")
                 }
             }
         }
         val access = notebook(store.notebook(notebookUid))
         val first = session.newNote && target == session.pinnedUid
-        val built = build(access.itemMgr, base, draft, target, first)
+        val built = build(access.itemMgr, base, draft, target, first, unowned)
         // The cache and the settings are read by account name: a same-name account must not get this save.
         if (!current()) throw StaleGeneration()
         val outcome = store.saveLocal(handle, target, notebookUid, built.revision, built.blob, isCreate = first,
@@ -556,14 +566,20 @@ internal class NoteEditorViewModel(
      * ([NoteEditing.metadataToWrite]), never through a typed setMeta. What was written must read back as
      * [EtebasePushRemote.requireReadBack] checks it; metadata that cannot be merged, or a merge that does not read
      * back, is kept as it was, with the new text. In a conflict copy the copy's own name stays, unless the user changed
-     * the title since it was loaded.
+     * the title since it was loaded. [unowned]: [base] is the item a delete replaced and holds another editor's text, so its
+     * name is that editor's; unless the user changed the title, the save writes the conflicted-copy name of the draft's
+     * title instead, the name a copy of this editor's own text has.
      */
-    private fun build(itemMgr: ItemManager, base: ByteArray, draft: NoteEditorCore.Draft, target: String, first: Boolean): Built {
+    private fun build(itemMgr: ItemManager, base: ByteArray, draft: NoteEditorCore.Draft, target: String, first: Boolean,
+        unowned: Boolean): Built {
         val item = itemMgr.cacheLoad(base)
         item.setContent(draft.body)
         val before = item.metaRaw
-        val name = if (target == session.titleUid || draft.titleChanged) NoteEditing.nameToWrite(draft.title, first)
-            else NoteMetaCodec.peek(before)?.name ?: draft.title
+        val name = when {
+            target == session.titleUid || draft.titleChanged -> NoteEditing.nameToWrite(draft.title, first)
+            unowned -> NotePushPolicy.conflictCopyTitle(draft.title, EtebasePushRemote.UNTITLED, EtebasePushRemote.CONFLICTED_COPY)
+            else -> NoteMetaCodec.peek(before)?.name ?: draft.title
+        }
         val mtime = System.currentTimeMillis()
         val merged = NoteEditing.metadataToWrite(before, name, mtime)
         var kept = merged == null
@@ -659,9 +675,10 @@ internal class NoteEditorViewModel(
 
     /**
      * What the confirmation shows: the note the handle names now, and its entry, or with none the item the editor shows.
-     * It asks only over text this editor showed: an entry or a landed upload that holds another editor's save answers
-     * [DeleteAnswer.CHANGED] instead, and the screen loads the note again; with no entry, a landed record that does not
-     * decode answers [DeleteAnswer.LANDED_UNREADABLE]. Off the main thread.
+     * It asks only over text this editor showed: an entry, a landed upload, or the item a delete on this device replaced
+     * ([unshown]) that holds another editor's save answers [DeleteAnswer.CHANGED] instead, and the screen loads the note
+     * again; with no entry, a landed record that does not decode answers [DeleteAnswer.LANDED_UNREADABLE]. Off the main
+     * thread.
      */
     private fun readDelete(): DeleteStep {
         if (!current()) return DeleteStep.Answered(DeleteAnswer.STALE)
@@ -701,7 +718,7 @@ internal class NoteEditorViewModel(
                         session.newNote && uid == session.pinnedUid && landed == null -> DeleteStep.Answered(DeleteAnswer.NOTHING_SAVED)
                         unshown(store, handle, uid, landed) -> DeleteStep.Answered(DeleteAnswer.CHANGED)
                         else -> {
-                            val base = baseWithoutEntry(store, uid, landed) ?: return DeleteStep.Answered(DeleteAnswer.FAILED)
+                            val base = baseWithoutEntry(store, handle, uid, landed) ?: return DeleteStep.Answered(DeleteAnswer.FAILED)
                             val shown = notebook(store.notebook(notebookUid)).itemMgr.cacheLoad(base).etag
                             DeleteStep.Ask(DeleteShown(uid, null, null, neverSynced = false, revision = shown))
                         }
@@ -754,8 +771,9 @@ internal class NoteEditorViewModel(
      * The delete on IO: the note item the editor shows, marked deleted, goes to the store with what the confirmation
      * showed ([PendingNotesStore.deleteNote]), which checks it against what is there under its lock. The item is the
      * note's entry when there is one, else its landed record when an upload landed since the pin, whoever saved it, else
-     * the pinned item ([baseWithoutEntry]); with no entry, an item that is not the revision the confirmation showed
-     * answers Changed. On the note it pinned, a save makes that choice only for this editor's own upload ([attempt]).
+     * the pinned item, else the item a delete on this device replaced when it holds this editor's own text
+     * ([baseWithoutEntry]); with no entry, no such item, or one that is not the revision the confirmation showed, answers
+     * Changed. On the note it pinned, a save makes that choice only for this editor's own upload ([attempt]).
      * With no entry, the landed record that choice read goes to the store too, which answers Changed unless it is still
      * the one there under its lock. A record that does not decode answers [DeleteAnswer.LANDED_UNREADABLE] here, before
      * anything is built, and the store answers the same for one that stops decoding after this read.
@@ -782,7 +800,7 @@ internal class NoteEditorViewModel(
                     val record = store.landedRead(target)
                     if (record == PendingNotesStore.LandedRead.Undecodable) return DeleteAnswer.LANDED_UNREADABLE
                     landed = (record as? PendingNotesStore.LandedRead.Found)?.record
-                    baseWithoutEntry(store, target, landed) ?: return DeleteAnswer.CHANGED
+                    baseWithoutEntry(store, handle, target, landed) ?: return DeleteAnswer.CHANGED
                 }
             }
             val access = notebook(store.notebook(notebookUid))
@@ -836,23 +854,35 @@ internal class NoteEditorViewModel(
     }
 
     /**
-     * Whether [landed], the landed record of [uid], holds a save this editor did not show: an upload that landed since the
-     * pin whose version is none of this editor's own ([PendingNotesStore.owns]), such as another editor's save, which
-     * this one loads only once the run that sent it ends. The record that was there at the pin is never newer than the pin.
+     * Whether the item the editor shows for [uid] with no entry holds a save this editor did not show. [landed], the landed
+     * record of [uid], does when it is an upload that landed since the pin whose version is none of this editor's own
+     * ([PendingNotesStore.owns]), such as another editor's save, which this one loads only once the run that sent it ends;
+     * the record that was there at the pin is never newer than the pin. With no landed record, the item a delete of the note
+     * on this device replaced, kept for an editor that followed its text there ([PendingNotesStore.replacedItem]), does when
+     * its version is none of this editor's own: another editor saved into the note, then deleted it.
      */
     private fun unshown(store: PendingNotesStore, handle: PendingNotesStore.EditorHandle, uid: String, landed: LandedRecord?): Boolean =
-        landed != null && !(uid == session.pinnedUid && landed.revision == session.landedAtPin) && !store.owns(handle, landed.version)
+        if (landed != null) {
+            !(uid == session.pinnedUid && landed.revision == session.landedAtPin) && !store.owns(handle, landed.version)
+        } else {
+            store.replacedItem(handle, uid)?.let { !store.owns(handle, it.version) } == true
+        }
 
     /**
      * The item the editor shows for a note with no entry: its landed record when an upload landed since the pin, else the
-     * item it opened on, the same choice a save makes ([attempt]) for this editor's own upload; null when it has neither.
-     * A landed save of another editor is taken too, never the pin under it: a delete or a move built on it fails the check
+     * item it opened on, the same choice a save makes ([attempt]) for this editor's own upload, else, for an editor that
+     * followed its text to the note, the item a delete of it on this device replaced ([PendingNotesStore.replacedItem])
+     * when it holds this editor's own text, which a delete or a move then meets deleted on the server; null when it has
+     * none. Another editor's save that such a delete replaced is never taken: [unshown] answers that the note changed. A
+     * landed save of another editor is taken, never the pin under it: a delete or a move built on it fails the check
      * against the revision the user saw, and answers that the note changed. [landed] is the note's landed record, read once
      * by a caller that needs it too.
      */
-    private fun baseWithoutEntry(store: PendingNotesStore, uid: String, landed: LandedRecord? = store.landed(uid)): ByteArray? {
+    private fun baseWithoutEntry(store: PendingNotesStore, handle: PendingNotesStore.EditorHandle, uid: String,
+        landed: LandedRecord? = store.landed(uid)): ByteArray? {
         val pinned = session.pinned.takeIf { uid == session.pinnedUid }
-        return if (landed != null && (pinned == null || landed.revision != session.landedAtPin)) landed.blob else pinned
+        return if (landed != null && (pinned == null || landed.revision != session.landedAtPin)) landed.blob
+            else pinned ?: store.replacedItem(handle, uid)?.takeIf { store.owns(handle, it.version) }?.blob
     }
 
     // ---- moving ----
@@ -1068,7 +1098,7 @@ internal class NoteEditorViewModel(
                     val record = store.landedRead(uid)
                     if (record == PendingNotesStore.LandedRead.Undecodable) return MoveAnswer.LANDED_UNREADABLE to null
                     landed = (record as? PendingNotesStore.LandedRead.Found)?.record
-                    baseWithoutEntry(store, uid, landed) ?: return MoveAnswer.CHANGED to null
+                    baseWithoutEntry(store, handle, uid, landed) ?: return MoveAnswer.CHANGED to null
                 }
             }
             val source = notebook(store.notebook(notebookUid))

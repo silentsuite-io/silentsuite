@@ -60,10 +60,10 @@ If you imported into the wrong place, use **Settings → Import → Manage impor
 
 Export your contacts at any time. Your data belongs to you, and you can take it with you. **Settings → Export** offers:
 
-- **Contacts (`.vcf`)**: all contacts as a single vCard file
-- **Everything (`.zip`)**: calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
+- **Export Contacts**: saves all contacts as a single vCard `.vcf` file
+- **Export All Data (.zip)**: saves calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
 
-Both are built from the data already decrypted on your device. When your account has notebooks, **Everything** also lists your notes from the server again, so it then needs a connection. Neither includes [links to notes](#linked-notes).
+Both are built from the data already decrypted on your device. When your account has notebooks, **Export All Data (.zip)** also lists your notes from the server again, so it then needs a connection. Neither includes [links to notes](#linked-notes).
 
 ## Desktop CardDAV Clients
 

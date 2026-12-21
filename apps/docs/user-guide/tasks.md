@@ -75,8 +75,8 @@ If you imported into the wrong place, use **Settings → Import → Manage impor
 
 **Settings → Export** offers:
 
-- **Tasks (`.ics`)**: all tasks as a single iCalendar file with `VTODO` entries
-- **Everything (`.zip`)**: calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
+- **Export Tasks**: saves all tasks as a single iCalendar `.ics` file with `VTODO` entries
+- **Export All Data (.zip)**: saves calendars, contacts and tasks together, plus your notebooks as Markdown files when you have any ([Notes](./notes.md#export))
 
 ## Standards
 

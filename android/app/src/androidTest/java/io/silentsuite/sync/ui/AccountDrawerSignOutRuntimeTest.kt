@@ -3,6 +3,7 @@ package io.silentsuite.sync.ui
 import android.Manifest
 import android.accounts.Account
 import android.accounts.AccountManager
+import android.app.job.JobScheduler
 import android.content.Context
 import android.content.DialogInterface
 import android.os.Build
@@ -32,6 +33,7 @@ import io.silentsuite.sync.resource.LocalAddressBook
 import io.silentsuite.sync.syncadapter.AccountAuthenticatorService
 import io.silentsuite.sync.syncadapter.SyncStatusStore
 import io.silentsuite.sync.ui.setup.PostLoginSetupState
+import io.silentsuite.sync.ui.webapp.BackgroundRefresh
 import io.silentsuite.sync.utils.AndroidCompat
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
@@ -269,9 +271,15 @@ class AccountDrawerSignOutRuntimeTest {
                     completed.countDown()
                 }
             }
+            // Background refresh was on: the sign-out turns it off and leaves no job for the next sign-in.
+            assertTrue(BackgroundRefresh.set(target.context, true))
             coordinator.begin()
             assertTrue("sign-out did not complete", completed.await(15, TimeUnit.SECONDS))
             assertEquals(expectedReplacement, (finalState as CurrentAccountSignOutState.Complete).replacement)
+            assertFalse("FEATURE: sign-out turns Background refresh off", BackgroundRefresh.enabled(target.context))
+            assertNull("FEATURE: sign-out leaves no Background refresh job",
+                target.context.getSystemService(JobScheduler::class.java)!!.allPendingJobs
+                    .firstOrNull { it.id == BackgroundRefresh.JOB_ID })
             assertFalse(target.account in target.manager.getAccountsByType(target.account.type))
             assertFalse(child in target.manager.getAccountsByType(child.type))
             // Recreate the same exact generation temporarily. Any uncleared status would now be
@@ -286,8 +294,72 @@ class AccountDrawerSignOutRuntimeTest {
                 ActiveAccountManager.getActiveAccount(target.context),
             )
         } finally {
+            BackgroundRefresh.set(target.context, false)
             removeAccountAndWait(target.manager, child)
             sibling.close()
+            target.close()
+        }
+    }
+
+    @Test fun legacySignOutRevokesNativeSessionAfterConfirmedRemoval() {
+        val target = Fixture("legacy-revoke")
+        val previous = io.silentsuite.sync.DepartingSession.revoker
+        val seen = mutableListOf<Pair<String, Boolean>>()
+        try {
+            target.manager.setUserData(target.account, AccountSettings.KEY_ETEBASE_SESSION, "legacy-session")
+            io.silentsuite.sync.DepartingSession.revoker = { session, _ ->
+                seen += session to (target.account in target.manager.getAccountsByType(target.account.type))
+                io.silentsuite.sync.DepartingSession.Outcome.ENDED
+            }
+            val completed = CountDownLatch(1)
+            val coordinator = CurrentAccountSignOutCoordinator(
+                AndroidCurrentAccountSignOut(target.context, target.account, target.creationId)
+            ) { state -> if (state is CurrentAccountSignOutState.Complete) completed.countDown() }
+            coordinator.begin()
+            assertTrue("sign-out did not complete", completed.await(15, TimeUnit.SECONDS))
+            waitUntil("the departing session to be revoked") { seen.isNotEmpty() }
+            assertEquals(listOf("legacy-session" to false), seen)
+        } finally {
+            io.silentsuite.sync.DepartingSession.revoker = previous
+            target.close()
+        }
+    }
+
+    @Test fun explicitRemovalOfAnotherGenerationNeverRevokes() {
+        val target = Fixture("other-generation")
+        val previous = io.silentsuite.sync.DepartingSession.revoker
+        val seen = mutableListOf<String>()
+        try {
+            target.manager.setUserData(target.account, AccountSettings.KEY_ETEBASE_SESSION, "other-session")
+            io.silentsuite.sync.DepartingSession.revoker = { session, _ -> seen += session; io.silentsuite.sync.DepartingSession.Outcome.ENDED }
+            val removed = CountDownLatch(1)
+            var confirmed: Boolean? = null
+            AndroidCompat.removeAccount(target.manager, target.account, "not-this-generation") {
+                confirmed = it
+                removed.countDown()
+            }
+            assertTrue(removed.await(10, TimeUnit.SECONDS))
+            SystemClock.sleep(500)
+            assertEquals("a removal of another generation was reported as done", false, confirmed)
+            assertTrue("the live generation was removed by a stale caller",
+                target.account in target.manager.getAccountsByType(target.account.type))
+            assertEquals(target.creationId, target.manager.getUserData(target.account, AccountSettings.KEY_CREATION_ID))
+            // A replacement that appears after the session read is refused too, and so is a session read that failed.
+            io.silentsuite.sync.DepartingSession.afterCapture = {
+                target.manager.setUserData(target.account, AccountSettings.KEY_CREATION_ID, "replacement-generation")
+            }
+            assertFalse("a replacement that appeared during the removal was removed",
+                io.silentsuite.sync.DepartingSession.removeExplicitly(target.manager, target.account, target.creationId))
+            assertTrue(target.account in target.manager.getAccountsByType(target.account.type))
+            target.manager.setUserData(target.account, AccountSettings.KEY_CREATION_ID, target.creationId)
+            io.silentsuite.sync.DepartingSession.afterCapture = { throw IllegalStateException("session read failed") }
+            assertFalse("a removal whose session read failed went ahead",
+                io.silentsuite.sync.DepartingSession.removeExplicitly(target.manager, target.account, target.creationId))
+            assertTrue(target.account in target.manager.getAccountsByType(target.account.type))
+            assertTrue("a session read under another generation was revoked", seen.isEmpty())
+        } finally {
+            io.silentsuite.sync.DepartingSession.afterCapture = {}
+            io.silentsuite.sync.DepartingSession.revoker = previous
             target.close()
         }
     }

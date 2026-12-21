@@ -183,6 +183,6 @@ describe('collection key pins', () => {
     engine.stop();
     expect(initialResult).toHaveBeenCalledExactlyOnceWith(false);
     expect(consumer.collectionLive).not.toHaveBeenCalled();
-    expect(consumer.collectionReadFailed).toHaveBeenCalledWith(CALENDAR, x.item.uid);
+    expect(consumer.collectionReadFailed).toHaveBeenCalledWith(CALENDAR, x.item.uid, expect.objectContaining({ name: 'CollectionKeyPinError' }));
   });
 });

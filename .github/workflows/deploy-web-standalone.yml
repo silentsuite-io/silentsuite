@@ -135,6 +135,7 @@ jobs:
             NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true
             NEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}
             NEXT_PUBLIC_WEB_VITALS_ENABLED=true
+            NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com
             NEXT_PUBLIC_SELF_HOSTED=false
             NEXT_PUBLIC_OWNER_REGISTRATION=false
             VCS_REF=${{ inputs.expected_sha }}
@@ -168,6 +169,7 @@ jobs:
             NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true
             NEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}
             NEXT_PUBLIC_WEB_VITALS_ENABLED=true
+            NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com
             NEXT_PUBLIC_SELF_HOSTED=false
             NEXT_PUBLIC_OWNER_REGISTRATION=false
             VCS_REF=${{ inputs.expected_sha }}
@@ -192,6 +194,7 @@ jobs:
             NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true
             NEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}
             NEXT_PUBLIC_WEB_VITALS_ENABLED=true
+            NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com
             NEXT_PUBLIC_SELF_HOSTED=false
             NEXT_PUBLIC_OWNER_REGISTRATION=false
             VCS_REF=${{ inputs.expected_sha }}

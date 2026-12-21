@@ -1,6 +1,6 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/messages/en.json'
 
 const platform = vi.hoisted(() => ({ isAndroidBundle: false }))
@@ -19,7 +19,8 @@ vi.mock('@/app/stores/use-etebase-store', () => {
   return { useEtebaseStore: Object.assign((selector: (s: typeof state) => unknown) => selector(state), { getState: () => state }) }
 })
 
-import { MfaExperimentSetting, TwoFactorSection } from '../two-factor-section'
+import { SecurityKeysExperiment } from '../security-keys-section'
+import { TwoFactorSection, useMfaStatus } from '../two-factor-section'
 import type { MfaStatus } from '@/app/lib/mfa'
 
 function deferred<T>() {
@@ -34,8 +35,13 @@ function renderCard(status: MfaStatus) {
   return reload
 }
 
+function LiveCard() {
+  const mfa = useMfaStatus()
+  return <TwoFactorSection {...mfa} />
+}
+
 function renderLive() {
-  render(<NextIntlClientProvider locale="en" messages={en}><MfaExperimentSetting /></NextIntlClientProvider>)
+  render(<NextIntlClientProvider locale="en" messages={en}><LiveCard /></NextIntlClientProvider>)
 }
 
 const ON: MfaStatus = { enabled: true, methods: ['totp', 'recovery'], recoveryCodesRemaining: 7, enrollmentAvailable: false }
@@ -48,33 +54,27 @@ beforeEach(() => {
 })
 
 describe('TwoFactorSection', () => {
-  it('shows setup only after opting in and hides it again without enrolling', async () => {
-    mocks.fetchMfaStatus.mockResolvedValueOnce(OFF)
-    renderLive()
-    const toggle = await screen.findByRole('switch')
-    expect(toggle).not.toBeChecked()
-    expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument()
-    fireEvent.click(toggle)
+  it.each([null, 'on'])('offers setup without changing the old preference (%s)', (value) => {
+    const key = 'silentsuite-experimental-2fa-v1'
+    if (value) localStorage.setItem(key, value)
+    renderCard(OFF)
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Turn on' })).toBeEnabled()
-    expect(localStorage.getItem('silentsuite-experimental-2fa-v1')).toBe('on')
-    fireEvent.click(toggle)
-    expect(screen.queryByRole('button', { name: 'Turn on' })).not.toBeInTheDocument()
+    expect(localStorage.getItem(key)).toBe(value)
     expect(mocks.startMfaEnrollment).not.toHaveBeenCalled()
   })
 
-  it('respects disabled server enrollment after opt-in', () => {
+  it.each([false, true])('hides unavailable enrollment (Android %s)', (android) => {
+    platform.isAndroidBundle = android
     renderCard({ ...OFF, enrollmentAvailable: false })
-    fireEvent.click(screen.getByRole('switch'))
-    expect(screen.getByText(en.TwoFactor.unavailableHint)).toBeInTheDocument()
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region')).not.toBeInTheDocument()
+    expect(screen.queryByText(en.TwoFactor.androidHint)).not.toBeInTheDocument()
   })
 
-  it('offers web instructions on Android only after opt-in', () => {
+  it('directs Android users to Security on the web', () => {
     platform.isAndroidBundle = true
     renderCard(OFF)
-    expect(screen.queryByText(en.TwoFactor.androidHint)).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('switch'))
-    expect(screen.getByText(en.TwoFactor.androidHint)).toBeInTheDocument()
+    expect(screen.getByText(/Settings → Security/)).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
   })
 
@@ -99,7 +99,6 @@ describe('TwoFactorSection', () => {
   })
 
   it('drops an expired setup and offers Turn on again', async () => {
-    localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
     mocks.startMfaEnrollment.mockResolvedValue({ ok: true, enrollment: { secret: 'JBSWY3DPEHPK3PXP', provisioningUri: 'otpauth://totp/x?secret=JBSWY3DPEHPK3PXP', enrollmentToken: 'e1' } })
     mocks.confirmMfaEnrollment.mockResolvedValueOnce({ ok: false, error: { kind: 'enroll-expired' } })
     renderCard(OFF)
@@ -150,7 +149,6 @@ describe('TwoFactorSection', () => {
     })
 
     it('Turn off committed: shows Off from the server, not On and the old count', async () => {
-      localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
       const reread = deferred<MfaStatus | null>()
       mocks.fetchMfaStatus.mockResolvedValueOnce(ON).mockReturnValueOnce(reread.promise)
       mocks.disableMfa.mockResolvedValueOnce(LOST)
@@ -172,13 +170,12 @@ describe('TwoFactorSection', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check two-factor status.")
       expectNeitherOnNorCount()
       expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
-      // Experiment off: once the server says Off, the card goes away as for any account without 2FA.
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })) })
-      expect(screen.queryByText('Two-factor authentication')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Turn on' })).toBeEnabled()
     })
 
     it('New codes committed: warns that the old codes may be replaced and offers new ones', async () => {
-      mocks.fetchMfaStatus.mockResolvedValueOnce(ON).mockResolvedValueOnce({ ...ON, recoveryCodesRemaining: 10 })
+      mocks.fetchMfaStatus.mockResolvedValueOnce(ON).mockResolvedValue({ ...ON, recoveryCodesRemaining: 10 })
       mocks.regenerateRecoveryCodes.mockResolvedValueOnce(LOST)
       renderLive()
       await confirmStepUp('New recovery codes')
@@ -203,7 +200,6 @@ describe('TwoFactorSection', () => {
 
     it('setup confirmed: drops the stale setup, shows On and says the codes were not shown', async () => {
       mocks.fetchMfaStatus.mockResolvedValueOnce(OFF).mockResolvedValueOnce({ ...ON, recoveryCodesRemaining: 10 })
-      localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
       renderLive()
       await confirmSetup()
       expect(await screen.findByText('On')).toBeInTheDocument()
@@ -214,7 +210,6 @@ describe('TwoFactorSection', () => {
 
     it('setup confirm, status unreachable: no stale setup and no On', async () => {
       mocks.fetchMfaStatus.mockResolvedValueOnce(OFF).mockResolvedValueOnce(null)
-      localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
       renderLive()
       await confirmSetup()
       expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check two-factor status.")
@@ -222,5 +217,148 @@ describe('TwoFactorSection', () => {
       expectNeitherOnNorCount()
       expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     })
+  })
+})
+
+const sign = vi.hoisted(() => vi.fn())
+vi.mock('@silentsuite/core', () => ({
+  signMfaAction: sign,
+  encodeMfaRequest: JSON.stringify, encodeLoginEmailChangeRequest: JSON.stringify, decodeMfaResponse: (body: Uint8Array) => JSON.parse(new TextDecoder().decode(body)),
+}))
+vi.mock('@/app/lib/session-renewal', () => ({
+  fetchWithSessionRenewal: (account: { authToken: string }, send: (token: string) => unknown) => send(account.authToken),
+}))
+
+describe('security keys', () => {
+  const create = vi.fn()
+  const key = { keyId: 7, name: '<backup>', createdAt: '2026-01-01', lastUsedAt: null, usable: true }
+  const status = (count = 1) => new Response(JSON.stringify({
+    canRegister: count < 5, keys: Array.from({ length: count }, (_, keyId) => ({ ...key, keyId: keyId + 7 })),
+  }))
+  const fetch = vi.fn()
+  beforeEach(() => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('PublicKeyCredential', class {})
+    vi.stubGlobal('navigator', { credentials: { create: create.mockReset(), get: vi.fn() } })
+    fetch.mockReset()
+    const nativeFetch = globalThis.fetch
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url.startsWith('data:') ? nativeFetch(url, init) : fetch(url, init))
+    localStorage.setItem('silentsuite-experimental-security-keys-v1', 'on')
+    sign.mockReset().mockResolvedValue({ response: 'proof', signature: 'signed' })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('warns before removing the last key, signs the target only after confirmation and refreshes', async () => {
+    fetch.mockResolvedValueOnce(status()).mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(status(0))
+    const reload = renderCard(ON)
+    fireEvent.click(await screen.findByText('Remove'))
+    expect(screen.getByText(/signs out all other devices/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText('Remove'))
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByText('Confirm'))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    expect(sign).toHaveBeenCalledWith(expect.anything(), 'mfaWebauthnRemove', { method: 'totp', code: '123456' }, 7)
+    expect(fetch.mock.calls[1][0]).toMatch(/webauthn\/remove\/$/)
+    expect(screen.queryByText('<backup>')).toBeNull()
+    expect(reload).toHaveBeenCalled()
+  })
+
+  it('requires a separate touch after signed begin and refreshes the recovery count even on cancellation', async () => {
+    fetch.mockResolvedValueOnce(status(0)).mockResolvedValueOnce(new Response(JSON.stringify({ publicKey: {
+      challenge: 'AQ', rp: { id: location.hostname }, user: { id: 'Ag' }, pubKeyCredParams: [],
+    } })))
+    const reload = renderCard(ON)
+    fireEvent.click(await screen.findByText('Add security key'))
+    fireEvent.change(screen.getByLabelText('Key name'), { target: { value: 'Travel' } })
+    fireEvent.click(screen.getByText('Use a recovery code'))
+    fireEvent.change(screen.getByLabelText(/Enter one of your recovery/), { target: { value: 'BACKUP' } })
+    fireEvent.click(screen.getByText('Continue'))
+    const touch = await screen.findByText('Touch your security key')
+    expect(create).not.toHaveBeenCalled()
+    expect(sign).toHaveBeenCalledWith(expect.anything(), 'mfaWebauthnRegister', { method: 'recovery', code: 'BACKUP' })
+    expect(reload).toHaveBeenCalled()
+    fireEvent.click(touch)
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(create.mock.calls[0][0].signal.aborted).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('allows removal but no more additions at five keys', async () => {
+    fetch.mockResolvedValueOnce(status(5))
+    renderCard(ON)
+    expect(await screen.findAllByText('Remove')).toHaveLength(5)
+    expect(screen.queryByText('Add security key')).toBeNull()
+  })
+
+  it('starts off even with the legacy switch and stores only the independent browser preference', async () => {
+    localStorage.clear()
+    localStorage.setItem('silentsuite-experimental-2fa-v1', 'on')
+    fetch.mockResolvedValueOnce(status(0))
+    render(<NextIntlClientProvider locale="en" messages={en}><SecurityKeysExperiment /></NextIntlClientProvider>)
+    const toggle = await screen.findByRole('switch', { name: 'Security keys' })
+    expect(toggle).not.toBeChecked()
+    fireEvent.click(toggle)
+    expect(localStorage.getItem('silentsuite-experimental-security-keys-v1')).toBe('on')
+    expect(localStorage.getItem('silentsuite-experimental-2fa-v1')).toBe('on')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(toggle)
+    expect(toggle).not.toBeChecked()
+  })
+
+  it.each([204, 503])('finishes with a trimmed name and filtered transports, then rechecks status (%i)', async code => {
+    fetch.mockResolvedValueOnce(status(0)).mockResolvedValueOnce(new Response(JSON.stringify({ publicKey: {
+      challenge: 'AQ', rp: { id: location.hostname }, user: { id: 'Ag' }, pubKeyCredParams: [],
+    } }))).mockResolvedValueOnce(new Response(null, { status: code })).mockResolvedValueOnce(status(code === 204 ? 1 : 0))
+    const bytes = Uint8Array.of(251, 255).buffer
+    create.mockResolvedValueOnce({ type: 'public-key', rawId: bytes, id: '-_8', response: {
+      clientDataJSON: bytes, attestationObject: bytes, getTransports: () => ['usb', 'unknown'],
+    } })
+    renderCard(ON)
+    fireEvent.click(await screen.findByText('Add security key'))
+    fireEvent.change(screen.getByLabelText('Key name'), { target: { value: ' Travel ' } })
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByText('Continue'))
+    fireEvent.click(await screen.findByText('Touch your security key'))
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(4))
+    expect(create.mock.calls[0][0].publicKey.authenticatorSelection.authenticatorAttachment).toBe('cross-platform')
+    expect(fetch.mock.calls[2][0]).toMatch(/register\/finish\/$/)
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({
+      name: 'Travel', credential: { rawId: '-_8', response: { attestationObject: '-_8', transports: ['usb'] } },
+    })
+    expect(fetch.mock.calls[3][0]).toMatch(/webauthn\/status\/$/)
+    if (code === 503) expect(await screen.findByRole('alert')).toHaveTextContent(/check the list/i)
+  })
+
+  it('explains a name over forty characters before consuming a code', async () => {
+    fetch.mockResolvedValueOnce(status(0))
+    renderCard(ON)
+    fireEvent.click(await screen.findByText('Add security key'))
+    fireEvent.change(screen.getByLabelText('Key name'), { target: { value: 'x'.repeat(41) } })
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    expect(screen.getByText('Continue')).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('40')
+    expect(sign).not.toHaveBeenCalled()
+  })
+
+  it('does not send a proof that finished after logout', async () => {
+    const proof = deferred<unknown>()
+    sign.mockReturnValueOnce(proof.promise)
+    fetch.mockResolvedValueOnce(status())
+    renderCard(ON)
+    fireEvent.click(await screen.findByText('Remove'))
+    fireEvent.change(screen.getByLabelText(/6-digit code/), { target: { value: '123456' } })
+    fireEvent.click(screen.getByText('Confirm'))
+    await waitFor(() => expect(sign).toHaveBeenCalled())
+    localStorage.setItem('silentsuite-logout-generation', 'other-tab')
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'silentsuite-logout-generation' }))
+      proof.resolve({ response: 'proof', signature: 'signed' })
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('Confirm')).toBeNull()
   })
 })

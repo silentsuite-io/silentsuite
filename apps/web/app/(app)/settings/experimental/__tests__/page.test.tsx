@@ -82,27 +82,9 @@ describe('Experimental 2FA', () => {
     vi.spyOn(mfa, 'fetchMfaStatus').mockResolvedValue({ enabled: false, methods: [], recoveryCodesRemaining: 0, enrollmentAvailable: true })
   })
 
-  it('keeps setup and one-time codes together and clears them on account switch', async () => {
-    vi.spyOn(mfa, 'startMfaEnrollment').mockResolvedValue({ ok: true, enrollment: { secret: 'JBSWY3DPEHPK3PXP', provisioningUri: 'otpauth://totp/test', enrollmentToken: 'test' } })
-    vi.spyOn(mfa, 'confirmMfaEnrollment').mockResolvedValue({ ok: true, codes: ['AAAA-BBBB'] })
+  it('leaves authenticator settings to Security', () => {
     renderSettings()
-    const toggle = await screen.findByRole('switch', { name: /Two-factor authentication/ })
-    expect(toggle).not.toBeChecked()
-    fireEvent.click(toggle)
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }))
-    const field = await screen.findByLabelText(/6-digit code/)
-    expect(toggle).not.toBeInTheDocument()
-    fireEvent.change(field, { target: { value: '123456' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(await screen.findByText('AAAA-BBBB')).toBeVisible()
     expect(screen.queryByRole('switch', { name: /Two-factor authentication/ })).not.toBeInTheDocument()
-    await act(async () => useEtebaseStore.setState({ accountFingerprint: 'account-b' }))
-    expect(screen.queryByText('AAAA-BBBB')).not.toBeInTheDocument()
-  })
-
-  it('omits the experiment on iOS store builds', () => {
-    calls.ios = true
-    renderSettings()
     expect(mfa.fetchMfaStatus).not.toHaveBeenCalled()
   })
 })

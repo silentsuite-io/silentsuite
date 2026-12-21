@@ -1,3 +1,5 @@
+import { NextIntlClientProvider } from 'next-intl'
+import messages from '../../../../messages/en.json'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -24,7 +26,7 @@ async function renderSignup() {
   vi.stubEnv('NEXT_PUBLIC_ETEBASE_SERVER_URL', '')
   delete process.env.NEXT_PUBLIC_OWNER_REGISTRATION
   const { default: SignupPage } = await import('../page')
-  render(<SignupPage />)
+  render(<NextIntlClientProvider locale="en" messages={messages} timeZone="UTC"><SignupPage /></NextIntlClientProvider>)
 }
 
 const emailError = () => document.getElementById('signup-email-error')
@@ -35,6 +37,24 @@ afterEach(() => {
 })
 
 describe('sign-up email validation timing (SIGNUP-17)', () => {
+  it('ignores an untouched empty blur but validates on submit', async () => {
+    await renderSignup()
+    const email = screen.getByLabelText('Email')
+    fireEvent.blur(email)
+    expect(email).toHaveAttribute('aria-invalid', 'false')
+    fireEvent.submit(email.closest('form')!)
+    await waitFor(() => expect(emailError()).toBeVisible())
+  })
+
+  it('validates on blur after typing and clearing the address', async () => {
+    await renderSignup()
+    const email = screen.getByLabelText('Email')
+    fireEvent.change(email, { target: { value: 'a' } })
+    fireEvent.change(email, { target: { value: '' } })
+    fireEvent.blur(email)
+    await waitFor(() => expect(emailError()).toBeVisible())
+  })
+
   it('waits for blur before showing the email error, then updates it live', async () => {
     await renderSignup()
     const email = screen.getByLabelText('Email')
@@ -68,11 +88,16 @@ describe('sign-up email validation timing (SIGNUP-17)', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('still suggests a common domain fix while typing', async () => {
+  it('corrects only the email domain without submitting', async () => {
     await renderSignup()
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'person@gmial.com' } })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'Person+tag@GMIAL.COM' } })
 
-    await waitFor(() => expect(screen.getByText('Did you mean gmail.com?')).toBeTruthy())
+    const suggestion = await screen.findByRole('button', { name: 'Did you mean gmail.com?' })
+    expect(suggestion).toHaveAttribute('type', 'button')
+    fireEvent.click(suggestion)
+    expect(screen.getByLabelText('Email')).toHaveValue('Person+tag@gmail.com')
+    expect(screen.getByLabelText('Confirm email')).toHaveValue('')
+    expect(screen.queryByText('Did you mean gmail.com?')).toBeNull()
     expect(emailError()).toBeNull()
   })
 })

@@ -208,7 +208,7 @@ describe('Android Settings', () => {
   it('keeps native controls disabled without a negotiated channel', () => {
     renderSettings()
     expect(screen.getByText('Android controls are unavailable.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Remove Android account' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeDisabled()
     expect(screen.getByRole('combobox', { name: 'Calendar' })).toBeDisabled()
   })
 
@@ -232,7 +232,7 @@ describe('Android Settings', () => {
   it('keeps transfers out of settings with the experimental home disabled', async () => {
     installBirthdays(() => ({ enabled: false, blockedBy: null }))
     renderSettings()
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove Android account' })).toBeEnabled())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled())
     expect(screen.queryByText('Import and export')).toBeNull()
   })
 

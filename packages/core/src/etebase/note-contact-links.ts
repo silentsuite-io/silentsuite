@@ -1,6 +1,6 @@
 import * as Etebase from 'etebase';
 
-import { admitCollections } from './collection-key-pins.js';
+import { admitCollections, collectionKeyFingerprints, CollectionKeyPinError } from './collection-key-pins.js';
 import { COLLECTION_TYPE_NOTE_CONTACT_LINKS as COLLECTION_TYPE } from './constants.js';
 import {
   deserializeNoteContactRecord,
@@ -12,7 +12,12 @@ import {
 } from '../models/note-contact-link.js';
 import type { NoteContactPair, NoteContactRecord, NoteContactRef } from '../models/note-contact-link.js';
 
-const ROOT_MARKER_VERSION = 1;
+// Roots are written only with the stamp (version 2). Version 1 roots are read and never written.
+const ROOT_STAMP_VERSION = 2;
+const LEGACY_ROOT_MARKER_VERSION = 1;
+const ROOT_STAMP_LABEL = 'silentsuite.note-contact-links.v2';
+// The SDK crypto manager's key derivation ignores its version today; re-check on an Etebase upgrade.
+const ROOT_STAMP_CRYPTO_VERSION = 1;
 const MAX_ROOT_MARKER_BYTES = 4096;
 const MAX_PAGES = 1000;
 const MAX_ATTEMPTS = 3;
@@ -52,6 +57,17 @@ interface Page<T> {
 
 class SnapshotChangedError extends Error {}
 
+/** An item that a version 1 root cannot hold. Such a root is skipped; a stamped root fails the read. */
+class InvalidRootItemError extends Error {}
+
+type RootKind = 'stamped' | 'legacy' | 'other';
+
+interface RootRead {
+  records: Map<string, NoteContactRecord>;
+  items: Map<string, Etebase.Item>;
+  counter: number;
+}
+
 async function listComplete<T>(
   assertCurrent: () => void,
   list: (cursor?: string) => Promise<Page<T>>,
@@ -77,42 +93,89 @@ async function listComplete<T>(
   throw new Error('Incomplete private link listing');
 }
 
+/** Encoded per call into the current realm's Uint8Array, which libsodium requires. */
+function utf8(text: string): Uint8Array {
+  return Uint8Array.from(new TextEncoder().encode(text));
+}
+
+function keyFingerprint(account: Etebase.Account, collection: Etebase.Collection): string | undefined {
+  return collectionKeyFingerprints(account, [collection]).get(collection.uid);
+}
+
+/**
+ * The content of a root this account writes: a MAC under a key derived from the account key, over the
+ * root's UID and the fingerprint of its collection key. It verifies only on the collection it was made for.
+ */
+function rootStamp(account: Etebase.Account, rootUid: string, fingerprint: string): Uint8Array {
+  const stampKey = account._getCryptoManager().deriveSubkey(utf8(ROOT_STAMP_LABEL));
+  const mac = new Etebase.MinimalCollectionCryptoManager(stampKey, ROOT_STAMP_CRYPTO_VERSION)
+    .calculateMac(utf8(JSON.stringify([ROOT_STAMP_VERSION, rootUid, fingerprint])));
+  const body = utf8(JSON.stringify({ v: ROOT_STAMP_VERSION, mac: Etebase.toBase64(mac) }));
+  const content = new Uint8Array(1 + body.length);
+  content[0] = ROOT_STAMP_VERSION;
+  content.set(body, 1);
+  return content;
+}
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) difference |= left[index] ^ right[index];
+  return difference === 0;
+}
+
 async function prepareRoot(account: Etebase.Account, manager: Etebase.CollectionManager): Promise<Etebase.Collection> {
   const root = await manager.create(COLLECTION_TYPE, {}, '');
   await admitCollections(account, [root]);
-  const marker = await manager.create(COLLECTION_TYPE, {}, JSON.stringify({
-    v: ROOT_MARKER_VERSION,
-    rootUid: root.uid,
-  }));
-  // The unpublished collection seals the marker to the account's own key.
-  // Version the SDK cache bytes on the outside as its positional layout is SDK-specific.
-  const cached = manager.cacheSave(marker, { saveContent: true });
-  if (cached.length >= MAX_ROOT_MARKER_BYTES) throw new Error('Private link marker is too large');
-  const envelope = new Uint8Array(1 + cached.length);
-  envelope[0] = ROOT_MARKER_VERSION;
-  envelope.set(cached, 1);
-  await root.setContent(envelope);
+  const fingerprint = keyFingerprint(account, root);
+  if (fingerprint === undefined) throw new Error('Private link collection could not be prepared');
+  await root.setContent(rootStamp(account, root.uid, fingerprint));
   return root;
 }
 
-/** A valid account marker bound to another UID is affirmative evidence of a copied root. */
-async function hasOwnMarker(manager: Etebase.CollectionManager, root: Etebase.Collection): Promise<boolean> {
-  if (root.isDeleted || root.getCollectionType() !== COLLECTION_TYPE) {
-    throw new Error('Invalid private link collection');
+/** A version 1 marker must open with this account's key and name this root. */
+async function hasLegacyMarker(manager: Etebase.CollectionManager, root: Etebase.Collection, content: Uint8Array): Promise<boolean> {
+  try {
+    const marker = manager.cacheLoad(content.subarray(1));
+    if (marker.isDeleted || marker.getCollectionType() !== COLLECTION_TYPE) return false;
+    const payload = JSON.parse(await marker.getContent(Etebase.OutputFormat.String));
+    return payload?.v === LEGACY_ROOT_MARKER_VERSION && isNoteContactUid(payload.rootUid)
+      && Object.keys(payload).length === 2 && payload.rootUid === root.uid;
+  } catch {
+    return false;
   }
-  const bytes = await root.getContent();
-  if (bytes[0] !== ROOT_MARKER_VERSION || bytes.length > MAX_ROOT_MARKER_BYTES) {
-    throw new Error('Unsupported private link marker');
+}
+
+/** A root whose own content cannot be decrypted fails the read; any other unrecognized root is skipped. */
+async function rootKind(account: Etebase.Account, manager: Etebase.CollectionManager, root: Etebase.Collection): Promise<RootKind> {
+  if (root.isDeleted || root.getCollectionType() !== COLLECTION_TYPE) return 'other';
+  const content = await root.getContent();
+  if (content.length > MAX_ROOT_MARKER_BYTES) return 'other';
+  if (content[0] === ROOT_STAMP_VERSION) {
+    const fingerprint = keyFingerprint(account, root);
+    return fingerprint !== undefined && sameBytes(content, rootStamp(account, root.uid, fingerprint)) ? 'stamped' : 'other';
   }
-  const marker = manager.cacheLoad(bytes.subarray(1));
-  if (marker.isDeleted || marker.getCollectionType() !== COLLECTION_TYPE) {
-    throw new Error('Invalid private link marker');
+  if (content[0] === LEGACY_ROOT_MARKER_VERSION && await hasLegacyMarker(manager, root, content)) return 'legacy';
+  return 'other';
+}
+
+async function itemRecord(item: Etebase.Item, rootUid: string): Promise<NoteContactRecord> {
+  if (item.isDeleted) throw new InvalidRootItemError('Invalid private link item');
+  let record: NoteContactRecord;
+  try {
+    record = deserializeNoteContactRecord(await item.getContent(Etebase.OutputFormat.String));
+  } catch {
+    throw new InvalidRootItemError('Invalid private link item');
   }
-  const payload = JSON.parse(await marker.getContent(Etebase.OutputFormat.String));
-  if (payload?.v !== ROOT_MARKER_VERSION || !isNoteContactUid(payload.rootUid) || Object.keys(payload).length !== 2) {
-    throw new Error('Invalid private link marker');
+  if (record.rootUid !== rootUid || record.itemUid !== item.uid) throw new InvalidRootItemError('Invalid private link item binding');
+  return record;
+}
+
+function mergeRecord(records: Map<string, NoteContactRecord>, key: string, record: NoteContactRecord): void {
+  const winner = records.get(key);
+  if (!winner || record.counter > winner.counter || (record.counter === winner.counter && !record.active)) {
+    records.set(key, record);
   }
-  return payload.rootUid === root.uid;
 }
 
 function activePairs(inventory: Inventory): NoteContactPair[] {
@@ -129,53 +192,77 @@ export function createNoteContactLinkTransport(account: Etebase.Account, gates: 
   const assertCurrent = () => gates.assertCurrent();
   let preparedRoot: Etebase.Collection | undefined;
 
+  async function isSoleAdmin(collection: Etebase.Collection): Promise<boolean> {
+    if (collection.accessLevel !== Etebase.CollectionAccessLevel.Admin) return false;
+    const memberManager = manager.getMemberManager(collection);
+    const members = await listComplete(assertCurrent, (iterator) => memberManager.list({ iterator, limit: 2 }), 'iterator');
+    return members.length === 1 && members[0].username === account.user.username
+      && members[0].accessLevel === Etebase.CollectionAccessLevel.Admin;
+  }
+
+  /** Pin a version 1 root on its own; a key that another pinned collection uses makes it skipped. */
+  async function admitLegacyRoot(collection: Etebase.Collection): Promise<boolean> {
+    try {
+      await admitCollections(account, [collection]);
+      return true;
+    } catch (error) {
+      if (error instanceof CollectionKeyPinError) return false;
+      throw error;
+    }
+  }
+
+  async function readRoot(collection: Etebase.Collection): Promise<RootRead> {
+    const itemManager = manager.getItemManager(collection);
+    const rows = await listComplete(assertCurrent, (stoken) => itemManager.list({ stoken }), 'stoken');
+    const read: RootRead = { records: new Map(), items: new Map(), counter: 0 };
+    for (const item of new Map(rows.map((item) => [item.uid, item])).values()) {
+      assertCurrent();
+      const record = await itemRecord(item, collection.uid);
+      assertCurrent();
+      const key = noteContactPairKey(record);
+      if (read.items.has(key)) throw new InvalidRootItemError('Invalid private link item binding');
+      read.items.set(key, item);
+      read.records.set(key, record);
+      read.counter = Math.max(read.counter, record.counter);
+    }
+    return read;
+  }
+
   async function inventoryOnce(): Promise<Inventory> {
     const roots = await listComplete(assertCurrent, (stoken) => manager.list(COLLECTION_TYPE, { stoken }), 'stoken');
-    await admitCollections(account, roots);
     const uids = [...new Set(roots.map((root) => root.uid))].sort();
     const inventory: Inventory = { records: new Map(), counter: 0 };
+    const stampedRecords = new Map<string, NoteContactRecord>();
+    const legacyRecords = new Map<string, NoteContactRecord>();
 
+    // Only roots that are this account's own are pinned and read. Others are skipped before pinning,
+    // so their keys are never pinned.
     for (const uid of uids) {
       assertCurrent();
-      if (!isNoteContactUid(uid)) throw new Error('Invalid private link collection');
+      if (!isNoteContactUid(uid)) continue;
       const collection = await manager.fetch(uid);
-      await admitCollections(account, [collection]);
       assertCurrent();
       if (collection.uid !== uid) throw new Error('Invalid private link collection');
-      const ownsMarker = await hasOwnMarker(manager, collection);
+      const kind = await rootKind(account, manager, collection);
       assertCurrent();
-      if (!ownsMarker) continue;
+      if (kind === 'other') continue;
 
       const { stoken } = collection;
-      if (collection.accessLevel !== Etebase.CollectionAccessLevel.Admin || !stoken) {
-        throw new Error('Private link collection access could not be verified');
+      if (!stoken || !await isSoleAdmin(collection)) {
+        if (kind === 'stamped') throw new Error('Private link collection membership could not be verified');
+        continue;
       }
-      const memberManager = manager.getMemberManager(collection);
-      const members = await listComplete(assertCurrent, (iterator) => memberManager.list({ iterator, limit: 2 }), 'iterator');
-      if (members.length !== 1 || members[0].username !== account.user.username
-        || members[0].accessLevel !== Etebase.CollectionAccessLevel.Admin) {
-        throw new Error('Private link collection membership could not be verified');
-      }
+      assertCurrent();
+      if (kind === 'stamped') await admitCollections(account, [collection]);
+      else if (!await admitLegacyRoot(collection)) continue;
+      assertCurrent();
 
-      const itemManager = manager.getItemManager(collection);
-      const rows = await listComplete(assertCurrent, (stoken) => itemManager.list({ stoken }), 'stoken');
-      const items = new Map<string, Etebase.Item>();
-      for (const item of new Map(rows.map((item) => [item.uid, item])).values()) {
-        assertCurrent();
-        if (item.isDeleted) throw new Error('Invalid private link item');
-        const content = await item.getContent(Etebase.OutputFormat.String);
-        assertCurrent();
-        const record = deserializeNoteContactRecord(content);
-        const key = noteContactPairKey(record);
-        if (record.rootUid !== uid || record.itemUid !== item.uid || items.has(key)) {
-          throw new Error('Invalid private link item binding');
-        }
-        items.set(key, item);
-        inventory.counter = Math.max(inventory.counter, record.counter);
-        const winner = inventory.records.get(key);
-        if (!winner || record.counter > winner.counter || (record.counter === winner.counter && !record.active)) {
-          inventory.records.set(key, record);
-        }
+      let read: RootRead;
+      try {
+        read = await readRoot(collection);
+      } catch (error) {
+        if (kind === 'legacy' && error instanceof InvalidRootItemError) continue;
+        throw error;
       }
 
       assertCurrent();
@@ -187,9 +274,18 @@ export function createNoteContactLinkTransport(account: Etebase.Account, gates: 
         throw new SnapshotChangedError();
       }
       after.verify();
-      inventory.root ??= { collection: after, stoken, items };
+
+      const records = kind === 'stamped' ? stampedRecords : legacyRecords;
+      for (const [key, record] of read.records) mergeRecord(records, key, record);
+      if (kind === 'stamped') {
+        // Counters continue from stamped roots only; version 1 counters never limit new writes.
+        inventory.counter = Math.max(inventory.counter, read.counter);
+        inventory.root ??= { collection: after, stoken, items: read.items };
+      }
     }
     assertCurrent();
+    // A record in a stamped root replaces the version 1 record for the same pair.
+    inventory.records = new Map([...legacyRecords, ...stampedRecords]);
     if (inventory.root) preparedRoot = undefined;
     return inventory;
   }
@@ -245,7 +341,8 @@ export function createNoteContactLinkTransport(account: Etebase.Account, gates: 
       if (!root) {
         if (rootAcknowledged || rootAttempts >= MAX_ATTEMPTS) break;
         rootAttempts += 1;
-        // Only an explicit link can produce changes with no root in the inventory.
+        // With no stamped root yet, any change creates one first, including an unlink or a move of a link
+        // read from a version 1 root.
         const collection = preparedRoot ??= await prepareRoot(account, manager);
         const outcome = await dispatch(() => manager.upload(collection), beforeWrite);
         if (outcome === 'refused') break;

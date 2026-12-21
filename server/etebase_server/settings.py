@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/3.0/ref/settings/
 """
 
 import configparser
+import logging
 import os
 import re
 
@@ -281,6 +282,7 @@ ETEBASE_MFA_ENCRYPTION_KEY = os.environ.get("ETEBASE_MFA_ENCRYPTION_KEY")
 # Enrollment is opt-in.  This flag must never disable enforcement for an
 # account that already has a confirmed factor.
 ETEBASE_MFA_ENROLLMENT_ENABLED = env_flag("ETEBASE_MFA_ENROLLMENT_ENABLED")
+ETEBASE_WEBAUTHN_ORIGIN = os.environ.get("ETEBASE_WEBAUTHN_ORIGIN", "")
 ETEBASE_MFA_ISSUER = os.environ.get("ETEBASE_MFA_ISSUER", "SilentSuite")
 
 # ──────────────────────────────────────────────────────────────────────
@@ -345,4 +347,36 @@ if "SECRET_KEY" not in locals():
 # refuses to start with conflicting signup settings.
 ETEBASE_SIGNUP_MODE = signup_mode(
     ETEBASE_REGISTRATION_TOKEN, ETEBASE_OWNER_PASSWORD, ETEBASE_HOSTED_SIGNUP_PASS_REQUIRED
+)
+
+
+def _webauthn_settings(origin, key):
+    if not origin:
+        return None, None
+    from .mfa import decode_encryption_key
+
+    match = re.fullmatch(r"https://([a-z0-9.-]{3,253})(?::([1-9][0-9]{0,4}))?", origin) if isinstance(origin, str) else None
+    if match:
+        host, port = match.groups()
+        labels = host.split(".")
+        if (
+            len(labels) > 1
+            and all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)
+            and re.fullmatch(r"[a-z]{2,63}", labels[-1])
+            and labels[-1] not in ("local", "localhost")
+            and (not port or (port != "443" and int(port) <= 65535))
+        ):
+            try:
+                decode_encryption_key(key)
+            except (ImproperlyConfigured, TypeError):
+                pass
+            else:
+                return origin, host
+    logging.getLogger("etebase_server.mfa").warning("mfa_event=webauthn_configuration_unavailable")
+    return None, None
+
+
+# Derive trust only after the final settings override, never from proxy headers.
+ETEBASE_WEBAUTHN_ORIGIN, ETEBASE_WEBAUTHN_RP_ID = _webauthn_settings(
+    ETEBASE_WEBAUTHN_ORIGIN, ETEBASE_MFA_ENCRYPTION_KEY
 )

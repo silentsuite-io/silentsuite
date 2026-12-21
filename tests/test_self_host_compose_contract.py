@@ -9,7 +9,9 @@ stale digest or a mutable tag can never be reintroduced as source.
 
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -40,6 +42,7 @@ REQUIRED_SERVER_ENVIRONMENT = {
     "ETEBASE_MAX_REQUEST_BYTES",
     "ETEBASE_MFA_ENROLLMENT_ENABLED",
     "ETEBASE_MFA_ENCRYPTION_KEY",
+    "ETEBASE_WEBAUTHN_ORIGIN",
 }
 
 # Operator-adjustable request-body limits and their documented defaults (bytes).
@@ -137,6 +140,7 @@ def test_mfa_settings_default_to_off_with_no_key():
     environment = COMPOSE_DOCUMENT["services"]["server"]["environment"]
     assert environment["ETEBASE_MFA_ENROLLMENT_ENABLED"] == "${ETEBASE_MFA_ENROLLMENT_ENABLED:-false}"
     assert environment["ETEBASE_MFA_ENCRYPTION_KEY"] == "${ETEBASE_MFA_ENCRYPTION_KEY:-}"
+    assert environment["ETEBASE_WEBAUTHN_ORIGIN"] == "${ETEBASE_WEBAUTHN_ORIGIN:-}"
     updater = (SELF_HOST / "update.sh").read_text(encoding="utf-8")
     assert '["ETEBASE_MFA_ENROLLMENT_ENABLED", "ETEBASE_MFA_ENCRYPTION_KEY"] as $mfa' in updater
     assert '== ["false", ""]' in updater
@@ -146,8 +150,46 @@ def test_configuration_docs_document_mfa_settings():
     text = CONFIGURATION_DOC.read_text(encoding="utf-8")
     assert "| `ETEBASE_MFA_ENROLLMENT_ENABLED` | No | `false` |" in text
     assert "| `ETEBASE_MFA_ENCRYPTION_KEY` | For 2FA | empty |" in text
+    assert "| `ETEBASE_WEBAUTHN_ORIGIN` | No | empty |" in text
+    assert "ETEBASE_WEBAUTHN_ORIGIN=" in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+    for path in (CONFIGURATION_DOC, SELF_HOSTING, ENV_EXAMPLE):
+        examples = path.read_text(encoding="utf-8")
+        assert "https://app.silentsuite.io" in examples
+        assert "https://cloud.example.org" in examples
     assert "## Multi-factor authentication" in text
     assert "experimental" in text.split("## Multi-factor authentication", 1)[1].split("\n## ", 1)[0]
+
+
+@pytest.mark.parametrize(
+    "before,after,accepted",
+    [
+        (None, "", True),
+        (None, "https://cloud.example.org", False),
+        ("", "https://cloud.example.org", False),
+        ("https://cloud.example.org", "https://cloud.example.org", True),
+        ("https://cloud.example.org", "https://app.silentsuite.io", False),
+        ("https://cloud.example.org", "", False),
+        ("", None, False),
+    ],
+)
+def test_upgrade_with_existing_mfa_settings(tmp_path, before, after, accepted):
+    # Run the updater's actual normalization filter on MFA-aware installations.
+    # The Docker upgrade fixture covers the older source with neither setting.
+    updater = (SELF_HOST / "update.sh").read_text(encoding="utf-8")
+    program = updater.split("""--slurpfile source "$RUN_DIR/source-config" '""", 1)[1].split("'", 1)[0]
+
+    def config(origin):
+        env = {"ETEBASE_MFA_ENROLLMENT_ENABLED": "true", "ETEBASE_MFA_ENCRYPTION_KEY": "fixture"}
+        if origin is not None:
+            env["ETEBASE_WEBAUTHN_ORIGIN"] = origin
+        return {"services": {"server": {"environment": env}}}
+
+    source = tmp_path / "source-config"
+    source.write_text(json.dumps(config(before)), encoding="utf-8")
+    normalized = subprocess.check_output(
+        ["jq", "--slurpfile", "source", str(source), program], input=json.dumps(config(after)), text=True
+    )
+    assert (json.loads(normalized) == config(before)) is accepted
 
 
 def test_env_example_documents_request_limits():

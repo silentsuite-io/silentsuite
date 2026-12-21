@@ -135,7 +135,7 @@ export default function AuthLayout({
 
         {/* Terms and conditions */}
         {pathname === '/signup' && (
-          <p className={`mt-6 text-center text-xs transition-colors ${isDark ? 'text-navy-500' : 'text-gray-400'}`}>
+          <p className="mt-6 text-center text-xs text-[rgb(var(--muted))] transition-colors">
             By continuing, you agree to our{' '}
             <a
               href="https://silentsuite.io/terms"

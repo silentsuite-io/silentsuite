@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => {
     setCurrentView: vi.fn(),
     setCurrentDate: vi.fn(),
     updateEvent: vi.fn(),
+    events: [] as Array<{ id: string; unknownProperties?: string[] }>,
   }
   const preferencesState = {
     timeFormat: '24h' as const,

@@ -41,6 +41,16 @@ const tabLockId = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.ran
 const REFRESH_TIMEOUT_MS = 15_000
 
 let liveAccount: LiveAccount = () => null
+let renewalOff = false
+
+/**
+ * Android Background refresh: the UI-less refresh document never renews or adopts a session and
+ * never writes sign-in storage. A 401 keeps its refusal and ends that run as "session expired";
+ * the open app renews as today. Never undone: the document is discarded after one run.
+ */
+export function disableSessionRenewal(): void {
+  renewalOff = true
+}
 
 /** Per account: whether the sign-in it belongs to is still current in this tab. */
 const bindings = new WeakMap<object, () => boolean>()
@@ -154,7 +164,7 @@ export async function renewSyncSession(account: Account, failedToken: string): P
 
 /** renewSyncSession for a session stored in `scope`, returning the new token with its saved session. */
 async function renewStoredSession(account: Account, failedToken: string, scope: SessionScope): Promise<{ token: string; saved: string } | null> {
-  if (!failedToken || typeof account?.serverUrl !== 'string') return null
+  if (renewalOff || !failedToken || typeof account?.serverUrl !== 'string') return null
   const core = await loadCore()
   const server = serverBase(account.serverUrl)
   const fingerprint = fingerprintOf(core, account)
@@ -224,6 +234,7 @@ export async function renewSavedSession(savedSession: string, failedToken: strin
  */
 export async function adoptStoredSession(account: Account, stored: Account): Promise<boolean> {
   if (account.authToken === stored.authToken) return true
+  if (renewalOff) return false
   const core = await loadCore()
   const failed = account.authToken
   const fingerprint = fingerprintOf(core, account)

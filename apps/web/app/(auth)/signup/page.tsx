@@ -2,6 +2,7 @@
 
 import { useState, useCallback, useEffect, useRef } from 'react'
 import Link from 'next/link'
+import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -489,6 +490,16 @@ function StepConfirmLinkEmail({
   )
 }
 
+function EmailDomainSuggestion({ domain, onApply }: { domain: string; onApply: () => void }) {
+  const t = useTranslations('Signup')
+  return (
+    <button type="button" id="signup-email-warning" onClick={onApply}
+      className="block text-xs text-[rgb(var(--primary-text))] underline underline-offset-2">
+      {t('suggestDomain', { domain })}
+    </button>
+  )
+}
+
 function StepCreateAccount({
   referral,
   onNext,
@@ -518,6 +529,8 @@ function StepCreateAccount({
     register,
     handleSubmit,
     watch,
+    setValue,
+    setFocus,
     formState: { errors, isValid },
   } = useForm<SignupFormData>({
     // CQ-25: @hookform/resolvers v5 expects zod v3 types internally.
@@ -533,7 +546,18 @@ function StepCreateAccount({
   })
 
   const password = watch('password', '')
-  const emailTypoWarning = findCommonEmailDomainTypo(watch('email', ''))
+  const email = watch('email', '')
+  const emailTypoWarning = findCommonEmailDomainTypo(email)
+  function clearReferralIfChanged(value: string) {
+    if (initialData?.email && normalizeEmailForComparison(value) !== normalizeEmailForComparison(initialData.email)) {
+      referral.setCode('')
+    }
+  }
+  const emailEdited = useRef(false)
+  const emailField = register('email', { onChange: event => {
+    emailEdited.current = true
+    clearReferralIfChanged(event.target.value)
+  } })
   const invalidCode = referral.enabled && !!referral.code && !isReferralCode(referral.code)
 
   return (
@@ -576,19 +600,25 @@ function StepCreateAccount({
             autoFocus
             aria-invalid={!!errors.email}
             aria-describedby={errors.email ? 'signup-email-error' : emailTypoWarning ? 'signup-email-warning' : undefined}
-            {...register('email', { onChange: event => {
-              if (initialData?.email && normalizeEmailForComparison(event.target.value) !== normalizeEmailForComparison(initialData.email)) {
-                referral.setCode('')
-              }
-            } })}
+            {...emailField}
+            onBlur={event => {
+              // Keep an untouched autofocus blur from marking the field touched before typing.
+              if (emailEdited.current || event.target.value) void emailField.onBlur(event)
+            }}
             className="bg-[rgb(var(--surface))] text-[rgb(var(--foreground))] border-[rgb(var(--border))]"
           />
-          {errors.email && (
-            <p id="signup-email-error" role="alert" className="text-xs text-red-600 dark:text-red-400">{errors.email.message}</p>
-          )}
-          {!errors.email && emailTypoWarning && (
-            <p id="signup-email-warning" className="text-xs text-amber-600 dark:text-amber-300">{emailTypoWarning.message}</p>
-          )}
+          <div className="min-h-4">
+            {errors.email ? (
+              <p id="signup-email-error" role="alert" className="text-xs text-red-600 dark:text-red-400">{errors.email.message}</p>
+            ) : emailTypoWarning && (
+              <EmailDomainSuggestion domain={emailTypoWarning.suggestedDomain} onApply={() => {
+                const corrected = email.slice(0, email.lastIndexOf('@') + 1) + emailTypoWarning.suggestedDomain
+                clearReferralIfChanged(corrected)
+                setValue('email', corrected, { shouldDirty: true, shouldValidate: true })
+                setFocus('email')
+              }} />
+            )}
+          </div>
         </div>
 
         {needsPassword && <div className="space-y-2">

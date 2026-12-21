@@ -15,6 +15,10 @@ import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.*
 
+// The web app sends scoped invitations because the full ICS can include notes and other guests.
+internal fun Event.canEmailAttendees(): Boolean =
+    attendees.isNotEmpty() && unknownProperties.none { it.name.equals("X-SILENTSUITE-INVITE", ignoreCase = true) }
+
 class EventEmailInvitation constructor(val context: Context, val account: Account) {
     fun createIntent(event: Event, icsContent: String): Intent? {
         val intent = Intent(Intent.ACTION_SEND)

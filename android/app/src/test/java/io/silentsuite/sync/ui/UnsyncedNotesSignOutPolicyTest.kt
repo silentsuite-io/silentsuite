@@ -132,7 +132,8 @@ class UnsyncedNotesSignOutPolicyTest {
         assertTrue("the accepted discard confirms what its dialog showed, then asks for the sign-out",
             branch.contains("signOutModel.confirmNotesDiscard(next.shown)") &&
                 branch.indexOf("confirmNotesDiscard") < branch.indexOf("signOutModel.begin()"))
-        assertEquals("a sign-out is asked for in three places: the plain question, the accepted discard, Retry", 3,
+        assertEquals("a sign-out is asked for in four places: the plain question, the accepted discard, Retry, and the " +
+            "web home's device sign-out", 4,
             Regex("signOutModel\\.begin\\(\\)").findAll(activity).count())
     }
 

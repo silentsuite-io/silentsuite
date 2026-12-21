@@ -115,6 +115,7 @@ export function verifyStandaloneBuildArgs(dockerfile, overrides, { testedSha, pu
       NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED: 'true',
       NEXT_PUBLIC_SENTRY_DSN: undefined,
       NEXT_PUBLIC_WEB_VITALS_ENABLED: 'true',
+      NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID: '7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com',
       NEXT_PUBLIC_SELF_HOSTED: 'false',
       NEXT_PUBLIC_OWNER_REGISTRATION: 'false',
       VCS_REF: testedSha,
@@ -131,8 +132,10 @@ export function verifyStandaloneBuildArgs(dockerfile, overrides, { testedSha, pu
       assert.equal(matches[0].stage, name === 'VCS_REF' ? 'runner' : 'builder')
     }
     const defaults = effectiveBuildArgs(dockerfile, '')
-    const dsnDefault = defaults.filter(arg => arg.name === 'NEXT_PUBLIC_SENTRY_DSN')
-    assert.ok(dsnDefault.length === 1 && dsnDefault[0].value === '' && dsnDefault[0].stage === 'builder')
+    for (const name of ['NEXT_PUBLIC_SENTRY_DSN', 'NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID']) {
+      const matches = defaults.filter(arg => arg.name === name)
+      assert.ok(matches.length === 1 && matches[0].value === '' && matches[0].stage === 'builder')
+    }
     for (const name of ['NEXT_PUBLIC_SELF_HOSTED', 'NEXT_PUBLIC_OWNER_REGISTRATION', 'NEXT_PUBLIC_WEB_VITALS_ENABLED']) {
       const matches = defaults.filter(arg => arg.name === name)
       assert.equal(matches.length, 1)

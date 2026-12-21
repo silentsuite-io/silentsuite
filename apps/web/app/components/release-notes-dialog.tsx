@@ -32,7 +32,21 @@ export function ReleaseNotesDialog() {
   const epoch = getAccountEpoch()
   const ready = usePreferencesSyncStore((state) => state.status === 'ready' && state.operationEpoch === epoch)
 
-  if (isAndroidBundle || isDesktopBundle || !ready || hasSeenRelease(seen)) return null
+  const enabled = ready && !isAndroidBundle && !isDesktopBundle
+
+  // An empty history starts at this release. Only an explicit dismissal merits a warning.
+  useEffect(() => {
+    if (!enabled || seen || !isCurrentAccountEpoch(epoch) || usePreferencesStore.getState().lastSeenReleaseNotes) return
+    usePreferencesStore.getState().markReleaseNotesSeen(DISPLAY_VERSION)
+    const save = () => usePreferencesSyncStore.getState().pushNow({ suppressErrorToast: true }).catch(() => false)
+    void save().then((saved) => {
+      if (!saved && isCurrentAccountEpoch(epoch) && usePreferencesStore.getState().lastSeenReleaseNotes === DISPLAY_VERSION) {
+        void save()
+      }
+    })
+  }, [enabled, epoch, seen])
+
+  if (!enabled || !seen || hasSeenRelease(seen)) return null
 
   return <ReleaseNotesContent epoch={epoch} />
 }

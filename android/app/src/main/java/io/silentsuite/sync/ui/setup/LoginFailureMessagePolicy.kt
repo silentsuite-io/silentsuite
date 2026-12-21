@@ -23,7 +23,8 @@ object LoginFailureMessagePolicy {
         generateSequence(error) { it.cause }.take(8).filterIsInstance<SSLException>().firstNotNullOfOrNull {
             val alert = it.message.orEmpty().lowercase()
             when {
-                "tlsv13_alert_certificate_required" in alert ||
+                // Android's BoringSSL names the TLS 1.3 alert TLSV1_ALERT_CERTIFICATE_REQUIRED; OpenSSL uses TLSV13_.
+                "tlsv1_alert_certificate_required" in alert || "tlsv13_alert_certificate_required" in alert ||
                     "received fatal alert: certificate_required" in alert -> Message.ClientCertificateRequired
                 "sslv3_alert_bad_certificate" in alert || "tlsv1_alert_unknown_ca" in alert ||
                     "sslv3_alert_certificate_expired" in alert || "sslv3_alert_certificate_revoked" in alert ||

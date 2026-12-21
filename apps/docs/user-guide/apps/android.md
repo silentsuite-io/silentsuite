@@ -139,8 +139,8 @@ copy on this device**.
 - **Sections you turn off later:** a section you set to **Only sync to Android** stays in the copy, not shown, until you remove the copy.
 - **Who can read it:** anyone who can open the app on this device.
 - **Password changes:** changing your password does not stop that while the device can't reach the server, for example when it stays offline.
-- **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Turning the clock back before opening the app gets past this.
-- **Removal:** turning the switch off or choosing **Sign out of web app** removes the copy.
+- **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
+- **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Android settings**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
 
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**.
@@ -155,7 +155,7 @@ under **System sync**.
   scheduling new reminders and removes that account’s widget data. Reminders
   already scheduled may still appear.
 
-Tap **Android sync overview** from web home to reach the original Android
+Tap **Open Android sync overview** from web home to reach the original Android
 screen. SilentSuite opens that screen automatically when it cannot open
 web home for the selected account.
 
@@ -283,12 +283,12 @@ With the default settings, an edit you save on mobile data waits for Wi-Fi unles
   - It follows **Sync now for Notes** if the sync that was running or the one waiting to run counted as one you started, and **Automatic Notes sync** otherwise.
   - A sync counts as one you started when you start it yourself, and also when the app starts it right after something you did, such as accepting an invitation, editing a collection, or the first sync after you sign in.
 - Coming back onto Wi-Fi does not sync notes on its own, and there is no separate background schedule for notes yet. If the other services do not sync on this device, notes refresh when you open the Notes screen, save a note, pull to refresh, tap **Refresh**, or tap **Sync now** on the account screen, as the settings above allow.
-- If **Sync over WiFi only** (under **Settings**, **Sync**) is on for the account, notes sync by themselves only on Wi-Fi, whatever **Automatic Notes sync** says. If a network name is also saved there under **Saved WiFi network**, notes do not sync by themselves until you remove it, because Android does not give the app network names. Neither affects syncs you start.
+- If **Sync over Wi-Fi only** (under **Settings**, **Sync**) is on for the account, notes sync by themselves only on Wi-Fi, whatever **Automatic Notes sync** says. If a network name is also saved there under **Saved Wi-Fi network**, notes do not sync by themselves until you remove it, because Android does not give the app network names. Neither affects syncs you start.
 - When notes are not syncing by themselves on the connection Android reports, the notebook list says so in one line, including whether pulling down will sync now, and the Notes row on the account screen says **Waiting for Wi-Fi**.
 
 ## Sign Out
 
-Android sign-out stops sync and removes the selected account from this device. It also ends the session on the server when the server can be reached.
+Android sign-out stops sync and removes the selected account from this device. It also tries to end the session on the server. If the server does not confirm it, the app usually retries about hourly. It deletes the key once the server confirms, or after 7 days.
 
 Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
 

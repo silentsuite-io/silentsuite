@@ -1,5 +1,6 @@
 'use client'
 
+import { SecurityKeysExperiment } from '../security/security-keys-section'
 import { IOSFileSetting } from './ios-file-setting'
 import { AppLockSetting } from './app-lock-setting'
 import { IOSRemindersSetting } from '@/app/providers/ios-reminders'
@@ -15,10 +16,11 @@ import { isValidPlanningDuration, PLANNING_DURATION_MAX, PLANNING_DURATION_MIN, 
 import { OfflineCopySetting } from './offline-copy-setting'
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
-import { MfaExperimentSetting } from '@/app/(app)/settings/security/two-factor-section'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
 import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
+import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
+import { EventInvitationsSetting } from './event-invitations-setting'
 
 export default function ExperimentalSettingsPage() {
   const fingerprint = useEtebaseStore((state) => state.accountFingerprint)
@@ -38,13 +40,15 @@ function ExperimentalSettings() {
       {isIOSStore && <AppLockSetting />}
       {isIOSStore && <IOSRemindersSetting />}
       {isIOSStore && <IOSFileSetting />}
-      {!isIOSStore && <MfaExperimentSetting />}
       {!isIOSStore && <ConnectedCalendarsSetting />}
+      <SecurityKeysExperiment />
       <CalendarViewsSetting />
+      <EventInvitationsSetting />
       {!isIOSStore && <PlanningSetting />}
       {!isAndroidBundle && (
         <>
           <AppearanceSetting />
+          {!isIOSStore && <GoogleImportSetting />}
           {!isIOSStore && <ExternalSharingSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}

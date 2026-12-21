@@ -114,6 +114,7 @@ describe('Birthdays state check (read-only) and re-read after an action', () => 
     ['off when the active calendar is shared with someone else', [calendar('bday-1', birthdayMarkerContent('active'), { members: ['me', 'bob'] })], 'off'],
     ['off for an active calendar shared in without Admin access', [calendar('bday-1', birthdayMarkerContent('active'), { accessLevel: 'readWrite', members: [] })], 'off'],
     ['unknown when a calendar cannot be read', [calendar('cal-1', null)], 'unknown'],
+    ['unknown, not on, when another calendar cannot be read and turning off would fail', [calendar('bday-1', birthdayMarkerContent('active')), calendar('cal-1', null)], 'unknown'],
     ['unknown when the members of an active calendar cannot be listed', [calendar('bday-1', birthdayMarkerContent('active'), { membersComplete: false })], 'unknown'],
   ] as const)('is %s', async (_label, calendars, expected) => {
     const server = fakeServer([...calendars])

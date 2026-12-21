@@ -12,6 +12,10 @@ the default CA directory has no certificates OpenSSL can look up, the host's
 CA bundle is loaded from its usual path. Verification itself is never
 relaxed.
 
+On macOS that bundle holds the public roots only, not roots added only in
+Keychain. Importing Keychain trust would widen what the Bridge accepts, so a
+private root is supplied through SSL_CERT_FILE instead.
+
 Every context also sets VERIFY_X509_STRICT and VERIFY_X509_PARTIAL_CHAIN, the
 defaults of ssl.create_default_context() since Python 3.13. The releases run
 3.15, which sets them anyway; setting them here keeps a source install on 3.12

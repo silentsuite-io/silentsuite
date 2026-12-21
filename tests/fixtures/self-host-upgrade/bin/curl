@@ -38,4 +38,9 @@ for tag in "$FIXTURE_TRANSITIONAL" "$FIXTURE_TRANSFERRED" "$FIXTURE_NEXT"; do
     */releases/tags/"$tag") exit 22 ;;
   esac
 done
+# The updater re-verifies the installed release on every attempt. In CI use
+# the same prefetched inputs as the initial install, including the tag comparison.
+if [ -n "${PRIOR_RELEASE:-}" ]; then
+  exec "$(dirname "$0")/../prior-bin/curl" "$@"
+fi
 exec "$FIXTURE_REAL_CURL" "$@"

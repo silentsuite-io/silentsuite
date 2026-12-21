@@ -26,7 +26,7 @@ class NoteEditorContractTest {
         // The functions that call the store, and the only places they are called from.
         val storeCalls = listOf("store.read(", "store.landed(", "store.landedRead(", "store.landedAbsent(", "store.notebook(",
             "store.saveLocal(", "store.editorOpened(", "store.editorClosed(", "store.observe(", "store.removalOf(",
-            "PendingNotesStore.forIdentity(")
+            "store.replacedItem(", "PendingNotesStore.forIdentity(")
         for (call in storeCalls) assertTrue("$call is made", modelCode.contains(call))
         val ioEntries = mapOf(
             "openNote(uid)" to 2,
@@ -78,6 +78,35 @@ class NoteEditorContractTest {
         assertTrue(attempt.contains(
             "if (landed != null && (pinned == null || landed.revision != session.landedAtPin && store.owns(handle, landed.version))) {"))
         assertTrue(attempt.indexOf("store.owns(handle, landed.version)") in 0 until attempt.indexOf("store.saveLocal(handle,"))
+    }
+
+    @Test fun `with no entry, landed record or pin, an editor that followed its text builds on the item a delete replaced`() {
+        // An editor that followed its text to a conflict copy has no pin of it, and once a delete of the copy on this device
+        // lands the store keeps no item of it. A save then builds on the item that delete replaced, whoever saved it, since it
+        // carries this editor's text; a delete and a move build on it only when it holds this editor's own text, else they
+        // answer that the note changed. Each comes only after the landed record and the pin, and the push meets the deleted copy.
+        val attempt = function("attempt")
+        assertTrue(attempt.contains("val replaced = if (pinned == null) store.replacedItem(handle, target) else null"))
+        assertTrue(attempt.contains("pinned ?: replaced?.blob ?: throw IOException(\"nothing to save the note onto\")"))
+        assertTrue(function("baseWithoutEntry").contains(
+            "else pinned ?: store.replacedItem(handle, uid)?.takeIf { store.owns(handle, it.version) }?.blob"))
+        assertTrue(function("unshown").contains("store.replacedItem(handle, uid)?.let { !store.owns(handle, it.version) } == true"))
+    }
+
+    @Test fun `a save on the item a delete replaced names it as a copy of this editor's text when that item holds another editor's`() {
+        // The name in that item is the other editor's, maybe a rename it then discarded with the delete. A save keeps the
+        // base's name only over this editor's own text, which is the copy's name; over another editor's it writes the
+        // conflicted-copy name of the title this editor shows, the same name, so the other editor's name never reaches the
+        // new note, or a notebook a move then picks. A title the user changed is written as typed, as on any copy.
+        val attempt = function("attempt")
+        assertTrue(attempt.contains("unowned = replaced != null && !store.owns(handle, replaced.version)"))
+        assertTrue(attempt.contains("val built = build(access.itemMgr, base, draft, target, first, unowned)"))
+        val build = function("build")
+        val typed = "target == session.titleUid || draft.titleChanged -> NoteEditing.nameToWrite(draft.title, first)"
+        val copyName = "unowned -> NotePushPolicy.conflictCopyTitle(draft.title, EtebasePushRemote.UNTITLED, EtebasePushRemote.CONFLICTED_COPY)"
+        val kept = "else -> NoteMetaCodec.peek(before)?.name ?: draft.title"
+        for (line in listOf(typed, copyName, kept)) assertTrue(line, build.contains(line))
+        assertTrue("in that order", build.indexOf(typed) < build.indexOf(copyName) && build.indexOf(copyName) < build.indexOf(kept))
     }
 
     @Test fun `the editor writes metadata only through the codec, never a typed setMeta`() {
@@ -165,7 +194,7 @@ class NoteEditorContractTest {
         assertTrue(read.contains("unshown(store, handle, uid, landed) -> DeleteStep.Answered(DeleteAnswer.CHANGED)"))
         assertFalse(read.contains("store.landed(uid)"))
         assertEquals(1, Regex("""val record = store\.landedRead\(uid\)""").findAll(read).count())
-        assertTrue(read.indexOf("unshown(store, handle, uid, landed)") in 0 until read.indexOf("baseWithoutEntry(store, uid, landed)"))
+        assertTrue(read.indexOf("unshown(store, handle, uid, landed)") in 0 until read.indexOf("baseWithoutEntry(store, handle, uid, landed)"))
         // With no entry, a landed record that does not decode may hold an upload of this note, a new note's first one
         // included: it answers that the record cannot be read, never that nothing was saved, and before anything is asked.
         val undecodable = "record == PendingNotesStore.LandedRead.Undecodable -> DeleteStep.Answered(DeleteAnswer.LANDED_UNREADABLE)"
@@ -189,8 +218,8 @@ class NoteEditorContractTest {
         // over it, and the store still answers the same for a record that stops decoding after this read.
         val undecodableOnIo = "if (record == PendingNotesStore.LandedRead.Undecodable) return DeleteAnswer.LANDED_UNREADABLE"
         assertTrue(onIo.indexOf("val record = store.landedRead(target)") in 0 until onIo.indexOf(undecodableOnIo))
-        assertTrue(onIo.indexOf(undecodableOnIo) in 0 until onIo.indexOf("baseWithoutEntry(store, target, landed)"))
-        assertTrue(onIo.indexOf("baseWithoutEntry(store, target, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
+        assertTrue(onIo.indexOf(undecodableOnIo) in 0 until onIo.indexOf("baseWithoutEntry(store, handle, target, landed)"))
+        assertTrue(onIo.indexOf("baseWithoutEntry(store, handle, target, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
         assertTrue(onIo.contains("PendingNotesStore.NoteDelete.LandedUnreadable -> DeleteAnswer.LANDED_UNREADABLE"))
         // A failure whose delete stands, or may still, is never reported as nothing deleted: the store says which step
         // threw, and no read after the failure (which can fail as well) decides what the user is told.
@@ -258,8 +287,8 @@ class NoteEditorContractTest {
         // A record that does not decode answers as for a delete, before a base is chosen and the revision checked.
         val undecodable = "if (record == PendingNotesStore.LandedRead.Undecodable) return MoveAnswer.LANDED_UNREADABLE to null"
         assertTrue(onIo.indexOf("val record = store.landedRead(uid)") in 0 until onIo.indexOf(undecodable))
-        assertTrue(onIo.indexOf(undecodable) in 0 until onIo.indexOf("baseWithoutEntry(store, uid, landed)"))
-        assertTrue(onIo.indexOf("baseWithoutEntry(store, uid, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
+        assertTrue(onIo.indexOf(undecodable) in 0 until onIo.indexOf("baseWithoutEntry(store, handle, uid, landed)"))
+        assertTrue(onIo.indexOf("baseWithoutEntry(store, handle, uid, landed)") in 0 until onIo.indexOf("item.etag != shown.revision"))
         // Like the delete, the picker offers nothing over text this editor did not show, such as another editor's save: the
         // read answers that the note changed, and the screen loads it again.
         assertTrue(function("readMove").contains("DeleteAnswer.CHANGED -> MoveAnswer.CHANGED"))
@@ -299,6 +328,21 @@ class NoteEditorContractTest {
         assertTrue(confirmed.contains("identity != ExactAccountIdentity(account.type, account.name, creationId)"))
     }
 
+    @Test fun `the notices about moved notes count notes and never guess how many notebooks they came from or went to`() {
+        // The notice keeps a count of notes per reason only: several notes may share one notebook or come from several.
+        val singular = mapOf("values" to listOf("the place", "to it"), "values-de" to listOf("das Ziel", "darauf"))
+        for ((file, notebook) in listOf("values" to "notebook", "values-de" to "Notizb")) {
+            val moves = read("src/main/res/$file/plurals.xml").split("<plurals name=\"notes_moves_not_done").drop(1)
+            assertEquals("$file has all eight moved-notes notices", 8, moves.size)
+            for (block in moves) {
+                val other = block.substringBefore("</plurals>").substringAfter("<item quantity=\"other\">").substringBefore("</item>")
+                assertTrue("$file has an other form: $block", other.startsWith("%d "))
+                assertFalse("$file names no notebook: $other", other.contains(notebook, ignoreCase = true))
+                for (word in singular.getValue(file)) assertFalse("$file assumes one destination: $other", other.contains(word, ignoreCase = true))
+            }
+        }
+    }
+
     @Test fun `the notebook list says a sent delete stopped by a read-only notebook may already be deleted`() {
         val list = read("src/main/java/io/silentsuite/sync/ui/notes/NotebookListFragment.kt")
         assertTrue(list.contains("NotePushPolicy.DeleteNotDone.READ_ONLY_DELETE_SENT -> R.plurals.notes_deletes_not_done_read_only_sent"))
@@ -307,8 +351,21 @@ class NoteEditorContractTest {
         assertEquals("one and other", 2, sent.split("<item quantity=").size - 1)
         for (item in sent.split("</item>").filter { it.contains("<item") }) {
             assertTrue("it says the note may already be deleted: $item", item.contains("may already be deleted"))
-            assertTrue("it says where to check: $item", item.contains("Check their notebooks.") || item.contains("Check its notebook."))
+            assertTrue("it says where to check: $item", item.contains("Check where they were.") || item.contains("Check its notebook."))
             assertFalse("it never says the note was not deleted: $item", item.contains("not deleted"))
+        }
+    }
+
+    @Test fun `the read-only delete notices count notes and never guess how many notebooks they came from`() {
+        // The notice keeps a count of notes per reason only: several notes may share one notebook or come from several.
+        for ((file, notebook) in listOf("values" to "notebook", "values-de" to "Notizb")) {
+            val plurals = read("src/main/res/$file/plurals.xml")
+            for (name in listOf("notes_deletes_not_done_read_only", "notes_deletes_not_done_read_only_sent")) {
+                val other = plurals.substringAfter("<plurals name=\"$name\">").substringBefore("</plurals>")
+                    .substringAfter("<item quantity=\"other\">").substringBefore("</item>")
+                assertTrue("$file $name has an other form", other.startsWith("%d "))
+                assertFalse("$file $name names no notebook: $other", other.contains(notebook, ignoreCase = true))
+            }
         }
     }
 

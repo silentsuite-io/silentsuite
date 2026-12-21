@@ -22,7 +22,7 @@ const NOW = 1_800_000_000_000
 async function loadAccount(seenRelease: boolean) {
   const preferences = createSyncedPreferences({
     feedbackPromptFirstSeenAt: NOW - 20 * MS_PER_DAY,
-    lastSeenReleaseNotes: seenRelease ? DISPLAY_VERSION : '',
+    lastSeenReleaseNotes: seenRelease ? DISPLAY_VERSION : '0.1.0',
   })
   await act(() => usePreferencesSyncStore.getState().loadFromRemote([{ uid: 'preferences', content: serializePreferences(preferences) }]))
 }

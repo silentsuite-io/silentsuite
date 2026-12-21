@@ -1,6 +1,8 @@
 import typing as t
 
 from django.conf import settings
+from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute, get_request_handler
 from pydantic import BaseModel
 from starlette.requests import Request
@@ -97,3 +99,22 @@ class AuthMsgpackRoute(MsgpackRoute):
     """MsgpackRoute with the smaller authentication-tier body limit."""
 
     limit_setting = AUTH_LIMIT_SETTING
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if "/mfa/webauthn/" not in self.path and not self.path.endswith("/mfa/verify/"):
+            return handler
+
+        async def sensitive(request: Request):
+            try:
+                response = await handler(request)
+            except RequestValidationError:
+                # Validation details can contain the entire proof or assertion.
+                return MsgpackResponse({"code": "invalid_response"}, status_code=422, headers={"Cache-Control": "no-store"})
+            except HTTPException as exc:
+                exc.headers = {**(exc.headers or {}), "Cache-Control": "no-store"}
+                raise
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return sensitive

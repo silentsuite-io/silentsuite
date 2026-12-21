@@ -65,6 +65,44 @@ def test_initial_status_check_reports_partial_account_failure(monkeypatch):
     )
 
 
+def test_initial_status_check_skips_turned_off_birthdays_calendar(monkeypatch):
+    """The dashboard counts the calendars DAV discovery lists: a retired Birthdays one is hidden."""
+    from silentsuite_bridge import web
+    from silentsuite_bridge.radicale import creds, etesync_cache
+
+    credentials = MagicMock()
+    credentials.list_users.return_value = ["user@example.com"]
+    monkeypatch.setattr(creds, "Credentials", lambda: credentials)
+
+    def journal(col_type, content=b""):
+        return MagicMock(col_type=col_type, col=MagicMock(content=content))
+
+    retired = b'{"type":"silentsuite.birthdays","v":1,"state":"retired"}'
+    active = b'{"type":"silentsuite.birthdays","v":1,"state":"active"}'
+
+    @contextmanager
+    def account_session(user):
+        etesync = MagicMock()
+        etesync.list.return_value = [
+            journal("etebase.vevent"),
+            journal("etebase.vevent", active),
+            journal("etebase.vevent", retired),
+            journal("etebase.vcard"),
+        ]
+        yield etesync, False
+
+    monkeypatch.setattr(etesync_cache, "etesync_for_user", account_session)
+    update_status = MagicMock()
+    monkeypatch.setattr(web, "update_status", update_status)
+    monkeypatch.setattr(web, "log_sync_event", MagicMock())
+
+    bridge_main._initial_status_check()
+
+    update_status.assert_any_call(
+        "connected", collections={"calendars": 2, "contacts": 1, "tasks": 0}, account="user@example.com"
+    )
+
+
 def test_radicale_runtime_is_pinned_to_the_server_adapter_contract():
     assert version("Radicale") == "3.9.2"
 

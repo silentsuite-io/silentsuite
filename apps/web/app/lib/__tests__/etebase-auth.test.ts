@@ -99,6 +99,24 @@ describe('etebaseLogIn with 2FA across a logout', () => {
     expect(verify).not.toHaveBeenCalled()
   })
 
+  it('passes a security key assertion through the pending SDK callback and saves the login', async () => {
+    vi.stubGlobal('isSecureContext', true)
+    vi.stubGlobal('PublicKeyCredential', class {})
+    vi.stubGlobal('navigator', { credentials: { create: vi.fn(), get: vi.fn() } })
+    localStorage.setItem('silentsuite-experimental-security-keys-v1', 'on')
+    const release = slowMfaRequired()
+    const login = etebaseLogIn('a@example.com', 'pw', 'https://server.test')
+    release()
+    await vi.waitFor(() => expect(useMfaPromptStore.getState().challenge?.loadOptions).toBeDefined())
+    const assertion = { id: 'AQ', rawId: 'AQ', type: 'public-key', clientExtensionResults: {},
+      response: { clientDataJSON: 'AQ', authenticatorData: 'AQ', signature: 'AQ', userHandle: null } }
+    useMfaPromptStore.getState().challenge!.answer({ method: 'webauthn', assertion })
+    await expect(login).resolves.toMatchObject({ authToken: 'tok', savedSession: 'saved-session' })
+    expect(JSON.parse(new TextDecoder().decode(verify.mock.calls[0][1].body))).toEqual({
+      mfaToken: 'pending', method: 'webauthn', assertion,
+    })
+  })
+
   it('a new sign-in after the logout still gets its code step and verifies', async () => {
     localStorage.setItem(LOGOUT_GENERATION_KEY, 'logout-earlier')
     bumpAccountEpoch()

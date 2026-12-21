@@ -189,10 +189,10 @@ internal object NoteMarkdown {
      * An upper bound on the table cells [markdown] can make, without parsing it: a line that can be a table's
      * delimiter row (after any blanks and quote markers, only `-`, `:`, `|`, spaces and tabs, with at least one `|`
      * and one `-`) gives its columns to itself, to the line above it and to every line after it up to the next blank
-     * line, which a table can take as rows. A line belongs to one table, so it counts the widest delimiter row seen
-     * so far in its run of lines, not every one: many short tables with no blank line between them stay linear. One
-     * pass over the body; it stops counting once past [MAX_TABLE_CELLS]. A line ends at `\n`, `\r\n` or a lone `\r`,
-     * as CommonMark's do: a body with CR line ends is as many lines to this count as to the parser.
+     * line or heading, which a table can take as rows. A line belongs to one table, so it counts the widest delimiter
+     * row seen so far in its run of lines, not every one: many short tables with no blank line between them stay
+     * linear. One pass over the body; it stops counting once past [MAX_TABLE_CELLS]. A line ends at `\n`, `\r\n` or a
+     * lone `\r`, as CommonMark's do: a body with CR line ends is as many lines to this count as to the parser.
      */
     internal fun tableCellsAtMost(markdown: String): Long {
         var total = 0L
@@ -213,6 +213,9 @@ internal object NoteMarkdown {
             if (from == end) {
                 closeRun()
             } else {
+                // A heading with no pipe starts a new block, which ends the table above it instead of joining it as a
+                // row. The heading line still counts as the first of the next run, so the count stays an upper bound.
+                if (headingWithoutPipe(markdown, from, end)) closeRun()
                 val count = delimiterColumns(markdown, from, end)
                 if (count > widest && count > 0) {
                     // The line above is this table's header: it counts the new width instead of the old one.
@@ -226,6 +229,20 @@ internal object NoteMarkdown {
             start = if (markdown[end] == '\r' && end + 1 < markdown.length && markdown[end + 1] == '\n') end + 2 else end + 1
         }
         return total
+    }
+
+    /**
+     * Whether `markdown[from, end)` opens an ATX heading (one to six `#`, then a space, a tab or the line's end) and
+     * holds no `|`. A line with a pipe stays a row of an open table, as the parser keeps it; an indented one is a code
+     * block, which ends the table as well.
+     */
+    private fun headingWithoutPipe(markdown: String, from: Int, end: Int): Boolean {
+        var after = from
+        while (after < end && markdown[after] == '#') after += 1
+        if (after - from !in 1..6) return false
+        if (after < end && markdown[after] != ' ' && markdown[after] != '\t') return false
+        for (index in after until end) if (markdown[index] == '|') return false
+        return true
     }
 
     /** The columns of the delimiter row `markdown[from, end)`, or 0 when it cannot be one. */

@@ -946,22 +946,26 @@ def test_phone_uris_are_displayed_as_numbers_in_vcard3(mem_db, user, version):
         "item1.TEL;TYPE=CELL;VALUE=uri:tel:+1-202-555-0122",
         "TEL:TEL:5550102", "TEL:5550103",
         "TEL;VALUE=uri:tel:+12025550124;ext=32",
-        "TEL;VALUE=uri:sip:demo@example.test", "END:VCARD",
+        "TEL;VALUE=uri:sip:demo@example.test", "TEL:tel:(202) 555-0125", "END:VCARD",
     ])
     collection, _, item = TestFavoriteCardDavRoundTrip._collection(
         mem_db, user, stored, uid="phone", href="phone.vcf",
     )
-    card = vobject.readOne(collection._get("phone.vcf").serialize())
+    served = collection._get("phone.vcf")
+    card = vobject.readOne(served.serialize())
     phones = card.contents["tel"]
     assert card.version.value == "3.0"
     assert phones[0].group == "item1"
     assert phones[0].params == {"TYPE": ["CELL"]}
     assert [line.value for line in phones] == [
         "+1-202-555-0122", "5550102", "5550103",
-        "tel:+12025550124;ext=32", "sip:demo@example.test",
+        "tel:+12025550124;ext=32", "sip:demo@example.test", "tel:(202) 555-0125",
     ]
     assert phones[3].params["VALUE"] == ["uri"]
     assert item.content == stored
+    # A cached copy refreshes on the next ordinary change; a served-only ETag
+    # change made Apple Contacts drop an unsent local edit after a 412.
+    assert served.etag == '"etag-favorite"'
 
 
 class TestVCard4PhotoDowngrade:

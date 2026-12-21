@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { SyncEngine, SyncPageDeferred } from './sync.js';
+import { SyncEngine, SyncListingTooLargeError, SyncPageDeferred } from './sync.js';
 import type { SyncStatus, SyncChangeEvent, SyncEngineOptions } from './types.js';
 import { COLLECTION_TYPE_CALENDAR, COLLECTION_TYPE_TASKS } from './constants.js';
 
@@ -270,27 +270,55 @@ describe('SyncEngine', () => {
     }
   });
 
-  it('backs off grouped contacts when every domain fails and resumes on the first eligible poll', async () => {
+  it('slows grouped contacts reads during a total outage, keeps manual Retry, and resets on success', async () => {
     const { account, mockCollectionManager } = createMockAccount();
     const fetch = mockCollectionManager.fetch.mockRejectedValue(new Error('offline'));
     const reads = (uid: string) => fetch.mock.calls.filter(([id]) => id === uid).length;
+    const publish = vi.fn();
+    const domainSnapshotApplied = vi.fn();
+    const pollResult = vi.fn();
     const engine = new SyncEngine(defaultOptions({
       pollIntervalMs: 30_000, readTimeoutsMs: { 'etebase.vcard': 30_000 },
-    }), undefined, { begin: () => undefined, needsDomainSnapshot: () => true });
+    }), pollResult, {
+      begin: () => async () => ({ check: vi.fn(), publish }),
+      domainSnapshotApplied,
+      needsDomainSnapshot: () => true,
+    });
     engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'cal');
     engine.trackCollection('etebase.vcard', 'con');
-    // @ts-expect-error - partial SDK fixture
-    await engine.start(account);
-    expect(reads('con')).toBe(1);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(reads('con')).toBe(2);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(reads('con')).toBe(2);
-    expect(reads('cal')).toBe(3);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(reads('con')).toBe(3);
-    expect(reads('cal')).toBe(4);
-    engine.stop();
+    try {
+      // @ts-expect-error - partial SDK fixture
+      await engine.start(account);
+      // Five scheduled checks in two minutes read contacts at 0, 30 and 90 s only.
+      const contactsReads = [reads('con')];
+      for (let poll = 1; poll <= 4; poll++) {
+        await vi.advanceTimersByTimeAsync(30_000);
+        contactsReads.push(reads('con'));
+      }
+      expect(contactsReads).toEqual([1, 2, 2, 3, 3]);
+      expect(reads('cal')).toBe(5);
+      expect(pollResult).toHaveBeenLastCalledWith(false);
+      expect(publish).not.toHaveBeenCalled();
+      expect(domainSnapshotApplied).not.toHaveBeenCalled();
+
+      // Manual Retry reads the held contacts at once.
+      await engine.syncNow();
+      expect(reads('con')).toBe(4);
+
+      // A successful read publishes both domains and returns contacts to the normal cadence.
+      fetch.mockImplementation(async (uid: string) => ({ uid, stoken: 's', getMeta: () => ({}), getContent: async () => new Uint8Array() }));
+      await engine.syncNow();
+      expect(reads('con')).toBe(5);
+      expect(pollResult).toHaveBeenLastCalledWith(true);
+      expect(domainSnapshotApplied).toHaveBeenCalledWith('etebase.vcard');
+      fetch.mockRejectedValue(new Error('offline'));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads('con')).toBe(6);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads('con')).toBe(7);
+    } finally {
+      engine.stop();
+    }
   });
 
   it('holds no failing contacts read when every ungrouped collection failed, leaving the reconnect backoff in charge', async () => {
@@ -398,6 +426,30 @@ describe('SyncEngine', () => {
     expect(peak).toBe(4);
     expect(mockItemManager.list).toHaveBeenCalledTimes(12);
     expect(applied).toHaveBeenCalledWith(COLLECTION_TYPE_CALENDAR);
+    engine.stop();
+  });
+
+  it('abandons a listing that reaches maxListPages before anything of it is applied', async () => {
+    const { account, mockCollectionManager, mockItemManager } = createMockAccount();
+    mockCollectionManager.fetch.mockResolvedValue({ uid: 'col-1', stoken: 'metadata' });
+    let page = 0;
+    mockItemManager.list.mockImplementation(async () => createMockListResponse([createMockItem(`item-${page}`)], `cursor-${++page}`, false));
+    const apply = vi.fn(async () => ({ check: vi.fn(), publish: vi.fn() }));
+    const accepted = vi.fn();
+    const observeStage = vi.fn();
+    const engine = new SyncEngine(defaultOptions({ maxListPages: 3 }), undefined, {
+      begin: () => apply, accepted, observeStage, owns: () => true,
+    });
+    engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'col-1');
+    engine.setStoken('col-1', 'kept-cursor');
+    // @ts-expect-error - partial SDK fixture
+    await engine.start(account);
+    // The third page still says "not done": a fourth would be needed, so nothing is applied.
+    expect(mockItemManager.list).toHaveBeenCalledTimes(3);
+    expect(apply).not.toHaveBeenCalled();
+    expect(accepted).not.toHaveBeenCalled();
+    expect(engine.getStoken('col-1')).toBe('kept-cursor');
+    expect(observeStage).toHaveBeenCalledWith(COLLECTION_TYPE_CALENDAR, 'download', false, expect.any(Number), expect.any(SyncListingTooLargeError));
     engine.stop();
   });
 

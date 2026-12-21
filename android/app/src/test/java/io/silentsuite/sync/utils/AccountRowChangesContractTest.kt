@@ -33,9 +33,9 @@ class AccountRowChangesContractTest {
             // The removal the one-time confirmation starts itself, through the authenticator.
             "ui/NotesRemovalOffer.kt" to 1,
             // The creation's add seam, the one production add of a main-type row.
-            "ui/setup/CreateAccountFragment.kt" to 1,
-            // The two removal helpers, one removal each.
-            "utils/AndroidCompat.kt" to 2,
+            "ui/setup/AccountRowCreation.kt" to 1,
+            // The one explicit removal, which both AndroidCompat helpers call after moving the counter.
+            "DepartingSession.kt" to 1,
         ), callsOf(rowChanges))
         assertEquals("the helpers' callers: sign-out of the main row and its children, and setup recovery", mapOf(
             "ui/AndroidCurrentAccountSignOut.kt" to 2,
@@ -44,7 +44,7 @@ class AccountRowChangesContractTest {
     }
 
     @Test fun `each main-type add and removal moves the row counter first, and address books move none`() {
-        val creator = File(sync, "ui/setup/CreateAccountFragment.kt").readText().replace("\r\n", "\n")
+        val creator = File(sync, "ui/setup/AccountRowCreation.kt").readText().replace("\r\n", "\n")
         assertTrue("the add seam moves it before the add", creator.contains(
             "override fun add(): Boolean {\n" +
                 "                    AccountRowChanges.mainType.before()\n" +
@@ -72,7 +72,7 @@ class AccountRowChangesContractTest {
 
         // Only those three places move it before a call; the one-time allowance moves it in its own atomic steps, the
         // confirmation's by a compare-and-set before its removal starts (NotesRemovalOffer.confirm).
-        assertEquals(mapOf("ui/setup/CreateAccountFragment.kt" to 1, "utils/AndroidCompat.kt" to 2),
+        assertEquals(mapOf("ui/setup/AccountRowCreation.kt" to 1, "utils/AndroidCompat.kt" to 2),
             callsOf(Regex("""\bAccountRowChanges\.mainType\.before\(\)""")))
         assertEquals(mapOf("ui/NotesRemovalAllowance.kt" to 2), callsOf(Regex("""\bmoveIfUnchanged\(""")).filterKeys {
             it != "utils/AccountRowChanges.kt"

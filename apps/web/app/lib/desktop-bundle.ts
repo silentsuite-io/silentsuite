@@ -2,7 +2,6 @@ import { isIOSStore } from './ios-store'
 import browserPaths from './desktop-browser-paths.json'
 
 export const isDesktopBundle = process.env.NEXT_PUBLIC_DESKTOP_BUNDLE === 'true'
-export const DESKTOP_ORIGIN = 'silentsuite-desktop://app'
 
 export function desktopBrowserDestination(href: string): string | null {
   if (isIOSStore) return null

@@ -1,11 +1,8 @@
 'use client'
 
+import { useGoogleImportExperiment } from '@/app/lib/google-import/experiment'
 import { GOOGLE_IMPORT_CLIENT_ID } from '@/app/lib/config'
-import ProviderImportButton, { providerImportEnabled, type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
-
-export function googleImportEnabled(clientId: string = GOOGLE_IMPORT_CLIENT_ID): boolean {
-  return providerImportEnabled(clientId)
-}
+import ProviderImportButton, { type ProviderDescriptor, type ProviderImportButtonProps } from './ProviderImportButton'
 
 /** Where a user removes the permission at Google; ending the import does not revoke it. */
 export const GOOGLE_CONNECTIONS_URL = 'https://myaccount.google.com/connections'
@@ -14,6 +11,8 @@ const LINK = 'text-emerald-500 hover:text-emerald-400'
 
 /** "Import from Google": hidden unless the build has a Google client ID (see ProviderImportButton). */
 export default function GoogleImportButton(props: ProviderImportButtonProps) {
+  if (!useGoogleImportExperiment()) return null
+
   const provider: ProviderDescriptor = {
     label: 'Google',
     clientId: GOOGLE_IMPORT_CLIENT_ID,

@@ -21,6 +21,7 @@ import { isManagedBirthdayCalendar } from '@/app/lib/birthday-calendar/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import type { CalendarEvent, DateRange, FirstDayOfWeek, TimeFormat } from '@silentsuite/core'
+import { isInvitedEvent } from '@silentsuite/core'
 import { resolveUserTimezone, instantFromWallClock } from '@/app/lib/tz'
 import { startOfWeek, endOfWeek } from '@/app/lib/date'
 import {
@@ -166,6 +167,12 @@ const DEFAULT_DAY_START_HOUR = 7
 const DEFAULT_DAY_END_HOUR = 23
 
 /** Find the display event under the cursor by matching click coordinates to day column + time */
+/** The event behind a grid item carries an invitation managed here. */
+function isInvitedMaster(masterId: string): boolean {
+  const master = useCalendarStore.getState().events.find((e) => e.id === masterId)
+  return !!master && isInvitedEvent(master)
+}
+
 function findEventAtPosition(
   clientX: number,
   clientY: number,
@@ -1064,8 +1071,9 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
           getTimeFromY,
         )
         if (!event) return
-        // A generated birthday is read-only: no move or resize gesture starts.
-        if (isManagedBirthdayCalendar(event.calendarId) || isConnectedId(event.calendarId)) return
+        // A generated birthday is read-only: no move or resize gesture starts. An invited event
+        // changes only in its editor, which offers to tell the guests.
+        if (isManagedBirthdayCalendar(event.calendarId) || isConnectedId(event.calendarId) || isInvitedMaster(event.masterId)) return
 
         if (isNearBottom) {
           // Phase 3: Start potential resize
@@ -1526,7 +1534,7 @@ export function CalendarGrid({ events, displayView, onOpenWeek, onSlotClick, onE
         getTimeFromY,
       )
       if (!event) return
-      if (isManagedBirthdayCalendar(event.calendarId) || isConnectedId(event.calendarId)) return
+      if (isManagedBirthdayCalendar(event.calendarId) || isConnectedId(event.calendarId) || isInvitedMaster(event.masterId)) return
 
       const startX = touch.clientX
       const startY = touch.clientY

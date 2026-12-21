@@ -340,8 +340,9 @@ describe('toScheduleXEvents', () => {
   it('renders timed multi-day month events as one connected date-range bar', () => {
     const events = toScheduleXEvents(
       [displayEvent({
-        startDate: new Date(2026, 5, 25, 22, 0),
-        endDate: new Date(2026, 5, 27, 1, 0),
+        // Instants in UTC, the zone this test displays in; a local-time Date lands on another day on any host not in UTC.
+        startDate: new Date('2026-06-25T22:00:00.000Z'),
+        endDate: new Date('2026-06-27T01:00:00.000Z'),
       })],
       new Map([['cal-1', '#10b981']]),
       'UTC',
@@ -362,8 +363,8 @@ describe('toScheduleXEvents', () => {
   it('does not paint timed month bars onto a final midnight-only day', () => {
     const events = toScheduleXEvents(
       [displayEvent({
-        startDate: new Date(2026, 5, 25, 22, 0),
-        endDate: new Date(2026, 5, 27, 0, 0),
+        startDate: new Date('2026-06-25T22:00:00.000Z'),
+        endDate: new Date('2026-06-27T00:00:00.000Z'),
       })],
       new Map([['cal-1', '#10b981']]),
       'UTC',

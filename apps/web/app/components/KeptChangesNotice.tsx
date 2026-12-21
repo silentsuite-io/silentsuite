@@ -39,6 +39,15 @@ export function KeptChangesNotice() {
     <>
       {notKept && <NotKeptAlert what={notKept} />}
       {deleted && <KeptChangesDeleted key={deleted.n} some={deleted.some} />}
+      {/* Until the wait is over, an unseen copy keeps the notice's place, so the email field below does
+          not move when the notice goes in. A copy, not the notice itself made visible later: what a
+          screen reader reads is the notice added to the live region, and not every one reads a notice
+          there that only turns visible. A notice known only after the wait has no place kept. */}
+      {!ready && summary && (
+        <div aria-hidden="true" inert data-testid="kept-changes-place" className="invisible">
+          <KeptChangesNoticeBody summary={summary} onDeleted={() => {}} />
+        </div>
+      )}
       {/* Always rendered. The classes keep the form's space-y gap off it while it is empty. */}
       <div aria-live="polite" data-testid="kept-changes-live" className="empty:!mt-0 [&:first-child:empty+*]:mt-0">
         {ready && summary && <KeptChangesNoticeBody summary={summary} onDeleted={(count) => setDeleted((last) => ({ some: count > 0, n: (last?.n ?? 0) + 1 }))} />}

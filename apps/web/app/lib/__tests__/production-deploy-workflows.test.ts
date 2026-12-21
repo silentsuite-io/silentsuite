@@ -101,7 +101,7 @@ esac
 const jobContracts: Record<string, Record<string, { steps: string; permissions: string }>> = {
   'deploy-server.yml': {
     'build-and-push': { steps: 'eaaaecf8738fd3b7d25bfb6f383709911df7c00da94dff1cca81014fdb254a62', permissions: '005c397eb9ccf2cc53aad524b4ebcad817405ec025bb937a039a8a5ef8c69bca' },
-    deploy: { steps: '3388f73fc74265014da2ad5db98580d7d94c1a5d4a851b224997893825aedc3a', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
+    deploy: { steps: 'e730fea86b3d535ef851a0a21da0e91c0ed3cbb95e78fa16b67c9a4fa14992c0', permissions: 'd8d6aceb1abc41990618a503082c3badcca8897feee0976f222af5b74e30bec2' },
   },
   'deploy-docs-standalone.yml': {
     admission: { steps: '73ab530335bd89541c24b3c6ffb70983a5d78802ec7f697b4d7686e760524702', permissions: '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a' },
@@ -111,7 +111,7 @@ const jobContracts: Record<string, Record<string, { steps: string; permissions: 
 }
 
 const workflowContracts: Record<string, string> = {
-  'deploy-server.yml': '36cb33779b77c4276ec60e10f7e51c72749e28536512db7b7d4e4c4d9d21cc70',
+  'deploy-server.yml': 'cf04dc888915a2a8fee1a7952d2b7b8686ec2968e1bd42ea5018060dbb2dec25',
   'deploy-docs-standalone.yml': 'f26f9bc78ecfe56d61086bebc1aa6d945bed216645f6f443f6de3d825469e9cd',
 }
 
@@ -250,7 +250,7 @@ function sshHostVerificationViolations(parsed: ParsedWorkflow): string[] {
 }
 
 // Complete parsed-object binding and separately readable effective controls for standalone Web.
-const standaloneWebWorkflowDigest = 'c1d87d00b822d41b69d98648dcf7f622438a870fdde2f3e9c1dd1c578d38bab2'
+const standaloneWebWorkflowDigest = '85717a52037d9e2f874cc4fa6bde4d3ad9b658194d05039984747d292493f7ec'
 const standaloneWebAuthorizationDigest = '294ea34c5db737785094d1f48191e26bfdd44ff406a68d67b652d4951dfbbe9b'
 const standaloneWebPredicates = {
   "build": "needs.admission.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silentsuite-io/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha",
@@ -374,7 +374,7 @@ const standaloneWebControls = {
           "name": "Validate production arguments before build",
           "shell": "bash",
           "env": {
-            "WEB_BUILD_ARGS": "NEXT_PUBLIC_BILLING_API_URL=https://api.silentsuite.io\nNEXT_PUBLIC_ETEBASE_SERVER_URL=https://server.silentsuite.io\nNEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}\nNEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED=true\nNEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true\nNEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}\nNEXT_PUBLIC_WEB_VITALS_ENABLED=true\nNEXT_PUBLIC_SELF_HOSTED=false\nNEXT_PUBLIC_OWNER_REGISTRATION=false\nVCS_REF=${{ inputs.expected_sha }}",
+            "WEB_BUILD_ARGS": "NEXT_PUBLIC_BILLING_API_URL=https://api.silentsuite.io\nNEXT_PUBLIC_ETEBASE_SERVER_URL=https://server.silentsuite.io\nNEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}\nNEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED=true\nNEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true\nNEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}\nNEXT_PUBLIC_WEB_VITALS_ENABLED=true\nNEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com\nNEXT_PUBLIC_SELF_HOSTED=false\nNEXT_PUBLIC_OWNER_REGISTRATION=false\nVCS_REF=${{ inputs.expected_sha }}",
             "NEXT_PUBLIC_APP_STRIPE_PUBLISHABLE_KEY": "${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}",
             "EXPECTED_SHA": "${{ inputs.expected_sha }}"
           },
@@ -389,7 +389,7 @@ const standaloneWebControls = {
           "id": "image",
           "uses": "docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a",
           "env": {
-            "WEB_BUILD_ARGS": "NEXT_PUBLIC_BILLING_API_URL=https://api.silentsuite.io\nNEXT_PUBLIC_ETEBASE_SERVER_URL=https://server.silentsuite.io\nNEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}\nNEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED=true\nNEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true\nNEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}\nNEXT_PUBLIC_WEB_VITALS_ENABLED=true\nNEXT_PUBLIC_SELF_HOSTED=false\nNEXT_PUBLIC_OWNER_REGISTRATION=false\nVCS_REF=${{ inputs.expected_sha }}"
+            "WEB_BUILD_ARGS": "NEXT_PUBLIC_BILLING_API_URL=https://api.silentsuite.io\nNEXT_PUBLIC_ETEBASE_SERVER_URL=https://server.silentsuite.io\nNEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}\nNEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED=true\nNEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true\nNEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}\nNEXT_PUBLIC_WEB_VITALS_ENABLED=true\nNEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com\nNEXT_PUBLIC_SELF_HOSTED=false\nNEXT_PUBLIC_OWNER_REGISTRATION=false\nVCS_REF=${{ inputs.expected_sha }}"
           },
           "with": {
             "context": ".",
@@ -407,7 +407,7 @@ const standaloneWebControls = {
           "name": "Verify exact production image before publication",
           "shell": "bash",
           "env": {
-            "WEB_BUILD_ARGS": "NEXT_PUBLIC_BILLING_API_URL=https://api.silentsuite.io\nNEXT_PUBLIC_ETEBASE_SERVER_URL=https://server.silentsuite.io\nNEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}\nNEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED=true\nNEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true\nNEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}\nNEXT_PUBLIC_WEB_VITALS_ENABLED=true\nNEXT_PUBLIC_SELF_HOSTED=false\nNEXT_PUBLIC_OWNER_REGISTRATION=false\nVCS_REF=${{ inputs.expected_sha }}",
+            "WEB_BUILD_ARGS": "NEXT_PUBLIC_BILLING_API_URL=https://api.silentsuite.io\nNEXT_PUBLIC_ETEBASE_SERVER_URL=https://server.silentsuite.io\nNEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}\nNEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED=true\nNEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED=true\nNEXT_PUBLIC_SENTRY_DSN=${{ secrets.NEXT_PUBLIC_SENTRY_DSN }}\nNEXT_PUBLIC_WEB_VITALS_ENABLED=true\nNEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com\nNEXT_PUBLIC_SELF_HOSTED=false\nNEXT_PUBLIC_OWNER_REGISTRATION=false\nVCS_REF=${{ inputs.expected_sha }}",
             "NEXT_PUBLIC_APP_STRIPE_PUBLISHABLE_KEY": "${{ secrets.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY }}",
             "TESTED_SHA": "${{ inputs.expected_sha }}",
             "PR_HEAD_SHA": "",
@@ -1763,16 +1763,15 @@ jobs:
     expect(deployRunbook).not.toContain('health/link-proof')
   })
 
-  it('keeps the Billing verifier through the previous-image rollback window', () => {
-    expect(billingLinkRollout).toContain('0025_retain_etebase_session_verifier.sql')
-    expect(billingLinkRollout).toContain('rollback-eligible Billing image')
-    expect(billingLinkRollout).toContain('later reviewed contract release')
-    expect(billingLinkRollout).toContain('At least 48 hours of clean post-cutover production soak')
-    expect(billingLinkRollout).toContain('owner explicitly closes the previous-image rollback window')
-    expect(billingLinkRollout).toContain('declares the prior Billing image non-restorable')
-    expect(billingLinkRollout).toContain('silent-suite/silentsuite#621')
-    expect(billingLinkRollout).toContain('If any condition is missing, preserve the rollback-compatible code and verifier')
-    expect(billingLinkRollout).not.toContain('0025_remove_etebase_session_verifier.sql')
+  it('documents the proof-only Billing identity path', () => {
+    expect(billingLinkRollout).toContain('ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY')
+    expect(billingLinkRollout).toContain('/health/link-proof')
+    expect(billingLinkRollout).toContain('fail closed')
+    expect(billingLinkRollout).toContain('## Status proofs')
+    expect(billingLinkRollout).toContain('have been removed')
+    expect(billingLinkRollout).not.toContain('ETEBASE_LEGACY_BEARER_ROLLOUT_ENABLED')
+    expect(billingLinkRollout).not.toContain('0025_retain_etebase_session_verifier.sql')
+    expect(billingLinkRollout).not.toContain('silent-suite/silentsuite#621')
   })
 
   it.each([

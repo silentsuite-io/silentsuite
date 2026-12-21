@@ -25,6 +25,10 @@ class Command(BaseCommand):
         )
         self.stdout.write(f"Expired {expired_enrollments} MFA enrollment(s).")
 
+        MfaState.objects.filter(registration_expires_at__lte=now).update(**MfaState.EMPTY_REGISTRATION)
+        MfaPendingLogin.objects.filter(expires_at__lte=now, webauthn_challenge__isnull=False).update(
+            webauthn_challenge=None, webauthn_origin=None
+        )
         login_cutoff = now - PENDING_LOGIN_RETENTION
         deleted, _ = MfaPendingLogin.objects.filter(
             Q(consumed_at__lte=login_cutoff) | Q(expires_at__lte=login_cutoff)

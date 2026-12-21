@@ -15,21 +15,40 @@ vi.mock('@/app/lib/google-import/importer', () => {
   return importer
 })
 
+import { GoogleImportSetting } from '@/app/(app)/settings/experimental/google-import-setting'
+import { writeGoogleImportExperiment } from '@/app/lib/google-import/experiment'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import GoogleImportButton from '../GoogleImportButton'
 
 describe('Import from Google button', () => {
   const popup = { sessionStorage: { clear: vi.fn() }, close: vi.fn(), closed: false }
   beforeEach(() => {
     config.GOOGLE_IMPORT_CLIENT_ID = 'client-1.apps.googleusercontent.com'
+    writeGoogleImportExperiment(true)
     vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
     importer.loadGoogleCalendars.mockReset()
     importer.cancelGoogleImport.mockReset()
   })
-  afterEach(() => vi.restoreAllMocks())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    localStorage.removeItem('silentsuite-experimental-google-import-v1')
+  })
+
+  it('requires an opt-in even with a client ID and hides the button again on opt-out', () => {
+    writeGoogleImportExperiment(false)
+    renderWithIntl(<><GoogleImportSetting /><GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} /></>)
+    const toggle = screen.getByRole('switch', { name: 'Import from Google' })
+    expect(toggle).not.toBeChecked()
+    expect(screen.queryByRole('button')).toBeNull()
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Import from Google' })).toBeInTheDocument()
+    fireEvent.click(toggle)
+    expect(screen.queryByRole('button')).toBeNull()
+  })
 
   it('is hidden when no Google client ID is configured', () => {
     config.GOOGLE_IMPORT_CLIENT_ID = ''
-    const { container } = render(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} />)
+    const { container } = renderWithIntl(<><GoogleImportSetting /><GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} /></>)
     expect(container).toBeEmptyDOMElement()
   })
 

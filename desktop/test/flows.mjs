@@ -175,6 +175,8 @@ try {
     await waitFor(async () => (await externalOpens(current.app)).length === 1, 'Bridge release did not open in the browser')
     assert.deepEqual(await externalOpens(current.app), ['https://github.com/silentsuite-io/silentsuite/releases/latest'])
 
+    // Settings navigation issues a fresh status proof. Reopening within one second can hit the rate limit and skip the summary.
+    await delay(1100)
     fixtures.setBilling('unavailable')
     const restoring = summary()
     const restored = await open()

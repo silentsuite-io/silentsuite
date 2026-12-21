@@ -11,7 +11,9 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import time
+from dataclasses import dataclass, field
 from ipaddress import ip_address
 from urllib.parse import quote
 
@@ -1094,6 +1096,125 @@ def get_platform() -> str:
         return "windows"
     else:
         return "linux"
+
+
+# --- Client certificate for one self-hosted server (mTLS) ---
+# One profile per process, from the environment or settings.json, never a mix.
+# Restart Bridge to change or remove it.
+MTLS_ENV_PREFIX = "SILENTSUITE_BRIDGE_MTLS_"
+MTLS_PASSWORD_ENV = MTLS_ENV_PREFIX + "PKCS12_PASSWORD"
+# (environment suffix, settings.json key) for the server URL, PEM pair and PKCS#12 bundle.
+_MTLS_FIELDS = (
+    ("SERVER_URL", "clientCertServerUrl"),
+    ("CERT", "clientCertFile"),
+    ("KEY", "clientKeyFile"),
+    ("PKCS12", "clientPkcs12File"),
+)
+
+
+def mtls_removal_pending_file() -> str:
+    """Empty marker: a saved PKCS#12 password still has to be removed from the OS store."""
+    return os.path.join(DATA_DIR, ".mtls-removal-pending")
+
+
+class ClientIdentityConfigError(ValueError):
+    """The client certificate settings cannot be used. The text names settings only."""
+
+
+@dataclass(frozen=True, repr=False)
+class ClientIdentityProfile:
+    server_url: str
+    cert_file: str | None = None
+    key_file: str | None = None
+    pkcs12_file: str | None = None
+    from_environment: bool = False
+    # A runtime override for the PKCS#12 password. Never written anywhere.
+    password: str | None = field(default=None, compare=False)
+
+    def __repr__(self):
+        return f"ClientIdentityProfile(from_environment={self.from_environment})"
+
+
+_mtls_lock = threading.Lock()
+_mtls_resolved = False
+_mtls_profile: ClientIdentityProfile | None = None
+_mtls_error: str | None = None
+# Taken out of the environment as soon as Bridge loads its settings, before any
+# command runs, so no helper, browser or other child process inherits it.
+_mtls_password: str | None = os.environ.pop(MTLS_PASSWORD_ENV, None)
+
+
+def _resolve_client_identity(environ, password) -> ClientIdentityProfile | None:
+    from .etebase_transport import _server_key
+
+    names = [MTLS_ENV_PREFIX + suffix for suffix, _ in _MTLS_FIELDS]
+    from_environment = any(name in environ for name in names)
+    if from_environment:
+        values = [environ.get(name) for name in names]
+        where = "the SILENTSUITE_BRIDGE_MTLS_* environment variables"
+    else:
+        try:
+            settings = read_settings_strict()
+        except (SettingsFileError, OSError):
+            raise ClientIdentityConfigError(
+                "settings.json could not be read, so its client certificate settings are unknown; repair it first"
+            ) from None
+        values = [settings.get(key) for _, key in _MTLS_FIELDS]
+        where = "the client certificate settings in settings.json"
+        if all(value is None for value in values):
+            if password is not None:
+                raise ClientIdentityConfigError(f"{MTLS_PASSWORD_ENV} is set but no PKCS#12 file is configured")
+            return None
+    url, cert, key, bundle = values
+    if any(value is not None and (not isinstance(value, str) or not value.strip()) for value in values):
+        raise ClientIdentityConfigError(f"Empty or invalid value in {where}")
+    try:
+        server = None if url is None else _server_key(url)
+    except ValueError:
+        # A bad port or IPv6 bracket in the URL: report it as a settings error.
+        server = None
+    if server is None:
+        raise ClientIdentityConfigError(f"{where} need an exact https:// server URL without credentials or query")
+    if bundle is not None and (cert is not None or key is not None):
+        raise ClientIdentityConfigError(f"Use either a certificate and key or a PKCS#12 file in {where}, not both")
+    if bundle is None and (cert is None or key is None):
+        raise ClientIdentityConfigError(f"{where} need both a certificate file and a key file, or a PKCS#12 file")
+    if password is not None and bundle is None:
+        raise ClientIdentityConfigError(f"{MTLS_PASSWORD_ENV} is set but no PKCS#12 file is configured")
+
+    def absolute(path):
+        # A link chosen by the operator is followed once here; a link put in
+        # place of the file later is refused when the file is opened.
+        return None if path is None else os.path.realpath(os.path.expanduser(path))
+
+    return ClientIdentityProfile(
+        url, absolute(cert), absolute(key), absolute(bundle), from_environment, password,
+    )
+
+
+def client_identity_profile() -> ClientIdentityProfile | None:
+    """Return this process's client certificate profile, resolved once.
+
+    The PKCS#12 password variable was removed from the environment when this
+    module loaded; one set later is removed here. Raise
+    ClientIdentityConfigError for a profile that cannot be used: network use
+    then fails instead of connecting without it. Any other failure is recorded
+    as that error too, so a later call cannot mistake it for no profile.
+    """
+    global _mtls_resolved, _mtls_profile, _mtls_error
+    with _mtls_lock:
+        if not _mtls_resolved:
+            password = os.environ.pop(MTLS_PASSWORD_ENV, _mtls_password)
+            try:
+                _mtls_profile = _resolve_client_identity(os.environ, password)
+            except ClientIdentityConfigError as exc:
+                _mtls_error = str(exc)
+            except Exception:
+                _mtls_error = "The client certificate settings could not be read"
+            _mtls_resolved = True
+        if _mtls_error is not None:
+            raise ClientIdentityConfigError(_mtls_error)
+        return _mtls_profile
 
 
 # Load settings on import to apply overrides

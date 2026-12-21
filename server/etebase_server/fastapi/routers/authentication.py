@@ -19,13 +19,13 @@ from django.utils import timezone
 from django.utils.functional import cached_property
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
+from pydantic import StrictInt
 from typing_extensions import Literal
 
 from etebase_server.django import app_settings, models
 from etebase_server.django.models import (
     HeldUsername,
     LoginEmailChange,
-    MfaPendingLogin,
     SignupPass,
     UserInfo,
     sha256_hex,
@@ -35,7 +35,7 @@ from etebase_server.django.token_auth.models import REFRESH_GRACE_PERIOD, AuthTo
 from etebase_server.django.utils import CallbackContext, create_user, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
-from .. import mfa_service
+from .. import hosted, mfa_service, webauthn_service
 from ..db_hack import django_db_cleanup_decorator
 from ..dependencies import AuthData, get_auth_data, get_authenticated_user, token_scheme
 from ..exceptions import (
@@ -45,7 +45,6 @@ from ..exceptions import (
     MfaChallengeExpired,
     MfaDisabled,
     MfaInvalidCode,
-    MfaNotEnabled,
     MfaRequired,
     MfaStepUpRequired,
     MfaTooManyAttempts,
@@ -85,7 +84,10 @@ class LoginResponse(BaseModel):
     username: str
     challenge: bytes
     host: str
-    action: Literal["login", "changePassword", "changeLoginEmail", "mfaEnroll", "mfaDisable", "mfaRegenerate"]
+    action: Literal[
+        "login", "changePassword", "changeLoginEmail", "mfaEnroll", "mfaDisable", "mfaRegenerate",
+        "mfaWebauthnRegister", "mfaWebauthnRemove",
+    ]
 
 
 class UserOut(BaseModel):
@@ -196,7 +198,7 @@ class ChangeLoginEmail(Authentication):
 
 
 class MfaActionResponse(LoginResponse, MfaStepUpFields):
-    pass
+    keyId: StrictInt | None = None
 
 
 class MfaSignedRequest(Authentication):
@@ -208,10 +210,19 @@ class MfaSignedRequest(Authentication):
             raise HttpError("invalid_response", "Invalid authentication response.") from None
 
 
-class MfaVerifyIn(BaseModel):
+class MfaTokenIn(BaseModel):
     mfaToken: str
-    method: Literal["totp", "recovery"]
-    code: str
+
+
+class MfaVerifyIn(MfaTokenIn):
+    method: Literal["totp", "recovery", "webauthn"]
+    code: str | None = None
+    assertion: t.Any = None
+
+
+class KeyFinishIn(BaseModel):
+    name: t.Any = None
+    credential: t.Any = None
 
 
 class MfaConfirmIn(BaseModel):
@@ -412,15 +423,16 @@ def mfa_verify(data: MfaVerifyIn, request: Request):
         # account lockout and the challenge's attempt cap hold under parallel
         # requests.  A failure is recorded here and committed with this
         # transaction; the error is raised only after it commits.
-        try:
-            state = mfa_service.lock_mfa_state(user, scope="mfa_verify")
-        except MfaNotEnabled:
-            raise MfaChallengeExpired() from None
-        locked = MfaPendingLogin.objects.select_for_update().get(pk=pending.pk)
-        # Re-check after taking the row lock: a concurrent request may have
-        # consumed the challenge while we waited.
-        mfa_service.pending_login_result(locked)
-        if mfa_service.check_factor(state, data.method, data.code, scope="mfa_verify", ip_hash=ip_hash):
+        state, locked = mfa_service.lock_pending(pending)
+        if data.method == "webauthn":
+            valid = "code" not in data.model_fields_set and webauthn_service.verify_assertion(
+                state, locked, data.assertion, request
+            )
+        else:
+            valid = data.code is not None and "assertion" not in data.model_fields_set and mfa_service.verify_factor(
+                state, data.method, data.code
+            )
+        if mfa_service.record_factor_result(state, valid, scope="mfa_verify", ip_hash=ip_hash):
             mfa_service.consume_pending_login(locked)
             ret = LoginOut.from_orm(user, refreshable=locked.refreshable)
         else:
@@ -430,6 +442,69 @@ def mfa_verify(data: MfaVerifyIn, request: Request):
     mfa_service.audit("login_verified", user=user, request=request, method=data.method)
     user_logged_in.send(sender=user.__class__, request=None, user=user)
     return MsgpackResponse(ret, headers=SESSION_RESPONSE_HEADERS)
+
+
+@authentication_router.post("/mfa/webauthn/options/")
+def key_options(data: MfaTokenIn, request: Request):
+    webauthn_service.require_origin(request)
+    ip_hash = mfa_service.ip_digest(request)
+    wait = mfa_service.check_rate_limit("mfa_key_options", user=None, ip_hash=ip_hash)
+    if wait:
+        raise MfaTooManyAttempts(wait)
+    mfa_service.record_rate_limit_event("mfa_key_options", user=None, ip_hash=ip_hash)
+    return MsgpackResponse({"publicKey": webauthn_service.options(data.mfaToken)})
+
+
+@authentication_router.post("/mfa/webauthn/status/")
+def key_status(request: Request, user: UserType = Depends(get_authenticated_user)):
+    webauthn_service.require_origin(request)
+    return MsgpackResponse(webauthn_service.key_status(user))
+
+
+def _key_action(data: MfaSignedRequest, request: Request, auth: AuthData, *, remove: bool):
+    webauthn_service.require_origin(request)
+    if not remove and not settings.ETEBASE_MFA_ENROLLMENT_ENABLED:
+        raise MfaDisabled()
+    user = auth.user
+    action = "mfaWebauthnRemove" if remove else "mfaWebauthnRegister"
+    _validate_mfa_signed_proof(data, request, user, action)
+    proof = data.response_data
+    if remove and (proof.keyId is None or not 1 <= proof.keyId <= 2147483647):
+        raise MfaInvalidCode()
+    # Commit the code separately, even if the session or credentials change.
+    mfa_service.consume_step_up_factor(
+        user, proof.mfaMethod, proof.mfaCode, scope="mfa_key_remove" if remove else "mfa_key_register", request=request
+    )
+    with transaction.atomic():
+        _validate_mfa_signed_proof(data, request, user, action)
+        state = webauthn_service.lock_session_state(auth)
+        if not remove:
+            return MsgpackResponse({"publicKey": webauthn_service.begin(state, auth.token)})
+        deleted, _ = webauthn_service.active_keys(state).filter(pk=proof.keyId).delete()
+        if not deleted:
+            raise MfaInvalidCode()
+        mfa_service.invalidate_pending_logins(user)
+        mfa_service.revoke_other_sessions(user, keep_key=auth.token.key, clear_keep_refresh=True)
+    mfa_service.audit("security_key_removed", user=user)
+    return MsgpackResponse(status_code=204)
+
+
+@authentication_router.post("/mfa/webauthn/register/begin/")
+def key_begin(data: MfaSignedRequest, request: Request, auth_data: AuthData = Depends(get_auth_data)):
+    return _key_action(data, request, auth_data, remove=False)
+
+
+@authentication_router.post("/mfa/webauthn/register/finish/", status_code=204)
+def key_finish(data: KeyFinishIn, request: Request, auth_data: AuthData = Depends(get_auth_data)):
+    webauthn_service.require_origin(request)
+    if not webauthn_service.finish(auth_data, data.name, data.credential):
+        raise MfaInvalidCode()
+    mfa_service.audit("security_key_added", user=auth_data.user)
+
+
+@authentication_router.post("/mfa/webauthn/remove/", status_code=204)
+def key_remove(data: MfaSignedRequest, request: Request, auth_data: AuthData = Depends(get_auth_data)):
+    return _key_action(data, request, auth_data, remove=True)
 
 
 @authentication_router.get("/mfa/status/", response_model=MfaStatusOut)
@@ -762,6 +837,12 @@ def _signup_save_atomic(data: SignupIn, request: Request, signup_pass: t.Optiona
             raise HttpError("generic", "An error occurred during signup. Please try again.")
 
         models.UserInfo.objects.create(**data.dict(exclude={"user"}), owner=instance)
+        # With the hosted plan integration on, a user without an access marker is refused (503). The
+        # marker is written here, with the account, so a signup that never reaches Billing still has
+        # one. New accounts are legacy; Billing's later install for this signup matches it (it never
+        # overwrites a marker). Public Free signup needs the pass to carry Billing's policy first.
+        if hosted.enabled():
+            models.HostedAccount.objects.create(user=instance, legacy=True)
     return instance
 
 

@@ -1094,7 +1094,7 @@ describe('useCalendarStore guarded offline queue integration', () => {
       etebaseMock.state.account = {}; etebaseMock.state.accountFingerprint = 'new-account'
       useCalendarStore.setState({ events: [], selectedEventId: null })
     })
-    await expect(useCalendarStore.getState().updateEvent('temp-event', { title: 'Stale' })).resolves.toBeUndefined()
+    await expect(useCalendarStore.getState().updateEvent('temp-event', { title: 'Stale' })).resolves.toBe(false)
     putSpy.mockRestore()
     expect(useCalendarStore.getState().events).toEqual([])
     expect(await getAll()).toEqual([])
@@ -1298,7 +1298,7 @@ describe('WEB-05 calendar update refused by the production queue', () => {
       useCalendarStore.setState({ events: [uncachedTempEvent()] })
       expect(etebaseMock.state.itemCache.has('web05-temp-event')).toBe(false)
 
-      await expect(useCalendarStore.getState().updateEvent('web05-temp-event', { title: 'WEB05 edited' })).resolves.toBeUndefined()
+      await expect(useCalendarStore.getState().updateEvent('web05-temp-event', { title: 'WEB05 edited' })).resolves.toBe(false)
 
       expect(etebaseMock.state.updateItem).not.toHaveBeenCalled()
       expect(await getAll()).toEqual([])
@@ -2112,7 +2112,7 @@ describe('useCalendarStore keeps an event whose queued delete fails on storage',
     useCalendarStore.setState({ events: [event] })
     failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
 
-    await expect(useCalendarStore.getState().deleteEvent(event.id)).resolves.toBeUndefined()
+    await expect(useCalendarStore.getState().deleteEvent(event.id)).resolves.toBe(false)
     failure.restore()
 
     expect(failure.log).toHaveLength(1)
@@ -2130,7 +2130,7 @@ describe('useCalendarStore keeps an event whose queued delete fails on storage',
     etebaseMock.state.moveItem.mockRejectedValue(new TypeError('offline'))
     failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
 
-    await expect(useCalendarStore.getState().updateEvent(event.id, { calendarId: 'cal-2' })).resolves.toBeUndefined()
+    await expect(useCalendarStore.getState().updateEvent(event.id, { calendarId: 'cal-2' })).resolves.toBe(false)
     failure.restore()
 
     expect(etebaseMock.state.moveItem).toHaveBeenCalledOnce()
@@ -2145,7 +2145,7 @@ describe('useCalendarStore keeps an event whose queued delete fails on storage',
     useCalendarStore.setState({ events: [master] })
     failure = failCommits('QuotaExceededError', { storeName: 'mutations' })
 
-    await expect(useCalendarStore.getState().deleteRecurringEvent(master.id, 'all', new Date('2026-06-03T09:00:00Z'))).resolves.toBeUndefined()
+    await expect(useCalendarStore.getState().deleteRecurringEvent(master.id, 'all', new Date('2026-06-03T09:00:00Z'))).resolves.toBe(false)
     failure.restore()
 
     expect(failure.log).toHaveLength(1)

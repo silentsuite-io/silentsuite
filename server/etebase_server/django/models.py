@@ -365,6 +365,16 @@ class MfaState(models.Model):
     # confirmed.  The expiry keeps abandoned setup secrets from living forever.
     totp_pending_expires_at = models.DateTimeField(null=True, blank=True)
     enrollment_token_hash = models.CharField(max_length=64, null=True, blank=True)
+    EMPTY_REGISTRATION = dict.fromkeys((
+        "registration_challenge", "registration_expires_at", "registration_origin",
+        "registration_totp_at", "registration_session_hash",
+    ))
+    webauthn_handle = models.BinaryField(max_length=32, null=True)
+    registration_challenge = models.BinaryField(max_length=32, null=True)
+    registration_expires_at = models.DateTimeField(null=True)
+    registration_origin = models.CharField(max_length=270, null=True)
+    registration_totp_at = models.DateTimeField(null=True)
+    registration_session_hash = models.CharField(max_length=64, null=True)
     # Consecutive wrong factors across login and step-up, reset by any accepted
     # factor.  Both are written under this row's lock in the same transaction as
     # the verification, so parallel requests cannot exceed the limit.
@@ -374,6 +384,20 @@ class MfaState(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     objects: models.manager.BaseManager["MfaState"]
+
+
+class MfaSecurityKey(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="mfa_security_keys")
+    credential_id = models.BinaryField(max_length=1023, unique=True)
+    public_key = models.BinaryField()
+    sign_count = models.PositiveBigIntegerField()
+    transports = models.CharField(max_length=64)
+    rp_id = models.CharField(max_length=253)
+    name = models.CharField(max_length=40)
+    created_at = models.DateTimeField(default=timezone.now)
+    last_used_at = models.DateTimeField(null=True)
+
+    objects: models.manager.BaseManager["MfaSecurityKey"]
 
 
 class MfaRecoveryCode(models.Model):
@@ -402,6 +426,8 @@ class MfaPendingLogin(models.Model):
     challenge_hash = models.CharField(max_length=64, unique=True)
     expires_at = models.DateTimeField(db_index=True)
     consumed_at = models.DateTimeField(null=True, blank=True)
+    webauthn_challenge = models.BinaryField(max_length=32, null=True)
+    webauthn_origin = models.CharField(max_length=270, null=True)
     # The login response's refreshable flag must survive the second step so
     # /mfa/verify/ returns exactly the token shape the caller asked for.
     refreshable = models.BooleanField(default=False)

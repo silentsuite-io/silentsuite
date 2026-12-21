@@ -483,19 +483,15 @@ class UnsyncedNotesRemovalContractTest {
         val authenticator = code(File(main, "io/silentsuite/sync/syncadapter/AccountAuthenticatorService.kt"))
         val override = authenticator.substringAfter("override fun getAccountRemovalAllowed(", "")
             .substringBefore("\n    }\n")
-        // Only after a yes, session renewal is ended for the row (it never changes the answer).
-        assertEquals("response: AccountAuthenticatorResponse?, account: Account?): Bundle =\n" +
+        assertTrue(override.startsWith("response: AccountAuthenticatorResponse?, account: Account?): Bundle =\n" +
             "            Bundle(1).apply {\n" +
             "                val allowed = WebCalendarRemoval.allowsSystemRemoval(context, account) {\n" +
             "                    NotesRemovalAnswer.allowedOnDevice(context, account)\n" +
-            "                }\n" +
-            "                \n" +  // the reader drops the comment on this line
-            "                if (allowed && account != null && account.type == io.silentsuite.sync.App.accountType) runCatching {\n" +
-            "                    AccountManager.get(context).getUserData(account, io.silentsuite.sync.AccountSettings.KEY_CREATION_ID)\n" +
-            "                        ?.let { io.silentsuite.sync.SessionRenewal.endSession(context, account, it) }\n" +
-            "                }\n" +
-            "                putBoolean(AccountManager.KEY_BOOLEAN_RESULT, allowed)\n" +
-            "            }", override.trimEnd())
+            "                }\n"))
+        assertFalse("the allowance cannot end the session", override.contains("SessionRenewal."))
+        // An allowed removal only notes the row's session in memory; it ends once that exact row is gone.
+        assertTrue(override.contains("if (allowed) io.silentsuite.sync.DepartingSession.allowedRemoval(context, account)"))
+        assertTrue(override.trimEnd().endsWith("putBoolean(AccountManager.KEY_BOOLEAN_RESULT, allowed)\n            }"))
         assertEquals(1, Regex("""NotesRemovalAnswer\.""").findAll(authenticator).count())
         // And no other code asks the device's answer, so only Android's own question gets it.
         assertEquals(listOf("AccountAuthenticatorService.kt", "NotesRemovalAnswer.kt"),

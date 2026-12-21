@@ -133,11 +133,18 @@ export async function verifyAndroidOfflineAccount(binding: string, email: string
   const fingerprint = (await readMeta())?.accountFingerprint
   if (!fingerprint) return null
   const profile = await sealedPayloadDigest(['android-replica-v1', fingerprint, binding])
-  const entry = await devicePurposeKey(REPLICA_KEY, server, profile, expires, current, async (session, identity) => {
+  // Admission binds the key to the server URL exactly as the stored session names it. A session
+  // saved by the Android account (one sign-in shared with the web home) ends it with a slash, one
+  // saved by the web app does not, so take it from the stored session and compare only its base.
+  const stored = await secureGetSessionWithIdentity()
+  if (!stored || !current()) return null
+  const core = await import('@silentsuite/core')
+  const keyServer = (await core.restoreSession(server, stored.session)).serverUrl
+  if (!keyServer || serverBase(keyServer) !== server || !current()) return null
+  const entry = await devicePurposeKey(REPLICA_KEY, keyServer, profile, expires, current, async (session, identity) => {
     if (!identity || !current() || (user.etebasePrincipal != null && user.etebasePrincipal !== String(identity.id))) return null
-    const core = await import('@silentsuite/core')
     const saved = await core.restoreSession(server, session)
-    return saved.authToken && saved.serverUrl === server && saved.user?.username === identity.username
+    return saved.authToken && saved.serverUrl === keyServer && saved.user?.username === identity.username
       && core.getAccountFingerprint(saved) === fingerprint ? identity : null
   }, undefined, binding, true)
   if (!entry || !current()) return null
@@ -161,7 +168,10 @@ export async function canOfferOfflineCopy() {
 
 // Called only after normal authentication. This grants no sync or edit rights.
 // Only explicit opt-in and recovery of that same account may create a key.
-export async function admitOfflineCopy(enable = false) {
+// `verifyOnly` (the Android Background refresh) admits only a copy whose key, opt-in and
+// generation already match and changes nothing otherwise: no key, no rebuild, no deletion, no
+// name migration. The open app repairs or discards a copy as today; a run never does (B1, B9).
+export async function admitOfflineCopy(enable = false, verifyOnly = false) {
   const device = deviceContext()
   if (!device) return null
   const { owner, server, accountFingerprint } = device
@@ -170,6 +180,7 @@ export async function admitOfflineCopy(enable = false) {
   try {
     if (!eligible()) return null
     const marker = offlineGeneration()
+    if (verifyOnly && (enable || !marker || marker.startsWith('deleting:') || marker.startsWith('rebuild:'))) return null
     if (marker?.startsWith('deleting:')) {
       await removeReplica(marker.slice('deleting:'.length), eligible)
       return null
@@ -229,10 +240,12 @@ export async function admitOfflineCopy(enable = false) {
         }
         return names
       },
-    } : undefined, device.androidBinding ?? undefined)
+    } : undefined, device.androidBinding ?? undefined, verifyOnly)
     if (!entry || !current()) return null
     admitted = true
     const access = records(entry, current, accountFingerprint)
+    // The refresh document shows nothing, so it neither moves nor publishes the private names.
+    if (verifyOnly) return { ...access, disable: async () => false }
     for (const name of NAME_STORE_KEYS) {
       if (!current()) return null
       localStorage.removeItem(name)

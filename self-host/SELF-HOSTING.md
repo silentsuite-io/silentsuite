@@ -409,6 +409,27 @@ Once your server is running and your reverse proxy is configured:
 4. Create your account and start syncing
 5. **Run `./close-signups.sh`** from your install directory — see below.
 
+## Security keys for web sign-in (experimental)
+
+Leave `ETEBASE_WEBAUTHN_ORIGIN` empty during the upgrade. Once the new server
+is running, configure authenticator enrollment and back up your MFA encryption
+key. Users need an authenticator app before they can add a security key in a
+compatible web client.
+
+Choose one browser origin in `.env` and recreate the server container.
+
+- For the hosted web app, use `ETEBASE_WEBAUTHN_ORIGIN=https://app.silentsuite.io`
+  even if your API runs at `https://sync.example.org`. This relies on a domain
+  controlled by SilentSuite. Allow that web origin in CORS.
+- If you serve both the web app and API at `https://cloud.example.org`, use
+  `ETEBASE_WEBAUTHN_ORIGIN=https://cloud.example.org`. Include any nondefault
+  browser port. Omit paths and the trailing slash.
+
+Forward the browser’s `Origin` header unchanged. Other web origins still use
+codes. Before changing hosts, have users verify their codes and remove old
+keys. They must register again on the new host. Clearing the setting disables
+key sign-in and management while keeping codes and registered keys intact.
+
 ## Closing Open Signups
 
 The server ships with `ETEBASE_DISABLE_SIGNUP=false` so your first account can be created from the SilentSuite app. The installer also generates `ETEBASE_BOOTSTRAP_ADMIN_TOKEN` in `.env`; while the server has zero users, the first signup must include that token in the server URL query string:

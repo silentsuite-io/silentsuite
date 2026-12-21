@@ -161,6 +161,7 @@ test('characterization: actual hosted build arguments validate in memory and rep
     NEXT_PUBLIC_ETEBASE_SERVER_URL: 'https://server.silentsuite.io',
     NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: canary, NEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED: 'true',
     NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED: 'true', NEXT_PUBLIC_SENTRY_DSN: dsn, NEXT_PUBLIC_WEB_VITALS_ENABLED: 'true',
+    NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID: '7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com',
     NEXT_PUBLIC_SELF_HOSTED: 'false', NEXT_PUBLIC_OWNER_REGISTRATION: 'false', VCS_REF: sha,
   }
   const overrides = Object.entries(actual).map(([name, value]) => `${name}=${value}`).join('\n')
@@ -207,6 +208,7 @@ test('characterization: mismatched production argument vectors and key types fai
     NEXT_PUBLIC_ETEBASE_SERVER_URL: 'https://server.silentsuite.io',
     NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: canary, NEXT_PUBLIC_BTCPAY_CHECKOUT_ENABLED: 'true',
     NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED: 'true', NEXT_PUBLIC_SENTRY_DSN: dsn, NEXT_PUBLIC_WEB_VITALS_ENABLED: 'true',
+    NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID: '7959918377-4fpifj7ht3gfdkrjjkpmc2t2lpsegpai.apps.googleusercontent.com',
     NEXT_PUBLIC_SELF_HOSTED: 'false', NEXT_PUBLIC_OWNER_REGISTRATION: 'false', VCS_REF: sha,
   }
   const encode = values => Object.entries(values).map(([name, value]) => `${name}=${value}`).join('\n')
@@ -229,6 +231,7 @@ test('characterization: mismatched production argument vectors and key types fai
     'https://SYNTHETICDSNCANARY0001:secret@errors.silentsuite.io/1', 'https://SYNTHETICDSNCANARY0001@errors.silentsuite.io/1?x=1', 'https://short@errors.silentsuite.io/1']) {
     cases.push([dockerfile, encode({ ...actual, NEXT_PUBLIC_SENTRY_DSN: otherDsn }), proof])
   }
+  cases.push([dockerfile.replace('ARG NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=', 'ARG NEXT_PUBLIC_GOOGLE_IMPORT_CLIENT_ID=unexpected'), overrides, proof])
   cases.push([dockerfile.replace('ARG NEXT_PUBLIC_SENTRY_DSN=\n', `ARG NEXT_PUBLIC_SENTRY_DSN=${dsn}\n`), overrides, proof])
   cases.push([dockerfile, overrides + '\n' + canary, proof])
   cases.push([dockerfile, overrides, { ...proof, testedSha: sha + '\n' }])

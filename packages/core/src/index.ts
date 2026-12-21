@@ -93,7 +93,7 @@ export type {
 } from './etebase/sharing.js';
 
 // Sync engine
-export { SyncEngine, SyncPageDeferred, SyncReadTimeoutError, type AcceptedSyncPage, type SyncPageConsumer } from './etebase/sync.js';
+export { SyncEngine, SyncListingTooLargeError, SyncPageDeferred, SyncReadTimeoutError, type AcceptedSyncPage, type SyncPageConsumer } from './etebase/sync.js';
 export type { StokenAdvanceEvent } from './etebase/sync.js';
 
 // Calendar event model
@@ -108,6 +108,45 @@ export {
   occurrenceEnd,
 } from './models/calendar-event.js';
 export type { CalendarEvent } from './models/calendar-event.js';
+
+// Email invitations for one event
+export {
+  INVITATION_MARKER,
+  MAX_INVITATION_GUESTS,
+  normalizeMailbox,
+  mailboxKey,
+  distinctMailboxes,
+  readInvitation,
+  isInvitedEvent,
+  canManageInvitation,
+  withInvitation,
+  invitationStamp,
+  invitationTimeForm,
+  assertInvitable,
+  buildInvitationIcs,
+  generateVTimezone,
+  overrideRecurrenceId,
+  overrideBlockAt,
+  occurrenceInvitation,
+  allInvitedGuests,
+  withOccurrenceOverride,
+  invitationOverrides,
+  plannedDeliveries,
+  isGuestVisiblePatch,
+  GUEST_VISIBLE_FIELDS,
+  InvitationUnsupportedError,
+  invitationSequence,
+  overridesMovedWith,
+  applyGuestChanges,
+} from './models/event-invitation.js';
+export type {
+  InvitationState,
+  InvitationRevision,
+  InvitationMethod,
+  InvitationIcsInput,
+  InvitationOverride,
+  InvitationDelivery,
+} from './models/event-invitation.js';
 
 // Task model
 export {

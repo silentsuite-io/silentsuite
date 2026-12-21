@@ -85,6 +85,7 @@ const sources = [
     ...page('fixture tasks', '<script defer src="/overlay-back.js"></script>\n') },
   { urlPath: '/contacts/', extension: '.html', contentType: 'text/html', ...page('fixture contacts') },
   { urlPath: '/notes/', extension: '.html', contentType: 'text/html', ...page('fixture notes') },
+  { urlPath: '/setup/', extension: '.html', contentType: 'text/html', ...page('fixture setup') },
   { urlPath: '/notes/index.txt', extension: '.txt', contentType: 'text/plain', content: Buffer.from('fixture notes payload') },
   { urlPath: '/_next/static/chunks/note-markdown-probe.feed.js', extension: '.js', contentType: 'text/javascript',
     content: Buffer.from(`
@@ -108,6 +109,16 @@ const sources = [
     cspOverride: ["frame-src 'none'", "frame-src 'self'"] },
   { urlPath: '/settings/channel-test-frame.html', extension: '.html', contentType: 'text/html', ...page('fixture frame', frameScript),
     cspOverride: ["frame-ancestors 'none'", "frame-ancestors 'self'"] },
+  // Only the headless probe host may load this page; the visible screen answers "not found".
+  { urlPath: '/sync-probe/', extension: '.html', contentType: 'text/html',
+    ...page('fixture sync probe', '<script src="/sync-probe.js"></script>\n') },
+  { urlPath: '/sync-probe.js', extension: '.js', contentType: 'text/javascript',
+    content: readFileSync(path.join(here, 'sync-probe.js')) },
+  // Only the headless Background refresh host may load this page; the visible screen answers "not found".
+  { urlPath: '/background-refresh/', extension: '.html', contentType: 'text/html',
+    ...page('fixture background refresh', '<script src="/background-refresh.js"></script>\n') },
+  { urlPath: '/background-refresh.js', extension: '.js', contentType: 'text/javascript',
+    content: readFileSync(path.join(here, 'background-refresh.js')) },
   { urlPath: '/404.html', extension: '.html', contentType: 'text/html', ...page('fixture not found') },
   { urlPath: '/probe.js', extension: '.js', contentType: 'text/javascript', content: readFileSync(path.join(here, 'probe.js')) },
   { urlPath: '/overlay-back.js', extension: '.js', contentType: 'text/javascript', content: await buildOverlayFixture() },

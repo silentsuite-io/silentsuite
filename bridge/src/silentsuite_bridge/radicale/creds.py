@@ -41,6 +41,11 @@ def credentials_locked(function):
     return locked
 
 
+def _pending_logouts(content):
+    section = content.get("pendingServerLogout")
+    return dict(section) if isinstance(section, dict) else {}
+
+
 class Credentials:
     """JSON-based credential store for Etebase sessions."""
 
@@ -138,6 +143,20 @@ class Credentials:
                 else:
                     existing_pending.remove(username)
                 current["pendingCacheCleanup"] = existing_pending
+        before_logouts, edited_logouts = _pending_logouts(self._baseline), _pending_logouts(self.content)
+        if before_logouts != edited_logouts:
+            # Saved sign-outs are only added (new random id) or removed, never
+            # edited, so ids merge without conflicts. Each holds one server
+            # credential of a signed-out session (session_renewal.pending_logout).
+            merged = _pending_logouts(current)
+            for key in before_logouts.keys() - edited_logouts.keys():
+                merged.pop(key, None)
+            for key in edited_logouts.keys() - before_logouts.keys():
+                merged[key] = edited_logouts[key]
+            if merged:
+                current["pendingServerLogout"] = merged
+            else:
+                current.pop("pendingServerLogout", None)
 
     def _write(self, content, directory):
         fd, tmp_path = tempfile.mkstemp(dir=directory or ".", suffix=".tmp")
@@ -299,6 +318,21 @@ class Credentials:
     def list_cache_cleanups(self):
         """List accounts whose local cache still requires deletion."""
         return list(self.content.get("pendingCacheCleanup", []))
+
+    def add_pending_logout(self, record):
+        """Keep an unconfirmed server sign-out for the retry loop; returns its id."""
+        key = secrets.token_hex(16)
+        self.content["pendingServerLogout"] = {**_pending_logouts(self.content), key: record}
+        return key
+
+    def remove_pending_logout(self, key):
+        logouts = _pending_logouts(self.content)
+        logouts.pop(key, None)
+        self.content["pendingServerLogout"] = logouts
+
+    def pending_logouts(self):
+        """Saved unconfirmed server sign-outs by id (records unchecked)."""
+        return _pending_logouts(self.content)
 
     def list_users(self):
         """List all stored usernames."""
