@@ -2646,14 +2646,14 @@
       "version": "zlib_1:1.2.11.dfsg-2ubuntu9.2"
     },
     {
-      "bytes": 131496,
-      "file": "radicale-3.2.3.tar.gz",
+      "bytes": 304571,
+      "file": "radicale-3.9.2.tar.gz",
       "kind": "source",
       "name": "Radicale",
       "note": "publisher sdist, digest verified",
-      "sha256": "12414266520b958e709165579654969c434909b6fa644b9e18e613400ca5fd1e",
-      "url": "https://files.pythonhosted.org/packages/08/c9/4c5beb7d6fc8d8dce2fd07d9c4209388270337a80be4c3907e513bec88c2/radicale-3.2.3.tar.gz",
-      "version": "3.2.3"
+      "sha256": "d0ac4d537d0d357507eab9792183aee8861bfe8330fa4787574a276a4b091695",
+      "url": "https://files.pythonhosted.org/packages/d1/cc/369803acc91a1c4250ea1e3b5e7f949d9c67932c827d55ff7ec6d207bd97/radicale-3.9.2.tar.gz",
+      "version": "3.9.2"
     },
     {
       "bytes": 1230289,
@@ -4477,14 +4477,14 @@
   },
   "windows-x86_64": [
     {
-      "bytes": 131496,
-      "file": "radicale-3.2.3.tar.gz",
+      "bytes": 304571,
+      "file": "radicale-3.9.2.tar.gz",
       "kind": "source",
       "name": "Radicale",
       "note": "publisher sdist, digest verified",
-      "sha256": "12414266520b958e709165579654969c434909b6fa644b9e18e613400ca5fd1e",
-      "url": "https://files.pythonhosted.org/packages/08/c9/4c5beb7d6fc8d8dce2fd07d9c4209388270337a80be4c3907e513bec88c2/radicale-3.2.3.tar.gz",
-      "version": "3.2.3"
+      "sha256": "d0ac4d537d0d357507eab9792183aee8861bfe8330fa4787574a276a4b091695",
+      "url": "https://files.pythonhosted.org/packages/d1/cc/369803acc91a1c4250ea1e3b5e7f949d9c67932c827d55ff7ec6d207bd97/radicale-3.9.2.tar.gz",
+      "version": "3.9.2"
     },
     {
       "bytes": 1230289,

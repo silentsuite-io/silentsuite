@@ -19,7 +19,8 @@
     "LGPL-3.0-only (QML module glue from qtdeclarative with no sources of its own; the style libraries it links are traced separately)",
     "LGPL-3.0-only for the Qt-authored code; Chromium third-party notices are carried as a superset under NOTICES/shared/qtwebengine-6.140.0* (required_notices); no completeness or binary-inclusion claim",
     "MIT AND LicenseRef-setuptools-84.2.1-vendored-notices",
-    "LicenseRef-SQLite-Public-Domain"
+    "LicenseRef-SQLite-Public-Domain",
+    "MIT-0"
   ],
   "distributions": {
     "PySide6": {
@@ -44,11 +45,19 @@
     },
     "Radicale": {
       "licence": "GPL-3.0-only",
-      "version": "3.2.3"
+      "version": "3.9.2"
     },
     "appdirs": {
       "licence": "MIT",
       "version": "1.4.4"
+    },
+    "cffi": {
+      "licence": "MIT-0",
+      "version": "2.1.1"
+    },
+    "cryptography": {
+      "licence": "Apache-2.0",
+      "version": "51.0.1"
     },
     "defusedxml": {
       "licence": "PSF-2.0",
@@ -58,33 +67,61 @@
       "licence": "BSD-3-Clause",
       "version": "0.32.0"
     },
+    "jaraco.classes": {
+      "licence": "MIT",
+      "version": "3.4.0"
+    },
+    "jaraco.context": {
+      "licence": "MIT",
+      "version": "6.1.2"
+    },
+    "jaraco.functools": {
+      "licence": "MIT",
+      "version": "4.6.0"
+    },
+    "keyring": {
+      "licence": "MIT",
+      "version": "25.7.0"
+    },
+    "more-itertools": {
+      "licence": "MIT",
+      "version": "11.2.1"
+    },
     "msgpack": {
       "licence": "Apache-2.0",
       "version": "1.2.4"
     },
     "packaging": {
       "licence": "Apache-2.0",
-      "version": "26.3"
+      "version": "26.4"
     },
     "passlib": {
       "licence": "LicenseRef-passlib-LICENSE",
-      "version": "1.7.4"
+      "version": "1.9.6"
     },
     "peewee": {
       "licence": "MIT",
-      "version": "3.19.0"
+      "version": "4.5.3"
     },
     "pika": {
       "licence": "BSD-3-Clause",
       "version": "1.4.4"
     },
+    "pycparser": {
+      "licence": "BSD-3-Clause",
+      "version": "3.12"
+    },
     "python-dateutil": {
       "licence": "Apache-2.0 AND BSD-3-Clause",
-      "version": "3.0.0"
+      "version": "4.0.0"
     },
     "pytz": {
       "licence": "MIT",
       "version": "2026.6"
+    },
+    "pywin32-ctypes": {
+      "licence": "BSD-3-Clause",
+      "version": "0.2.3"
     },
     "setuptools": {
       "licence": "MIT AND LicenseRef-setuptools-84.2.1-vendored-notices",
@@ -112,7 +149,7 @@
     },
     "vobject": {
       "licence": "Apache-2.0",
-      "version": "0.9.9"
+      "version": "0.9.10"
     }
   },
   "licence_text_files": {
@@ -132,15 +169,21 @@
       "NOTICES/shared/pyinstaller/notice-1.txt",
       "NOTICES/shared/pyinstaller/notice-2.txt",
       "NOTICES/windows-x86_64/distributions/trove-classifiers/licenses/LICENSE",
-      "NOTICES/windows-x86_64/runtime/openssl-3.0.16/NOTICE.txt"
+      "NOTICES/windows-x86_64/runtime/openssl-3.0.16/NOTICE.txt",
+      "NOTICES/windows-x86_64/distributions/cryptography/licenses/LICENSE",
+      "NOTICES/windows-x86_64/distributions/cryptography/licenses/LICENSE.APACHE",
+      "NOTICES/windows-x86_64/distributions/cryptography/licenses/LICENSE.BSD"
     ],
     "Apache-2.0 AND BSD-3-Clause": [
       "NOTICES/Apache-2.0.txt",
-      "NOTICES/windows-x86_64/distributions/python-dateutil/licenses/LICENSE"
+      "NOTICES/windows-x86_64/distributions/python-dateutil/licenses/LICENSE",
+      "NOTICES/windows-x86_64/distributions/python-dateutil/licenses/AUTHORS.md"
     ],
     "BSD-3-Clause": [
       "NOTICES/windows-x86_64/distributions/etebase/licenses/LICENSE",
-      "NOTICES/windows-x86_64/distributions/pika/licenses/LICENSE"
+      "NOTICES/windows-x86_64/distributions/pika/licenses/LICENSE",
+      "NOTICES/windows-x86_64/distributions/pycparser/licenses/LICENSE",
+      "NOTICES/windows-x86_64/distributions/pywin32-ctypes/LICENSE.txt"
     ],
     "GPL-2.0-or-later WITH Bootloader-exception": [
       "NOTICES/GPL-2.0.txt",
@@ -242,7 +285,11 @@
       "NOTICES/windows-x86_64/distributions/setuptools/setuptools/_vendor/wheel-0.46.3.dist-info/licenses/LICENSE.txt",
       "NOTICES/windows-x86_64/distributions/setuptools/setuptools/_vendor/zipp-3.23.0.dist-info/licenses/LICENSE",
       "NOTICES/windows-x86_64/distributions/setuptools/setuptools/config/NOTICE",
-      "NOTICES/windows-x86_64/distributions/setuptools/setuptools/config/_validate_pyproject/NOTICE"
+      "NOTICES/windows-x86_64/distributions/setuptools/setuptools/config/_validate_pyproject/NOTICE",
+      "NOTICES/windows-x86_64/distributions/setuptools/setuptools/_vendor/autocommand-2.2.2.dist-info/LICENSE"
+    ],
+    "MIT-0": [
+      "NOTICES/windows-x86_64/distributions/cffi/licenses/LICENSE"
     ],
     "MPL-2.0": [
       "NOTICES/windows-x86_64/distributions/setuptools/setuptools/config/_validate_pyproject/NOTICE"
@@ -633,7 +680,70 @@
     "NOTICES/windows-x86_64/runtime/openssl-3.0.16/NOTICE.txt",
     "NOTICES/windows-x86_64/runtime/libffi-3.4.4/NOTICE.txt",
     "NOTICES/windows-x86_64/runtime/sqlite-3.49.1.0/NOTICE.txt",
-    "NOTICES/windows-x86_64/runtime/zlib-1.3.1/NOTICE.txt"
+    "NOTICES/windows-x86_64/runtime/zlib-1.3.1/NOTICE.txt",
+    "NOTICES/shared/cryptography-51.0.1/asn1-0.25.1/LICENSE",
+    "NOTICES/shared/cryptography-51.0.1/asn1_derive-0.25.1/LICENSE",
+    "NOTICES/shared/cryptography-51.0.1/base64-0.23.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/base64-0.23.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/bitflags-2.13.2/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/bitflags-2.13.2/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/cc-1.12.0/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/cc-1.12.0/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/cfg-if-1.0.5/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/cfg-if-1.0.5/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/find-msvc-tools-0.1.16/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/find-msvc-tools-0.1.16/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/foreign-types-0.3.2/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/foreign-types-0.3.2/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/foreign-types-shared-0.1.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/foreign-types-shared-0.1.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/heck-0.5.0/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/heck-0.5.0/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/itoa-1.0.19/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/itoa-1.0.19/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/libc-0.2.191/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/libc-0.2.191/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/once_cell-1.21.4/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/once_cell-1.21.4/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/openssl-0.10.82/LICENSE",
+    "NOTICES/shared/cryptography-51.0.1/openssl-0.10.82/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/openssl-4.1.1/LICENSE.txt",
+    "NOTICES/shared/cryptography-51.0.1/openssl-macros-0.1.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/openssl-macros-0.1.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/openssl-sys-0.9.118/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/pem-4.0.0/LICENSE.md",
+    "NOTICES/shared/cryptography-51.0.1/pkg-config-0.3.34/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/pkg-config-0.3.34/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/portable-atomic-1.15.0/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/portable-atomic-1.15.0/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/proc-macro2-1.0.107/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/proc-macro2-1.0.107/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-0.30.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-0.30.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-build-config-0.30.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-build-config-0.30.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-ffi-0.30.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-ffi-0.30.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-macros-0.30.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-macros-0.30.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-macros-backend-0.30.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/pyo3-macros-backend-0.30.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/quote-1.0.47/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/quote-1.0.47/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/self_cell-1.3.0/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/self_cell-1.3.0/LICENSE-GPLv2",
+    "NOTICES/shared/cryptography-51.0.1/shlex-2.0.1/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/shlex-2.0.1/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/syn-2.0.119/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/syn-2.0.119/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/syn-3.0.10/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/syn-3.0.10/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/target-lexicon-0.13.6/LICENSE",
+    "NOTICES/shared/cryptography-51.0.1/unicode-ident-1.0.27/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/unicode-ident-1.0.27/LICENSE-MIT",
+    "NOTICES/shared/cryptography-51.0.1/unicode-ident-1.0.27/LICENSE-UNICODE",
+    "NOTICES/shared/cryptography-51.0.1/vcpkg-0.2.15/LICENSE-APACHE",
+    "NOTICES/shared/cryptography-51.0.1/vcpkg-0.2.15/LICENSE-MIT"
   ],
   "required_statements": [
     {
@@ -1037,6 +1147,16 @@
     },
     {
       "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.activity",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.agent_pair",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
       "module": "silentsuite_bridge.auth_browser",
       "owner": "SilentSuite Bridge"
     },
@@ -1077,6 +1197,71 @@
     },
     {
       "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.etebase_transport",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_caldav_wire",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_caldav_write",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_dav",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_dav_parse",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_feed",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_host",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_host_store",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_ical",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_provider",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_replica",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.external_sync",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.hosted_plan",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
       "module": "silentsuite_bridge.instance",
       "owner": "SilentSuite Bridge"
     },
@@ -1098,6 +1283,16 @@
     {
       "licence": "AGPL-3.0-only",
       "module": "silentsuite_bridge.operator_output",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.outbound_projection",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.outbound_sharing",
       "owner": "SilentSuite Bridge"
     },
     {
@@ -1143,6 +1338,26 @@
     {
       "licence": "AGPL-3.0-only",
       "module": "silentsuite_bridge.radicale.storage",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.scheduler_busy",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.session_renewal",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.sharing_approvals",
+      "owner": "SilentSuite Bridge"
+    },
+    {
+      "licence": "AGPL-3.0-only",
+      "module": "silentsuite_bridge.sync_reports",
       "owner": "SilentSuite Bridge"
     },
     {
@@ -2286,10 +2501,10 @@
       "version": "6.22.3"
     },
     {
-      "file": "radicale-3.2.3.tar.gz",
+      "file": "radicale-3.9.2.tar.gz",
       "name": "Radicale",
-      "sha256": "12414266520b958e709165579654969c434909b6fa644b9e18e613400ca5fd1e",
-      "version": "3.2.3"
+      "sha256": "d0ac4d537d0d357507eab9792183aee8861bfe8330fa4787574a276a4b091695",
+      "version": "3.9.2"
     },
     {
       "file": "setuptools-84.2.1.tar.gz",
