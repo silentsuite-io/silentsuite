@@ -35,10 +35,12 @@ import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -57,7 +59,7 @@ T0_TIMEOUT = 360
 STARTUP_SECONDS = 90
 REFUSAL_SECONDS = 60
 STOP_SECONDS = 30
-CSRF_PATTERN = re.compile(r"SILENTSUITE_DASHBOARD_CSRF\s*=\s*\"[^\"]+\"")
+CSRF_PATTERN = re.compile(r'SILENTSUITE_DASHBOARD_CSRF\s*=\s*"([^"]+)"')
 PE_SUBSYSTEM_GUI = 2
 
 
@@ -332,6 +334,37 @@ def _get(url):
         return None, b""
 
 
+def _login_challenge_reached(base, csrf):
+    """The frozen worker must reach the server, even when the account is refused."""
+    paths = []
+
+    class RefuseLogin(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            paths.append(self.path)
+            self.send_error(401)
+
+    with HTTPServer(("127.0.0.1", 0), RefuseLogin) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            body = {"email": "test@example.invalid", "password": "synthetic",
+                    "serverUrl": f"http://127.0.0.1:{server.server_port}"}
+            request = urllib.request.Request(
+                base + "/.web/api/accounts/login", data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json", "X-SilentSuite-CSRF": csrf, "Origin": base},
+            )
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with opener.open(request, timeout=30):
+                    return False
+            except urllib.error.HTTPError as exc:
+                return exc.code == 401 and "/api/v1/authentication/login_challenge/" in paths
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 @pytest.fixture(scope="module")
 def started(canonical, tmp_path_factory):
     bundle = canonical["bundle"]
@@ -359,7 +392,8 @@ def started(canonical, tmp_path_factory):
         journey["page_status"] = page[0]
         text = page[1].decode("utf-8", "replace")
         journey["page_brand"] = BRAND in text
-        journey["page_csrf"] = CSRF_PATTERN.search(text) is not None
+        csrf = CSRF_PATTERN.search(text)
+        journey["page_csrf"] = csrf is not None
         if page[0] == 200:
             status, body = _get(base + "/.web/api/settings")
             journey["settings"] = [status, json.loads(body) if status == 200 else None]
@@ -367,6 +401,7 @@ def started(canonical, tmp_path_factory):
             journey["status"] = [status, json.loads(body) if status == 200 else None]
             journey["lock_while_running"] = probe_instance_lock(data)
             journey["log_file"] = (data / DESKTOP_LOG_FILENAME).is_file()
+            journey["login_challenge"] = bool(csrf) and _login_challenge_reached(base, csrf.group(1))
             journey["alive_after_checks"] = app.poll() is None
     finally:
         # Fixture cleanup only (never a native Quit): terminate, then kill if needed.
@@ -408,6 +443,10 @@ def test_frozen_app_starts_and_serves_its_own_dashboard(started):
     assert started["lock_while_running"] == "BUSY", started  # this process owns the synthetic DATA_DIR
     assert started["log_file"] is True, "no desktop log file in DATA_DIR (windowed logging)"
     assert started["alive_after_checks"] is True, started
+
+
+def test_frozen_desktop_sign_in_starts_the_login_worker(started):
+    assert started.get("login_challenge"), started
 
 
 def test_frozen_app_releases_its_port_and_lock_after_fixture_termination(started):
