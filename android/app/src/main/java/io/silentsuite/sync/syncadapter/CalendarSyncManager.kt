@@ -28,6 +28,7 @@ import io.silentsuite.sync.model.CollectionInfo
 import io.silentsuite.sync.resource.LocalCalendar
 import io.silentsuite.sync.resource.LocalEvent
 import io.silentsuite.sync.utils.EventEmailInvitation
+import io.silentsuite.sync.utils.canEmailAttendees
 import okhttp3.HttpUrl
 import java.io.IOException
 import java.io.StringReader
@@ -258,9 +259,9 @@ constructor(context: Context, account: Account, settings: AccountSettings, extra
     @Throws(CalendarStorageException::class, ContactsStorageException::class, IOException::class)
     private fun createInviteAttendeesNotification() {
         for (local in localDirty) {
-            val event = local.event
+            val event = local.event ?: continue
 
-            if (event?.attendees.isNullOrEmpty() || event?.organizer?.value?.replace("mailto:", "") != account.name) {
+            if (!event.canEmailAttendees() || event.organizer?.value?.replace("mailto:", "") != account.name) {
                 continue
             }
             local.prepareOutgoingSequence()

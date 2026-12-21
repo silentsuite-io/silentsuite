@@ -1,9 +1,12 @@
 package io.silentsuite.sync.ui.etebase
 
 import at.bitfire.ical4android.Task
+import io.silentsuite.sync.utils.canEmailAttendees
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CollectionItemParsingTest {
@@ -34,6 +37,15 @@ class CollectionItemParsingTest {
 
     @Test fun calendarWithOnlyARecurrenceOverrideHasNoMainEvent() {
         assertNull(CollectionItemParsing.event(calendar(event("recurrence", "RECURRENCE-ID:20300101T100000Z\r\n"))))
+    }
+
+    @Test fun webInvitationsSkipAttendeeEmail() {
+        val guest = "ATTENDEE:mailto:guest@example.org\r\n"
+        fun canEmail(properties: String) =
+            checkNotNull(CollectionItemParsing.event(calendar(event("invite", guest + properties)))).canEmailAttendees()
+
+        assertTrue(canEmail("X-OTHER:1\r\n"))
+        assertFalse(canEmail("X-SILENTSUITE-INVITE:1\r\n"))
     }
 
     @Test fun validPayloadsUseTheFirstParsedEntry() {
