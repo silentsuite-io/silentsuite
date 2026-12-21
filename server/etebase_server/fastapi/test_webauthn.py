@@ -618,16 +618,17 @@ class TestConcurrentKeys:
     def test_populated_upgrade_and_old_writer_deletion(self, account, settings):
         a = account
         before = ("django_etebase", "0046_hosted_account")
-        after = ("django_etebase", "0047_security_keys")
         executor = MigrationExecutor(connection)
-        targets = [node for node in executor.loader.graph.leaf_nodes() if node != after] + [before]
+        # Later migrations must neither leak into the old model nor remain pending after this test.
+        latest = executor.loader.graph.leaf_nodes()
+        targets = [node for node in latest if node[0] != before[0]] + [before]
         old = executor.loader.project_state(targets).apps
         try:
             executor.migrate(targets)
             legacy = old.get_model("django_etebase", "MfaState")
             assert legacy.objects.get(user_id=a.user.pk).totp_enabled_at
         finally:
-            MigrationExecutor(connection).migrate([after])
+            MigrationExecutor(connection).migrate(latest)
         assert MfaState.objects.get().webauthn_handle is None
         a.enroll()
         with connection.cursor() as cursor:
