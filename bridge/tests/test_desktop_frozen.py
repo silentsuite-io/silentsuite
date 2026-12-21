@@ -356,10 +356,13 @@ def _login_challenge_reached(base, csrf):
             )
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:
-                with opener.open(request, timeout=30):
+                # Spawn starts the frozen executable again. macOS can take over 30 s to launch it.
+                with opener.open(request, timeout=STARTUP_SECONDS):
                     return False
             except urllib.error.HTTPError as exc:
                 return exc.code == 401 and "/api/v1/authentication/login_challenge/" in paths
+            except TimeoutError:
+                return False
         finally:
             server.shutdown()
             thread.join()
@@ -374,7 +377,7 @@ def started(canonical, tmp_path_factory):
     data = root / "data"
     port = _free_port()
     env = _isolated_env(root)
-    env.update({"SILENTSUITE_DATA_DIR": str(data), "SILENTSUITE_LISTEN_ADDRESS": "127.0.0.1",
+    env.update({"NO_PROXY": "127.0.0.1", "SILENTSUITE_DATA_DIR": str(data), "SILENTSUITE_LISTEN_ADDRESS": "127.0.0.1",
                 "SILENTSUITE_LISTEN_PORT": str(port)})
     base = f"http://127.0.0.1:{port}"
     logs = [open(root / "app.stdout", "w", encoding="utf-8"), open(root / "app.stderr", "w", encoding="utf-8")]
