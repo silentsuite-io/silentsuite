@@ -44,6 +44,14 @@ const HELD_TEXT: Record<HeldReason, string> = {
 /** The Etebase access level of a member who can read a notebook but not write to it. */
 const READ_ONLY_ACCESS_LEVEL = 0
 
+/**
+ * The icon and message of a row that has buttons, as one item with a minimum line length (the partial-load banner's
+ * layout, #1533). A bare flex-1 has a basis of 0, so on a 320 px phone the message shrank to one word per line beside
+ * the buttons; with a basis of the icon, the gap and 12rem of message, flex-wrap moves the buttons to a second line
+ * when they do not fit beside it. The icon is in the same item, so it never sits alone on a row.
+ */
+const MESSAGE_ITEM = 'flex min-w-0 flex-[1_1_13.5rem] items-center gap-2'
+
 /** The label of a row whose item no current store names; nothing is read from the kept record. */
 const FALLBACK_LABEL: Partial<Record<QueueEntry['collectionType'], string>> = { notes: 'fallbackNote', contacts: 'fallbackContact' }
 
@@ -280,25 +288,29 @@ export function PendingSyncBanner() {
   }
 
   return (
-    <div className="mx-3 mt-2 space-y-2 md:mx-4">
+    <div className="mx-3 mt-2 max-h-[33vh] space-y-2 overflow-y-auto overscroll-contain supports-[height:1dvh]:max-h-[33dvh] md:mx-4">
+      {/* The rows share one scroller capped at a third of the visible height (dvh where the browser has it, so a
+          toolbar that hides does not leave the cap too large), so the page below always keeps room. */}
       {/* Main pending/failed banner */}
       {(pendingCount > 0 || failedCount > 0) && (
       <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-        <CloudOff className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div className={MESSAGE_ITEM}>
+          <CloudOff className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
 
-        <span className="flex-1">
-          {pendingCount > 0 && (
-            <span>
-              {t('pendingChanges', { count: pendingCount })}
-            </span>
-          )}
-          {pendingCount > 0 && failedCount > 0 && <span className="mx-1">&middot;</span>}
-          {failedCount > 0 && (
-            <span className="text-red-700 dark:text-red-400">
-              {t('failedChanges', { count: failedCount })}
-            </span>
-          )}
-        </span>
+          <span className="min-w-0 flex-1">
+            {pendingCount > 0 && (
+              <span>
+                {t('pendingChanges', { count: pendingCount })}
+              </span>
+            )}
+            {pendingCount > 0 && failedCount > 0 && <span className="mx-1">&middot;</span>}
+            {failedCount > 0 && (
+              <span className="text-red-700 dark:text-red-400">
+                {t('failedChanges', { count: failedCount })}
+              </span>
+            )}
+          </span>
+        </div>
 
         {failedCount > 0 && (
           <div className="flex items-center gap-1">
@@ -330,8 +342,10 @@ export function PendingSyncBanner() {
 
       {unlisted && (
         <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span id={unlistedTextId} className="flex-1">{t('heldUnlisted')}</span>
+          <div className={MESSAGE_ITEM}>
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span id={unlistedTextId} className="min-w-0 flex-1">{t('heldUnlisted')}</span>
+          </div>
           <button
             onClick={rereadNotices}
             aria-describedby={unlistedTextId}
@@ -354,13 +368,15 @@ export function PendingSyncBanner() {
             key={notice.id}
             className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200"
           >
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span className="flex-1">
-              {/* translate="no": a browser's page translation would send the note title to its service. */}
-              {title && <span className="font-medium" translate="no">{title}</span>}
-              {title && <span className="mx-1">&middot;</span>}
-              <span>{notice.legacy ? t('legacyPaused') : t(heldText(notice))}</span>
-            </span>
+            <div className={MESSAGE_ITEM}>
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <span className="min-w-0 flex-1">
+                {/* translate="no": a browser's page translation would send the note title to its service. */}
+                {title && <span className="font-medium" translate="no">{title}</span>}
+                {title && <span className="mx-1">&middot;</span>}
+                <span>{notice.legacy ? t('legacyPaused') : t(heldText(notice))}</span>
+              </span>
+            </div>
             <div className="flex items-center gap-1">
               {notice.legacy ? (
                 <button
@@ -400,8 +416,10 @@ export function PendingSyncBanner() {
 
       {unreadableKept && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span className="flex-1">{t('keptUnreadable', { count: unreadableKept.summary.count })}</span>
+          <div className={MESSAGE_ITEM}>
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="min-w-0 flex-1">{t('keptUnreadable', { count: unreadableKept.summary.count })}</span>
+          </div>
           <button
             onClick={() => void handleDiscardKept(unreadableKept.accountFingerprint)}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-800 transition-colors hover:bg-red-500/20 dark:text-red-400"
@@ -414,8 +432,10 @@ export function PendingSyncBanner() {
 
       {changedKept && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-          <span className="flex-1">{t('keptChanged', { count: changedKept.summary.count })}</span>
+          <div className={MESSAGE_ITEM}>
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+            <span className="min-w-0 flex-1">{t('keptChanged', { count: changedKept.summary.count })}</span>
+          </div>
           <button
             onClick={() => void runKeptDiscard(changedKept.accountFingerprint, discardChangedKeptChanges)}
             className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-red-800 transition-colors hover:bg-red-500/20 dark:text-red-400"
