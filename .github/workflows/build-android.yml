@@ -318,7 +318,7 @@ jobs:
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(command -v sdkmanager)"
           fi
-          yes | "$SDKMANAGER" --install "ndk;28.2.13676358"
+          yes | "$SDKMANAGER" --install "ndk;28.2.13676358" "build-tools;36.0.0" "platforms;android-36"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
       - name: Build 16 KB-aligned Etebase client AAR
@@ -326,6 +326,20 @@ jobs:
 
       - name: Test the etebase-rs patch
         run: scripts/test-etebase-rs-patch.sh
+
+      - name: Check sync policy through JNI and cross-build Android libraries
+        run: scripts/test-sync-core-jni.sh
+
+      # A phone test, not a build output: see android/sync-core/jni/policytest/README.md.
+      - name: Upload test-only sync policy APK
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sync-policy-test-only-arm64-${{ github.sha }}
+          path: ${{ runner.temp }}/sync-policy-test-only/sync-policy-test-only-arm64.apk
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
 
       - name: Verify Etebase 16 KB AAR
         run: |
