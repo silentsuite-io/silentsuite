@@ -25,8 +25,8 @@ type DomainStatus = 'unknown' | 'loaded' | 'failed'
 type Held = {
   draft: { title: string; content: string }
   base: { title: string; content: string; revision: string | null; digestOnly?: string }
-  failed?: 'error' | 'read-only' | 'unproved'
-  copy?: 'unconfirmed' | 'offline'
+  failed?: 'error' | 'read-only' | 'unproved' | 'notebook-deleted'
+  copy?: 'unconfirmed' | 'offline' | 'running'
 }
 
 const storeMock = vi.hoisted(() => ({
@@ -65,6 +65,8 @@ const storeMock = vi.hoisted(() => ({
   authState: { canWrite: vi.fn(() => true) },
   /** Text an earlier editor of the open note could not save, as the store holds it; none unless a test sets it. */
   held: undefined as undefined | Held,
+  /** The copy of the open note the store is running, when a test starts one. */
+  copyInFlight: undefined as undefined | Promise<never>,
   /** The notebook of an earlier copy attempt of that text, when one was sent. */
   copyNotebook: undefined as undefined | string,
   /** Whether the store says a copy of that text may already be on the server. */
@@ -100,7 +102,7 @@ vi.mock('@/app/stores/use-note-store', async (importOriginal) => {
     releaseHeldNoteDraft: () => {},
     beginClosingNoteSave: () => {},
     endClosingNoteSave: () => {},
-    getNoteCopyInFlight: () => undefined,
+    getNoteCopyInFlight: () => storeMock.copyInFlight,
     getNoteCopyNotebook: () => storeMock.copyNotebook,
     noteCopyMayHaveLanded: () => storeMock.copyMayHaveLanded,
     readNewerNoteVersion: async () => ({ kind: 'unknown' }),
@@ -234,6 +236,7 @@ describe('a note whose notebook this account can no longer edit', () => {
     storeMock.authState.canWrite.mockReturnValue(true)
     storeMock.held = undefined
     storeMock.copyNotebook = undefined
+    storeMock.copyInFlight = undefined
     storeMock.copyMayHaveLanded = false
     storeMock.obligation = undefined
     storeMock.editors.clear()
@@ -355,6 +358,129 @@ describe('a note whose notebook this account can no longer edit', () => {
     fireEvent.change(within(notice()).getByRole('combobox', { name: COPY_TARGET }), { target: { value: OWN.id } })
     expect(within(notice()).getByRole('button', { name: 'Save as a copy' })).toBeEnabled()
     expect(screen.queryByRole('link', { name: /report/i })).not.toBeInTheDocument()
+  })
+
+  const reasonLine = () => screen.queryByTestId('note-read-only-reason')
+
+  it('says why a note is read-only while nothing was typed', async () => {
+    loaded([readOnly(SHARED), OWN])
+    await openNote()
+    expect(screen.getByRole('textbox', { name: 'Note body' })).toHaveAttribute('readonly')
+    expect(reasonLine()).toHaveTextContent('Shared with you · Read-only')
+    expect(within(notice()).queryByText(READ_ONLY_TEXT)).not.toBeInTheDocument()
+  })
+
+  it('hides the line while held text in a notebook that became read-only has its own notice', async () => {
+    loaded([readOnly(SHARED), OWN])
+    holdText('error')
+    await openNote()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500)
+    })
+    // Precondition: the notice is up, so the reason is said once.
+    expect(within(notice()).getAllByText(READ_ONLY_TEXT)).toHaveLength(1)
+    expect(reasonLine()).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Note title' })).not.toHaveAttribute('aria-describedby')
+    expect(screen.getByRole('textbox', { name: 'Note body' })).not.toHaveAttribute('aria-describedby')
+  })
+
+  it('hides the line while text the server refused as read-only is held, and when the list catches up', async () => {
+    loaded([readOnly(SHARED), OWN])
+    holdText('read-only')
+    await openNote()
+    expect(within(notice()).getAllByText(READ_ONLY_TEXT)).toHaveLength(1)
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('hides the account line while the notebook is found deleted', async () => {
+    // The account may not write; the notebook is listed writable, so only these two states hide the line.
+    storeMock.authState.canWrite.mockReturnValue(false)
+    const canWriteNote = storeMock.noteState.canWriteNote
+    storeMock.noteState.canWriteNote = () => false
+    try {
+      loaded([SHARED, OWN])
+      const view = await openNote()
+      expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveAttribute('readonly')
+      expect(reasonLine()).toHaveTextContent('Your account is currently read-only.')
+      view.unmount()
+
+      holdText('notebook-deleted')
+      await openNote()
+      expect(within(notice()).getAllByText(/no longer available to this account/)).toHaveLength(1)
+      expect(reasonLine()).toBeNull()
+    } finally {
+      storeMock.noteState.canWriteNote = canWriteNote
+    }
+  })
+
+  it('hides the account line while a copy of held text runs', async () => {
+    storeMock.authState.canWrite.mockReturnValue(false)
+    const canWriteNote = storeMock.noteState.canWriteNote
+    storeMock.noteState.canWriteNote = () => false
+    try {
+      loaded([SHARED, OWN])
+      // The store is still running this note's copy, so the editor follows it and stays read-only meanwhile.
+      storeMock.copyInFlight = new Promise<never>(() => {})
+      storeMock.held = { draft: { title: 'Original', content: 'typed' }, base: { title: '', content: '', revision: 'r0', digestOnly: 'a'.repeat(64) }, copy: 'running' }
+      await openNote()
+      expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveAttribute('readonly')
+      // Its own precondition: the editor follows a copy that is running.
+      expect(within(notice()).getByRole('button', { name: enMessages.Notes.savingCopy })).toBeInTheDocument()
+      expect(reasonLine()).toBeNull()
+    } finally {
+      storeMock.noteState.canWriteNote = canWriteNote
+    }
+  })
+
+  it('hides the line once a refused save and the list agree the notebook is read-only', async () => {
+    loaded([SHARED, OWN])
+    storeMock.noteState.updateNote.mockImplementation(async (_id: string, _patch: unknown, capture?: { onRefused?: (reason?: string) => void }) => {
+      capture?.onRefused?.('read-only')
+      return false
+    })
+    const view = await openTypeAndSave()
+    expect(within(notice()).getAllByText(READ_ONLY_TEXT)).toHaveLength(1)
+    expect(reasonLine()).toBeNull()
+    storeMock.notebookState.lists = [readOnly(SHARED), OWN]
+    view.rerender(page())
+    expect(within(notice()).getAllByText(READ_ONLY_TEXT)).toHaveLength(1)
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('hides the account line while a refused copy still shows its own notice', async () => {
+    loaded([SHARED, OWN])
+    storeMock.noteState.updateNote.mockImplementation(async (_id: string, _patch: unknown, capture?: { onRefused?: (reason?: string) => void }) => {
+      capture?.onRefused?.('changed')
+      return false
+    })
+    storeMock.noteState.saveNoteCopy.mockResolvedValue({ kind: 'failed', reason: 'read-only' })
+    const view = await openTypeAndSave()
+    await act(async () => {
+      fireEvent.click(within(notice()).getByRole('button', { name: 'Save as a copy' }))
+    })
+    expect(within(notice()).getByText(enMessages.Notes.copyFailedReadOnly)).toBeInTheDocument()
+    // The account turns read-only while that notice is up: it already says the copy was refused, so no second reason.
+    const canWriteNote = storeMock.noteState.canWriteNote
+    storeMock.authState.canWrite.mockReturnValue(false)
+    storeMock.noteState.canWriteNote = () => false
+    try {
+      view.rerender(page())
+      expect(screen.getByRole('textbox', { name: 'Note title' })).toHaveAttribute('readonly')
+      expect(within(notice()).getByText(enMessages.Notes.copyFailedReadOnly)).toBeInTheDocument()
+      expect(reasonLine()).toBeNull()
+    } finally {
+      storeMock.noteState.canWriteNote = canWriteNote
+    }
+  })
+
+  it('says nothing about a notebook the offline copy listed at level 0, which is not its owner\'s choice', async () => {
+    const restored = { uid: SHARED.id, accessLevel: 0 }
+    markDisplayOnlyNotebook(restored)
+    recordNotebookListSource([restored])
+    loaded([readOnly(SHARED), OWN])
+    await openNote()
+    expect(screen.getByRole('textbox', { name: 'Note body' })).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
   })
 
   it('U3: a list restored from the offline copy, before the server answered, does not read a notebook as read-only', async () => {

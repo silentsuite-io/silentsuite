@@ -1,6 +1,7 @@
 'use client'
 
-import { FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { collectionPaused, editableNotes, FREE_NOTES, ownNotes, useFreeSelection } from '@/app/lib/hosted-plan'
+import { androidDomainCanWrite } from '@/app/lib/android-presentation'
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
@@ -12,11 +13,12 @@ import { FirstNotebookSetup } from './first-notebook-setup'
 import { discardLinkedItem, useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { NoteContactLinkList, NoteContactPicker, useNoteContactLinkAction } from './NoteContactLinks'
 import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
+import { freePlanSettingsHref, noteReadOnlyReason, type NoteReadOnlyReason } from './note-read-only-reason'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '@/app/stores/use-etebase-store'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
-import { ArrowLeft, Eye, Folder, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
+import { ArrowLeft, Eye, Folder, Lock, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import type { DateFormat, Note, TimeFormat } from '@silentsuite/core'
 import {
@@ -55,6 +57,7 @@ import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate, formatLocaleTime } from '@/app/lib/date'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
@@ -383,10 +386,12 @@ function ClosingNoteView({ note, status = 'closingSave', titleHost, rowHost, row
  * so each note gets its own draft. Text whose save failed is held in the note
  * store, and the next editor of the note starts from it (#1113 D1).
  */
-function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
+function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, notebookReadOnly, copyTargets, moveRunning, notebooks, offlineNoticeId, onePane, titleHost, rowHost, autoFocusTitle = false, autoFocusPicker = false, copied = false, actionsRef, actionsFocus, onDelete, onMove, onCopied, onCopyStarted }: {
   /** With the revision its text was read at; edits save only through that base (#744). */
   note: StoredNote
   canWrite: boolean
+  /** Why the note is read-only, when the page can tell for sure; null when it is editable or the reason is unknown. */
+  readOnlyReason: NoteReadOnlyReason | null
   /** Save as a copy can run: the note's own notebook takes it, or it is gone or read-only and another one can. */
   canCopy: boolean
   /** The note's notebook is no longer listed in this account (deleted elsewhere, or no longer shared). */
@@ -471,6 +476,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
     }
   }, [])
   const editorHintId = useId()
+  const readOnlyReasonId = useId()
   // A move pressed from Move that did not happen returns focus to the picker once it is enabled again.
   const [refocusPicker, setRefocusPicker] = useState(false)
   // The state ("saved" or "queued") whose save ended a failed state: only that one is announced.
@@ -1103,6 +1109,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   const wrapsPickerRow = pendingTarget !== null || showsReportLink
   // A WebKit tab can delete the browser storage that holds this text after seven days of Safari use.
   const storageWarning = useWebKitStorageCap() && saveState === 'failed'
+  // The line says why the note is read-only, once. A refused or held text in a notebook that became
+  // read-only has its own notice, a notebook that is gone has its own, and a move or a copy shows its
+  // own status text meanwhile.
+  const readOnlyReasonShown = readOnlyReason !== null && !unsavedInReadOnlyNotebook && refusal !== 'read-only'
+    && copy !== 'read-only' && !notebookUnusable && !moving && !moveRunning && copy !== 'running'
 
   // A toggle keeps its label; aria-pressed and the pressed style carry the state. Below the breakpoint it
   // is drawn in the page's bar, as an icon, so it stays in reach while the note scrolls; it is one button
@@ -1289,6 +1300,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             }}
             placeholder={t('titlePlaceholder')}
             label={t('titleLabel')}
+            describedBy={readOnlyReasonShown ? readOnlyReasonId : undefined}
             readOnly={!canWrite || moving || moveRunning || copy === 'running'}
             // Coming back to the title (focus, or a tap while it keeps focus) ends an Enter the editor has not acted on yet, so the text does not take focus from it later.
             onReturn={() => setBodyFocusRequest(0)}
@@ -1304,6 +1316,29 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       <NoteContactLinkList noteId={note.id} disabled={actionsDisabled} />
       {linkOpen && !actionsDisabled && !linkAction.premium && (
         <NoteContactPicker noteId={note.id} restoreFocusTo={actionsFocus} onClose={() => setLinkOpen(false)} />
+      )}
+      {/* A state, not a warning: read when the title or text is focused, not announced. */}
+      {readOnlyReasonShown && (
+        <p id={readOnlyReasonId} data-testid="note-read-only-reason" className="flex items-start gap-1.5 text-xs text-[rgb(var(--muted))]">
+          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {readOnlyReason === 'shared-read-only' && t('notebookSharedReadOnly')}
+            {readOnlyReason === 'account' && t('noteReadOnlyAccount')}
+            {(readOnlyReason === 'free-notebook' || readOnlyReason === 'free-note') && t.rich(
+              readOnlyReason === 'free-notebook' ? 'noteReadOnlyFreeNotebook' : 'noteReadOnlyFreeNote',
+              {
+                settings: (chunks) => (
+                  <Link
+                    href={freePlanSettingsHref()}
+                    className="font-medium text-[rgb(var(--primary-text))] underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
+                  >
+                    {chunks}
+                  </Link>
+                ),
+              },
+            )}
+          </span>
+        </p>
       )}
       {/* Always rendered, so screen readers announce the notice when it appears. */}
       <div aria-live="polite" data-testid="note-notice">
@@ -1410,7 +1445,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
           className={preview
             ? 'hidden'
             : `min-h-0 flex-1 overflow-hidden rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] focus-within:ring-2 focus-within:ring-[rgb(var(--focus-ring))] ${!canWrite ? 'opacity-60' : ''}`}
-          ariaDescribedBy={editorReadOnly ? undefined : editorHintId}
+          ariaDescribedBy={editorReadOnly ? (readOnlyReasonShown ? readOnlyReasonId : undefined) : editorHintId}
         />
         {/* Always rendered, so screen readers announce the notice when it appears; empty, it takes back the gap. */}
         <div aria-live="polite" data-testid="note-input-notice" className="empty:-mt-1">
@@ -1605,6 +1640,24 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const full = free && ownNotes(notes, usage).length >= FREE_NOTES
   const atLimitFor = useCallback((id: string) => full && !usage?.incomingCollections.includes(id), [full, usage])
   const atNoteLimit = !!newNoteTarget && atLimitFor(newNoteTarget.id)
+  // The choice of the up to 10 Free notes arrives with the preferences, after the usage.
+  const preferencesLoaded = usePreferencesSyncStore((state) => state.isInitialized)
+  // Why the open note is read-only, from what this page knows; null while any of it is still unknown.
+  const selectedNotebook = selectedNote?.notebookId !== undefined ? notebookById.get(selectedNote.notebookId) : undefined
+  const readOnlyReason = selectedNote === null || canEditSelected ? null : noteReadOnlyReason({
+    notebookKnown: selectedNotebook !== undefined,
+    // A level 0 the offline copy listed is not the owner's choice (display-only-notebooks.ts): unknown, so no reason.
+    accessLevel: notebookListedFromCopy(selectedNote.notebookId) ? undefined : selectedNotebook?.accessLevel,
+    accountCanWrite: canWrite,
+    appCanWrite: androidDomainCanWrite('notes'),
+    editingPaused,
+    hostedFree: free,
+    freeUsageLoaded: usage !== null,
+    notebookPaused: collectionPaused(selectedNote.notebookId, usage),
+    notebookIncoming: usage?.incomingCollections.includes(selectedNote.notebookId ?? '') ?? false,
+    noteEditableOnFree: editableNotes(notes, selection).includes(selectedNote.id),
+    noteChoiceLoaded: (usage !== null && selection.notes !== null) || preferencesLoaded,
+  })
   const canStartNote = canWrite && isOnline && !isLoading && !creating
   const canCreateNote = canStartNote && newNoteTarget !== undefined && !atNoteLimit
   const offlineNoticeId = useId()
@@ -2174,6 +2227,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               key={`${selectedNote.id}:${heldTextReopenGen}:${heldTextReopenedNotes?.[selectedNote.id] ?? 0}`}
               note={selectedNote}
               canWrite={canEditSelected}
+              readOnlyReason={readOnlyReason}
               canCopy={canCopySelected}
               notebookGone={selectedNotebookGone}
               notebookReadOnly={selectedNotebookReadOnly}

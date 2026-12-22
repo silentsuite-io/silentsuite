@@ -27,13 +27,15 @@ function isCompositionKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
  * one, and pasted or typed breaks become spaces. An Enter that ends an input method composition
  * only ends it.
  */
-export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, placeholder, onValueChange, onEnter, onReturn }: {
+export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, describedBy, placeholder, onValueChange, onEnter, onReturn }: {
   fieldRef: RefObject<HTMLTextAreaElement | null>
   value: string
   readOnly: boolean
   /** Draws the title at rest in the dimmed read-only style; the open field is always drawn in full. */
   dim?: boolean
   label: string
+  /** The id of text that describes the field, such as why it is read-only. */
+  describedBy?: string
   placeholder: string
   onValueChange: (value: string) => void
   /** Enter, also with Shift, moves on to the note's text. Without it, or while read-only, Enter only closes the open title. */
@@ -200,6 +202,7 @@ export function NoteTitleField({ fieldRef, value, readOnly, dim = false, label, 
         style={open && maxHeight ? { maxHeight } : undefined}
         placeholder={placeholder}
         aria-label={label}
+        aria-describedby={describedBy}
         aria-multiline="false"
         // Not "next": Chrome for Android answers the Next action by moving focus to the next field itself, with no Enter key.
         enterKeyHint="done"

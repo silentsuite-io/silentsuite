@@ -6,12 +6,15 @@ import NotesPage from '../page'
 import { NotebookListPanel } from '@/app/components/NotebookListPanel'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import itMessages from '../../../../messages/it.json'
+import deMessages from '../../../../messages/de.json'
+import { useFreeSelection, type FreeUsage } from '@/app/lib/hosted-plan'
+import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import type { Note } from '@silentsuite/core'
 import type { Notebook } from '@/app/stores/use-notebook-store'
 import type { StoredNote } from '@/app/stores/use-note-store'
 import { useSidebarStore } from '@/app/stores/use-sidebar-store'
 import { useExperimentalStore } from '@/app/stores/use-experimental-store'
-import { bumpAccountEpoch } from '@/app/lib/account-epoch'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { NoteNotCreatedError } from '@/app/lib/note-not-created'
 import { useToastStore } from '@/app/stores/use-toast-store'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
@@ -42,6 +45,7 @@ const storeMock = vi.hoisted(() => ({
     moveNote: vi.fn(),
     saveNoteCopy: vi.fn(),
     editingPaused: false,
+    heldTextReopen: 'idle' as 'idle' | 'running',
     closingNoteIds: [] as string[],
     canWriteNote: (note: Note) => {
       const notebook = storeMock.notebookState.lists.find((list) => list.id === note.notebookId)
@@ -57,7 +61,7 @@ const storeMock = vi.hoisted(() => ({
     clearNarrowing: () => {},
   },
   syncState: { isOnline: true },
-  authState: { canWrite: vi.fn(() => true) },
+  authState: { canWrite: vi.fn(() => true), hostedPlan: null as 'free' | 'premium' | null },
 }))
 
 vi.mock('@/app/stores/use-note-store', () => ({
@@ -118,10 +122,11 @@ vi.mock('react-markdown', () => ({
 }))
 
 vi.mock('../MarkdownEditor', () => ({
-  MarkdownEditor: ({ value, onChange, ariaLabel, readOnly, placeholder, className, onRefusedInput, focusRequest }: {
+  MarkdownEditor: ({ value, onChange, ariaLabel, ariaDescribedBy, readOnly, placeholder, className, onRefusedInput, focusRequest }: {
     value: string
     onChange: (value: string) => void
     ariaLabel: string
+    ariaDescribedBy?: string
     readOnly?: boolean
     placeholder?: string
     className?: string
@@ -140,6 +145,7 @@ vi.mock('../MarkdownEditor', () => ({
       ref={field}
       data-focus-request={focusRequest ?? 0}
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
       placeholder={placeholder}
       readOnly={readOnly}
       className={className}
@@ -2988,5 +2994,352 @@ describe('NotesPage preview warm-up (N471)', () => {
     expect(asked).toHaveLength(1)
     await runIdle()
     expect(workers.filter((worker) => worker.posted.length === 0)).toHaveLength(1)
+  })
+})
+
+describe('NotesPage: a read-only note says why', () => {
+  const REASON_ID = 'note-read-only-reason'
+  const SHARED_READ_ONLY: Notebook = { id: 'shared', name: 'Shared', color: '#111', visible: true, accessLevel: 0 }
+  const reasonLine = () => screen.queryByTestId(REASON_ID)
+  const open = (name: RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+  const title = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Note title' })
+  const originalCanWriteNote = storeMock.noteState.canWriteNote
+
+  const de = () => (
+    <NextIntlClientProvider locale="de" messages={deMessages}>
+      <NotesPage />
+    </NextIntlClientProvider>
+  )
+  const it_ = () => (
+    <NextIntlClientProvider locale="it" messages={itMessages}>
+      <NotesPage />
+    </NextIntlClientProvider>
+  )
+
+  /** The account is on Free with this usage; the store would read the open note as not editable. */
+  function onFree(usage: Partial<FreeUsage> = {}, loadedUsage = true) {
+    storeMock.authState.hostedPlan = 'free'
+    useFreeSelection.setState({
+      epoch: getAccountEpoch(),
+      usage: loadedUsage
+        ? { revision: 1, storagePercent: 10, editableCollections: [], ownedCollections: [], incomingCollections: [], ...usage }
+        : null,
+      notes: null,
+    })
+  }
+
+  const elevenNotes = (notebookId: string) => Array.from({ length: 11 }, (_, index) => (
+    note(`n${index + 1}`, { title: `Idea ${index + 1}`, notebookId })
+  ))
+
+  beforeEach(() => {
+    vi.stubGlobal('Worker', OkWorker)
+    clearNotePreviewVerdict()
+    localStorage.clear()
+    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    storeMock.noteState.isLoading = true
+    coldRestore()
+    storeMock.noteState.notes = []
+    storeMock.noteState.closingNoteIds = []
+    storeMock.noteState.editingPaused = false
+    storeMock.notebookState.lists = []
+    storeMock.notebookState.activeListId = 'all'
+    storeMock.authState.canWrite.mockReturnValue(true)
+    storeMock.authState.hostedPlan = null
+    storeMock.noteState.canWriteNote = originalCanWriteNote
+    storeMock.noteState.moveNote.mockReset().mockResolvedValue(null)
+    useFreeSelection.setState({ epoch: -1, usage: null, notes: null })
+    usePreferencesSyncStore.setState({ isInitialized: false })
+    storeMock.noteState.heldTextReopen = 'idle'
+    useSidebarStore.setState({ isExpanded: true })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    usePreferencesSyncStore.setState({ isInitialized: false })
+    storeMock.noteState.heldTextReopen = 'idle'
+    storeMock.authState.hostedPlan = null
+    storeMock.noteState.canWriteNote = originalCanWriteNote
+    storeMock.noteState.editingPaused = false
+    useFreeSelection.setState({ epoch: -1, usage: null, notes: null })
+  })
+
+  it('says "Shared with you · Read-only" above the text of a note in a notebook shared read-only', async () => {
+    loaded([note('note-1', { title: 'Shared note', content: 'Read only', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    renderWithIntl(<NotesPage />)
+    open(/Shared note/)
+    // Its own precondition: the title and text are read-only.
+    expect(title()).toHaveAttribute('readonly')
+    expect(await noteBody()).toHaveAttribute('readonly')
+    expect(reasonLine()).toHaveTextContent('Shared with you · Read-only')
+    // One line, directly above the text and before the notice region (the contact links, when there are any, come first).
+    expect(screen.getAllByTestId('note-read-only-reason')).toHaveLength(1)
+    expect(reasonLine()!.compareDocumentPosition(screen.getByTestId('note-notice')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect((await noteBody()).compareDocumentPosition(reasonLine()!) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(within(reasonLine()!).queryByRole('link')).toBeNull()
+    expect(within(reasonLine()!).queryByRole('button')).toBeNull()
+  })
+
+  it('says it in German and in Italian', async () => {
+    loaded([note('note-1', { title: 'Geteilt', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    const view = render(de())
+    open(/Geteilt/)
+    expect(reasonLine()).toHaveTextContent('Mit dir geteilt · Nur lesen')
+    view.unmount()
+    cleanup()
+    loaded([note('note-1', { title: 'Condivisa', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    render(it_())
+    open(/Condivisa/)
+    expect(reasonLine()).toHaveTextContent('Condiviso con te · Sola lettura')
+  })
+
+  it('shows no line for a note that can be edited, with the keyboard hint kept', async () => {
+    loaded([
+      note('a', { title: 'Admin note', notebookId: 'notes-1' }),
+      note('b', { title: 'Member note', notebookId: 'notes-2' }),
+    ], [NOTEBOOK, WORK])
+    renderWithIntl(<NotesPage />)
+    open(/Admin note/)
+    expect(title()).not.toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+    const body = await noteBody()
+    expect(body).toHaveAccessibleDescription(/^Tab indents\./)
+    open(/Member note/)
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('points the title and the text at the line, and drops that when the note is writable', async () => {
+    loaded([note('note-1', { title: 'Shared note', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    renderWithIntl(<NotesPage />)
+    open(/Shared note/)
+    const body = await noteBody()
+    expect(reasonLine()).not.toBeNull()
+    expect(title()).toHaveAttribute('aria-describedby', reasonLine()!.id)
+    expect(body).toHaveAttribute('aria-describedby', reasonLine()!.id)
+    expect(title()).toHaveAccessibleDescription('Shared with you · Read-only')
+    expect(body).toHaveAccessibleDescription('Shared with you · Read-only')
+  })
+
+  it('keeps the icon out of the reading order', () => {
+    loaded([note('note-1', { title: 'Shared note', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    renderWithIntl(<NotesPage />)
+    open(/Shared note/)
+    expect(reasonLine()!.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(reasonLine()).not.toHaveAttribute('translate')
+  })
+
+  it('names a read-only account, and lets a read-only share win over it', async () => {
+    storeMock.authState.canWrite.mockReturnValue(false)
+    storeMock.noteState.canWriteNote = () => false
+    loaded([
+      note('own', { title: 'Own note', notebookId: 'notes-1' }),
+      note('shared', { title: 'Shared note', notebookId: 'shared' }),
+    ], [NOTEBOOK, SHARED_READ_ONLY])
+    renderWithIntl(<NotesPage />)
+    open(/Own note/)
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toHaveTextContent('Your account is currently read-only.')
+    open(/Shared note/)
+    expect(reasonLine()).toHaveTextContent('Shared with you · Read-only')
+  })
+
+  it('names a paused notebook on Free, with a link to the Settings page that has the choices', () => {
+    onFree({ ownedCollections: ['notes-1'], editableCollections: [] })
+    storeMock.noteState.canWriteNote = () => false
+    loaded([note('a', { title: 'Paused note', notebookId: 'notes-1' })], [NOTEBOOK])
+    renderWithIntl(<NotesPage />)
+    open(/Paused note/)
+    expect(reasonLine()).toHaveTextContent('Free · Read-only. This notebook is paused on Free. Choose the ones you use in Settings.')
+    expect(within(reasonLine()!).getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/subscription')
+  })
+
+  it('names a note outside the 10 Free edits, in a notebook that is not paused', () => {
+    onFree({ ownedCollections: ['notes-1'], editableCollections: ['notes-1'] })
+    usePreferencesSyncStore.setState({ isInitialized: true })
+    storeMock.noteState.canWriteNote = () => false
+    loaded(elevenNotes('notes-1'), [NOTEBOOK])
+    renderWithIntl(<NotesPage />)
+    open(/Idea 11/)
+    expect(reasonLine()).toHaveTextContent('Free · Read-only. Free edits up to 10 of your notes. Choose them in Settings.')
+    expect(within(reasonLine()!).getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings/subscription')
+  })
+
+  it('names no Free note before the choice of notes is known, and names it once it is', () => {
+    onFree({ ownedCollections: ['notes-1'], editableCollections: ['notes-1'] })
+    storeMock.noteState.canWriteNote = () => false
+    loaded(elevenNotes('notes-1'), [NOTEBOOK])
+    const view = renderWithIntl(<NotesPage />)
+    open(/Idea 11/)
+    // Its own precondition: nothing is editable yet, as the store reads it.
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+
+    // The saved choice arrives with the preferences.
+    act(() => { useFreeSelection.setState({ notes: ['n1', 'n2'] }) })
+    view.rerender(<NotesPage />)
+    expect(reasonLine()).toHaveTextContent('Free · Read-only. Free edits up to 10')
+  })
+
+  it('says the Free lines in German and in Italian', () => {
+    onFree({ ownedCollections: ['notes-1'], editableCollections: [] })
+    storeMock.noteState.canWriteNote = () => false
+    loaded([note('a', { title: 'Pausiert', notebookId: 'notes-1' })], [NOTEBOOK])
+    const view = render(de())
+    open(/Pausiert/)
+    expect(reasonLine()).toHaveTextContent('Free · Nur lesen. Dieses Notizbuch ist mit Free pausiert. Wähle in den Einstellungen, welche du nutzt.')
+    expect(within(reasonLine()!).getByRole('link', { name: 'Einstellungen' })).toBeInTheDocument()
+    view.unmount()
+    cleanup()
+    loaded([note('a', { title: 'In pausa', notebookId: 'notes-1' })], [NOTEBOOK])
+    render(it_())
+    open(/In pausa/)
+    expect(reasonLine()).toHaveTextContent('Free · Sola lettura. Questo blocco appunti è in pausa con Free. Scegli nelle Impostazioni quelli che usi.')
+    expect(within(reasonLine()!).getByRole('link', { name: 'Impostazioni' })).toBeInTheDocument()
+  })
+
+  it('shows no Free line for a note in a notebook shared with this account that is still editable', () => {
+    onFree({ incomingCollections: ['notes-2'], editableCollections: ['notes-2'] })
+    loaded(elevenNotes('notes-2'), [WORK])
+    renderWithIntl(<NotesPage />)
+    open(/Idea 11/)
+    expect(title()).not.toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('shows no guessed reason while the Free usage is not loaded', () => {
+    onFree({}, false)
+    storeMock.noteState.canWriteNote = () => false
+    loaded(elevenNotes('notes-1'), [NOTEBOOK])
+    renderWithIntl(<NotesPage />)
+    open(/Idea 11/)
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('shows no guessed reason from the usage of an earlier account', () => {
+    onFree({ ownedCollections: ['notes-1'], editableCollections: [] })
+    useFreeSelection.setState({ epoch: getAccountEpoch() - 1 })
+    storeMock.noteState.canWriteNote = () => false
+    loaded([note('a', { title: 'Old usage', notebookId: 'notes-1' })], [NOTEBOOK])
+    renderWithIntl(<NotesPage />)
+    open(/Old usage/)
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('shows no line while the note\'s notebook is not listed', () => {
+    loaded([note('a', { title: 'Lost', notebookId: 'elsewhere' })], [NOTEBOOK])
+    renderWithIntl(<NotesPage />)
+    open(/Lost/)
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('shows no line for a notebook whose access is not known', () => {
+    storeMock.authState.canWrite.mockReturnValue(false)
+    loaded([note('a', { title: 'Unknown', notebookId: 'notes-1' })], [{ ...NOTEBOOK, accessLevel: undefined }])
+    renderWithIntl(<NotesPage />)
+    open(/Unknown/)
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('shows no line while a session end keeps this account\'s changes', async () => {
+    loaded([note('a', { title: 'Kept', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    storeMock.noteState.editingPaused = true
+    renderWithIntl(<NotesPage />)
+    open(/Kept/)
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('shows no line while the note moves, and the line once the move ends', async () => {
+    loaded([note('n1', { title: 'Mover', notebookId: 'notes-1' })], [NOTEBOOK, WORK])
+    let finishMove: (movedId: string | null) => void = () => {}
+    storeMock.noteState.moveNote.mockImplementation(() => new Promise<string | null>((resolve) => { finishMove = resolve }))
+    const view = renderWithIntl(<NotesPage />)
+    open(/Mover/)
+    await noteBody()
+    moveTo('notes-2')
+    await vi.waitFor(() => expect(storeMock.noteState.moveNote).toHaveBeenCalledWith('n1', 'notes-2'))
+    // The account loses write access during the move.
+    storeMock.authState.canWrite.mockReturnValue(false)
+    storeMock.noteState.canWriteNote = () => false
+    view.rerender(<NotesPage />)
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+    await act(async () => { finishMove(null) })
+    await vi.waitFor(() => expect(reasonLine()).toHaveTextContent('Your account is currently read-only.'))
+  })
+
+  it('shows no line while the notes are still loading and the notebook is not listed yet', () => {
+    // A cold restore: the cached note paints, its notebook is not listed, the account may not write yet.
+    storeMock.noteState.isLoading = false
+    storeMock.noteState.notes = [note('a', { title: 'Cached', notebookId: 'notes-1' })]
+    storeMock.notebookState.lists = []
+    storeMock.authState.canWrite.mockReturnValue(false)
+    expect(storeMock.etebaseState.domainLoadState.notes).toBe('unknown')
+    renderWithIntl(<NotesPage />)
+    open(/Cached/)
+    expect(title()).toHaveAttribute('readonly')
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('shows no line while held text is reopened', () => {
+    loaded([note('n1', { title: 'Reopening', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    storeMock.noteState.heldTextReopen = 'running'
+    renderWithIntl(<NotesPage />)
+    open(/Reopening/)
+    expect(screen.queryByRole('textbox', { name: 'Note title' })).toBeNull()
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('shows no line in the closing view', () => {
+    loaded([note('n1', { title: 'Closing', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    storeMock.noteState.closingNoteIds = ['n1']
+    renderWithIntl(<NotesPage />)
+    open(/Closing/)
+    expect(reasonLine()).toBeNull()
+  })
+
+  it('follows the owner changing the share while the note is open, without a reload', async () => {
+    loaded([note('n1', { title: 'Shared note', notebookId: 'shared' })], [SHARED_READ_ONLY])
+    const view = renderWithIntl(<NotesPage />)
+    open(/Shared note/)
+    const body = await noteBody()
+    expect(reasonLine()).not.toBeNull()
+    expect(title()).toHaveAttribute('readonly')
+
+    storeMock.notebookState.lists = [{ ...SHARED_READ_ONLY, accessLevel: 2 }]
+    view.rerender(<NotesPage />)
+    expect(reasonLine()).toBeNull()
+    expect(title()).not.toHaveAttribute('readonly')
+    expect(body).not.toHaveAttribute('readonly')
+    expect(title()).not.toHaveAttribute('aria-describedby')
+
+    storeMock.notebookState.lists = [SHARED_READ_ONLY]
+    view.rerender(<NotesPage />)
+    expect(reasonLine()).toHaveTextContent('Shared with you · Read-only')
+    expect(title()).toHaveAttribute('readonly')
+  })
+})
+
+describe('the Settings page the Free lines link to', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.resetModules()
+  })
+
+  it.each([
+    ['web', {}, '/settings/subscription'],
+    ['Android bundle', { NEXT_PUBLIC_ANDROID_BUNDLE: 'true' }, '/settings/account/'],
+    ['iOS bundle', { NEXT_PUBLIC_IOS_STORE: 'true' }, '/settings/account'],
+    ['desktop bundle', { NEXT_PUBLIC_DESKTOP_BUNDLE: 'true' }, '/settings/account'],
+  ])('links to the right Settings page in the %s', async (_name, env, href) => {
+    vi.resetModules()
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value)
+    const { freePlanSettingsHref } = await import('../note-read-only-reason')
+    expect(freePlanSettingsHref()).toBe(href)
   })
 })

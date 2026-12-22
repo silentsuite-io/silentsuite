@@ -117,6 +117,14 @@ Browser spellcheck and writing suggestions are turned off in the title and the b
 
 Notes in a read-only notebook open read-only and have no **Delete note** item in the note's menu. If a notebook becomes read-only for you while you edit, see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook). On the hosted service, notes also open read-only, and **New note** and the **+** on each notebook row are turned off, while your account has no active subscription.
 
+A read-only note in the web app says why in one line above its text:
+
+- **Shared with you · Read-only**: the notebook is shared with you and its owner made it read-only for you.
+- **Your account is currently read-only.**: the hosted service has no active subscription for your account, or the desktop app's session is read-only.
+- **Free · Read-only.**: on the hosted Free plan, the note's notebook is paused, or the note is not one of the up to 10 notes Free edits. The line links to **Settings**, where you choose which ones you use.
+
+A notebook shared with you that is read-only shows the first line even while your account is read-only. The line is a plain state, not a warning, and it has no buttons. While the web app has no sure reason, for example while your notes are still loading, it shows no line. When it keeps text it could not save in a notebook that became read-only, the notice described in [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook) gives the reason and the line is not shown.
+
 ## Move a Note
 
 In the web app, the notebook menu in the row above the title on a computer, and under the title on a phone, shows which notebook the note is in. Choose another notebook there, then select **Move** to move the note. Choosing a notebook alone moves nothing, so you can go through the menu with the arrow keys first; Escape puts the menu back to the note's notebook. The menu lists the notebooks you can write to that are not hidden, and it is turned off for a read-only note or when there is no other such notebook. The note keeps its text and its last-edited time. Moving needs a connection.

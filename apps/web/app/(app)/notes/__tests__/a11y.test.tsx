@@ -382,7 +382,9 @@ describe('Notes editor keyboard hint', () => {
     fireEvent.click(row(/Shared/), { detail: 1 })
     const body = await noteBody()
     expect(body.readOnly).toBe(true)
-    expect(body).not.toHaveAttribute('aria-describedby')
+    // It points at the line that says why it is read-only, never at the keyboard hint.
+    expect(body).toHaveAccessibleDescription('Shared with you · Read-only')
+    expect(document.querySelector('[class*="group-focus-within:block"]')).toBeNull()
   })
 })
 
