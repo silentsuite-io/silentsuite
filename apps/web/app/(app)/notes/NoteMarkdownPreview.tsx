@@ -3,6 +3,8 @@
 import { Component, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FocusEvent, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { useTranslations } from 'next-intl'
+import { NotePreviewPending } from './NotePreviewPending'
+import { WORKER_START_LIMIT_MS } from './note-markdown-probe'
 import { createProbeClient, type ProbeClient, type ProbeVerdict, type ProbeWorker, type ProbeWorkerFactory } from './note-markdown-probe-client'
 import { allowedLinkTarget, REMARK_PLUGINS } from './note-markdown-profile'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
@@ -276,6 +278,44 @@ function createNoteMarkdownWorker(): ProbeWorker {
   return new Worker(new URL(/* webpackChunkName: "note-markdown-probe" */ './note-markdown-probe.worker.ts', import.meta.url)) as unknown as ProbeWorker
 }
 
+/**
+ * Makes one worker only so the browser has fetched and compiled the worker's code, and ends it as soon as it
+ * says ready, on an error, or at the worker start limit. It is never handed to a probe client (a ready message
+ * sent before a client listens would be lost, and the client would wait out its start limit) and never
+ * receives a message, so no note text goes near it. An error while making it is swallowed: Preview then works
+ * as it does without a warm-up.
+ */
+export function warmNoteMarkdownWorker(createWorker: ProbeWorkerFactory = createNoteMarkdownWorker): void {
+  let worker: ProbeWorker
+  try {
+    worker = createWorker()
+  } catch {
+    return
+  }
+  let ended = false
+  const end = () => {
+    if (ended) return
+    ended = true
+    clearTimeout(timer)
+    worker.onmessage = null
+    worker.onerror = null
+    worker.onmessageerror = null
+    worker.terminate()
+  }
+  const timer = setTimeout(end, WORKER_START_LIMIT_MS)
+  // An error event that nobody cancels is raised again on the page; this one is only a failed warm-up.
+  worker.onerror = (event) => {
+    ;(event as { preventDefault?: () => void } | null)?.preventDefault?.()
+    end()
+  }
+  worker.onmessageerror = end
+  // Last, because a stand-in may call it at once.
+  worker.onmessage = (event) => {
+    const data = event.data as { type?: unknown } | null
+    if (typeof data === 'object' && data !== null && data.type === 'ready') end()
+  }
+}
+
 interface ProbeState {
   verdict: ProbeVerdict | 'pending'
   /** `getAccountEpoch()` as read when the body was sent; null when no answer is held for it. */
@@ -346,7 +386,7 @@ function TimedMarkdown({
       />
     )
   }
-  if (verdict === 'pending') return <div aria-busy="true" data-note-preview="pending" />
+  if (verdict === 'pending') return <NotePreviewPending />
   if (verdict === 'unparsable') return <PlainText content={content} />
   if (verdict === 'plain') {
     const formatAnyway = () => {

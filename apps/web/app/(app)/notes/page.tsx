@@ -67,6 +67,8 @@ import { NotebookFilterLabel, NotebookFilterStatus } from './NotebookFilterLabel
 import { NotebookFilterPicker } from './NotebookFilterPicker'
 import { NotebookSheetCloseContext } from '@/app/components/NotebookListPanel'
 import { NoteBar, NoteRowSlot, useMatchMedia, type OnePaneBar } from './NoteBar'
+import { NotePreviewPending } from './NotePreviewPending'
+import { loadedNotePreview, scheduleNotePreviewWarmup } from './note-preview-warmup'
 import { NoteTitleField } from './NoteTitleField'
 import { useWebKitStorageCap } from './webkit-storage'
 import { notebookListedFromCopy } from '@/app/lib/display-only-notebooks'
@@ -79,9 +81,12 @@ const MarkdownEditor = dynamic(
   { ssr: false },
 )
 
-// The Markdown renderer is only needed once someone opens a preview.
+// The Markdown renderer is only needed once someone opens a preview. Its code is fetched early, once per
+// page load (note-preview-warmup.ts), and `loading` keeps the page on screen with the busy box in place if it
+// is still on its way when Preview is pressed: without it, React hides the whole page until the code arrives.
 const NoteMarkdownPreview = dynamic(
   () => import('./NoteMarkdownPreview').then((mod) => mod.NoteMarkdownPreview),
+  { loading: () => <NotePreviewPending /> },
 )
 
 // Each save is a new encrypted revision on the server, so wait for a real pause.
@@ -433,6 +438,11 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
   const [title, setTitle] = useState(held?.draft.title ?? note.title)
   const [content, setContent] = useState(held?.draft.content ?? note.content)
   const [preview, setPreview] = useState(false)
+  // Once per page load, when the browser is idle after a note opens: the preview's code and a worker's code.
+  useEffect(() => scheduleNotePreviewWarmup(), [])
+  // Chosen when Preview is turned on and kept while it is on: the warmed-up preview renders at once, the
+  // lazy one (still on its way) shows its loading placeholder first.
+  const PreviewBody = useMemo(() => (preview ? loadedNotePreview() ?? NoteMarkdownPreview : NoteMarkdownPreview), [preview])
   // A paste or drop the editor refused because it brought no text; the count makes a repeat read out again.
   const [refusedInput, setRefusedInput] = useState<{ kind: RefusedInput; count: number } | null>(null)
   const [saveState, setSaveState] = useState<SaveState>(
@@ -1371,7 +1381,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
           {/* From md up the text keeps to about 73 characters a line, left-aligned like the title; the
               scrolling box stays full width. Tables and code blocks scroll inside this column. */}
           <div className="md:max-w-[36em] break-words">
-            <NoteMarkdownPreview content={content} />
+            <PreviewBody content={content} />
           </div>
         </div>
       )}

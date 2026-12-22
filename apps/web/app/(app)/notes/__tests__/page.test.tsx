@@ -17,6 +17,7 @@ import { useToastStore } from '@/app/stores/use-toast-store'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { OkWorker } from './probe-test-workers'
 import { chooseNoteAction, noteActionNames } from './note-actions'
+import { resetNotePreviewWarmupForTests } from '../note-preview-warmup'
 
 vi.mock('@/app/stores/use-etebase-store', () => ({
   useEtebaseStore: (selector: (state: typeof storeMock.etebaseState) => unknown) => selector(storeMock.etebaseState),
@@ -2835,5 +2836,157 @@ describe('NotesPage notebook order: the default first, then by name', () => {
     vi.useRealTimers()
     vi.unstubAllGlobals()
     storeMock.notebookState.activeListId = 'all'
+  })
+})
+
+// N471: the first Preview after a page load should not wait for the preview code and its worker.
+describe('NotesPage preview warm-up (N471)', () => {
+  /** Every worker the page made, with what was posted to it. */
+  const workers: Array<{ posted: unknown[]; terminated: boolean }> = []
+  class WarmWorker extends OkWorker {
+    posted: unknown[] = []
+    constructor() {
+      super()
+      workers.push(this)
+    }
+
+    postMessage(request: Parameters<OkWorker['postMessage']>[0]) {
+      this.posted.push(request)
+      super.postMessage(request)
+    }
+  }
+  const idleCallbacks: Array<() => void> = []
+  const cancelled: number[] = []
+
+  const second = note('note-2', { title: 'Second note', content: 'two' })
+  const first = note('note-1', { title: 'First note', content: 'one' })
+
+  /** Gives the page a requestIdleCallback it can use; the test runs the callbacks itself. */
+  function withIdleCallback() {
+    vi.stubGlobal('requestIdleCallback', (callback: () => void) => idleCallbacks.push(callback))
+    vi.stubGlobal('cancelIdleCallback', (id: number) => cancelled.push(id))
+  }
+
+  async function runIdle() {
+    await act(async () => {
+      for (const callback of idleCallbacks.splice(0)) callback()
+      await import('../NoteMarkdownPreview')
+    })
+  }
+
+  beforeEach(() => {
+    workers.length = 0
+    idleCallbacks.length = 0
+    cancelled.length = 0
+    vi.stubGlobal('Worker', WarmWorker)
+    resetNotePreviewWarmupForTests()
+    clearNotePreviewVerdict()
+    localStorage.clear()
+    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    coldRestore()
+    storeMock.noteState.closingNoteIds = []
+    storeMock.notebookState.activeListId = 'all'
+    storeMock.notebookState.narrowedListIds = []
+    storeMock.authState.canWrite.mockReturnValue(true)
+    loaded([first, second])
+  })
+
+  afterEach(() => {
+    // Unmount first: the page's cleanup still calls cancelIdleCallback.
+    cleanup()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('starts nothing while only the list is shown', async () => {
+    withIdleCallback()
+    vi.useFakeTimers()
+    renderWithIntl(<NotesPage />)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(screen.getByRole('button', { name: /First note/ })).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Note body' })).not.toBeInTheDocument()
+    expect(idleCallbacks).toHaveLength(0)
+    expect(workers).toHaveLength(0)
+  })
+
+  it('makes one throwaway worker when the browser is idle after a note opens, and sends it nothing', async () => {
+    withIdleCallback()
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /First note/ }))
+    await noteBody()
+    // Waiting for idle: nothing yet, so a Preview pressed now is never delayed by it.
+    expect(idleCallbacks).toHaveLength(1)
+    expect(workers).toHaveLength(0)
+
+    await runIdle()
+    expect(workers).toHaveLength(1)
+    // It said ready at once (the stand-in does when listened to), so it was ended; no text went to it.
+    expect(workers[0].posted).toEqual([])
+    expect(workers[0]).toMatchObject({ terminated: true })
+  })
+
+  it('starts no second warm-up for another note, or for a note opened after the first was closed', async () => {
+    withIdleCallback()
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /First note/ }))
+    await noteBody()
+    await runIdle()
+    expect(workers).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /Second note/ }))
+    await noteBody()
+    await runIdle()
+    expect(idleCallbacks).toHaveLength(0)
+    expect(workers).toHaveLength(1)
+  })
+
+  it('without requestIdleCallback waits a short while, and a note closed before then starts nothing', async () => {
+    vi.useFakeTimers()
+    const view = renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /First note/ }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+      await import('../MarkdownEditor')
+    })
+    expect(workers).toHaveLength(0)
+    view.unmount()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+    })
+    expect(workers).toHaveLength(0)
+
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /First note/ }))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000)
+      await import('../NoteMarkdownPreview')
+    })
+    expect(workers).toHaveLength(1)
+  })
+
+  it('cancels the wait for idle when the editor closes first', async () => {
+    withIdleCallback()
+    const view = renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /First note/ }))
+    await noteBody()
+    expect(idleCallbacks).toHaveLength(1)
+    view.unmount()
+    expect(cancelled).toHaveLength(1)
+  })
+
+  it('still previews at once when Preview is pressed before the idle callback runs', async () => {
+    withIdleCallback()
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(screen.getByRole('button', { name: /First note/ }))
+    await noteBody()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByTestId('markdown-preview')).toHaveTextContent('one')
+    // The preview made its own worker, which asked the body; the warm-up, run later, sends none.
+    const asked = workers.filter((worker) => worker.posted.length > 0)
+    expect(asked).toHaveLength(1)
+    await runIdle()
+    expect(workers.filter((worker) => worker.posted.length === 0)).toHaveLength(1)
   })
 })
