@@ -1002,6 +1002,16 @@ jobs:
             android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
 
+      # The test runner has no launcher entry and requires the debug APK above.
+      # Use both from the same run attempt, because each runner signs with its own debug key.
+      - name: Upload companion APK for physical device tests
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-instrumentation-test-runner-${{ github.sha }}
+          path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+          retention-days: 3
+
   account-recreation-runtime:
     name: Account recreation (API ${{ matrix.api-level }}, ${{ matrix.arch }}, ${{ matrix.shard }})
     needs: [conscrypt-r28, etebase-16kb]
