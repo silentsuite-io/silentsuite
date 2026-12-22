@@ -91,7 +91,7 @@ function LabelChip({
           <button
             type="button"
             onClick={() => colorInputRef.current?.click()}
-            className="rounded-full p-1 transition-colors hover:bg-black/10 focus:outline-none focus:ring-1 focus:ring-white/80 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center max-md:-my-2 max-md:-mx-1.5"
+            className="rounded-full p-1 transition-colors hover:bg-black/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/80 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center max-md:-my-2 max-md:-mx-1.5"
             aria-label={changeColorLabel}
           >
             <Palette className="h-3 w-3" />
@@ -108,7 +108,7 @@ function LabelChip({
           <button
             type="button"
             onClick={onRemove}
-            className="rounded-full p-1 transition-colors hover:bg-black/10 focus:outline-none focus:ring-1 focus:ring-white/80 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center max-md:-my-2 max-md:-mx-1.5"
+            className="rounded-full p-1 transition-colors hover:bg-black/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-white/80 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center max-md:-my-2 max-md:-mx-1.5"
             aria-label={removeLabel}
           >
             <X className="h-3 w-3" />

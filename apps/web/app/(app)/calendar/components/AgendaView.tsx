@@ -161,7 +161,7 @@ export function AgendaView({ events, currentDate, calendars = [], mode = 'day', 
             key={event.id}
             type="button"
             onClick={() => onEventClick?.(event.masterId, event.instanceDate)}
-            className={`w-full text-left rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 transition-colors hover:border-[rgb(var(--primary))] focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+            className={`w-full text-left rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-3 transition-colors hover:border-[rgb(var(--primary))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
               mode === 'upcoming' && index === 5 ? 'max-[389px]:hidden' : ''
             }`}
           >

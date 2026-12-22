@@ -15,7 +15,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 type Status = 'idle' | 'sending' | HostedOutcome | 'handed'
 type Method = 'hosted' | 'device'
 
-const focusRing = 'focus:outline-none focus:ring-2 focus:ring-emerald-500/[var(--accent-soft-alpha)] focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
+const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/[var(--accent-soft-alpha)] focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--background))]'
 const smallButton = `inline-flex items-center gap-1 rounded-full border border-[rgb(var(--border))] px-2.5 py-1 text-xs font-medium hover:bg-[rgb(var(--surface))] disabled:opacity-50 ${focusRing}`
 
 interface InvitationSendPanelProps {

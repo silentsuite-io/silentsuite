@@ -163,7 +163,7 @@ export function NotebookListPanel() {
             closeSheetUnlessNaming()
           }}
           // Marked like a selected notebook row.
-          className={`relative flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs transition-colors focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] ${
+          className={`relative flex w-full items-center gap-2 rounded px-1 py-1 text-left text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
             showsAll
               ? "bg-[rgb(var(--primary))]/10 font-medium text-[rgb(var(--primary-text))] border-l-[3px] border-[rgb(var(--primary-text))] pl-px"
               : 'text-[rgb(var(--foreground))] hover:bg-[rgb(var(--background))]'

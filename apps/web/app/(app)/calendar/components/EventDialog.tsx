@@ -1378,6 +1378,8 @@ export function EventDialog({
   const canSave = title.trim().length > 0 && !startDateError && !endDateError
   const datePlaceholder = dateFormatExample(dateFormat)
   const focusRing = 'focus:outline-none focus:ring-2 focus:ring-emerald-500/[var(--accent-soft-alpha)] focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
+  // Buttons ring for keyboard focus only; fields keep their ring on any focus.
+  const buttonFocusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/[var(--accent-soft-alpha)] focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--background))]'
   const fieldClass = `min-h-11 rounded-xl border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3.5 py-2.5 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors placeholder:text-[rgb(var(--muted))] hover:border-emerald-500/40 focus:border-emerald-500 ${focusRing}`
   const compactFieldClass = `min-h-10 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 py-2 text-sm text-[rgb(var(--foreground))] shadow-sm shadow-black/5 transition-colors hover:border-emerald-500/40 focus:border-emerald-500 ${focusRing}`
   const disabledClass = !canWrite ? 'opacity-60 cursor-not-allowed' : ''
@@ -1418,7 +1420,7 @@ export function EventDialog({
             <div className="flex items-center justify-between gap-3">
               <button
                 onClick={onClose}
-                className={`shrink-0 rounded-full border border-transparent px-3 py-2 text-sm font-medium text-[rgb(var(--muted))] transition-colors hover:border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] ${focusRing}`}
+                className={`shrink-0 rounded-full border border-transparent px-3 py-2 text-sm font-medium text-[rgb(var(--muted))] transition-colors hover:border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] ${buttonFocusRing}`}
               >
                 {isManagedEvent || sendPlan ? te('close') : te('cancel')}
               </button>
@@ -1438,7 +1440,7 @@ export function EventDialog({
               <button
                 onClick={() => void handleSave()}
                 disabled={!canSave || saving || !canWrite}
-                className={`shrink-0 rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-emerald-950/20 transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`}
+                className={`shrink-0 rounded-full bg-emerald-700 px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-emerald-950/20 transition-colors hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
                 title={!canWriteAccount ? te('subscriptionRequired') : !calendarWritable ? te('calendarReadOnly') : undefined}
               >
                 {saving ? te('saving') : te('done')}
@@ -1584,7 +1586,7 @@ export function EventDialog({
                           type="button"
                           disabled={!isEdit && cal.id.startsWith('caldav:hosted:') && (!!recurrenceRule || categories.length > 0)}
                           onClick={() => setSelectedCalendarId(cal.id)}
-                          className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${focusRing} ${
+                          className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${buttonFocusRing} ${
                             selectedCalendarId === cal.id
                               ? 'border-transparent text-white shadow-sm shadow-black/10'
                               : 'border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--muted))] hover:border-emerald-500/40 hover:text-[rgb(var(--foreground))]'
@@ -1761,7 +1763,7 @@ export function EventDialog({
                     <button
                       type="button"
                       onClick={() => setAlarms((prev) => [...prev, { value: '15', initial: '15' }])}
-                      className={`rounded-full border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400 ${focusRing}`}
+                      className={`rounded-full border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/10 dark:text-emerald-400 ${buttonFocusRing}`}
                     >
                       {tr('add')}
                     </button>
@@ -1831,7 +1833,7 @@ export function EventDialog({
                       type="button"
                       onClick={() => setAlarms((prev) => prev.filter((_, j) => j !== i))}
                       disabled={!canWrite || isConnected}
-                      className={`self-start rounded-full p-2 text-[rgb(var(--muted))] transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`}
+                      className={`self-start rounded-full p-2 text-[rgb(var(--muted))] transition-colors hover:bg-red-500/10 hover:text-red-500 disabled:cursor-not-allowed disabled:opacity-50 ${buttonFocusRing}`}
                       aria-label={tr('remove')}
                     >
                       <X className="h-4 w-4" />
@@ -1848,7 +1850,7 @@ export function EventDialog({
                     <button
                       type="button"
                       onClick={() => void notifications.requestPermission()}
-                      className={`rounded-full bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-amber-600 ${focusRing}`}
+                      className={`rounded-full bg-amber-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-amber-600 ${buttonFocusRing}`}
                     >
                       {tr('allow')}
                     </button>
@@ -1882,7 +1884,7 @@ export function EventDialog({
                     </div>
                     <button
                       onClick={() => isRecurringNow ? void handleDelete() : setConfirmDelete(true)}
-                      className={`inline-flex items-center justify-center gap-2 rounded-full border border-red-500/30 px-4 py-2 text-sm font-semibold text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400 ${focusRing}`}
+                      className={`inline-flex items-center justify-center gap-2 rounded-full border border-red-500/30 px-4 py-2 text-sm font-semibold text-red-600 transition-colors hover:bg-red-500/10 dark:text-red-400 ${buttonFocusRing}`}
                     >
                       <Trash2 className="h-4 w-4" />
                       {te('deleteEvent')}

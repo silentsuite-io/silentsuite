@@ -7,6 +7,8 @@ import { mailboxKey, MAX_INVITATION_GUESTS, normalizeMailbox } from '@silentsuit
 import { PremiumPrompt } from '@/app/components/premium-prompt'
 
 const focusRing = 'focus:outline-none focus:ring-2 focus:ring-emerald-500/[var(--accent-soft-alpha)] focus:ring-offset-2 focus:ring-offset-[rgb(var(--background))]'
+// Buttons ring for keyboard focus only; the text box keeps its ring on any focus.
+const buttonFocusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/[var(--accent-soft-alpha)] focus-visible:ring-offset-2 focus-visible:ring-offset-[rgb(var(--background))]'
 
 interface InviteGuestsFieldProps {
   guests: string[]
@@ -68,7 +70,7 @@ export function InviteGuestsField({ guests, onChange, premium, disabled, organiz
             type="button"
             onClick={onSendAgain}
             disabled={disabled}
-            className={`ml-auto rounded-full px-3 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-400 ${focusRing}`}
+            className={`ml-auto rounded-full px-3 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-500/10 disabled:opacity-50 dark:text-emerald-400 ${buttonFocusRing}`}
           >
             {t('sendAgain')}
           </button>
@@ -88,7 +90,7 @@ export function InviteGuestsField({ guests, onChange, premium, disabled, organiz
                     onClick={() => onChange(guests.filter((g) => g !== guest))}
                     disabled={disabled}
                     aria-label={t('removeGuest', { address: guest })}
-                    className={`rounded-full p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] disabled:opacity-50 ${focusRing}`}
+                    className={`rounded-full p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] disabled:opacity-50 ${buttonFocusRing}`}
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>

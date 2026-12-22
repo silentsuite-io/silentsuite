@@ -220,7 +220,7 @@ export function CollectionListItem({
         onClick={onToggleVisibility}
         // With a selection the name is the row's Tab stop; the menu hides and shows by keyboard.
         tabIndex={selection ? -1 : undefined}
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded max-md:min-h-[44px] max-md:min-w-[44px] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded max-md:min-h-[44px] max-md:min-w-[44px] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
         aria-label={visible ? t('hide', { name }) : t('show', { name })}
       >
         <span
@@ -255,7 +255,7 @@ export function CollectionListItem({
             }}
             aria-label={t('renameNamed', { name })}
             {...(renameWritingAidsOff ? WRITING_AIDS_OFF : {})}
-            className={`w-full rounded bg-transparent text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
+            className={`-mx-1 -my-0.5 w-[calc(100%+0.5rem)] rounded bg-transparent px-1 py-0.5 text-xs text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
               renameInputClassName ? ` ${renameInputClassName}` : ''
             }`}
           />
@@ -289,8 +289,9 @@ export function CollectionListItem({
             aria-pressed={selection ? selected : undefined}
             // The square is out of the Tab order, so a hidden one also says "Show" on its name.
             aria-describedby={selection && !visible ? hiddenHintId : undefined}
-            className={`block w-full min-w-0 text-left focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]${
-              selection ? ' rounded max-md:flex max-md:min-h-[44px] max-md:items-center' : ''
+            className={`block min-w-0 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]${
+              // The inset gives the ring room around the name; the matching negative margin keeps the name where it was.
+              selection ? ' -mx-1 -my-0.5 w-[calc(100%+0.5rem)] rounded px-1 py-0.5 max-md:flex max-md:min-h-[44px] max-md:items-center' : ' w-full'
             }`}
           >
             <span className={`flex min-w-0 items-baseline gap-1.5${selection ? ' w-full' : ''}`}>
@@ -338,7 +339,7 @@ export function CollectionListItem({
               newItem.onClick()
             }}
             disabled={newItem.disabled}
-            className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[rgb(var(--muted))]"
+            className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-[rgb(var(--muted))]"
             aria-label={newItem.label}
           >
             <Plus className="h-3.5 w-3.5" />
@@ -353,7 +354,7 @@ export function CollectionListItem({
             // menu and then pick its first item. Only the first keydown of a press may activate it.
             if (event.key === 'Enter' && event.repeat) event.preventDefault()
           }}
-          className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))]"
+          className="rounded p-0.5 md:-my-0.5 md:flex md:h-6 md:w-6 md:items-center md:justify-center max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))]"
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           aria-label={t('openActions', { name })}

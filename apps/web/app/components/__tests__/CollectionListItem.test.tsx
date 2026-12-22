@@ -182,9 +182,13 @@ describe('CollectionListItem keyboard focus', () => {
 
   it('draws focus in the focus-ring color on the row controls and every menu item', () => {
     renderItem()
-    expect(screen.getByRole('button', { name: 'Hide Personal' }).className).toContain('focus:ring-[rgb(var(--focus-ring))]')
+    const toggle = screen.getByRole('button', { name: 'Hide Personal' })
+    expect(toggle.className).toContain('focus-visible:ring-[rgb(var(--focus-ring))]')
+    // A click must not leave a ring behind: buttons ring for keyboard focus only.
+    expect(toggle.className).not.toMatch(/(^|\s)focus:ring/)
     const actions = screen.getByRole('button', { name: 'Open Personal actions' })
-    expect(actions.className).toContain('focus:ring-[rgb(var(--focus-ring))]')
+    expect(actions.className).toContain('focus-visible:ring-[rgb(var(--focus-ring))]')
+    expect(actions.className).not.toMatch(/(^|\s)focus:ring/)
 
     fireEvent.click(actions)
     for (const name of ['Rename', 'Set as default', 'Change color', 'Delete notebook']) {
@@ -245,7 +249,8 @@ describe('CollectionListItem new item button', () => {
 
     expect(actions().previousElementSibling).toBe(add)
     expectMobileSquare(add)
-    expect(add.className).toContain('focus:ring-[rgb(var(--focus-ring))]')
+    expect(add.className).toContain('focus-visible:ring-[rgb(var(--focus-ring))]')
+    expect(add.className).not.toMatch(/(^|\s)focus:ring/)
     fireEvent.click(add)
     expect(onClick).toHaveBeenCalledTimes(1)
   })
@@ -301,6 +306,22 @@ describe('CollectionListItem with a selection', () => {
     const name = screen.getByRole('button', { name: 'Personal' })
     return { name, onSelect, onToggleVisibility }
   }
+
+  // A mouse click focuses a button in Chromium and Firefox. The ring must not stay on the name after
+  // one, where it reads as a rename field, and a keyboard ring needs room around the name.
+  it('rings the name for keyboard focus only, with room around the text', () => {
+    const { name } = renderRow()
+    expect(name.className).toContain('focus-visible:ring-2')
+    expect(name.className).toContain('focus-visible:ring-[rgb(var(--focus-ring))]')
+    expect(name.className).not.toMatch(/(^|\s)focus:ring/)
+    // The inset and the matching negative margin leave the name where it was.
+    expect(name.className).toMatch(/(^|\s)px-1(\s|$)/)
+    expect(name.className).toMatch(/(^|\s)-mx-1(\s|$)/)
+    expect(name.className).toMatch(/(^|\s)py-0\.5(\s|$)/)
+    expect(name.className).toMatch(/(^|\s)-my-0\.5(\s|$)/)
+    // Still as wide as the row plus the two insets, so the count stays at the right edge and a long name truncates.
+    expect(name.className).toContain('w-[calc(100%+0.5rem)]')
+  })
 
   it('selects on a click of the name, adding with Ctrl or Cmd, and never hides', () => {
     const { name, onSelect, onToggleVisibility } = renderRow()

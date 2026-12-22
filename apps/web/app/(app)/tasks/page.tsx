@@ -310,13 +310,15 @@ function QuickDueControl({
   }
 
   const controlClass = 'rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-sm text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed'
+  // The date menu button rings for keyboard focus only; a click on it must not leave a ring behind.
+  const buttonControlClass = 'rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-sm text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed'
   const clearButton = (
     <button
       type="button"
       onClick={clear}
       disabled={disabled || readOnly}
       aria-label={t('removeDueDate')}
-      className="flex shrink-0 items-center justify-center rounded-md p-1 max-md:min-h-[44px] max-md:min-w-[44px] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:opacity-40"
+      className="flex shrink-0 items-center justify-center rounded-md p-1 max-md:min-h-[44px] max-md:min-w-[44px] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-40"
     >
       <X className="h-4 w-4" />
     </button>
@@ -363,7 +365,7 @@ function QuickDueControl({
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        className={`${controlClass} flex items-center gap-1.5 whitespace-nowrap px-3 py-2 max-md:min-h-[44px] max-md:min-w-[44px] max-md:justify-center ${disabled || readOnly ? '' : 'hover:bg-[rgb(var(--background))]'}`}
+        className={`${buttonControlClass} flex items-center gap-1.5 whitespace-nowrap px-3 py-2 max-md:min-h-[44px] max-md:min-w-[44px] max-md:justify-center ${disabled || readOnly ? '' : 'hover:bg-[rgb(var(--background))]'}`}
       >
         <Calendar className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" aria-hidden="true" />
         {/* Below md an unset Due is the icon alone, so the title keeps the row's width. */}

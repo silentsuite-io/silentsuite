@@ -203,14 +203,14 @@ export function MiniCalendar() {
         <div className="flex gap-0.5">
           <button
             onClick={() => navigateMiniMonth(-1)}
-            className="rounded p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="rounded p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             aria-label={t('previousMonth')}
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => navigateMiniMonth(1)}
-            className="rounded p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500"
+            className="rounded p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             aria-label={t('nextMonth')}
           >
             <ChevronRight className="h-3.5 w-3.5" />
@@ -234,7 +234,7 @@ export function MiniCalendar() {
             key={i}
             onClick={() => handleDayClick(cell.date)}
             aria-label={formatDayLabel(cell.date, dateFormat)}
-            className={`relative flex h-7 w-full items-center justify-center rounded text-[11px] transition-colors duration-100 focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+            className={`relative flex h-7 w-full items-center justify-center rounded text-[11px] transition-colors duration-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
               cell.isToday
                 ? 'bg-[rgb(var(--primary-strong))] font-bold text-white'
                 : cell.isSelected
