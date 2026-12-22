@@ -108,7 +108,18 @@ The SilentSuite Android app is a fork of the [EteSync Android app](https://githu
 4. Enter your **username** (email) and **password**.
 5. Tap **Log in**.
 
-The app will sync your collections. Your calendars, contacts, and tasks now appear in your Android apps.
+If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
+
+- **Android apps** (recommended) syncs calendars and contacts with Android.
+  Grant the requested permissions and choose your SilentSuite account when
+  saving events or contacts. Other apps with permission can also read these
+  copies. Tasks and notes stay in SilentSuite.
+- **SilentSuite only** keeps your data in SilentSuite on this phone. You can
+  still sync across devices without granting calendar or contacts access.
+
+Open **Advanced** to choose separately for calendars, contacts and tasks.
+Tap **Continue** to save. You can change these choices later in
+**Settings → System sync**.
 
 ## Calendar, Tasks & Contacts (experimental)
 

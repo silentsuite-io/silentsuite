@@ -460,6 +460,13 @@ internal class SystemSyncPolicy(
     internal fun hasManagedModes(account: Account): Boolean =
         runCatching { row(account)?.let(::load) != null }.getOrDefault(false)
 
+    internal fun choseAppOnlyAtSetup(account: Account, creationId: String): Boolean = synchronized(lock) {
+        runCatching {
+            val settings = current(account, creationId)?.let(::load)?.settings
+            settings != null && Type.entries.all { settings.getValue(it).webFromSetup }
+        }.getOrDefault(false)
+    }
+
     /**
      * Serialize admission and dispatch against a verified pause. Platform cancellation does not
      * guarantee a callback has exited, so each admitted adapter has a lease through completion.

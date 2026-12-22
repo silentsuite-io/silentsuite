@@ -16,6 +16,7 @@ import {
   AndroidSettingsError,
   connectAndroidSettings,
   integrationModes,
+  setupModes,
   integrationTypes,
   notesNetworkPolicies,
   syncIntervals,
@@ -116,6 +117,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
   const changing = useRef(false)
   const readSequence = useRef(0)
   const pendingRefresh = useRef<(() => Promise<void>) | null>(null)
+  const [showAdvancedSync, setShowAdvancedSync] = useState(false)
   const [readFailed, setReadFailed] = useState(false)
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null)
   const [birthdays, setBirthdays] = useState<AndroidSettingsResult<'readBirthdaysState'> | null>(null)
@@ -465,6 +467,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                 <>
                   {repairs?.masterPaused && repair(t('syncPaused'), action(t('enableSync'), { operation: 'enableMasterSync', args: {} }))}
                   {repairs?.batteryRestricted && repair(t('batteryRestricted'), action(t('batterySettings'), { operation: 'openBatterySettings', args: {} }))}
+                  <Toggle label={t('advancedSync')} checked={showAdvancedSync} onChange={setShowAdvancedSync} />
                   {integrationTypes.map(type => {
                     const current = account?.integrations[type]
                     const labels = type === 'tasks'
@@ -476,7 +479,10 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
                       ? (repairs.taskProvider === 'tasksOrg' ? 'Tasks.org' : 'OpenTasks') : null
                     return (
                       <div key={type} id={type === 'contacts' ? 'contacts-sync' : undefined} className="space-y-1">
-                        <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode} options={integrationModes} labels={labels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
+                        <Choice label={selected ? integrationLabels[type] + ' · ' + selected : integrationLabels[type]} value={current?.mode}
+                          // Existing dual-mode selections must always show their real saved value.
+                          options={showAdvancedSync || current?.mode === 'both' ? integrationModes : setupModes}
+                          labels={labels} onChange={mode => void run({ operation: 'setSystemSync', args: { type, mode } })} />
                         {!repairs ? (
                           <>
                             {current && <p className="text-xs text-[rgb(var(--muted))]">{availabilityLabels[current.availability]} · {current.automatic ? t('automaticSyncOn') : t('automaticSyncOff')}</p>}
