@@ -537,6 +537,23 @@ def _hint_socket(client, ticket):
 
 @pytest.mark.django_db(transaction=True)
 class TestWebsocketHints:
+    def test_subscription_ack_wakes_without_a_publication(self, ws_client, membership, monkeypatch):
+        from redis.exceptions import ConnectionError
+
+        async def acknowledge(self, ignore_subscribe_messages=False, timeout=0.0):
+            # End the stream after the acknowledgement so a missing hint fails promptly.
+            if ignore_subscribe_messages or not self._channels:
+                raise ConnectionError()
+            channel = self._channels.pop()
+            return {"type": "subscribe", "pattern": None, "channel": channel.encode(), "data": 1}
+
+        monkeypatch.setattr(FakePubSub, "get_message", acknowledge)
+        with _hint_socket(ws_client, _issue_ticket(ws_client, membership)) as ws:
+            assert ws.receive_text() == "changed"
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_text()
+            assert closed.value.code == status.WS_1012_SERVICE_RESTART
+
     def test_only_fixed_text_on_live_publications(self, ws_client, fake_redis, membership, monkeypatch):
         from etebase_server.fastapi.routers import websocket
 

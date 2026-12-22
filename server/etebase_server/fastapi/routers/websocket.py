@@ -254,9 +254,10 @@ async def redis_connector(
                     return
 
             async def handle_message():
-                # redis-py returns a dict per message; the published payload is in "data".
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=20)
-                if msg is not None and msg["type"] == "message":
+                # Redis does not replay writes missed before SUBSCRIBE took effect. Wake the
+                # normal reader on the acknowledgement, including after a Redis reconnect.
+                msg = await pubsub.get_message(ignore_subscribe_messages=not hints_only, timeout=20)
+                if msg is not None and (msg["type"] == "message" or (hints_only and msg["type"] == "subscribe")):
                     if not await verify_websocket_access(ws, ticket_model):
                         return False
                     if hints_only:

@@ -269,6 +269,22 @@ describe('foreground calendar sync', () => {
       act(() => useExperimentalStore.getState().setLiveCalendarEnabled('test', true))
     }
 
+    it('catches a change missed between the last read and subscription without another publication', async () => {
+      enable()
+      await waitFor(() => expect(sockets).toHaveLength(1))
+      const socket = sockets[0]
+      socket.onopen!()
+      // The write commits before Redis subscribes, so the publication has no listener.
+      list.mockResolvedValueOnce({ ...page, stoken: 'before-subscription' })
+      vi.useFakeTimers()
+      // The server sends its fixed hint once Redis acknowledges the subscription.
+      socket.onmessage!({ data: 'changed' })
+      await vi.advanceTimersByTimeAsync(300)
+      await vi.dynamicImportSettled()
+      expect(engine.getStoken('calendar')).toBe('before-subscription')
+      expect(list).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ stoken: 'first' }))
+    })
+
     it('uses a fresh ticket and collapses exact hints into one guarded incremental read', async () => {
       enable()
       await waitFor(() => expect(sockets).toHaveLength(1))
