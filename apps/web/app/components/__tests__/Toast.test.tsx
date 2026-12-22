@@ -110,6 +110,35 @@ describe('ToastContainer', () => {
     ]
     for (const message of messages) expect(shownFor(message).textContent).toBe(message)
   })
+
+  // A move whose source delete was not confirmed names the item and its collection type.
+  const MOVE_UNCONFIRMED: Array<[english: string, de: string, it: string]> = [
+    [
+      'Move not confirmed: the note may be in both notebooks. Check after the next sync.',
+      'Verschieben nicht bestätigt: Die Notiz ist möglicherweise in beiden Notizbüchern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: la nota potrebbe trovarsi in entrambi i blocchi appunti. Controlla dopo la prossima sincronizzazione.',
+    ],
+    [
+      'Move not confirmed: the event may be in both calendars. Check after the next sync.',
+      'Verschieben nicht bestätigt: Der Termin ist möglicherweise in beiden Kalendern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: l’evento potrebbe trovarsi in entrambi i calendari. Controlla dopo la prossima sincronizzazione.',
+    ],
+    [
+      'Move not confirmed: the task may be in both task lists. Check after the next sync.',
+      'Verschieben nicht bestätigt: Die Aufgabe ist möglicherweise in beiden Aufgabenlisten. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: l’attività potrebbe trovarsi in entrambi gli elenchi attività. Controlla dopo la prossima sincronizzazione.',
+    ],
+    [
+      'Move not confirmed: the contact may be in both address books. Check after the next sync.',
+      'Verschieben nicht bestätigt: Der Kontakt ist möglicherweise in beiden Adressbüchern. Prüfe das nach der nächsten Synchronisierung.',
+      'Spostamento non confermato: il contatto potrebbe trovarsi in entrambe le rubriche. Controlla dopo la prossima sincronizzazione.',
+    ],
+  ]
+
+  it.each([['en', 0], ['de', 1], ['it', 2]] as const)('says in %s that a move was not confirmed, for each item type', (locale, column) => {
+    renderToasts(locale)
+    for (const row of MOVE_UNCONFIRMED) expect(shownFor(row[0]).textContent).toBe(row[column])
+  })
 })
 
 describe('ToastContainer repeats', () => {

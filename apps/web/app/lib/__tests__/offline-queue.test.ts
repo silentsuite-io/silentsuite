@@ -661,6 +661,54 @@ describe('offline-queue', () => {
       expect(all[0].content).toBeUndefined()
     })
 
+    // A move's source delete records the copy it made, so replay can keep the original when the copy is gone.
+    it('keeps the copy a move recorded when its source delete replaces a waiting move', async () => {
+      const movedCopy = { collectionUid: 'cal-c', itemUid: 'item-2' }
+      await enqueue({ type: 'move', collectionType: 'calendar', collectionUid: 'cal-a', targetCollectionUid: 'cal-b', content: 'moved', itemUid: 'item-1' })
+      await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: 'cal-b', itemUid: 'item-1', expectedEtag: 'rev-move', movedCopy })
+
+      const all = await getAll()
+      expect(all).toHaveLength(1)
+      // The waiting move holds no revision: the delete takes the move's, so it stays conditional.
+      expect(all[0]).toMatchObject({ type: 'delete', collectionUid: 'cal-a', itemUid: 'item-1', expectedEtag: 'rev-move', movedCopy })
+      expect(all[0].targetCollectionUid).toBeUndefined()
+      expect(all[0].content).toBeUndefined()
+    })
+
+    it('keeps the revision a waiting move took from an earlier edit when a move\'s source delete replaces it', async () => {
+      const movedCopy = { collectionUid: 'cal-c', itemUid: 'item-2' }
+      await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: 'cal-a', content: 'edited', itemUid: 'item-1', expectedEtag: 'rev-edit' })
+      await enqueue({ type: 'move', collectionType: 'calendar', collectionUid: 'cal-a', targetCollectionUid: 'cal-b', content: 'moved', itemUid: 'item-1' })
+      await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: 'cal-b', itemUid: 'item-1', expectedEtag: 'rev-move', movedCopy })
+
+      const all = await getAll()
+      expect(all).toHaveLength(1)
+      expect(all[0]).toMatchObject({ type: 'delete', collectionUid: 'cal-a', itemUid: 'item-1', expectedEtag: 'rev-edit', movedCopy })
+    })
+
+    it('keeps a waiting edit\'s revision and records the copy when a move\'s source delete replaces the edit', async () => {
+      const movedCopy = { collectionUid: 'cal-b', itemUid: 'item-2' }
+      await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: 'cal-a', content: 'edited', itemUid: 'item-1', expectedEtag: 'rev-edit' })
+      await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: 'cal-a', itemUid: 'item-1', expectedEtag: 'rev-move', movedCopy })
+
+      const all = await getAll()
+      expect(all).toHaveLength(1)
+      // The edit was authorized at the revision the server still holds: the delete stays conditional on it.
+      expect(all[0]).toMatchObject({ type: 'delete', collectionUid: 'cal-a', itemUid: 'item-1', expectedEtag: 'rev-edit', movedCopy })
+      expect(all[0].content).toBeUndefined()
+    })
+
+    it('takes the move\'s revision when a move\'s source delete replaces a waiting edit that holds none', async () => {
+      const movedCopy = { collectionUid: 'cal-b', itemUid: 'item-2' }
+      await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: 'cal-a', content: 'edited', itemUid: 'item-1' })
+      await enqueue({ type: 'delete', collectionType: 'calendar', collectionUid: 'cal-a', itemUid: 'item-1', expectedEtag: 'rev-move', movedCopy })
+
+      const all = await getAll()
+      expect(all).toHaveLength(1)
+      expect(all[0]).toMatchObject({ type: 'delete', collectionUid: 'cal-a', itemUid: 'item-1', expectedEtag: 'rev-move', movedCopy })
+      expect(all[0].content).toBeUndefined()
+    })
+
     it('turns a queued move back into an update when the item is moved back to its source collection', async () => {
       await enqueue({ type: 'move', collectionType: 'calendar', collectionUid: 'cal-a', targetCollectionUid: 'cal-b', content: 'moved', itemUid: 'item-1' })
       await enqueue({ type: 'update', collectionType: 'calendar', collectionUid: 'cal-a', content: 'back home', itemUid: 'item-1' })

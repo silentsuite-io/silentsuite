@@ -1869,6 +1869,7 @@ describe('useEtebaseStore.moveItem', () => {
       collectionType: 'calendar',
       collectionUid: 'col-1',
       itemUid: 'item-old',
+      movedCopy: { collectionUid: 'col-2', itemUid: 'item-new' },
     }, {
       accountEpoch: expect.any(Number),
       accountFingerprint: 'test-account-fingerprint',

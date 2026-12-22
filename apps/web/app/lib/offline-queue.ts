@@ -46,6 +46,11 @@ export interface QueueEntry {
    * sends it twice.
    */
   keptId?: string
+  /**
+   * A move's source delete: the copy the move made. Replay sends the delete only while that copy is
+   * live. Older records omit it.
+   */
+  movedCopy?: { collectionUid: string; itemUid: string }
 }
 
 export function calendarCreateBinding(fingerprint: string, collectionUid: string, tempId: string) {
@@ -406,7 +411,8 @@ function notifyListeners(guard?: OfflineQueueAccountGuard): void {
  * - update + delete (same itemUid) → replace update with delete
  * - update + move / move + update (same itemUid) → merge into move with latest content
  *   (unless the update returns to the source collection, then revert to update)
- * - move + delete (same itemUid) → replace move with source delete
+ * - move + delete (same itemUid) → replace move with source delete, keeping the copy a move recorded
+ * - update + a move's source delete (same itemUid and collection) → replace update with that delete
  *
  * Returns the id of a compacted entry if the new entry was absorbed, or null.
  */
@@ -493,8 +499,31 @@ async function compact(
         return moveRelated.id
       }
       if (moveRelated.type === 'move' && incoming.type === 'delete') {
-        await updateEntry({ ...moveRelated, type: 'delete', targetCollectionUid: undefined, content: undefined }, guard)
+        await updateEntry({
+          ...moveRelated,
+          type: 'delete',
+          targetCollectionUid: undefined,
+          content: undefined,
+          // A move queued offline holds no revision: a move's source delete then takes the move's, so it
+          // stays conditional.
+          ...(incoming.movedCopy
+            ? { movedCopy: incoming.movedCopy, expectedEtag: moveRelated.expectedEtag ?? incoming.expectedEtag }
+            : {}),
+        }, guard)
         return moveRelated.id
+      }
+    }
+
+    if (incoming.type === 'delete' && incoming.movedCopy) {
+      // A move's source delete replaces a waiting edit of the source. The edit's revision stays: it
+      // is the one the server holds, since the edit was never sent. An edit without one takes the move's.
+      const edit = pending.find((e) => (
+        e.type === 'update' && e.itemUid === incoming.itemUid
+        && e.collectionType === incoming.collectionType && e.collectionUid === incoming.collectionUid
+      ))
+      if (edit) {
+        await updateEntry({ ...edit, type: 'delete', content: undefined, expectedEtag: edit.expectedEtag ?? incoming.expectedEtag, movedCopy: incoming.movedCopy }, guard)
+        return edit.id
       }
     }
 

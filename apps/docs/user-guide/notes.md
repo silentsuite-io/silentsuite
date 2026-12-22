@@ -135,6 +135,8 @@ In the Android app, open the note, open the menu in the top bar, and choose **Mo
 
 A note cannot change notebooks on the server, so a move creates the note again in the other notebook and then deletes the original. Other devices see the note appear in the new notebook and leave the old one, and its revision history starts over.
 
+In the web app, if the server cannot confirm the original's delete, for example because it answered with a server error, the original may already be gone. The web app keeps the new note and sends the original's delete again, which deletes the original only if it has not changed since you moved it and the new note is still there. If you delete the new note before that, or another device deletes it or its notebook, the original stays in its old notebook. If it cannot queue that delete in this browser, after a server error or a dropped connection, a message says the move was not confirmed and the note may be in both notebooks. Check after the next sync before you move it again.
+
 ## Saving
 
 Changes save automatically 1.5 seconds after you stop typing, when you switch to another note or leave Notes, and when the browser tab is hidden, for example when you switch tabs. Each save is encrypted on your device before it is sent.
@@ -218,7 +220,7 @@ The sign-in page then says how many changes are kept and until when they can be 
   - A kept change this browser cannot decrypt stays listed at the top of the page, and is never sent, until you discard it or it expires.
   - Before it puts back an edit, move or deletion of an item the page had loaded, the app asks the server for that item's current version.
   - If that version differs from the version the page last read from the server, or the item was deleted, the change stays listed at the top of the page and is never sent, so it does not replace that newer version, until you discard it or it expires.
-  - A change saved after that check, in another tab or on another device, can still be lost to a kept edit, move or deletion of a calendar event or task, which carries no version. The kept change is sent when this browser syncs, which can be much later if it goes offline or its sync keeps failing.
+  - A change saved after that check, in another tab or on another device, can still be lost to a kept edit, move or deletion of a calendar event or task that carries no version. The kept change is sent when this browser syncs, which can be much later if it goes offline or its sync keeps failing.
   - An edit that carries the version it was made on, as contact and note edits do, is not asked about: it is checked against that version when it syncs.
   - If the server cannot be asked, or does not answer within 10 seconds (one limit for all of these changes), the change waits for a later start.
   - Until those answers arrive, the sign-in holds this browser's offline queue. A save in another tab that has to wait for that queue shows an error after 10 seconds and is not saved; save it again.
@@ -379,7 +381,7 @@ Linked contacts appear under the title, only when the note has some. Select one 
 
 What happens to a note's links:
 
-- **Moving the note in the web app:** the links move with it, right after the move. If the connection drops during the move, they stay with the original note, as they do after a move in the Android app. They also stay if the tab closes, you sign out, or you turn Notes off before this browser has moved them, for example while the connection is down.
+- **Moving the note in the web app:** the links move with it, right after the move. If the connection drops during the move, or the server answers the original's delete with an error, they stay with the original note while this browser waits to send that delete, and move to the new note once the server has deleted the original, if the new note is still there. When the move was not confirmed and the note may be in both notebooks, they stay with the original note. They also stay if the tab closes, you sign out, or you turn Notes off before this browser has moved them, for example while the connection is down.
 - **Moving the note in the Android app:** the links stay with the original note. Once it is gone, linked contacts show **Unavailable note** in its place, with an **X** to remove that link.
 - **Deleting the note:** its links stay. Linked contacts show **Unavailable note**, with an **X** to remove that link.
 - **Deleting a linked contact:** the note shows **Unavailable contact**, with an **X** to remove that link.

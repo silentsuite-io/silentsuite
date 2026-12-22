@@ -413,7 +413,7 @@ describe('useNoteStore', () => {
 
       await expect(useNoteStore.getState().moveNote('note-1', 'notes-2')).resolves.toBe('note-moved')
 
-      expect(moveItem).toHaveBeenCalledWith('notes', 'note-1', 'body', 'notes-2', 'notes-1', { name: 'Keep me', mtime: original.updated_at.getTime() }, { sourceRevision: 'rev-1', offlineAllowed: true })
+      expect(moveItem).toHaveBeenCalledWith('notes', 'note-1', 'body', 'notes-2', 'notes-1', { name: 'Keep me', mtime: original.updated_at.getTime() }, { sourceRevision: 'rev-1', offlineAllowed: true, keepBothOnNetworkError: true })
       // The moved note is a new item: its revision is unknown until a paired read (#744).
       expect(useNoteStore.getState().notes).toEqual([{ ...original, id: 'note-moved', uid: 'note-moved', notebookId: 'notes-2', revision: null }])
     })
@@ -472,7 +472,7 @@ describe('useNoteStore', () => {
         description: 'Peer description',
         color: '#123456',
         'x-other-client': { kept: [1, 2] },
-      }, { sourceRevision: 'rev-1', offlineAllowed: true })
+      }, { sourceRevision: 'rev-1', offlineAllowed: true, keepBothOnNetworkError: true })
     })
 
     it('moves a note whose metadata decodes to nothing with only its title and mtime', async () => {
@@ -484,7 +484,7 @@ describe('useNoteStore', () => {
 
       await expect(useNoteStore.getState().moveNote('note-1', 'notes-2')).resolves.toBe('note-moved')
 
-      expect(moveItem).toHaveBeenCalledWith('notes', 'note-1', 'body', 'notes-2', 'notes-1', { name: 'Shown title', mtime: original.updated_at.getTime() }, { sourceRevision: 'rev-1', offlineAllowed: true })
+      expect(moveItem).toHaveBeenCalledWith('notes', 'note-1', 'body', 'notes-2', 'notes-1', { name: 'Shown title', mtime: original.updated_at.getTime() }, { sourceRevision: 'rev-1', offlineAllowed: true, keepBothOnNetworkError: true })
     })
 
     const SECRET = 'PRIVATE NOTE DETAIL 1109'

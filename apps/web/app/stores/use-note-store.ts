@@ -2773,6 +2773,8 @@ export const useNoteStore = create<NoteState & NoteActions>()(
         const movedId = await etebase.moveItem('notes', id, shown.content, notebookId, shown.notebookId, meta, {
           sourceRevision: revision,
           offlineAllowed: !obligated,
+          // A source delete that lost its connection may have landed: taking the copy back could lose the note.
+          keepBothOnNetworkError: true,
         })
         if (!movedId || !isCurrentAccountEpoch(accountEpoch)) return null
         // The moved note is a new item: its revision is unknown until a paired read (#744).

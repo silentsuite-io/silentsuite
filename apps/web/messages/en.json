@@ -1127,6 +1127,7 @@
     "collectionDeleteAdminOnly": "Only an admin of this shared {kind, select, calendar {calendar} tasks {task list} contacts {address book} notes {notebook} other {collection}} can delete it.",
     "collectionItemsPartlyDeleted": "Deleted {deleted} of {total} {kind, select, calendar {events} tasks {tasks} contacts {contacts} notes {notes} other {items}}. Please try again to delete the rest.",
     "collectionItemsDeleteFailed": "Failed to delete {kind, select, calendar {events} tasks {tasks} contacts {contacts} notes {notes} other {items}}. Please try again.",
+    "itemMoveUnconfirmed": "Move not confirmed: the {kind, select, calendar {event may be in both calendars} tasks {task may be in both task lists} contacts {contact may be in both address books} notes {note may be in both notebooks} other {item may be in both collections}}. Check after the next sync.",
     "noteSaveFailed": "Note not saved: the server did not confirm the change. Your text is still here.",
     "noteSaveOfflineFailed": "Note not saved on this device: this browser could not keep the change here to sync it later. Your text is still here.",
     "noteDeleteFailed": "Note not deleted: the delete could not be completed. The note is still in your list.",

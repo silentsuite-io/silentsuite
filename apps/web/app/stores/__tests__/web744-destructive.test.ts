@@ -560,7 +560,7 @@ describe('#744 destructive note and contact paths delete only what this context 
     await replay((queued, checkpoint) => useEtebaseStore.getState().replayQueuedMutation(queued, guard, checkpoint), guard)
   }
 
-  it('#744 takes back a moved copy at its own revision when the source delete cannot be admitted', async () => {
+  it('#744 keeps a moved copy when the source delete loses its connection and cannot be admitted', async () => {
     const { account, collection, item } = await shownNotes()
     const target = await addNotebook(account)
     // An owed reconciliation: the source delete may never be admitted offline.
@@ -576,12 +576,14 @@ describe('#744 destructive note and contact paths delete only what this context 
     const [copy] = await copiesIn(account, target)
     await replayAll()
 
-    // 744 wired boundary
-    expect(await serverState(account, target, copy.uid)).toBe('deleted')
+    // 744 wired boundary. The lost connection may have come after the server applied the delete, so
+    // the copy is not taken back: a duplicate is possible here, a lost note is not.
+    expect(await serverState(account, target, copy.uid)).toBe(BASE_BODY)
 
     expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
     expect(useNoteStore.getState().notes.map((note) => note.id)).toEqual([item.uid])
     expect(await getAll(queueGuard())).toEqual([])
+    expect(toastMock.showErrorToast.mock.calls).toEqual([['Move not confirmed: the note may be in both notebooks. Check after the next sync.']])
   })
 
   it('#744 takes back a moved copy later when the source changed and the rollback cannot reach the server', async () => {

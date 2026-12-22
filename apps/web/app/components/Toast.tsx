@@ -77,6 +77,7 @@ const STORE_MESSAGE_PATTERNS: [RegExp, string, string[]][] = [
   [new RegExp(`^Only an admin of this shared ${COLLECTION} can delete it\\.$`), 'collectionDeleteAdminOnly', ['kind']],
   [new RegExp(`^Deleted (\\d+) of (\\d+) ${ITEMS}\\. Please try again to delete the rest\\.$`), 'collectionItemsPartlyDeleted', ['deleted', 'total', 'kind']],
   [new RegExp(`^Failed to delete ${ITEMS}\\. Please try again\\.$`), 'collectionItemsDeleteFailed', ['kind']],
+  [new RegExp(`^Move not confirmed: the (?:event|task|contact|note) may be in both ${COLLECTION}s\\. Check after the next sync\\.$`), 'itemMoveUnconfirmed', ['kind']],
 ]
 
 function translateStoreMessage(message: string, t: (key: string, values?: Record<string, string | number>) => string): string {

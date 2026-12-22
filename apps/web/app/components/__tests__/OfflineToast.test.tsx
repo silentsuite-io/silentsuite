@@ -12,7 +12,7 @@ vi.mock('@/app/lib/offline-queue', () => ({
 }))
 
 import { OfflineToast } from '../OfflineToast'
-import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
+import { quietOfflineToastFor, quietOfflineToastForDelete } from '@/app/lib/offline-save-notice'
 
 const TOAST = 'Saved offline, will sync when connected'
 
@@ -90,6 +90,31 @@ describe('OfflineToast', () => {
 
     second()
     enqueued({ type: 'sealed-update', collectionType: 'notes', itemUid: 'note-1' })
+    expect(screen.getByRole('status')).toHaveTextContent(TOAST)
+  })
+
+  it('stays quiet only for a delete of an item claimed for its delete, while it is', () => {
+    renderWithIntl(<OfflineToast />)
+    const release = quietOfflineToastForDelete('notes', 'note-1')
+
+    enqueued({ type: 'delete', collectionType: 'notes', itemUid: 'note-1' })
+    expect(screen.queryByText(TOAST)).toBeNull()
+
+    // An edit of this note, a delete of another, or the same id in another list: shown.
+    for (const entry of [
+      { type: 'sealed-update', collectionType: 'notes', itemUid: 'note-1' },
+      { type: 'update', collectionType: 'notes', itemUid: 'note-1' },
+      { type: 'delete', collectionType: 'notes', itemUid: 'note-2' },
+      { type: 'delete', collectionType: 'calendar', itemUid: 'note-1' },
+    ] satisfies EnqueuedEntry[]) {
+      enqueued(entry)
+      expect(screen.getByRole('status')).toHaveTextContent(TOAST)
+      toastRunsOut()
+    }
+
+    release()
+    release()
+    enqueued({ type: 'delete', collectionType: 'notes', itemUid: 'note-1' })
     expect(screen.getByRole('status')).toHaveTextContent(TOAST)
   })
 })
