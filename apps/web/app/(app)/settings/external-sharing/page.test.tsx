@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { ExternalSharingPublisher } from '@/app/lib/outbound-caldav/mount'
-import { ExternalSharingLink, ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
+import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 import { useOutboundStatusStore } from '@/app/lib/outbound-caldav/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -531,6 +531,22 @@ it('offers each kind of collection and shows notebooks only when Notes is on', a
   expect(screen.getByRole('group', { name: 'Notebooks' })).toBeInTheDocument()
 })
 
+it('lists collections shared with this account but leaves sharing them to their owner', async () => {
+  useMixedCollections()
+  const { collections } = useEtebaseStore.getState()
+  useEtebaseStore.setState({ collections: { ...collections, calendar: [...collections.calendar,
+    { uid: 'team', accessLevel: 2, getMeta: () => ({ name: 'Team' }) },
+    { uid: 'team-admin', accessLevel: 1, getMeta: () => ({ name: 'Team admin' }) },
+  ] } } as never)
+  mixedFetch()
+  await openForm()
+  const calendars = screen.getByRole('group', { name: 'Calendars' })
+  for (const name of ['Team', 'Team admin']) {
+    expect(within(calendars).getByRole('checkbox', { name: `${name} · Only the owner can share this` })).toBeDisabled()
+  }
+  expect(within(calendars).getByRole('checkbox', { name: 'cal-a' })).toBeEnabled()
+})
+
 it('limits scheduling access to calendars', async () => {
   useMixedCollections()
   mixedFetch()
@@ -706,8 +722,10 @@ it('tells the owner to recreate a share whose collections no longer match the ap
 it('names the new settings copy and the sharing page link', async () => {
   mixedFetch()
   localStorage.setItem(preference, 'on')
-  render(<><ExternalSharingPublisher /><ExternalSharingLink /><ExternalSharingPage /></>)
-  expect(await screen.findByRole('link', { name: 'Manage external shares' })).toHaveAttribute('href', '/settings/external-sharing')
+  render(<><ExternalSharingPublisher /><ExternalSharingPage /></>)
+  const tabs = await screen.findByRole('navigation', { name: 'Sharing with' })
+  expect(within(tabs).getByRole('link', { name: 'Apps and AI agents' })).toHaveAttribute('aria-current', 'page')
+  expect(within(tabs).getByRole('link', { name: 'SilentSuite users' })).toHaveAttribute('href', '/settings/sharing')
   expect(screen.getByRole('heading', { name: 'External sharing', level: 2 })).toBeInTheDocument()
   expect(screen.getByText('To sync changes, keep a signed-in web tab online with External sharing enabled, or turn it on in the Bridge.')).toBeInTheDocument()
 })
