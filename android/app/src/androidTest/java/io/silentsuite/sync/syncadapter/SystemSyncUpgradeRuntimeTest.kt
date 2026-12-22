@@ -195,6 +195,9 @@ class SystemSyncUpgradeRuntimeTest {
         try {
             val after = requireNotNull(policy.read(account, generation))
             assertEquals(Mode.WEB_ONLY, after.types.getValue(Type.CALENDAR).mode)
+            assertFalse(after.types.getValue(Type.CALENDAR).webFromSetup)
+            assertEquals(Mode.BOTH, after.types.getValue(Type.CONTACTS).mode)
+            assertEquals(Mode.BOTH, after.types.getValue(Type.TASKS).mode)
             assertFalse(after.types.getValue(Type.CALENDAR).manual)
             assertEquals(3600L, after.interval)
             assertFalse(account in WidgetSettings.access(context).accounts)
@@ -204,7 +207,10 @@ class SystemSyncUpgradeRuntimeTest {
             assertEquals(Result.APPLIED, policy.setMode(account, generation, Type.CALENDAR, Mode.BOTH))
             assertTrue(ContentResolver.getSyncAutomatically(account, CalendarContract.AUTHORITY))
             assertFalse(ContentResolver.getMasterSyncAutomatically())
-            assertTrue(requireNotNull(policy.read(account, generation)).types.getValue(Type.CALENDAR).manual)
+            val restored = requireNotNull(policy.read(account, generation))
+            assertTrue(restored.readable)
+            assertTrue(restored.types.getValue(Type.CALENDAR).manual)
+            assertTrue(restored.types.values.all { it.mode == Mode.BOTH })
             // The product's system sync observer restores the retained interval.
             ContentResolver.setMasterSyncAutomatically(true)
             awaitSystemSync("Android to restore the calendar's one-hour schedule") {

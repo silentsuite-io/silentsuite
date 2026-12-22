@@ -185,6 +185,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
 }
 
 dependencies {
+    debugImplementation project(":agenda-preview")
     def androidX = rootProject.ext.androidXVersions
 
     implementation "org.jetbrains.kotlin:kotlin-stdlib:$kotlin_version"
