@@ -69,11 +69,11 @@ export class OfflineResume {
     return settings.hydrated && settings.notesAccounts.includes(this.access.profile)
   }
 
-  async read(domain: string) {
+  async read(domain: string, forDisplay = false) {
     // A transient IDB or pin read must not immediately force a full listing.
     for (let attempt = 0; attempt < 2 && this.allowed(domain); attempt++) {
       try {
-        const { revision, snapshot } = await readOfflineSnapshot(this.access, this.account, domain)
+        const { revision, snapshot } = await readOfflineSnapshot(this.access, this.account, domain, forDisplay)
         if (!this.allowed(domain)) return
         if (!snapshot && revision && !attempt) continue
         if (snapshot) this.members.set(domain, new Set(snapshot.collections.map(c => c.collection.uid)))

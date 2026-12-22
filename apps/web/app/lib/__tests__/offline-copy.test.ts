@@ -727,11 +727,27 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
     }
     return items
   })
+  let expiredReader: (() => Promise<unknown>) | undefined
   const open = () => store.getState().initialize({
     onEngineReady: () => {},
-    onDomainLoaded: async event => {
+    onDomainLoaded: async (event, readLocalItems) => {
       if (event.status !== 'loaded') return false
-      const shown = await store.getState().fetchAllItems(event.type, getAccountEpoch(), true)
+      const state = store.getState()
+      const probe = event.local && !measure && event.type === 'calendar'
+        ? state.itemCache.values().next().value : undefined
+      const content = probe && vi.spyOn(probe, 'getContent')
+      const meta = probe && vi.spyOn(probe, 'getMeta')
+      const shown = readLocalItems ? await readLocalItems() : await state.fetchAllItems(event.type, getAccountEpoch(), true)
+      if (probe) {
+        expect(content).not.toHaveBeenCalled()
+        expect(meta).not.toHaveBeenCalled()
+        expect(await readLocalItems!()).toEqual(shown)
+        expect(content).toHaveBeenCalledOnce()
+        expect(meta).toHaveBeenCalledOnce()
+        content.mockRestore()
+        meta.mockRestore()
+        expiredReader = readLocalItems
+      }
       if (shown.length) first ??= sample()
       return true
     },
@@ -772,6 +788,11 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
       begin()
       await open()
       report(offline ? 'offline' : 'unchanged')
+      if (!measure) {
+        expect(expiredReader).toBeDefined()
+        expect(() => expiredReader!()).toThrow()
+        expiredReader = undefined
+      }
       expect(first).toMatchObject({ requests: 0 })
       expect(bodies).toBe(0)
       expect([...store.getState().itemCache.keys()].sort()).toEqual(before)

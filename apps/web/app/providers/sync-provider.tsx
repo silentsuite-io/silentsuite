@@ -13,7 +13,7 @@ import { logger } from '@/app/lib/logger'
 import { parseRemoteItems } from '@/app/lib/parse-remote-items'
 import { androidDomainVisible, captureAndroidNotesAccess } from '@/app/lib/android-presentation'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
-import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useEtebaseStore, type ReadLocalItems } from '@/app/stores/use-etebase-store'
 import { useNotesEnabled } from '@/app/hooks/use-notes-enabled'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
@@ -218,8 +218,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
             unsubChange = wireChangeHandler(engine)
             unsubStatus = engine.onStatusChange((status: SyncStatus, restored?: boolean) => publishEngineStatus(status, restored))
           },
-          onDomainLoaded: async (event) => {
-            const applied = await loadDomainIntoStore(event.type, event.local?.current)
+          onDomainLoaded: async (event, readLocalItems) => {
+            const applied = await loadDomainIntoStore(event.type, event.local?.current, false, readLocalItems)
             if (applied && event.local?.current()) {
               oldestLocal = Math.min(oldestLocal, event.local.syncedAt)
               setLastSynced(new Date(oldestLocal))
@@ -314,15 +314,17 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
      * Only replaces the store when that domain is 'loaded' -- a failed/unknown
      * domain (Slice 4) keeps its existing store contents untouched.
      */
-    async function loadDomainIntoStore(type: VisibleDomain, current?: () => boolean, partial = false) {
+    async function loadDomainIntoStore(type: VisibleDomain, current?: () => boolean, partial = false, readLocalItems?: ReadLocalItems) {
       const notesAccess = captureAndroidNotesAccess(type)
       const startedAt = nowMs()
       const applyStartedAt = Date.now()
       try {
         const state = useEtebaseStore.getState()
-        const items = state.offlineReplayBlocked === undefined
-          ? await state.fetchAllItems(type, accountEpoch)
-          : await state.fetchAllItems(type, accountEpoch, true)
+        const items = readLocalItems
+          ? await readLocalItems()
+          : state.offlineReplayBlocked === undefined
+            ? await state.fetchAllItems(type, accountEpoch)
+            : await state.fetchAllItems(type, accountEpoch, true)
         assertCurrentAccountEpoch(accountEpoch)
         let domainItemCount = 0
         let applied = false

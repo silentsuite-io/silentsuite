@@ -53,7 +53,7 @@ import {
   ReplayNotConfirmedError,
 } from '@/app/lib/offline-queue'
 import type { OfflineResume } from '@/app/lib/offline-resume'
-import type { AcceptedCollection } from '@/app/lib/offline-copy'
+import type { AcceptedCollection, VerifiedItems } from '@/app/lib/offline-copy'
 import { offlineGeneration } from '@/app/lib/offline-generation'
 import { secureGet } from '@/app/lib/secure-storage'
 import { bindSessionAccount, installSessionRenewal } from '@/app/lib/session-renewal'
@@ -183,6 +183,8 @@ export interface InitialDomainLoadEvent {
   local?: { syncedAt: number; current: () => boolean }
 }
 
+export type ReadLocalItems = () => Promise<CachedContentItem[]>
+
 export interface InitializeOptions {
   firstDomain?: InitialVisibleDomainKey
   isActive?: () => boolean
@@ -192,7 +194,7 @@ export interface InitializeOptions {
    * state and the store's maps + domainLoadState have been published. Lets a
    * fast domain (calendar) paint before slower domains finish enumerating.
    */
-  onDomainLoaded?: (event: InitialDomainLoadEvent) => boolean | void | Promise<boolean | void>
+  onDomainLoaded?: (event: InitialDomainLoadEvent, readLocalItems?: ReadLocalItems) => boolean | void | Promise<boolean | void>
   onSuccessfulPoll?: () => void
 }
 
@@ -3974,7 +3976,7 @@ interface EtebaseActions {
   /**
    * Fetch all items from the local cache for a collection type.
    */
-  fetchAllItems: (type: CollectionTypeKey, accountEpoch?: number, display?: boolean, report?: { unreadable: number }) => Promise<CachedContentItem[]>
+  fetchAllItems: (type: CollectionTypeKey, accountEpoch?: number, display?: boolean, report?: { unreadable: number }, verified?: VerifiedItems) => Promise<CachedContentItem[]>
 
   /**
    * Re-fetch all items from the Etebase server for a collection type.
@@ -4249,7 +4251,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           attachOfflineCopy(session, offline)
           for (const [key, domain] of loadOrder) {
             if (!offline.allowed(domain) || !androidDomainVisible(key)) continue
-            const snapshot = await offline.read(domain)
+            const snapshot = await offline.read(domain, !!options?.onDomainLoaded)
             assertSession()
             if (!snapshot || !offline.allowed(domain)) continue
             const maps = {
@@ -4283,10 +4285,23 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
               if (key === 'calendar') set({ applyingInitialCalendar: false })
               continue
             }
-            const applied = await options?.onDomainLoaded?.({
-              type: key, status: 'loaded', itemCount: maps.itemCache.size, pageCount: 0,
-              collectionCount: localCollections.length, local: { syncedAt: snapshot.syncedAt, current },
-            })
+            // Keep plaintext out of the store and the aggregate event. Only this
+            // callback may consume the verified bytes, even if it retains the reader.
+            let verified = snapshot.verified
+            let applied
+            try {
+              applied = await options?.onDomainLoaded?.({
+                type: key, status: 'loaded', itemCount: maps.itemCache.size, pageCount: 0,
+                collectionCount: localCollections.length, local: { syncedAt: snapshot.syncedAt, current },
+              }, () => {
+                assertSession()
+                if (!verified || !current()) throw new AccountBoundaryChangedError()
+                return get().fetchAllItems(key, accountEpoch, true, undefined, verified)
+              })
+            } finally {
+              verified?.clear()
+              verified = undefined
+            }
             assertSession()
             if (key === 'calendar') set({ applyingInitialCalendar: false })
             if (!current()) continue
@@ -6910,7 +6925,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  fetchAllItems: async (type: CollectionTypeKey, accountEpoch = getAccountEpoch(), display = false, report?: { unreadable: number }) => {
+  fetchAllItems: async (type: CollectionTypeKey, accountEpoch = getAccountEpoch(), display = false, report?: { unreadable: number }, verified?: VerifiedItems) => {
     assertCurrentAccountEpoch(accountEpoch)
     const notesAccess = captureAndroidNotesAccess(type)
     if (!notesAccess() || !androidDomainVisible(type)) return []
@@ -6923,12 +6938,15 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       if (!notesAccess()) return []
       if (itemTypeMap.get(uid) !== type) continue
       try {
-        const content = await item.getContent()
+        const saved = verified?.get(item)
+        if (saved) verified?.delete(item)
+        const reusable = saved && savedRevisionOf(item) === saved.etag
+        const content = reusable ? saved.content : await item.getContent()
         assertCurrentAccountEpoch(accountEpoch)
         const contentStr = typeof content === 'string' ? content : new TextDecoder().decode(content)
         const collectionUid = itemCollectionMap.get(uid)
         // Content and revision come from the same SDK item.
-        if (collectionUid) results.push({ uid, content: contentStr, collectionUid, meta: itemMetaOf(item), revision: savedRevisionOf(item) })
+        if (collectionUid) results.push({ uid, content: contentStr, collectionUid, meta: reusable ? saved.meta : itemMetaOf(item), revision: savedRevisionOf(item) })
       } catch (err) {
         if (err instanceof AccountBoundaryChangedError || !isCurrentAccountEpoch(accountEpoch)) throw new AccountBoundaryChangedError()
         // Skip items that fail to decode

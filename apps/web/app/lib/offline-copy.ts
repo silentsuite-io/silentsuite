@@ -126,19 +126,23 @@ async function verify(value: Collection | Item, expected: Ref) {
   check(value.uid === expected.uid && value.etag === expected.etag && value.verify())
   const item = 'item' in value ? value.item : value
   check(item.encryptedItem.lastEtag === value.etag && !item.isMissingContent)
-  value.getMeta()
+  const meta = value.getMeta()
   // SDK verification alone authenticates metadata, not every content chunk.
-  await value.getContent()
+  const content = await value.getContent()
+  return { etag: expected.etag, meta, content }
 }
 
+export type VerifiedItems = Map<Item, Awaited<ReturnType<typeof verify>>>
+
 export interface OfflineSnapshot {
+  verified?: VerifiedItems
   syncedAt: number
   collections: { collection: Collection; items: Item[]; cursor: string | null }[]
 }
 
 /** A missing or unreadable snapshot requires a full refresh at this revision. */
 export async function readOfflineSnapshot(
-  access: OfflineAccess, account: Account, domain: string,
+  access: OfflineAccess, account: Account, domain: string, forDisplay = false,
 ): Promise<{ revision: string | null; snapshot: OfflineSnapshot | null }> {
   const slot = await slotFor(access, domain)
   const head = await headFor(access, slot)
@@ -159,6 +163,7 @@ export async function readOfflineSnapshot(
     })
     const open = (r: Ref) => access.open('record/' + r.row, reads.get(r.row)!.result)
     const manager = account.getCollectionManager()
+    const verified: VerifiedItems | undefined = forDisplay ? new Map() : undefined
     const collections: OfflineSnapshot['collections'] = []
     for (const c of saved.collections) {
       const collection = manager.cacheLoad(await open(c))
@@ -173,13 +178,14 @@ export async function readOfflineSnapshot(
       for (const r of c.items) {
         const item = items.cacheLoad(await open(r))
         check(!item.isDeleted && item.collectionUid === c.uid)
-        await verify(item, r)
+        const decoded = await verify(item, r)
+        verified?.set(item, decoded)
         target.items.push(item)
       }
     }
     check((await headFor(access, slot))?.revision === revision)
     active(access)
-    return { revision, snapshot: { syncedAt: saved.syncedAt, collections } }
+    return { revision, snapshot: { syncedAt: saved.syncedAt, collections, verified } }
   } catch {
     active(access)
     return { revision, snapshot: null }
