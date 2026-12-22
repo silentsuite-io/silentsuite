@@ -290,6 +290,9 @@ export default function ExportPage() {
   const unloadedDomains = shownDomains.filter(
     (domain) => domainStatus[domain] !== 'loaded' || awaitingStore(domain),
   )
+  // Notes that have not loaded have no count to show: "0 notes" would read as an empty account.
+  const notesLoading = domainStatus.notes === 'unknown' && initializing
+  const notesLoaded = !unloadedDomains.includes('notes')
 
   const [selectedCalendarId, setSelectedCalendarId] = useState(ALL_COLLECTIONS)
   const [selectedTaskListId, setSelectedTaskListId] = useState(ALL_COLLECTIONS)
@@ -539,7 +542,7 @@ export default function ExportPage() {
       </p>
 
       {unloadedDomains.length > 0 && (
-        <div role="status" className="space-y-1 text-sm text-amber-600 dark:text-amber-400">
+        <div role="status" className="space-y-1 text-sm text-amber-800 dark:text-amber-300">
           {unloadedDomains.map((domain) => (
             <p key={domain}>
               {(domainStatus[domain] === 'unknown' && initializing) || awaitingStore(domain)
@@ -674,17 +677,22 @@ export default function ExportPage() {
               className="w-full sm:w-auto"
               disabled={filteredNoteCount === 0 || isExportingAll || isExportingNotes || unloadedDomains.includes('notes')}
               onClick={exportNotes}
-              aria-busy={isExportingNotes}
+              aria-busy={isExportingNotes || notesLoading}
             >
               {isExportingNotes ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   {t('preparingNotes')}
                 </>
+              ) : notesLoading ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  {t('loadingNotes')}
+                </>
               ) : (
                 <>
                   <Download className="mr-2 h-4 w-4" />
-                  {t('exportNotes', { count: filteredNoteCount })}
+                  {notesLoaded ? t('exportNotes', { count: filteredNoteCount }) : t('exportNotesNoCount')}
                 </>
               )}
             </Button>

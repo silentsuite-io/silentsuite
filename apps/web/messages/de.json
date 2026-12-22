@@ -378,6 +378,8 @@
     "notebookFallback": "Notizbuch",
     "exportNotes": "Notizen exportieren ({count, plural, one {# Notiz} other {# Notizen}})",
     "preparingNotes": "Notizen werden vorbereitet…",
+    "loadingNotes": "Notizen werden geladen…",
+    "exportNotesNoCount": "Notizen exportieren",
     "notesFormat": "Gespeichert als .zip mit einem Ordner pro Notizbuch und einer Markdown-Datei (.md) pro Notiz.",
     "notesWaitingToSync": "Notizen werden so exportiert, wie der Server sie hat. Eine Notizänderung, die auf diesem Gerät noch auf die Synchronisierung wartet, ist daher nicht enthalten.",
     "notesLeftOut": "{count, plural, one {# Notiz konnte auf diesem Gerät nicht gelesen werden und fehlt im Export.} other {# Notizen konnten auf diesem Gerät nicht gelesen werden und fehlen im Export.}}",

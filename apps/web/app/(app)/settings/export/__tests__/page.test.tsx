@@ -11,6 +11,9 @@ import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import JSZip from 'jszip'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import ExportPage from '../page'
+import resolveConfig from 'tailwindcss/resolveConfig'
+import tailwindConfig from '@/tailwind.config'
+import { ORIGINAL_STATES, contrast, hexRgb, resolveTokens, tokenRgb } from '@/app/__tests__/theme-tokens'
 import { vEventToImportEvent } from '@/app/components/import/import-mappers'
 import { expandEventsForRange } from '@/app/(app)/calendar/lib/calendar-grid-events'
 
@@ -1320,14 +1323,100 @@ describe('ExportPage Notes export', () => {
     expect(button(/Export Calendar/)).not.toBeDisabled()
   })
 
-  it('says Notes are still loading while initialization runs', () => {
+  it('says Notes are still loading while initialization runs, never as zero notes', () => {
     addNotebook('nb1', 'Work')
     etebaseMock.state.isInitialized = false
     etebaseMock.state.domainLoadState.notes = 'unknown'
     render(<ExportPage />)
 
-    expect(button(/Export Notes/)).toBeDisabled()
+    const notesButton = button(/Loading notes/)
+    expect(notesButton).toBeDisabled()
+    expect(notesButton).toHaveAttribute('aria-busy', 'true')
+    expect(notesButton.querySelector('svg.animate-spin')).not.toBeNull()
+    expect(notesButton.textContent).toBe('Loading notes…')
+    expect(screen.queryByText(/\(0 notes\)/)).toBeNull()
+    expect(screen.queryByText(/Export Notes/)).toBeNull()
     expect(statusText()).toMatch(/Notes is still loading/)
+  })
+
+  it('shows the real count once Notes has loaded, after the loading label', () => {
+    addNotebook('nb1', 'Work')
+    addNote('n1', 'nb1', noteItem('A', { name: 'A' }))
+    addNote('n2', 'nb1', noteItem('B', { name: 'B' }))
+    etebaseMock.state.isInitialized = false
+    etebaseMock.state.domainLoadState.notes = 'unknown'
+    const { rerender } = render(<ExportPage />)
+    expect(button(/Loading notes/)).toBeDisabled()
+
+    etebaseMock.state.isInitialized = true
+    etebaseMock.state.domainLoadState.notes = 'loaded'
+    rerender(<ExportPage />)
+
+    expect(button(/Export Notes/).textContent).toBe('Export Notes (2 notes)')
+    expect(button(/Export Notes/)).not.toBeDisabled()
+    expect(screen.queryByText(/Loading notes/)).toBeNull()
+  })
+
+  it('still reads zero notes after Notes has loaded with none', () => {
+    addNotebook('nb1', 'Empty')
+    etebaseMock.state.domainLoadState.notes = 'loaded'
+    render(<ExportPage />)
+
+    expect(button(/Export Notes/).textContent).toBe('Export Notes (0 notes)')
+    expect(button(/Export Notes/)).toBeDisabled()
+    expect(screen.queryByText(/Loading notes/)).toBeNull()
+  })
+
+  it('shows no count and no spinner when Notes failed to load', () => {
+    addNotebook('nb1', 'Work')
+    etebaseMock.state.domainLoadState.notes = 'failed'
+    render(<ExportPage />)
+
+    const notesButton = button(/Export Notes/)
+    expect(notesButton.textContent).toBe('Export Notes')
+    expect(notesButton).toBeDisabled()
+    expect(notesButton.querySelector('svg.animate-spin')).toBeNull()
+    expect(screen.queryByText(/\(0 notes\)/)).toBeNull()
+    expect(statusText()).toMatch(/Notes didn't finish loading/)
+  })
+
+  it('shows no count and no spinner when Notes never loaded and initialization has ended', () => {
+    addNotebook('nb1', 'Work')
+    etebaseMock.state.isInitialized = true
+    etebaseMock.state.domainLoadState.notes = 'unknown'
+    render(<ExportPage />)
+
+    const notesButton = button(/Export Notes/)
+    expect(notesButton.textContent).toBe('Export Notes')
+    expect(notesButton).toBeDisabled()
+    expect(notesButton.querySelector('svg.animate-spin')).toBeNull()
+    expect(statusText()).toMatch(/Notes didn't finish loading/)
+  })
+
+  it('does not change the other rows while they load', () => {
+    etebaseMock.state.isInitialized = false
+    etebaseMock.state.domainLoadState.calendar = 'unknown'
+    render(<ExportPage />)
+
+    expect(button(/Export Calendar/).textContent).toMatch(/^Export Calendar \(\d+ events?\)$/)
+  })
+
+  it.each(ORIGINAL_STATES)('draws the loading notice at 4.5:1 or better ($dark dark)', (state) => {
+    addNotebook('nb1', 'Work')
+    etebaseMock.state.isInitialized = false
+    etebaseMock.state.domainLoadState.notes = 'unknown'
+    render(<ExportPage />)
+
+    const classes = screen.getByRole('status').className.split(/\s+/)
+    const utility = classes.find((cls) => (state.dark ? cls.startsWith('dark:text-amber-') : cls.startsWith('text-amber-')))
+    expect(utility).toBeDefined()
+    const shade = /amber-(\d+)$/.exec(utility!)![1]!
+    const amber = (resolveConfig(tailwindConfig).theme.colors as unknown as Record<string, Record<string, string>>).amber!
+    const text = hexRgb(amber[shade]!)
+    const tokens = resolveTokens(state)
+    for (const surface of ['background', 'surface']) {
+      expect(contrast(text, tokenRgb(tokens, surface))).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   it('refuses in the click handlers when Notes stop being loaded after render', async () => {

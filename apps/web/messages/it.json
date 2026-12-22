@@ -378,6 +378,8 @@
     "notebookFallback": "Blocco appunti",
     "exportNotes": "Esporta note ({count, plural, one {# nota} other {# note}})",
     "preparingNotes": "Preparazione delle note…",
+    "loadingNotes": "Caricamento delle note…",
+    "exportNotesNoCount": "Esporta note",
     "notesFormat": "Salvate in un file .zip con una cartella per ogni blocco appunti e un file Markdown (.md) per ogni nota.",
     "notesWaitingToSync": "Le note vengono esportate come sono sul server, quindi una modifica a una nota ancora in attesa di sincronizzazione su questo dispositivo non è inclusa.",
     "notesLeftOut": "{count, plural, one {# nota non è leggibile su questo dispositivo ed è stata esclusa dall'esportazione.} other {# note non sono leggibili su questo dispositivo e sono state escluse dall'esportazione.}}",
