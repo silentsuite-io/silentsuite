@@ -17,6 +17,7 @@ export function ThemeToggle() {
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const itemsRef = useRef<(HTMLButtonElement | null)[]>([])
 
   useEffect(() => setMounted(true), [])
@@ -55,6 +56,7 @@ export function ThemeToggle() {
       items[items.length - 1]?.focus()
     } else if (e.key === 'Escape') {
       e.preventDefault()
+      triggerRef.current?.focus()
       setOpen(false)
     }
   }
@@ -70,6 +72,9 @@ export function ThemeToggle() {
   return (
     <div ref={ref} className="relative">
       <button
+        ref={triggerRef}
+        // Keep a pointer click on the trigger from closing on blur and reopening on click.
+        onMouseDown={(event) => { if (open) event.preventDefault() }}
         onClick={() => setOpen(!open)}
         className="rounded-md p-2 min-h-[44px] min-w-[44px] md:min-h-0 md:min-w-0 flex items-center justify-center hover:bg-[rgb(var(--surface))] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 transition-colors"
         aria-label={t('toggleTheme')}
@@ -85,6 +90,9 @@ export function ThemeToggle() {
           role="menu"
           aria-label={t('themeOptions')}
           onKeyDown={handleMenuKeyDown}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+          }}
         >
           {options.map(({ value, label, icon: Icon }, i) => (
             <button

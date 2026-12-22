@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { renderWithIntl as render } from '@/src/__tests__/render-with-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MiniCalendar } from '../MiniCalendar'
@@ -353,4 +353,32 @@ describe('MiniCalendar day and week DURATION occurrences across DST (WEB-03 foll
       usePreferencesStore.setState({ firstDayOfWeek })
     }
   })
+})
+
+it('offers a single Tab stop among the 42 mini calendar days', () => {
+  render(<MiniCalendar />)
+  const buttons = screen.getAllByRole('button')
+  expect(buttons).toHaveLength(44)
+  expect(buttons.slice(2).filter(day => day.tabIndex === 0)).toHaveLength(1)
+})
+
+it('moves by day and week without selecting until activation', () => {
+  const { calendarState } = storeMock
+  calendarState.currentDate = new Date(2026, 4, 25)
+  calendarState.setCurrentDate.mockClear()
+  render(<MiniCalendar />)
+  const days = screen.getAllByRole('button').slice(2)
+  const selected = days.findIndex(day => day.tabIndex === 0)
+  expect(days[selected]).toHaveTextContent('25')
+  let index = selected
+  for (const [key, delta] of [['ArrowRight', 1], ['ArrowUp', -7], ['ArrowLeft', -1], ['ArrowDown', 7]] as const) {
+    fireEvent.keyDown(days[index]!, { key })
+    index += delta
+    expect(days[index]).toHaveFocus()
+    expect(days.filter(day => day.tabIndex === 0)).toEqual([days[index]])
+  }
+  expect(calendarState.setCurrentDate).not.toHaveBeenCalled()
+  fireEvent.keyDown(days[index]!, { key: 'ArrowRight' })
+  fireEvent.click(days[index + 1]!)
+  expect(calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2026, 4, 26))
 })

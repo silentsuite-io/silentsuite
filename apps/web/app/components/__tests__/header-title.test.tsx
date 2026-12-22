@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { NextIntlClientProvider } from 'next-intl'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import en from '@/messages/en.json'
@@ -12,7 +12,6 @@ vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
   get isAndroidBundle() { return nav.android },
 }))
-vi.mock('@/app/components/theme-toggle', () => ({ ThemeToggle: () => null }))
 vi.mock('@/app/components/SyncIndicator', () => ({ SyncIndicator: () => null }))
 vi.mock('@/app/components/SignOutDialog', () => ({ SignOutDialog: () => null }))
 vi.mock('@/app/stores/use-auth-store', () => ({ useAuthStore: (select?: (state: object) => unknown) => {
@@ -129,5 +128,34 @@ describe('Header route title', () => {
     fireEvent.click(screen.getByRole('button', { name: 'User menu' }))
     expect(screen.getByRole('menuitem', { name: 'Sign out' })).toBeVisible()
     expect(screen.queryByRole('link', { name: 'Account settings' })).toBeNull()
+  })
+})
+
+describe.each(['Toggle theme', 'User menu'])('%s keyboard dismissal', (name) => {
+  async function openMenu() {
+    renderHeader('en')
+    const button = screen.getByRole('button', { name })
+    button.focus()
+    fireEvent.click(button)
+    const first = screen.getAllByRole('menuitem')[0]!
+    await waitFor(() => expect(first).toHaveFocus())
+    return { button, first }
+  }
+
+  it('closes on Escape and returns focus to the button', async () => {
+    const { button, first } = await openMenu()
+    fireEvent.keyDown(first, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(button).toHaveFocus()
+  })
+
+  it('closes when Tab moves focus out of the menu', async () => {
+    const { first } = await openMenu()
+    const next = render(<button>Next control</button>).getByText('Next control')
+    expect(fireEvent.keyDown(first, { key: 'Tab' })).toBe(true)
+    // jsdom does not perform native Tab traversal.
+    act(() => next.focus())
+    expect(next).toHaveFocus()
+    expect(screen.queryByRole('menu')).toBeNull()
   })
 })

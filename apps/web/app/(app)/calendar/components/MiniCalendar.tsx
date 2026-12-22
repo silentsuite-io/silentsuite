@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { useTranslations } from 'next-intl'
@@ -100,6 +100,7 @@ export function MiniCalendar() {
   const events = useShownEventsOf(useCalendarStore((s) => s.events))
   const calendars = useShownCalendars()
 
+  const [focusedDay, setFocusedDay] = useState<number | null>(null)
   const today = useMemo(() => new Date(), [])
   const dateFormat = usePreferencesStore((s) => s.dateFormat)
   const firstDayOfWeek = usePreferencesStore((s) => s.firstDayOfWeek)
@@ -191,6 +192,16 @@ export function MiniCalendar() {
 
   const monthLabel = formatDate(new Date(miniYear, miniMonth), 'system', { month: 'long', year: 'numeric' })
 
+  function moveFocus(event: React.KeyboardEvent<HTMLButtonElement>, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }
+    const offset = offsets[event.key]
+    if (!offset) return
+    event.preventDefault()
+    const target = event.currentTarget.parentElement?.children[index + offset]
+    if (target instanceof HTMLButtonElement) target.focus()
+  }
+
   function navigateMiniMonth(offset: number) {
     setCurrentDate(new Date(miniYear, miniMonth + offset, 1))
   }
@@ -203,14 +214,14 @@ export function MiniCalendar() {
         <div className="flex gap-0.5">
           <button
             onClick={() => navigateMiniMonth(-1)}
-            className="rounded p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="flex h-6 w-6 items-center justify-center rounded text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             aria-label={t('previousMonth')}
           >
             <ChevronLeft className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={() => navigateMiniMonth(1)}
-            className="rounded p-0.5 text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="flex h-6 w-6 items-center justify-center rounded text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
             aria-label={t('nextMonth')}
           >
             <ChevronRight className="h-3.5 w-3.5" />
@@ -232,6 +243,10 @@ export function MiniCalendar() {
         {days.map((cell, i) => (
           <button
             key={i}
+            tabIndex={(focusedDay === null ? cell.isSelected : focusedDay === i) ? 0 : -1}
+            onFocus={() => setFocusedDay(i)}
+            onBlur={() => setFocusedDay(null)}
+            onKeyDown={(event) => moveFocus(event, i)}
             onClick={() => handleDayClick(cell.date)}
             aria-label={formatDayLabel(cell.date, dateFormat)}
             className={`relative flex h-7 w-full items-center justify-center rounded text-[11px] transition-colors duration-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
