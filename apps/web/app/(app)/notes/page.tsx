@@ -620,6 +620,8 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
             base: lineageRef.current.base,
             failed: refusedWith ?? 'error',
             copy: earlierCopy === 'running' ? undefined : earlierCopy,
+            // Its record can still be written there if a delete or sync removes the row meanwhile.
+            notebookId: note.notebookId,
           })
         }
       }
@@ -884,6 +886,7 @@ function NoteEditor({ note, canWrite, canCopy, notebookGone, notebookReadOnly, c
       draft: draftRef.current,
       base: lineageRef.current.base,
       failed: refusal ?? 'error',
+      notebookId: note.notebookId,
     }, picksCopyTarget ? chosenCopyTarget : undefined)
     onCopyStarted(running)
     void followCopy(running)

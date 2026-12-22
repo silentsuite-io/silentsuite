@@ -50,6 +50,8 @@ const STORE_MESSAGE_KEYS: Record<string, string> = {
   'Note not moved: some of its details could not be read. It stays in its notebook, unchanged.': 'noteMoveMetaUnreadable',
   'Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.': 'noteMoveSourceChanged',
   'Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.': 'noteMoveNotANote',
+  'Note not moved: its latest text is not saved yet.': 'noteMoveTextNotSaved',
+  'Note not deleted: its latest text is not saved yet.': 'noteDeleteTextNotSaved',
   'Notebook not created: the server did not confirm it.': 'notebookCreateFailed',
   'Failed to save note. Please try again.': 'noteSaveFailed',
   'Failed to delete note. Please try again.': 'noteDeleteFailed',

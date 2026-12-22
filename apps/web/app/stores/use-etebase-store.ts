@@ -833,16 +833,22 @@ async function isHeldRefusedTextRecord(
   return await openHeldRefusedTextRecord(outstanding, itemUid, guard, accountEpoch) !== null
 }
 
-/** The plaintext of a note's own held text record (isHeldRefusedTextRecord); null for anything else. */
+/**
+ * The plaintext of a note's own held text record (isHeldRefusedTextRecord); null for anything else.
+ * With `targetMissing`, a v2 note record replay held as 'target-missing' opens too (the held-record
+ * writer's in-place fallback only).
+ */
 async function openHeldRefusedTextRecord(
   outstanding: QueueEntry[],
   itemUid: string,
   guard: OfflineQueueAccountGuard,
   accountEpoch: number,
+  { targetMissing = false }: { targetMissing?: boolean } = {},
 ): Promise<string | null> {
   const record = outstanding[0]
   if (outstanding.length !== 1 || !record || record.type !== 'sealed-update' || !record.sealed) return null
-  if (!isHeldTextReason(record.held) || typeof record.rev !== 'number' || record.itemUid !== itemUid) return null
+  const held = isHeldTextReason(record.held) || (targetMissing && record.held === 'target-missing')
+  if (!held || typeof record.rev !== 'number' || record.itemUid !== itemUid) return null
   const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
   if (opened.kind !== 'opened') return null
   return parseSealedNotePayload(opened.plaintext)?.v === 2 ? opened.plaintext : null
@@ -875,8 +881,11 @@ export interface ReopenedHeldNote {
   mtime: number
   /** Only the base's revision and digest are stored; its text is not. */
   base: { revision: string | null; digest: string }
-  /** Refused, or failed otherwise. */
-  reason: HeldTextReason
+  /**
+   * Refused, or failed otherwise; 'target-missing' when replay found its note or notebook gone
+   * (after a Retry, or for an offline edit): a page takes that text in as refused.
+   */
+  reason: HeldTextReason | 'target-missing'
   copy?: SealedNoteCopy
 }
 
@@ -955,20 +964,26 @@ export async function writeHeldNoteRecord(
   // In place, the text goes only into a record that counts after this account's session end, while
   // that end's record is there (casStub's `newNoteText`): one left from before the end takes none.
   if (known) {
-    const updated = await casStub(known.id, known.rev, { sealed, held: reason }, guard, { newNoteText: true })
+    // A record held as 'target-missing' keeps that mark on every write, as in the fallback below.
+    // The write applies only at the revision read here, so the mark read is the one it replaces.
+    const atKnown = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id && entry.rev === known.rev)
+    assertGuard()
+    const mark = atKnown?.held === 'target-missing' ? 'target-missing' : reason
+    const updated = await casStub(known.id, known.rev, { sealed, held: mark }, guard, { newNoteText: true })
     assertGuard()
     if (updated) return { id: known.id, rev: known.rev + 1, payload: written }
     // The record moved on. The banner's Retry and replay holding it again change only how it is
     // held, so a record of this note that still opens to exactly what this page last wrote or
-    // opened is updated at its current revision. One that opens to anything else was written by
+    // opened is updated at its current revision, also when replay held it again as 'target-missing'
+    // (its note or notebook gone after a Retry). One that opens to anything else was written by
     // another tab of this browser since, with its own text or its own copy: it is never replaced
     // ('other-tab'). A record that is gone gets a new one below; one that still exists in any
     // other state, or cannot be compared, blocks the write.
     const current = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id)
     assertGuard()
     if (current) {
-      const opened = isHeldTextReason(current.held) && typeof current.rev === 'number'
-        ? await openHeldRefusedTextRecord([current], itemUid, guard, accountEpoch)
+      const opened = (isHeldTextReason(current.held) || current.held === 'target-missing') && typeof current.rev === 'number'
+        ? await openHeldRefusedTextRecord([current], itemUid, guard, accountEpoch, { targetMissing: true })
         : null
       assertGuard()
       if (opened === null) return 'blocked'
@@ -980,10 +995,36 @@ export async function writeHeldNoteRecord(
       }
       assertGuard()
       if (holds !== known.payload) return 'other-tab'
-      // A write landing since the read moves the revision on, so this update fails.
-      if (!await casStub(current.id, current.rev, { sealed, held: reason }, guard, { newNoteText: true })) return 'blocked'
+      // A write landing since the read moves the revision on, so this update fails. A record replay
+      // held as 'target-missing' keeps that mark: its note or notebook is gone, so after a reload its
+      // text reopens as refused text, not as failed text that would be saved to that note again.
+      const held = current.held === 'target-missing' ? 'target-missing' : reason
+      if (!await casStub(current.id, current.rev, { sealed, held }, guard, { newNoteText: true })) return 'blocked'
       assertGuard()
       return { id: current.id, rev: (current.rev as number) + 1, payload: written }
+    }
+  }
+  // This page knows no record, and the text was typed on queued text (no server revision): the
+  // note's one record may be that queued text, held and then converted into note text by another tab
+  // of this browser (openHeldNoteRecords) before this page's save went on as it. A record of the
+  // note's own held text that opens to exactly that text, with no prepared copy, is updated in place
+  // at the revision read, as a save replaces the queued text it was typed on, so the newer text is
+  // not left only in this page; a 'target-missing' mark stays. One that opens to any other text, or
+  // carries a copy, was stored by another tab: it is never replaced, and the insert below takes none.
+  if (!known && base.digestOnly === undefined && base.revision === null) {
+    const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+    assertGuard()
+    const opened = await openHeldRefusedTextRecord(outstanding, itemUid, guard, accountEpoch, { targetMissing: true })
+    assertGuard()
+    const typedOn = opened === null ? null : parseSealedNotePayload(opened)
+    const record = outstanding[0]
+    const normTitle = (name: string) => core.noteFromEtebaseItem(itemUid, '', { name }).title
+    if (typedOn?.v === 2 && !typedOn.copy && record && typeof record.rev === 'number'
+      && normTitle(typedOn.body.meta.name) === normTitle(base.title) && typedOn.body.content === base.content) {
+      const held = record.held === 'target-missing' ? 'target-missing' : reason
+      const updated = await casStub(record.id, record.rev, { sealed, held }, guard, { newNoteText: true })
+      assertGuard()
+      if (updated) return { id: record.id, rev: record.rev + 1, payload: written }
     }
   }
   const inserted = await insertIfNoOutstanding(
@@ -1072,7 +1113,10 @@ function settleKeptChangesReturn(accountEpoch: number): void {
 
 /**
  * Opens this account's held refused-text records (#1113 D1): sealed v2 note records
- * held as 'base-changed' or 'retry-exhausted'. Only records of the current account fingerprint are read,
+ * held as 'base-changed' or 'retry-exhausted', and those replay held as 'target-missing' (a
+ * Retry after the note or its notebook was deleted). An offline edit (v1) held as 'target-missing'
+ * (by main's replay) or 'base-changed' (by any replay) is first converted to v2 note text.
+ * Only records of the current account fingerprint are read,
  * and each opens only under its own `<fingerprint>|notes|<itemUid>` binding. Each is
  * decoded on its own; one that does not open or validate is left as it is. Resolves
  * 'not-ready' when the key is not available yet, so nothing can be known. Reads the
@@ -1098,7 +1142,8 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
   for (const entry of entries) {
     if (only && (entry.id !== only.id || (only.rev !== undefined && entry.rev !== only.rev))) continue
     if (entry.accountFingerprint !== guard.accountFingerprint) continue
-    if (entry.type !== 'sealed-update' || entry.collectionType !== 'notes' || !isHeldTextReason(entry.held)) continue
+    if (entry.type !== 'sealed-update' || entry.collectionType !== 'notes') continue
+    if (!isHeldTextReason(entry.held) && entry.held !== 'target-missing') continue
     const reason = entry.held
     if (!entry.sealed || typeof entry.rev !== 'number' || !entry.itemUid || !entry.collectionUid) continue
     const opened = await cacheOpenQueuePayload(entry.sealed, `${guard.accountFingerprint}|notes|${entry.itemUid}`, accountEpoch)
@@ -1106,17 +1151,32 @@ export async function openHeldNoteRecords(only?: { id: string; rev?: number }): 
     if (opened.kind === 'not-ready') return 'not-ready'
     if (opened.kind !== 'opened') continue
     const payload = parseSealedNotePayload(opened.plaintext)
-    if (payload?.v !== 2) continue
-    // Of the plaintext opened, which a reseal stores unchanged.
-    const digest = await heldRecordPayloadDigest(opened.plaintext)
-    assertGuard()
+    if (!payload) continue
+    let plaintext = opened.plaintext
     let rev = entry.rev
-    if (opened.resealed) {
+    if (payload.v === 1) {
+      // An offline edit replay held because the note changed elsewhere (replay keeps it an offline
+      // edit, so the same editor's next save still goes into it), or because its note or notebook
+      // was gone before replay held such edits as note text: converted as replay converts the
+      // latter (holdNoteEdit), at its revision. A record that moved on, or does not seal, is left
+      // as it is.
+      if (reason !== 'target-missing' && reason !== 'base-changed') continue
+      const text: SealedNotePayload = { v: 2, kind: 'note', body: payload.body, base: payload.base, prior: payload.prior }
+      plaintext = JSON.stringify(text)
+      const sealed = await cacheSealQueuePayload(plaintext, `${guard.accountFingerprint}|notes|${entry.itemUid}`, accountEpoch)
+      assertGuard()
+      if (!sealed || !await casStub(entry.id, rev, { sealed }, guard)) continue
+      assertGuard()
+      rev += 1
+    } else if (opened.resealed) {
       // Opened with the previous key only: store the identical plaintext under the current key.
       if (!await casStub(entry.id, rev, { sealed: opened.resealed }, guard)) continue
       assertGuard()
       rev += 1
     }
+    // Of the plaintext the record now holds, which a reseal stores unchanged.
+    const digest = await heldRecordPayloadDigest(plaintext)
+    assertGuard()
     reopened.push({
       ref: { id: entry.id, rev, payload: digest },
       itemUid: entry.itemUid,
@@ -5680,6 +5740,23 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           if (!resealed) throw new ReplayNotConfirmedError('Sealed custody changed during replay')
           rev = (rev ?? 0) + 1
         }
+        // An offline note edit (a v1 record) held because its note or notebook is gone is held as the
+        // note's text: the same body, base and prior in a v2 payload under the same binding, as
+        // holdAsReadOnlyNoteText below does, so a page start reopens it as refused text that offers
+        // Save as a copy and is never saved on its own. Not sealed: held as it is. Any other record is
+        // held as it is. One held because the note changed elsewhere stays an offline edit, as on
+        // main, so a later save of the same editor still goes into it; a page start converts it
+        // (openHeldNoteRecords).
+        const holdNoteEdit = async (reason: 'target-missing'): Promise<never> => {
+          if (payload.kind !== 'note' || payload.v !== 1) return hold(reason)
+          const text: SealedNotePayload = { v: 2, kind: 'note', body: payload.body, base: payload.base, prior: payload.prior }
+          const sealed = await cacheSealQueuePayload(JSON.stringify(text), `${guard.accountFingerprint}|notes|${itemUid}`, guard.accountEpoch)
+          assertOfflineQueueAccountGuard(guard, get())
+          if (!sealed) return hold(reason)
+          await casStub(entry.id, rev, { sealed, held: reason }, guard)
+          assertOfflineQueueAccountGuard(guard, get())
+          throw new ReplayNotConfirmedError(`Sealed custody held: ${reason}`)
+        }
         // One text's digest in this payload's own kind: a note by title and body, a
         // contact by its complete vCard text, never a lossy parsed model.
         const digestOf = async (text: string, meta: { name?: string } | undefined): Promise<string | null> => {
@@ -5741,11 +5818,11 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             assertOfflineQueueAccountGuard(guard, get())
             collection = await core.getCollection(account, entry.collectionUid)
           } catch (err) {
-            if (err instanceof Error && err.name === 'NotFoundError') return hold('target-missing')
+            if (err instanceof Error && err.name === 'NotFoundError') return holdNoteEdit('target-missing')
             throw err
           }
           assertOfflineQueueAccountGuard(guard, get())
-          if (collection.isDeleted) return hold('target-missing')
+          if (collection.isDeleted) return holdNoteEdit('target-missing')
           let child: any = null
           let stoken: string | null | undefined
           const nextStoken = nextItemPageStoken()
@@ -5757,9 +5834,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             if (child || response.done) break
             stoken = nextStoken(response)
           } while (true)
-          if (!child) return hold('target-missing')
+          if (!child) return holdNoteEdit('target-missing')
           // Deleted elsewhere: the item is gone, not changed (#744).
-          if (child.isDeleted) return hold('target-missing')
+          if (child.isDeleted) return holdNoteEdit('target-missing')
           if (!await proves(child)) return hold('base-changed')
           const provedRevision = core.savedRevisionOf(child)
           if (!provedRevision) throw new ReplayNotConfirmedError('Sealed custody target revision is unknown')
@@ -5794,7 +5871,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
             const access = await notebookAccessAfterRefusedWrite(
               core, account, entry.collectionUid, () => assertOfflineQueueAccountGuard(guard, get()), guard.accountEpoch,
             )
-            if (access === 'deleted') return hold('target-missing')
+            if (access === 'deleted') return holdNoteEdit('target-missing')
             if (access !== 'read-only') throw err
             return holdAsReadOnlyNoteText(payload)
           }

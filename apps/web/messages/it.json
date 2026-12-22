@@ -1124,10 +1124,12 @@
     "noteSaveFailed": "Nota non salvata: il server non ha confermato la modifica. Il tuo testo è ancora qui.",
     "noteSaveOfflineFailed": "Nota non salvata su questo dispositivo: questo browser non ha potuto conservare qui la modifica per sincronizzarla più tardi. Il tuo testo è ancora qui.",
     "noteDeleteFailed": "Nota non eliminata: l’eliminazione non è stata completata. La nota è ancora nel tuo elenco.",
+    "noteDeleteTextNotSaved": "Nota non eliminata: il suo testo più recente non è ancora salvato.",
     "noteDeleteOfflineFailed": "Nota non eliminata: questo browser non ha potuto conservare l’eliminazione su questo dispositivo per sincronizzarla più tardi.",
     "noteMoveFailed": "Nota non spostata: il server non ha confermato lo spostamento, oppure la nota è cambiata da quando questa pagina l’ha caricata. Spostala di nuovo quando la sincronizzazione è terminata.",
     "noteMoveMetaUnreadable": "Nota non spostata: alcuni suoi dettagli non sono leggibili. Resta invariata nel suo blocco appunti.",
     "noteMoveSourceChanged": "Nota non spostata: è cambiata da quando questa pagina l’ha caricata. Resta nel suo blocco appunti. Spostala di nuovo quando la sincronizzazione è terminata.",
+    "noteMoveTextNotSaved": "Nota non spostata: il suo testo più recente non è ancora salvato.",
     "noteMoveNotANote": "Nota non spostata: un’altra app l’ha trasformata in un elemento che non è una nota. Resta invariata nel suo blocco appunti.",
     "notebookCreateFailed": "Blocco appunti non creato: il server non l’ha confermato."
   },

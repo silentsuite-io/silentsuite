@@ -73,6 +73,8 @@ describe('ToastContainer', () => {
     ['Note not moved: some of its details could not be read. It stays in its notebook, unchanged.', 'Notiz nicht verschoben: Einige ihrer Angaben konnten nicht gelesen werden. Sie bleibt unverändert in ihrem Notizbuch.', 'Nota non spostata: alcuni suoi dettagli non sono leggibili. Resta invariata nel suo blocco appunti.', ''],
     ['Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.', 'Notiz nicht verschoben: Sie hat sich geändert, seit diese Seite sie geladen hat. Sie bleibt in ihrem Notizbuch. Verschiebe sie erneut, wenn die Synchronisierung fertig ist.', 'Nota non spostata: è cambiata da quando questa pagina l’ha caricata. Resta nel suo blocco appunti. Spostala di nuovo quando la sincronizzazione è terminata.', ''],
     ['Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.', 'Notiz nicht verschoben: Eine andere App hat sie in ein Element umgewandelt, das keine Notiz ist. Sie bleibt unverändert in ihrem Notizbuch.', 'Nota non spostata: un’altra app l’ha trasformata in un elemento che non è una nota. Resta invariata nel suo blocco appunti.', ''],
+    ['Note not moved: its latest text is not saved yet.', 'Notiz nicht verschoben: Ihr neuester Text ist noch nicht gespeichert.', 'Nota non spostata: il suo testo più recente non è ancora salvato.', ''],
+    ['Note not deleted: its latest text is not saved yet.', 'Notiz nicht gelöscht: Ihr neuester Text ist noch nicht gespeichert.', 'Nota non eliminata: il suo testo più recente non è ancora salvato.', ''],
   ]
 
   it('shows each Notes message with its reason, in English', () => {

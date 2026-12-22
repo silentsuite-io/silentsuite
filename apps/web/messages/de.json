@@ -1124,10 +1124,12 @@
     "noteSaveFailed": "Notiz nicht gespeichert: Der Server hat die Änderung nicht bestätigt. Dein Text ist noch hier.",
     "noteSaveOfflineFailed": "Notiz nicht auf diesem Gerät gespeichert: Dieser Browser konnte die Änderung hier nicht ablegen, um sie später zu synchronisieren. Dein Text ist noch hier.",
     "noteDeleteFailed": "Notiz nicht gelöscht: Das Löschen konnte nicht abgeschlossen werden. Die Notiz steht weiterhin in deiner Liste.",
+    "noteDeleteTextNotSaved": "Notiz nicht gelöscht: Ihr neuester Text ist noch nicht gespeichert.",
     "noteDeleteOfflineFailed": "Notiz nicht gelöscht: Dieser Browser konnte das Löschen nicht auf diesem Gerät ablegen, um es später zu synchronisieren.",
     "noteMoveFailed": "Notiz nicht verschoben: Der Server hat das Verschieben nicht bestätigt, oder die Notiz hat sich geändert, seit diese Seite sie geladen hat. Verschiebe sie erneut, wenn die Synchronisierung fertig ist.",
     "noteMoveMetaUnreadable": "Notiz nicht verschoben: Einige ihrer Angaben konnten nicht gelesen werden. Sie bleibt unverändert in ihrem Notizbuch.",
     "noteMoveSourceChanged": "Notiz nicht verschoben: Sie hat sich geändert, seit diese Seite sie geladen hat. Sie bleibt in ihrem Notizbuch. Verschiebe sie erneut, wenn die Synchronisierung fertig ist.",
+    "noteMoveTextNotSaved": "Notiz nicht verschoben: Ihr neuester Text ist noch nicht gespeichert.",
     "noteMoveNotANote": "Notiz nicht verschoben: Eine andere App hat sie in ein Element umgewandelt, das keine Notiz ist. Sie bleibt unverändert in ihrem Notizbuch.",
     "notebookCreateFailed": "Notizbuch nicht erstellt: Der Server hat es nicht bestätigt."
   },

@@ -1124,10 +1124,12 @@
     "noteSaveFailed": "Note not saved: the server did not confirm the change. Your text is still here.",
     "noteSaveOfflineFailed": "Note not saved on this device: this browser could not keep the change here to sync it later. Your text is still here.",
     "noteDeleteFailed": "Note not deleted: the delete could not be completed. The note is still in your list.",
+    "noteDeleteTextNotSaved": "Note not deleted: its latest text is not saved yet.",
     "noteDeleteOfflineFailed": "Note not deleted: this browser could not keep the delete on this device to sync it later.",
     "noteMoveFailed": "Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.",
     "noteMoveMetaUnreadable": "Note not moved: some of its details could not be read. It stays in its notebook, unchanged.",
     "noteMoveSourceChanged": "Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.",
+    "noteMoveTextNotSaved": "Note not moved: its latest text is not saved yet.",
     "noteMoveNotANote": "Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.",
     "notebookCreateFailed": "Notebook not created: the server did not confirm it."
   },

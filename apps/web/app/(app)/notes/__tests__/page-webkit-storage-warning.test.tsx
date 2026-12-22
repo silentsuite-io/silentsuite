@@ -295,6 +295,8 @@ describe('the seven-day storage warning in a WebKit tab', () => {
           draft: { title: 'Original', content: 'draft' },
           base: { title: 'Original', content: 'server body', revision: null },
           failed: 'error',
+          // The notebook the copy's kept text is written to if the note's row is gone meanwhile.
+          notebookId: 'notes-1',
         },
         undefined,
       )
