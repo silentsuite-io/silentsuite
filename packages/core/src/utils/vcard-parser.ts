@@ -586,9 +586,16 @@ function splitStructuredValue(value: string): string[] {
   return parts;
 }
 
+// Scan backwards so long runs inside the value are never rescanned.
+function hasOddTrailingBackslashes(value: string): boolean {
+  let start = value.length;
+  while (start > 0 && value[start - 1] === '\\') start--;
+  return (value.length - start) % 2 !== 0;
+}
+
 /** Opaque components may not escape into an adjacent component or content line. */
 function retainedStructuredComponent(value = ''): string {
-  if (/[\r\n]/.test(value) || splitStructuredValue(value).length !== 1 || (value.match(/\\+$/)?.[0].length ?? 0) % 2 !== 0) {
+  if (/[\r\n]/.test(value) || splitStructuredValue(value).length !== 1 || hasOddTrailingBackslashes(value)) {
     throw new Error('Invalid retained vCard component');
   }
   return value;
@@ -683,7 +690,7 @@ export function parseVCard(vcardStr: string, options: { strictTextEncoding?: boo
         ? splitCommaValues(value).map(part => escapeText(text(part))).join(',') : value;
       // Incomplete legacy fields may end in a lone backslash. Keep it as literal text
       // rather than letting it escape the next component separator on write.
-      return (retained.match(/\\+$/)?.[0].length ?? 0) % 2 !== 0 ? `${retained}\\` : retained;
+      return hasOddTrailingBackslashes(retained) ? `${retained}\\` : retained;
     };
     switch (prop.name) {
       // Labels are resolved before this pass so group ordering is irrelevant.

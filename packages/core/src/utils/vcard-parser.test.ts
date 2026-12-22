@@ -44,6 +44,44 @@ function makeMinimalVCard(): VCard {
   };
 }
 
+describe('retained vCard components', () => {
+  it.each([
+    ['one trailing backslash', '\\', '\\\\'],
+    ['two trailing backslashes', '\\\\', '\\\\'],
+    ['three trailing backslashes', '\\'.repeat(3), '\\'.repeat(4)],
+    ['a long internal run', '\\'.repeat(32_000) + 'x', '\\'.repeat(32_000) + 'x'],
+  ])('roundtrips fields ending in %s', (_, input, expected) => {
+    // End each property here so an odd escape cannot consume a separator.
+    const card = parseVCard([
+      'BEGIN:VCARD', 'VERSION:3.0', 'FN:Jane Doe',
+      'N:Doe;Jane;A' + input,
+      'ADR:Box' + input,
+      'ADR:;Suite' + input,
+      'END:VCARD',
+    ].join('\r\n'));
+    const fields = {
+      n: { additional: 'A' + expected },
+      adr: [{ poBox: 'Box' + expected }, { extended: 'Suite' + expected }],
+    };
+    expect(card).toMatchObject(fields);
+    expect(parseVCard(generateVCard(card))).toMatchObject(fields);
+  });
+
+  it.each(['a\\', 'a' + '\\'.repeat(3), 'a;b', 'a\rb', 'a\nb'])(
+    'rejects malformed retained text %j on write', (value) => {
+      const card = makeFullVCard();
+      const address = card.adr![0]!;
+      for (const change of [
+        { n: { ...card.n!, additional: value } },
+        { adr: [{ ...address, poBox: value }] },
+        { adr: [{ ...address, extended: value }] },
+      ]) {
+        expect(() => generateVCard({ ...card, ...change })).toThrow('Invalid retained vCard component');
+      }
+    },
+  );
+});
+
 // ── Roundtrip tests ──
 
 describe('parseVCard / generateVCard roundtrip', () => {
