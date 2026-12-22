@@ -31,9 +31,9 @@ const inputClass = 'min-h-11 rounded-md border border-[rgb(var(--border))] bg-[r
 
 function SettingsGroup({ title, children, id }: { title: string; children: ReactNode; id?: string }) {
   return (
-    <fieldset id={id} className="min-w-0 space-y-3 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4">
-      <legend className="px-1 text-sm font-medium text-[rgb(var(--foreground))]">{title}</legend>
-      {children}
+    <fieldset id={id} className="min-w-0 space-y-3 rounded-2xl bg-[rgb(var(--surface))] p-4 [&_button:hover]:bg-[rgb(var(--background))] [&_button:focus]:bg-[rgb(var(--background))] [&_button.bg-transparent]:text-[rgb(var(--foreground))] [&_button]:min-h-11">
+      <legend className="float-left w-full pb-2 text-base font-semibold text-[rgb(var(--foreground))]">{title}</legend>
+      <div className="clear-both space-y-3">{children}</div>
     </fieldset>
   )
 }
@@ -409,7 +409,7 @@ export function AndroidSettingsControls({ experimental = false }: { experimental
           <>
             <SettingsGroup title={t('account')} id="account">
               {action(t('openSyncOverview'), { operation: 'openSyncOverview', args: {} })}
-              <div className="flex flex-wrap gap-2">
+              <div className="grid gap-2 sm:grid-cols-2">
                 {action(t('switchAccount'), { operation: 'openAccountPicker', args: {} })}
                 {action(t('addAccount'), { operation: 'addAccount', args: {} })}
                 {action(t('manageSubscription'), { operation: 'openSubscription', args: {} })}

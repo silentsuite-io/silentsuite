@@ -125,10 +125,16 @@ web app in your browser.
 
 ### Web home
 
-Turn on **Web home** under **Settings → Experimental** to open your
-account’s web home from the launcher. It is off by default. It requires a
-hosted SilentSuite account and a separate web sign-in, which the app can
-remember on this device.
+New accounts created through the bundled web sign-in open the new overview.
+After an update, if you already enabled the in-app screens and the app can
+restore your hosted account, you’ll see a short tour the first time you open
+the new overview. You can skip it. Your sync settings stay the same.
+
+If you already chose a home screen, the app keeps your choice. To return to
+the classic overview, open **Settings → Android settings** and turn off
+**Use web app as Android home**. This also turns off web home reminders.
+To switch back from the classic overview, use **Settings → Experimental →
+Web home**. You may need to sign in separately.
 
 The web home can keep an offline copy (Experimental). It is off by default. In
 the web home, open **Settings → Experimental** and turn on **Keep an offline
@@ -142,12 +148,20 @@ copy on this device**.
 - **Time limit:** the app stops opening it seven days after the last successful account check, measured by the device's clock. Setting the clock back to a time within those seven days before opening the app gets past this; a time before the check does not open the copy. Don't count on it to protect a lost or stolen device.
 - **Removal:** turning the switch off or signing out removes the copy. In the web home, **Sign out** (in the user menu and under **Android settings**) signs this account out on this device, Android sync included, after Android asks you to confirm. See [Sign Out](#sign-out).
 
+Open the menu at the top left to switch pages or open **Settings**. The menu
+shows where each page syncs and its current status. Choose **Edit menu** to
+hide or restore pages. You can also tap a hidden page there to open it.
+
+Tap the sync icon at the top right or pull down at the top of a page to
+refresh the app and request a sync for all enabled Android integrations.
+
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
 under **System sync**.
 
-- **In this app and sync to Android** keeps the tab and syncs to your Android apps.
-- **Only sync to Android** shows sync status and collections in the tab.
-  From there you can sync just that type, check permissions or open the
+- **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
+  If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
+- **Only sync to Android** shows sync status and collections on the page.
+  From there you can check permissions or open the
   Android app. The sync interval applies to all synced types. Pending web
   changes wait until you switch back to a mode that includes the web app.
 - **Only in this app** stops syncing that type to Android. Existing Android
