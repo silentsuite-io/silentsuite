@@ -83,7 +83,7 @@ export function Header() {
   // browser's tabs, so it counts them first; a count that fails counts as having
   // changes (#1113 D1).
   const logoutCheckRunning = useRef(false)
-  // In the Android web home, sign-out ends the whole device and Android asks the question.
+  // Android asks for confirmation before signing out the current account.
   useEffect(() => isAndroidBundle ? watchDeviceSignOutSync() : undefined, [])
   const handleLogout = async () => {
     if (logoutCheckRunning.current) return

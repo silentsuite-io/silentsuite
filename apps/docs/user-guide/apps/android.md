@@ -239,7 +239,7 @@ The app saves the note's text first. A note whose text is kept under **Unsynced 
 
 Otherwise the note opens in its new notebook at once, also offline. Its text, including text that has not synced yet, its title, its last-edited time and anything else another app stored with it go across unchanged. The move is sent at the next Notes sync that is allowed to run, like a saved edit.
 
-If the note is also open in another window on this device, that window stops saving it: it says the note was moved to another notebook, and its text stays on screen so you can copy it. For a note that had synced before, the exception is a window that saves nothing until the move has synced: its next save keeps its text as a new note in the old notebook.
+If the note is also open in another window on this device, that window stops saving it: it says the note was moved to another notebook, and its text stays on screen so you can copy it. If the note had synced before the move, there is one exception. If the other window first saves after the server has saved the new copy and deleted the original, its text becomes a new note in the old notebook.
 
 The server cannot move a note between notebooks, so the app creates the note again in the new notebook and deletes the original only after it has checked that the server has the new one, in a notebook that is still there. Its revision history starts over. If a move stops halfway, the note can show in both notebooks; the move alone never leaves it in neither. When something gets in the way, the notebook list says why until you tap **Dismiss**:
 
