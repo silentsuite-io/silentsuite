@@ -161,7 +161,11 @@ jobs:
             # same lock, so maintenance runs one job at a time. Without the script, nothing changes.
             MAINTENANCE=/home/deploy/.local/bin/hosted-caldav-maintenance
             WORKER_HOST=0
-            if [ -x "$MAINTENANCE" ]; then
+            if [ -e "$MAINTENANCE" ] || [ -L "$MAINTENANCE" ]; then
+              if [ ! -f "$MAINTENANCE" ] || [ ! -x "$MAINTENANCE" ]; then
+                echo "Deploy blocked: the connected-calendar maintenance helper must be an executable file"
+                exit 1
+              fi
               WORKER_HOST=1
               exec 9>>/home/deploy/.local/state/hosted-caldav/maintenance.lock
               if ! flock -w 900 9; then
