@@ -124,7 +124,7 @@ def test_the_image_installs_only_checksum_pinned_alpine_packages_offline():
             ("ssl_client", busybox),
             ("libcrypto3", "3.5.10-r0"),
             ("libssl3", "3.5.10-r0"),
-            ("krb5-libs", "1.22.4-r0"),
+            ("krb5-libs", "1.22.5-r0"),
             ("sqlite-libs", sqlite),
         )
     ]
