@@ -2,6 +2,7 @@ import { createRef } from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { NoteActionsMenu, type NoteAction } from '../NoteActionsMenu'
+import { NOTE_CONTROL } from '../note-control'
 
 function setup(actions: NoteAction[], disabled = false) {
   const buttonRef = createRef<HTMLButtonElement>()
@@ -23,7 +24,9 @@ describe('NoteActionsMenu', () => {
     const { button } = setup([link(), del()])
     expect(button).toHaveAttribute('aria-haspopup', 'menu')
     expect(button).toHaveAttribute('aria-expanded', 'false')
-    expect(button).toHaveClass('touch-target')
+    // The same size as Preview and the notebook select beside it: 40px with a mouse, 44px on touch.
+    expect(button).toHaveClass(...NOTE_CONTROL.split(' '))
+    expect(button).not.toHaveClass('touch-target')
     expect(screen.queryByRole('menu')).toBeNull()
     fireEvent.click(button)
     expect(button).toHaveAttribute('aria-expanded', 'true')

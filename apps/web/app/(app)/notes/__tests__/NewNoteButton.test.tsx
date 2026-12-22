@@ -258,11 +258,11 @@ describe('the two parts of New note', () => {
     expect(name).toHaveClass('truncate', 'max-w-[10rem]', 'max-md:hidden')
   })
 
-  it('keeps both parts 44px tall on phones and both in one group', () => {
+  it('keeps both parts 44px tall on phones and on touch, 40px with a mouse, and both in one group', () => {
     renderApp()
 
-    expect(main()).toHaveClass('max-md:min-h-[44px]')
-    expect(opener()).toHaveClass('max-md:min-h-[44px]', 'max-md:min-w-[44px]')
+    expect(main()).toHaveClass('min-h-10', 'max-md:min-h-[44px]', '[@media(pointer:coarse)]:min-h-[44px]')
+    expect(opener()).toHaveClass('min-h-10', 'max-md:min-h-[44px]', '[@media(pointer:coarse)]:min-h-[44px]', 'max-md:min-w-[44px]')
     expect(group()).toContainElement(opener())
     // Below 360px only the "+" shows; the name stays.
     expect(within(main()).getByText('New note')).toHaveClass('max-[359px]:sr-only')

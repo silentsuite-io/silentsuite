@@ -10,7 +10,7 @@ import { NotebookPicker } from './NotebookPicker'
 // Tailwind's `md`: below it the list of notebooks is a bottom sheet, at it and up a popover.
 const POPOVER_QUERY = '(min-width: 768px)'
 
-const PART_CLASS = 'relative flex items-center justify-center gap-1.5 bg-emerald-700 py-1.5 text-sm font-medium text-white transition-colors max-md:min-h-[44px] max-md:gap-1 focus:outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 enabled:hover:bg-emerald-800'
+const PART_CLASS = 'relative flex items-center justify-center gap-1.5 bg-emerald-700 py-1.5 text-sm font-medium text-white transition-colors min-h-10 max-md:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px] max-md:gap-1 focus:outline-none focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 enabled:hover:bg-emerald-800'
 
 interface NewNoteButtonProps {
   /** The main part, where focus goes when a row it was on is gone. */

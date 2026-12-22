@@ -16,6 +16,7 @@ import { NoteActionsMenu, type NoteAction } from './NoteActionsMenu'
 import { freePlanSettingsHref, noteReadOnlyReason, type NoteReadOnlyReason } from './note-read-only-reason'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { hasWaitingNoteCustody, useEtebaseStore, type SealedEditingBase } from '@/app/stores/use-etebase-store'
+import { NOTE_CONTROL, NOTE_CONTROL_HEIGHT } from './note-control'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { quietOfflineToastFor } from '@/app/lib/offline-save-notice'
 import { ArrowLeft, Eye, Folder, Lock, Plus, Search, StickyNote, Trash2, Users, WifiOff } from 'lucide-react'
@@ -182,7 +183,10 @@ const NEWER_MESSAGE_KEY = {
   unknown: 'newerVersionUnknown',
 } as const
 
-const NOTICE_BUTTON_CLASS = 'touch-target rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-60'
+const BORDERED_BUTTON_CLASS = 'rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] px-3 text-sm text-[rgb(var(--foreground))] transition-colors hover:bg-[rgb(var(--background))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] disabled:cursor-not-allowed disabled:opacity-60'
+const NOTICE_BUTTON_CLASS = `touch-target ${BORDERED_BUTTON_CLASS}`
+// Move sits in the notebook row, so it is as tall as the select and Preview beside it.
+const MOVE_BUTTON_CLASS = `${NOTE_CONTROL} ${BORDERED_BUTTON_CLASS}`
 
 /**
  * Breakpoint at which the list and the editor sit side by side. A 320 px list
@@ -205,6 +209,8 @@ const LAYOUT = {
     // A sticky bar stops at the padding edge of the scroll area, 12px below its top, and the note scrolls through that strip.
     // The bar reaches up into the gap above it and pads itself by as much, so it sticks flush with the top and nothing moves.
     bar: 'max-md:sticky max-md:-top-3 max-md:z-20 max-md:-mt-3 max-md:bg-[rgb(var(--background))] max-md:pt-3',
+    // As tall as the controls on it (note-control.ts), so their bottoms clear the bar's underline.
+    titleRow: 'max-md:min-h-[44px]',
     inset: 'max-md:pl-[3.25rem]',
     previewInset: 'max-md:pr-[6.25rem] max-md:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'md:hidden',
@@ -223,6 +229,8 @@ const LAYOUT = {
     headingButtons: 'max-lg:hidden',
     // From 768px the scroll area's padding is 16px, so the bar pads itself by 16px and reaches up 12px, the gap above it.
     bar: 'max-lg:sticky max-lg:z-20 max-lg:bg-[rgb(var(--background))] max-md:-top-3 max-md:-mt-3 max-md:pt-3 md:max-lg:-top-4 md:max-lg:-mt-3 md:max-lg:pt-4',
+    // 44px below 768px or with a coarse pointer, 40px between, the heights of the controls on it (note-control.ts).
+    titleRow: 'max-md:min-h-[44px] md:max-lg:min-h-10 [@media(pointer:coarse)]:max-lg:min-h-[44px]',
     inset: 'max-lg:pl-[3.25rem]',
     previewInset: 'max-lg:pr-[6.25rem] max-lg:has-[[data-actions-off]]:pr-[3.25rem]',
     previewSlot: 'lg:hidden',
@@ -1143,7 +1151,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       onClick={() => setPreview((value) => !value)}
       aria-pressed={preview}
       aria-label={t('preview')}
-      className={`touch-target rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
+      className={`${NOTE_CONTROL} rounded-lg border ${previewInBar ? '' : 'gap-1.5 px-3'} text-sm text-[rgb(var(--foreground))] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] ${
         preview
           ? 'border-emerald-500/40 bg-emerald-500/10'
           : 'border-[rgb(var(--border))] hover:bg-[rgb(var(--surface))]'
@@ -1240,7 +1248,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
             disabled={pickerDisabled}
             aria-describedby={moveNeedsConnection ? offlineNoticeId : undefined}
             title={moveNeedsConnection ? t('moveOffline') : undefined}
-            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} rounded-md border border-[rgb(var(--border))] bg-[rgb(var(--surface))] py-1 pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
+            className={`min-w-0 max-w-[11rem] ${onePane?.picker ?? ''} ${NOTE_CONTROL_HEIGHT} rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] pl-2 pr-6 text-xs ${TOUCH_FIELD_TEXT} text-[rgb(var(--foreground))] focus:outline-none focus:ring-2 focus:ring-[rgb(var(--focus-ring))] disabled:opacity-60`}
           >
             {notebooks.map((notebook) => (
               <option key={notebook.id} value={notebook.id}>{notebook.name}</option>
@@ -1253,7 +1261,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
             type="button"
             onClick={confirmMove}
             disabled={pickerDisabled}
-            className={NOTICE_BUTTON_CLASS}
+            className={MOVE_BUTTON_CLASS}
           >
             {t('moveNote')}
           </button>
@@ -2021,7 +2029,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
           setSelectedId(null)
         }}
         aria-label={t('backToNotes')}
-        className="touch-target rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+        className={`${NOTE_CONTROL} rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
       >
         <ArrowLeft className="h-5 w-5" />
       </button>
@@ -2029,6 +2037,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
     backSlot: layout.backButton,
     backTop: layout.backTop,
     bar: layout.bar,
+    titleRow: layout.titleRow,
     inset: layout.inset,
     previewInset: layout.previewInset,
     previewSlot: layout.previewSlot,
@@ -2086,7 +2095,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
             <Folder className="h-5 w-5" />
           </button>
           {/* Notebooks are managed in the sidebar; while it is collapsed this reveals it.
-              Hidden below md with a variant, because touch-target also sets display
+              Hidden below md with a variant, because the size class also sets display
               and would override a plain `hidden`. */}
           {!isSidebarExpanded && (
             <button
@@ -2094,7 +2103,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
               onClick={() => setSidebarExpanded(true)}
               aria-label={collectionsT('manageNotebooks')}
               title={collectionsT('manageNotebooks')}
-              className="touch-target max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2"
+              className={`${NOTE_CONTROL} max-md:hidden rounded-md text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--focus-ring))] focus-visible:ring-offset-2`}
             >
               <Folder className="h-5 w-5" />
             </button>

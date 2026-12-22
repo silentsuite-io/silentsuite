@@ -39,6 +39,7 @@ const onePane = (bar: string): OnePaneBar => ({
   picker: '',
   newNoteSlot: '',
   newNote: null,
+  titleRow: 'min-h-11',
 })
 
 const rectAt = (top: number) => ({ top, bottom: top + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: top, toJSON: () => ({}) } as DOMRect)
@@ -230,6 +231,16 @@ describe('NoteBar with the on-screen keyboard open', () => {
     const slot = getByRole('button', { name: 'Back' }).parentElement!
     expect(slot).toHaveClass('top-3', 'bottom-2', 'items-center')
     expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+  })
+
+  it('makes the title\'s row as tall as the controls beside it, with the title centered in it', () => {
+    // The title field is 28px and Back, Preview and the actions menu are 44px. Their slots span the
+    // row between the bar's paddings and center a button in it, so a row of 28px lets each button
+    // hang 8px past it, onto the bar's underline.
+    const { host } = mount()
+    const row = host.parentElement!
+    expect(row).toHaveAttribute('data-testid', 'note-title-row')
+    expect(row).toHaveClass('min-h-11', 'grid', 'grid-cols-[minmax(0,1fr)]', 'content-center')
   })
 
   it('draws Preview into the host it is given, at the right end of the bar, on the title\'s line', () => {

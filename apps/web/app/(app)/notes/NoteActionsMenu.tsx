@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Ref, type ReactNode } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
+import { NOTE_CONTROL } from './note-control'
 
 /** One thing the "..." menu does for the open note. */
 export interface NoteAction {
@@ -149,7 +150,7 @@ export function NoteActionsMenu({ actions, label, disabled, buttonRef, className
           setOpen((current) => !current)
         }}
         onKeyDown={onButtonKeyDown}
-        className={`touch-target rounded-lg border border-[rgb(var(--border))] px-2 text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--primary-text))] disabled:opacity-60 ${open ? 'border-emerald-500/40 bg-emerald-500/10' : ''} ${className}`}
+        className={`${NOTE_CONTROL} rounded-lg border border-[rgb(var(--border))] px-2 text-[rgb(var(--muted))] transition-colors hover:bg-[rgb(var(--surface))] hover:text-[rgb(var(--foreground))] focus:outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--primary-text))] disabled:opacity-60 ${open ? 'border-emerald-500/40 bg-emerald-500/10' : ''} ${className}`}
       >
         <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
       </button>

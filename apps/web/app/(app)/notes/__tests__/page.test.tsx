@@ -19,6 +19,7 @@ import { NoteNotCreatedError } from '@/app/lib/note-not-created'
 import { useToastStore } from '@/app/stores/use-toast-store'
 import { clearNotePreviewVerdict } from '@/app/lib/note-preview-verdict'
 import { OkWorker } from './probe-test-workers'
+import { NOTE_CONTROL, NOTE_CONTROL_HEIGHT } from '../note-control'
 import { chooseNoteAction, noteActionNames } from './note-actions'
 import { resetNotePreviewWarmupForTests } from '../note-preview-warmup'
 
@@ -887,8 +888,11 @@ describe('NotesPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Doomed/ }))
     // Preview and the "..." menu sit in the editor toolbar with full-size touch targets; Delete is in the menu.
-    expect(screen.getByRole('button', { name: 'Preview' }).className).toContain('touch-target')
-    expect(screen.getByRole('button', { name: 'Note actions' }).className).toContain('touch-target')
+    expect(screen.getByRole('button', { name: 'Preview' })).toHaveClass(...NOTE_CONTROL.split(' '))
+    expect(screen.getByRole('button', { name: 'Note actions' })).toHaveClass(...NOTE_CONTROL.split(' '))
+    // The notebook select beside them is the same height, with the same corners.
+    const notebookSelect = screen.getByRole('combobox', { name: 'Notebook' })
+    expect(notebookSelect).toHaveClass(...NOTE_CONTROL_HEIGHT.split(' '), 'rounded-lg')
     expect(screen.queryByRole('button', { name: 'Delete note' })).not.toBeInTheDocument()
     chooseNoteAction('Delete note…')
     // The confirm dialog is exposed to assistive technology: query it by role.
@@ -1325,8 +1329,10 @@ describe('NotesPage', () => {
 
     const desktopButton = screen.getAllByRole('button', { name: 'Manage notebooks' }).find((button) => button.className.includes('max-md:hidden'))
     expect(desktopButton).toBeDefined()
-    // A responsive variant, not a plain `hidden`: touch-target sets display too and would win.
+    // A responsive variant, not a plain `hidden`: the size class sets display too and would win.
     expect(desktopButton!.className).not.toMatch(/(^|\s)hidden(\s|$)/)
+    // Beside New note in the header: the same size, 40px with a mouse.
+    expect(desktopButton).toHaveClass(...NOTE_CONTROL.split(' '))
     fireEvent.click(desktopButton!)
     expect(useSidebarStore.getState().isExpanded).toBe(true)
     expect(screen.getAllByRole('button', { name: 'Manage notebooks' })).toHaveLength(1)
@@ -1362,6 +1368,8 @@ describe('NotesPage', () => {
       const slot = within(bar).getByRole('button', { name: 'Back to notes' }).parentElement!
       expect(slot).toHaveClass('max-md:top-3', 'bottom-2', 'items-center')
       expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+      // The title's row is as tall as the 44px buttons that are centered on it, so none hangs onto the underline.
+      expect(within(bar).getByTestId('note-title-row')).toHaveClass('max-md:min-h-[44px]')
     })
 
     it('draws Preview in the bar below the breakpoint, as one icon button that toggles the mode', () => {
@@ -1375,7 +1383,7 @@ describe('NotesPage', () => {
       expect(all[0]).toBe(preview)
       expect(preview).toHaveAttribute('aria-pressed', 'false')
       // An icon at least 44 by 44, with no visible text, and the focus ring.
-      expect(preview).toHaveClass('touch-target', 'focus-visible:ring-2')
+      expect(preview).toHaveClass(...NOTE_CONTROL.split(' '), 'focus-visible:ring-2')
       expect(preview.textContent).toBe('')
       expect(preview.querySelector('svg')).not.toBeNull()
       expect(screen.queryByTestId('note-preview')).toBeNull()
@@ -1741,7 +1749,7 @@ describe('NotesPage', () => {
       const all = screen.getAllByRole('button', { name: 'Note actions' })
       expect(all).toHaveLength(1)
       expect(all[0]).toBe(within(bar).getByRole('button', { name: 'Note actions' }))
-      expect(all[0]).toHaveClass('touch-target')
+      expect(all[0]).toHaveClass(...NOTE_CONTROL.split(' '))
       expect(all[0]!.textContent).toBe('')
       // Preview first, then the menu, in the same slot at the right of the bar.
       const preview = within(bar).getByRole('button', { name: 'Preview' })
@@ -1807,6 +1815,10 @@ describe('NotesPage', () => {
       const slot = within(screen.getByTestId('note-bar')).getByRole('button', { name: 'Back to notes' }).parentElement!
       expect(slot).toHaveClass('max-md:top-3', 'md:max-lg:top-4', 'bottom-2')
       expect(slot).not.toHaveClass('inset-y-0', 'bottom-0')
+      // The title's row matches the buttons' height at each width (44px below 768px or with a coarse pointer, 40px between) and is untouched from lg up.
+      expect(within(screen.getByTestId('note-bar')).getByTestId('note-title-row')).toHaveClass(
+        'max-md:min-h-[44px]', 'md:max-lg:min-h-10', '[@media(pointer:coarse)]:max-lg:min-h-[44px]',
+      )
       expect(heading().parentElement!.parentElement!).toHaveClass('max-lg:sr-only')
     })
 
@@ -1837,7 +1849,7 @@ describe('NotesPage', () => {
       expect(rowOf()).toHaveClass('max-md:flex-nowrap')
       // Move is shown once another notebook is chosen.
       fireEvent.change(screen.getByRole('combobox', { name: 'Notebook' }), { target: { value: 'nb-2' } })
-      expect(screen.getByRole('button', { name: 'Move' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Move' })).toHaveClass(...NOTE_CONTROL.split(' '))
       expect(rowOf()).not.toHaveClass('max-md:flex-nowrap')
       // The group that holds the picker and Move wraps too, so Move drops under the picker and cannot cover it.
       const groupOf = () => screen.getByRole('combobox', { name: 'Notebook' }).closest('.basis-56')!
@@ -2509,6 +2521,8 @@ describe('NotesPage', () => {
 
     const backSlot = () => screen.getByRole('button', { name: 'Back to notes' }).parentElement!
     expect(backSlot().className).toContain('lg:hidden')
+    // Back is drawn from md to lg here, beside Preview and the "..." menu: the same size as them.
+    expect(screen.getByRole('button', { name: 'Back to notes' })).toHaveClass(...NOTE_CONTROL.split(' '))
     expect(listColumn().className).toContain('hidden lg:flex')
 
     act(() => {
