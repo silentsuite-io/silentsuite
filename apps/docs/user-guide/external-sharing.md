@@ -15,6 +15,8 @@ SilentSuite keeps a readable copy of each shared collection on its servers so th
 
 Existing logins are listed on the same tab under **Existing shares**. Giving an app a login lets it access your SilentSuite collections. To bring in a calendar from another provider, see [Connected calendars](./connected-calendars.md). Existing Bridge connections stay separate.
 
+You can share collections you own and collections shared with you as **Admin**. With **Read/write** or **Read-only** access, ask an admin to change your access or create the share. If you lose Admin access, the server deletes your shares of that collection. A Scheduling or Availability only share that only counted it as busy stops updating instead; revoke it and create it again.
+
 Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
 
 ## Share connected calendars
@@ -113,7 +115,7 @@ To create one:
 4. Enter a **Recipient label** and the **Timezone for events without a timezone**.
 5. Read the warning, tick **I confirm these calendars, recipient, access and timezone.** and select **Create share**.
 
-The server keeps the combined busy times and accepts or refuses each booking itself, so a Scheduling share keeps working while none of your apps is open. Busy times cover the period from yesterday to about a year ahead; time outside it shows as busy. A new booking counts as busy at once in every Scheduling share that covers its calendar. The server keeps a readable copy of each booking, and it can stay readable after the booking ends. Once one of your apps has added the booking to your encrypted calendar and the booking ended more than a day ago, the server removes the readable copy the next time the share is used or checked. Up to 64 bookings can wait to be added.
+The server keeps the combined busy times and accepts or refuses each booking itself, so a Scheduling share keeps working while none of your apps is open. Busy times cover the period from yesterday to about a year ahead; time outside it shows as busy. A new booking counts as busy at once in every Scheduling share that covers its calendar, including shares created by another admin. The server keeps a readable copy of each booking, and it can stay readable after the booking ends. Once one of your apps has added the booking to your encrypted calendar and the booking ended more than a day ago, the server removes the readable copy the next time the share is used or checked. Up to 64 bookings can wait to be added.
 
 If a covered calendar changes and no app updates the share, **Busy** shows every slot as busy until one does. Any signed-in web app that can make changes updates Scheduling shares, even with External sharing turned off in that browser. The Bridge doesn't republish them, but after it saves a one-off (not recurring) event into a covered calendar, it reports that event's busy time to the share where the server allows it.
 

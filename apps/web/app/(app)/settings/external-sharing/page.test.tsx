@@ -170,7 +170,7 @@ it('makes no automatic request while disabled in a read-only session, then lists
   expect(approval.remove).toHaveBeenCalledWith('share-1', expect.objectContaining({ account: fixture.account }))
 })
 
-it('uses only verified owned calendars, requires consent, then discards credentials that arrive after toggle-off', async () => {
+it('uses only verified calendars the account administers, requires consent, then discards credentials that arrive after toggle-off', async () => {
   let finishCreate!: (result: Response) => void
   const pending = new Promise<Response>((resolve) => { finishCreate = resolve })
   const send = vi.fn<typeof fetch>().mockImplementation(async (url, init) => {

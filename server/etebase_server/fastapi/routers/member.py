@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Path, status
 
 from etebase_server.django import models
 from etebase_server.myauth.models import UserType, get_typed_user_model
+from etebase_server.outbound_caldav.models import access_lost
 
 from .. import hosted
 from ..db_hack import django_db_cleanup_decorator
@@ -124,6 +125,9 @@ def member_patch(
                 "CollectionMember matching query does not exist.",
                 status_code=status.HTTP_404_NOT_FOUND,
             )
+        # update() sends no signal, so end the member's external shares here.
+        if data.accessLevel != models.AccessLevels.ADMIN:
+            access_lost(member)
 
 
 @django_db_cleanup_decorator

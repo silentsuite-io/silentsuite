@@ -25,6 +25,7 @@ from .service import (
     blocked_by_journal,
     bytes_and_etag,
     check_guard,
+    collection_owners,
     composite_token,
     copy_work_id,
     current_token,
@@ -45,9 +46,11 @@ from .service import (
     native_revision,
     needs_kinds,
     password_verifier,
+    principals,
     purge_bookings,
     require_kinds,
     resolve_scope,
+    sharers,
     source_specs,
     stale,
     supersede_work,
@@ -61,7 +64,8 @@ logger = logging.getLogger(__name__)
 
 
 def sources(owner_id):
-    values = list(live_sources(owner_id).order_by("uid").values_list("uid", flat=True)[: config.MAX_OBJECTS + 1])
+    shareable = hosted.accessible(live_sources(owner_id), owner_id)
+    values = list(shareable.order_by("uid").values_list("uid", flat=True)[: config.MAX_OBJECTS + 1])
     if len(values) > config.MAX_OBJECTS:
         raise ShareError(409, CAPACITY)
     return {"sourceUids": values}
@@ -72,7 +76,7 @@ def create(owner_id, request, *, kinds=False, availability=False):
     origin = config.enabled_origin()
     if origin is None:
         raise missing()
-    with hosted.sharing_write(owner_id):
+    with hosted.sharing_write(owner_id, *collection_owners(owner_id, requested_uids(request))):
         grant, tokens = create_locked(owner_id, request, kinds=kinds, availability=availability, password=password)
         return {
             "grant": grant_json(grant, tokens, timezone.now(), kinds=kinds),
@@ -80,6 +84,12 @@ def create(owner_id, request, *, kinds=False, availability=False):
             "password": password,
             "davUrl": origin + config.DAV_BASE,
         }
+
+
+def requested_uids(request):
+    if request.sources is not None:
+        return [entry.uid for entry in request.sources]
+    return [request.sourceUid, *(request.busySourceUids or [])]
 
 
 def create_locked(owner_id, request, *, kinds, availability=False, password=None):
@@ -185,7 +195,7 @@ def stale_covering(grant, *, include_self=False):
     keys = _coverage(grant)
     if grant.contract_version == 1 and grant.mode == "scheduler":
         keys = {("native", grant.source.uid)}
-    others = Grant.objects.filter(owner_id=grant.owner_id, mode="scheduler").order_by("pk")
+    others = Grant.objects.filter(sharers(grant.owner_id, keys), mode="scheduler").order_by("pk")
     if not include_self:
         others = others.exclude(pk=grant.pk)
     for other in others:
@@ -203,20 +213,37 @@ def stale_covering(grant, *, include_self=False):
         other.save(update_fields=["published_token", "published_stokens", "published_hosted", "generation"])
 
 
+def release_bookings(grant):
+    if (
+        grant.mode == "scheduler"
+        and Resource.objects.filter(grant=grant, native_uid__isnull=False, booking_end__gt=timezone.now()).exists()
+    ):
+        # Its copied bookings stay in the calendar but their held rows go with
+        # the grant, so covering shares must not keep serving that time free.
+        stale_covering(grant)
+
+
+def access_lost(user_id, collection):
+    """End this account's v1 shares of a collection it may no longer share. Caller holds the collection."""
+    for grant in Grant.objects.filter(owner_id=user_id, contract_version=1).select_related("source").order_by("pk"):
+        if collection.uid not in [value for value, _ in source_specs(grant)]:
+            continue
+        if grant.mode == "scheduler" and grant.source_id != collection.pk:
+            # Keep bookings accepted for another calendar; only the readable busy times go.
+            grant.busy, grant.published_token, grant.published_stokens = [], "", {}
+            grant.generation += 1
+            grant.save(update_fields=["busy", "published_token", "published_stokens", "generation"])
+            continue
+        release_bookings(grant)
+        grant.delete()
+
+
 def revoke(owner_id, grant_id, *, kinds=False):
     # The stoken lock orders this after any copy commit that carries shares forward.
     with native.stoken_write_transaction():
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         require_kinds(grant, kinds, revoke=True)
-        if (
-            grant.mode == "scheduler"
-            and Resource.objects.filter(
-                grant=grant, native_uid__isnull=False, booking_end__gt=timezone.now()
-            ).exists()
-        ):
-            # Its copied bookings stay in the calendar but their held rows go with
-            # the grant, so covering shares must not keep serving that time free.
-            stale_covering(grant)
+        release_bookings(grant)
         grant.delete()
 
 
@@ -426,10 +453,15 @@ def replace_full(source, grant, index, entries, skipped, now):
     Resource.objects.bulk_create(replacements, batch_size=100)
 
 
-def publish(owner_id, grant_id, request, *, kinds=False, availability=False):
-    candidate = Grant.objects.filter(pk=grant_id, owner_id=owner_id, contract_version=1).select_related("source").first()
-    if candidate is None:
+def owned_grant(owner_id, grant_id):
+    grant = Grant.objects.filter(pk=grant_id, owner_id=owner_id, contract_version=1).select_related("source").first()
+    if grant is None:
         raise missing()
+    return grant
+
+
+def publish(owner_id, grant_id, request, *, kinds=False, availability=False):
+    candidate = owned_grant(owner_id, grant_id)
     require_kinds(candidate, kinds, availability=availability)
     if candidate.mode == "full" and isinstance(request, FullPublication):
         if not kinds and (request.skipped or any(entry.sourceUid is not None for entry in request.full)):
@@ -446,7 +478,7 @@ def publish(owner_id, grant_id, request, *, kinds=False, availability=False):
         prepared = prepare_busy(request)
     else:
         raise invalid()
-    with hosted.sharing_write(owner_id):
+    with hosted.sharing_write(*principals(candidate)):
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         sources = grant_sources(grant)
         tokens = [(source_uid, current_token(source)) for source_uid, source in sources]
@@ -600,13 +632,16 @@ def commit(owner_id, grant_id, intent_id, request, *, kinds=False, availability=
     # Resolve only the destination for chunk deduplication. Recheck the grant,
     # intent and actual source under the write lock before committing.
     destination = None
+    candidate = owned_grant(owner_id, grant_id)
     if hosted.enabled() and item.content.chunks:
         sources = live_sources(owner_id)
         if request.sourceUid is None:
             destination = sources.filter(grant__pk=grant_id, grant__owner_id=owner_id).first()
         else:
             destination = sources.filter(uid=request.sourceUid).first()
-    with hosted.sharing_write(owner_id, item=item, collection=destination) as files:
+    # Stored files belong to the calendar's owner, as with a native write.
+    uploader = destination.owner_id if destination else owner_id
+    with hosted.sharing_write(uploader, *principals(candidate), item=item, collection=destination) as files:
         source, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         require_kinds(grant, kinds, availability=availability)
         if grant.access_level == "read_only":
@@ -701,9 +736,10 @@ async def notify(notification):
 
 
 def covering_grants(grant, destination_uid):
-    """Caller holds all owner grants in PK order. Only carry validated scheduler scopes."""
-    others = Grant.objects.filter(owner_id=grant.owner_id, mode="scheduler").exclude(pk=grant.pk).order_by("pk")
-    return [grant] + [other for other in others if ("native", destination_uid) in (_coverage(other) or ())]
+    """Caller holds the destination. Only carry validated scheduler scopes."""
+    key = ("native", destination_uid)
+    others = Grant.objects.filter(sharers(grant.owner_id, [key]), mode="scheduler").exclude(pk=grant.pk).order_by("pk")
+    return [grant] + [other for other in others if key in (_coverage(other) or ())]
 
 
 def commit_copy(source, grant, work_id, request, item, fingerprint, files):
@@ -786,7 +822,7 @@ def busy_add(owner_id, grant_id, request, *, kinds=False, availability=False):
     if any(start >= end for start, end in added):
         raise invalid()
     claimed = {(change.sourceUid, change.nativeUid) for change in request.changed}
-    with hosted.sharing_write(owner_id):
+    with hosted.sharing_write(*principals(owned_grant(owner_id, grant_id))):
         _, grant = lock_source_and_grant(grant_id, owner_id=owner_id)
         require_kinds(grant, kinds, availability=availability)
         if grant.mode != "scheduler":

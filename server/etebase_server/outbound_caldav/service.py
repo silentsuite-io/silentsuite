@@ -113,15 +113,47 @@ def stage_transaction():
 
 
 def live_sources(owner_id):
+    """Collections this account may share: its own, and any it administers."""
     membership = native.CollectionMember.objects.filter(
+        Q(accessLevel=native.AccessLevels.ADMIN)
+        | Q(accessLevel=native.AccessLevels.READ_WRITE, collection__owner_id=owner_id),
         collection_id=OuterRef("pk"),
         user_id=owner_id,
-        accessLevel__in=(native.AccessLevels.ADMIN, native.AccessLevels.READ_WRITE),
+        user__is_active=True,
     )
     root = native.CollectionItemRevision.objects.filter(item_id=OuterRef("main_item_id"), current=True, deleted=False)
     return native.Collection.objects.filter(
-        Exists(membership), Exists(root), owner_id=owner_id, owner__is_active=True, main_item__collection_id=F("pk")
+        Exists(membership), Exists(root), owner__is_active=True, main_item__collection_id=F("pk")
     )
+
+
+def collection_owners(owner_id, uids):
+    """Other accounts owning these collections. Like native access, a share depends on their plan too."""
+    return set(
+        live_sources(owner_id).filter(uid__in=uids).exclude(owner_id=owner_id).values_list("owner_id", flat=True)
+    )
+
+
+def principals(grant):
+    """Every account whose plan the share depends on, in lock order."""
+    if grant.contract_version == 1:
+        uids = [value for value, _ in source_specs(grant)]
+    else:
+        uids = GrantSource.objects.filter(grant=grant, native_source__isnull=False).values("native_source__uid")
+    return sorted({grant.owner_id} | collection_owners(grant.owner_id, uids))
+
+
+def sharers(owner_id, keys):
+    """Accounts whose shares can cover these calendars: the share's owner and every calendar admin.
+
+    Rows of another account's covering share need no owner lock: lock_grants takes
+    every covered collection first, so holding the collection already excludes it.
+    """
+    admins = native.CollectionMember.objects.filter(
+        collection__uid__in=[value for origin, value in keys or () if origin == "native"],
+        accessLevel=native.AccessLevels.ADMIN,
+    )
+    return Q(owner_id=owner_id) | Q(owner_id__in=admins.values("user_id"))
 
 
 def grant_reference(grant_id, *, owner_id=None, version=1):
@@ -162,8 +194,10 @@ def lock_grants(owner_id, *, native_uids=(), hosted_ids=()):
         uids.update(busy)
         uids.update(row["uid"] for row in extra)
     list(Source.objects.select_for_update().filter(owner_id=owner_id, pk__in=hosted).order_by("pk"))
+    # Only the account's own collections, so a guessed uid can never lock another one.
+    member = native.CollectionMember.objects.filter(collection_id=OuterRef("pk"), user_id=owner_id)
     list(native.Collection.objects.select_for_update().filter(
-        Q(pk__in=native_ids) | Q(uid__in=uids), owner_id=owner_id
+        Q(pk__in=native_ids) | Q(uid__in=uids), Q(owner_id=owner_id) | Exists(member)
     ).order_by("pk"))
     locked = list(grants.select_for_update().order_by("pk"))
     list(bindings.select_for_update(of=("self",)).order_by("pk"))
@@ -214,10 +248,11 @@ def blocked_by_journal(grant):
         return False
     # A full proposal may change an event time even though the encrypted
     # collection has not advanced yet. No scheduler may republish over it.
-    pending = Journal.objects.filter(grant__owner_id=grant.owner_id, grant__mode="full")
+    pending = Journal.objects.filter(grant__mode="full")
     if not pending.exists():
         return False
     selected = set(resolve_scope(grant).keys)
+    pending = pending.filter(grant__in=Grant.objects.filter(sharers(grant.owner_id, selected)))
     for entry in pending.select_related("grant"):
         try:
             scope = resolve_scope(entry.grant)
@@ -515,12 +550,11 @@ def copy_changes(rows):
 
 
 def held_bookings(owner_id, source_uids, now, exclude=None):
-    """Live server-held bookings of any of the owner's scheduler shares landing in these calendars."""
+    """Live server-held bookings of any admin's scheduler share landing in these calendars."""
     keys = {("native", value) if isinstance(value, str) else tuple(value) for value in source_uids}
     native_uids = [value for origin, value in keys if origin == "native"]
     rows = list(
         Resource.objects.filter(
-            grant__owner_id=owner_id,
             grant__contract_version=1,
             grant__mode="scheduler",
             grant__access_level="read_write",
@@ -537,7 +571,7 @@ def held_bookings(owner_id, source_uids, now, exclude=None):
     # then the source of busy time. Any other booking stays busy, even if its copy
     # was refused, so a refused copy cannot reopen an accepted slot.
     intervals = [(start, end) for pk, _, _, _, _, start, end in rows if pk not in changed]
-    holds = Reservation.objects.filter(owner_id=owner_id, end__gt=now)
+    holds = Reservation.objects.filter(sharers(owner_id, keys), end__gt=now)
     if exclude is not None:
         holds = holds.exclude(mapping_id=exclude)
     for hold in holds:
