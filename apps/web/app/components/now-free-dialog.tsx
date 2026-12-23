@@ -82,6 +82,7 @@ function NowFreeContent({ offer, epoch, onMovedToFree }: { offer: FreeOffer; epo
         dialog={{ onNotNow: dismiss, onBusyChange: setBusy }}
         onSettled={(plan) => {
           markSeen()
+          if (plan === null) return
           if (plan === 'free') onMovedToFree()
           void useAuthStore.getState().fetchSubscription()
         }}

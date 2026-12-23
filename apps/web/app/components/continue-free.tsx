@@ -69,6 +69,12 @@ export function ContinueFree({ offer, onSettled, dialog }: ContinueFreeProps) {
       return
     }
     if (!owned()) return
+    if (plan === null) {
+      // A refusal ends the offer only if Billing also stopped sending it.
+      await useAuthStore.getState().fetchSubscription()
+      if (!owned()) return
+      if (useAuthStore.getState().freeOffer) { show('failed'); return }
+    }
     show('idle')
     onSettled(plan)
   }

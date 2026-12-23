@@ -37,7 +37,7 @@ vi.mock('@/app/lib/desktop-bundle', async (original) => ({
 }))
 
 const TITLE = 'SilentSuite is now free'
-const TEXT = 'Keep using SilentSuite on the Free plan. No card and no time limit. Free includes one calendar, one task list, one address book and one notebook with up to 10 notes. Anything above that stays readable. Shares you gave to others stop, and connecting apps through Bridge needs Premium.'
+const TEXT = 'Keep using SilentSuite on the Free plan. No card and no time limit. Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, one collection shared with you and 25 MB of storage. Your extra collections and notes stay readable. Other collections shared with you pause, shares you gave to others stop, and connecting apps through Bridge needs Premium.'
 const TRIAL = ' Your trial stays active until it ends.'
 const NOW = 1_800_000_000_000
 
@@ -240,6 +240,15 @@ describe('continue on Free', () => {
     await waitFor(() => expect(dialog()).toBeNull())
     expect(calls('/subscription')).toHaveLength(reads + 1)
     expect(nav.push).not.toHaveBeenCalled()
+  })
+
+  it('says that it failed when Billing refuses but still offers the plan', async () => {
+    move = async () => ({ status: 409 })
+    await open()
+    press('Continue on Free')
+    expect(await screen.findByRole('alert')).toHaveTextContent("That didn't work. Please try again.")
+    expect(dialog()).not.toBeNull()
+    expect(usePreferencesStore.getState().nowFreeNoticeSeen).toBe(false)
   })
 
   it('ignores an answer that arrives for another account', async () => {
