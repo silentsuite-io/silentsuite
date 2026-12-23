@@ -37,7 +37,7 @@ vi.mock('@/app/lib/desktop-bundle', async (original) => ({
 }))
 
 const TITLE = 'SilentSuite is now free'
-const TEXT = 'Keep using SilentSuite on the Free plan. No card and no time limit. Free includes one calendar, one task list, one address book and one notebook with up to 10 notes. Anything above that stays readable, and shares you gave to others stop.'
+const TEXT = 'Keep using SilentSuite on the Free plan. No card and no time limit. Free includes one calendar, one task list, one address book and one notebook with up to 10 notes. Anything above that stays readable. Shares you gave to others stop, and connecting apps through Bridge needs Premium.'
 const TRIAL = ' Your trial stays active until it ends.'
 const NOW = 1_800_000_000_000
 
