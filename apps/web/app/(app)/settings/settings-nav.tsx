@@ -79,9 +79,9 @@ function useVisibleGroups(withAdmin: boolean): SettingsGroup[] {
     })).filter(group => group.links.length > 0)
   }
   if (isAndroidBundle) {
-    return [...settingsGroups, { id: 'android', label: android('thisDevice'), links: [
+    return [{ id: 'android', label: android('thisDevice'), links: [
       { label: android('title'), href: '/settings/android', hint: android('description') },
-    ] }].map(group => ({
+    ] }, ...settingsGroups].map(group => ({
       ...group,
       links: group.links.filter(link => isAndroidAppPage(link.href)),
     })).filter(group => group.links.length > 0)
