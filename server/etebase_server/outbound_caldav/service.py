@@ -281,6 +281,14 @@ def blocked_by_journal(grant):
     selected = set(resolve_scope(grant).keys)
     pending = pending.filter(grant__in=Grant.objects.filter(sharers(grant.owner_id, selected)))
     for entry in pending.select_related("grant"):
+        if entry.grant.owner_id != grant.owner_id:
+            # Another admin's broken share must not stop this one, so read only the changed calendar.
+            if entry.grant.grantsource_set.filter(
+                ordinal=entry.source_index,
+                native_source__uid__in=[value for origin, value in selected if origin == "native"],
+            ).exists():
+                return True
+            continue
         try:
             scope = resolve_scope(entry.grant)
             if scope.keys[entry.source_index] in selected:
@@ -607,7 +615,9 @@ def held_bookings(owner_id, source_uids, now, exclude=None):
             or not isinstance(key[1], str) for key in hold.scope
         ):
             raise ShareError(503, "unavailable", retry=1)
-        if keys.intersection(map(tuple, hold.scope)):
+        # A booking lands in the first calendar. Another admin's other calendars stay private to them.
+        scope = hold.scope if hold.owner_id == owner_id else hold.scope[:1]
+        if keys.intersection(map(tuple, scope)):
             intervals.append((hold.start, hold.end))
     return intervals
 

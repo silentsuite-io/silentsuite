@@ -195,6 +195,9 @@ def stale_covering(grant, *, include_self=False):
     keys = _coverage(grant)
     if grant.contract_version == 1 and grant.mode == "scheduler":
         keys = {("native", grant.source.uid)}
+    # A booking changes only its first calendar for the other admins of these calendars.
+    landing = {("native", grant.source.uid)} if grant.mode == "scheduler" and grant.source_id else set()
+    foreign = keys if grant.mode == "full" else landing
     others = Grant.objects.filter(sharers(grant.owner_id, keys), mode="scheduler").order_by("pk")
     if not include_self:
         others = others.exclude(pk=grant.pk)
@@ -202,7 +205,8 @@ def stale_covering(grant, *, include_self=False):
         if not other.published_token:
             continue
         covered = _coverage(other)
-        if keys is not None and covered is not None and keys.isdisjoint(covered):
+        affected = keys if other.owner_id == grant.owner_id else foreign
+        if affected is not None and covered is not None and affected.isdisjoint(covered):
             continue
         other.published_token = ""
         other.published_stokens = {}
