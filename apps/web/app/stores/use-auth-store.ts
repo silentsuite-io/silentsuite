@@ -8,7 +8,7 @@ import { getMessagesForLocale } from '@/i18n/messages'
 import { resetNoteContactLinks } from '@/app/lib/note-contact-links/trigger'
 import { flushSync } from 'react-dom'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
-import { classifyEndedHistory, parseAccountNotice, type AccountNotice, type EndedHistory } from '@/app/lib/account-notice'
+import { classifyEndedHistory, parseAccountNotice, parseFreeOffer, type AccountNotice, type EndedHistory, type FreeOffer } from '@/app/lib/account-notice'
 import { logger } from '@/app/lib/logger'
 import { refreshHostedSession } from '@/app/lib/hosted-session'
 import { BILLING_API_URL, ETEBASE_SERVER_URL } from '@/app/lib/config'
@@ -176,7 +176,7 @@ function tupleForIdentity(previous: User | null, nextId: string | undefined) {
 }
 
 /** The informational notice, its expiry claim and the ended wording belong to one account generation. */
-const clearedAccountNotice = { hostedPlan: null, accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null }
+const clearedAccountNotice = { hostedPlan: null, accountNotice: null, accountNoticeCheckedAt: null, trialExpiryRefreshClaim: null, endedHistory: null, freeOffer: null }
 
 /**
  * One expiry refresh for an account generation and trial-end instant. `readSequence` is the
@@ -226,6 +226,8 @@ interface AuthState {
   trialExpiryRefreshClaim: TrialExpiryRefreshClaim | null
   /** Wording only, from the same read as subscriptionStatus: which history the read-only banner names. */
   endedHistory: EndedHistory | null
+  /** Billing's offer to move this account to the Free plan; the person decides. */
+  freeOffer: FreeOffer | null
   isDegraded: () => boolean
   isReadOnly: () => boolean
   canWrite: () => boolean
@@ -2369,6 +2371,7 @@ async function readSubscription(
         accountNotice: data.hostedPlan === 'free' ? null : parseAccountNotice(data.accountNotice),
         accountNoticeCheckedAt: Date.now(),
         endedHistory: classifyEndedHistory(data),
+        freeOffer: parseFreeOffer(data),
         ...settleExpiryClaim(get().trialExpiryRefreshClaim, originalUser?.id, epoch, sequence, data),
       })
       return 'published'
@@ -4199,6 +4202,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         accountNotice: subData.hostedPlan === 'free' ? null : parseAccountNotice(subData.accountNotice),
         accountNoticeCheckedAt: Date.now(),
         endedHistory: classifyEndedHistory(subData),
+        freeOffer: parseFreeOffer(subData),
         // After every ownership, reset and latest-read check above: this retry's own verified
         // account, current boundary and read sequence. Another account never matches the claim.
         ...settleExpiryClaim(get().trialExpiryRefreshClaim, refreshData.id, owner.epoch, sequence, subData),

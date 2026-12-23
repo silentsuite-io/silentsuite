@@ -10,6 +10,7 @@ export const SYNCED_PREFERENCE_KEYS = [
   'dayStartHour',
   'dayEndHour',
   'lastSeenReleaseNotes',
+  'nowFreeNoticeSeen',
   'tasksCompletedExpanded',
   'tasksCancelledExpanded',
 ] as const;
@@ -36,6 +37,8 @@ export interface SyncedPreferenceValues {
   dayStartHour: DayBoundaryHour;
   dayEndHour: DayBoundaryHour;
   lastSeenReleaseNotes: string;
+  /** The one-time "SilentSuite is now free" notice was dismissed. */
+  nowFreeNoticeSeen: boolean;
   // Whether the Completed and Cancelled sections of the Tasks page are open.
   tasksCompletedExpanded: boolean;
   tasksCancelledExpanded: boolean;
@@ -61,6 +64,7 @@ export interface SyncedPreferencesV1 {
     dayStartHour: VersionedPreference<DayBoundaryHour>;
     dayEndHour: VersionedPreference<DayBoundaryHour>;
     lastSeenReleaseNotes: VersionedPreference<string>;
+    nowFreeNoticeSeen: VersionedPreference<boolean>;
     tasksCompletedExpanded: VersionedPreference<boolean>;
     tasksCancelledExpanded: VersionedPreference<boolean>;
   };
@@ -80,6 +84,7 @@ export const DEFAULT_SYNCED_PREFERENCES: SyncedPreferenceValues = {
   dayStartHour: 7,
   dayEndHour: 23,
   lastSeenReleaseNotes: '',
+  nowFreeNoticeSeen: false,
   tasksCompletedExpanded: false,
   tasksCancelledExpanded: false,
 };
@@ -96,6 +101,7 @@ const DEFAULT_TIMESTAMPS: SyncedPreferenceTimestamps = {
   dayStartHour: 0,
   dayEndHour: 0,
   lastSeenReleaseNotes: 0,
+  nowFreeNoticeSeen: 0,
   tasksCompletedExpanded: 0,
   tasksCancelledExpanded: 0,
 };
@@ -175,6 +181,7 @@ function valuesWithDefaults(values: Partial<SyncedPreferenceValues> = {}): Synce
     feedbackPromptOff: values.feedbackPromptOff === true,
     ...dayBounds,
     lastSeenReleaseNotes: typeof values.lastSeenReleaseNotes === 'string' ? values.lastSeenReleaseNotes : '',
+    nowFreeNoticeSeen: values.nowFreeNoticeSeen === true,
     tasksCompletedExpanded: flag(values.tasksCompletedExpanded, DEFAULT_SYNCED_PREFERENCES.tasksCompletedExpanded),
     tasksCancelledExpanded: flag(values.tasksCancelledExpanded, DEFAULT_SYNCED_PREFERENCES.tasksCancelledExpanded),
   };
@@ -199,6 +206,7 @@ export function createSyncedPreferences(
     dayStartHour: timestamp(timestamps.dayStartHour, now),
     dayEndHour: timestamp(timestamps.dayEndHour, now),
     lastSeenReleaseNotes: timestamp(timestamps.lastSeenReleaseNotes, normalizedValues.lastSeenReleaseNotes ? now : 0),
+    nowFreeNoticeSeen: timestamp(timestamps.nowFreeNoticeSeen, normalizedValues.nowFreeNoticeSeen ? now : 0),
     tasksCompletedExpanded: timestamp(timestamps.tasksCompletedExpanded, now),
     tasksCancelledExpanded: timestamp(timestamps.tasksCancelledExpanded, now),
   };
@@ -219,6 +227,7 @@ export function createSyncedPreferences(
       dayStartHour: { value: normalizedValues.dayStartHour, updatedAt: normalizedTimestamps.dayStartHour },
       dayEndHour: { value: normalizedValues.dayEndHour, updatedAt: normalizedTimestamps.dayEndHour },
       lastSeenReleaseNotes: { value: normalizedValues.lastSeenReleaseNotes, updatedAt: normalizedTimestamps.lastSeenReleaseNotes },
+      nowFreeNoticeSeen: { value: normalizedValues.nowFreeNoticeSeen, updatedAt: normalizedTimestamps.nowFreeNoticeSeen },
       tasksCompletedExpanded: { value: normalizedValues.tasksCompletedExpanded, updatedAt: normalizedTimestamps.tasksCompletedExpanded },
       tasksCancelledExpanded: { value: normalizedValues.tasksCancelledExpanded, updatedAt: normalizedTimestamps.tasksCancelledExpanded },
     },
@@ -240,10 +249,11 @@ export function normalizeSyncedPreferences(input: unknown): SyncedPreferencesV1 
   const feedbackOffField = isRecord(fields.feedbackPromptOff) ? fields.feedbackPromptOff : {};
   const dayStartHourField = isRecord(fields.dayStartHour) ? fields.dayStartHour : {};
   const dayEndHourField = isRecord(fields.dayEndHour) ? fields.dayEndHour : {};
-  // An older client that rewrites the item drops this field, so a browser without a
-  // local copy may show the release notes once more. Accepted on purpose: unknown
+  // An older client that rewrites the item drops these two fields, so a browser without a
+  // local copy may show the release notes or the free notice once more. Accepted on purpose: unknown
   // fields are not preserved.
   const seen = isRecord(fields.lastSeenReleaseNotes) ? fields.lastSeenReleaseNotes : {};
+  const nowFreeSeen = isRecord(fields.nowFreeNoticeSeen) ? fields.nowFreeNoticeSeen : {};
   const tasksCompletedField = isRecord(fields.tasksCompletedExpanded) ? fields.tasksCompletedExpanded : {};
   const tasksCancelledField = isRecord(fields.tasksCancelledExpanded) ? fields.tasksCancelledExpanded : {};
 
@@ -255,6 +265,7 @@ export function normalizeSyncedPreferences(input: unknown): SyncedPreferencesV1 
       defaultTimezone: defaultTimezone(timezoneField.value, DEFAULT_SYNCED_PREFERENCES.defaultTimezone),
       dateFormat: dateFormat(dateFormatField.value, DEFAULT_SYNCED_PREFERENCES.dateFormat),
       lastSeenReleaseNotes: typeof seen.value === 'string' ? seen.value : '',
+      nowFreeNoticeSeen: nowFreeSeen.value === true,
       ...normalizeDayBounds(
         dayBoundaryHour(dayStartHourField.value, DEFAULT_SYNCED_PREFERENCES.dayStartHour),
         dayBoundaryHour(dayEndHourField.value, DEFAULT_SYNCED_PREFERENCES.dayEndHour),
@@ -278,8 +289,9 @@ export function normalizeSyncedPreferences(input: unknown): SyncedPreferencesV1 
       feedbackPromptOff: timestamp(feedbackOffField.updatedAt, 0),
       dayStartHour: timestamp(dayStartHourField.updatedAt, rootUpdatedAt),
       dayEndHour: timestamp(dayEndHourField.updatedAt, rootUpdatedAt),
-      // Older clients omit this field when saving another preference.
+      // Older clients omit these fields when saving another preference.
       lastSeenReleaseNotes: timestamp(seen.updatedAt, 0),
+      nowFreeNoticeSeen: timestamp(nowFreeSeen.updatedAt, 0),
       // These fields were added after the format shipped. Older app versions rewrite the item
       // without them, so a missing field counts as never set (0), not as set at the item's
       // updatedAt, which would let such a rewrite reset the value on every device.
@@ -304,6 +316,7 @@ export function getSyncedPreferenceValues(preferences: SyncedPreferencesV1): Syn
     dayStartHour: normalized.fields.dayStartHour.value,
     dayEndHour: normalized.fields.dayEndHour.value,
     lastSeenReleaseNotes: normalized.fields.lastSeenReleaseNotes.value,
+    nowFreeNoticeSeen: normalized.fields.nowFreeNoticeSeen.value,
     tasksCompletedExpanded: normalized.fields.tasksCompletedExpanded.value,
     tasksCancelledExpanded: normalized.fields.tasksCancelledExpanded.value,
   };
@@ -323,6 +336,7 @@ export function getSyncedPreferenceTimestamps(preferences: SyncedPreferencesV1):
     dayStartHour: normalized.fields.dayStartHour.updatedAt,
     dayEndHour: normalized.fields.dayEndHour.updatedAt,
     lastSeenReleaseNotes: normalized.fields.lastSeenReleaseNotes.updatedAt,
+    nowFreeNoticeSeen: normalized.fields.nowFreeNoticeSeen.updatedAt,
     tasksCompletedExpanded: normalized.fields.tasksCompletedExpanded.updatedAt,
     tasksCancelledExpanded: normalized.fields.tasksCancelledExpanded.updatedAt,
   };

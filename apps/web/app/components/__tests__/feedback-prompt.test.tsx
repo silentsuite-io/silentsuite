@@ -109,7 +109,7 @@ describe('FeedbackPrompt', () => {
 
   it("leaves the session to What's new when it already appeared", async () => {
     setFeedbackState(15)
-    markSessionPopupShown()
+    markSessionPopupShown('release-notes')
     renderWithIntl(<FeedbackPrompt />)
     await waitPastStart()
     expect(screen.queryByRole('dialog')).toBeNull()

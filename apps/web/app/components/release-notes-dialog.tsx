@@ -10,11 +10,12 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import { DISPLAY_VERSION } from '@/app/lib/constants'
-import { markSessionPopupShown } from '@/app/lib/session-popup'
+import { markSessionPopupShown, sessionPopupShown } from '@/app/lib/session-popup'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { showWarningToast } from '@/app/stores/use-toast-store'
 import { ModalDialog } from './modal-dialog'
+import { useNowFreeOffer } from './now-free-dialog'
 
 // A tab still running a previous release must not roll back a newer dismissal.
 function hasSeenRelease(seen: string) {
@@ -32,6 +33,8 @@ export function ReleaseNotesDialog() {
   const epoch = getAccountEpoch()
   const ready = usePreferencesSyncStore((state) => state.status === 'ready' && state.operationEpoch === epoch)
 
+  const nowFree = useNowFreeOffer()
+
   const enabled = ready && !isAndroidBundle && !isDesktopBundle
 
   // An empty history starts at this release. Only an explicit dismissal merits a warning.
@@ -46,7 +49,8 @@ export function ReleaseNotesDialog() {
     })
   }, [enabled, epoch, seen])
 
-  if (!enabled || !seen || hasSeenRelease(seen)) return null
+  // After the free notice, these notes wait for the next page load.
+  if (!enabled || !seen || hasSeenRelease(seen) || nowFree || sessionPopupShown('release-notes')) return null
 
   return <ReleaseNotesContent epoch={epoch} />
 }
@@ -55,7 +59,7 @@ function ReleaseNotesContent({ epoch }: { epoch: number }) {
   const t = useTranslations('ReleaseNotes')
   const notes = releaseNotes[resolveLocale(useLocale())]
   // Take this page load's popup slot, so the feedback card does not follow these notes.
-  useEffect(() => { markSessionPopupShown() }, [])
+  useEffect(() => { markSessionPopupShown('release-notes') }, [])
 
   function dismiss() {
     if (!isCurrentAccountEpoch(epoch) || hasSeenRelease(usePreferencesStore.getState().lastSeenReleaseNotes)) return

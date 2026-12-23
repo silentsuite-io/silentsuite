@@ -39,6 +39,7 @@ function zeroTimestamps(): SyncedPreferenceTimestamps {
     dayStartHour: 0,
     dayEndHour: 0,
     lastSeenReleaseNotes: 0,
+    nowFreeNoticeSeen: 0,
     tasksCompletedExpanded: 0,
     tasksCancelledExpanded: 0,
   }
@@ -89,6 +90,8 @@ interface PreferencesState {
   dayEndHour: DayBoundaryHour
   lastSeenReleaseNotes: string
   markReleaseNotesSeen: (version: string) => void
+  nowFreeNoticeSeen: boolean
+  markNowFreeNoticeSeen: () => void
   tasksCompletedExpanded: boolean
   tasksCancelledExpanded: boolean
   syncedPreferenceUpdatedAt: SyncedPreferenceTimestamps
@@ -118,6 +121,10 @@ export const usePreferencesStore = create<PreferencesState>()(
           ...state.syncedPreferenceUpdatedAt,
           lastSeenReleaseNotes: Math.max(Date.now(), (state.syncedPreferenceUpdatedAt.lastSeenReleaseNotes ?? 0) + 1),
         },
+      })),
+      markNowFreeNoticeSeen: () => set((state) => ({
+        nowFreeNoticeSeen: true,
+        syncedPreferenceUpdatedAt: { ...state.syncedPreferenceUpdatedAt, nowFreeNoticeSeen: Date.now() },
       })),
       setDateFormat: (dateFormat) => set((state) => ({
         dateFormat,
@@ -192,6 +199,7 @@ export const usePreferencesStore = create<PreferencesState>()(
             dayStartHour: state.dayStartHour,
             dayEndHour: state.dayEndHour,
             lastSeenReleaseNotes: state.lastSeenReleaseNotes,
+            nowFreeNoticeSeen: state.nowFreeNoticeSeen,
             tasksCompletedExpanded: state.tasksCompletedExpanded,
             tasksCancelledExpanded: state.tasksCancelledExpanded,
           },
@@ -215,6 +223,7 @@ export const usePreferencesStore = create<PreferencesState>()(
           || values.dayStartHour !== state.dayStartHour
           || values.dayEndHour !== state.dayEndHour
           || values.lastSeenReleaseNotes !== state.lastSeenReleaseNotes
+          || values.nowFreeNoticeSeen !== state.nowFreeNoticeSeen
           || values.tasksCompletedExpanded !== state.tasksCompletedExpanded
           || values.tasksCancelledExpanded !== state.tasksCancelledExpanded
           || timestamps.timeFormat !== state.syncedPreferenceUpdatedAt.timeFormat
@@ -228,6 +237,7 @@ export const usePreferencesStore = create<PreferencesState>()(
           || timestamps.dayStartHour !== state.syncedPreferenceUpdatedAt.dayStartHour
           || timestamps.dayEndHour !== state.syncedPreferenceUpdatedAt.dayEndHour
           || timestamps.lastSeenReleaseNotes !== state.syncedPreferenceUpdatedAt.lastSeenReleaseNotes
+          || timestamps.nowFreeNoticeSeen !== state.syncedPreferenceUpdatedAt.nowFreeNoticeSeen
           || timestamps.tasksCompletedExpanded !== state.syncedPreferenceUpdatedAt.tasksCompletedExpanded
           || timestamps.tasksCancelledExpanded !== state.syncedPreferenceUpdatedAt.tasksCancelledExpanded
 

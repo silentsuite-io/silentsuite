@@ -1,6 +1,7 @@
 'use client'
 
 import { FreeTrialButton } from './free-trial'
+import { ContinueFree } from '@/app/components/continue-free'
 import { FreePlanDetails } from '@/app/components/free-plan'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import Link from 'next/link'
@@ -11,7 +12,7 @@ import { BILLING_API_URL } from '@/app/lib/config'
 import { formatDate as formatDateUtil } from '@/app/lib/date'
 import { SUPPORT_EMAIL } from '@/app/lib/problem-report'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
-import { classifyEndedHistory, ENDED_TITLES, parseAccountNotice, parseBillingDate, type BillingDate } from '@/app/lib/account-notice'
+import { classifyEndedHistory, ENDED_TITLES, parseAccountNotice, parseBillingDate, parseFreeOffer, type BillingDate } from '@/app/lib/account-notice'
 import { fetchAuthenticatedAccountOffer } from '@/app/lib/billing-v2'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
 import { annualOfferClassLabel, formatAnnualOfferAmount } from '@/app/lib/annual-offer-presentation'
@@ -40,6 +41,7 @@ interface SubscriptionCapabilities {
 interface SubscriptionData {
   hostedPlan?: 'free' | 'premium'
   canStartFreeTrial?: boolean
+  freeOffer?: unknown
   plan: string | null
   planLabel: string
   billingInterval: 'monthly' | 'annual'
@@ -794,6 +796,7 @@ export default function SubscriptionPage() {
   // isn't what the price below offers. Name the plan from the signed offer that prices it, and
   // show no stored interval: hosted plans are annual-only.
   const free = data.hostedPlan === 'free'
+  const freeOffer = pageOwned ? parseFreeOffer(data) : null
   const planName = free ? null : purchaseAction ? liveOffer?.planName ?? null : data.planLabel
   const showBillingRow = !free && !purchaseAction && !!data.plan && !data.planLabel.toLowerCase().includes(data.billingInterval)
   const endedHistory = classifyEndedHistory(data)
@@ -911,6 +914,14 @@ export default function SubscriptionPage() {
               </>
             )}
           </div>
+        )}
+
+        {freeOffer && (
+          <ContinueFree offer={freeOffer} onSettled={() => {
+            void useAuthStore.getState().fetchSubscription()
+            const owner = captureOwner()
+            if (owner) void fetchSubscription(owner)
+          }} />
         )}
 
         <div className="space-y-3">

@@ -9,6 +9,17 @@
     "ok": "OK",
     "syncFailed": "Impossibile sincronizzare la chiusura. Potresti rivedere queste novità su un altro dispositivo."
   },
+  "NowFree": {
+    "title": "SilentSuite ora è gratuito",
+    "keep": "Continua a usare SilentSuite con il piano Free. Senza carta e senza limiti di tempo.",
+    "limits": "Free include un calendario, un elenco di attività, una rubrica, un blocco appunti con un massimo di 10 note, una raccolta condivisa con te e 25 MB di spazio. Le tue altre raccolte e note rimangono leggibili. Le altre raccolte condivise con te vengono sospese, le tue condivisioni con altri terminano e per collegare app tramite Bridge serve Premium.",
+    "trial": "La tua prova resta attiva fino alla scadenza.",
+    "continue": "Continua con Free",
+    "switching": "Passaggio in corso…",
+    "notNow": "Non ora",
+    "failed": "Non ha funzionato. Riprova.",
+    "close": "Chiudi"
+  },
   "CollectionLoad": {
     "calendar": "Impossibile caricare il calendario",
     "contacts": "Impossibile caricare i contatti",

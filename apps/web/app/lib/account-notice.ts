@@ -85,6 +85,15 @@ export const ENDED_TITLES: Record<EndedHistory, string> = {
   unpaid: "You haven't finished paying.",
 }
 
+/** The offer to move to the Free plan, and whether the account's trial still runs. */
+export type FreeOffer = 'running' | 'ended'
+
+/** Reads a GET /subscription body. Billing alone decides who gets the offer. */
+export function parseFreeOffer(body: unknown): FreeOffer | null {
+  if (!isRecord(body) || body.freeOffer !== true) return null
+  return isRecord(body.trial) && body.trial.active === true ? 'running' : 'ended'
+}
+
 const PAY_NOW_TRIAL_PATHS: ReadonlyArray<unknown> = ['immediate', 'crypto_annual']
 
 /**

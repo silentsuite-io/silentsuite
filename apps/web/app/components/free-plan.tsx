@@ -41,16 +41,34 @@ export function FreePlanSync() {
   return null
 }
 
-export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
+/** What an account over the Free limits still has to choose, from the confirmed usage. */
+function useFreeChoices() {
   const selection = useFreeSelection()
   const collections = useEtebaseStore(s => s.collections)
   const notes = useNoteStore(s => s.notes)
   const hidden = useHiddenCalendarIds()
+  const usage = selection.epoch === getAccountEpoch() ? selection.usage : null
+  const groups = COLLECTION_TYPES.map(type => ({
+    name: COLLECTION_LABELS[type],
+    ids: collections[type].map(c => c.uid as string).filter(uid => usage?.ownedCollections.includes(uid) && !hidden.includes(uid)),
+  }))
+  groups.push({ name: 'Shared with you', ids: usage?.incomingCollections ?? [] })
+  const choices = groups.filter(group => group.ids.length > 1 || (group.ids.length === 1 && !usage?.editableCollections.includes(group.ids[0]!)))
+  const noteChoices = ownNotes(notes, usage).filter(note => usage?.editableCollections.includes(note.notebookId ?? ''))
+  return { selection, collections, notes, usage, choices, noteChoices }
+}
+
+/** Whether there is something to choose on Settings › Subscription; null until the usage is known. */
+export function useFreeChoiceNeeded(): boolean | null {
+  const { usage, choices, noteChoices } = useFreeChoices()
+  return usage && (choices.length > 0 || noteChoices.length > FREE_NOTES)
+}
+
+export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
+  const { selection, collections, notes, usage, choices, noteChoices } = useFreeChoices()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
-  const usage = selection.epoch === getAccountEpoch() ? selection.usage : null
   const selected = editableNotes(notes, selection)
-  const owned = ownNotes(notes, usage)
   const saveNotes = async (ids: string[]) => {
     const epoch = getAccountEpoch()
     setBusy(true)
@@ -75,13 +93,7 @@ export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
     setBusy(false)
   }
   useEffect(() => { void loadUsage() }, [])
-  const groups = COLLECTION_TYPES.map(type => ({
-    name: COLLECTION_LABELS[type],
-    ids: collections[type].map(c => c.uid as string).filter(uid => usage?.ownedCollections.includes(uid) && !hidden.includes(uid)),
-  }))
-  groups.push({ name: 'Shared with you', ids: usage?.incomingCollections ?? [] })
   const all = COLLECTION_TYPES.flatMap(type => collections[type])
-  const choices = groups.filter(group => group.ids.length > 1 || (group.ids.length === 1 && !usage?.editableCollections.includes(group.ids[0]!)))
   return (
     <div className="space-y-3 text-sm text-[rgb(var(--foreground))]">
       <p>Free includes one calendar, one task list, one address book, one notebook with up to 10 notes, and one encrypted collection shared with you.</p>
@@ -108,11 +120,11 @@ export function FreePlanDetails({ preview = false }: { preview?: boolean }) {
         </label>
       ))}
       {failed && <p role="alert">Couldn’t confirm your choices. Check your connection and try again.</p>}
-      {usage && owned.filter(note => usage.editableCollections.includes(note.notebookId ?? '')).length > FREE_NOTES && (
+      {noteChoices.length > FREE_NOTES && (
         <fieldset>
           <legend>Choose up to 10 notes to edit on Free. The rest stay readable.</legend>
           <div className="max-h-60 overflow-auto">
-            {owned.filter(note => usage.editableCollections.includes(note.notebookId ?? '')).map(note => (
+            {noteChoices.map(note => (
               <label key={note.id} className="flex min-h-11 items-center gap-2">
                 <input type="checkbox" checked={selected.includes(note.id)}
                   disabled={busy || (!selected.includes(note.id) && selected.length >= FREE_NOTES)}
