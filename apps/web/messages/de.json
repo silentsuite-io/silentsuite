@@ -757,6 +757,8 @@
     "error": "Die Kalenderansichten konnten nicht gespeichert werden. Versuche es erneut."
   },
   "CalendarWorkspace": {
+    "offline": "Du bist offline. Die meisten Änderungen werden synchronisiert, sobald du wieder verbunden bist.",
+    "offlineNotLoaded": "Du bist offline. Dein Kalender erscheint hier, sobald du wieder online bist.",
     "today": "Heute",
     "previous": "Zurück",
     "next": "Weiter",
@@ -1280,7 +1282,8 @@
     "saveFailed": "Die Aufgabe konnte nicht gespeichert werden. Bitte versuche es erneut.",
     "createNotSaved": "Aufgabe nicht gespeichert. Bitte versuche es erneut.",
     "createUnconfirmed": "Es konnte nicht bestätigt werden, dass diese Aufgabe gespeichert wurde. Wenn sie nach der nächsten Synchronisierung in deiner Liste erscheint, füge sie nicht noch einmal hinzu.",
-    "offline": "Du bist offline. Änderungen werden synchronisiert, sobald du wieder verbunden bist.",
+    "offline": "Du bist offline. Neue Aufgaben und Änderungen brauchen eine Verbindung.",
+    "offlineWithCopy": "Du bist offline. Neue Aufgaben brauchen eine Verbindung.",
     "invalidDateFormat": "Verwende das Format {dateExample}"
   },
   "TasksLists": {
@@ -1453,7 +1456,7 @@
     "organizationLabel": "Organisation:",
     "titleLabel": "Position:",
     "otherFields": "Weitere Felder",
-    "offline": "Du bist offline. Änderungen werden synchronisiert, sobald du wieder verbunden bist."
+    "offline": "Du bist offline. Neue Kontakte und Änderungen brauchen eine Verbindung. Favoriten und Löschungen werden später synchronisiert."
   },
   "ContactsMap": {
     "loadFailed": "Die Kartendaten konnten nicht geladen werden. Lade die Seite neu und versuche es erneut.",

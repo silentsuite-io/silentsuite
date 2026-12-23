@@ -1704,7 +1704,7 @@ def main():
     # Handle --background (Windows): start a windowless copy and return, so the
     # bridge keeps running after this terminal window is closed. The copy
     # carries CHILD_FLAG and runs the server below.
-    from .windows_background import BACKGROUND_FLAG, CHILD_FLAG
+    from .windows_background import BACKGROUND_FLAG, CHILD_FLAG, restore_user_temp
 
     if BACKGROUND_FLAG in sys.argv and CHILD_FLAG not in sys.argv:
         if config.get_platform() != "windows":
@@ -1718,6 +1718,9 @@ def main():
         from .windows_background import start_background
 
         sys.exit(start_background(_get_binary_path()))
+
+    if CHILD_FLAG in sys.argv:
+        restore_user_temp()
 
     # Resume durable cleanup before checking whether account state allows startup.
     if not _prepare_server_start():

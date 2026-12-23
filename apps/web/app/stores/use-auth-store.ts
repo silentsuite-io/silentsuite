@@ -2850,7 +2850,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (isDesktopBundle) return !getAdmittedDesktopSession() || get().desktopReadOnly
     if (isSelfHosted) return false
     if (get().user?.isAdmin) return false
-    if (get().hostedPlan === 'free') return false
+    // Billing names a plan only for an account that can write. Premium earned through referrals
+    // comes with status none, so the plan decides before the status.
+    if (get().hostedPlan) return false
     const status = get().subscriptionStatus
     // billing_unavailable = degraded mode → full access (our infra problem, not theirs)
     if (status === 'billing_unavailable') return false

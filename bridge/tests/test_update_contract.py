@@ -121,6 +121,17 @@ def test_platform_mapping_canonical_assets(os_name, arch, expected_asset):
     assert result == expected_asset
 
 
+def test_detected_platform_accepts_the_name_windows_reports(monkeypatch):
+    from silentsuite_bridge import update
+
+    monkeypatch.setattr(update.sys, "platform", "win32")
+    monkeypatch.setenv("SILENTSUITE_BRIDGE_TEST_MACHINE", "AMD64")
+
+    detected = update._detect_platform()
+
+    assert _pm().asset_name(detected.os_name, detected.arch) == ASSET_WINDOWS_X86_64
+
+
 @pytest.mark.parametrize("os_name,arch", [
     ("linux", "riscv64"),
     ("windows", "arm64"),
@@ -1620,16 +1631,22 @@ def test_windows_helper_validates_plan_and_bounds_wait(tmp_path):
     # backup, rollback, and exact-target restart
     assert "Move-Item -Force -Path $Target -Destination $Backup" in content
     assert "Move-Item -Force -Path $Backup -Destination $Target" in content
-    assert "Start-Process -FilePath $Target" in content
+    assert "Start-Process -FilePath $Target -ArgumentList '--background'" in content
+    # The running Bridge is stopped first; otherwise it keeps the port.
+    assert (content.index("Stop-Process -InputObject $process")
+            < content.index("Move-Item -Force -Path $Target -Destination $Backup"))
     # The rollback backup survives until process creation succeeds, and a
-    # failed restart restores it before giving the target-only instruction.
-    start_index = content.index("Start-Process -FilePath $Target")
+    # failed restart restores it and starts it again.
+    start_index = content.rindex("    Start-InstalledBridge\n")
     remove_backup_index = content.index("Remove-Item -Force -Path $Backup")
     restart_restore_index = content.rindex(
         "Move-Item -Force -Path $Backup -Destination $Target"
     )
     assert remove_backup_index > start_index
     assert restart_restore_index > start_index
+    assert content.rindex("Restart-PreviousBridge") > restart_restore_index
+    # Creating the process is not enough: --background reports a failed start.
+    assert "$starter.ExitCode -ne 0" in content
 
 
 def test_windows_plan_and_helper_are_private_files(tmp_path):

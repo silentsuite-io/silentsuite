@@ -1,4 +1,4 @@
-import { app, BrowserWindow, protocol, session, shell } from 'electron'
+import { app, BrowserWindow, Menu, protocol, session, shell } from 'electron'
 import { createHash } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -60,6 +60,18 @@ function serveBundled({ url: target, method }) {
   return new Response(method === 'HEAD' ? null : body, { status, headers })
 }
 
+// Electron's default menu without Reload and the developer tools. Without any
+// menu, the zoom shortcuts would stop working.
+const menuTemplate = [
+  ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+  { role: 'fileMenu' },
+  { role: 'editMenu' },
+  { label: 'View', submenu: [
+    { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' },
+  ] },
+  { role: 'windowMenu' },
+]
+
 function createWindow(openExternal = url => shell.openExternal(url)) {
   const window = new BrowserWindow({
     width: 1280,
@@ -105,6 +117,7 @@ if (!app.requestSingleInstanceLock()) {
     desktop.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
     desktop.setDevicePermissionHandler(() => false)
     desktop.protocol.handle(APP_SCHEME, serveBundled)
+    Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate))
     createWindow()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow()

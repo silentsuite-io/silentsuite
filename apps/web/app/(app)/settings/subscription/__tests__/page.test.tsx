@@ -1072,6 +1072,46 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
     expect(calls.gets).toBe(2)
   })
 
+  it('waits for Billing to record the cancellation before it closes the dialog', async () => {
+    vi.useFakeTimers()
+    const calls = routeBilling([() => json(baseSubscription), () => json(baseSubscription), () => json(cancelScheduled)], () => json({}))
+    render(<SubscriptionPage />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /cancel subscription/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel subscription$/i }))
+    await settle()
+    // The first read still names a renewal, so the dialog stays busy.
+    expect(calls.gets).toBe(2)
+    expect(within(screen.getByRole('dialog')).getByRole('button', { name: /cancelling/i })).toBeDisabled()
+    await settle(1000)
+    expect(calls.gets).toBe(3)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByText(/will be cancelled at the end of the current period/i)).toBeInTheDocument()
+  })
+
+  it('stops waiting when Billing never records the cancellation', async () => {
+    vi.useFakeTimers()
+    const calls = routeBilling([() => json(baseSubscription)], () => json({}))
+    render(<SubscriptionPage />)
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: /cancel subscription/i }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^cancel subscription$/i }))
+    await settle()
+    for (const delayMs of [1000, 2000, 4000]) await settle(delayMs)
+    expect(calls.gets).toBe(5)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['premium', /your account returns to Free/i],
+    [undefined, /your account becomes read-only/i],
+  ])('says what follows the paid period for hostedPlan %s', async (hostedPlan, text) => {
+    routeBilling([() => json({ ...baseSubscription, hostedPlan })])
+    render(<SubscriptionPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /cancel subscription/i }))
+    expect(within(await screen.findByRole('dialog')).getAllByText(text).length).toBeGreaterThan(0)
+  })
+
   it.each(['fetch', 'JSON'])('does not publish a cancellation failure after account takeover during %s', async (stage) => {
     const pending = gate({ detail: 'Previous account message' })
     const readBody = vi.fn(() => pending.promise)

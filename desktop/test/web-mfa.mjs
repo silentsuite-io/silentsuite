@@ -133,8 +133,9 @@ async function exercise(page, server, email) {
   assert.equal(verifies, 1)
 
   stage = 'authenticator fallback'
-  // Enrollment consumed its time step. Wait for a fresh one on fast runners.
-  await delay(Math.max(0, (step + 1) * 30000 - Date.now()))
+  // Enrollment consumed its time step. Wait for a fresh one on fast runners, plus a
+  // second: a timer can fire just before the boundary and would give the used code again.
+  await delay(Math.max(0, (step + 1) * 30000 + 1000 - Date.now()))
   await prompt.locator('#mfa-sign-in-code').fill(totp(secret, Math.floor(Date.now() / 30000)))
   await button(prompt, 'Verify').click()
   await openSettings()
