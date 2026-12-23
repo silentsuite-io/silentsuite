@@ -28,10 +28,12 @@ export function PartialLoadBanner() {
   const domainLoadState = useEtebaseStore(s => s.domainLoadState)
   const failedDomains = ACTIVITY_DOMAINS.filter(domain => domainLoadState[domain] === 'failed')
   const partialLoad = useSyncStore((s) => s.partialLoad)
+  const isOnline = useSyncStore((s) => s.isOnline)
   const syncStatus = useSyncStore((s) => s.syncStatus)
   const simulateSyncCycle = useSyncStore((s) => s.simulateSyncCycle)
 
-  if (!partialLoad || restoreBlocked || !isAuthenticated) return null
+  // Offline, a retry cannot work and the pages show their own notice. Reconnecting syncs again.
+  if (!partialLoad || !isOnline || restoreBlocked || !isAuthenticated) return null
 
   const disabled = syncStatus === 'syncing' || syncStatus === 'offline'
 

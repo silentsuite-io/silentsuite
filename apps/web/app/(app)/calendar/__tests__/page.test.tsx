@@ -1,11 +1,14 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import CalendarPage from '../calendar-workspace'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import messages from '@/messages/en.json'
+import deMessages from '@/messages/de.json'
+import { NextIntlClientProvider } from 'next-intl'
 import type { CalendarEvent } from '@silentsuite/core'
 import type { CalendarList } from '@/app/stores/use-calendar-list-store'
+import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 
 // Calendar page tests. The visibility suite guards against hidden calendars
@@ -581,6 +584,31 @@ describe('CalendarPage mobile reachability', () => {
     fireEvent.click(mobilePrevious)
     expect(storeMock.calendarState.setCurrentDate).toHaveBeenLastCalledWith(new Date('2026-05-25T12:00:00Z'))
     expect(storeMock.calendarState.setCurrentView).not.toHaveBeenCalledWith('sevenDay')
+  })
+
+  it('says what offline means, and that missing events come back', () => {
+    calendarDomain('failed')
+    useSyncStore.setState({ isOnline: false })
+    try {
+      const { unmount } = renderWithIntl(<CalendarPage />)
+      expect(screen.getByText(messages.CalendarWorkspace.offlineNotLoaded)).toBeInTheDocument()
+      unmount()
+      calendarDomain('loaded')
+      renderWithIntl(<CalendarPage />)
+      expect(screen.getByText(messages.CalendarWorkspace.offline)).toBeInTheDocument()
+    } finally {
+      useSyncStore.setState({ isOnline: true })
+    }
+  })
+
+  it('writes the date range in the app language', () => {
+    storeMock.calendarState.currentDate = new Date(2026, 11, 23, 12)
+    const { container } = render(
+      <NextIntlClientProvider locale="de" messages={deMessages}><CalendarPage /></NextIntlClientProvider>,
+      { wrapper: undefined },
+    )
+    expect(container.textContent).toMatch(/21\.\s?–\s?27\. Dezember 2026/)
+    expect(container.textContent).not.toContain('December')
   })
 
   it('shows short range labels in mobile multi-day modes', () => {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useShallow } from 'zustand/react/shallow'
-import { ChevronLeft, ChevronRight, Plus, Folder, Layers, PanelRightOpen, Search as SearchIcon } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Plus, Folder, Layers, PanelRightOpen, Search as SearchIcon, WifiOff } from 'lucide-react'
 import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { formatDate, formatLocale, startOfWeek, getWeekNumber } from '@/app/lib/date'
 import { useCalendarStore } from '@/app/stores/use-calendar-store'
@@ -11,6 +11,7 @@ import { useCalendarListStore } from '@/app/stores/use-calendar-list-store'
 import { useShownCalendars, useShownEventsOf } from '@/app/lib/birthday-calendar/shown'
 import { useCalendarViews } from '@/app/hooks/use-calendar-views'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useSyncStore } from '@/app/stores/use-sync-store'
 import { useDomainInitializing } from '@/app/hooks/use-domain-initializing'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { PullToRefresh } from '@/app/components/PullToRefresh'
@@ -70,7 +71,7 @@ function formatSearchResultDate(
   allDay: boolean,
   locale: string,
 ): string {
-  const dateLabel = formatDate(allDay ? date : floatingFromDisplay(date, timeZone), dateFormat, { dateStyle: 'medium' })
+  const dateLabel = formatDate(allDay ? date : floatingFromDisplay(date, timeZone), dateFormat, { dateStyle: 'medium' }, formatLocale(locale))
   if (allDay) return dateLabel
 
   const timeLabel = date.toLocaleTimeString(locale, {
@@ -96,18 +97,27 @@ function formatDateRange(
   view: CalendarDateLabelView,
   dateFormat: import('@silentsuite/core').DateFormat,
   firstDay: import('@silentsuite/core').FirstDayOfWeek,
+  appLocale: string,
 ): string {
   const opts: Intl.DateTimeFormatOptions = { month: 'long', year: 'numeric' }
+  const locale = formatLocale(appLocale)
 
   if (view === 'month') {
-    return formatDate(date, dateFormat, opts)
+    return formatDate(date, dateFormat, opts, locale)
+  }
+
+  // The ranges below are written in English order.
+  if (appLocale !== 'en') {
+    const start = view === 'week' ? startOfWeek(date, firstDay) : date
+    return new Intl.DateTimeFormat(locale, { day: 'numeric', month: view === 'week' ? 'long' : 'short', year: 'numeric' })
+      .formatRange(start, addDays(start, view === 'threeDay' ? 2 : 6))
   }
 
   if (view === 'threeDay' || view === 'sevenDay') {
     const rangeStart = new Date(date.getFullYear(), date.getMonth(), date.getDate())
     const rangeEnd = addDays(rangeStart, view === 'threeDay' ? 2 : 6)
-    const startMonth = formatDate(rangeStart, 'system', { month: 'short' })
-    const endMonth = formatDate(rangeEnd, 'system', { month: 'short' })
+    const startMonth = formatDate(rangeStart, 'system', { month: 'short' }, locale)
+    const endMonth = formatDate(rangeEnd, 'system', { month: 'short' }, locale)
 
     if (rangeStart.getFullYear() !== rangeEnd.getFullYear()) {
       return `${startMonth} ${rangeStart.getDate()}, ${rangeStart.getFullYear()} – ${endMonth} ${rangeEnd.getDate()}, ${rangeEnd.getFullYear()}`
@@ -123,8 +133,8 @@ function formatDateRange(
   const weekEnd = new Date(weekStart)
   weekEnd.setDate(weekStart.getDate() + 6)
 
-  const startMonth = formatDate(weekStart, 'system', { month: 'long' })
-  const endMonth = formatDate(weekEnd, 'system', { month: 'long' })
+  const startMonth = formatDate(weekStart, 'system', { month: 'long' }, locale)
+  const endMonth = formatDate(weekEnd, 'system', { month: 'long' }, locale)
 
   if (weekStart.getMonth() === weekEnd.getMonth()) {
     return `${startMonth} ${weekStart.getDate()}–${weekEnd.getDate()}, ${weekStart.getFullYear()}`
@@ -206,6 +216,9 @@ function CalendarPageBody() {
   const [collectionSheetOpen, setCollectionSheetOpen] = useState(false)
   const [mobileCalendarMode, setMobileCalendarMode] = useState<MobileCalendarMode>('agenda')
   const customText = useTranslations('CustomCalendarViews')
+  const isOnline = useSyncStore((s) => s.isOnline)
+  // No events and an unfinished load: the account may still have some.
+  const notLoaded = useEtebaseStore((s) => s.domainLoadState.calendar !== 'loaded') && events.length === 0
   const { enabled, views } = useCalendarViews()
   const [selectedView, setSelectedView] = useState('')
   const custom = enabled ? views.find(view => view.name === selectedView) : undefined
@@ -323,8 +336,8 @@ function CalendarPageBody() {
   const customLabel = custom && new Intl.DateTimeFormat(formatLocale(locale), { dateStyle: 'medium' })
     .formatRange(currentDate, addDays(currentDate, custom.days - 1))
   const dateLabel = useMemo(
-    () => formatDateRange(currentDate, currentView, dateFormat, firstDayOfWeek),
-    [currentDate, currentView, dateFormat, firstDayOfWeek],
+    () => formatDateRange(currentDate, currentView, dateFormat, firstDayOfWeek, locale),
+    [currentDate, currentView, dateFormat, firstDayOfWeek, locale],
   )
   const mobileDateLabel = useMemo(
     () => formatDateRange(
@@ -332,8 +345,9 @@ function CalendarPageBody() {
       mobileCalendarMode === 'agenda' ? currentView : mobileCalendarMode,
       dateFormat,
       firstDayOfWeek,
+      locale,
     ),
-    [currentDate, currentView, dateFormat, firstDayOfWeek, mobileCalendarMode],
+    [currentDate, currentView, dateFormat, firstDayOfWeek, locale, mobileCalendarMode],
   )
 
   const compactDateLabel = useMemo(() => {
@@ -550,6 +564,14 @@ function CalendarPageBody() {
 
   return (
     <div className={`flex h-full flex-col ${isAndroidBundle ? 'gap-1 md:gap-3' : 'gap-3'}`}>
+      {/* New events, edits and deletions are queued offline. Moving to another calendar and splitting a series are not. */}
+      {!isOnline && (
+        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
+          <WifiOff className="h-3.5 w-3.5 shrink-0" />
+          {calendarText(notLoaded ? 'offlineNotLoaded' : 'offline')}
+        </div>
+      )}
+
       {/* Desktop toolbar */}
       <div className="hidden md:flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">

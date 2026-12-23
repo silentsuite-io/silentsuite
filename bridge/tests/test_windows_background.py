@@ -57,6 +57,9 @@ def test_windows_installer_replaces_only_its_running_target(tmp_path, mode):
         receipt = json.loads((tmp_path / "result.json").read_text(encoding="utf-8-sig"))
         assert receipt["OtherAlive"], ("a different installation must remain running", receipt)
         assert receipt["Failed"] == (mode not in {"success", "fresh-slow", "cleanup-failed"}), receipt
+        if not receipt["Failed"]:
+            # The fixture bridge logs to stderr, which must not read as a failure.
+            assert "Auto-start configured" in result.stdout
         if mode in {"success", "fresh-slow", "upgrade-slow", "cleanup-failed"}:
             assert receipt["ReadinessTargetPids"], "candidate must outlive the captured background command"
         if mode in {"success", "cleanup-failed"}:
@@ -148,10 +151,72 @@ def test_background_starts_windowless_detached_copy_and_returns(bg, capsys):
     assert kwargs["env"]["SILENTSUITE_LOG_FILE"] == os.path.join(str(bg), "bridge.log")
     out = capsys.readouterr().out
     assert "Closing this window does not stop it" in out
-    assert "Process ID: 4242" in out
-    assert "To stop it, run: Stop-Process -Id 4242" in out
-    assert "Get-Process" not in out
+    assert "To stop it, run: Get-Process silentsuite-bridge* | Stop-Process" in out
+    assert "TEMP" not in kwargs["env"] or kwargs["env"]["TEMP"] == os.environ.get("TEMP")
     assert "tray icon" not in out
+
+
+def test_release_binary_gives_the_background_copy_its_own_unpacked_files(bg, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("PYINSTALLER_RESET_ENVIRONMENT", "0")
+    popen = FakePopen()
+
+    wb.start_background(BINARY, popen=popen, listener_answers=answers_after(1), sleep=lambda _s: None)
+
+    env = popen.calls[0][2]["env"]
+    assert env["PYINSTALLER_RESET_ENVIRONMENT"] == "1"
+    assert env["TEMP"] == env["TMP"] == str(bg / "temp")
+    assert (bg / "temp").is_dir()
+
+
+def test_background_copy_returns_to_the_users_temp_folder(bg, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setenv("TEMP", "user-temp")
+    monkeypatch.delenv("TMP", raising=False)
+    popen = FakePopen()
+    wb.start_background(BINARY, popen=popen, listener_answers=answers_after(1), sleep=lambda _s: None)
+    env = popen.calls[0][2]["env"]
+    for name in ("TEMP", "TMP", "SILENTSUITE_USER_TEMP", "SILENTSUITE_USER_TMP"):
+        monkeypatch.setenv(name, env[name])
+
+    wb.restore_user_temp()
+
+    assert os.environ["TEMP"] == "user-temp"
+    assert "TMP" not in os.environ
+    assert "SILENTSUITE_USER_TEMP" not in os.environ
+
+
+def test_background_removes_only_old_unpacked_files(bg, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    temp = bg / "temp"
+    old = time.time() - 2 * wb._UNPACK_GRACE_SECONDS
+    for name in ("_MEIold", "_MEIhalf.stale", "_MEInew", "other"):
+        (temp / name / "lib").mkdir(parents=True)
+        (temp / name / "lib" / "file.bin").write_bytes(b"x")
+        if name != "_MEInew":
+            os.utime(temp / name, (old, old))
+
+    wb.start_background(BINARY, popen=FakePopen(), listener_answers=answers_after(1), sleep=lambda _s: None)
+
+    assert sorted(p.name for p in temp.iterdir()) == ["_MEInew", "other"]
+
+
+def test_background_leaves_a_running_copys_files_alone(bg, monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    used = bg / "temp" / "_MEIused"
+    used.mkdir(parents=True)
+    (used / "file.bin").write_bytes(b"x")
+    old = time.time() - 2 * wb._UNPACK_GRACE_SECONDS
+    os.utime(used, (old, old))
+
+    def in_use(*_args):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(wb.os, "rename", in_use)
+
+    wb.start_background(BINARY, popen=FakePopen(), listener_answers=answers_after(1), sleep=lambda _s: None)
+
+    assert (used / "file.bin").exists()
 
 
 def test_background_keeps_an_explicit_log_file_and_passes_no_tray(bg, monkeypatch, capsys):
@@ -295,6 +360,11 @@ def _free_port():
         return s.getsockname()[1]
 
 
+def _listening_pid(port):
+    netstat = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, check=True).stdout
+    return int(re.search(rf"127\.0\.0\.1:{port}\s+\S+\s+LISTENING\s+(\d+)", netstat).group(1))
+
+
 def _kill_on_close_job():
     """A job like a terminal's: everything still in it dies when its handle closes."""
     import ctypes
@@ -374,7 +444,7 @@ def test_background_bridge_survives_closing_the_terminal_job(tmp_path):
         out, _ = parent.communicate(timeout=90)
         assert parent.returncode == 0, out
         assert "Closing this window does not stop it" in out, out
-        pid = int(re.search(r"Process ID: (\d+)", out).group(1))
+        pid = _listening_pid(port)
 
         # Closing the job is what a terminal does to the processes it started.
         kernel32.CloseHandle(wintypes.HANDLE(job))

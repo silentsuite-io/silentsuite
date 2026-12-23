@@ -48,6 +48,35 @@ function Remove-StagedCandidate {
     Remove-Item -Force -Path $Candidate -ErrorAction SilentlyContinue
 }
 
+function Stop-InstalledBridge {
+    $name = [IO.Path]::GetFileNameWithoutExtension($Target)
+    foreach ($process in @(Get-Process -Name $name -ErrorAction SilentlyContinue)) {
+        # The updater's own launcher needs a moment to clean up and exit.
+        if ($process.WaitForExit(3000)) { continue }
+        # Without a readable path this may be the installed Bridge, run by an
+        # administrator. It would keep the port, so do not go on.
+        if (-not $process.Path) { throw 'unknown process' }
+        if ($process.Path -ne $Target) { continue }
+        $script:BridgeWasStopped = $true
+        try { Stop-Process -InputObject $process -Force -ErrorAction Stop } catch { }
+        if (-not $process.WaitForExit(10000)) { throw 'still running' }
+    }
+}
+
+function Start-InstalledBridge {
+    # --background exits once the Bridge answers, or with 1 if it stopped again.
+    $starter = Start-Process -FilePath $Target -ArgumentList '--background' -WindowStyle Hidden -PassThru -ErrorAction Stop
+    # Windows PowerShell 5.1 only keeps ExitCode if the handle was read before.
+    $null = $starter.Handle
+    if ($starter.WaitForExit(120000) -and $starter.ExitCode -ne 0) { throw 'did not start' }
+}
+
+function Restart-PreviousBridge {
+    if ($script:BridgeWasStopped) {
+        try { Start-InstalledBridge } catch { Write-Host "Run manually: $Target" }
+    }
+}
+
 # --- Validate the plan before touching anything ---
 foreach ($p in @($Candidate, $Target, $Backup)) {
     if (-not ($p -match '^[A-Za-z]:[\\/].+')) {
@@ -105,11 +134,24 @@ if (-not (Test-Path -Path $Target)) {
     exit 1
 }
 
+# --- Stop the installed Bridge, or the old version keeps the port ---
+$BridgeWasStopped = $false
+try {
+    Stop-InstalledBridge
+} catch {
+    Write-Host 'ERROR: could not stop the running Bridge; the installed Bridge is unchanged.'
+    Restart-PreviousBridge
+    Remove-StagedCandidate
+    Remove-UpdateArtifacts
+    exit 1
+}
+
 # --- Back up the installed executable ---
 try {
     Move-Item -Force -Path $Target -Destination $Backup -ErrorAction Stop
 } catch {
     Write-Host 'ERROR: could not back up the installed Bridge; it is unchanged.'
+    Restart-PreviousBridge
     Remove-StagedCandidate
     Remove-UpdateArtifacts
     exit 1
@@ -122,6 +164,7 @@ try {
     Write-Host 'ERROR: could not install the update; restoring the previous Bridge.'
     try {
         Move-Item -Force -Path $Backup -Destination $Target -ErrorAction Stop
+        Restart-PreviousBridge
     } catch {
         Write-Host "ERROR: automatic restore failed. Run manually: $Target"
     }
@@ -132,15 +175,16 @@ try {
 
 # --- Restart the exact installed target only ---
 try {
-    Start-Process -FilePath $Target -WindowStyle Hidden -ErrorAction Stop
-    # The new process was created successfully; rollback is no longer needed.
+    Start-InstalledBridge
+    # The new version started; rollback is no longer needed.
     Remove-Item -Force -Path $Backup -ErrorAction SilentlyContinue
 } catch {
     Write-Host 'ERROR: the updated Bridge did not restart; restoring the previous Bridge.'
     try {
-        Remove-Item -Force -Path $Target -ErrorAction Stop
+        # Security software may already have removed the new file.
+        if (Test-Path -Path $Target) { Remove-Item -Force -Path $Target -ErrorAction Stop }
         Move-Item -Force -Path $Backup -Destination $Target -ErrorAction Stop
-        Write-Host "The previous Bridge was restored. Run manually: $Target"
+        Restart-PreviousBridge
     } catch {
         Write-Host "ERROR: automatic restore failed. Run manually: $Target"
     }
@@ -261,6 +305,9 @@ class FilesystemAdapter:
                     "-File", str(helper_path),
                     str(plan_path),
                 ],
+                # The helper starts the new executable. Without this, PyInstaller
+                # would point it at this process's unpacked files.
+                env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
                 creationflags=(
                     subprocess.CREATE_NO_WINDOW
                     if sys.platform == "win32"

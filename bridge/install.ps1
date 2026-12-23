@@ -1,4 +1,7 @@
-# SilentSuite Bridge — Windows PowerShell installer
+# SilentSuite Bridge - Windows PowerShell installer
+#
+# Keep this file ASCII. Windows PowerShell 5.1 reads a downloaded script in the
+# local code page, where part of a UTF-8 check mark becomes a quotation mark.
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/bridge/install.ps1 | iex
@@ -18,6 +21,10 @@
 
 $PreviousErrorActionPreference = $ErrorActionPreference
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 redraws its progress bar for every chunk, which makes
+# the download take minutes instead of seconds.
+$PreviousProgressPreference = $ProgressPreference
+$ProgressPreference = "SilentlyContinue"
 
 # --- Configuration ---
 $Repo = "silentsuite-io/silentsuite"
@@ -44,9 +51,9 @@ function Write-InstallLog($msg) {
 }
 
 function Write-Step($msg)  { Write-Host "`n  $msg" -ForegroundColor White; Write-InstallLog "STEP $msg" }
-function Write-Ok($msg)    { Write-Host "  ✓ $msg" -ForegroundColor Green; Write-InstallLog "OK $msg" }
+function Write-Ok($msg)    { Write-Host "  $([char]0x2713) $msg" -ForegroundColor Green; Write-InstallLog "OK $msg" }
 function Write-Warn($msg)  { Write-Host "  ! $msg" -ForegroundColor Yellow; Write-InstallLog "WARN $msg" }
-function Write-Err($msg)   { Write-Host "  ✗ $msg" -ForegroundColor Red; Write-InstallLog "ERROR $msg"; throw $msg }
+function Write-Err($msg)   { Write-Host "  $([char]0x2717) $msg" -ForegroundColor Red; Write-InstallLog "ERROR $msg"; throw $msg }
 
 function Wait-BeforeCloseIfInteractive {
     if ($env:CI) { return }
@@ -93,6 +100,14 @@ function Test-BridgeDashboardReady([int]$TimeoutSeconds = 20) {
     return $false
 }
 
+function Invoke-BridgeCommand([string]$Argument) {
+    # The bridge logs to stderr. With 'Stop', Windows PowerShell 5.1 turns the
+    # first redirected stderr line into a terminating error, even on success.
+    $ErrorActionPreference = 'Continue'
+    $Output = @(& $ExePath $Argument 2>&1 | ForEach-Object { "$_" })
+    return [pscustomobject]@{ ExitCode=$LASTEXITCODE; Output=$Output }
+}
+
 function Get-InstalledBridgeProcesses([string]$Target) {
     $FullTarget = [IO.Path]::GetFullPath($Target)
     $Name = [IO.Path]::GetFileNameWithoutExtension($FullTarget)
@@ -111,7 +126,13 @@ function Stop-InstalledBridgeProcesses($Processes) {
     foreach ($Process in $Processes) {
         $Process.Refresh()
         if (-not $Process.HasExited) {
-            Stop-Process -InputObject $Process -Force -ErrorAction Stop
+            try {
+                Stop-Process -InputObject $Process -Force -ErrorAction Stop
+            } catch {
+                # The bridge is a launcher plus the process it started, so one
+                # can exit by itself while the other is being stopped.
+                if (-not $Process.WaitForExit(2000)) { throw }
+            }
         }
     }
     foreach ($Process in $Processes) {
@@ -209,7 +230,7 @@ function Invoke-SilentSuiteBridgeInstall {
     # --- Check for existing installation ---
     if (Test-Path $ExePath) {
         try {
-            $CurrentVersion = & $ExePath --version 2>&1 | Select-Object -First 1
+            $CurrentVersion = (Invoke-BridgeCommand '--version').Output | Select-Object -First 1
             Write-Step "Existing installation detected"
             Write-Ok "Current version: $CurrentVersion"
             Write-Ok "Upgrading..."
@@ -317,9 +338,10 @@ function Invoke-SilentSuiteBridgeInstall {
         # writing the startup entry. A non-zero exit code means the entry was not
         # confirmed, so do not report success in that case.
         try {
-            & $ExePath --install-autostart 2>&1 | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-                Write-Warn "Auto-start was not confirmed (exit code $LASTEXITCODE). Retry later with: $BinaryName --install-autostart"
+            $Autostart = Invoke-BridgeCommand '--install-autostart'
+            $Autostart.Output | ForEach-Object { Write-InstallLog "bridge --install-autostart: $_" }
+            if ($Autostart.ExitCode -ne 0) {
+                Write-Warn "Auto-start was not confirmed (exit code $($Autostart.ExitCode)). Retry later with: $BinaryName --install-autostart"
             } else {
                 Write-Ok "Auto-start configured"
             }
@@ -347,9 +369,9 @@ function Invoke-SilentSuiteBridgeInstall {
         # stop it. It logs to $BridgeLog and refuses to start a second copy.
         $BackgroundExit = 1
         try {
-            $BackgroundOutput = & $ExePath --background 2>&1
-            $BackgroundExit = $LASTEXITCODE
-            $BackgroundOutput | ForEach-Object { Write-InstallLog "bridge --background: $_" }
+            $Background = Invoke-BridgeCommand '--background'
+            $BackgroundExit = $Background.ExitCode
+            $Background.Output | ForEach-Object { Write-InstallLog "bridge --background: $_" }
         } catch {
             Write-InstallLog "bridge --background failed: $_"
         }
@@ -414,4 +436,5 @@ try {
     throw
 } finally {
     $ErrorActionPreference = $PreviousErrorActionPreference
+    $ProgressPreference = $PreviousProgressPreference
 }

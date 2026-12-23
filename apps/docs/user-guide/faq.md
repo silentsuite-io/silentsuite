@@ -63,7 +63,7 @@ Use the same channel for install and updates:
 
 ### How does the desktop Bridge work?
 
-It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desktop clients such as Thunderbird, Calendar on macOS and Evolution connect to that local address. The Bridge encrypts and decrypts against your silentsuite.io or self-hosted account, so local DAV access does not require External sharing. Install commands are in **Settings → Desktop bridge** in the web app; see [SilentSuite Bridge](./apps/dav-bridge.md).
+It runs a small CalDAV/CardDAV server bound to `localhost:37358`. Supported desktop clients such as Thunderbird, Calendar on macOS and Evolution connect to that local address. The Bridge encrypts and decrypts against your silentsuite.io or self-hosted account, so local DAV access does not require External sharing. The download link is in **Settings → Desktop bridge** in the web app; for installation, see [SilentSuite Bridge](./apps/dav-bridge.md).
 
 ### Will offline edits sync when I reconnect?
 

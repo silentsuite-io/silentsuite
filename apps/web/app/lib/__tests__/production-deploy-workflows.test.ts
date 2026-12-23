@@ -251,7 +251,7 @@ function sshHostVerificationViolations(parsed: ParsedWorkflow): string[] {
 }
 
 // Complete parsed-object binding and separately readable effective controls for standalone Web.
-const standaloneWebWorkflowDigest = '85717a52037d9e2f874cc4fa6bde4d3ad9b658194d05039984747d292493f7ec'
+const standaloneWebWorkflowDigest = '576f11cdc8b8d26f9ec4effd464ac876824653dcd0405d2f2a8cbd0928fe0062'
 const standaloneWebAuthorizationDigest = '294ea34c5db737785094d1f48191e26bfdd44ff406a68d67b652d4951dfbbe9b'
 const standaloneWebPredicates = {
   "build": "needs.admission.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'silentsuite-io/silentsuite' && github.ref == 'refs/heads/main' && github.sha == inputs.expected_sha && github.workflow_sha == inputs.expected_sha && vars.WEB_STANDALONE_DEPLOY_APPROVED_SHA == inputs.expected_sha",
@@ -331,6 +331,14 @@ const standaloneWebControls = {
           "env": {
             "EXPECTED_SHA": "${{ inputs.expected_sha }}",
             "GH_TOKEN": "${{ github.token }}"
+          },
+          "run": "<reviewed shell program>"
+        },
+        {
+          "name": "Refuse to announce an unpublished release",
+          "shell": "bash",
+          "env": {
+            "GITHUB_TOKEN": "${{ github.token }}"
           },
           "run": "<reviewed shell program>"
         },
@@ -531,6 +539,7 @@ const standaloneWebControls = {
   }
 }
 const standaloneWebPolicyPrograms: Record<string, string> = {
+  "Refuse to announce an unpublished release": "python3 scripts/verify-web-announced-release.py",
   "Install frozen dependencies": "pnpm install --frozen-lockfile",
   "Enforce billing copy": "pnpm run check:billing-copy",
   "Verify public analytics and privacy boundary": "pnpm run check:public-analytics",
@@ -1373,14 +1382,15 @@ describe('production deployment workflow integrity', () => {
       ['ineffective authorization shell', ['jobs', 'build-and-push', 'steps', 1, 'shell'], "bash -c 'exit 0' {0}"],
       ['skipped authorization', ['jobs', 'build-and-push', 'steps', 1, 'if'], 'false'],
       ['startup injection on authorization', ['jobs', 'build-and-push', 'steps', 1, 'env', 'BASH_ENV'], '/tmp/startup'],
-      ['extra unnamed mutation', ['jobs', 'build-and-push', 'steps', 16], { run: 'docker push attacker/image' }],
+      ['skipped release check', ['jobs', 'build-and-push', 'steps', 2, 'if'], 'false'],
+      ['extra unnamed mutation', ['jobs', 'build-and-push', 'steps', 17], { run: 'docker push attacker/image' }],
       ['allowed mutation failure', ['jobs', 'deploy', 'steps', 4, 'continue-on-error'], true],
       ['fingerprint bypass', ['jobs', 'deploy', 'steps', 4, 'with', 'fingerprint'], ''],
       ['proxy transport', ['jobs', 'deploy', 'steps', 4, 'with', 'proxy_host'], 'attacker'],
-      ['record upload override', ['jobs', 'build-and-push', 'steps', 11, 'env', 'DOCKER_BUILD_RECORD_UPLOAD'], 'true'],
+      ['record upload override', ['jobs', 'build-and-push', 'steps', 12, 'env', 'DOCKER_BUILD_RECORD_UPLOAD'], 'true'],
       ['build summary enabled', ['jobs', 'build-and-push', 'env', 'DOCKER_BUILD_SUMMARY'], 'true'],
-      ['raw provenance enabled', ['jobs', 'build-and-push', 'steps', 11, 'with', 'provenance'], true],
-      ['publication before image admission', ['jobs', 'build-and-push', 'steps', 11, 'with', 'push'], true],
+      ['raw provenance enabled', ['jobs', 'build-and-push', 'steps', 12, 'with', 'provenance'], true],
+      ['publication before image admission', ['jobs', 'build-and-push', 'steps', 12, 'with', 'push'], true],
       ['manifest/config conflation', ['jobs', 'deploy', 'steps', 4, 'env', 'IMAGE_CONFIG_ID'], '${{ needs.build-and-push.outputs.image-digest }}'],
     ]
     for (const [label, path, value] of mutations) {

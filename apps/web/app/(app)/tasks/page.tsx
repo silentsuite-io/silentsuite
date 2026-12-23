@@ -1327,6 +1327,8 @@ export default function TasksPage() {
   // unfinished load (for example offline with nothing cached) the account may still have tasks.
   const tasksLoaded = useEtebaseStore((s) => s.domainLoadState.tasks === 'loaded')
   const isOnline = useSyncStore((s) => s.isOnline)
+  // Edits to existing tasks are kept offline only with the offline copy on, and once a list is writable.
+  const hasOfflineCopy = useEtebaseStore((s) => s.offlineCopy != null)
   const taskLists = useTaskListStore((s) => s.lists)
   const listsLoading = useTaskListsLoading(taskLists)
   const [showDialog, setShowDialog] = useState(false)
@@ -1372,9 +1374,9 @@ export default function TasksPage() {
     <div className="flex h-full flex-col gap-3">
       {/* Offline banner */}
       {!isOnline && (
-        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+        <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-400">
           <WifiOff className="h-3.5 w-3.5 shrink-0" />
-          {isAndroidBundle ? android('offline') : tp('offline')}
+          {isAndroidBundle ? android('offline') : tp(hasOfflineCopy && canWrite ? 'offlineWithCopy' : 'offline')}
         </div>
       )}
 

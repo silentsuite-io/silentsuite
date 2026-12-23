@@ -1,7 +1,7 @@
 'use client'
 
 import { DesktopBrowserLink } from '@/app/components/desktop-browser-link'
-import { Monitor, ExternalLink, ShieldCheck } from 'lucide-react'
+import { ExternalLink, ShieldCheck } from 'lucide-react'
 
 const RELEASES_URL = 'https://github.com/silentsuite-io/silentsuite/releases/latest'
 const DOCS_URL = 'https://docs.silentsuite.io/user-guide/apps/dav-bridge'
@@ -19,25 +19,10 @@ export default function DesktopSettingsPage() {
         </p>
       </div>
 
-      {/* Installer status */}
-      <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 space-y-3">
-        <div className="flex items-center gap-3">
-          <Monitor className="h-5 w-5 text-[rgb(var(--primary-text))]" />
-          <div>
-            <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-              Installers are published through releases
-            </p>
-            <p className="text-xs text-[rgb(var(--muted))]">
-              Download bridge binaries from GitHub releases until stable installer endpoints are pinned to main or a release tag.
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Direct downloads + docs */}
+      {/* Download + docs */}
       <div className="rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--surface))] p-4 space-y-3">
         <p className="text-sm font-medium text-[rgb(var(--foreground))]">
-          Or download binaries directly
+          Download the bridge
         </p>
         <div className="flex flex-col gap-2">
           <a

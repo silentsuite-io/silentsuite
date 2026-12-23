@@ -69,7 +69,7 @@ def test_windows_installer_starts_bridge_with_background_mode_and_polls_dashboar
     assert "Invoke-WebRequest -Uri $BridgeDashboardUrl" in script
     # The installer used to start a hidden console copy without a tray icon.
     # --background keeps the tray and detaches the bridge from the terminal.
-    assert "& $ExePath --background" in login_block
+    assert "Invoke-BridgeCommand '--background'" in login_block
     assert "Start-Process" not in login_block
     assert "--no-tray" not in login_block
     assert "$BackgroundExit -ne 0" in login_block
@@ -95,12 +95,26 @@ def test_windows_installer_checks_autostart_exit_code_before_claiming_success():
     autostart_block = script[script.index("# --- Auto-start ---"):script.index("# --- Login ---")]
 
     assert "--install-autostart" in autostart_block
-    assert "$LASTEXITCODE -ne 0" in autostart_block
+    assert "$Autostart.ExitCode -ne 0" in autostart_block
     assert "Auto-start was not confirmed" in autostart_block
     ok_index = autostart_block.index('Write-Ok "Auto-start configured"')
-    assert autostart_block.index("$LASTEXITCODE -ne 0") < ok_index, (
+    assert autostart_block.index("$Autostart.ExitCode -ne 0") < ok_index, (
         "the installer must inspect the bridge exit code before reporting auto-start success"
     )
+
+
+def test_windows_installer_runs_as_a_downloaded_file():
+    # Windows PowerShell 5.1 reads a script without a BOM in the local code page.
+    assert read(INSTALLER).isascii()
+
+
+def test_windows_installer_redirects_bridge_stderr_only_where_it_cannot_abort():
+    # Windows PowerShell 5.1 raises on redirected stderr while the preference is 'Stop'.
+    script = read(INSTALLER)
+    helper = script[script.index("function Invoke-BridgeCommand"):script.index("function Get-InstalledBridgeProcesses")]
+
+    assert "$ErrorActionPreference = 'Continue'" in helper
+    assert helper.count("2>&1") == script.count("2>&1") == 1
 
 
 def test_browser_login_success_page_distinguishes_temporary_auth_port_from_dav_port():

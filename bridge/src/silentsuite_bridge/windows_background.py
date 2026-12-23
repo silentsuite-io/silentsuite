@@ -12,6 +12,7 @@ Usage:
 """
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -33,6 +34,11 @@ CREATE_NO_WINDOW = 0x08000000
 _START_TIMEOUT = 30.0
 _POLL_SECONDS = 0.25
 LOG_FILE_NAME = "bridge.log"
+TEMP_DIR_NAME = "temp"
+# Carries the user's own TEMP and TMP to the background copy.
+_USER_TEMP_PREFIX = "SILENTSUITE_USER_"
+# A copy that is still unpacking has no open files yet, so leave new folders alone.
+_UNPACK_GRACE_SECONDS = 600
 
 
 def child_argv(binary_args, argv=None) -> list[str]:
@@ -49,6 +55,60 @@ def child_argv(binary_args, argv=None) -> list[str]:
 
 def default_log_file() -> str:
     return os.path.join(config.DATA_DIR, LOG_FILE_NAME)
+
+
+def _remove_stale_unpack_dirs(temp_dir: str) -> None:
+    """Remove folders left by background copies that were stopped or shut down."""
+    try:
+        entries = [e for e in os.scandir(temp_dir) if e.name.startswith("_MEI")]
+    except OSError:
+        return
+    for entry in entries:
+        try:
+            if time.time() - entry.stat().st_mtime < _UNPACK_GRACE_SECONDS:
+                continue
+            stale = entry.path
+            if not stale.endswith(".stale"):
+                # Windows refuses to rename a folder with loaded files in it, so
+                # a copy that is still running keeps its folder untouched.
+                stale += ".stale"
+                os.rename(entry.path, stale)
+            shutil.rmtree(stale, ignore_errors=True)
+        except OSError:
+            continue
+
+
+def _own_unpack_dir(env: dict) -> None:
+    """Give the background copy its own unpacked files.
+
+    Without this, PyInstaller lets a copy started by the same executable share
+    the starter's folder. The starter then deletes it on exit, while the
+    background copy is still using it.
+    """
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    temp_dir = os.path.join(config.DATA_DIR, TEMP_DIR_NAME)
+    try:
+        os.makedirs(temp_dir, exist_ok=True)
+    except OSError:
+        return
+    _remove_stale_unpack_dirs(temp_dir)
+    for name in ("TEMP", "TMP"):
+        env[_USER_TEMP_PREFIX + name] = env.get(name, "")
+        env[name] = temp_dir
+
+
+def restore_user_temp() -> None:
+    """Undo _own_unpack_dir once this copy is unpacked.
+
+    Otherwise a browser opened by the bridge would inherit the bridge's folder
+    and leave its own temporary files there.
+    """
+    for name in ("TEMP", "TMP"):
+        value = os.environ.pop(_USER_TEMP_PREFIX + name, None)
+        if value:
+            os.environ[name] = value
+        elif value is not None:
+            os.environ.pop(name, None)
 
 
 def _probe_address() -> tuple[str, int]:
@@ -116,6 +176,8 @@ def start_background(
     env = dict(os.environ)
     log_file = env.get("SILENTSUITE_LOG_FILE") or default_log_file()
     env["SILENTSUITE_LOG_FILE"] = log_file
+    if getattr(sys, "frozen", False):
+        _own_unpack_dir(env)
     log_locations = log_file
     fallback = default_log_file()
     if os.path.normcase(os.path.abspath(log_file)) != os.path.normcase(os.path.abspath(fallback)):
@@ -145,7 +207,8 @@ def start_background(
             break
         sleep(_POLL_SECONDS)
 
-    _status(f"Process ID: {process.pid}")
     _status(f"Log: {log_locations}")
-    _status(f"To stop it, run: Stop-Process -Id {process.pid}")
+    # The release binary runs as a launcher plus the bridge itself. Stopping only
+    # the launcher's process ID would leave the bridge running.
+    _status("To stop it, run: Get-Process silentsuite-bridge* | Stop-Process")
     return 0

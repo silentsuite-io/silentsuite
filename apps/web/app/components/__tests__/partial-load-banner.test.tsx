@@ -17,6 +17,7 @@ const etebaseState = {
 
 const syncState = {
   partialLoad: false,
+  isOnline: true,
   syncStatus: 'synced' as const,
   simulateSyncCycle: vi.fn(),
 }
@@ -39,6 +40,7 @@ describe('PartialLoadBanner', () => {
     etebaseState.restoreBlocked = false
     etebaseState.domainLoadState = { calendar: 'loaded' }
     syncState.partialLoad = false
+    syncState.isOnline = true
     syncState.syncStatus = 'synced'
     syncState.simulateSyncCycle.mockClear()
   })
@@ -67,6 +69,18 @@ describe('PartialLoadBanner', () => {
     etebaseState.domainLoadState = { calendar: 'failed', contacts: 'failed', tasks: 'failed', notes: 'failed' }
     rerender(<PartialLoadBanner />)
     expect(container).toHaveTextContent("Your calendar, contacts, tasks and notes couldn't be loaded just now.")
+  })
+
+  it('stays away offline, where the pages show their own notice, and returns when online', () => {
+    authState.isAuthenticated = true
+    syncState.partialLoad = true
+    syncState.isOnline = false
+    const { container, rerender } = renderWithIntl(<PartialLoadBanner />)
+    expect(container).toBeEmptyDOMElement()
+
+    syncState.isOnline = true
+    rerender(<PartialLoadBanner />)
+    expect(screen.getByRole('button', { name: /retry sync/i })).toBeEnabled()
   })
 
   it('hides when restore-blocked is active, unauthenticated, or healthy', () => {
