@@ -17,13 +17,11 @@ import { SOURCE_FORMAT, SOURCE_KINDS, type SourceKind } from '@/app/lib/outbound
 import { openOwnerScope, useCanShare, useExternalSharingEnabled, useOutboundSession, useOutboundStatus } from '@/app/lib/outbound-caldav/session'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { collectionName as storedName } from '@/app/(app)/settings/sharing/sharing-model'
 
 type Session = NonNullable<ReturnType<typeof useOutboundSession>>
 type Scope = ReturnType<typeof openOwnerScope>
 type Access = 'full' | 'read_only' | 'scheduler' | 'availability'
 type Collection = { uid: string; kind: SourceKind; name: string }
-type StoredCollection = { uid: string; accessLevel?: number }
 const OUTLINE = 'rounded-md border border-[rgb(var(--border))] px-3 py-2 text-sm disabled:opacity-50'
 const PRIMARY = `${OUTLINE} bg-[rgb(var(--primary-strong))] text-white`
 const FIELD = `${OUTLINE} block w-full bg-[rgb(var(--background))]`
@@ -287,8 +285,6 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
   const scopeRef = useRef<Scope | null>(null)
   const creating = useRef(false)
   const [collections, setCollections] = useState<Collection[] | null>(null)
-  // Collections someone else shared with this account. Only their owner may give up their end-to-end encryption.
-  const [received, setReceived] = useState<Collection[]>([])
   const [picked, setPicked] = useState<string[]>([])
   const [sourceUid, selectCalendar] = useState('')
   const [ticked, setTicked] = useState<string[] | null>(null)
@@ -302,7 +298,6 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
   const [error, setError] = useState('')
   useEffect(() => { onBusy(busy || !!credentials) }, [busy, credentials, onBusy])
   const protocols = [
-    kinds?.includes('tasks') && 'CalDAV for calendars and task lists',
     kinds?.includes('contacts') && 'CardDAV for address books',
     notesEnabled && kinds?.includes('notes') && 'WebDAV for notebooks',
   ].filter(Boolean).join(' · ')
@@ -323,18 +318,14 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
       setConsent(false)
       setCollections(null)
     }
-    const listed: [SourceKind, StoredCollection[] | undefined][] = [
+    const listed: [SourceKind, { uid: string }[] | undefined][] = [
       ['events', calendarsInStore], ['tasks', tasksInStore], ['contacts', contactsInStore],
-      ...(notesEnabled ? [['notes', notesInStore] as [SourceKind, StoredCollection[] | undefined]] : []),
+      ...(notesEnabled ? [['notes', notesInStore] as [SourceKind, { uid: string }[] | undefined]] : []),
     ]
     const stores = listed.filter(([kind]) => (kinds ?? ['events']).includes(kind))
     void (async () => {
       const owned = new Set(await scope.control.sources())
       scope.assertCurrent()
-      // The server lists what this account owns, so a collection someone shared as Admin counts as received too.
-      setReceived(stores.flatMap(([kind, items]) => (items ?? [])
-        .filter((item) => item.accessLevel !== undefined && !owned.has(item.uid))
-        .map((item) => ({ uid: item.uid, kind, name: storedName(item, KINDS[kind].untitled) }))))
       const { nativeSource } = await import('@/app/lib/outbound-caldav/native')
       scope.assertCurrent()
       const candidates = stores.flatMap(([kind, items]) => [...new Set((items ?? []).map((item) => item.uid))]
@@ -496,8 +487,7 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
                 <legend className="mb-1">What to share</legend>
                 {SOURCE_KINDS.map((kind) => {
                   const items = collections?.filter((item) => item.kind === kind) ?? []
-                  const others = received.filter((item) => item.kind === kind)
-                  if (!items.length && !others.length) return null
+                  if (!items.length) return null
                   return <fieldset key={kind} className="space-y-1">
                     <legend className="font-medium">{KINDS[kind].group}</legend>
                     {items.map((item) => {
@@ -508,10 +498,6 @@ function CreateShare({ session, kinds, notesEnabled, availabilityOnly, onCreated
                         <span>{item.name}</span>
                       </label>
                     })}
-                    {others.map((item) => <label key={item.uid} className="flex items-start gap-2 text-[rgb(var(--muted))]">
-                      <input type="checkbox" checked={false} disabled readOnly />
-                      <span>{item.name} · Only the owner can share this</span>
-                    </label>)}
                   </fieldset>
                 })}
               </fieldset>

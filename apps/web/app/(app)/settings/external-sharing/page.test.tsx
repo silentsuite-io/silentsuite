@@ -531,22 +531,6 @@ it('offers each kind of collection and shows notebooks only when Notes is on', a
   expect(screen.getByRole('group', { name: 'Notebooks' })).toBeInTheDocument()
 })
 
-it('lists collections shared with this account but leaves sharing them to their owner', async () => {
-  useMixedCollections()
-  const { collections } = useEtebaseStore.getState()
-  useEtebaseStore.setState({ collections: { ...collections, calendar: [...collections.calendar,
-    { uid: 'team', accessLevel: 2, getMeta: () => ({ name: 'Team' }) },
-    { uid: 'team-admin', accessLevel: 1, getMeta: () => ({ name: 'Team admin' }) },
-  ] } } as never)
-  mixedFetch()
-  await openForm()
-  const calendars = screen.getByRole('group', { name: 'Calendars' })
-  for (const name of ['Team', 'Team admin']) {
-    expect(within(calendars).getByRole('checkbox', { name: `${name} · Only the owner can share this` })).toBeDisabled()
-  }
-  expect(within(calendars).getByRole('checkbox', { name: 'cal-a' })).toBeEnabled()
-})
-
 it('limits scheduling access to calendars', async () => {
   useMixedCollections()
   mixedFetch()

@@ -15,7 +15,7 @@ SilentSuite keeps a readable copy of each shared collection on its servers so th
 
 Existing logins are listed on the same tab under **Existing shares**. Giving an app a login lets it access your SilentSuite collections. To bring in a calendar from another provider, see [Connected calendars](./connected-calendars.md). Existing Bridge connections stay separate.
 
-You can only share collections you own. A collection someone shared with you is shown but can't be ticked, because sharing it would end its end-to-end encryption for everyone in it. The generated Birthdays calendar isn't listed. Notebooks only appear when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
+Notebooks only appear in the list when [Notes](./notes.md) is turned on. If the page says External sharing is disabled on this server, the server your account uses has not enabled it. On a self-hosted server, the operator turns it on; see the outbound sharing section of the [server README](https://github.com/silentsuite-io/silentsuite/blob/main/server/README.md).
 
 ## Share connected calendars
 
