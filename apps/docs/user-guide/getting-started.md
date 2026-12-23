@@ -8,9 +8,9 @@ Set up SilentSuite and start syncing your calendar, contacts, tasks, and notes w
 2. Click **Sign Up** and enter your email address.
 3. Open the verification link in your email within 15 minutes. If you open it on another device or browser, enter your email address again when prompted. The plan step stays locked until you open the link.
 4. Choose a strong password.
-5. Choose **Continue for free**, or **Get Premium now** for €36 a year. Free needs no card and has no time limit. You can upgrade later. See [what each plan includes](./faq.md#is-silentsuite-free).
+5. Choose your plan: **Continue for free** or **Get Premium now** for €36 a year. Free needs no card and has no time limit, and you can upgrade later. Card payments for Premium renew each year until you cancel. New accounts can request a full refund within 14 days of their first payment. See [what each plan includes](./faq.md#is-silentsuite-free).
 
-Self-hosting is free with every feature and skips the email and plan steps. Expand **Advanced Settings** on the signup page and enter your server URL before submitting. See the [Self-Hosting guide](/self-hosting/) for the server side.
+Self-hosting is free with every feature unlocked and skips the email verification and plan steps. Expand **Advanced Settings** on the signup page and enter your server URL before submitting. See the [Self-Hosting guide](/self-hosting/) for the server side.
 
 Your password is used to derive your encryption keys locally on your device. It never leaves your device, and the server never sees it.
 

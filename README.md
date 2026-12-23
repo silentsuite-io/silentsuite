@@ -44,7 +44,7 @@ SilentSuite is an open-source organizer for the web and Android. You can keep us
 | **Free** | €0, no card and no time limit | One calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. |
 | **Premium** | €36 a year | More collections and notes, encrypted shares with others and the Desktop Bridge. |
 
-€36 a year is the Early Adopter price. The future Standard price is €48 a year. New accounts can request a full refund within 14 days of their first payment. [Compare plans](https://silentsuite.io/#pricing)
+€36 a year is the Early Adopter price. The future Standard price is €48 a year. Card payments renew each year until you cancel. New accounts can request a full refund within 14 days of their first payment. [Compare plans](https://silentsuite.io/#pricing)
 
 | Platform | How to connect |
 | --- | --- |

@@ -8,9 +8,9 @@ SilentSuite syncs calendars, contacts, tasks and notes with end-to-end encryptio
 
 ### Is SilentSuite free?
 
-Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share.
+Yes. A hosted **Free** account needs no card and has no time limit. It includes one calendar, one address book, one task list and one notebook with up to 10 notes. You can also accept one encrypted share. Free has a storage limit, and the app shows how much you have used.
 
-Self-hosting is free too and includes all features. See [Self-Hosting](/self-hosting/) for details.
+Self-hosting is free too, with every feature unlocked. See [Self-Hosting](/self-hosting/) for details.
 
 ### What does Premium cost?
 
@@ -18,7 +18,7 @@ Self-hosting is free too and includes all features. See [Self-Hosting](/self-hos
 
 Card payments renew each year until you cancel. A year prepaid with Bitcoin, Lightning or Monero does not renew. New accounts can request a full refund within 14 days of their first payment.
 
-Accounts created before December 23, 2026 keep the terms they signed up with, including the 30-day refund.
+Accounts created before the Free plan opened on December 23, 2026 keep their earlier [Terms](https://silentsuite.io/terms), including the 30-day refund, until we email about a change.
 
 ### What happens when Premium ends?
 
