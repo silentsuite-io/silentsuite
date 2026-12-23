@@ -25,5 +25,5 @@ test('signup steps follow the page state machine and completion', () => {
   assert.match(source, /const \[recordSignupStep\] = useState\(createSignupStepRecorder\)/)
   assert.match(source, /if \(freeSignup && step === 'plan'\) return/)
   assert.match(source, /recordSignupStep\(signupStepFor\(\{ step, awaitingEmailProof, usingSelfHostedServer \}\)\)/)
-  assert.match(body('const handleVaultComplete', 'const email = formDataRef'), /if \(!usingSelfHostedServer\) recordSignupStep\('completed'\)\s*\/\/ Finalize authentication[^\n]*\n\s*try \{\s*completeSignup\(\)/)
+  assert.match(body('const handleVaultComplete', 'const email = formDataRef'), /if \(!usingSelfHostedServer\) \{\s*recordSignupStep\('completed'\)\s*recordSignupStep\(completedPlanStep\(useAuthStore\.getState\(\)\.pendingSignup\)\)\s*\}\s*\/\/ Finalize authentication[^\n]*\n\s*try \{\s*completeSignup\(\)/)
 })
