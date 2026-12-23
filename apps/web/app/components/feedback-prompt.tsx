@@ -70,7 +70,7 @@ export function FeedbackPrompt() {
         sinceStartMs: now - startedAt,
       })) return
       window.clearInterval(timer)
-      markSessionPopupShown()
+      markSessionPopupShown('feedback')
       // Recorded on appearance, so another device skips this month even if the card is ignored.
       prefs.updateFeedbackPrompt({ feedbackPromptLastShownAt: now })
       savePreferences()

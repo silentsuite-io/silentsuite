@@ -9,6 +9,17 @@
     "ok": "OK",
     "syncFailed": "Das Schließen konnte nicht synchronisiert werden. Auf einem anderen Gerät siehst du diese Hinweise möglicherweise erneut."
   },
+  "NowFree": {
+    "title": "SilentSuite ist jetzt kostenlos",
+    "keep": "Nutze SilentSuite im Free-Plan weiter. Ohne Karte und ohne Zeitlimit.",
+    "limits": "Free umfasst einen Kalender, eine Aufgabenliste, ein Adressbuch und ein Notizbuch mit bis zu 10 Notizen. Alles darüber hinaus bleibt lesbar, und deine Freigaben für andere enden.",
+    "trial": "Dein Testzeitraum läuft bis zu seinem Ende weiter.",
+    "continue": "Mit Free weitermachen",
+    "switching": "Wird umgestellt…",
+    "notNow": "Nicht jetzt",
+    "failed": "Das hat nicht geklappt. Bitte versuche es erneut.",
+    "close": "Schließen"
+  },
   "CollectionLoad": {
     "calendar": "Dein Kalender konnte nicht geladen werden",
     "contacts": "Deine Kontakte konnten nicht geladen werden",

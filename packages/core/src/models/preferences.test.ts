@@ -43,6 +43,7 @@ describe('synced preferences', () => {
       dayStartHour: 7,
       dayEndHour: 23,
       lastSeenReleaseNotes: '',
+      nowFreeNoticeSeen: false,
       tasksCompletedExpanded: false,
       tasksCancelledExpanded: false,
     });
@@ -70,6 +71,15 @@ describe('synced preferences', () => {
     expect(mergeSyncedPreferences([next, seen]).fields.lastSeenReleaseNotes).toEqual(next.fields.lastSeenReleaseNotes);
   });
 
+  it('keeps a dismissed free notice when an older client rewrites the item without it', () => {
+    const seen = createSyncedPreferences({ nowFreeNoticeSeen: true }, {}, 10);
+    const legacy = deserializePreferences(JSON.stringify({ schemaVersion: 1, updatedAt: 20, fields: {} }));
+    for (const items of [[seen, legacy], [legacy, seen]]) {
+      const merged = deserializePreferences(serializePreferences(mergeSyncedPreferences(items)));
+      expect(merged.fields.nowFreeNoticeSeen).toEqual({ value: true, updatedAt: 10 });
+    }
+  });
+
   it('normalizes invalid remote values to safe defaults', () => {
     const restored = deserializePreferences(JSON.stringify({
       schemaVersion: 1,
@@ -94,6 +104,7 @@ describe('synced preferences', () => {
       dayStartHour: 7,
       dayEndHour: 23,
       lastSeenReleaseNotes: '',
+      nowFreeNoticeSeen: false,
       tasksCompletedExpanded: false,
       tasksCancelledExpanded: false,
     });
@@ -160,6 +171,7 @@ describe('synced preferences', () => {
       dayStartHour: 7,
       dayEndHour: 23,
       lastSeenReleaseNotes: '',
+      nowFreeNoticeSeen: false,
       tasksCompletedExpanded: false,
       tasksCancelledExpanded: false,
     });
