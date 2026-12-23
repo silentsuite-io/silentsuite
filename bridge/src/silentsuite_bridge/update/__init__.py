@@ -37,7 +37,8 @@ def _detect_platform() -> Platform:
         sys.platform, sys.platform
     )
     m = os.environ.get("SILENTSUITE_BRIDGE_TEST_MACHINE", _stdlib_platform.machine())
-    return Platform(os_name=os_name, arch=m)
+    # Windows reports "AMD64".
+    return Platform(os_name=os_name, arch=m.lower())
 
 
 def _current_version() -> str:

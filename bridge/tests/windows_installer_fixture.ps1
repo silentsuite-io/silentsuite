@@ -68,6 +68,8 @@ namespace NAMESPACE {
       string arg = args.Length == 0 ? "--serve" : args[0];
       Trace("enter " + arg + " image=" + Assembly.GetExecutingAssembly().Location);
       if (arg == "--version") { Console.WriteLine(Version); Trace("exit 0 " + arg); return 0; }
+      // The released bridge logs to stderr, also when it succeeds.
+      if (arg == "--install-autostart" || arg == "--background") { Console.Error.WriteLine("[INFO] fixture log line"); }
       if (arg == "--login" || arg == "--install-autostart") { Trace("exit 0 " + arg); return 0; }
       if (arg == "--background") {
         if (Version == "new" && Environment.GetEnvironmentVariable("SS_FAIL_NEW_START") == "1") {

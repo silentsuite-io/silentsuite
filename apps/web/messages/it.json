@@ -757,6 +757,8 @@
     "error": "Impossibile salvare le viste del calendario. Riprova."
   },
   "CalendarWorkspace": {
+    "offline": "Sei offline. La maggior parte delle modifiche verrà sincronizzata quando ti riconnetterai.",
+    "offlineNotLoaded": "Sei offline. Il tuo calendario comparirà qui quando tornerai online.",
     "today": "Oggi",
     "previous": "Indietro",
     "next": "Avanti",
@@ -1280,7 +1282,8 @@
     "saveFailed": "Impossibile salvare l’attività. Riprova.",
     "createNotSaved": "Attività non salvata. Riprova.",
     "createUnconfirmed": "Impossibile confermare che questa attività sia stata salvata. Se compare nel tuo elenco dopo la prossima sincronizzazione, non aggiungerla di nuovo.",
-    "offline": "Sei offline. Le modifiche verranno sincronizzate quando ti riconnetterai.",
+    "offline": "Sei offline. Per le nuove attività e le modifiche serve una connessione.",
+    "offlineWithCopy": "Sei offline. Per le nuove attività serve una connessione.",
     "invalidDateFormat": "Usa il formato {dateExample}"
   },
   "TasksLists": {
@@ -1453,7 +1456,7 @@
     "organizationLabel": "Organizzazione:",
     "titleLabel": "Qualifica:",
     "otherFields": "Altri campi",
-    "offline": "Sei offline. Le modifiche verranno sincronizzate quando ti riconnetterai."
+    "offline": "Sei offline. Per i nuovi contatti e le modifiche serve una connessione. Preferiti ed eliminazioni si sincronizzano più tardi."
   },
   "ContactsMap": {
     "loadFailed": "Impossibile caricare i dati della mappa. Ricarica la pagina e riprova.",

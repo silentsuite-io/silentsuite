@@ -757,6 +757,8 @@
     "error": "Could not save your calendar views. Try again."
   },
   "CalendarWorkspace": {
+    "offline": "You are offline. Most changes sync when you reconnect.",
+    "offlineNotLoaded": "You're offline. Your calendar will show here when you're back online.",
     "today": "Today",
     "previous": "Previous",
     "next": "Next",
@@ -1280,7 +1282,8 @@
     "saveFailed": "Failed to save task. Please try again.",
     "createNotSaved": "Task not saved. Please try again.",
     "createUnconfirmed": "Couldn't confirm this task was saved. If it appears in your list after the next sync, don't add it again.",
-    "offline": "You are offline. Changes will sync when reconnected.",
+    "offline": "You are offline. New tasks and edits need a connection.",
+    "offlineWithCopy": "You are offline. New tasks need a connection.",
     "invalidDateFormat": "Use {dateExample} format"
   },
   "TasksLists": {
@@ -1453,7 +1456,7 @@
     "organizationLabel": "Organization:",
     "titleLabel": "Title:",
     "otherFields": "Other fields",
-    "offline": "You are offline. Changes will sync when reconnected."
+    "offline": "You are offline. New contacts and edits need a connection. Favorites and deletions sync later."
   },
   "ContactsMap": {
     "loadFailed": "Could not load the map data. Reload the page and try again.",

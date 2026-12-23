@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => {
     dayEndHour: 23,
   }
   const calendar = {
+    _setCustomComponentFn: () => {},
     $app: {
       config: {
         locale: {

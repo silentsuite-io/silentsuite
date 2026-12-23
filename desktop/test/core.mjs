@@ -191,6 +191,10 @@ try {
   desktop.forbiddenSwitches = desktop.forbiddenSwitches.filter(arg =>
     FORBIDDEN_SWITCHES.some(flag => arg === flag || arg.startsWith(flag + '=')))
   assert.deepEqual(desktop.forbiddenSwitches, [])
+  const menuRoles = await app.evaluate(({ Menu }) => Menu.getApplicationMenu().items
+    .flatMap(item => item.submenu.items).map(item => item.role?.toLowerCase()))
+  assert(menuRoles.includes('zoomin'))
+  assert(!menuRoles.some(role => ['reload', 'forcereload', 'toggledevtools'].includes(role)))
   desktop.sandbox = await linuxSandboxEvidence(app)
   if (process.platform === 'linux') {
     const renderers = desktop.sandbox.filter(p => p.type === 'Tab')
