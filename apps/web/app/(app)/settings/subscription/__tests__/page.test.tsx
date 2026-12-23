@@ -1130,7 +1130,8 @@ describe('SubscriptionPage S2b confirmation ownership and store refresh', () => 
       for (const delay of [1000, 2000, 4000]) await settle(delay)
       expect(calls.gets).toBe(5)
       expect(keeps).toHaveLength(1)
-      expect(screen.getByRole('status')).toHaveTextContent('Your subscription continues. This page will update shortly.')
+      expect(screen.getByRole('status')).toHaveTextContent('Your subscription continues. Reload this page in a minute to see the change.')
+      expect(screen.queryByText(/subscription will be cancelled/i)).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: /keep/i })).not.toBeInTheDocument()
     })
 

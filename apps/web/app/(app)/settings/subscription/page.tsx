@@ -660,6 +660,7 @@ export default function SubscriptionPage() {
       if (res.ok) {
         setShowCancelDialog(false)
         setCancelledHere(true)
+        setKeeping('idle')
         await fetchSubscription(owner)
       } else {
         const message = await readFailureDetail(res)
@@ -955,7 +956,7 @@ export default function SubscriptionPage() {
           )}
 
           {/* Cancel at period end notice */}
-          {data.cancelAtPeriodEnd && !isCancelled && data.renewalDate && (
+          {data.cancelAtPeriodEnd && !isCancelled && data.renewalDate && keeping !== 'delayed' && (
             <p className="text-xs text-amber-700 dark:text-amber-400">
               Your subscription will be cancelled at the end of the current period ({formatDateStr(data.renewalDate)})
             </p>
@@ -998,7 +999,7 @@ export default function SubscriptionPage() {
         {canKeep && (
           <div className="space-y-3 border-t border-[rgb(var(--border))] pt-4">
             {keeping === 'delayed' ? (
-              <p role="status" className="text-sm text-[rgb(var(--foreground))]">Your subscription continues. This page will update shortly.</p>
+              <p role="status" className="text-sm text-[rgb(var(--foreground))]">Your subscription continues. Reload this page in a minute to see the change.</p>
             ) : (
               <>
                 <p className="text-sm text-[rgb(var(--foreground))]">
