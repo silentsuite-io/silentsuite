@@ -2257,6 +2257,7 @@ describe('NotesPage', () => {
           configurable: true,
           value: {
             get offsetTop() { return viewport.offsetTop },
+            get pageTop() { return viewport.offsetTop },
             get height() { return viewport.height },
             addEventListener: (name: string, listener: () => void) => {
               if (!listeners.has(name)) listeners.set(name, new Set())
@@ -2859,8 +2860,8 @@ describe('NotesPage notebook order: the default first, then by name', () => {
   })
 })
 
-// N471: the first Preview after a page load should not wait for the preview code and its worker.
-describe('NotesPage preview warm-up (N471)', () => {
+// The first Preview after a page load should not wait for the preview code and its worker.
+describe('NotesPage preview warm-up', () => {
   /** Every worker the page made, with what was posted to it. */
   const workers: Array<{ posted: unknown[]; terminated: boolean }> = []
   class WarmWorker extends OkWorker {

@@ -7,6 +7,7 @@ import {
   EditorSelection,
   EditorState,
   Prec,
+  findClusterBreak,
   type Extension,
   type Line,
   type SelectionRange,
@@ -35,6 +36,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/lang
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
+import { keyboardOpen, visibleTop } from './visible-area'
 
 interface MarkdownEditorProps {
   value: string
@@ -256,10 +258,7 @@ const caretAboveNav = EditorView.scrollHandler.of((view) => {
 export function revealCaretAboveKeyboard(view: EditorView) {
   const viewport = window.visualViewport
   if (!viewport || view.contentDOM !== view.dom.ownerDocument.activeElement || Math.abs(viewport.scale - 1) >= 0.01) return
-  // innerHeight counts a horizontal scrollbar, which the visual viewport does not, so a desktop page that
-  // scrolls sideways would read as a keyboard. clientHeight leaves the scrollbar out.
-  const layoutHeight = view.dom.ownerDocument.documentElement.clientHeight || window.innerHeight
-  if (layoutHeight - viewport.height <= 1) return
+  if (!keyboardOpen(viewport)) return
   const { head, assoc } = view.state.selection.main
   const caret = view.coordsAtPos(head, assoc < 0 ? -1 : 1)
   // A selector list returns the first match in document order, which can be a secondary cursor.
@@ -270,9 +269,10 @@ export function revealCaretAboveKeyboard(view: EditorView) {
   const pinned = bar && getComputedStyle(bar).position === 'sticky' ? bar : null
   const barHeight = pinned ? pinned.offsetHeight : 0
   // Where the bar really ends: below the app's header when the page is not panned up to it.
-  const coveredTo = pinned ? Math.max(viewport.offsetTop, pinned.getBoundingClientRect().bottom) : viewport.offsetTop
+  const seenFrom = visibleTop(viewport)
+  const coveredTo = pinned ? Math.max(seenFrom, pinned.getBoundingClientRect().bottom) : seenFrom
   const clearTop = coveredTo + 4
-  const clearBottom = viewport.offsetTop + viewport.height - 8
+  const clearBottom = seenFrom + viewport.height - 8
   if (caret.top >= clearTop && caret.bottom <= clearBottom) return
   cursor.style.scrollMarginTop = `${barHeight + 8}px`
   cursor.style.scrollMarginBottom = '12px'
@@ -898,6 +898,154 @@ function refuseInputWithoutText(report: (refused: RefusedInput) => void): Extens
   )
 }
 
+/** Whether a line starts or ends at this place in the text. */
+function atLineEdge(text: string, at: number): boolean {
+  return at === 0 || at === text.length || text[at - 1] === '\n' || text[at] === '\n'
+}
+
+/** Whether this place in the text is within a word: a letter or digit on both sides of it. */
+function withinWord(text: string, at: number): boolean {
+  // Taken as whole characters, because a letter can be two UTF-16 units. A pattern that ends in "$"
+  // does not find such a letter in Firefox 159.
+  const previous = Array.from(text.slice(Math.max(0, at - 2), at)).at(-1) ?? ''
+  const next = Array.from(text.slice(at, at + 2))[0] ?? ''
+  return /[\p{L}\p{M}\p{N}]/u.test(previous) && /[\p{L}\p{M}\p{N}]/u.test(next)
+}
+
+/** Whether a character starts or ends at this place in the text. An emoji made of several, such as a flag, counts as one. */
+function atCharacterBreak(text: string, at: number): boolean {
+  return at === 0 || findClusterBreak(text, at - 1) === at
+}
+
+interface ChangedPart {
+  from: number
+  to: number
+  insert: string
+  /** The added and the removed text. Text that was only added, or only removed, is given with all it can be read as. */
+  touched: string[]
+}
+
+/**
+ * The change that a value from outside makes: with `insert` in place of `from` to `to`, `before`
+ * reads as `after`. It never starts or ends inside a character, so a cursor put there cannot
+ * leave part of one. Text that was only added, or only removed, can often be read in more than
+ * one place: a line "- eggs" added above "- rice" is also "eggs", a new line and "- " added
+ * inside "- rice". A place where whole lines were added or removed is taken first, then a place
+ * outside the selected text, and otherwise the place nearest to where that text began.
+ */
+function changedPart(before: string, after: string, selected: SelectionRange): ChangedPart {
+  const shorter = Math.min(before.length, after.length)
+  let start = 0
+  while (start < shorter && before.charCodeAt(start) === after.charCodeAt(start)) start += 1
+  while (!atCharacterBreak(before, start) || !atCharacterBreak(after, start)) start -= 1
+  let tail = 0
+  while (tail < shorter && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail += 1
+  while (!atCharacterBreak(before, before.length - tail) || !atCharacterBreak(after, after.length - tail)) tail -= 1
+  let touched = [before.slice(start, before.length - tail), after.slice(start, after.length - tail)]
+  if (start + tail >= shorter) {
+    // Only added or only removed: any place from `first` to `last` gives the same text.
+    const longer = before.length > after.length ? before : after
+    const size = longer.length - shorter
+    const removed = before.length - shorter
+    const first = shorter - tail
+    const last = start
+    touched = [longer.slice(first, last + size)]
+    const outside = (at: number) => at + removed <= selected.from || at >= selected.to
+    let wholeLines = -1
+    for (let at = first; at <= last && !(wholeLines >= 0 && outside(wholeLines)); at += 1) {
+      if (!atLineEdge(longer, at) || !atLineEdge(longer, at + size)) continue
+      if (wholeLines < 0 || outside(at) || Math.abs(at - selected.from) < Math.abs(wholeLines - selected.from)) wholeLines = at
+    }
+    if (wholeLines >= 0) start = wholeLines
+    else if (first + removed <= selected.from) start = first
+    else if (last >= selected.to) start = Math.max(first, selected.to)
+    else start = Math.min(Math.max(selected.from, first), last)
+    tail = shorter - start
+  }
+  return { from: start, to: before.length - tail, insert: after.slice(start, after.length - tail), touched }
+}
+
+/** The lines from the one with `from` to the one with `to`. Every list number reads 0: the numbers change when an item above is added or removed. */
+function linesWithNumbersAsZero(text: string, from: number, to: number): string[] {
+  const end = text.indexOf('\n', to)
+  return text
+    .slice(from === 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1, end < 0 ? text.length : end)
+    .split('\n')
+    .map((line) => line.replace(/^([ \t>]*)\d+(?=[.)][ \t])/, (_, lead: string) => `${lead}0`))
+}
+
+/**
+ * Whether only whole lines were removed and a line of the selection can be one of them. Of two equal
+ * lines it is not known which one went.
+ */
+function selectedLineMayBeGone(before: string, after: string, selected: SelectionRange): boolean {
+  const [old, left] = [before, after].map((text) => linesWithNumbersAsZero(text, 0, text.length))
+  if (left.length >= old.length) return false
+  let top = 0
+  while (top < left.length && old[top] === left[top]) top += 1
+  let bottom = 0
+  while (bottom < left.length && old[old.length - 1 - bottom] === left[left.length - 1 - bottom]) bottom += 1
+  if (top + bottom < left.length) return false
+  // The removed lines can be any that follow each other from the first of these two up to the second.
+  const [first, end] = [left.length - bottom, top + old.length - left.length]
+  const lineOf = (at: number) => before.slice(0, at).split('\n').length - 1
+  return lineOf(selected.from) < end && lineOf(selected.to - 1) >= first
+}
+
+/**
+ * The selection after such a change: the same text, or a cursor at the change if any of the
+ * selected text changed. The next key could delete text that was not selected in four more cases,
+ * and only a cursor is left in them too:
+ * - The line of the selection can be a removed one, and an equal line is left. The cursor is then
+ *   where the selection would begin.
+ * - The added or removed text can hold the same text, and reaches into the line of the selection. It
+ *   is then not known which of the two was selected, as when one "rice" is removed from
+ *   "Buy rice, rice, rolls".
+ * - That line became two, or two became one, with other words. "Check rice" below "Buy milk" can be
+ *   a new line, with "rice" replaced by "milk".
+ * - The selected text began or ended a word on the side of the change and now continues a longer one
+ *   there. "rice" replaced by "milk" and a line "Check price" is also "milk", a new line and
+ *   "Check p" added before "rice".
+ *
+ * Left to itself, CodeMirror maps the ends of a selection inside a replaced part past each other:
+ * the browser then selects text that is not drawn as selected, up to the whole note, and one key
+ * replaces it.
+ */
+function selectionAfter(before: string, after: string, range: SelectionRange, change: ChangedPart): { anchor: number; head: number } {
+  const { from, to, insert, touched } = change
+  const above = range.to <= from
+  const shift = above ? 0 : insert.length - (to - from)
+  const cursor = { anchor: from, head: from }
+  if (!above && range.from < to) return cursor
+  if (!range.empty) {
+    const start = range.from + shift
+    if (selectedLineMayBeGone(before, after, range)) return { anchor: start, head: start }
+    // The side of the change and the side of the selection that face each other, and the other side of the change.
+    const [changeSide, side, farSide] = above ? [from, range.to, to] : [to, range.from, from]
+    const grown = after.length - before.length
+    // A line end at the end of the selection belongs to the last selected line.
+    const sameLine =
+      linesWithNumbersAsZero(before, range.from, range.to - 1).join('\n') === linesWithNumbersAsZero(after, start, range.to - 1 + shift).join('\n')
+    const selected = before.slice(range.from, range.to)
+    // Whether the line of the selection lies whole beside the change: as it was, or as it is now if text was only removed.
+    const wholeLine =
+      atLineEdge(before, farSide) &&
+      atLineEdge(after, farSide + grown - shift) &&
+      (atLineEdge(before, changeSide) || (insert === '' && atLineEdge(after, changeSide + shift)))
+    // The words of all lines from the change to the selection.
+    const words = (text: string, end: number) =>
+      linesWithNumbersAsZero(text, Math.min(from, range.from), end)
+        .map((line) => line.replace(blockMarker, '').replace(/[^\p{L}\p{M}\p{N}]/gu, ''))
+        .join('')
+    const end = Math.max(to, range.to)
+    const lineParted =
+      before.slice(from, to).split('\n').length !== insert.split('\n').length && !wholeLine && words(before, end) !== words(after, end + grown)
+    if (!sameLine && (lineParted || touched.some((text) => text.includes(selected)))) return cursor
+    if (withinWord(after, side + shift) && !withinWord(before, side)) return cursor
+  }
+  return { anchor: range.anchor + shift, head: range.head + shift }
+}
+
 /**
  * Plain-text Markdown editor built on CodeMirror 6: syntax highlighting, list
  * and quote continuation on Enter, Tab/Shift-Tab indentation, undo history
@@ -1022,7 +1170,9 @@ export function MarkdownEditor({
   }, [focusRequest])
 
   // A value that differs from the document came from outside (a sync refresh
-  // the parent adopted); replace the document without reporting it as an edit.
+  // the parent adopted); take it into the document without reporting it as an edit.
+  // Only the part that differs is replaced, and the selection is set with it: a
+  // replacement of the whole text leaves the cursor and the selection no place.
   // Undo starts afresh from that text. An older step would bring back the text
   // it replaced, or, mapped through the replacement, mix older local text into
   // it, and the parent would save either one as an edit. The replacement runs
@@ -1037,8 +1187,18 @@ export function MarkdownEditor({
     if (!view) return
     const current = view.state.doc.toString()
     if (current === value) return
+    // Compared as the document holds it: its lines end in LF, where the value may have CR LF.
+    const selected = view.state.selection.main
+    const adopted = view.state.toText(value).toString()
+    const change = changedPart(current, adopted, selected)
+    // Chrome on Android gives CodeMirror its text through an EditContext. After a small change below
+    // the word being composed there, CodeMirror can repeat the letters of that word; after a change
+    // of the whole text it does not. That does not help when text is added above the word, or when
+    // about 10,000 characters or more stand before it: the next letters then go to a wrong place.
+    const composedInContext = view.compositionStarted && !!(view.contentDOM as { editContext?: unknown }).editContext
     view.dispatch({
-      changes: { from: 0, to: current.length, insert: value },
+      changes: composedInContext ? { from: 0, to: current.length, insert: value } : change,
+      selection: selectionAfter(current, adopted, selected, change),
       annotations: externalChange.of(true),
       effects: compartments.history.reconfigure([]),
     })
