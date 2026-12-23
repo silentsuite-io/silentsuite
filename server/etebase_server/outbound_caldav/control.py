@@ -195,9 +195,9 @@ def stale_covering(grant, *, include_self=False):
     keys = _coverage(grant)
     if grant.contract_version == 1 and grant.mode == "scheduler":
         keys = {("native", grant.source.uid)}
-    # A booking changes only its first calendar for the other admins of these calendars.
-    landing = {("native", grant.source.uid)} if grant.mode == "scheduler" and grant.source_id else set()
-    foreign = keys if grant.mode == "full" else landing
+    # For other admins only a booking's own calendar changes. A full share needs nothing here:
+    # its pending change blocks them through blocked_by_journal, its commit through the revision token.
+    foreign = {("native", grant.source.uid)} if grant.mode == "scheduler" and grant.source_id else set()
     others = Grant.objects.filter(sharers(grant.owner_id, keys), mode="scheduler").order_by("pk")
     if not include_self:
         others = others.exclude(pk=grant.pk)

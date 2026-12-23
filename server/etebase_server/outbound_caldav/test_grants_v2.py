@@ -16,7 +16,7 @@ from etebase_server.hosted_caldav import config as hosted_config, keys
 from etebase_server.hosted_caldav.models import Source
 from etebase_server.hosted_caldav.test_races import race
 
-from . import config, control, dav_store, grants_v2, service, test_persistence as legacy
+from . import config, control, dav_store, dav_v2_store, grants_v2, service, test_persistence as legacy
 from .models import DavMapping, DavReceipt, Grant, GrantSource, Journal, Reservation
 from .test_persistence import BASE, User, admin as admin, owner as owner, sharing as sharing
 
@@ -291,14 +291,27 @@ def test_other_admins_v2_share_affects_only_the_calendar_it_changes(sharing, own
     Reservation.objects.filter(pk=hold.pk).update(scope=[["native", source.uid]])
     assert legacy.served(old["id"]) == [legacy.as_wire(span)]
 
+    Reservation.objects.all().delete()
+
     full = activate(sharing, admin[2], create(sharing, admin[2], selection(private, source))["grant"])
-    journal = Journal(grant=full, source_index=0, href_digest=service.digest("pending"),
-                      item_digest=service.digest(private.uid, "item"), request_hash=service.digest("proposal"), size=1)
-    grants_v2.seal(journal, {"mappingId": "synthetic"})
-    journal.save()
+    scope = service.resolve_scope(full)
+    grants_v2.stamp(full, scope, now)
+    names = {key[1]: dav_v2_store.collection_name("events", i, 2) for i, key in enumerate(scope.keys)}
+
+    def write(calendar, name):
+        body = legacy.ics(*(value.strftime(legacy.DATE) for value in span), uid=name)
+        result = dav_v2_store.stage(str(full.pk), names[calendar.uid], f"{name}.ics", "PUT", name, body, None, "*")
+        assert result["status"] == 201
+
+    # A recipient's change in the private calendar, and its confirmation, leave this share alone.
+    write(private, "private")
+    control.stale_covering(full)
+    assert dav_store.snapshot(old["id"])["fresh"]
     Grant.objects.filter(pk=full.pk).update(expected_count=3)  # A scope that no longer resolves.
     assert dav_store.snapshot(old["id"])["fresh"]
-    Journal.objects.filter(pk=journal.pk).update(source_index=1)
+    Grant.objects.filter(pk=full.pk).update(expected_count=2)
+    # A change in the shared calendar stops it until it is settled.
+    write(source, "shared")
     assert not dav_store.snapshot(old["id"])["fresh"]
 
 
