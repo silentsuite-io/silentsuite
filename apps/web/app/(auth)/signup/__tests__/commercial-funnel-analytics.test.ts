@@ -103,20 +103,20 @@ describe('commercial funnel analytics transport boundary', () => {
 
 describe('signup step events', () => {
   it('uses a fixed, identifier-free step enum', () => {
-    expect(SIGNUP_STEPS).toEqual(['verification_requested', 'email_verified', 'plan_shown', 'account_created', 'completed'])
+    expect(SIGNUP_STEPS).toEqual(['verification_requested', 'email_verified', 'plan_shown', 'account_created', 'completed', 'completed_free', 'completed_premium'])
     expect(buildSignupStepPayload('email_verified')).toEqual({ domain: 'app.silentsuite.io', name: 'Signup Step', url: 'https://app.silentsuite.io/signup', props: { step: 'email_verified' } })
     expect(shouldSendCommercialAnalytics(new URL('https://app.silentsuite.io/signup'), buildSignupStepPayload('completed'), 'true')).toBe(true)
     expect(shouldSendCommercialAnalytics(new URL('https://app.silentsuite.io/signup/success'), buildSignupStepPayload('completed'), 'true')).toBe(false)
   })
 
-  it.each(['/signup/success', '/signup/pending-payment'] as const)('lets a paid signup finishing on %s record its last two steps there', (path) => {
+  it.each(['/signup/success', '/signup/pending-payment'] as const)('lets a paid signup finishing on %s record its last steps there', (path) => {
     const location = new URL(`https://app.silentsuite.io${path}?setup_intent=seti_secret&redirect_status=succeeded`)
-    for (const step of ['account_created', 'completed'] as const) {
+    for (const step of ['account_created', 'completed', 'completed_premium'] as const) {
       const payload = signupStepPayloadFor(step, location)
       expect(payload).toEqual({ domain: 'app.silentsuite.io', name: 'Signup Step', url: `https://app.silentsuite.io${path}`, props: { step } })
       expect(shouldSendCommercialAnalytics(location, payload!, 'true')).toBe(true)
     }
-    for (const step of ['verification_requested', 'email_verified', 'plan_shown'] as const) expect(signupStepPayloadFor(step, location)).toBeNull()
+    for (const step of ['verification_requested', 'email_verified', 'plan_shown', 'completed_free'] as const) expect(signupStepPayloadFor(step, location)).toBeNull()
   })
 
   it('keeps every step on /signup pinned to /signup', () => {
@@ -141,8 +141,8 @@ describe('signup step events', () => {
   it('records each step once per page load', () => {
     const send = vi.fn()
     const record = createSignupStepRecorder(send)
-    for (const step of ['plan_shown', null, 'plan_shown', 'email_verified', 'plan_shown', 'completed'] as const) record(step)
-    expect(send.mock.calls.map(([step]) => step)).toEqual(['plan_shown', 'email_verified', 'completed'])
+    for (const step of ['plan_shown', null, 'plan_shown', 'email_verified', 'plan_shown', 'completed', 'completed_free', 'completed', 'completed_free'] as const) record(step)
+    expect(send.mock.calls.map(([step]) => step)).toEqual(['plan_shown', 'email_verified', 'completed', 'completed_free'])
   })
 })
 

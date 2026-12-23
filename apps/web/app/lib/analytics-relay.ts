@@ -6,8 +6,9 @@ import {
   buildInPageCheckoutReturnedPayload,
   buildSignupStepPayload,
   buildSubscriptionManagementEntryPayload,
+  CAMPAIGN_NAMES,
+  CAMPAIGN_SOURCES,
   CANONICAL_REFERRERS,
-  NEWSLETTER_ENTRY,
   type CheckoutOutcome,
   type CommercialEventPayload,
   type PaymentMethod,
@@ -16,6 +17,7 @@ import {
   SIGNUP_PAYMENT_RETURN_STEPS,
   SIGNUP_STEPS,
   type SignupPageviewPayload,
+  taggedSignupUrl,
 } from './public-analytics'
 import { buildWebVitalPayload, WEB_VITAL_METRICS, WEB_VITAL_RATINGS, WEB_VITALS_PAGES, type WebVitalPayload } from './web-vitals'
 
@@ -115,7 +117,11 @@ function buildInventory(): ReadonlyMap<string, InventoryEntry> {
   const inventory = new Map<string, InventoryEntry>()
   const add = (payload: RelayedPayload, custom: boolean) => inventory.set(canonicalJson(payload), { payload, kind: custom ? 'custom' : 'pageview' })
   const pageUrls = SIGNUP_ANALYTICS_PATHS.map(path => `https://${APP_HOST}${path}`)
-  for (const url of [...pageUrls, NEWSLETTER_ENTRY]) {
+  // Every published label pair is listed, so a tagged address is accepted only when it equals one of them.
+  for (const source of [undefined, ...CAMPAIGN_SOURCES]) {
+    for (const campaign of [undefined, ...CAMPAIGN_NAMES]) add({ domain: APP_HOST, name: 'pageview', url: taggedSignupUrl(source, campaign) }, false)
+  }
+  for (const url of pageUrls) {
     add({ domain: APP_HOST, name: 'pageview', url }, false)
     for (const referrer of CANONICAL_REFERRERS) add({ domain: APP_HOST, name: 'pageview', url, referrer }, false)
   }

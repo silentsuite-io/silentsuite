@@ -47,7 +47,7 @@ export function trackInPageCheckoutReturned(paymentMethod: 'stripe' | 'btcpay', 
 
 /**
  * Builds the step event for the page it is recorded on: any step on /signup,
- * only the last two on a payment return page, nothing anywhere else.
+ * only the last ones on a payment return page, nothing anywhere else.
  */
 export function signupStepPayloadFor(step: SignupStep, location: URL) {
   const returnPath = SIGNUP_PAYMENT_RETURN_PATHS.find((path) => path === location.pathname)

@@ -6,6 +6,7 @@ import { BILLING_API_URL } from '@/app/lib/config'
 import { normalizeSignupReturnTo } from '@/app/lib/signup-return'
 import { isCustomServer } from '@/app/lib/self-hosted'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { completedPlanStep } from '@/app/lib/public-analytics'
 import {
 
   BillingResponseError,
@@ -334,6 +335,7 @@ export default function PendingPaymentRecovery({ onReleased }: { onReleased?: ()
 
   function handleVaultComplete() {
     recordSignupStep('completed')
+    recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
     completeSignup()
     if (returnTo) {
       setShowReturnFallback(false)

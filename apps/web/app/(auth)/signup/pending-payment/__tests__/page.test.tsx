@@ -568,6 +568,9 @@ describe('PendingPaymentPage anonymous payment-session recovery', () => {
   it('records the last signup steps when a Bitcoin signup finishes on this page', async () => {
     configureFullNavigationStore()
     persistRedirectState()
+    authState.finalizePaidSignup.mockImplementation(async () => {
+      Object.assign(authState.pendingSignup, { provisionedUser: { id: 'paid-user', planId: 'early_annual', isAdmin: false }, provisionedSubscriptionStatus: 'active' })
+    })
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ contractVersion: 2, state: 'confirmed', flow: { provider: 'btcpay', status: 'provider_confirmed' } }), { status: 200 })))
 
     render(<PendingPaymentPage />)
@@ -577,7 +580,7 @@ describe('PendingPaymentPage anonymous payment-session recovery', () => {
     expect(recordSignupStep).toHaveBeenCalledWith('account_created')
     expect(recordSignupStep).not.toHaveBeenCalledWith('completed')
     fireEvent.click(screen.getByTestId('step-create-vault'))
-    expect(recordSignupStep).toHaveBeenLastCalledWith('completed')
+    expect(recordSignupStep.mock.calls.slice(-2)).toEqual([['completed'], ['completed_premium']])
     expect(authState.completeSignup).toHaveBeenCalledTimes(1)
   })
 

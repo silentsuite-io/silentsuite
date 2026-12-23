@@ -6,8 +6,10 @@ import {
   buildInPageCheckoutReturnedPayload,
   buildPlanSelectedPayload,
   buildSubscriptionManagementEntryPayload,
-  canonicalizeCampaignParams,
+  CAMPAIGN_NAMES,
+  CAMPAIGN_SOURCES,
   canonicalizeReferrer,
+  completedPlanStep,
   sanitizedSignupPageUrl,
 } from '../public-analytics'
 
@@ -25,32 +27,63 @@ const annualOffer = {
 }
 
 describe('public analytics privacy contract', () => {
-  it('canonicalizes only registered campaign parameters', () => {
-    expect(
-      canonicalizeCampaignParams('?utm_source=x&utm_medium=social&utm_campaign=beta-2026-q2'),
-    ).toEqual({
-      utm_source: 'social',
-      utm_medium: 'organic',
-      utm_campaign: 'beta-2026-q2',
+  const signup = 'https://app.silentsuite.io/signup'
+
+  it.each([
+    ['?utm_source=mastodon&utm_medium=social&utm_campaign=c07&token=secret#private', '?utm_source=mastodon&utm_campaign=c07'],
+    ['?utm_campaign=c60&utm_source=ads', '?utm_source=ads&utm_campaign=c60'],
+    ['?utm_source=x&utm_campaign=beta-2026-q2', '?utm_source=twitter&utm_campaign=beta-2026-q2'],
+    ['?utm_source=selfhst', '?utm_source=selfhst'],
+    ['?utm_campaign=c01', '?utm_campaign=c01'],
+    // A bad value is dropped without taking the good one with it.
+    ['?utm_source=conference&utm_campaign=c01', '?utm_campaign=c01'],
+  ])('keeps only the published labels of %s', (search, kept) => {
+    expect(sanitizedSignupPageUrl(signup + search)).toBe(signup + kept)
+  })
+
+  it.each([
+    '?utm_source=Mastodon', '?utm_source=mastodon.social', '?utm_source=mastodon%20', '?utm_source=mastodon&utm_source=mastodon',
+    '?utm_campaign=C07', '?utm_campaign=c7', '?utm_campaign=c61', '?utm_campaign=c07&utm_campaign=c08', '?utm_campaign=my-post',
+    '?utm_source=user%40example.com&utm_campaign=550e8400-e29b-41d4-a716-446655440000', '?utm_source=soc%EF%BD%89al', '?utm_medium=social',
+    '?utm_source=toString&utm_campaign=__proto__',
+  ])('drops unlisted, repeated, cased and identity-shaped labels in %s', (search) => {
+    expect(sanitizedSignupPageUrl(signup + search)).toBe(signup)
+  })
+
+  it('tags only the signup page of the hosted app', () => {
+    expect(sanitizedSignupPageUrl('https://app.silentsuite.io/signup/success?utm_source=mastodon&utm_campaign=c07')).toBe(`${signup}/success`)
+    expect(sanitizedSignupPageUrl('https://example.test/signup?utm_source=mastodon&utm_campaign=c07')).toBe(signup)
+  })
+
+  it('sends a tagged pageview without a referrer', () => {
+    expect(buildSignupPageviewPayload(`${signup}?utm_source=reddit&utm_campaign=c02`, 'https://www.reddit.com/r/x')).toEqual({
+      domain: 'app.silentsuite.io', name: 'pageview', url: `${signup}?utm_source=reddit&utm_campaign=c02`,
     })
   })
 
-  it('drops content, term, repeated, identity-shaped, and encoded values', () => {
-    expect(
-      canonicalizeCampaignParams(
-        '?utm_source=x&utm_source=github&utm_medium=user%40example.com&utm_campaign=https%253A%252F%252Fevil.test&utm_content=secret&utm_term=private',
-      ),
-    ).toEqual({})
+  it('publishes unique plain labels', () => {
+    for (const list of [CAMPAIGN_SOURCES, CAMPAIGN_NAMES] as readonly (readonly string[])[]) {
+      expect(new Set(list).size).toBe(list.length)
+      for (const value of list) expect(value).toMatch(/^[a-z0-9-]{1,20}$/)
+    }
+    expect(CAMPAIGN_NAMES).toHaveLength(61)
   })
 
-  it('emits canonical fallback categories without retaining unknown raw strings', () => {
-    expect(
-      canonicalizeCampaignParams('?utm_source=conference&utm_medium=poster&utm_campaign=private-launch'),
-    ).toEqual({
-      utm_source: 'other',
-      utm_medium: 'other',
-      utm_campaign: 'other_campaign',
-    })
+  it.each([
+    ['free', 'none', 'completed_free'],
+    ['early_annual', 'active', 'completed_premium'],
+    ['standard_annual', 'active', 'completed_premium'],
+    ['early_annual', 'trialing_with_card', null],
+    [null, 'trialing_no_card', null],
+    ['self-hosted', 'active', null],
+    ['historical-plan', 'active', null],
+    ['free', 'active', null],
+  ])('names the finished plan for %s with status %s', (planId, provisionedSubscriptionStatus, step) => {
+    expect(completedPlanStep({ provisionedUser: { planId }, provisionedSubscriptionStatus })).toBe(step)
+  })
+
+  it('names no finished plan without a provisioned account', () => {
+    for (const pending of [null, undefined, {}, { provisionedSubscriptionStatus: 'active' }]) expect(completedPlanStep(pending)).toBeNull()
   })
 
   it('strips all query and fragment data from signup page URLs', () => {

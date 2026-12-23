@@ -1,17 +1,32 @@
 import type { AnnualOffer } from './billing-v2'
 import { annualOfferAnalyticsDimensions, type AnnualOfferAnalyticsDimensions } from './annual-offer-presentation'
 
-export type CampaignParams = Partial<{
-  utm_source: 'search' | 'social' | 'github' | 'newsletter' | 'community' | 'known_partner' | 'paid' | 'other'
-  utm_medium: 'organic' | 'referral' | 'email' | 'community' | 'paid_social' | 'cpc' | 'qr' | 'other'
-  utm_campaign: 'beta-2026-q2' | 'other_campaign'
-}>
-
+// The fixed channel and link labels a signup page address may keep in its pageview,
+// the same list silentsuite.io uses. Matching is exact and anything else is dropped,
+// so no free text, person or account can be named here.
+export const CAMPAIGN_SOURCES = [
+  'selfhst', 'x', 'twitter', 'hacker-news', 'lobsters', 'reddit', 'alternativeto', 'product-hunt',
+  'privacytools', 'indie-media', 'privacy-media', 'silent-suite', 'mastodon', 'nostr', 'bluesky', 'lemmy', 'ads',
+] as const
+export const CAMPAIGN_NAMES = [
+  'beta-2026-q2',
+  'c01', 'c02', 'c03', 'c04', 'c05', 'c06', 'c07', 'c08', 'c09', 'c10', 'c11', 'c12',
+  'c13', 'c14', 'c15', 'c16', 'c17', 'c18', 'c19', 'c20', 'c21', 'c22', 'c23', 'c24',
+  'c25', 'c26', 'c27', 'c28', 'c29', 'c30', 'c31', 'c32', 'c33', 'c34', 'c35', 'c36',
+  'c37', 'c38', 'c39', 'c40', 'c41', 'c42', 'c43', 'c44', 'c45', 'c46', 'c47', 'c48',
+  'c49', 'c50', 'c51', 'c52', 'c53', 'c54', 'c55', 'c56', 'c57', 'c58', 'c59', 'c60',
+] as const
 
 // Baseline pageviews are deliberately property-free: a Plausible site property
 // allowlist can discard every pageview that carries an unapproved custom property,
-// so the one recognized campaign is a fixed entry URL, with no custom props.
-export const NEWSLETTER_ENTRY = 'https://app.silentsuite.io/signup?utm_source=selfhst'
+// so a recognized label stays in the page address, with no custom props.
+export function taggedSignupUrl(source: string | undefined, campaign: string | undefined): string {
+  const tags: string[] = []
+  // One name for X, as on silentsuite.io.
+  if (source) tags.push(`utm_source=${source === 'x' ? 'twitter' : source}`)
+  if (campaign) tags.push(`utm_campaign=${campaign}`)
+  return `https://app.silentsuite.io/signup${tags.length ? `?${tags.join('&')}` : ''}`
+}
 
 export type SignupPageviewPayload = {
   domain: 'app.silentsuite.io'
@@ -43,14 +58,16 @@ export const CANONICAL_REFERRERS = [
 export type CanonicalReferrer = typeof CANONICAL_REFERRERS[number]
 
 // Fixed hosted signup milestones, in funnel order. Values name a step only; they
-// never carry an email, an identifier, an error or a form value.
-export const SIGNUP_STEPS = ['verification_requested', 'email_verified', 'plan_shown', 'account_created', 'completed'] as const
+// never carry an email, an identifier, an error or a form value. A finished signup
+// sends `completed` and, when it is Free or Premium paid upfront, the matching value.
+// Both only say what the browser finished; neither confirms a payment.
+export const SIGNUP_STEPS = ['verification_requested', 'email_verified', 'plan_shown', 'account_created', 'completed', 'completed_free', 'completed_premium'] as const
 export type SignupStep = typeof SIGNUP_STEPS[number]
 // A paid signup can finish on the page the payment provider returns to (card
-// after a 3DS redirect, every Bitcoin payment), so its last two milestones may
+// after a 3DS redirect, every Bitcoin payment), so its last milestones may
 // be recorded there too. Every other milestone happens only on /signup.
 export const SIGNUP_PAYMENT_RETURN_PATHS = ['/signup/success', '/signup/pending-payment'] as const
-export const SIGNUP_PAYMENT_RETURN_STEPS = ['account_created', 'completed'] as const satisfies readonly SignupStep[]
+export const SIGNUP_PAYMENT_RETURN_STEPS = ['account_created', 'completed', 'completed_premium'] as const satisfies readonly SignupStep[]
 export type SignupStepPath = '/signup' | typeof SIGNUP_PAYMENT_RETURN_PATHS[number]
 type PlanSelectedPayload = {
   domain: 'app.silentsuite.io'
@@ -91,51 +108,20 @@ type SignupStepPayload = {
 }
 export type CommercialEventPayload = PlanSelectedPayload | CheckoutInitiatedPayload | CheckoutReturnedPayload | SubscriptionManagementEntryPayload | SignupStepPayload
 
-const SOURCE_ALIASES: Readonly<Record<string, NonNullable<CampaignParams['utm_source']>>> = {
-  google: 'search', bing: 'search', duckduckgo: 'search',
-  x: 'social', twitter: 'social', mastodon: 'social', bluesky: 'social',
-  github: 'github', newsletter: 'newsletter',
-  'hacker-news': 'community', reddit: 'community', lemmy: 'community',
-  alternativeto: 'known_partner', 'privacy-media': 'known_partner',
-}
-const MEDIUM_ALIASES: Readonly<Record<string, NonNullable<CampaignParams['utm_medium']>>> = {
-  organic: 'organic', social: 'organic', referral: 'referral', listing: 'referral', media: 'referral',
-  email: 'email', newsletter: 'email', community: 'community', dm: 'community',
-  'paid-social': 'paid_social', cpc: 'cpc', qr: 'qr',
-}
-const CAMPAIGN_ALIASES: Readonly<Record<string, NonNullable<CampaignParams['utm_campaign']>>> = {
-  'beta-2026-q2': 'beta-2026-q2',
-}
-const SAFE_VALUE = /^[a-z0-9][a-z0-9_-]{0,63}$/
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-
-function safeSingleValue(params: URLSearchParams, key: string): string | undefined {
+// A repeated key is ambiguous and dropped; case and encoding variants do not match.
+function listedValue(params: URLSearchParams, key: string, allowed: readonly string[]): string | undefined {
   const values = params.getAll(key)
-  if (values.length !== 1) return undefined
-  const rawValue = values[0]
-  if (!/^[\x20-\x7e]+$/.test(rawValue)) return undefined
-  const value = rawValue.normalize('NFKC')
-  if (value !== value.toLowerCase() || !SAFE_VALUE.test(value) || UUID.test(value)) return undefined
-  return value
-}
-
-export function canonicalizeCampaignParams(search: string | URLSearchParams): CampaignParams {
-  const params = typeof search === 'string' ? new URLSearchParams(search) : search
-  const result: CampaignParams = {}
-  const source = safeSingleValue(params, 'utm_source')
-  const medium = safeSingleValue(params, 'utm_medium')
-  const campaign = safeSingleValue(params, 'utm_campaign')
-  if (source) result.utm_source = SOURCE_ALIASES[source] ?? 'other'
-  if (medium) result.utm_medium = MEDIUM_ALIASES[medium] ?? 'other'
-  if (campaign) result.utm_campaign = CAMPAIGN_ALIASES[campaign] ?? 'other_campaign'
-  return result
+  return values.length === 1 && allowed.includes(values[0]) ? values[0] : undefined
 }
 
 export function sanitizedSignupPageUrl(rawUrl: string): string {
   const current = new URL(rawUrl)
-  const sources = current.searchParams.getAll('utm_source')
-  if (current.origin === 'https://app.silentsuite.io' && current.pathname === '/signup'
-    && sources.length === 1 && sources[0] === 'selfhst') return NEWSLETTER_ENTRY
+  if (current.origin === 'https://app.silentsuite.io' && current.pathname === '/signup') {
+    return taggedSignupUrl(
+      listedValue(current.searchParams, 'utm_source', CAMPAIGN_SOURCES),
+      listedValue(current.searchParams, 'utm_campaign', CAMPAIGN_NAMES),
+    )
+  }
   const path: SignupAnalyticsPath = SIGNUP_ANALYTICS_PATHS.includes(current.pathname as SignupAnalyticsPath)
     ? current.pathname as SignupAnalyticsPath
     : '/signup'
@@ -208,11 +194,13 @@ export function canonicalizeReferrer(raw: string): CanonicalReferrer | undefined
 }
 
 export function buildSignupPageviewPayload(rawUrl: string, rawReferrer: string): SignupPageviewPayload {
-  const referrer = canonicalizeReferrer(rawReferrer)
+  const url = sanitizedSignupPageUrl(rawUrl)
+  // The label already names the channel; without a referrer the relay's list stays short.
+  const referrer = url.includes('?') ? undefined : canonicalizeReferrer(rawReferrer)
   return {
     domain: 'app.silentsuite.io',
     name: 'pageview',
-    url: sanitizedSignupPageUrl(rawUrl),
+    url,
     ...(referrer ? { referrer } : {}),
   }
 }
@@ -244,4 +232,16 @@ export function buildSubscriptionManagementEntryPayload(): SubscriptionManagemen
 
 export function buildSignupStepPayload(step: SignupStep, path: SignupStepPath = '/signup'): SignupStepPayload {
   return { domain: 'app.silentsuite.io', name: 'Signup Step', url: `https://app.silentsuite.io${path}`, props: { step } }
+}
+
+/**
+ * The plan a finished hosted signup ended on. Billing's own signup answer decides,
+ * so a trial, a custom server or an older plan gets no value.
+ */
+export function completedPlanStep(pending: { provisionedUser?: { planId: string | null }; provisionedSubscriptionStatus?: string } | null | undefined): SignupStep | null {
+  const planId = pending?.provisionedUser?.planId
+  const status = pending?.provisionedSubscriptionStatus
+  if (planId === 'free' && status === 'none') return 'completed_free'
+  if ((planId === 'early_annual' || planId === 'standard_annual') && status === 'active') return 'completed_premium'
+  return null
 }

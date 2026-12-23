@@ -16,6 +16,7 @@ import {
 import { Button } from '@silentsuite/ui'
 import { Input } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { completedPlanStep } from '@/app/lib/public-analytics'
 import { isMfaLoginCancelled } from '@/app/lib/mfa'
 import { normalizeServerUrl } from '@/app/lib/server-url'
 import { isSelfHosted, isCustomServer } from '@/app/lib/self-hosted'
@@ -3031,7 +3032,10 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
   }, [createAndFinalizePaidAccount])
 
   const handleVaultComplete = useCallback(() => {
-    if (!usingSelfHostedServer) recordSignupStep('completed')
+    if (!usingSelfHostedServer) {
+      recordSignupStep('completed')
+      recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
+    }
     // Finalize authentication — only NOW does the user become authenticated.
     try {
       completeSignup()

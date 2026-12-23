@@ -8,6 +8,8 @@ import {
   buildInPageCheckoutReturnedPayload,
   buildPlanSelectedPayload,
   buildSignupPageviewPayload,
+  CAMPAIGN_NAMES,
+  CAMPAIGN_SOURCES,
   CANONICAL_REFERRERS,
   buildSignupStepPayload,
   buildSubscriptionManagementEntryPayload,
@@ -63,14 +65,43 @@ function hostedEnv(commercial = 'true') {
 describe('app analytics relay', () => {
   afterEach(() => vi.unstubAllEnvs())
 
-  it.each(['', ...CANONICAL_REFERRERS])('relays only the fixed newsletter entry with referrer %s', async (referrer) => {
+  it('relays every published channel and link pair', async () => {
     hostedEnv()
-    const url = 'https://app.silentsuite.io/signup?utm_source=selfhst'
-    const payload = buildSignupPageviewPayload(url + '&utm_medium=email&token=secret#private', '')
-    expect(payload.url).toBe(url)
     const fetcher = upstream()
-    await relayAnalyticsEvent(relayRequest(referrer ? { ...payload, referrer } : payload), fetcher)
-    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).url).toBe(url)
+    const sent = new Set<string>()
+    for (const source of ['', ...CAMPAIGN_SOURCES]) {
+      for (const campaign of ['', ...CAMPAIGN_NAMES]) {
+        const search = new URLSearchParams({ ...(source && { utm_source: source }), ...(campaign && { utm_campaign: campaign }) })
+        const payload = buildSignupPageviewPayload(`https://app.silentsuite.io/signup?${search}&utm_medium=email&token=secret#private`, '')
+        sent.add(payload.url)
+        expect((await relayAnalyticsEvent(relayRequest(payload), fetcher)).status).toBe(202)
+        expect(JSON.parse(String(fetcher.mock.calls.at(-1)![1]?.body))).toEqual(payload)
+      }
+    }
+    // x and twitter share one label, so 17 names (or none) times 61 codes (or none), less one source.
+    expect(sent.size).toBe(17 * 62)
+  })
+
+  it.each([
+    'utm_source=mastodon&utm_campaign=c61', 'utm_source=Mastodon', 'utm_source=x', 'utm_campaign=c07&utm_source=mastodon',
+    'utm_source=mastodon&utm_medium=social', 'utm_source=mastodon&utm_campaign=c07&token=x', 'utm_source=mastodon&utm_source=mastodon', '',
+  ])('drops a forged tagged address with ?%s', async (query) => {
+    hostedEnv()
+    const fetcher = upstream()
+    const body = { domain: 'app.silentsuite.io', name: 'pageview', url: `https://app.silentsuite.io/signup?${query}` }
+    expect((await relayAnalyticsEvent(relayRequest(body), fetcher)).status).toBe(204)
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
+  it('drops a tagged address on a payment return page or with a referrer', async () => {
+    hostedEnv()
+    const fetcher = upstream()
+    const page = { domain: 'app.silentsuite.io', name: 'pageview' }
+    for (const body of [
+      { ...page, url: 'https://app.silentsuite.io/signup/success?utm_source=mastodon' },
+      { ...page, url: 'https://app.silentsuite.io/signup?utm_source=mastodon', referrer: CANONICAL_REFERRERS[0] },
+    ]) expect((await relayAnalyticsEvent(relayRequest(body), fetcher)).status).toBe(204)
+    expect(fetcher).not.toHaveBeenCalled()
   })
 
   it.each(['selfhst-extra', 'selfhst&utm_source=selfhst', 'other&utm_medium=email'])('keeps an untagged pageview for %s', async (source) => {
@@ -92,7 +123,7 @@ describe('app analytics relay', () => {
     ['Checkout Returned in page by Bitcoin', buildInPageCheckoutReturnedPayload('btcpay')],
     ['Subscription Management Entry', buildSubscriptionManagementEntryPayload()],
     ...SIGNUP_STEPS.map((step) => [`Signup Step ${step}`, buildSignupStepPayload(step)] as const),
-    ...(['/signup/success', '/signup/pending-payment'] as const).flatMap((path) => (['account_created', 'completed'] as const)
+    ...(['/signup/success', '/signup/pending-payment'] as const).flatMap((path) => (['account_created', 'completed', 'completed_premium'] as const)
       .map((step) => [`Signup Step ${step} on ${path}`, buildSignupStepPayload(step, path)] as const)),
   ])('forwards the canonical %s payload with only the allowlisted headers', async (_label, payload) => {
     hostedEnv()
@@ -133,6 +164,7 @@ describe('app analytics relay', () => {
     ['wrong domain', { ...buildSignupStepPayload('completed'), domain: 'silentsuite.io' }],
     ['wrong url', { ...buildSignupStepPayload('completed'), url: 'https://app.silentsuite.io/calendar' }],
     ['early step on a payment return page', buildSignupStepPayload('plan_shown', '/signup/success')],
+    ['Free completion on a payment return page', buildSignupStepPayload('completed_free', '/signup/success')],
     ['step on the cancel page', { ...buildSignupStepPayload('completed'), url: 'https://app.silentsuite.io/signup/cancel' }],
     ['url with query', { ...buildSignupStepPayload('completed'), url: 'https://app.silentsuite.io/signup?email=a@example.com' }],
     ['forged campaign', { ...buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), url: 'https://app.silentsuite.io/signup?utm_source=selfhst&token=x' }],
@@ -224,7 +256,7 @@ describe('app analytics relay', () => {
     vi.stubEnv('NEXT_PUBLIC_SELF_HOSTED', 'true')
     vi.stubEnv('NEXT_PUBLIC_SIGNUP_ANALYTICS_ENABLED', commercial)
     const fetcher = upstream()
-    for (const payload of [buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), buildSignupStepPayload('completed')]) {
+    for (const payload of [buildSignupPageviewPayload('https://app.silentsuite.io/signup', ''), buildSignupPageviewPayload('https://app.silentsuite.io/signup?utm_source=mastodon&utm_campaign=c07', ''), buildSignupStepPayload('completed'), buildSignupStepPayload('completed_premium')]) {
       expect((await relayAnalyticsEvent(relayRequest(payload), fetcher)).status).toBe(204)
     }
     expect(fetcher).not.toHaveBeenCalled()

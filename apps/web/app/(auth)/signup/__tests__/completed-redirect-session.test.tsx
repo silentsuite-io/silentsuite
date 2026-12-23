@@ -21,10 +21,10 @@ const id = 'completed-user'
 const profile = { id, email, isAdmin: false, rememberDevice: false, emailVerified: true }
 const key = 'silentsuite-signup-redirect-state'
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status })
-function saveReceipt(completed = true, serverUrl?: string) {
+function saveReceipt(completed = true, serverUrl?: string, planId = 'historical-plan') {
   useAuthStore.setState({ pendingSignup: {
     email, serverUrl, paymentSessionToken: 'historical-payment-capability', billingContractVersion: 1,
-    ...(completed ? { provisionedUser: { id, planId: 'historical-plan', isAdmin: false }, provisionedSubscriptionStatus: 'active', billingSessionUserId: id } : {}),
+    ...(completed ? { provisionedUser: { id, planId, isAdmin: false }, provisionedSubscriptionStatus: 'active', billingSessionUserId: id } : {}),
   } })
   useAuthStore.getState().saveSignupStateForRedirect('annual')
   expect(sessionStorage.getItem(key)).not.toContain('billingSessionUserId')
@@ -58,7 +58,8 @@ describe('completed historical redirect session recovery', () => {
     expect(mocks.push).toHaveBeenCalledWith('/')
     // A card signup that returns here after 3DS finishes the funnel on this page.
     expect(mocks.recordStep.mock.calls.map(([step]) => step)).toEqual(expect.arrayContaining(['account_created', 'completed']))
-    expect(mocks.recordStep.mock.calls.map(([step]) => step).at(-1)).toBe('completed')
+    // Only a known Premium plan adds a plan value.
+    expect(mocks.recordStep.mock.calls.map(([step]) => step).filter(Boolean).at(-1)).toBe('completed')
     expect(vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(['/auth/token-exchange', '/auth/session'])
     expect(mocks.proof).toHaveBeenCalledWith('restored-encrypted-session', undefined)
     expect(mocks.signup).not.toHaveBeenCalled()
@@ -123,6 +124,12 @@ describe('completed historical redirect session recovery', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(sessionStorage.getItem(key)).not.toBeNull()
     expect(useAuthStore.getState().pendingSignup?.provisionedUser?.id).toBe(id)
+  })
+  it('records a Premium signup that finishes after a card redirect', async () => {
+    saveReceipt(true, undefined, 'early_annual')
+    render(<SignupSuccessPage />)
+    fireEvent.click(await screen.findByText('Complete vault'))
+    expect(mocks.recordStep.mock.calls.map(([step]) => step).filter((step) => step?.startsWith('completed'))).toEqual(['completed', 'completed_premium'])
   })
   it('keeps uncompleted 3DS on account creation without session replay', async () => {
     saveReceipt(false)

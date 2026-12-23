@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { CheckCircle, AlertTriangle } from 'lucide-react'
 import { Button } from '@silentsuite/ui'
 import { useAuthStore } from '@/app/stores/use-auth-store'
+import { completedPlanStep } from '@/app/lib/public-analytics'
 import { normalizeSignupReturnTo } from '@/app/lib/signup-return'
 import { StepCreateVault } from '../components/step-create-vault'
 import { StepCreatePaidAccount, type PaidAccountFormData } from '../components/step-create-paid-account'
@@ -94,6 +95,7 @@ function SignupSuccessInner() {
       return
     }
     recordSignupStep('completed')
+    recordSignupStep(completedPlanStep(useAuthStore.getState().pendingSignup))
     completeSignup()
     if (returnTo) {
       setShowReturnFallback(false)

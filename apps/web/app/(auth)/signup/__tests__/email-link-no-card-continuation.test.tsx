@@ -78,7 +78,11 @@ vi.mock('@/app/lib/self-hosted', () => ({ get isSelfHosted() { return selfHosted
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 vi.mock('@/app/components/stripe-payment-form', () => ({ default: ({ submitLabel, mode, onSuccess }: { submitLabel: string; mode: string; onSuccess: () => void }) => <button data-testid="card-submit" data-mode={mode} onClick={onSuccess}>{submitLabel}</button> }))
 const trackInPageCheckoutReturned = vi.hoisted(() => vi.fn())
-vi.mock('../commercial-funnel-analytics', async (importOriginal) => ({ ...await importOriginal<typeof import('../commercial-funnel-analytics')>(), trackInPageCheckoutReturned }))
+const recordedSteps = vi.hoisted(() => [] as string[])
+vi.mock('../commercial-funnel-analytics', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../commercial-funnel-analytics')>()
+  return { ...actual, trackInPageCheckoutReturned, createSignupStepRecorder: () => actual.createSignupStepRecorder((step) => { recordedSteps.push(step) }) }
+})
 vi.mock('next/link', () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }))
 
 describe('email-link seven-day no-card continuation', () => {
@@ -393,6 +397,10 @@ describe('email-link seven-day no-card continuation', () => {
   }
 
   it('chooses Free on its own plan screen after the password and creates the account without checkout', async () => {
+    recordedSteps.length = 0
+    authState.provisionAnnualNoCard.mockImplementationOnce(async () => {
+      storeState.pendingSignup = { ...storeState.pendingSignup, provisionedUser: { id: requestId, planId: 'free', isAdmin: false }, provisionedSubscriptionStatus: 'none' }
+    })
     await reachChoice()
     fireEvent.click(screen.getByRole('button', { name: 'Back' }))
     expect(await screen.findByLabelText(/^password$/i)).toHaveValue('ValidPass1')
@@ -406,6 +414,7 @@ describe('email-link seven-day no-card continuation', () => {
     expect(activations()).toHaveLength(0)
     expect(authState.startAnnualSignupPayment).not.toHaveBeenCalled()
     await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledTimes(1), { timeout: 4000 })
+    expect(recordedSteps.filter((step) => step.startsWith('completed'))).toEqual(['completed', 'completed_free'])
   })
 
   it('asks for one Premium quote when the customer goes back and returns while it loads', async () => {
@@ -566,6 +575,7 @@ describe('email-link seven-day no-card continuation', () => {
   })
 
   it('requires the password acknowledgement before no-card creation, then does not ask twice', async () => {
+    recordedSteps.length = 0
     await reachPlanScreen()
     fireEvent.click(screen.getByRole('button', { name: /7-day free trial/i }))
     fireEvent.click(screen.getByRole('button', { name: /^continue$/i }))
@@ -579,6 +589,8 @@ describe('email-link seven-day no-card continuation', () => {
     fireEvent.click(complete)
     await waitFor(() => expect(authState.provisionAnnualNoCard).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(authState.completeSignup).toHaveBeenCalledTimes(1), { timeout: 4000 })
+    // A no-card trial is neither Free nor paid Premium.
+    expect(recordedSteps.filter((step) => step.startsWith('completed'))).toEqual(['completed'])
     expect(authState.createEtebaseAccount).toHaveBeenCalledTimes(1)
     expect(screen.queryByRole('checkbox', { name: /cannot recover my password/i })).not.toBeInTheDocument()
   })
