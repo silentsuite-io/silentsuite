@@ -241,16 +241,15 @@ def test_parallel_reads_do_not_wait_for_the_owner_lock(enabled):
 def test_parallel_v2_reads_do_not_wait_for_the_owner_lock(enabled, settings, monkeypatch):
     monkeypatch.setattr(settings, "ETEBASE_OUTBOUND_CALDAV_GRANTS_V2_ENABLED", True, raising=False)
     owner, source = owner_and_source("synthetic-parallel-v2")
-    password, salt = "p" * 43, bytes(32)
+    monkeypatch.setattr(dav_store, "password_verifier", lambda *_: bytes(32))
     grant = Grant.objects.create(
         owner=owner, source=source, contract_version=2, expected_count=1, active=True, mode="full", label="Synthetic",
-        zone="UTC", access_level="read_only", username="u" * 43, salt=salt,
-        verifier=service.password_verifier(salt, password),
+        zone="UTC", access_level="read_only", username="u" * 43, salt=bytes(32), verifier=bytes(32),
     )
     GrantSource.objects.create(grant=grant, ordinal=0, native_source=source)
     with transaction.atomic(), ThreadPoolExecutor(max_workers=8) as pool:
         service.lock_source_and_grant(grant.pk, version=2)
-        logins = list(pool.map(lambda _: dav_v2_store.authenticate("u" * 43, password), range(16)))
+        logins = list(pool.map(lambda _: dav_v2_store.authenticate("u" * 43, "p" * 43), range(16)))
         reads = list(pool.map(dav_v2_store.snapshot, [str(grant.pk)] * 16))
     assert logins == [str(grant.pk)] * 16
     assert all(read["mode"] == "full" for read in reads)
