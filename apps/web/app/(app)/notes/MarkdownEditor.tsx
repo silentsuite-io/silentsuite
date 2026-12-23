@@ -34,7 +34,7 @@ import {
 } from '@codemirror/commands'
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search'
+import { highlightSelectionMatches, search, searchKeymap, searchPanelOpen } from '@codemirror/search'
 import { tags } from '@lezer/highlight'
 import { keyboardOpen, visibleTop } from './visible-area'
 
@@ -154,6 +154,16 @@ const editorTheme = EditorView.theme({
   '@media not all and (min-width: 768px)': {
     '.cm-content': { paddingBottom: 'calc(4.75rem + env(safe-area-inset-bottom))' },
   },
+})
+
+/** Asks Grammarly and the browser's spelling and writing suggestions to stay out of Find and Replace, which CodeMirror builds. */
+const quietFindFields = EditorView.updateListener.of((update) => {
+  if (searchPanelOpen(update.startState) || !searchPanelOpen(update.state)) return
+  for (const field of update.view.dom.querySelectorAll('.cm-search input.cm-textfield')) {
+    field.setAttribute('spellcheck', 'false')
+    field.setAttribute('writingsuggestions', 'false')
+    field.setAttribute('data-gramm', 'false')
+  }
 })
 
 /** Reads how far the caret reaches under the app's bottom nav, and scrolls by that much. */
@@ -791,6 +801,24 @@ const capsLockShift = Prec.high(
   }),
 )
 
+/**
+ * Chromium and WebKit keep one undo history for the whole page. When its
+ * newest step is an edit of the text, Ctrl+Z pressed in another field, such as
+ * the title, reaches the editor as a beforeinput event, and the history would
+ * undo the text there. This takes that event, so undo and redo change the
+ * text only while the text has the focus. Prec.high keeps it ahead of the
+ * history's own handler, also once the history is taken out and put back.
+ */
+const historyOnlyWithFocus = Prec.high(
+  EditorView.domEventHandlers({
+    beforeinput(event, view) {
+      if (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') return false
+      // Not view.hasFocus, which is also false while the window does not have the focus.
+      return view.root.activeElement !== view.contentDOM
+    },
+  }),
+)
+
 /** Whether a paste or a drop carries what CodeMirror inserts as text: plain text, or else a list of links. */
 function carriesText(data: DataTransfer): boolean {
   return data.getData('text/plain') !== '' || data.getData('text/uri-list') !== ''
@@ -1050,7 +1078,8 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
  * Plain-text Markdown editor built on CodeMirror 6: syntax highlighting, list
  * and quote continuation on Enter, Tab/Shift-Tab indentation, undo history
  * (redo on Mod-Shift-z everywhere and Ctrl-y outside macOS; it starts afresh
- * when a new value comes from outside), find and replace
+ * when a new value comes from outside, and changes the text only while the text
+ * has the focus), find and replace
  * (Mod-f), Mod-b and Mod-i to turn bold and italic markup on or off, and
  * Mod-k for link markup.
  * Keyboard focus can still leave the editor through CodeMirror's tab-focus
@@ -1111,9 +1140,13 @@ export function MarkdownEditor({
           // Draw the caret and selection here rather than with the browser's own
           // caret, which sits above the placeholder text on an empty note.
           drawSelection(),
+          // Asks Grammarly to stay out of the note text.
+          EditorView.contentAttributes.of({ 'data-gramm': 'false', 'data-gramm_editor': 'false', 'data-enable-grammarly': 'false' }),
           search({ top: true }),
+          quietFindFields,
           highlightSelectionMatches(),
           capsLockShift,
+          historyOnlyWithFocus,
           refuseInputWithoutText((refused) => onRefusedInputRef.current?.(refused)),
           keymap.of([...notesKeymap, ...baseKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
           EditorView.lineWrapping,
