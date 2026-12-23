@@ -96,10 +96,12 @@ def _stored(grant, index):
 @service.clean_database
 def snapshot(grant_id):
     try:
-        with transaction.atomic():
-            grant, scope = _locked(grant_id)
-            now = timezone.now()
-            service.purge_bookings(grant, now)
+        now = timezone.now()
+        grant_id = service.uid(grant_id)
+        service.purge_on_read(grant_id, now, version=2)
+        with service.read_transaction():
+            _, grant = service.read_source_and_grant(grant_id, version=2)
+            scope = service.resolve_scope(grant)
             fresh = service.fresh(grant, service.grant_tokens(grant)[1], now)
             result = dict(mode=grant.mode, accessLevel=grant.access_level, fresh=fresh, zone=grant.zone)
             if grant.mode == "scheduler":

@@ -8,7 +8,7 @@ from datetime import timedelta
 from functools import wraps
 from uuid import UUID
 
-from django.db import connections, transaction
+from django.db import DatabaseError, connections, transaction
 from django.db.models import Count, Exists, F, Max, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
@@ -109,6 +109,21 @@ def stage_transaction():
             with db.cursor() as cursor:
                 # clean_database bounds this wait with lock_timeout.
                 cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [0x45544542, 0x43444156])
+        yield
+
+
+@contextmanager
+def read_transaction():
+    """One consistent view of the database without row locks.
+
+    Recipients may read many times at once. Taking the owner's lock for each read
+    made parallel reads, and reads during a publish, fail on lock_timeout.
+    """
+    with transaction.atomic():
+        db = connections["default"]
+        if db.vendor == "postgresql":
+            with db.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         yield
 
 
@@ -216,11 +231,23 @@ def lock_source_and_grant(grant_id, *, owner_id=None, version=1):
     grant = next((g for g in grants if g.pk == uid(grant_id) and g.contract_version == version), None)
     if grant is None:
         raise missing()
-    if version == 2:
+    return _open(owner, grant), grant
+
+
+def read_source_and_grant(grant_id, *, version=1):
+    """The same as lock_source_and_grant for a reader inside read_transaction."""
+    grant = Grant.objects.select_related("owner", "source").filter(pk=grant_id, contract_version=version).first()
+    if grant is None:
+        raise missing()
+    return _open(grant.owner, grant), grant
+
+
+def _open(owner, grant):
+    if grant.contract_version == 2:
         if not owner.is_active or not grant.active or not config.v2_enabled():
             raise missing()
-        return resolve_scope(grant).sources[0], grant
-    return live_sources(owner.pk).filter(pk=grant.source_id).first(), grant
+        return resolve_scope(grant).sources[0]
+    return live_sources(owner.pk).filter(pk=grant.source_id).first()
 
 
 @dataclass(frozen=True)
@@ -596,14 +623,49 @@ def served_busy(grant, source_uids, now):
     return merge_busy(grant, published, held_bookings(grant.owner_id, source_uids, now), now)
 
 
+def purge_on_read(grant_id, now, *, version=1):
+    """Purge before a read, locking only when there is something to purge."""
+    grant = Grant.objects.select_related("source").filter(pk=grant_id, contract_version=version).first()
+    if grant is None or not purgeable(grant, now):
+        return
+    try:
+        with transaction.atomic():
+            _, grant = lock_source_and_grant(grant_id, version=version)
+            purge_bookings(grant, now)
+    except (ShareError, DatabaseError):
+        # Only retention: a busy or unavailable share is purged by a later read.
+        pass
+
+
+def purgeable(grant, now):
+    if grant.contract_version == 2:
+        from .grants_v2 import ended_mappings
+
+        return ended_mappings(grant, now).exists()
+    return any(purgeable_bookings(grant, now))
+
+
 def purge_bookings(grant, now):
     """Lazily drop readable booking copies that are no longer needed. Caller holds the grant lock."""
     if grant.contract_version == 2:
         from .grants_v2 import purge_ended
 
         return purge_ended(grant, now)
+    gone, edited = purgeable_bookings(grant, now)
+    rows = Resource.objects.filter(grant=grant)
+    # Write only when there is something to change: DAV reads call this, and on
+    # SQLite even a DELETE that matches nothing takes the database write lock,
+    # which would refuse a recipient's concurrent booking write.
+    if gone:
+        rows.filter(pk__in=gone).delete()
+    if edited:
+        rows.filter(pk__in=edited).update(detached=True)
+
+
+def purgeable_bookings(grant, now):
+    """(copies to delete, copies the owner edited) of a v1 share."""
     if grant.mode != "scheduler" or grant.access_level == "read_only":
-        return
+        return [], []
     rows = Resource.objects.filter(grant=grant)
     ended = Q(version=F("copied_version"), booking_end__lt=now - timedelta(days=1)) | Q(
         Q(booking_end__lte=now) | Q(cancelled=True), detached=True
@@ -615,14 +677,7 @@ def purge_bookings(grant, now):
         )
     )
     gone += [pk for pk, change in changed.items() if change == "deleted"]
-    edited = [pk for pk, change in changed.items() if change == "edited"]
-    # Write only when there is something to change: DAV reads call this, and on
-    # SQLite even a DELETE that matches nothing takes the database write lock,
-    # which would refuse a recipient's concurrent booking write.
-    if gone:
-        rows.filter(pk__in=gone).delete()
-    if edited:
-        rows.filter(pk__in=edited).update(detached=True)
+    return gone, [pk for pk, change in changed.items() if change == "edited"]
 
 
 def booking_allowed(grant, proposed, previous: Resource | None, occupied):

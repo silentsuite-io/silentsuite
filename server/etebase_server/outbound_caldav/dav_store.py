@@ -4,7 +4,7 @@ import hmac
 import json
 from datetime import datetime
 
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError
 from django.db.models import Count, F, Sum
 from django.utils import timezone
 
@@ -38,6 +38,9 @@ from .service import (
     pending_usage,
     principals,
     purge_bookings,
+    purge_on_read,
+    read_source_and_grant,
+    read_transaction,
     served_busy,
     source_specs,
     stage_transaction,
@@ -79,8 +82,8 @@ def authenticate(username, password, *, version=1):
         return None
     if version == 2:
         try:
-            with transaction.atomic():
-                _, active = lock_source_and_grant(grant.pk, version=2)
+            with read_transaction():
+                _, active = read_source_and_grant(grant.pk, version=2)
                 return str(grant.pk) if active else None
         except ShareError as error:
             if retryable_access(error):
@@ -102,15 +105,15 @@ def snapshot(grantId):
     if grant.mode == "full":
         return full_snapshot(grant)
 
-    with transaction.atomic():
+    now = timezone.now()
+    purge_on_read(grant_id, now)
+    with read_transaction():
         try:
-            source, grant = lock_source_and_grant(grant_id)
+            source, grant = read_source_and_grant(grant_id)
         except ShareError:
             return None
         if source is None:
             return None
-        now = timezone.now()
-        purge_bookings(grant, now)
         tokens, token = grant_tokens(grant)
         is_fresh = fresh(grant, token, now)
         resources = []
