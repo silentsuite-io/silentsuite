@@ -3503,6 +3503,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isLoading: false,
         ...tupleForIdentity(get().user, data.id),
       })
+      // The exchange answers without the subscription, and the startup read ran before this account signed in.
+      void get().fetchSubscription()
     } catch (err) {
       if (!stillAttempting()) return
       // The page may still show another account, which must not open this session or lend it its names.
