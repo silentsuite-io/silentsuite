@@ -2381,6 +2381,14 @@ describe('useAuthStore', () => {
       expect(useAuthStore.getState().canWrite()).toBe(false)
     })
 
+    it.each(['none', 'expired', 'cancelled'])('keeps Premium earned through referrals writable with status %s', async (status) => {
+      seedStore({ user: userU })
+      vi.mocked(fetch).mockResolvedValueOnce({ ok: true, json: async () => ({ status, hostedPlan: 'premium' }) } as Response)
+      await useAuthStore.getState().fetchSubscription()
+      expect(useAuthStore.getState().canWrite()).toBe(true)
+      useAuthStore.setState({ hostedPlan: null })
+    })
+
     it('[RED] isReadOnly is true for trialing with hostedAccess trial_ended', () => {
       seedStore({ user: userU, subscriptionStatus: 'trialing', hostedAccess: 'trial_ended' })
       expect(useAuthStore.getState().isReadOnly()).toBe(true)

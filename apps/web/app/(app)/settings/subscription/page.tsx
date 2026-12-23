@@ -192,6 +192,7 @@ function ActionFailure({ message }: { message: string }) {
 function CancelDialog({
   error,
   accessUntil,
+  returnsToFree,
   cancelling,
   onConfirm,
   onClose,
@@ -199,15 +200,17 @@ function CancelDialog({
 }: {
   error: string | null
   accessUntil: string
+  returnsToFree: boolean
   cancelling: boolean
   onConfirm: () => void
   onClose: () => void
   restoreFocusTo: HTMLElement | null
 }) {
+  const afterwards = returnsToFree ? 'your account returns to Free' : 'your account becomes read-only'
   return (
     <ModalDialog
       title="Cancel your subscription"
-      description={`Your access continues until ${accessUntil}. After that, your account becomes read-only until you subscribe again. Your encrypted data stays safe and you can export it anytime.`}
+      description={`Your access continues until ${accessUntil}. After that, ${afterwards} until you subscribe again. Your encrypted data stays safe and you can export it anytime.`}
       onClose={onClose}
       closeOnEscape={!cancelling}
       closeOnBackdrop={!cancelling}
@@ -215,7 +218,7 @@ function CancelDialog({
     >
       <div className="space-y-4">
         <div className="space-y-2 text-sm text-[rgb(var(--foreground))]">
-          <p>Your access continues until {accessUntil}. After that, your account becomes read-only, and you can subscribe again from this page.</p>
+          <p>Your access continues until {accessUntil}. After that, {afterwards}, and you can subscribe again from this page.</p>
           <p>Your data stays safe and encrypted. You can export it anytime.</p>
         </div>
         {error !== null && <ActionFailure message={error} />}
@@ -243,7 +246,7 @@ function CancelDialog({
 }
 
 // Stripe's webhook updates the account shortly after Billing accepts the request.
-const KEEP_POLL_DELAYS_MS = [0, 1000, 2000, 4000] as const
+const STATUS_POLL_DELAYS_MS = [0, 1000, 2000, 4000] as const
 const PAYMENT_CONFIRMATION_POLL_DELAYS_MS = [2000, 5000, 10000] as const
 const PAYMENT_CONFIRMATION_DELAYED = 'Payment confirmation is taking longer than expected. Retry the payment status or choose another payment method.'
 
@@ -658,10 +661,17 @@ export default function SubscriptionPage() {
       })
       if (!ownerCurrent(owner)) return
       if (res.ok) {
+        // Billing records the cancellation from the provider's event, which can arrive after this answer.
+        for (const delayMs of STATUS_POLL_DELAYS_MS) {
+          if (delayMs > 0) await new Promise(resolve => window.setTimeout(resolve, delayMs))
+          if (!captureOwner()) return
+          const nextData = await fetchSubscription()
+          if (nextData && (nextData.cancelAtPeriodEnd || nextData.hostedPlan === 'free' || (nextData.status !== 'active' && nextData.status !== 'trialing'))) break
+        }
+        if (!captureOwner()) return
         setShowCancelDialog(false)
         setCancelledHere(true)
         setKeeping('idle')
-        await fetchSubscription(owner)
       } else {
         const message = await readFailureDetail(res)
         if (ownerCurrent(owner)) setCancelError({ owner, message })
@@ -695,7 +705,7 @@ export default function SubscriptionPage() {
       }
       setCancelledHere(false)
       next = 'delayed'
-      for (const delayMs of KEEP_POLL_DELAYS_MS) {
+      for (const delayMs of STATUS_POLL_DELAYS_MS) {
         if (delayMs > 0) await new Promise(resolve => window.setTimeout(resolve, delayMs))
         if (!captureOwner()) return
         const nextData = await fetchSubscription()
@@ -1074,6 +1084,7 @@ export default function SubscriptionPage() {
         <CancelDialog
           error={cancelError && ownerCurrent(cancelError.owner) ? cancelError.message : null}
           accessUntil={accessUntilFormatted}
+          returnsToFree={data.hostedPlan === 'premium'}
           cancelling={cancelling}
           onConfirm={handleCancel}
           onClose={() => { setCancelError(null); setShowCancelDialog(false) }}
