@@ -1,8 +1,9 @@
 # Desktop core
 
-The part the Linux, macOS and Windows apps share. `CoreClient::open` signs in to a server and shows
-its calendars; it cannot change them yet, and a session ends with the app. `CoreClient::fake` keeps
-made-up data in memory, for building the screens. The interface is provisional.
+The part the Linux, macOS and Windows apps share. `CoreClient::open` signs in to a server, shows its
+calendars and changes their events; a session ends with the app. On the hosted service nothing can
+be changed yet. `CoreClient::fake` keeps made-up data in memory, for building the screens. The
+interface is provisional.
 
 The apps contain screens and platform integration. They do not read iCalendar, encrypt or talk to
 a server: three versions of that code could each damage the same calendar in their own way.
@@ -12,6 +13,8 @@ a server: three versions of that code could each damage the same calendar in the
 - No call blocks. Each is `async` in Rust and Swift and returns a `Task` in C#.
 - `ChangeListener` is called on a thread of the core. Move to the UI thread, then read again what
   it names.
+- A save is one of four things: saved, a conflict, refused, or unconfirmed when no answer came. Only
+  `retry_save` may send an unconfirmed one again, because it first looks at what the server has.
 - `days` returns finished days for the month, the week and the agenda. Pass `device_zone()` as the
   display zone.
 - Keep the editor open with what the user typed until a save answers `Saved`.

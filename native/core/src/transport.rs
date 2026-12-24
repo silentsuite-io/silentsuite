@@ -234,7 +234,6 @@ impl Session {
     }
 
     /// Whether the last request was sent without learning what the server did with it.
-    #[allow(dead_code)] // For saving, which the real account cannot do yet.
     pub(crate) fn last_was_unanswered(&self) -> bool {
         self.unanswered.get()
     }

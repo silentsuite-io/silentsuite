@@ -9,7 +9,7 @@ mod event;
 mod fake;
 mod ical;
 mod pins;
-#[allow(dead_code)] // A part is for changing events, which the real account cannot do yet.
+#[allow(dead_code)] // A part is for ending a series, which the interface cannot ask for yet.
 mod recurrence;
 mod server;
 mod sign_in;
@@ -93,8 +93,7 @@ impl CoreClient {
         })
     }
 
-    /// The real core, signed out. For now it reads calendars but cannot change them, and a session
-    /// ends with the app.
+    /// The real core, signed out. For now a session ends with the app.
     ///
     /// `data_folder` is this app's own folder for data of this user on this device. Only one
     /// client may use it at a time, so the app must not run twice.
@@ -170,10 +169,7 @@ impl CoreClient {
         self.run(move |worker| {
             match &mut worker.account {
                 Account::Fake(account) => account.sign_out(discard_waiting_changes)?,
-                Account::Real(account) => {
-                    account.sign_out();
-                    return Ok(());
-                }
+                Account::Real(account) => return account.sign_out(discard_waiting_changes),
             }
             worker.changed(ACCOUNT_CHANGES);
             Ok(())
@@ -217,9 +213,18 @@ impl CoreClient {
         self.save(move |account| account.create_event(draft)).await
     }
 
-    /// Saves the whole draft over the revision the editor read. With `AllOccurrences`, moving the
-    /// opened occurrence moves every occurrence by the same amount. With `ThisOccurrence`, the
-    /// calendar and the repeat rule cannot change.
+    /// Saves the draft over the revision the editor read. What the user did not change stays as it
+    /// is stored.
+    ///
+    /// With `AllOccurrences`, moving the opened occurrence moves every occurrence by the same
+    /// amount. A series on one weekday then takes place on the new one. If the series is on several
+    /// weekdays, or repeats in a way the editor cannot show, a move to another day is refused with
+    /// `RepeatDaysFixed`, unless the user has changed the weekdays as well. A new time of day is
+    /// always possible.
+    ///
+    /// With `ThisOccurrence`, the repeat rule cannot change, and the occurrence becomes an event of
+    /// its own. `Unsupported` for one occurrence of an event with guests, and for moving an event to
+    /// another calendar.
     pub async fn update_event(
         &self,
         occurrence_id: String,
@@ -251,8 +256,11 @@ impl CoreClient {
     /// one again: the event may have changed since, so that is for the user to decide. They are
     /// gone when the app is closed.
     pub async fn unconfirmed_saves(&self) -> Result<Vec<UnconfirmedSave>> {
-        self.read(|fake| Ok(fake.unconfirmed_saves()), |_| Ok(Vec::new()))
-            .await
+        self.read(
+            |fake| Ok(fake.unconfirmed_saves()),
+            |view| Ok(view.unconfirmed.clone()),
+        )
+        .await
     }
 
     pub async fn sync_status(&self) -> Result<SyncStatus> {
@@ -360,19 +368,55 @@ impl CoreClient {
 
     async fn save(
         &self,
-        change: impl FnOnce(&mut FakeAccount) -> Result<SaveResult> + Send + 'static,
+        change: impl FnOnce(&mut Account) -> Result<SaveResult> + Send + 'static,
     ) -> Result<SaveResult> {
         self.run(move |worker| {
-            let Account::Fake(account) = &mut worker.account else {
-                return Err(CoreError::Unsupported {
-                    detail: "events cannot be changed yet".to_owned(),
-                });
-            };
-            let result = change(account)?;
+            let result = change(&mut worker.account)?;
             worker.changed(EVENT_CHANGES);
             Ok(result)
         })
         .await
+    }
+}
+
+impl Account {
+    fn create_event(&mut self, draft: EventDraft) -> Result<SaveResult> {
+        match self {
+            Self::Fake(account) => account.create_event(draft),
+            Self::Real(account) => account.create_event(&draft),
+        }
+    }
+
+    fn update_event(
+        &mut self,
+        occurrence_id: &str,
+        revision: &str,
+        draft: EventDraft,
+        scope: EditScope,
+    ) -> Result<SaveResult> {
+        match self {
+            Self::Fake(account) => account.update_event(occurrence_id, revision, draft, scope),
+            Self::Real(account) => account.update_event(occurrence_id, revision, &draft, scope),
+        }
+    }
+
+    fn delete_event(
+        &mut self,
+        occurrence_id: &str,
+        revision: &str,
+        scope: EditScope,
+    ) -> Result<SaveResult> {
+        match self {
+            Self::Fake(account) => account.delete_event(occurrence_id, revision, scope),
+            Self::Real(account) => account.delete_event(occurrence_id, revision, scope),
+        }
+    }
+
+    fn retry_save(&mut self, save_id: &str) -> Result<SaveResult> {
+        match self {
+            Self::Fake(account) => account.retry_save(save_id),
+            Self::Real(account) => account.retry_save(save_id),
+        }
     }
 }
 

@@ -218,10 +218,17 @@ impl FakeAccount {
         } else {
             // The draft has the opened occurrence's dates, so the series moves by the difference.
             let moved = days_between(start_day(&opened.span)?, start_day(&draft.span)?);
+            let Some(repeat) = move_rule(&opened.repeat, &draft.repeat, moved)? else {
+                return Ok(SaveResult::Refused {
+                    reason: RefusalReason::RepeatDaysFixed,
+                    detail: String::new(),
+                });
+            };
             let first = add_days(start_day(&event.draft.span)?, moved)?;
             let offset = days_between(start_day(&draft.span)?, first);
             event.draft = EventDraft {
                 span: move_span(&draft.span, offset)?,
+                repeat,
                 ..draft
             };
             event.changed = event
@@ -290,6 +297,7 @@ impl FakeAccount {
         match title {
             "conflict" => SaveResult::Conflict,
             "refused" => SaveResult::Refused {
+                reason: RefusalReason::Server,
                 detail: "refused by the fake".to_owned(),
             },
             "unconfirmed" => {
@@ -631,43 +639,6 @@ fn all_day(first: Date, days: i64) -> Result<EventSpan> {
 
 fn occurrence_id(event: u32, day: Date) -> String {
     format!("{event}/{day}")
-}
-
-fn check(draft: &EventDraft) -> Result<()> {
-    match &draft.span {
-        EventSpan::AllDay {
-            first_day,
-            last_day,
-        } => {
-            if date(*last_day)? < date(*first_day)? {
-                return Err(invalid("the event ends before it starts"));
-            }
-        }
-        EventSpan::Timed { start, end, zone } => {
-            let (start, end) = (date_time(*start)?, date_time(*end)?);
-            if let Some(zone) = zone {
-                time_zone(zone)?;
-            }
-            if end < start {
-                return Err(invalid("the event ends before it starts"));
-            }
-        }
-    }
-    if let RepeatRule::Every { interval, ends, .. } = &draft.repeat {
-        if !(1..=999).contains(interval) {
-            return Err(invalid("the repeat interval must be 1 to 999"));
-        }
-        match ends {
-            RepeatEnd::AfterCount { count } if *count < 1 => {
-                return Err(invalid("the repeat count must be at least 1"));
-            }
-            RepeatEnd::OnDate { last_day } => {
-                date(*last_day)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 fn in_zone(span: &EventSpan, name: &str, display: &TimeZone) -> Result<EventSpan> {

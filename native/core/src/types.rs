@@ -198,8 +198,9 @@ pub enum SaveResult {
     Saved,
     /// The event changed since the editor read it. Nothing was saved.
     Conflict,
-    /// The server answered no. Nothing was saved.
+    /// The change cannot be made. Nothing was saved. `detail` is for a bug report.
     Refused {
+        reason: RefusalReason,
         detail: String,
     },
     /// The change was sent and no answer came, so it may be saved. Do not save again: that could
@@ -208,6 +209,16 @@ pub enum SaveResult {
     Unconfirmed {
         save_id: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum RefusalReason {
+    /// The server answered no.
+    Server,
+    /// An occurrence was moved to another day with `AllOccurrences`, but the series repeats on
+    /// several weekdays, or in a way the editor cannot show, so its days would not move along.
+    /// The user can change the repeat days instead, or move only this occurrence.
+    RepeatDaysFixed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]

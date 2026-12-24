@@ -4,6 +4,8 @@
 //! All-day events and events without a time zone have no instant of their own. As in the web app
 //! they are read in `host`, the zone the calendar is shown in.
 
+pub(crate) mod edit;
+
 use std::ops::Range;
 
 use jiff::tz::TimeZone;
@@ -428,8 +430,9 @@ impl Shown<'_> {
         let end = wall_time_in_zone(own, self.end);
         let span = self.span_from(start, end, || {
             let zone = zone.as_ref()?;
-            // An offset has no name, so it is given as it was written.
-            let name = zone.iana_name().or(self.event.zone()).unwrap_or("UTC");
+            // An offset has no name, so it is given as it was written. So is UTC, which has two.
+            let name = zone.iana_name().filter(|name| *name != "Etc/UTC");
+            let name = name.or(self.event.zone()).unwrap_or("UTC");
             Some(name.to_owned())
         });
         let text = |own: &Option<String>, series: &Option<String>| {

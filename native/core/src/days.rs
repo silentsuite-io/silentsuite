@@ -5,6 +5,7 @@ use jiff::tz::TimeZone;
 use jiff::Span;
 
 use crate::types::*;
+use crate::zones::resolve_time_zone;
 use crate::Result;
 
 /// The most days one call can ask for: a year and the days around it in a grid.
@@ -137,4 +138,91 @@ pub(crate) fn invalid(detail: &str) -> CoreError {
     CoreError::InvalidInput {
         detail: detail.to_owned(),
     }
+}
+
+/// The rule for a series that moves by some days. A series on one weekday, or up to a last day,
+/// takes them along. `None` when the rule names days that would stay, unless the user has changed
+/// those days too.
+pub(crate) fn move_rule(
+    before: &RepeatRule,
+    after: &RepeatRule,
+    days: i64,
+) -> Result<Option<RepeatRule>> {
+    let mut rule = after.clone();
+    let RepeatRule::Every { weekdays, ends, .. } = &mut rule else {
+        return Ok((*after == RepeatRule::Never || days == 0).then_some(rule));
+    };
+    let RepeatRule::Every {
+        weekdays: old_weekdays,
+        ends: old_ends,
+        ..
+    } = before
+    else {
+        return Ok(Some(rule));
+    };
+    if *weekdays == *old_weekdays && days % 7 != 0 {
+        match weekdays.as_mut_slice() {
+            [] => {}
+            [only] => *only = move_weekday(*only, days),
+            _ => return Ok(None),
+        }
+    }
+    if *ends == *old_ends {
+        if let RepeatEnd::OnDate { last_day } = ends {
+            *last_day = civil(add_days(date(*last_day)?, days)?);
+        }
+    }
+    Ok(Some(rule))
+}
+
+fn move_weekday(weekday: Weekday, days: i64) -> Weekday {
+    const ALL: [Weekday; 7] = [
+        Weekday::Monday,
+        Weekday::Tuesday,
+        Weekday::Wednesday,
+        Weekday::Thursday,
+        Weekday::Friday,
+        Weekday::Saturday,
+        Weekday::Sunday,
+    ];
+    let index = (weekday as i64 + days).rem_euclid(7);
+    ALL[usize::try_from(index).unwrap_or_default()]
+}
+
+/// Whether an event can be saved like this.
+pub(crate) fn check(draft: &EventDraft) -> Result<()> {
+    match &draft.span {
+        EventSpan::AllDay {
+            first_day,
+            last_day,
+        } => {
+            if date(*last_day)? < date(*first_day)? {
+                return Err(invalid("the event ends before it starts"));
+            }
+        }
+        EventSpan::Timed { start, end, zone } => {
+            let (start, end) = (date_time(*start)?, date_time(*end)?);
+            if let Some(zone) = zone {
+                resolve_time_zone(zone).ok_or_else(|| invalid("unknown time zone"))?;
+            }
+            if end < start {
+                return Err(invalid("the event ends before it starts"));
+            }
+        }
+    }
+    if let RepeatRule::Every { interval, ends, .. } = &draft.repeat {
+        if !(1..=999).contains(interval) {
+            return Err(invalid("the repeat interval must be 1 to 999"));
+        }
+        match ends {
+            RepeatEnd::AfterCount { count } if *count < 1 => {
+                return Err(invalid("the repeat count must be at least 1"));
+            }
+            RepeatEnd::OnDate { last_day } => {
+                date(*last_day)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }

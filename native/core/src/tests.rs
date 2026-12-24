@@ -164,6 +164,27 @@ fn one_occurrence_or_all_can_be_changed() {
 }
 
 #[test]
+fn a_series_on_several_weekdays_does_not_move_to_another_day() {
+    let client = client();
+    let before = days_of(&client, "Stand-up");
+    let second = titled(&client, "Stand-up")[1].1.clone();
+    let mut details = block_on(client.event_details(second.id.clone())).unwrap();
+    let thursday = draft("", day(2026, 6, 4)).span;
+    details.draft.span = thursday;
+    let saved = block_on(client.update_event(
+        second.id,
+        details.revision,
+        details.draft,
+        EditScope::AllOccurrences,
+    ));
+    let Ok(SaveResult::Refused { reason, .. }) = saved else {
+        panic!("{saved:?}");
+    };
+    assert_eq!(reason, RefusalReason::RepeatDaysFixed);
+    assert_eq!(days_of(&client, "Stand-up"), before);
+}
+
+#[test]
 fn months_without_the_day_are_left_out() {
     let client = client();
     let mut event = draft("Rent", day(2026, 1, 31));
