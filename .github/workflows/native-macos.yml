@@ -5,6 +5,8 @@ on:
     paths:
       - native/macos/**
       - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
       - apps/web/public/icon-512.png
       - .github/workflows/native-macos.yml
   workflow_dispatch:
@@ -13,6 +15,8 @@ on:
     paths:
       - native/macos/**
       - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
       - apps/web/public/icon-512.png
       - .github/workflows/native-macos.yml
 
@@ -41,15 +45,6 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
-          # TEMPORARY: stack of the app while it is stuck.
-          mkdir -p "$RUNNER_TEMP/screenshots"
-          (n=0; while sleep 2; do
-            pid=$(pgrep -x SilentSuite | head -1) || continue
-            if ps -o %cpu= -p "$pid" | awk '{exit !($1 > 70)}'; then
-              n=$((n+1)); sudo sample "$pid" 1 -mayDie -file "$RUNNER_TEMP/screenshots/sample-$n.txt" >/dev/null 2>&1 || true
-              sudo chmod a+r "$RUNNER_TEMP/screenshots/"sample-*.txt || true
-            fi
-          done) &
           xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
             -destination 'platform=macOS,arch=arm64' \
             -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
@@ -64,7 +59,7 @@ jobs:
         if: always()
         run: |
           raw="$RUNNER_TEMP/attachments"
-          mkdir -p "$RUNNER_TEMP/screenshots"
+          mkdir "$RUNNER_TEMP/screenshots"
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/tests.xcresult" --output-path "$raw"
           jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' "$raw/manifest.json" |
             while IFS=$'\t' read -r file name; do cp "$raw/$file" "$RUNNER_TEMP/screenshots/${name%%_*}.png"; done
@@ -76,6 +71,7 @@ jobs:
           xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/tests.xcresult" |
             jq -r '.. | objects | select(.nodeType == "Test Case" and .result == "Failed") | "== \(.name)", (.. | objects | select(.nodeType == "Failure Message") | .name)' |
             tee "$RUNNER_TEMP/screenshots/failures.txt" | cut -c1-300
+          cp "$HOME"/Library/Logs/DiagnosticReports/SilentSuite*.ips "$RUNNER_TEMP/screenshots/" || echo "No crash report"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:

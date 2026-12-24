@@ -22,9 +22,10 @@ struct SignInView: View {
     init(client: CoreClient, session: SessionState? = nil, close: (() -> Void)? = nil) {
         self.client = client
         self.close = close
-        if case .ended(let username, let server) = session {
+        if case .ended(let username, let server, let hosted) = session {
+            _isOwnServer = State(initialValue: !hosted)
             _username = State(initialValue: username)
-            _server = State(initialValue: server)
+            _server = State(initialValue: hosted ? "" : server)
         }
     }
 
@@ -79,11 +80,9 @@ struct SignInView: View {
                 .accessibilityIdentifier("server")
         }
         TextField("Email or username", text: $username)
-            .textContentType(.username)
             .focused($focus, equals: .username)
             .accessibilityIdentifier("username")
         SecureField("Password", text: $password)
-            .textContentType(.password)
             .focused($focus, equals: .password)
             .accessibilityIdentifier("password")
     }
@@ -94,6 +93,8 @@ struct SignInView: View {
             Text("Recovery codes").tag(TwoFactorMethod.recoveryCode)
         }
         TextField("Code", text: $code)
+            // Otherwise macOS offers saved passwords here, and Return opens them.
+            .textContentType(.oneTimeCode)
             .focused($focus, equals: .code)
             .accessibilityIdentifier("code")
     }

@@ -69,6 +69,14 @@ struct CalendarWindow: View {
         } message: { count in
             Text("Changes the server has not confirmed: \(count)")
         }
+        .alert(
+            "“\(state.notSaved ?? "")” was not saved",
+            isPresented: Binding(get: { state.notSaved != nil }, set: { if !$0 { state.notSaved = nil } })
+        ) {
+            Button("OK") {}
+        } message: {
+            Text("The server refused the change, or the event was changed elsewhere.")
+        }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -136,12 +144,27 @@ private struct SyncButton: View {
     }
 }
 
-/// Why the whole account cannot be changed, if it cannot.
+/// Why the whole account cannot be changed, if it cannot, and changes that got no answer.
 private struct AccessBar: View {
     let model: AppModel
     let state: WindowState
 
     var body: some View {
+        VStack(spacing: 0) {
+            access
+            if !model.unconfirmed.isEmpty {
+                bar {
+                    Text("Not confirmed by the server: \(model.unconfirmed.map(\.title).formatted())")
+                        .lineLimit(1)
+                    Button("Check Again") {
+                        Task { await state.checkAgain(model.unconfirmed, model.client) }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var access: some View {
         switch model.session {
         case .signedIn(_, _, _, .readOnly):
             bar { Text("This account is read-only.") }

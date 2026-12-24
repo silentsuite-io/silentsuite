@@ -13,6 +13,8 @@ final class AppModel {
     private(set) var calendars: [Calendar] = []
     private(set) var occurrences: [CivilDate: [Occurrence]] = [:]
     private(set) var sync: SyncStatus?
+    /// Changes the server did not answer. Only the user can have them sent again.
+    private(set) var unconfirmed: [UnconfirmedSave] = []
     private(set) var failed = false
 
     @ObservationIgnored let client: CoreClient
@@ -25,7 +27,7 @@ final class AppModel {
 
     var username: String? {
         switch session {
-        case .signedIn(let username, _, _, _), .ended(let username, _): username
+        case .signedIn(let username, _, _, _), .ended(let username, _, _): username
         case .signedOut, nil: nil
         }
     }
@@ -64,6 +66,7 @@ final class AppModel {
 
     private func readSync() async {
         sync = try? await client.syncStatus()
+        unconfirmed = (try? await client.unconfirmedSaves()) ?? []
     }
 
     private func readCalendar() async {
@@ -119,6 +122,9 @@ func message(for error: any Error) -> String {
     case .ReadOnly: String(localized: "This calendar is read-only.")
     case .AccessUnconfirmed: String(localized: "This account is not confirmed yet.")
     case .NotFound: String(localized: "This event no longer exists.")
+    case .TooManyAttempts(let seconds?):
+        String(localized: "Too many attempts. Try again in \(Duration.seconds(seconds).formatted(.units(width: .wide))).")
+    case .TooManyAttempts(nil): String(localized: "Too many attempts. Try again later.")
     default: String(localized: "Something went wrong.")
     }
 }

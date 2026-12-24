@@ -32,6 +32,8 @@ final class WindowState {
     var isSigningInAgain = false
     /// Set while the user is asked about changes that signing out would delete.
     var changesLostBySignOut: Int32?
+    /// The title of a change that turned out not to be saved after its editor was closed.
+    var notSaved: String?
 
     private var calendar: SystemCalendar { .current }
 
@@ -71,6 +73,16 @@ final class WindowState {
     }
 
     func isToday(_ day: Date) -> Bool { calendar.isDate(day, inSameDayAs: today) }
+
+    func checkAgain(_ saves: [UnconfirmedSave], _ client: CoreClient) async {
+        for save in saves {
+            switch try? await client.retrySave(saveId: save.saveId) {
+            case .conflict, .refused: notSaved = save.title
+            // Without an answer it stays in the list.
+            case .saved, .unconfirmed, nil: break
+            }
+        }
+    }
 
     func signOut(_ client: CoreClient, discardingChanges: Bool = false) async {
         do {

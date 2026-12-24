@@ -148,6 +148,18 @@ final class CalendarTests: XCTestCase {
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
         XCTAssertTrue(event("unconfirmed", in: app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(buttons("unconfirmed", in: app).count, 1)
+
+        // The same after the editor is closed.
+        create("unconfirmed", in: app)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "did not answer", in: app)
+        app.buttons["Close"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Check Again"].waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "unconfirmed-bar")
+        app.buttons["Check Again"].click()
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5))
+        XCTAssertEqual(buttons("unconfirmed", in: app).count, 2)
     }
 
     func testConflictShowsCurrentEvent() {

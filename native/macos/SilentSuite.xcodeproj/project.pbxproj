@@ -98,7 +98,7 @@
 				INFOPLIST_FILE = Info.plist;
 				// The shared core, from build-core.sh.
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core";
-				OTHER_LDFLAGS = "-lsilentsuite_core";
+				OTHER_LDFLAGS = "-lsilentsuite_core -framework CoreFoundation -framework Security -framework SystemConfiguration";
 				PRODUCT_BUNDLE_IDENTIFIER = io.silentsuite.macos;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
 			};

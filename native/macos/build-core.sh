@@ -11,6 +11,7 @@ export MACOSX_DEPLOYMENT_TARGET=15.0
 cd "$here/../core"
 target=${CARGO_TARGET_DIR:-target}
 library=$target/aarch64-apple-darwin/release/libsilentsuite_core.a
+scripts/prepare-etebase.sh
 cargo build --locked --release --target aarch64-apple-darwin
 cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
   "$library" "$bindings" --swift-sources --headers \
