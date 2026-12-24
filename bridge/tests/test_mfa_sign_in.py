@@ -134,7 +134,17 @@ def test_relay_answers_mfa_required_with_the_verify_reply(mfa_upstream):
 @pytest.mark.parametrize("endpoint", ["login", "login_challenge"])
 @pytest.mark.parametrize(("values", "valid"), [
     ([r'application/msgpack; profile="a,b; c\"d"; charset=utf-8'], True),
+    (["application/msgpack\t;\tcharset=utf-8"], True),
+    (['application/msgpack; profile="a\tb"'], True),
+    (["application/msgpack;"], True),
+    (["application/msgpack; ;; charset=utf-8;"], True),
     (["application/msgpack\r\n ; charset=utf-8"], False),
+    (["application/msgpack;\r\n\tcharset=utf-8"], False),
+    (["application/msgpack; charset"], False),
+    (["application/msgpack; charset = utf-8"], False),
+    (["application/msgpack;, text/plain"], False),
+    # Must be refused quickly, not after trying every way to split the blanks.
+    (["application/msgpack" + "; " * 2000 + "/"], False),
     (["application/msgpack", "text/plain"], False),
     (['text/plain; name="a', 'b"'], False),
     (["text/plain, application/msgpack"], False),
