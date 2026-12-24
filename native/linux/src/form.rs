@@ -4,7 +4,7 @@ use silentsuite_core::{
     CivilDate, EventDraft, EventSpan, RepeatEnd, RepeatFrequency, RepeatRule, Weekday,
 };
 
-use crate::dates::{clock, seconds, utc, weekday};
+use crate::dates::{clock, seconds, utc, weekday, DAY};
 
 pub const WEEKDAYS: [Weekday; 7] = [
     Weekday::Monday,
@@ -183,6 +183,25 @@ impl EventForm {
         self.end = end.max(self.start);
     }
 
+    /// An event that ends at midnight is not on the day that starts then. The second is given back
+    /// when the event gets its times again.
+    pub fn set_all_day(&mut self, all_day: bool) {
+        let second = self.end.rem_euclid(DAY);
+        if all_day && !self.all_day && second == 0 && self.end > self.start {
+            self.end -= 1;
+        } else if !all_day && self.all_day && second == DAY - 1 {
+            self.end += 1;
+        }
+        self.all_day = all_day;
+    }
+
+    /// Whether the last day it repeats on is before the day it starts on.
+    pub fn repeats_never(&self) -> bool {
+        matches!(self.repeat, Repeat::Every(_))
+            && self.ending == Ending::OnDate
+            && self.last_day.div_euclid(DAY) < self.start.div_euclid(DAY)
+    }
+
     /// Without any weekday the event repeats on the one it starts on.
     pub fn is_on(&self, day: Weekday) -> bool {
         if self.weekdays.is_empty() {
@@ -220,7 +239,6 @@ mod tests {
     use silentsuite_core::CivilDateTime;
 
     use super::*;
-    use crate::dates::DAY;
 
     const DAY_ONE: CivilDate = CivilDate {
         year: 2026,
@@ -287,6 +305,34 @@ mod tests {
         assert_eq!(form.end - form.start, 3600);
         form.move_end(form.start - 60);
         assert_eq!(form.end, form.start);
+    }
+
+    #[test]
+    fn an_event_until_midnight_stays_on_its_day() {
+        let mut form = EventForm::new(DAY_ONE, 23, "work".to_owned(), "Etc/UTC".to_owned());
+        let end = form.end;
+        assert_eq!(end.rem_euclid(DAY), 0);
+        form.set_all_day(true);
+        let day = EventSpan::AllDay {
+            first_day: DAY_ONE,
+            last_day: DAY_ONE,
+        };
+        assert_eq!(form.draft().span, day);
+        form.set_all_day(false);
+        assert_eq!(form.end, end);
+    }
+
+    #[test]
+    fn the_last_day_is_not_before_the_start() {
+        let mut form = EventForm::new(DAY_ONE, 9, "work".to_owned(), "Etc/UTC".to_owned());
+        form.repeat = Repeat::Every(RepeatFrequency::Daily);
+        form.ending = Ending::OnDate;
+        form.last_day = midnight(DAY_ONE);
+        assert!(!form.repeats_never());
+        form.move_start(form.start + DAY);
+        assert!(form.repeats_never());
+        form.ending = Ending::Never;
+        assert!(!form.repeats_never());
     }
 
     #[test]

@@ -15,7 +15,7 @@ use crate::agenda::AgendaView;
 use crate::dates::{first_weekday, time_text, today, Mode};
 use crate::editor::{Editor, Problem, Target};
 use crate::event::{arrange, color_styles, dot};
-use crate::model::{Changed, Model};
+use crate::model::{message, Changed, Model};
 use crate::month::MonthView;
 use crate::sign_in::SignIn;
 use crate::week::WeekView;
@@ -63,6 +63,10 @@ pub struct MainWindow {
     calendars: RefCell<Vec<Calendar>>,
     /// While changes without an answer are looked for on the server.
     checking: Cell<bool>,
+    /// While it is open.
+    editor: RefCell<Option<Rc<Editor>>>,
+    /// While the user is asked whether to quit.
+    quitting: Cell<bool>,
 }
 
 impl MainWindow {
@@ -106,8 +110,11 @@ impl MainWindow {
             hidden: RefCell::default(),
             calendars: RefCell::default(),
             checking: Cell::default(),
+            editor: RefCell::default(),
+            quitting: Cell::default(),
         });
         main.add_actions();
+        main.guard_changes(app);
         main.add_pages();
         main.watch_the_clock();
         main.window.present();
@@ -115,10 +122,78 @@ impl MainWindow {
         // This keeps the window's state for as long as the app runs.
         let watcher = main.clone();
         main.model.listen(move |change| match change {
-            Changed::Session => watcher.draw_session(),
+            Changed::Session => {
+                watcher.draw_session();
+                watcher.refresh_editor();
+            }
             Changed::Calendar => watcher.draw(),
-            Changed::Sync => watcher.draw_sync(),
+            Changed::Sync => {
+                watcher.draw_sync();
+                watcher.refresh_editor();
+            }
         });
+    }
+
+    /// Closing the only window quits as well.
+    fn guard_changes(self: &Rc<Self>, app: &adw::Application) {
+        let quit = action("quit", None);
+        quit.connect_activate(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move |_, _| main.quit()
+        ));
+        app.add_action(&quit);
+        self.window.connect_close_request(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_| {
+                main.quit();
+                glib::Propagation::Stop
+            }
+        ));
+    }
+
+    /// The core keeps changes without an answer only until the app ends, so this asks first.
+    fn quit(self: &Rc<Self>) {
+        let Some(app) = self.window.application() else {
+            return;
+        };
+        let editor = self.editor.borrow().clone();
+        let waiting = self.model.unconfirmed().len();
+        if waiting == 0 && !editor.is_some_and(|editor| editor.has_changes()) {
+            app.quit();
+            return;
+        }
+        if self.quitting.replace(true) {
+            return;
+        }
+        let main = self.clone();
+        glib::spawn_future_local(async move {
+            let question = "Quit and delete changes?";
+            if main.may_delete(question, "Quit", waiting).await {
+                app.quit();
+            }
+            main.quitting.set(false);
+        });
+    }
+
+    /// Asks before changes are lost. `waiting` is how many the server has not confirmed.
+    async fn may_delete(&self, question: &str, button: &str, waiting: usize) -> bool {
+        let text = format!("Changes the server has not confirmed: {waiting}");
+        let alert = adw::AlertDialog::new(Some(question), (waiting > 0).then_some(&*text));
+        alert.add_responses(&[("cancel", "Cancel"), ("delete", button)]);
+        alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+        alert.choose_future(Some(&self.window)).await == "delete"
+    }
+
+    fn refresh_editor(&self) {
+        let editor = self.editor.borrow().clone();
+        if let Some(editor) = editor {
+            let session = self.model.session();
+            editor.refresh(matches!(session, Some(SessionState::Ended { .. })));
+        }
     }
 
     fn add_actions(self: &Rc<Self>) {
@@ -594,25 +669,41 @@ impl MainWindow {
         self.unconfirmed.set_revealed(!saves.is_empty());
     }
 
-    fn edit(&self, target: Target) {
+    fn edit(self: &Rc<Self>, target: Target) {
         let id = match &target {
             Target::New(_) => None,
             Target::Existing(id) => Some(id.clone()),
             Target::Unsaved(change, _) => change.occurrence_id.clone(),
         };
-        let dialog = Editor::open(
+        let editor = Editor::open(
             self.model.client.clone(),
             self.model.calendars(),
             target,
             &self.window,
         );
         // A saved event was drawn anew behind the dialog, so the focus has no place to go back to.
-        let views = self.views.clone();
-        dialog.connect_closed(move |_| {
-            if let Some(event) = id.as_ref().and_then(|id| find(&views, &format!("{id} "))) {
-                event.grab_focus();
+        editor.dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move |_| {
+                main.editor.take();
+                let event = id.as_ref().map(|id| format!("{id} "));
+                if let Some(event) = event.and_then(|event| find(&main.views, &event)) {
+                    event.grab_focus();
+                }
             }
-        });
+        ));
+        editor.connect_sign_in(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move || main.sign_in_again()
+        ));
+        editor.connect_window_closing(glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move || main.quit()
+        ));
+        self.editor.replace(Some(editor));
     }
 
     async fn check_again(self: Rc<Self>) {
@@ -621,11 +712,21 @@ impl MainWindow {
         }
         for save in self.model.unconfirmed() {
             let result = self.model.client.retry_save(save.save_id.clone()).await;
-            // Without an answer it stays in the list.
-            if let Ok(Some(problem @ (Problem::Conflict | Problem::Refused(_)))) =
-                result.map(Problem::of)
-            {
-                if self.is_edited(save, problem).await {
+            // In both of the last cases it stays in the list.
+            match result.map(Problem::of) {
+                // A sync has found it on the server meanwhile.
+                Ok(None) | Err(CoreError::NotFound) => {}
+                Ok(Some(problem @ (Problem::Conflict | Problem::Refused(_)))) => {
+                    if self.is_edited(save, problem).await {
+                        break;
+                    }
+                }
+                Ok(Some(_)) => {
+                    self.say("The server did not answer.", "").await;
+                    break;
+                }
+                Err(error) => {
+                    self.say(&message(&error), "").await;
                     break;
                 }
             }
@@ -635,7 +736,7 @@ impl MainWindow {
 
     /// Asks what to do with a change that was not saved. Unless the user discards it, or edits and
     /// then saves it, the core keeps it.
-    async fn is_edited(&self, save: UnconfirmedSave, problem: Problem) -> bool {
+    async fn is_edited(self: &Rc<Self>, save: UnconfirmedSave, problem: Problem) -> bool {
         let what = if save.draft.is_some() {
             "saved"
         } else {
@@ -670,23 +771,22 @@ impl MainWindow {
         let client = &self.model.client;
         let mut result = client.sign_out(false).await;
         if let Err(CoreError::WaitingChanges { count }) = result {
-            let alert = adw::AlertDialog::new(
-                Some("Sign out and delete changes?"),
-                Some(&format!("Changes the server has not confirmed: {count}")),
-            );
-            alert.add_responses(&[("cancel", "Cancel"), ("sign-out", "Sign Out")]);
-            alert.set_response_appearance("sign-out", adw::ResponseAppearance::Destructive);
-            if alert.choose_future(Some(&self.window)).await != "sign-out" {
+            let question = "Sign out and delete changes?";
+            if !self.may_delete(question, "Sign Out", count as usize).await {
                 return;
             }
             result = client.sign_out(true).await;
         }
-        if result == Err(CoreError::SessionStillStored) {
-            self.say(
-                "You are still signed in",
-                "The stored session could not be deleted. Try again.",
-            )
-            .await;
+        match result {
+            Ok(()) => {}
+            Err(CoreError::SessionStillStored) => {
+                self.say(
+                    "You are still signed in",
+                    "The stored session could not be deleted. Try again.",
+                )
+                .await;
+            }
+            Err(error) => self.say(&message(&error), "").await,
         }
     }
 }

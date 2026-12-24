@@ -438,7 +438,7 @@ class DemoTests(AppTestCase):
         self.launch_demo()
         self.fail_to_save('Zahnarzt Müller')
         self.edit_again()
-        self.assertTrue(self.controls('Show Current'))
+        self.assertTrue(self.controls('Discard and Reload'))
         self.screenshot('edit-again')
         self.type('Rescued', 'Title')
         self.press('Save')
@@ -458,7 +458,7 @@ class DemoTests(AppTestCase):
         self.editor_closes()
 
         self.edit_again()
-        self.assertFalse(self.controls('Show Current'))
+        self.assertFalse(self.controls('Discard and Reload'))
         self.type('Rescued', 'Title')
         self.press('Save')
         self.editor_closes()
@@ -468,14 +468,119 @@ class DemoTests(AppTestCase):
         self.see_no('Not confirmed by the server')
 
     def test_conflict_shows_the_current_event(self):
+        """Somebody else changes the event a moment after the conflict, as a sync brings it."""
         self.launch_demo()
         self.open('Zahnarzt Müller')
         self.type('conflict', 'Title')
         self.press('Save')
         self.see_text('changed elsewhere')
-        self.press('Show Current')
-        self.wait(lambda: self.value('Title') == 'Zahnarzt Müller', 'the event is not read again')
+        self.press('Discard and Reload')
+        self.wait(lambda: self.value('Title') == 'Zahnarzt Müller', 'the event is not read again', 15)
+        self.assertEqual(self.value('Location'), 'Changed elsewhere')
         self.see_no('This event was changed elsewhere')
+
+        # The next change is made to that version.
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Rescued,')
+
+    def test_change_found_by_a_sync(self):
+        """The editor still says that there was no answer. It closes by itself."""
+        self.launch_demo()
+        self.create('unconfirmed found')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.editor_closes()
+        self.assertEqual(self.count('unconfirmed found'), 1)
+        self.see_no('Not confirmed by the server')
+
+    def test_quitting_asks_first(self):
+        question = 'Quit and delete changes?'
+        self.launch_demo()
+        self.create('Picnic')
+        # Closing the window would close the editor first.
+        for keys in ['ctrl+q', 'ctrl+w']:
+            key(keys)
+            self.see(question)
+            self.press('Cancel')
+            self.see_no(question)
+            self.assertEqual(self.value('Title'), 'Picnic')
+        self.type('unconfirmed', 'Title')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.press('Close')
+        self.editor_closes()
+
+        key('ctrl+w')
+        self.see(question)
+        self.see('Changes the server has not confirmed: 1')
+        self.screenshot('quit-warning')
+        self.press('Cancel')
+        self.see_no(question)
+        key('ctrl+q')
+        self.press('Quit')
+        self.assertEqual(self.app.wait(10), 0)
+
+        # With nothing to lose there is no question. The editor goes with Escape.
+        for keys in ['ctrl+q', 'ctrl+w']:
+            self.start()
+            self.see('Stand-up,', timeout=30)
+            self.create('Picnic')
+            key('Escape')
+            self.editor_closes()
+            key(keys)
+            self.assertEqual(self.app.wait(10), 0)
+
+    def end_session(self):
+        """The save finds out that the session has ended."""
+        self.open('Zahnarzt Müller')
+        self.type('ended', 'Title')
+        self.press('Save')
+        self.see('Your session has ended')
+        self.press('Sign In')
+        self.wait(lambda: self.field('Password'), 'no sign-in')
+
+    def test_sign_in_from_the_editor(self):
+        self.launch_demo()
+        self.end_session()
+        self.type('made-up', 'Password')
+        key('Return')
+        self.wait(lambda: self.field('Password') is None, 'not signed in')
+        self.see_no('Your session has ended')
+        self.assertEqual(self.value('Title'), 'ended')
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Rescued,')
+
+    def test_other_account_while_changes_wait(self):
+        self.launch_demo()
+        self.create('unconfirmed')
+        self.press('Save')
+        self.see_text('did not answer')
+        self.press('Close')
+        self.editor_closes()
+        self.end_session()
+        self.type('somebody else', 'Email or Username')
+        self.type('made-up', 'Password')
+        key('Return')
+        self.see_text('Sign out first')
+
+    def test_calendar_of_an_event(self):
+        """Only a new event can choose. The core cannot move one yet."""
+        def choices():
+            before = len(self.nodes('Work'))
+            self.press('Calendar')
+            time.sleep(1)
+            return len(self.nodes('Work')) - before
+        self.launch_demo()
+        self.create('Picnic')
+        self.assertGreater(choices(), 0)
+        key('Escape', 'Escape')
+        self.editor_closes()
+        self.open('Zahnarzt Müller')
+        self.assertEqual(choices(), 0)
 
     def test_read_only_calendar(self):
         self.launch_demo()

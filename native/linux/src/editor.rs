@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{accessible, glib};
@@ -76,15 +77,22 @@ pub struct Editor {
     /// The change the core keeps for this editor. It is kept until the user has saved something
     /// else instead, so closing the editor loses nothing.
     kept: RefCell<Option<String>>,
+    /// What the fields were filled with.
+    filled: RefCell<Option<EventDraft>>,
+    /// The revision the server no longer takes changes to.
+    outdated: RefCell<Option<String>>,
+    session_ended: Cell<bool>,
+    closed: Cell<bool>,
     busy: Cell<bool>,
     /// While the fields are filled their signals are not the user's.
     filling: Cell<bool>,
 
-    dialog: adw::Dialog,
+    pub dialog: adw::Dialog,
     header: adw::HeaderBar,
     cancel: gtk::Button,
     save: gtk::Button,
     banner: adw::Banner,
+    session: adw::Banner,
     groups: [adw::PreferencesGroup; 4],
     delete_group: adw::PreferencesGroup,
     delete: gtk::Button,
@@ -113,12 +121,11 @@ impl Editor {
         calendars: Vec<Calendar>,
         target: Target,
         window: &adw::ApplicationWindow,
-    ) -> adw::Dialog {
+    ) -> Rc<Self> {
         let editor = Rc::new(Self::new(client, calendars));
         editor.build();
         editor.connect();
-        let dialog = editor.dialog.clone();
-        dialog.present(Some(window));
+        editor.dialog.present(Some(window));
         match target {
             Target::New(day) => {
                 let hour = if day == today() {
@@ -140,10 +147,52 @@ impl Editor {
                 glib::spawn_future_local(editor.clone().load(id));
             }
         }
-        // The editor lives as long as its dialog is open.
-        let kept = Cell::new(Some(editor));
-        dialog.connect_closed(move |_| drop(kept.take()));
-        dialog
+        editor
+    }
+
+    pub fn connect_sign_in(&self, sign_in: impl Fn() + 'static) {
+        self.session.connect_button_clicked(move |_| sign_in());
+    }
+
+    /// Closing the window closes the dialog on top first. If that has something to lose, this is
+    /// called instead.
+    pub fn connect_window_closing(&self, closing: impl Fn() + 'static) {
+        self.dialog.connect_close_attempt(move |_| closing());
+    }
+
+    /// Whether closing it now loses what was typed, or the result of a save.
+    pub fn has_changes(&self) -> bool {
+        let draft = self.draft();
+        draft.is_some() && (self.busy.get() || draft != *self.filled.borrow())
+    }
+
+    /// The core has news about the session or the changes without an answer.
+    pub fn refresh(self: &Rc<Self>, session_ended: bool) {
+        self.session_ended.set(session_ended);
+        self.update();
+        glib::spawn_future_local(self.clone().close_if_settled());
+    }
+
+    /// A sync can find the change on the server. Then the core no longer keeps it, and it is saved.
+    async fn close_if_settled(self: Rc<Self>) {
+        let problem = self.problem.borrow().clone();
+        let Some(Problem::Unconfirmed { save_id }) = &problem else {
+            return;
+        };
+        let Ok(waiting) = self.client.unconfirmed_saves().await else {
+            return;
+        };
+        let is_waiting = waiting.iter().any(|save| save.save_id == *save_id);
+        if !is_waiting && !self.busy.get() && *self.problem.borrow() == problem {
+            self.keep(None).await;
+            self.close();
+        }
+    }
+
+    fn close(&self) {
+        if !self.closed.get() {
+            self.dialog.force_close();
+        }
     }
 
     /// The calendar with that ID if it can be changed, otherwise the first one that can.
@@ -172,6 +221,10 @@ impl Editor {
             form: RefCell::default(),
             problem: RefCell::default(),
             kept: RefCell::default(),
+            filled: RefCell::default(),
+            outdated: RefCell::default(),
+            session_ended: Cell::default(),
+            closed: Cell::default(),
             busy: Cell::default(),
             filling: Cell::default(),
             dialog: adw::Dialog::builder()
@@ -188,6 +241,7 @@ impl Editor {
                 .css_classes(["suggested-action"])
                 .build(),
             banner: adw::Banner::builder().use_markup(false).build(),
+            session: adw::Banner::builder().button_label("Sign In").build(),
             groups: std::array::from_fn(|_| adw::PreferencesGroup::new()),
             delete_group: adw::PreferencesGroup::new(),
             delete: gtk::Button::builder()
@@ -282,6 +336,7 @@ impl Editor {
         self.header.pack_end(&self.save);
         let content = adw::ToolbarView::builder().content(&page).build();
         content.add_top_bar(&self.header);
+        content.add_top_bar(&self.session);
         content.add_top_bar(&self.banner);
         self.dialog.set_child(Some(&content));
         self.dialog.set_default_widget(Some(&self.save));
@@ -313,7 +368,7 @@ impl Editor {
         self.all_day.connect_active_notify(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |row| this.change(|form| form.all_day = row.is_active())
+            move |row| this.change(|form| form.set_all_day(row.is_active()))
         ));
         self.on_moment(&self.starts, EventForm::move_start);
         self.on_moment(&self.ends, EventForm::move_end);
@@ -358,10 +413,34 @@ impl Editor {
         self.cancel.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
-            move |_| {
-                this.dialog.close();
+            move |_| this.close()
+        ));
+        self.dialog.connect_closed(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            move |_| this.closed.set(true)
+        ));
+        // The same as Cancel. Without this it would look like closing the window.
+        let escape = gtk::CallbackAction::new(glib::clone!(
+            #[weak(rename_to = this)]
+            self,
+            #[upgrade_or]
+            glib::Propagation::Proceed,
+            move |_, _| {
+                if !this.busy.get() {
+                    this.close();
+                }
+                glib::Propagation::Stop
             }
         ));
+        let keys = gtk::ShortcutController::new();
+        keys.add_shortcut(gtk::Shortcut::new(
+            gtk::ShortcutTrigger::parse_string("Escape"),
+            Some(escape),
+        ));
+        if let Some(content) = self.dialog.child() {
+            content.add_controller(keys);
+        }
         self.save.connect_clicked(glib::clone!(
             #[weak(rename_to = this)]
             self,
@@ -413,6 +492,7 @@ impl Editor {
             form.clone()
         };
         self.show(&form);
+        self.dialog.set_can_close(!self.has_changes());
     }
 
     /// Fills every field.
@@ -422,11 +502,12 @@ impl Editor {
         self.location.set_text(&form.location);
         self.notes.buffer().set_text(&form.notes);
 
-        // Those the event can be in, and the one it is in.
+        // The core cannot move an event to another calendar yet.
+        let is_new = self.details.borrow().is_none();
         let choices = self
             .calendars
             .iter()
-            .filter(|calendar| calendar.can_write || calendar.id == form.calendar_id);
+            .filter(|calendar| calendar.id == form.calendar_id || is_new && calendar.can_write);
         let names: gtk::StringList = choices.clone().map(|choice| choice.name.clone()).collect();
         let ids: Vec<_> = choices.map(|choice| choice.id.clone()).collect();
         let selected = ids.iter().position(|id| *id == form.calendar_id);
@@ -455,6 +536,7 @@ impl Editor {
         self.interval.set_value(f64::from(form.interval));
         self.count.set_value(f64::from(form.count));
         self.show(&form);
+        self.filled.replace(Some(form.draft()));
         self.form.replace(Some(form));
         self.filling.set(false);
     }
@@ -519,18 +601,29 @@ impl Editor {
         self.cancel.set_visible(can_write);
         self.cancel.set_sensitive(!busy);
         self.save.set_visible(can_write);
-        self.save.set_sensitive(can_edit);
+        let can_send = can_edit && !self.session_ended.get();
+        self.save.set_sensitive(can_send);
         self.header.set_show_end_title_buttons(!can_write);
         self.delete_group
             .set_visible(details.is_some() && can_write);
-        self.delete.set_sensitive(can_edit);
-        self.dialog.set_can_close(!busy);
+        self.delete.set_sensitive(can_send);
+        self.dialog.set_can_close(!busy && !self.has_changes());
+
+        let session = if can_write && self.session_ended.get() {
+            "Your session has ended."
+        } else {
+            ""
+        };
+        self.session.set_title(session);
+        self.session.set_revealed(!session.is_empty());
 
         let (text, button) = match &*problem {
             None => ("", None),
             Some(Problem::Conflict) => (
                 "This event was changed elsewhere. Your change is not saved.",
-                details.is_some().then_some("Show Current"),
+                // While the session has ended the event could not be changed after that.
+                (details.is_some() && !self.session_ended.get())
+                    .then_some("Discard and Reload"),
             ),
             Some(Problem::Refused(RefusalReason::Server)) => {
                 ("The server refused this change. It is not saved.", None)
@@ -555,13 +648,40 @@ impl Editor {
         self.busy.set(true);
         self.update();
         match self.client.event_details(occurrence_id).await {
-            Ok(details) => {
-                self.fill(EventForm::from_draft(&details.draft, device_zone()));
-                self.details.replace(Some(details));
-                self.problem.replace(None);
-            }
+            Ok(details) => self.open_event(details),
             Err(error) => {
                 self.problem.replace(Some(Problem::Other(message(&error))));
+            }
+        }
+        self.busy.set(false);
+        self.update();
+    }
+
+    fn open_event(&self, details: EventDetails) {
+        let form = EventForm::from_draft(&details.draft, device_zone());
+        self.details.replace(Some(details));
+        self.fill(form);
+        self.problem.replace(None);
+    }
+
+    /// Shows the event as it is on the server instead of what the user typed. After a conflict the
+    /// core still has to fetch that; if it does not come, everything stays as it is.
+    async fn reload(self: Rc<Self>, occurrence_id: String) {
+        self.busy.set(true);
+        self.update();
+        let outdated = self.outdated.borrow().clone();
+        for _ in 0..40 {
+            match self.client.event_details(occurrence_id.clone()).await {
+                Ok(details) if outdated.as_ref() != Some(&details.revision) => {
+                    self.open_event(details);
+                    break;
+                }
+                Err(CoreError::NotFound) => {
+                    let text = message(&CoreError::NotFound);
+                    self.problem.replace(Some(Problem::Other(text)));
+                    break;
+                }
+                Ok(_) | Err(_) => glib::timeout_future(Duration::from_millis(250)).await,
             }
         }
         self.busy.set(false);
@@ -617,24 +737,42 @@ impl Editor {
         self.form.borrow().as_ref().map(EventForm::draft)
     }
 
+    /// Says so if the rule has no day to repeat on.
+    fn is_refused(&self) -> bool {
+        let form = self.form.borrow();
+        let is_refused = form.as_ref().is_some_and(EventForm::repeats_never);
+        drop(form);
+        if is_refused {
+            let text = "The last day is before the start.".to_owned();
+            self.problem.replace(Some(Problem::Other(text)));
+            self.update();
+        }
+        is_refused
+    }
+
     async fn save(self: Rc<Self>) {
         let Some(draft) = self.draft() else { return };
         let client = self.client.clone();
         let Some(details) = self.details.borrow().clone() else {
+            if self.is_refused() {
+                return;
+            }
             return self
                 .run(None, async move { client.create_event(draft).await })
                 .await;
         };
         if details.draft == draft {
             self.keep(None).await;
-            self.dialog.close();
+            self.close();
+            return;
+        }
+        if details.draft.repeat != draft.repeat && self.is_refused() {
             return;
         }
         let mut scope = EditScope::AllOccurrences;
         if details.repeats {
-            // The core changes the calendar and the repeat rule only for the whole series.
-            let can_change_one = details.draft.repeat == draft.repeat
-                && details.draft.calendar_id == draft.calendar_id;
+            // The core changes the repeat rule only for the whole series.
+            let can_change_one = details.draft.repeat == draft.repeat;
             let choices = if can_change_one {
                 ONE_OR_ALL
             } else {
@@ -685,7 +823,7 @@ impl Editor {
                     .as_ref()
                     .map(|details| details.occurrence_id.clone());
                 if let Some(id) = id {
-                    self.load(id).await;
+                    self.reload(id).await;
                 }
             }
             Some(Problem::Unconfirmed { save_id }) => {
@@ -728,35 +866,51 @@ impl Editor {
         chosen.map(|(_, scope)| *scope)
     }
 
-    /// Makes a change and shows what became of it. `if_failed` is the problem to show if it throws.
+    /// Makes a change and shows what became of it. `if_failed` is for a change that was made
+    /// before: the problem that stays if it cannot be found out now.
     async fn run(
-        &self,
+        self: &Rc<Self>,
         if_failed: Option<Problem>,
         change: impl Future<Output = Result<SaveResult, CoreError>>,
     ) {
         let focus = self.dialog.root().and_then(|root| root.focus());
         self.busy.set(true);
         self.update();
-        let result = change.await;
+        let result = match change.await {
+            // A sync has found it on the server meanwhile, so the core no longer keeps it.
+            Err(CoreError::NotFound) if if_failed.is_some() => Ok(SaveResult::Saved),
+            result => result,
+        };
         match &result {
             Ok(SaveResult::Saved) => self.keep(None).await,
             Ok(SaveResult::Unconfirmed { save_id }) => self.keep(Some(save_id.clone())).await,
+            Ok(SaveResult::Conflict) => {
+                let details = self.details.borrow();
+                self.outdated
+                    .replace(details.as_ref().map(|details| details.revision.clone()));
+            }
             _ => {}
         }
         self.busy.set(false);
+        let is_saved = matches!(result, Ok(SaveResult::Saved));
         let problem = match result {
             Ok(result) => Problem::of(result),
+            // Another banner says so, with a way to sign in.
+            Err(CoreError::SessionEnded) => if_failed,
             Err(error) => Some(if_failed.unwrap_or_else(|| Problem::Other(message(&error)))),
         };
-        let is_saved = problem.is_none();
         self.problem.replace(problem);
         self.update();
         if is_saved {
-            self.dialog.close();
-        } else if let Some(focus) = focus {
+            self.close();
+            return;
+        }
+        if let Some(focus) = focus {
             // It was lost while the fields were off.
             focus.grab_focus();
         }
+        // The sync that finds it can be faster than this.
+        self.clone().close_if_settled().await;
     }
 }
 

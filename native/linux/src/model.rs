@@ -207,8 +207,9 @@ pub fn message(error: &CoreError) -> String {
             return format!("Too many attempts. Try again in {minutes} {unit}.");
         }
         CoreError::TooManyAttempts { .. } => "Too many attempts. Try again later.",
-        CoreError::WaitingChanges { .. }
-        | CoreError::SessionStillStored
+        // Only signing in as somebody else comes here, sign_out has a question of its own.
+        CoreError::WaitingChanges { .. } => "Another account has unsaved changes. Sign out first.",
+        CoreError::SessionStillStored
         | CoreError::InvalidInput { .. }
         | CoreError::Internal { .. } => "Something went wrong.",
     };
