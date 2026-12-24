@@ -63,6 +63,15 @@
   border-color: var(--vp-c-brand-2) !important;
 }
 
+/* Code blocks scroll sideways, but most systems hide the scrollbar. Shade the right edge
+   while there is more to read: the first layer scrolls with the code and covers the
+   shade once the end is reached, or when the code fits. */
+.vp-doc [class*='language-'] pre {
+  background:
+    linear-gradient(to left, var(--vp-code-block-bg) 50%, transparent) right / 48px 100% no-repeat local,
+    linear-gradient(to left, var(--vp-c-text-3), transparent) right / 24px 100% no-repeat scroll;
+}
+
 /* Android distribution buttons */
 .android-channel-grid {
   display: grid;
