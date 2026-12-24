@@ -443,13 +443,6 @@ export async function consumeSignupEmailOwnership(params: { fetcher: BillingV2Fe
   return body as unknown as EmailOwnership
 }
 
-export async function fetchAuthenticatedAnnualOffer(params: { fetcher: BillingV2Fetch; billingApiUrl: string }): Promise<AnnualOfferResponse> {
-  const { fetcher } = params
-  const body = await jsonOrThrow(await fetcher(api(params.billingApiUrl, '/subscription/offers/v2'), jsonInit('GET')))
-  assertAnnualOfferResponse(body)
-  return body
-}
-
 /**
  * Opt-in account offer (`?preview=1`). The base offer is read as strictly as
  * before; the account terms are accepted only as the exact profile for every
