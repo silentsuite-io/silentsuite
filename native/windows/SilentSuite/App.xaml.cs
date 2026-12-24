@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using Microsoft.UI.Xaml;
+using SilentSuite.Core;
 
 namespace SilentSuite;
 
@@ -11,7 +12,30 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        window = new MainWindow();
-        window.Activate();
+        // The core's made-up account, for looking at the screens and testing them.
+        var demo = Environment.GetCommandLineArgs().Contains("--demo");
+        var main = new MainWindow(demo ? CoreClient.Fake(Dates.Today.ToCivil()) : Open());
+        var queue = main.DispatcherQueue;
+        if (!demo) SingleInstance.OnSecondStart(() => queue.TryEnqueue(main.BringForward));
+        main.Activate();
+        window = main;
+    }
+
+    private static CoreClient Open()
+    {
+        // Local, not roaming. The Bridge uses the folder "SilentSuite".
+        var folder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SilentSuite Desktop");
+        try
+        {
+            if (SingleInstance.Claim(folder)) return CoreClient.Open(folder);
+            Environment.Exit(0);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or CoreException)
+        {
+            SingleInstance.Tell("SilentSuite cannot start.");
+            Environment.Exit(1);
+        }
+        throw new InvalidOperationException(); // Never reached.
     }
 }

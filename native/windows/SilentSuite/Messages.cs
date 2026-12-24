@@ -18,7 +18,7 @@ internal static class Messages
             $"Too many attempts. Try again in {Math.Max(1, (seconds + 59) / 60)} min.",
         CoreException.TooManyAttempts => "Too many attempts. Try again later.",
         CoreException.NoSignInWaiting => "That took too long. Sign in again.",
-        CoreException.InvalidServer => "Enter an address that starts with https://.",
+        CoreException.InvalidServer => "Check the address. It starts with https://.",
         CoreException.ServerUnreachable => "The server cannot be reached.",
         CoreException.NoHostedAccess => "This account has no access.",
         CoreException.ReadOnly => "This calendar is read-only.",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using SilentSuite.Core;
 
@@ -7,14 +8,14 @@ namespace SilentSuite;
 
 public sealed partial class MainWindow : Window
 {
-    // The made-up account. It uses no network and keeps nothing.
-    private readonly CoreClient core = CoreClient.Fake(Dates.Today.ToCivil());
+    private readonly CoreClient core;
     private CalendarPage? calendar;
     private SessionState? session;
     private bool isClosed;
 
-    public MainWindow()
+    internal MainWindow(CoreClient core)
     {
+        this.core = core;
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -28,6 +29,17 @@ public sealed partial class MainWindow : Window
             core.Dispose();
         };
         ShowSession();
+    }
+
+    internal void BringForward()
+    {
+        if (isClosed) return;
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } window)
+        {
+            window.Restore();
+        }
+        Activate();
+        SingleInstance.SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
     }
 
     private void OnCoreChanged(CoreChange change)

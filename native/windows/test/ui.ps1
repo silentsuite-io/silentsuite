@@ -7,119 +7,9 @@ param(
     # One line for each process started, for network.ps1.
     [Parameter(Mandatory)] [string] $ProcessList
 )
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
-$auto = [Windows.Automation.AutomationElement]
-$scope = [Windows.Automation.TreeScope]
-$types = [Windows.Automation.ControlType]
-$App = (Resolve-Path $App).Path
-New-Item -ItemType Directory -Force $Out | Out-Null
-$script:failed = 0
-
-function Wait-For([string] $What, [scriptblock] $Test, [int] $Seconds = 15) {
-    $until = [DateTime]::UtcNow.AddSeconds($Seconds)
-    while ($true) {
-        # Elements can disappear while they are read.
-        try { $value = & $Test } catch [Windows.Automation.ElementNotAvailableException] { $value = $null }
-        if ($value) { return $value }
-        if ([DateTime]::UtcNow -gt $until) { throw "Timed out waiting for $What" }
-        Start-Sleep -Milliseconds 150
-    }
-}
-
-# Menus and pickers can be windows of their own, so search all windows of the process.
-function Search([Windows.Automation.Condition] $Condition) {
-    $mine = [Windows.Automation.PropertyCondition]::new($auto::ProcessIdProperty, $script:process.Id)
-    foreach ($window in $auto::RootElement.FindAll($scope::Children, $mine)) {
-        $window.FindAll($scope::Descendants, $Condition)
-    }
-}
-
-function Find-Id([string] $Id) {
-    Search ([Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, $Id)) | Select-Object -First 1
-}
-
-function Find-Name([string] $Name, $Type) {
-    Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, $Name)) |
-        Where-Object { -not $Type -or $_.Current.ControlType -eq $Type } | Select-Object -First 1
-}
-
-function Wait-Id([string] $Id) { Wait-For $Id { Find-Id $Id } }
-function Wait-Name([string] $Name, $Type) { Wait-For "'$Name'" { Find-Name $Name $Type } }
-
-# The buttons of the events with this title that are on screen or can be scrolled to.
-function Get-Events([string] $Title) {
-    Search ([Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::Button)) |
-        Where-Object { $_.Current.Name.StartsWith("$Title, ") }
-}
-
-function Wait-Event([string] $Title) { Wait-For "the event '$Title'" { Get-Events $Title | Select-Object -First 1 } }
-
-function Get-Pattern($Element, $Pattern) {
-    try { $Element.GetCurrentPattern($Pattern) }
-    catch { throw "'$($Element.Current.Name)' ($($Element.Current.ClassName)) has no $($Pattern.ProgrammaticName)" }
-}
-
-function Invoke-Element($Element) { (Get-Pattern $Element ([Windows.Automation.InvokePattern]::Pattern)).Invoke() }
-function Get-Text([string] $Id) { (Get-Pattern (Wait-Id $Id) ([Windows.Automation.ValuePattern]::Pattern)).Current.Value }
-function Set-Text([string] $Id, [string] $Text) {
-    (Get-Pattern (Wait-Id $Id) ([Windows.Automation.ValuePattern]::Pattern)).SetValue($Text)
-}
-
-function Send([string] $Keys) {
-    [Windows.Forms.SendKeys]::SendWait($Keys)
-    Start-Sleep -Milliseconds 100
-}
-
-function Assert([bool] $Value, [string] $What) { if (-not $Value) { throw "Expected: $What" } }
-
-function Save-Screenshot([string] $Name) {
-    Start-Sleep -Milliseconds 1200 # Let animations finish.
-    $box = $script:window.Current.BoundingRectangle
-    $image = [Drawing.Bitmap]::new([int]$box.Width, [int]$box.Height)
-    $graphics = [Drawing.Graphics]::FromImage($image)
-    $graphics.CopyFromScreen([int]$box.X, [int]$box.Y, 0, 0, $image.Size)
-    $image.Save((Join-Path $Out "$Name.png"))
-    $graphics.Dispose(); $image.Dispose()
-}
-
-function Check([string] $Name, [scriptblock] $Test) {
-    $script:process = Start-Process $App -PassThru
-    Add-Content $ProcessList $script:process.Id
-    $script:window = $null
-    try {
-        Wait-For 'the main window' {
-            $script:process.Refresh()
-            $script:process.HasExited -or $script:process.MainWindowHandle -ne 0
-        } 30 | Out-Null
-        if ($script:process.HasExited) { throw "The app exited with code $($script:process.ExitCode)" }
-        $script:window = $auto::FromHandle($script:process.MainWindowHandle)
-        $frame = Get-Pattern $script:window ([Windows.Automation.WindowPattern]::Pattern)
-        $frame.SetWindowVisualState([Windows.Automation.WindowVisualState]::Maximized)
-        Wait-Event 'Stand-up' | Out-Null
-        & $Test
-        $frame.Close()
-        Assert $script:process.WaitForExit(15000) 'the app exits after its window closed'
-        Assert ($script:process.ExitCode -eq 0) "exit code 0, not $($script:process.ExitCode)"
-        "ok - $Name"
-    }
-    catch {
-        $script:failed++
-        "FAILED - $Name`n  $_`n  $($_.ScriptStackTrace -replace "`n", "`n  ")"
-        if ($script:window -and -not $script:process.HasExited) {
-            try {
-                Save-Screenshot "failed-$($script:failed)"
-                $seen = Search ([Windows.Automation.Condition]::TrueCondition) | Select-Object -First 80 |
-                    ForEach-Object { "$($_.Current.AutomationId)|$($_.Current.Name)" }
-                "  On screen: $($seen -join '; ')"
-            }
-            catch { "  (no screenshot: $_)" }
-        }
-    }
-    finally {
-        if (-not $script:process.HasExited) { $script:process.Kill(); $script:process.WaitForExit() }
-    }
-}
+. "$PSScriptRoot/helpers.ps1"
+$arguments = '--demo'
+$ready = { Wait-Event 'Stand-up' | Out-Null }
 
 function Open-Agenda {
     (Wait-Id 'NewButton').SetFocus()
@@ -127,19 +17,6 @@ function Open-Agenda {
     # Rows of the agenda are taller than events in the month. A row that is scrolled away has no size.
     Wait-For 'the agenda' { Get-Events 'Stand-up' | Where-Object { $_.Current.BoundingRectangle.Height -gt 30 } } | Out-Null
 }
-
-function Open-Event([string] $Title) {
-    Invoke-Element (Wait-Event $Title)
-    Wait-Id 'TitleBox' | Out-Null
-}
-
-function New-Event([string] $Title) {
-    Invoke-Element (Wait-Id 'NewButton')
-    Set-Text 'TitleBox' $Title
-    Invoke-Element (Wait-Id 'SaveButton')
-}
-
-function Wait-Closed { Wait-For 'the editor to close' { -not (Find-Id 'TitleBox') } | Out-Null }
 
 function Set-Theme([bool] $Light) {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
@@ -364,7 +241,7 @@ Check 'signing in to an own server' {
     Set-Text 'ServerField' 'http://sync.example.org'
     (Wait-Id 'PasswordField').SetFocus()
     Send 'synthetic{ENTER}'
-    Wait-Name 'Enter an address that starts with https://.' | Out-Null
+    Wait-Name 'Check the address. It starts with https://.' | Out-Null
     Set-Text 'ServerField' 'https://sync.example.org'
     Invoke-Element (Wait-Id 'SignInButton')
     Wait-Event 'Stand-up' | Out-Null

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Proves that the app, while it runs on the made-up account, opens no network connection and looks
-# up no name. Windows itself records both for every process. Run -Start before the app and -Report
+# up no name. With a real account it may only talk to the test server. Windows itself records both for every process. Run -Start before the app and -Report
 # after it, as administrator.
-param([switch] $Start, [switch] $Report, [string] $ProcessList)
+param([switch] $Start, [switch] $Report, [string] $ProcessList, [string] $Server)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $connections = '{0CCE9226-69AE-11D9-BED3-505054503030}' # Audit "Filtering Platform Connection".
@@ -80,14 +80,26 @@ if ($Report) {
         [pscustomobject]$data
     }
     $control = @($all | Where-Object { $_.Application -like '*\curl.exe' })
-    $own = @($all | Where-Object { $_.Application -like '*\silentsuite.exe' })
+    $own = @($all | Where-Object { $_.Application -like '*\silentsuite.exe' -and $ids.Contains([int]$_.ProcessID) })
     "Recorded connections: $(@($all).Count), of curl: $($control.Count), of the app: $($own.Count)"
-    $own | Format-Table Application, Protocol, DestAddress, DestPort
+    $own | Group-Object DestAddress, DestPort | Format-Table Count, Name
 
     $lookups = @(Get-WinEvent -FilterHashtable @{ LogName = $names; Id = 3006 })
     $ownLookups = @($lookups | Where-Object { $ids.Contains($_.ProcessId) })
     $curlLookups = @($lookups | Where-Object { $_.ProcessId -eq $curl.Id })
     "Recorded name lookups: $($lookups.Count), of curl: $($curlLookups.Count), of the app: $($ownLookups.Count)"
+    $ownLookups | ForEach-Object { $_.Properties[0].Value } | Group-Object | Format-Table Count, Name
+    if (-not $control -or -not $curlLookups) { throw 'A control was not recorded, so this proves nothing' }
+
+    if ($Server) {
+        # A line without a destination is the app's own end of a connection.
+        $others = @($own | Where-Object { $_.DestAddress -and $_.DestAddress -ne '127.0.0.1' })
+        $otherNames = @($ownLookups | Where-Object { $_.Properties[0].Value.TrimEnd('.') -ne $Server })
+        if (-not ($own | Where-Object DestAddress)) { throw 'No connection to the test server was recorded' }
+        if ($others -or $otherNames) { throw 'The app used the network for something else' }
+        return
+    }
+    if ($own -or $ownLookups) { throw 'The app used the network' }
 
     # What Microsoft's libraries hand to Windows. Only names are printed. Windows decides by its own
     # privacy settings what it sends on, so this is information and not a failure.
@@ -110,7 +122,4 @@ if ($Report) {
         $keywords = if ($_ -match '<Keywords>(0x[0-9a-fA-F]+)<') { $Matches[1] } else { '?' }
         "$provider | $task | $keywords"
     } | Group-Object | Sort-Object Count -Descending | Select-Object -First 60 Count, Name | Format-Table -Wrap
-
-    if (-not $control -or -not $curlLookups) { throw 'A control was not recorded, so this proves nothing' }
-    if ($own -or $ownLookups) { throw 'The app used the network' }
 }
