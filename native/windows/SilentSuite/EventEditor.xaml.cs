@@ -530,6 +530,9 @@ public sealed partial class EventEditor : UserControl
 
     private async void ShowStored()
     {
+        if (isBusy) return;
+        isBusy = true; // Until the page has replaced this editor.
+        UpdateEnabled();
         await DropReplaced();
         Reopened?.Invoke(opened!);
     }

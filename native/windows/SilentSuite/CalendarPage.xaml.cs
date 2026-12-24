@@ -240,8 +240,9 @@ public sealed partial class CalendarPage : UserControl
     {
         Problem.IsOpen = false;
         var editor = new EventEditor(core, calendars, details, draft, replaces);
-        editor.Closed += CloseEditor;
-        editor.Reopened += current => Edit(current, current.Draft);
+        // An answer may come after the user has left this editor and opened another one.
+        editor.Closed += () => Unless(Editor != editor, CloseEditor);
+        editor.Reopened += current => Unless(Editor != editor, () => Edit(current, current.Draft));
         editor.SignInRequested += signInAgain;
         EditorArea.Content = editor;
         ShowPane(false);
