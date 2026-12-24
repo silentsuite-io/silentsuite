@@ -1586,6 +1586,7 @@ describe('useCalendarStore moves a repeating event to another day', () => {
     ['no named weekday', 'FREQ=WEEKLY;COUNT=3', 'FREQ=WEEKLY;COUNT=3', ['06-04', '06-11', '06-18']],
     ['a monthly date', 'FREQ=MONTHLY;COUNT=3', 'FREQ=MONTHLY;COUNT=3', ['06-04', '07-04', '08-04']],
     ['an end time', 'FREQ=WEEKLY;BYDAY=WE;UNTIL=20260617T235959Z', 'FREQ=WEEKLY;BYDAY=TH;UNTIL=20260618T235959Z', ['06-04', '06-11', '06-18']],
+    ['an empty end from an import', 'FREQ=WEEKLY;BYDAY=WE;COUNT=3;UNTIL=', 'FREQ=WEEKLY;BYDAY=TH;COUNT=3;UNTIL=', ['06-04', '06-11', '06-18']],
     ['an end time and no named weekday', 'FREQ=WEEKLY;UNTIL=20260617T090000Z', 'FREQ=WEEKLY;UNTIL=20260618T090000Z', ['06-04', '06-11', '06-18']],
   ])('all events, one day later: %s', async (_name, rule, expectedRule, days) => {
     const moved = await moveAll(series(rule), 24)

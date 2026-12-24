@@ -196,7 +196,9 @@ const DAY_MAP: Record<string, number> = {
 /** UNTIL moved by whole `days`, in its own form. */
 function moveUntil(value: string, days: number, from: number, to: number, zone: Zone): string {
   const utc = /Z$/i.test(value);
-  let civil = zone.toCivil(parseUntil(value, zone)) + days * DAY_MS;
+  const end = parseUntil(value, zone);
+  if (!Number.isFinite(end)) return value; // Unreadable or empty in an imported rule: keep it.
+  let civil = zone.toCivil(end) + days * DAY_MS;
   // Its time of day still includes (or excludes) an occurrence on its date at the series' new time.
   const dayStart = Math.floor(civil / DAY_MS) * DAY_MS;
   const timeOfDay = (at: number) => at - Math.floor(at / DAY_MS) * DAY_MS;
