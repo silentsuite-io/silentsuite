@@ -252,6 +252,7 @@ export {
   validStartWallClock,
   eventOccurrenceWallClock,
   recurrenceRuleFrom,
+  recurrenceRuleMovedWith,
   shiftRecurrenceExclusions,
   overridesWithout,
   overridesBefore,
