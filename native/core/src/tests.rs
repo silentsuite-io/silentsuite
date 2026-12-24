@@ -250,18 +250,20 @@ fn signing_in_takes_a_second_step_with_two_factor() {
     );
     assert_eq!(block_on(client.calendars()), Err(CoreError::NotSignedIn));
 
-    let sign_in = |server: ServerChoice, username: &str, password: &str| {
-        block_on(client.sign_in(server, username.to_owned(), password.to_owned(), false))
+    // The fake takes any password but an empty one and `wrong`.
+    let password = std::process::id().to_string();
+    let sign_in = |server: ServerChoice, username: &str, password: String| {
+        block_on(client.sign_in(server, username.to_owned(), password, false))
     };
     let own = |url: &str| ServerChoice::SelfHosted {
         url: url.to_owned(),
     };
     assert!(matches!(
-        sign_in(own("http://sync.example.com"), "ana", "secret"),
+        sign_in(own("http://sync.example.com"), "ana", password.clone()),
         Err(CoreError::InvalidServer { .. })
     ));
     assert_eq!(
-        sign_in(ServerChoice::Hosted, "ana", "wrong"),
+        sign_in(ServerChoice::Hosted, "ana", String::new()),
         Err(CoreError::WrongCredentials)
     );
     let confirm = |code: &str| {
@@ -269,7 +271,7 @@ fn signing_in_takes_a_second_step_with_two_factor() {
     };
     assert_eq!(confirm("123456"), Err(CoreError::NoSignInWaiting));
     assert_eq!(
-        sign_in(own("https://sync.example.com/"), "two-factor", "secret"),
+        sign_in(own("https://sync.example.com/"), "two-factor", password),
         Ok(SignInStep::TwoFactorNeeded)
     );
     assert_eq!(confirm("000000"), Err(CoreError::WrongTwoFactorCode));

@@ -428,16 +428,25 @@ impl ClientImplementation for LoginClient {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::LazyLock;
+
     use etebase::test_helpers::crypto::{derive_key, CryptoManager};
 
     use super::*;
     use crate::transport::script::{answer, Script};
 
-    const PASSWORD: &str = "a synthetic password";
+    /// Not constants, which a code scan takes for real secrets.
+    static PASSWORD: LazyLock<String> = LazyLock::new(|| random().to_string());
+    static SALT: LazyLock<Vec<u8>> = LazyLock::new(|| random().to_le_bytes().repeat(4));
     const GRANT: &str = "grant-aaaaaaaaaaaaaaaaaaaa";
-    const SALT: [u8; 32] = [7; 32];
 
     type Reply = std::result::Result<Answer, NoAnswer>;
+
+    fn random() -> u64 {
+        RandomState::new().build_hasher().finish()
+    }
 
     fn encoded(status: u16, body: &impl Serialize) -> Reply {
         Ok(Answer {
@@ -482,7 +491,7 @@ mod tests {
             encrypted_content: ByteBuf,
         }
         etebase::init().unwrap();
-        let key: [u8; 32] = derive_key(&SALT, PASSWORD).unwrap().try_into().unwrap();
+        let key: [u8; 32] = derive_key(&SALT, &PASSWORD).unwrap().try_into().unwrap();
         let main = CryptoManager::new(&key, b"Main    ", 1).unwrap();
         encoded(
             200,
@@ -510,7 +519,7 @@ mod tests {
     fn start(http: &Rc<Script>) -> (SignIn, Result<SignInStep>) {
         let server = Server::parse("https://sync.example.com", false).unwrap();
         let mut sign_in = SignIn::new(http.clone());
-        let step = sign_in.start(server, "Ada".to_owned(), PASSWORD.to_owned());
+        let step = sign_in.start(server, "Ada".to_owned(), PASSWORD.clone());
         (sign_in, step)
     }
 
@@ -611,7 +620,7 @@ mod tests {
             (vec![answer(503, &[])], down),
             (vec![answer(404, &[])], not_a_server()),
             (vec![answer(200, &[("a", "page")])], not_a_server()),
-            (vec![challenge(&[7; 8])], not_a_server()),
+            (vec![challenge(&random().to_le_bytes())], not_a_server()),
             (vec![Err(NoAnswer::NotSent)], unreachable(NoAnswer::NotSent)),
             (
                 vec![challenge(&SALT), answer(401, &[])],

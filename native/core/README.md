@@ -1,8 +1,8 @@
 # Desktop core
 
-The part the Linux, macOS and Windows apps share. For now it holds only the interface and an
-in-memory fake, `CoreClient::fake`, so the apps can be built before the real core. The interface
-is provisional.
+The part the Linux, macOS and Windows apps share. `CoreClient::open` signs in to a server and shows
+its calendars; it cannot change them yet, and a session ends with the app. `CoreClient::fake` keeps
+made-up data in memory, for building the screens. The interface is provisional.
 
 The apps contain screens and platform integration. They do not read iCalendar, encrypt or talk to
 a server: three versions of that code could each damage the same calendar in their own way.
@@ -41,6 +41,12 @@ uniffi-bindgen-cs target/debug/silentsuite_core.dll --library --out-dir out
 ```
 
 The namespace is `SilentSuite.Core` and the class is `CoreClient`.
+
+## Tests
+
+`cargo test` needs no network. `tests/round-trip.mjs` runs `tests/round_trip.rs` against the repo's
+own sync server, with the web app's library as the other client. It needs the host names and
+certificates that `native-core.yml` sets up on its runners.
 
 ## Etebase
 
