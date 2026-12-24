@@ -831,21 +831,12 @@ mod tests {
         };
         assert_eq!(move_to_fifth(4), Err(refused));
         assert!(move_to_fifth(5).is_ok());
-        // From Monday to Wednesday there is no Friday, but there is one a week later.
-        let friday = |last_day: i32| {
-            change(&content, 1, all, |draft| {
-                draft.repeat = RepeatRule::Every {
-                    frequency: RepeatFrequency::Weekly,
-                    interval: 1,
-                    weekdays: vec![Weekday::Friday],
-                    ends: RepeatEnd::OnDate {
-                        last_day: june(last_day),
-                    },
-                };
-            })
-        };
-        assert_eq!(friday(3), Err(invalid("the event never takes place")));
-        assert!(friday(5).is_ok());
+        // The first occurrence was deleted, so the second has to stay.
+        let content = weekly("FREQ=DAILY\nEXDATE;TZID=Europe/Berlin:20260601T100000");
+        let end_on = |last_day: i32| change(&content, 2, all, |draft| draft.repeat = until(last_day));
+        assert_eq!(end_on(1), Err(invalid("the event never takes place")));
+        assert!(end_on(2).is_ok());
+        let content = weekly("FREQ=DAILY;UNTIL=20260603T080000Z");
         // A last day that the user leaves alone moves along.
         let edited = change_all(&content, 1, |draft| draft.span = timed(5, 10));
         assert_eq!(times_of(&edited), [(5, 10), (6, 10), (7, 10)]);

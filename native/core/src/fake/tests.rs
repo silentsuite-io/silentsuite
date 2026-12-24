@@ -1,0 +1,709 @@
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use futures_executor::block_on;
+use jiff::civil::Date;
+
+use super::events::FakeEvent;
+use crate::types::*;
+use crate::CoreClient;
+
+const ALL: EditScope = EditScope::AllOccurrences;
+const ONE: EditScope = EditScope::ThisOccurrence;
+const BERLIN: &str = "Europe/Berlin";
+const SAVED: crate::Result<SaveResult> = Ok(SaveResult::Saved);
+
+fn june(day: i32) -> CivilDate {
+    CivilDate {
+        year: 2026,
+        month: 6,
+        day,
+    }
+}
+
+/// An app that is signed in on the made-up hosted service. The first of June is a Monday.
+struct App(Arc<CoreClient>);
+
+impl App {
+    fn new(username: &str, remember: bool) -> Self {
+        let client = CoreClient::fake(june(17)).unwrap();
+        block_on(client.sign_out(false)).unwrap();
+        let password = std::process::id().to_string();
+        let hosted = ServerChoice::Hosted;
+        let step = client.sign_in(hosted, username.to_owned(), password, remember);
+        assert_eq!(block_on(step), Ok(SignInStep::Done));
+        Self(client)
+    }
+
+    fn waiting(&self) -> Vec<WaitingChange> {
+        let waiting = block_on(self.0.waiting_changes()).unwrap();
+        let count = block_on(self.0.sync_status()).unwrap().waiting_changes;
+        assert_eq!(usize::try_from(count), Ok(waiting.len()));
+        waiting
+    }
+
+    fn entry(&self, title: &str) -> WaitingChange {
+        let mut waiting = self.waiting().into_iter();
+        waiting.find(|change| change.title == title).unwrap()
+    }
+
+    /// The events with this title in June and the days they begin on.
+    fn events(&self, title: &str) -> Vec<(i32, Occurrence)> {
+        let days = block_on(self.0.days(june(1), 30, BERLIN.to_owned())).unwrap();
+        let mut found = Vec::new();
+        for day in days {
+            for event in day.occurrences {
+                if event.title == title {
+                    found.push((day.date.day, event));
+                }
+            }
+        }
+        found
+    }
+
+    fn days_of(&self, title: &str) -> Vec<i32> {
+        let events = self.events(title);
+        events.into_iter().map(|(day, _)| day).collect()
+    }
+
+    fn details(&self, id: &str) -> crate::Result<EventDetails> {
+        block_on(self.0.event_details(id.to_owned()))
+    }
+
+    fn create(&self, title: &str, day: i32) -> crate::Result<SaveResult> {
+        block_on(self.0.create_event(event(title, day), None))
+    }
+
+    /// Changes the occurrence on that day.
+    fn edit(
+        &self,
+        title: &str,
+        day: i32,
+        scope: EditScope,
+        edit: impl FnOnce(&mut EventDraft),
+    ) -> crate::Result<SaveResult> {
+        let mut events = self.events(title).into_iter();
+        let (_, event) = events.find(|(on, _)| *on == day).unwrap();
+        let mut draft = self.details(&event.id)?.draft;
+        edit(&mut draft);
+        block_on(
+            self.0
+                .update_event(event.id, event.revision, draft, scope, None),
+        )
+    }
+
+    fn retry(&self, change_id: &str) -> crate::Result<SaveResult> {
+        block_on(self.0.retry_change(change_id.to_owned()))
+    }
+
+    fn tasks(&self) -> Vec<TaskEntry> {
+        block_on(self.0.tasks(june(17), BERLIN.to_owned())).unwrap()
+    }
+
+    fn task(&self, title: &str) -> TaskEntry {
+        let mut tasks = self.tasks().into_iter();
+        tasks.find(|task| task.title == title).unwrap()
+    }
+
+    fn contacts(&self, search: &str) -> Vec<ContactEntry> {
+        block_on(self.0.contacts(search.to_owned())).unwrap()
+    }
+
+    fn contact(&self, name: &str) -> ContactDetails {
+        let id = self.contacts(name)[0].id.clone();
+        block_on(self.0.contact_details(id)).unwrap()
+    }
+
+    fn until(&self, what: &str, is_so: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !is_so() {
+            assert!(Instant::now() < end, "no {what}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+fn event(title: &str, day: i32) -> EventDraft {
+    let at = |hour| CivilDateTime {
+        date: june(day),
+        hour,
+        minute: 0,
+        second: 0,
+    };
+    EventDraft {
+        calendar_id: "personal".to_owned(),
+        title: title.to_owned(),
+        location: String::new(),
+        description: String::new(),
+        span: EventSpan::Timed {
+            start: at(9),
+            end: at(10),
+            zone: Some(BERLIN.to_owned()),
+        },
+        repeat: RepeatRule::Never,
+    }
+}
+
+fn weekly(day: i32) -> EventDraft {
+    EventDraft {
+        repeat: RepeatRule::Every {
+            frequency: RepeatFrequency::Weekly,
+            interval: 1,
+            weekdays: Vec::new(),
+            ends: RepeatEnd::Forever,
+        },
+        ..event("Weekly", day)
+    }
+}
+
+fn change_id(result: crate::Result<SaveResult>) -> String {
+    match result {
+        Ok(SaveResult::Waiting { change_id }) => change_id,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn start(draft: &EventDraft) -> (i32, i32) {
+    match &draft.span {
+        EventSpan::Timed { start, .. } => (start.date.day, start.hour),
+        EventSpan::AllDay { first_day, .. } => (first_day.day, 0),
+    }
+}
+
+#[test]
+fn without_a_connection_every_change_waits_and_is_shown() {
+    let app = App::new("offline", true);
+    let sync = block_on(app.0.sync_status()).unwrap();
+    assert_eq!(sync.phase, SyncPhase::Offline);
+    let id = change_id(app.create("Swim", 2));
+    let (_, shown) = app.events("Swim").remove(0);
+    assert!(shown.waiting);
+    assert_eq!(app.retry(&id), Ok(SaveResult::Waiting { change_id: id.clone() }));
+
+    // Nothing was sent, so an edit goes into the same entry.
+    let edited = app.edit("Swim", 2, ALL, |draft| draft.title = "Swimming".to_owned());
+    assert_eq!(change_id(edited), id);
+    let entry = app.entry("Swimming");
+    assert!(entry.stored && entry.state == WaitingState::Waiting);
+    let expected = WaitingContent::ForEvent {
+        occurrence_id: None,
+        scope: ALL,
+        draft: Some(event("Swimming", 2)),
+    };
+    assert_eq!(entry.content, expected);
+
+    // Two occurrences are two entries.
+    let first = change_id(app.edit("Stand-up", 1, ONE, |draft| draft.title = "A".to_owned()));
+    let second = change_id(app.edit("Stand-up", 3, ONE, |draft| draft.title = "B".to_owned()));
+    assert_ne!(first, second);
+    let again = app.edit("B", 3, ONE, |draft| draft.title = "C".to_owned());
+    assert_eq!(change_id(again), second);
+    assert_eq!(app.waiting().len(), 3);
+    let discarded = block_on(app.0.discard_change(first));
+    assert_eq!(discarded, Err(CoreError::WaitingChanges { count: 1 }));
+
+    // What the server never had is simply gone.
+    let (_, shown) = app.events("Swimming").remove(0);
+    let deleted = app.0.delete_event(shown.id, shown.revision, ALL, None);
+    assert_eq!(block_on(deleted), SAVED);
+    assert_eq!(app.waiting().len(), 2);
+    assert!(app.days_of("Swimming").is_empty());
+}
+
+#[test]
+fn a_connection_gives_each_change_the_result_of_its_title() {
+    let app = App::new("offline", true);
+    app.create("Swim", 2).unwrap();
+    app.create("plan limit", 3).unwrap();
+    app.create("unconfirmed", 4).unwrap();
+    let conflict = app.edit("Lisbon", 19, ALL, |draft| draft.title = "conflict".to_owned());
+    let conflict = change_id(conflict);
+    app.create("online", 5).unwrap();
+    app.until("connection", || app.waiting().len() == 3);
+    let reason = RefusalReason::PlanLimit;
+    assert_eq!(app.entry("plan limit").state, WaitingState::Refused { reason });
+    assert!(app.days_of("plan limit").is_empty());
+    assert_eq!(app.entry("unconfirmed").state, WaitingState::Waiting);
+    assert_eq!(app.entry("conflict").state, WaitingState::Conflict);
+    assert!(!app.events("Lisbon")[0].1.waiting);
+    assert!(!app.events("Swim")[0].1.waiting);
+    assert_eq!(app.retry(&conflict), Ok(SaveResult::Conflict));
+    app.until("other version", || {
+        app.events("Lisbon")[0].1.location == "Changed elsewhere"
+    });
+}
+
+#[test]
+fn a_change_goes_out_only_after_the_one_it_is_based_on() {
+    let app = App::new("ada", true);
+    let first = change_id(app.create("unconfirmed", 2));
+    // That one may be on the server, so this one cannot go into it.
+    let second = change_id(app.edit("unconfirmed", 2, ALL, |draft| {
+        draft.title = "Swim".to_owned();
+    }));
+    assert_ne!(first, second);
+    let open = app.events("Swim").remove(0).1;
+    let discarded = block_on(app.0.discard_change(first));
+    assert_eq!(discarded, Err(CoreError::WaitingChanges { count: 1 }));
+    assert_eq!(app.retry(&second), SAVED);
+    assert!(app.waiting().is_empty());
+    // An editor that was open meanwhile can still save.
+    let now = app.events("Swim").remove(0).1;
+    assert_eq!((now.revision, now.waiting), (open.revision, false));
+
+    // Nothing of the new event was saved, so both are one new event.
+    let first = change_id(app.create("unconfirmed refused", 3));
+    let second = change_id(app.edit("unconfirmed refused", 3, ALL, |draft| {
+        draft.title = "Run".to_owned();
+    }));
+    assert!(matches!(app.retry(&first), Ok(SaveResult::Refused { .. })));
+    assert_eq!(app.retry(&second), Err(CoreError::NotFound));
+    let entry = app.waiting().remove(0);
+    assert_eq!((entry.change_id, entry.title), (first.clone(), "Run".to_owned()));
+    assert_eq!(app.retry(&first), SAVED);
+    assert_eq!(app.days_of("Run"), [3]);
+
+    // If the older one fails, so does the newer one. Without the older one it is a conflict.
+    let first = app.edit("Lisbon", 19, ALL, |draft| {
+        draft.title = "unconfirmed refused".to_owned();
+    });
+    let first = change_id(first);
+    let second = change_id(app.edit("unconfirmed refused", 19, ALL, |draft| {
+        draft.title = "Porto".to_owned();
+    }));
+    assert!(matches!(app.retry(&second), Ok(SaveResult::Refused { .. })));
+    assert_eq!(app.waiting().len(), 2);
+    assert_eq!(app.days_of("Lisbon")[0], 19);
+    assert_eq!(block_on(app.0.discard_change(first)), Ok(()));
+    let left = app.waiting().remove(0);
+    assert_eq!((left.change_id, left.state), (second, WaitingState::Conflict));
+}
+
+#[test]
+fn a_late_conflict_keeps_nobody_waiting() {
+    let app = App::new("ada", true);
+    let id = change_id(app.create("unconfirmed conflict late", 2));
+    let began = Instant::now();
+    std::thread::scope(|scope| {
+        let retry = scope.spawn(|| app.retry(&id));
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(app.create("Swim", 3), SAVED);
+        assert!(began.elapsed() < Duration::from_secs(3));
+        assert_eq!(retry.join().unwrap(), Ok(SaveResult::Conflict));
+    });
+    assert!(began.elapsed() >= Duration::from_secs(4));
+}
+
+#[test]
+fn a_kept_draft_fits_what_is_there_now() {
+    let app = App::new("kept", true);
+    let entries = app.waiting();
+    assert_eq!(entries.len(), 8);
+    assert!(entries.iter().all(|entry| entry.stored));
+    let event = |title: &str| match app.entry(title) {
+        WaitingChange {
+            change_id,
+            content:
+                WaitingContent::ForEvent {
+                    occurrence_id,
+                    scope,
+                    draft,
+                },
+            ..
+        } => (change_id, occurrence_id, scope, draft),
+        other => panic!("{other:?}"),
+    };
+    let save = |id: String, draft: EventDraft, scope, replaces: String| {
+        let revision = app.details(&id).unwrap().revision;
+        let replaces = Some(replaces);
+        block_on(app.0.update_event(id, revision, draft, scope, replaces))
+    };
+
+    // Another client changed the rule. With the old one only the whole series could be saved.
+    let (change, id, scope, draft) = event("Stand-up with Zoë");
+    let (id, mut draft) = (id.unwrap(), draft.unwrap());
+    assert_eq!(scope, ONE);
+    assert_eq!(draft.repeat, app.details(&id).unwrap().draft.repeat);
+    draft.repeat = RepeatRule::Never;
+    assert_eq!(save(id, draft, scope, change), SAVED);
+    assert_eq!(app.days_of("Stand-up with Zoë"), [3]);
+    assert_eq!(app.days_of("Stand-up"), [1, 8, 10, 15, 17, 22, 24, 29]);
+
+    // Another client moved the series by a day.
+    assert_eq!(app.days_of("Planning"), [10, 24]);
+    let (change, id, scope, draft) = event("Planning and review");
+    let (id, draft) = (id.unwrap(), draft.unwrap());
+    assert_eq!((scope, start(&draft)), (ALL, (24, 14)));
+    // As long as the series is there, it cannot become a second one.
+    let another = app.0.create_event(draft.clone(), Some(change.clone()));
+    assert_eq!(block_on(another), Ok(SaveResult::Conflict));
+    assert_eq!(save(id, draft, scope, change), SAVED);
+    assert_eq!(app.days_of("Planning and review"), [10, 24]);
+
+    let (_, id, _, draft) = event("Lisbon");
+    assert_eq!(draft, None);
+    assert!(app.details(&id.unwrap()).is_ok());
+    let (change, id, _, _) = event("Dinner with the neighbours");
+    assert_eq!(id, None);
+    assert_eq!(app.retry(&change), SAVED);
+
+    let states = |title: &str| app.entry(title).state;
+    assert_eq!(states("Buy flowers"), WaitingState::Waiting);
+    assert_eq!(states(""), WaitingState::Unreadable);
+    let reason = RefusalReason::Server;
+    assert_eq!(states("Tax return"), WaitingState::Refused { reason });
+}
+
+#[test]
+fn a_kept_contact_follows_its_rows() {
+    let app = App::new("kept", true);
+    let entry = app.entry("Ada Lovelace");
+    let WaitingContent::ForContact {
+        contact_id: Some(id),
+        revision: Some(revision),
+        draft: Some(draft),
+        photo: PhotoEdit::Keep,
+    } = entry.content
+    else {
+        panic!("not a contact with a revision");
+    };
+    let row = |stored_row, kind: &str, number: i32| ContactRow {
+        stored_row,
+        kind: kind.to_owned(),
+        value: format!("+49 30 23125 {number}"),
+    };
+    // On the server there is a new one first, and the old ones are the other way round.
+    let expected = [
+        row(Some(2), "cell", 199),
+        row(Some(1), "work", 102),
+        row(Some(0), "home", 107),
+    ];
+    assert_eq!(draft.phones, expected);
+    let replaces = Some(entry.change_id);
+    let saved = app
+        .0
+        .update_contact(id, revision, draft, PhotoEdit::Keep, replaces);
+    assert_eq!(block_on(saved), SAVED);
+    assert_eq!(app.waiting().len(), 7);
+    let now = app.contact("Ada Lovelace").draft.phones;
+    let values: Vec<&str> = now.iter().map(|row| row.value.as_str()).collect();
+    assert_eq!(values, ["+49 30 23125 199", "+49 30 23125 102", "+49 30 23125 107"]);
+}
+
+#[test]
+fn an_edit_of_a_waiting_contact_keeps_its_photo_and_rows() {
+    let app = App::new("offline", true);
+    let save = |edit: &dyn Fn(&mut ContactDraft), photo| {
+        let mut opened = app.contact("Ada");
+        edit(&mut opened.draft);
+        let id = opened.contact_id;
+        block_on(
+            app.0
+                .update_contact(id, opened.revision, opened.draft, photo, None),
+        )
+    };
+    let jpeg = vec![0xff, 0xd8, 0xff, 1];
+    let replace = PhotoEdit::Replace { jpeg: jpeg.clone() };
+    let first = change_id(save(&|draft| drop(draft.phones.remove(0)), replace.clone()));
+    let second = save(&|draft| draft.phones[0].kind = "home".to_owned(), PhotoEdit::Keep);
+    assert_eq!(change_id(second), first);
+    let id = app.contacts("Ada")[0].id.clone();
+    let photo = block_on(app.0.contact_photo(id.clone()));
+    assert_eq!(photo, Ok(Some(jpeg)));
+
+    // It fails, and the server still has both rows. The edited one was the second.
+    let refused = change_id(save(&|draft| draft.shown_name = "refused".to_owned(), PhotoEdit::Keep));
+    assert_eq!(refused, first);
+    app.create("online", 2).unwrap();
+    app.until("connection", || {
+        app.waiting().len() == 1 && app.entry("refused").state != WaitingState::Waiting
+    });
+    let WaitingContent::ForContact {
+        contact_id,
+        draft,
+        photo,
+        ..
+    } = app.entry("refused").content
+    else {
+        panic!("not a contact");
+    };
+    assert_eq!((contact_id, photo), (Some(id), replace));
+    let phones = draft.unwrap().phones;
+    assert_eq!(phones.len(), 1);
+    assert_eq!((phones[0].stored_row, phones[0].kind.as_str()), (Some(1), "home"));
+}
+
+#[test]
+fn a_kept_draft_is_replaced_only_when_the_new_one_is_taken() {
+    let app = App::new("ada", true);
+    let waiting = change_id(app.create("unconfirmed conflict", 2));
+    let create = |title: &str, replaces: &str| {
+        let replaces = Some(replaces.to_owned());
+        block_on(app.0.create_event(event(title, 2), replaces))
+    };
+    assert!(matches!(
+        create("Swim", &waiting),
+        Err(CoreError::InvalidInput { .. })
+    ));
+    assert_eq!(create("Swim", "change-0"), Err(CoreError::NotFound));
+    assert_eq!(app.retry(&waiting), Ok(SaveResult::Conflict));
+    assert!(matches!(
+        create("refused", &waiting),
+        Ok(SaveResult::Refused { .. })
+    ));
+    assert_eq!(app.waiting().len(), 1);
+    let newer = change_id(create("unconfirmed", &waiting));
+    assert_eq!(app.waiting()[0].change_id, newer);
+    assert_eq!(app.waiting().len(), 1);
+}
+
+#[test]
+fn a_locked_copy_shows_that_something_waits_but_not_what() {
+    let app = App::new("locked", true);
+    let copy = || block_on(app.0.sync_status()).unwrap().copy_state;
+    assert_eq!(copy(), OfflineCopy::Locked);
+    assert_eq!(block_on(app.0.calendars()), Ok(Vec::new()));
+    assert_eq!(block_on(app.0.task_lists()), Ok(Vec::new()));
+    assert!(app.contacts("").is_empty() && app.tasks().is_empty());
+    assert!(matches!(
+        app.details("1/2026-06-01"),
+        Err(CoreError::ServerUnreachable { .. })
+    ));
+    let entry = app.waiting().remove(0);
+    assert_eq!((entry.title.as_str(), entry.content), ("", WaitingContent::Unknown));
+    let refused = Err(CoreError::AccessUnconfirmed);
+    assert_eq!(app.create("Swim", 2), refused);
+    assert_eq!(app.retry(&entry.change_id), refused);
+    let discarded = block_on(app.0.discard_change(entry.change_id.clone()));
+    assert_eq!(discarded, Err(CoreError::AccessUnconfirmed));
+
+    block_on(app.0.sync_now()).unwrap();
+    app.until("confirmation", || copy() == OfflineCopy::Kept);
+    assert_eq!(block_on(app.0.calendars()).unwrap().len(), 4);
+    let entry = app.entry("Dinner with the neighbours");
+    assert_eq!(app.retry(&entry.change_id), SAVED);
+
+    // The same in an app that is open for a week.
+    assert_eq!(app.create("locked", 2), refused);
+    assert_eq!(copy(), OfflineCopy::Locked);
+    assert_eq!(block_on(app.0.sign_out(false)), Ok(()));
+}
+
+#[test]
+fn a_change_says_whether_it_is_stored() {
+    for (username, remember, state) in [
+        ("ada", false, OfflineCopy::NotKept),
+        ("full-disk", true, OfflineCopy::Failed),
+    ] {
+        let app = App::new(username, remember);
+        let sync = block_on(app.0.sync_status()).unwrap();
+        assert_eq!(sync.copy_state, state);
+        app.create("unconfirmed", 2).unwrap();
+        assert!(!app.entry("unconfirmed").stored);
+        let unreadable = app.waiting();
+        let mut unreadable = unreadable.iter().filter(|entry| entry.title.is_empty());
+        assert!(unreadable.all(|entry| entry.stored));
+    }
+}
+
+#[test]
+fn tasks_are_under_headings_and_can_be_done() {
+    let app = App::new("ada", true);
+    let tasks = app.tasks();
+    let shown: Vec<(TaskGroup, &str)> = tasks
+        .iter()
+        .map(|task| (task.group, task.title.as_str()))
+        .collect();
+    let expected = [
+        (TaskGroup::Overdue, "Tax return"),
+        (TaskGroup::Today, "Water the plants"),
+        (TaskGroup::Today, "Send the offer"),
+        (TaskGroup::NextDays, "Order coffee"),
+        (TaskGroup::NextDays, "Prepare the planning"),
+        (TaskGroup::NextDays, "From another app"),
+        (TaskGroup::Later, "Pass verlängern"),
+        (TaskGroup::NoDate, "読書リスト 📚"),
+        (TaskGroup::Completed, "Bake bread"),
+        (TaskGroup::Cancelled, "Sell the old bike"),
+    ];
+    assert_eq!(shown, expected);
+    // Read-only list, and one that cannot be changed safely.
+    assert!(!app.task("Order coffee").can_write);
+    assert!(!app.task("From another app").can_write);
+
+    let done = |done| {
+        let task = app.task("Tax return");
+        block_on(app.0.set_task_done(task.id, task.revision, done))
+    };
+    assert_eq!(done(true), SAVED);
+    let id = app.task("Tax return").id;
+    let details = || block_on(app.0.task_details(id.clone())).unwrap();
+    assert_eq!(app.task("Tax return").group, TaskGroup::Completed);
+    assert_eq!(details().draft.percent, 100);
+    assert_eq!(done(false), SAVED);
+    let mut opened = details();
+    assert_eq!(opened.draft.progress, TaskProgress::NeedsAction);
+    assert_eq!(opened.draft.percent, 0);
+    assert_eq!(opened.draft.priority, Some(TaskPriority::High));
+
+    opened.draft.percent = 100;
+    let save = |edit: &dyn Fn(&mut TaskDraft)| {
+        let mut draft = opened.draft.clone();
+        edit(&mut draft);
+        let revision = details().revision;
+        block_on(app.0.update_task(id.clone(), revision, draft, None))
+    };
+    assert_eq!(save(&|_| {}), SAVED);
+    assert_eq!(details().draft.percent, 99);
+    assert!(matches!(
+        save(&|draft| draft.percent = 101),
+        Err(CoreError::InvalidInput { .. })
+    ));
+    assert!(matches!(
+        save(&|draft| draft.list_id = "work-tasks".to_owned()),
+        Err(CoreError::Unsupported { .. })
+    ));
+    let stale = app.0.delete_task(id.clone(), "1".to_owned(), None);
+    assert_eq!(block_on(stale), Ok(SaveResult::Conflict));
+    let deleted = app.0.delete_task(id.clone(), details().revision, None);
+    assert_eq!(block_on(deleted), SAVED);
+    assert_eq!(block_on(app.0.task_details(id)), Err(CoreError::NotFound));
+}
+
+#[test]
+fn contacts_are_found_and_changed() {
+    let app = App::new("ada", true);
+    let names = |search: &str| -> Vec<String> {
+        let found = app.contacts(search).into_iter();
+        found.map(|contact| contact.name).collect()
+    };
+    let all = [
+        "Beispiel Sanitär GmbH",
+        "Old Card",
+        "Choir",
+        "Front Desk",
+        "Dr. Grace Hopper",
+        "Ada Lovelace",
+        "Zoë Müller",
+        "山田 太郎",
+    ];
+    assert_eq!(names(""), all);
+    assert_eq!(names("ENGINES"), ["Ada Lovelace"]);
+    assert_eq!(names("friends"), ["Ada Lovelace"]);
+    assert_eq!(names("23125 103"), ["Zoë Müller"]);
+    let fixed: Vec<ContactEntry> = app.contacts("");
+    let fixed = fixed.iter().filter(|contact| !contact.can_write);
+    let fixed: Vec<&str> = fixed.map(|contact| contact.name.as_str()).collect();
+    assert_eq!(fixed, ["Old Card", "Choir", "Front Desk"]);
+
+    let ada = app.contacts("Ada").remove(0);
+    assert!(ada.has_photo && ada.favorite);
+    let photo = block_on(app.0.contact_photo(ada.id.clone())).unwrap();
+    assert!(photo.unwrap().starts_with(&[0xff, 0xd8, 0xff]));
+    let less = app.0.set_contact_favorite(ada.id, ada.revision, false);
+    assert_eq!(block_on(less), SAVED);
+
+    // A label from another app stays, but nobody can write a new one.
+    let opened = app.contact("Zoë");
+    let save = |edit: &dyn Fn(&mut ContactDraft), photo| {
+        let now = app.contact("Zoë");
+        let mut draft = opened.draft.clone();
+        edit(&mut draft);
+        block_on(
+            app.0
+                .update_contact(now.contact_id, now.revision, draft, photo, None),
+        )
+    };
+    assert_eq!(opened.draft.phones[0].kind, "Boat");
+    assert_eq!(save(&|draft| draft.suffix = "MSc".to_owned(), PhotoEdit::Keep), SAVED);
+    let row = |kind: &str, stored_row| ContactRow {
+        stored_row,
+        kind: kind.to_owned(),
+        value: "+49 30 23125 108".to_owned(),
+    };
+    let is_invalid = |result| matches!(result, Err(CoreError::InvalidInput { .. }));
+    for wrong in [row("Boat", None), row("home", Some(1)), row("home", Some(-1))] {
+        let saved = save(&|draft| draft.phones.push(wrong.clone()), PhotoEdit::Keep);
+        assert!(is_invalid(saved));
+    }
+    let png = PhotoEdit::Replace {
+        jpeg: b"\x89PNG".to_vec(),
+    };
+    assert!(is_invalid(save(&|_| {}, png)));
+    let nameless = save(
+        &|draft| {
+            for name in [&mut draft.shown_name, &mut draft.given, &mut draft.family] {
+                name.clear();
+            }
+        },
+        PhotoEdit::Keep,
+    );
+    assert!(is_invalid(nameless));
+    let family = save(&|draft| draft.shown_name.clear(), PhotoEdit::Keep);
+    assert_eq!(family, SAVED);
+    assert_eq!(app.contacts("Zoë")[0].name, "Zoë Müller");
+}
+
+/// Two clients move a weekly series. The one with the kept draft had opened the occurrence on
+/// `opened`, and the series began on `base` then.
+#[test]
+fn an_occurrence_is_found_again_after_the_series_moved() {
+    let find = |base: i8, now: i8, opened: i8, daily: bool| {
+        let mut draft = weekly(now.into());
+        if let RepeatRule::Every { frequency, .. } = &mut draft.repeat {
+            if daily {
+                *frequency = RepeatFrequency::Daily;
+            }
+        }
+        let event = FakeEvent {
+            draft,
+            changed: std::collections::BTreeMap::new(),
+        };
+        let day = |day| Date::constant(2026, 6, day);
+        let since = i64::from(now) - i64::from(base);
+        let (found, step) = event.find_again(day(opened), since).unwrap().unwrap();
+        (found.day(), step)
+    };
+    // From Mondays to Fridays, opened at the first and at the second one.
+    assert_eq!(find(8, 12, 8, false), (12, 0));
+    assert_eq!(find(8, 12, 15, false), (19, 0));
+    // From Fridays to Mondays.
+    assert_eq!(find(12, 8, 19, false), (15, 0));
+    // A daily series: the opened day still has one.
+    assert_eq!(find(8, 9, 9, true), (9, 0));
+    assert_eq!(find(8, 9, 8, true), (9, 0));
+}
+
+#[test]
+fn a_draft_moves_only_if_its_occurrence_was_cut_off() {
+    let app = App::new("ada", true);
+    let series = app.0.create_event(weekly(1), None);
+    assert_eq!(block_on(series), SAVED);
+    // From Mondays to Tuesdays, while another client ends the series.
+    let kept = app.edit("Weekly", 22, ALL, |draft| {
+        let EventSpan::Timed { start, end, .. } = &mut draft.span else {
+            panic!("not all day");
+        };
+        start.date = june(23);
+        end.date = june(23);
+        draft.title = "unconfirmed conflict".to_owned();
+    });
+    let kept = change_id(kept);
+    assert_eq!(app.retry(&kept), Ok(SaveResult::Conflict));
+    let fits = || match app.entry("unconfirmed conflict").content {
+        WaitingContent::ForEvent {
+            occurrence_id: Some(id),
+            draft: Some(draft),
+            ..
+        } => (start(&app.details(&id).unwrap().draft).0, start(&draft).0),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(fits(), (22, 23));
+    let shorter = app.edit("Weekly", 1, ALL, |draft| {
+        if let RepeatRule::Every { ends, .. } = &mut draft.repeat {
+            *ends = RepeatEnd::OnDate { last_day: june(8) };
+        }
+    });
+    assert_eq!(shorter, SAVED);
+    assert_eq!(fits(), (8, 9));
+}

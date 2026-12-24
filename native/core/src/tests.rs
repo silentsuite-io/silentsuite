@@ -201,7 +201,10 @@ fn months_without_the_day_are_left_out() {
             last_day: day(2026, 7, 31),
         },
     };
-    assert_eq!(block_on(client.create_event(event, None)), Ok(SaveResult::Saved));
+    assert_eq!(
+        block_on(client.create_event(event, None)),
+        Ok(SaveResult::Saved)
+    );
     let days = block_on(client.days(day(2026, 1, 1), 365, BERLIN.to_owned())).unwrap();
     let rent: Vec<i32> = days
         .iter()
@@ -308,7 +311,7 @@ fn signing_in_takes_a_second_step_with_two_factor() {
     // The fake takes any password but an empty one and `wrong`.
     let password = std::process::id().to_string();
     let sign_in = |server: ServerChoice, username: &str, password: String| {
-        block_on(client.sign_in(server, username.to_owned(), password, false))
+        block_on(client.sign_in(server, username.to_owned(), password, true))
     };
     let own = |url: &str| ServerChoice::SelfHosted {
         url: url.to_owned(),
@@ -421,11 +424,11 @@ fn a_sync_can_find_that_a_change_was_saved() {
         panic!("expected a waiting change");
     };
     hears(&heard, EVENT_CHANGES);
-    assert!(days_of(&client, title).is_empty());
+    assert!(titled(&client, title)[0].1.waiting);
     assert_eq!(block_on(client.waiting_changes()).unwrap().len(), 1);
 
     hears(&heard, EVENT_CHANGES);
-    assert_eq!(days_of(&client, title), [(6, 2)]);
+    assert!(!titled(&client, title)[0].1.waiting);
     assert_eq!(block_on(client.waiting_changes()), Ok(Vec::new()));
     assert_eq!(block_on(client.sync_status()).unwrap().waiting_changes, 0);
     let retried = block_on(client.retry_change(change_id));

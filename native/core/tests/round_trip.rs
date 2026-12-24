@@ -534,7 +534,10 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     else {
         panic!("{kept:?}");
     };
-    assert_eq!((typed.title.as_str(), &id), ("Third", &opened.occurrence_id));
+    assert_eq!(
+        (typed.title.as_str(), &id),
+        ("Third", &opened.occurrence_id)
+    );
     let left = [(1, "Renewed"), (2, "Second"), (2, "Theirs")];
     app.sync_until("the other version", || app.shows(&left));
 

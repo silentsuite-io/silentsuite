@@ -70,8 +70,9 @@ jobs:
         run: scripts/prepare-etebase.sh
       - name: Test
         run: cargo test --locked
+      # The bindings are checked even if a test fails.
       - name: Build and generate the Swift bindings
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         run: |
           cargo build --locked
           cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
@@ -81,21 +82,21 @@ jobs:
           # The generated code must compile, not only be written.
           xcrun swiftc -typecheck -parse-as-library -I . SilentSuiteCore.swift
       - name: Reuse the C# bindings generator
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !cancelled()
         id: bindgen
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/bindgen
           key: uniffi-bindgen-cs-${{ runner.os }}-${{ env.BINDGEN_REVISION }}
       - name: Build the C# bindings generator
-        if: runner.os == 'Windows' && steps.bindgen.outputs.cache-hit != 'true'
+        if: runner.os == 'Windows' && !cancelled() && steps.bindgen.outputs.cache-hit != 'true'
         run: >-
           cargo install uniffi-bindgen-cs --locked
           --git https://github.com/NordSecurity/uniffi-bindgen-cs
           --rev "$BINDGEN_REVISION" --root "$RUNNER_TEMP/bindgen"
       # C# does not allow some names that Rust and Swift do, for example a field called like its type.
       - name: Build and generate the C# bindings
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && !cancelled()
         run: |
           cargo build --locked --lib
           "$RUNNER_TEMP/bindgen/bin/uniffi-bindgen-cs" --library --no-format \
@@ -104,9 +105,10 @@ jobs:
           dotnet build "$RUNNER_TEMP/bindings"
       - name: Lint
         if: runner.os == 'Linux' && !cancelled()
-        run: |
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo fmt --check
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Check the format
+        if: runner.os == 'Linux' && !cancelled()
+        run: cargo fmt --check
 
   round-trip:
     name: Round trip (${{ matrix.os }})

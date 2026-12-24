@@ -324,7 +324,7 @@ pub enum TaskDate {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, uniffi::Enum)]
 pub enum TaskPriority {
     Low,
     Medium,
@@ -362,6 +362,7 @@ pub struct TaskEntry {
     pub revision: String,
     pub list_id: String,
     pub title: String,
+    /// In the display zone, as `Occurrence::span`.
     pub due: Option<TaskDate>,
     pub priority: Option<TaskPriority>,
     pub progress: TaskProgress,

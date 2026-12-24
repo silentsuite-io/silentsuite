@@ -246,8 +246,8 @@ impl Event {
         })
     }
 
-    /// Whether there is any occurrence. For the rules the editor can make: with weekdays the first one
-    /// can be 999 weeks away, without them the start is one.
+    /// Whether there is any occurrence. The start is always one, unless it was deleted. The rules the
+    /// editor can make on weekdays have the next one within 999 weeks.
     fn takes_place(&self, host: &TimeZone) -> bool {
         let Some(series) = self.series(host) else {
             return true;
