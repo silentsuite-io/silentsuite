@@ -62,7 +62,7 @@ impl View {
     /// What is on this device can still be read after the session has ended.
     fn require_account(&self) -> Result<()> {
         match self.session {
-            SessionState::SignedOut => Err(CoreError::NotSignedIn),
+            SessionState::Opening | SessionState::SignedOut => Err(CoreError::NotSignedIn),
             _ => Ok(()),
         }
     }
@@ -73,7 +73,7 @@ impl View {
 
     pub(crate) fn require_access(&self) -> Result<()> {
         match self.session {
-            SessionState::SignedOut => Err(CoreError::NotSignedIn),
+            SessionState::Opening | SessionState::SignedOut => Err(CoreError::NotSignedIn),
             SessionState::Ended { .. } => Err(CoreError::SessionEnded),
             SessionState::SignedIn { access, .. } => match access {
                 AccountAccess::ReadWrite => Ok(()),
@@ -242,6 +242,7 @@ mod tests {
                 server_url: "https://sync.example.com".to_owned(),
                 hosted: false,
                 access,
+                remembered: false,
             },
             calendars: calendars
                 .into_iter()

@@ -23,7 +23,7 @@ const lose = path.join(work, 'lose')
 
 // Stands between the clients and the server. While the file `lose` is there, no list of events comes
 // through, and no answer to a change either. If it says `request`, the server does not even get the
-// change.
+// change, and with `everything` nothing at all.
 const proxy = createServer({
   cert: readFileSync(path.join(ca, 'leaf.pem')), key: readFileSync(path.join(ca, 'leaf.key')),
 }, async (incoming, answer) => {
@@ -33,6 +33,7 @@ const proxy = createServer({
     const what = existsSync(lose) && readFileSync(lose, 'utf8')
     const { pathname } = new URL(incoming.url, proxied)
     const isChange = pathname.endsWith('/item/transaction/')
+    if (what === 'everything') return drop()
     if (what && (pathname.endsWith('/item/') || (isChange && what === 'request'))) return drop()
     const passed = request({
       // The server closes a connection that waits, which can cross with the next request.

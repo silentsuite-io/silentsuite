@@ -1,7 +1,7 @@
 # Desktop core
 
 The part the Linux, macOS and Windows apps share. `CoreClient::open` signs in to a server, shows its
-calendars and changes their events; a session ends with the app. On the hosted service nothing can
+calendars and changes their events. The app gives it a `SecretStore` for the session. On the hosted service nothing can
 be changed yet. `CoreClient::fake` keeps made-up data in memory, for building the screens. The
 interface is provisional.
 

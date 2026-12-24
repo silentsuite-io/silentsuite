@@ -227,6 +227,8 @@ fn a_save_reports_what_became_of_it() {
         save_id: save_id.clone(),
         title: "unconfirmed".to_owned(),
         draft: Some(draft("unconfirmed", date)),
+        occurrence_id: None,
+        scope: EditScope::AllOccurrences,
     };
     assert_eq!(block_on(client.unconfirmed_saves()), Ok(vec![waiting]));
     let retried = block_on(client.retry_save(save_id.clone()));
@@ -327,6 +329,7 @@ fn signing_in_takes_a_second_step_with_two_factor() {
             server_url: "https://sync.example.com".to_owned(),
             hosted: false,
             access: AccountAccess::ReadWrite,
+            remembered: true,
         })
     );
     assert_eq!(block_on(client.calendars()).unwrap().len(), 4);
@@ -362,6 +365,60 @@ fn a_listener_hears_a_sync_from_another_thread() {
     client.clear_listener();
     block_on(client.create_event(draft("Quiet", day(2026, 6, 2)))).unwrap();
     assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+/// Answers `load` when the test lets it.
+struct SlowStore {
+    answer: Mutex<mpsc::Receiver<std::result::Result<Option<Vec<u8>>, SecretStoreError>>>,
+    deleted: mpsc::Sender<()>,
+}
+
+impl SecretStore for SlowStore {
+    fn load(&self) -> std::result::Result<Option<Vec<u8>>, SecretStoreError> {
+        lock(&self.answer).recv().unwrap()
+    }
+
+    fn save(&self, _: Vec<u8>) -> std::result::Result<(), SecretStoreError> {
+        panic!("nobody signed in");
+    }
+
+    fn delete(&self) -> std::result::Result<(), SecretStoreError> {
+        self.deleted.send(()).unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn the_core_opens_before_the_stored_session_is_read() {
+    let unreadable = [
+        Ok(None),
+        Ok(Some(vec![1, 2, 3])),
+        Err(SecretStoreError::Failed),
+    ];
+    for (number, stored) in unreadable.into_iter().enumerate() {
+        let (answer, waiting) = mpsc::channel();
+        let (deleted, deletions) = mpsc::channel();
+        let store = SlowStore {
+            answer: Mutex::new(waiting),
+            deleted,
+        };
+        let folder = std::env::temp_dir().join(format!("core-{}-{number}", std::process::id()));
+        let client =
+            CoreClient::open(folder.to_str().unwrap().to_owned(), Arc::new(store)).unwrap();
+        let state = || block_on(client.session_state()).unwrap();
+        assert_eq!(state(), SessionState::Opening);
+        assert_eq!(block_on(client.calendars()), Err(CoreError::NotSignedIn));
+
+        let (sender, heard) = mpsc::channel();
+        client.set_listener(Arc::new(Failing(sender)));
+        answer.send(stored).unwrap();
+        let change = heard.recv_timeout(Duration::from_secs(10));
+        assert_eq!(change, Ok(CoreChange::Session));
+        assert_eq!(state(), SessionState::SignedOut);
+        // What cannot be read stays, even when a sign-in is called off.
+        block_on(client.sign_out(false)).unwrap();
+        assert!(deletions.try_recv().is_err());
+    }
 }
 
 struct Failing(mpsc::Sender<CoreChange>);
