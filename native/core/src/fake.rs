@@ -4,15 +4,14 @@
 use std::collections::BTreeMap;
 use std::time::SystemTime;
 
-use jiff::civil::{Date, DateTime};
+use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::Span;
 
+use crate::days::*;
 use crate::types::*;
 use crate::Result;
 
-/// The most days one call can ask for: a year and the days around it in a grid.
-const MAX_DAYS: i32 = 400;
 const ZONE: &str = "Europe/Berlin";
 
 pub(crate) struct FakeAccount {
@@ -139,12 +138,8 @@ impl FakeAccount {
         display_zone: &str,
     ) -> Result<Vec<DayEvents>> {
         self.require_session()?;
-        if !(1..=MAX_DAYS).contains(&day_count) {
-            return Err(invalid("day_count is out of range"));
-        }
         let zone = time_zone(display_zone)?;
-        let first = date(first_day)?;
-        let last = add_days(first, i64::from(day_count) - 1)?;
+        let (first, last) = range(first_day, day_count)?;
 
         let mut shown = Vec::new();
         for (id, event) in &self.events {
@@ -162,21 +157,7 @@ impl FakeAccount {
                 });
             }
         }
-        shown.sort_by_key(|occurrence| (sort_key(&occurrence.span), occurrence.title.clone()));
-
-        (0..i64::from(day_count))
-            .map(|offset| {
-                let day = civil(add_days(first, offset)?);
-                Ok(DayEvents {
-                    date: day,
-                    occurrences: shown
-                        .iter()
-                        .filter(|occurrence| covers(&occurrence.span, day))
-                        .cloned()
-                        .collect(),
-                })
-            })
-            .collect()
+        arrange(first, day_count, shown)
     }
 
     pub(crate) fn event_details(&self, occurrence_id: &str) -> Result<EventDetails> {
@@ -711,39 +692,6 @@ fn in_zone(span: &EventSpan, name: &str, display: &TimeZone) -> Result<EventSpan
     })
 }
 
-fn covers(span: &EventSpan, day: CivilDate) -> bool {
-    match span {
-        EventSpan::AllDay {
-            first_day,
-            last_day,
-        } => (*first_day..=*last_day).contains(&day),
-        EventSpan::Timed { start, end, .. } => {
-            let midnight = CivilDateTime {
-                date: day,
-                hour: 0,
-                minute: 0,
-                second: 0,
-            };
-            start.date == day || (start.date < day && *end > midnight)
-        }
-    }
-}
-
-fn sort_key(span: &EventSpan) -> (bool, CivilDateTime) {
-    match span {
-        EventSpan::AllDay { first_day, .. } => (
-            false,
-            CivilDateTime {
-                date: *first_day,
-                hour: 0,
-                minute: 0,
-                second: 0,
-            },
-        ),
-        EventSpan::Timed { start, .. } => (true, *start),
-    }
-}
-
 fn start_day(span: &EventSpan) -> Result<Date> {
     match span {
         EventSpan::AllDay { first_day, .. } => date(*first_day),
@@ -780,69 +728,4 @@ fn move_span(span: &EventSpan, days: i64) -> Result<EventSpan> {
             zone: zone.clone(),
         },
     })
-}
-
-fn days_between(from: Date, to: Date) -> i64 {
-    to.duration_since(from).as_hours() / 24
-}
-
-fn add_days(day: Date, days: i64) -> Result<Date> {
-    Span::new()
-        .try_days(days)
-        .and_then(|span| day.checked_add(span))
-        .map_err(|_| invalid("the date is out of range"))
-}
-
-fn date(value: CivilDate) -> Result<Date> {
-    let day = || {
-        Date::new(
-            value.year.try_into().ok()?,
-            value.month.try_into().ok()?,
-            value.day.try_into().ok()?,
-        )
-        .ok()
-    };
-    day().ok_or_else(|| invalid("not a date"))
-}
-
-fn date_time(value: CivilDateTime) -> Result<DateTime> {
-    let part = |number: i32| i8::try_from(number).map_err(|_| invalid("not a time"));
-    let day = date(value.date)?;
-    DateTime::new(
-        day.year(),
-        day.month(),
-        day.day(),
-        part(value.hour)?,
-        part(value.minute)?,
-        part(value.second)?,
-        0,
-    )
-    .map_err(|_| invalid("not a time"))
-}
-
-fn civil(day: Date) -> CivilDate {
-    CivilDate {
-        year: day.year().into(),
-        month: day.month().into(),
-        day: day.day().into(),
-    }
-}
-
-fn civil_time(time: DateTime) -> CivilDateTime {
-    CivilDateTime {
-        date: civil(time.date()),
-        hour: time.hour().into(),
-        minute: time.minute().into(),
-        second: time.second().into(),
-    }
-}
-
-fn time_zone(name: &str) -> Result<TimeZone> {
-    TimeZone::get(name).map_err(|_| invalid("unknown time zone"))
-}
-
-fn invalid(detail: &str) -> CoreError {
-    CoreError::InvalidInput {
-        detail: detail.to_owned(),
-    }
 }

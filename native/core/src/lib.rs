@@ -3,33 +3,42 @@
 //! An app holds one [`CoreClient`] and draws what it returns. No call blocks: each hands its work
 //! to the core's own thread and is awaited. A [`ChangeListener`] says when to read again.
 
+mod account;
+mod days;
+mod event;
 mod fake;
-#[allow(dead_code)] // For the real account, which replaces the fake one.
+mod ical;
+mod pins;
+#[allow(dead_code)] // A part is for changing events, which the real account cannot do yet.
 mod recurrence;
-#[allow(dead_code)]
 mod server;
-#[allow(dead_code)]
 mod sign_in;
-#[allow(dead_code)]
 mod transport;
 mod types;
-#[allow(dead_code)]
+mod view;
 mod zones;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
+use account::RealAccount;
 use fake::FakeAccount;
 use futures_channel::oneshot;
+use jiff::tz::TimeZone;
+use transport::HttpClient;
 pub use types::*;
+use view::{SharedView, View};
 
 uniffi::setup_scaffolding!();
 
 type Result<T> = std::result::Result<T, CoreError>;
 type Job = Box<dyn FnOnce(&mut Worker) + Send>;
+type Read = Box<dyn FnOnce(&View) + Send>;
 type Listener = Arc<Mutex<Option<Arc<dyn ChangeListener>>>>;
 
 const ACCOUNT_CHANGES: &[CoreChange] = &[
@@ -50,14 +59,23 @@ pub trait ChangeListener: Send + Sync {
 #[derive(uniffi::Object)]
 pub struct CoreClient {
     jobs: Sender<Job>,
+    /// Reads of the real account, on a thread of their own because the core's thread can wait for
+    /// the server.
+    reads: Option<Sender<Read>>,
     listener: Listener,
 }
 
 /// Lives on the core's thread. Etebase objects cannot leave the thread they are used on, so the
 /// account stays here and only plain values cross to the apps.
 struct Worker {
-    account: FakeAccount,
+    account: Account,
     changes: Sender<CoreChange>,
+}
+
+enum Account {
+    Fake(Box<FakeAccount>),
+    /// It tells of its changes itself.
+    Real(Box<RealAccount>),
 }
 
 #[uniffi::export]
@@ -70,24 +88,40 @@ impl CoreClient {
     /// `unconfirmed` gives that result.
     #[uniffi::constructor]
     pub fn fake(today: CivilDate) -> Result<Arc<Self>> {
-        let account = FakeAccount::new(today)?;
-        let listener = Listener::default();
-        let (changes, changes_made) = mpsc::channel();
-        let (jobs, waiting_jobs) = mpsc::channel::<Job>();
-        let told = listener.clone();
-        // Two threads: a listener may wait for an answer from the core.
-        start("core-changes", move || tell(&told, &changes_made))?;
-        start("core", move || {
-            let mut worker = Worker { account, changes };
-            for job in waiting_jobs {
-                job(&mut worker);
+        Self::start(None, move |_| {
+            FakeAccount::new(today).map(|account| Account::Fake(Box::new(account)))
+        })
+    }
+
+    /// The real core, signed out. For now it reads calendars but cannot change them, and a session
+    /// ends with the app.
+    ///
+    /// `data_folder` is this app's own folder for data of this user on this device. Only one
+    /// client may use it at a time, so the app must not run twice.
+    #[uniffi::constructor]
+    pub fn open(data_folder: String) -> Result<Arc<Self>> {
+        let view = SharedView::default();
+        let shown = view.clone();
+        let (reads, waiting_reads) = mpsc::channel::<Read>();
+        start("core-reads", move || {
+            for read in waiting_reads {
+                read(&lock(&shown));
             }
         })?;
-        Ok(Arc::new(Self { jobs, listener }))
+        Self::start(Some(reads), move |changes| {
+            let http = HttpClient::new(false).map_err(|detail| CoreError::Internal { detail })?;
+            let folder = PathBuf::from(data_folder);
+            RealAccount::new(Rc::new(http), folder, view, changes.clone())
+                .map(|account| Account::Real(Box::new(account)))
+        })
     }
 
     pub async fn session_state(&self) -> Result<SessionState> {
-        self.run(|worker| Ok(worker.account.session.clone())).await
+        self.read(
+            |fake| Ok(fake.session.clone()),
+            |view| Ok(view.session.clone()),
+        )
+        .await
     }
 
     /// Never creates an account. With `remember` false the session ends with the app. A sign-in
@@ -103,8 +137,12 @@ impl CoreClient {
         remember: bool,
     ) -> Result<SignInStep> {
         self.run(move |worker| {
-            let _ = remember; // The fake keeps no session.
-            let step = worker.account.sign_in(server, username, &password)?;
+            let _ = remember; // No session is stored yet.
+            let account = match &mut worker.account {
+                Account::Fake(account) => account,
+                Account::Real(account) => return account.sign_in(&server, &username, password),
+            };
+            let step = account.sign_in(server, username, &password)?;
             if step == SignInStep::Done {
                 worker.changed(ACCOUNT_CHANGES);
             }
@@ -116,7 +154,10 @@ impl CoreClient {
     /// After a wrong code the sign-in still waits, so the user can try again.
     pub async fn confirm_two_factor(&self, method: TwoFactorMethod, code: String) -> Result<()> {
         self.run(move |worker| {
-            worker.account.confirm_two_factor(method, &code)?;
+            match &mut worker.account {
+                Account::Fake(account) => account.confirm_two_factor(method, &code)?,
+                Account::Real(account) => return account.confirm_two_factor(method, &code),
+            }
             worker.changed(ACCOUNT_CHANGES);
             Ok(())
         })
@@ -127,7 +168,13 @@ impl CoreClient {
     /// changes the server has not confirmed, unless `discard_waiting_changes` is true.
     pub async fn sign_out(&self, discard_waiting_changes: bool) -> Result<()> {
         self.run(move |worker| {
-            worker.account.sign_out(discard_waiting_changes)?;
+            match &mut worker.account {
+                Account::Fake(account) => account.sign_out(discard_waiting_changes)?,
+                Account::Real(account) => {
+                    account.sign_out();
+                    return Ok(());
+                }
+            }
             worker.changed(ACCOUNT_CHANGES);
             Ok(())
         })
@@ -135,7 +182,8 @@ impl CoreClient {
     }
 
     pub async fn calendars(&self) -> Result<Vec<Calendar>> {
-        self.run(|worker| worker.account.calendars()).await
+        self.read(|fake| fake.calendars(), |view| view.calendars())
+            .await
     }
 
     /// What takes place on `day_count` days from `first_day` on, seen in `display_zone` (see
@@ -147,14 +195,22 @@ impl CoreClient {
         day_count: i32,
         display_zone: String,
     ) -> Result<Vec<DayEvents>> {
-        self.run(move |worker| worker.account.days(first_day, day_count, &display_zone))
-            .await
+        let zone = display_zone.clone();
+        self.read(
+            move |fake| fake.days(first_day, day_count, &zone),
+            move |view| view.days(first_day, day_count, &display_zone),
+        )
+        .await
     }
 
     /// For the editor. The draft has the dates of this occurrence, not of the first one.
     pub async fn event_details(&self, occurrence_id: String) -> Result<EventDetails> {
-        self.run(move |worker| worker.account.event_details(&occurrence_id))
-            .await
+        let id = occurrence_id.clone();
+        self.read(
+            move |fake| fake.event_details(&id),
+            move |view| view.event_details(&occurrence_id, &TimeZone::system()),
+        )
+        .await
     }
 
     pub async fn create_event(&self, draft: EventDraft) -> Result<SaveResult> {
@@ -195,34 +251,32 @@ impl CoreClient {
     /// one again: the event may have changed since, so that is for the user to decide. They are
     /// gone when the app is closed.
     pub async fn unconfirmed_saves(&self) -> Result<Vec<UnconfirmedSave>> {
-        self.run(|worker| Ok(worker.account.unconfirmed_saves()))
+        self.read(|fake| Ok(fake.unconfirmed_saves()), |_| Ok(Vec::new()))
             .await
     }
 
     pub async fn sync_status(&self) -> Result<SyncStatus> {
-        self.run(|worker| Ok(worker.account.sync.clone())).await
+        self.read(|fake| Ok(fake.sync.clone()), |view| Ok(view.sync.clone()))
+            .await
     }
 
     /// Starts a sync and returns before it is done. The listener hears how it goes.
     pub async fn sync_now(&self) -> Result<()> {
         let jobs = self.jobs.clone();
         self.run(move |worker| {
-            worker.account.require_session()?;
-            if worker.account.sync.phase == SyncPhase::Syncing {
+            let account = match &mut worker.account {
+                Account::Fake(account) => account,
+                Account::Real(account) => return account.sync_now(),
+            };
+            account.require_session()?;
+            if account.sync.phase == SyncPhase::Syncing {
                 return Ok(());
             }
-            worker.account.sync.phase = SyncPhase::Syncing;
+            account.sync.phase = SyncPhase::Syncing;
             worker.changed(&[CoreChange::Sync]);
             start("core-fake-sync", move || {
                 thread::sleep(Duration::from_millis(300));
-                let _ = jobs.send(Box::new(|worker: &mut Worker| {
-                    // The user may have signed out meanwhile.
-                    if worker.account.sync.phase == SyncPhase::Syncing {
-                        worker.account.sync.phase = SyncPhase::Idle;
-                        worker.account.sync.last_synced = Some(SystemTime::now());
-                        worker.changed(&[CoreChange::Sync]);
-                    }
-                }));
+                let _ = jobs.send(Box::new(Worker::end_fake_sync));
             })
         })
         .await
@@ -239,6 +293,57 @@ impl CoreClient {
 }
 
 impl CoreClient {
+    /// `open` runs on the core's thread, which the account never leaves.
+    fn start(
+        reads: Option<Sender<Read>>,
+        open: impl FnOnce(&Sender<CoreChange>) -> Result<Account> + Send + 'static,
+    ) -> Result<Arc<Self>> {
+        let listener = Listener::default();
+        let (changes, changes_made) = mpsc::channel();
+        let (jobs, waiting_jobs) = mpsc::channel::<Job>();
+        let (opened, is_open) = mpsc::channel();
+        let told = listener.clone();
+        // Two threads: a listener may wait for an answer from the core.
+        start("core-changes", move || tell(&told, &changes_made))?;
+        start("core", move || match open(&changes) {
+            Ok(account) => {
+                let _ = opened.send(Ok(()));
+                Worker { account, changes }.work(&waiting_jobs);
+            }
+            Err(error) => {
+                let _ = opened.send(Err(error));
+            }
+        })?;
+        is_open.recv().map_err(|_| stopped())??;
+        Ok(Arc::new(Self {
+            jobs,
+            reads,
+            listener,
+        }))
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        fake: impl FnOnce(&FakeAccount) -> Result<T> + Send + 'static,
+        real: impl FnOnce(&View) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let Some(reads) = &self.reads else {
+            return self
+                .run(move |worker| match &worker.account {
+                    Account::Fake(account) => fake(account),
+                    Account::Real(_) => Err(stopped()),
+                })
+                .await;
+        };
+        let (reply, answer) = oneshot::channel();
+        reads
+            .send(Box::new(move |view: &View| {
+                let _ = reply.send(real(view));
+            }))
+            .map_err(|_| stopped())?;
+        answer.await.map_err(|_| stopped())?
+    }
+
     async fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&mut Worker) -> Result<T> + Send + 'static,
@@ -258,7 +363,12 @@ impl CoreClient {
         change: impl FnOnce(&mut FakeAccount) -> Result<SaveResult> + Send + 'static,
     ) -> Result<SaveResult> {
         self.run(move |worker| {
-            let result = change(&mut worker.account)?;
+            let Account::Fake(account) = &mut worker.account else {
+                return Err(CoreError::Unsupported {
+                    detail: "events cannot be changed yet".to_owned(),
+                });
+            };
+            let result = change(account)?;
             worker.changed(EVENT_CHANGES);
             Ok(result)
         })
@@ -267,6 +377,42 @@ impl CoreClient {
 }
 
 impl Worker {
+    /// Does what the apps ask for, and in between what the account has to do.
+    fn work(&mut self, jobs: &Receiver<Job>) {
+        loop {
+            let due = match &self.account {
+                Account::Fake(_) => None,
+                Account::Real(account) => account.due(),
+            };
+            let job = match due {
+                None => jobs.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                // A job that waits already comes first, even when the time is over.
+                Some(due) => jobs.recv_timeout(due.saturating_duration_since(Instant::now())),
+            };
+            match job {
+                Ok(job) => job(self),
+                Err(RecvTimeoutError::Timeout) => {
+                    if let Account::Real(account) = &mut self.account {
+                        account.step();
+                    }
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    }
+
+    fn end_fake_sync(&mut self) {
+        let Account::Fake(account) = &mut self.account else {
+            return;
+        };
+        // The user may have signed out meanwhile.
+        if account.sync.phase == SyncPhase::Syncing {
+            account.sync.phase = SyncPhase::Idle;
+            account.sync.last_synced = Some(SystemTime::now());
+            self.changed(&[CoreChange::Sync]);
+        }
+    }
+
     fn changed(&self, changes: &[CoreChange]) {
         for change in changes {
             let _ = self.changes.send(*change);
@@ -309,7 +455,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The IANA name of this device's time zone, or `UTC` if it has none.
 #[uniffi::export]
 pub fn device_zone() -> String {
-    let zone = jiff::tz::TimeZone::system();
+    let zone = TimeZone::system();
     zone.iana_name().unwrap_or("UTC").to_owned()
 }
 
