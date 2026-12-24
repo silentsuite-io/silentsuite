@@ -329,6 +329,21 @@ class NotePushStepTest {
         assertNull(entry("a").held)
     }
 
+    @Test fun aHoldThatCannotBeAppliedFailsTheDiscardAndKeepsTheEdit() {
+        save("a", "kept")
+        val shown = store.unsyncedInNotebook("b1")
+        var reads = 0
+        // The entry reads once, for the discard. Every read of it inside the hold fails.
+        PendingNotesStore.beforeReadForTesting = { if (it.name == "a.note" && ++reads > 1) throw IOException("could not be read") }
+        try {
+            assertThrows(IOException::class.java) { store.holdForDiscard("b1", shown) }
+        } finally {
+            PendingNotesStore.beforeReadForTesting = null
+        }
+        assertNull(entry("a").held)
+        assertEquals(shown, store.unsyncedInNotebook("b1"))
+    }
+
     private fun http(status: Int) = HttpException("HTTP error $status! Code: ''. Detail: ''")
 
     /** n1 was uploaded once, that upload landed and its answer was lost, and the user then saved again. Returns the landed revision. */
