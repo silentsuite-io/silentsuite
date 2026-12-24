@@ -329,23 +329,33 @@ def logout_on_server(server_url, stored, grant, *, pending=None, creds_path=None
     return thread
 
 
-def retry_pending_logouts(creds_path=None, *, now=None):
+def retry_pending_logouts(creds_path=None, *, clock=time.time):
     """One pass over the saved unconfirmed sign-outs, read fresh (a CLI sign-out's too).
 
-    Expired or malformed records are dropped without a request; every other
-    record gets one attempt, and an answer removes it. A failing record never
-    stops the others.
+    Expired or malformed records are dropped before any request; every other
+    record still inside its 7 days when its turn comes gets one attempt, and an
+    answer removes it. A failing record never stops the others.
     """
     from .radicale.creds import CREDENTIALS_LOCK, Credentials
 
     path = _creds_path(creds_path)
     with CREDENTIALS_LOCK:
         pending = Credentials(path).pending_logouts()
-    now = time.time() if now is None else now
-    done = []
-    for key, record in pending.items():
+    now = clock()
+    valid = {key: record for key, record in pending.items() if _valid_pending(record, now)}
+    live = {key: record for key, record in valid.items() if record["until"] > now}
+    if len(live) < len(pending):
         try:
-            if not _valid_pending(record, now) or record["until"] <= now or _attempt(record) is not None:
+            _drop_pending(path, pending.keys() - live.keys())
+            if len(valid) < len(pending):
+                logger.warning("Dropped %d invalid saved server sign-outs", len(pending) - len(valid))
+        except Exception as exc:  # noqa: BLE001 - the next pass drops them; the others are still due
+            logger.warning("Could not drop old saved server sign-outs (%s)", bounded_exception_class(exc))
+    done = []
+    for key, record in live.items():
+        try:
+            # Read the time again: a stalled earlier request can outlast this record's cutoff.
+            if record["until"] <= clock() or _attempt(record) is not None:
                 done.append(key)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Server sign-out retry failed (%s)", bounded_exception_class(exc))

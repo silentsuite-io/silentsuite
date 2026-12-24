@@ -206,6 +206,12 @@ class ServerSignOutRecords(private val store: Store, private val clock: () -> Lo
         if (records.none { it.identity == identity }) true else store.write(records.filter { it.identity != identity })
     }
 
+    /** Drops [record] only while it is still the stored one: a sign-out during a pass can have replaced it. */
+    private fun dropUnchanged(record: Record): Boolean = synchronized(lock) {
+        val records = store.read() ?: return false
+        if (record !in records) true else store.write(records.filter { it != record })
+    }
+
     fun has(identity: ExactAccountIdentity): Boolean = synchronized(lock) {
         store.read()?.any { it.identity == identity } ?: true
     }
@@ -225,7 +231,8 @@ class ServerSignOutRecords(private val store: Store, private val clock: () -> Lo
     /**
      * One retry pass. Per record: skip while younger than [GRACE_MS] (the immediate attempt owns it); drop when the
      * exact generation is confirmed present (its removal did not happen); keep when presence is unknown; recheck the
-     * cutoff right before the send; drop after a terminal answer. Never reads or writes an account's credentials.
+     * cutoff right before the send; drop after a terminal answer. Only the record this pass read is ever dropped.
+     * Never reads or writes an account's credentials.
      */
     fun pass(presence: (ExactAccountIdentity) -> Presence, send: (Record) -> Boolean, stop: () -> Boolean = { false }) {
         if (!prune()) return
@@ -235,11 +242,11 @@ class ServerSignOutRecords(private val store: Store, private val clock: () -> Lo
             runCatching {
                 if (clock() - (record.until - KEEP_MS) < GRACE_MS) return@runCatching
                 when (presence(record.identity)) {
-                    Presence.PRESENT -> drop(record.identity)
+                    Presence.PRESENT -> dropUnchanged(record)
                     Presence.UNKNOWN -> Unit
                     Presence.ABSENT ->
-                        if (clock() >= record.until) drop(record.identity)
-                        else if (send(record)) drop(record.identity)
+                        if (clock() >= record.until) dropUnchanged(record)
+                        else if (send(record)) dropUnchanged(record)
                 }
             }.onFailure { Logger.log.warning("A server sign-out retry failed: ${it.javaClass.simpleName}") }
         }

@@ -123,7 +123,7 @@ def test_retry_removes_the_record_on_an_answer_and_keeps_it_otherwise(creds_path
 def test_after_7_days_the_record_is_deleted_unconfirmed_without_a_request(creds_path):
     sign_out(creds_path, Server(503))
     session_renewal._auth_call = pytest.fail
-    session_renewal.retry_pending_logouts(creds_path, now=time.time() + WEEK + 1)
+    session_renewal.retry_pending_logouts(creds_path, clock=lambda: time.time() + WEEK + 1)
     assert pending(creds_path) == {}
 
 
@@ -137,6 +137,73 @@ def test_a_bad_record_is_dropped_and_its_valid_siblings_kept(creds_path):
     session_renewal._auth_call = Server(503)
     session_renewal.retry_pending_logouts(creds_path)
     assert list(pending(creds_path)) == [good]
+
+
+def test_expired_and_invalid_records_are_gone_before_the_first_request(creds_path):
+    creds = Credentials(creds_path)
+    good = creds.add_pending_logout(session_renewal.pending_logout(SERVER, blob(OLD), "grant-x"))
+    creds.add_pending_logout(session_renewal.pending_logout(SERVER, blob(OLD), "grant-y", now=time.time() - WEEK - 1))
+    creds.add_pending_logout({"server": SERVER})
+    creds.save()
+    saved_at_request = []
+
+    def answer(*_args):
+        saved_at_request.append(list(pending(creds_path)))
+        return 503, b""
+
+    session_renewal._auth_call = answer
+    session_renewal.retry_pending_logouts(creds_path)
+    assert saved_at_request == [[good]]
+
+
+def test_a_record_that_expires_during_the_pass_is_not_sent(creds_path):
+    clock = [time.time()]
+    creds = Credentials(creds_path)
+    for grant in ("grant-x", "grant-y"):
+        creds.add_pending_logout(session_renewal.pending_logout(SERVER, blob(OLD), grant, now=clock[0]))
+    creds.save()
+    requests = []
+
+    def stalled(*_args):
+        requests.append(1)
+        clock[0] += WEEK + 1
+        return 204, b""
+
+    session_renewal._auth_call = stalled
+    session_renewal.retry_pending_logouts(creds_path, clock=lambda: clock[0])
+    assert len(requests) == 1
+    assert pending(creds_path) == {}
+
+
+def test_invalid_records_give_one_warning_without_their_content(creds_path, caplog):
+    creds = Credentials(creds_path)
+    invalid = {"server": "https://private.test", "relay": False, "authorization": "Bearer secret-1", "until": 1}
+    ids = [creds.add_pending_logout({**invalid, "account": USER}), creds.add_pending_logout("secret-2")]
+    creds.save()
+    session_renewal._auth_call = pytest.fail
+    with caplog.at_level("DEBUG", logger="silentsuite-bridge.renewal"):
+        session_renewal.retry_pending_logouts(creds_path)
+        session_renewal.retry_pending_logouts(creds_path)
+    assert pending(creds_path) == {}
+    messages = [r.getMessage() for r in caplog.records if r.name == "silentsuite-bridge.renewal"]
+    assert messages == ["Dropped 2 invalid saved server sign-outs"]
+    for private in ("secret", "private.test", USER, *ids):
+        assert private not in caplog.text
+
+
+def test_a_failed_drop_still_retries_the_valid_records(creds_path, monkeypatch):
+    creds = Credentials(creds_path)
+    creds.add_pending_logout(session_renewal.pending_logout(SERVER, blob(OLD), "grant-x"))
+    creds.add_pending_logout({"server": SERVER})
+    creds.save()
+
+    def busy(*_args):
+        raise OSError("busy")
+
+    monkeypatch.setattr(session_renewal, "_drop_pending", busy)
+    session_renewal._auth_call = server = Server(503)
+    session_renewal.retry_pending_logouts(creds_path)
+    assert server.calls == [("logout/", "Refresh grant-x")]
 
 
 def test_a_failing_record_never_stops_the_others(creds_path, monkeypatch):
