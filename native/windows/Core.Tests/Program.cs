@@ -162,6 +162,24 @@ await Check("overlapping events share the width of the day", () =>
     return Task.CompletedTask;
 });
 
+await Check("a real client starts signed out if its store fails", async () =>
+{
+    var folder = Directory.CreateTempSubdirectory("client-").FullName;
+    var store = new FailingStore();
+    using (var client = CoreClient.Open(folder, store))
+    {
+        var state = await client.SessionState();
+        for (var wait = 0; state is SessionState.Opening && wait < 100; wait++)
+        {
+            await Task.Delay(100);
+            state = await client.SessionState();
+        }
+        True(state is SessionState.SignedOut, "signed out");
+        Equal(1, store.Loads);
+    }
+    Directory.Delete(folder, recursive: true);
+});
+
 await Check("the session file keeps a session that only Windows can read", () =>
 {
     var folder = Directory.CreateTempSubdirectory("session-").FullName;
@@ -301,4 +319,19 @@ static async Task<T> ThrowsAsync<T>(Task call) where T : Exception
 internal sealed class Listener(Action<CoreChange> changed) : ChangeListener
 {
     public void Changed(CoreChange change) => changed(change);
+}
+
+internal sealed class FailingStore : SecretStore
+{
+    public int Loads { get; private set; }
+
+    public byte[]? Load()
+    {
+        Loads++;
+        throw new IOException("synthetic");
+    }
+
+    public void Save(byte[] secret) => throw new IOException("synthetic");
+
+    public void Delete() => throw new IOException("synthetic");
 }

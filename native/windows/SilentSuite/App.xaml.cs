@@ -28,7 +28,7 @@ public partial class App : Application
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SilentSuite Desktop");
         try
         {
-            if (SingleInstance.Claim(folder)) return CoreClient.Open(folder);
+            if (SingleInstance.Claim(folder)) return CoreClient.Open(folder, new SessionFile(folder));
             Environment.Exit(0);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CoreException)

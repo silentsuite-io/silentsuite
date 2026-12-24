@@ -6,8 +6,8 @@ using SilentSuite.Core;
 namespace SilentSuite;
 
 // Keeps the session for the next start, encrypted by Windows for this user (DPAPI). The Credential
-// Manager would do the same but takes 2560 bytes at most. The core calls this on its own thread. An
-// error may end up in a log, so none says anything about the content.
+// Manager would do the same but takes 2560 bytes at most. The core calls this on its own thread and only
+// learns that a call failed.
 internal sealed class SessionFile(string folder) : SecretStore
 {
     private const int NoPrompt = 1; // CRYPTPROTECT_UI_FORBIDDEN

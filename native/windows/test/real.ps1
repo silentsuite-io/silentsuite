@@ -51,6 +51,28 @@ function Save-As([string] $Title, [string] $Which) {
     if ($Which) { Invoke-Element (Wait-Name $Which $types::MenuItem) }
 }
 
+function Exit-Account {
+    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
+    Invoke-Element (Wait-Name 'Sign out' $types::Button)
+    Wait-Id 'NameField' | Out-Null
+}
+
+# The folder has the lock, one file of key fingerprints and what is named here. None is readable.
+function Assert-Disk([string[]] $More) {
+    $files = @(Get-ChildItem $folder -Recurse -File)
+    $names = @($files.Name | Where-Object { $_ -in 'lock', 'session', 'session.new' } | Sort-Object)
+    Assert (($names -join ' ') -eq ((@('lock') + $More | Where-Object { $_ }) -join ' ')) "no other files than expected: $names"
+    Assert ($files.Count -eq $names.Count + 1) 'one file of key fingerprints'
+    $secrets = 'Kept', 'Fixture calendar', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_SERVER
+    foreach ($file in $files) {
+        if ($file.Name -eq 'lock') { Assert ($file.Length -eq 0) 'an empty lock file'; continue }
+        $text = Get-Content $file.FullName -Raw -Encoding latin1
+        # Not which one: this goes to a public log.
+        Assert (-not ($secrets | Where-Object { $text.Contains($_) })) 'no account data in the file'
+    }
+}
+
 node $otherClient signup
 $uid = New-Text 'Müller 日本' | node $otherClient add
 
@@ -159,32 +181,53 @@ Check 'a real account from sign-in to sign-out' {
     } | Out-Null
     Wait-Event 'Kept' | Out-Null
 
-    (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
-    Invoke-Element (Wait-Name 'Sign out' $types::Button)
-    Wait-Id 'NameField' | Out-Null
+    Assert (Test-Path "$folder/session") 'a stored session'
+    Exit-Account
     Assert ((Get-Text 'NameField') -eq '') 'an empty name'
+    Assert-Disk
 }
 
-Check 'signing in again with the app closed in between' {
+Check 'signing in to stay signed in' {
     Set-Server
     Send-Password $env:SS_FIXTURE_PASSWORD
     Send-RecoveryCode $script:codes[1]
     Wait-Event 'Kept' | Out-Null
 }
 
-# Closed without signing out. The next start knows nothing, and the disk holds only key fingerprints.
-Check 'nothing readable stays on disk' {
+$ready = { Wait-Event 'Kept' | Out-Null }
+Check 'the next start is signed in and can save' {
+    Assert-Disk 'session'
+    # The session is too old, so the core renews it, and only the new one opens the app again.
+    node $otherClient expire
+    Open-Event 'Kept'
+    Set-Text 'LocationBox' 'Room 5'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Assert (@(Get-Stored 'LOCATION:Room 5').Count -eq 1) 'the change on the server'
+    Assert ([int](node $otherClient renewals) -ge 1) 'a renewed session'
+}
+
+Check 'the renewed session is stored too' {
+    Invoke-Element (Wait-Id 'SyncButton')
+    Wait-For 'the end of the sync' { (Find-Id 'SyncButton').Current.Name.StartsWith('Synced') } | Out-Null
+    Assert (-not (Find-Id 'SignInButton')) 'no ended session'
+    Exit-Account
+    Assert-Disk
+}
+
+$ready = { Wait-Id 'NameField' | Out-Null }
+Check 'signing in for this time only' {
+    Set-Server
+    (Get-Pattern (Wait-Id 'RememberBox') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[2]
+    Wait-Event 'Kept' | Out-Null
+    Assert-Disk
+}
+
+Set-Content "$folder/session" 'damaged'
+Check 'a damaged session file asks for a sign-in' {
     Assert (-not (Find-Id 'NewButton')) 'no calendar before the sign-in'
-    $files = @(Get-ChildItem $folder -Recurse -File)
-    Assert ($files.Count -eq 2) "the lock and one file of fingerprints, not $($files.Name -join ', ')"
-    $secrets = 'Kept', 'Fixture calendar', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD
-    foreach ($file in $files) {
-        if ($file.Name -eq 'lock') { Assert ($file.Length -eq 0) 'an empty lock file'; continue }
-        $text = Get-Content $file.FullName -Raw
-        # Not which one: this goes to a public log.
-        Assert (-not ($secrets | Where-Object { $text.Contains($_) })) 'no account data in the file'
-    }
 }
 
 if ($script:failed) { throw "$($script:failed) checks failed" }
