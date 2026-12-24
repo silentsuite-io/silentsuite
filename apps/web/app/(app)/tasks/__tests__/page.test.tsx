@@ -33,6 +33,7 @@ const storeMock = vi.hoisted(() => ({
     tasks: [] as Task[],
     createTask: vi.fn(),
     updateTask: vi.fn(),
+    moveTask: vi.fn(),
     deleteTask: vi.fn(),
     toggleComplete: vi.fn(),
   },
@@ -680,7 +681,7 @@ describe('TasksPage search and mobile editor', () => {
     useEtebaseStore.setState({ accountFingerprint: 'search-test' })
     visibleLists()
     storeMock.taskState.tasks = [
-      taskFixture({ id: 'one', title: 'Book train tickets' }),
+      taskFixture({ id: 'one', title: 'Book train tickets', location: 'Köln' }),
       taskFixture({ id: 'two', title: 'Book hotel', listId: 'secret' }),
     ]
     window.history.pushState({}, '', '/tasks/')
@@ -696,6 +697,8 @@ describe('TasksPage search and mobile editor', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Search all/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     const search = within(screen.getByRole('dialog', { name: 'Search' }))
+    fireEvent.change(search.getByRole('searchbox'), { target: { value: 'koln' } })
+    expect(search.getByText('Book train tickets')).toBeVisible()
     fireEvent.change(search.getByRole('searchbox'), { target: { value: 'book' } })
     expect(search.queryByText('Book hotel')).toBeNull()
     expect(search.queryByText('Book club')).toBeNull()
@@ -723,7 +726,7 @@ describe('TasksPage search and mobile editor', () => {
     storeMock.taskState.tasks = [
       taskFixture({ id: 'title', title: 'Alpha task' }),
       taskFixture({ id: 'notes', title: 'Bring paper', description: 'meeting notes' }),
-      taskFixture({ id: 'place', title: 'Errand', location: 'Office lobby' }),
+      taskFixture({ id: 'place', title: 'Errand', location: 'Office lobby, Hauptstraße 5' }),
       taskFixture({ id: 'label', title: 'Review', categories: ['Standup'] }),
       taskFixture({ id: 'hidden', title: 'Secret standup', listId: 'secret' }),
     ]
@@ -744,6 +747,10 @@ describe('TasksPage search and mobile editor', () => {
 
     fireEvent.change(search, { target: { value: 'office' } })
     expect(screen.getByText('Errand')).toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: 'hauptstrasse' } })
+    expect(screen.getByText('Errand')).toBeInTheDocument()
+    expect(screen.queryByText('Alpha task')).not.toBeInTheDocument()
 
     fireEvent.change(search, { target: { value: 'standup' } })
     expect(screen.getByText('Review')).toBeInTheDocument()
@@ -783,7 +790,7 @@ describe('TasksPage search and mobile editor', () => {
     expect(screen.queryByRole('dialog', { name: 'Edit Task' })).not.toBeInTheDocument()
   })
 
-  it('opens the full editor from the Edit task button without a list selector or listId', () => {
+  it('opens the full editor from the Edit task button and sends no listId while the list stays', () => {
     visibleLists()
     storeMock.taskState.tasks = [taskFixture({
       id: 'alpha',
@@ -810,7 +817,7 @@ describe('TasksPage search and mobile editor', () => {
     expect(within(dialog).getByLabelText('Task status')).toHaveValue('needs-action')
     expect(within(dialog).getByLabelText('Location')).toHaveValue('Office')
     expect(within(dialog).getByLabelText('URL')).toHaveValue('https://example.invalid/task')
-    expect(within(dialog).queryByRole('button', { name: 'Work' })).not.toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true')
 
     fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Alpha revised' } })
     fireEvent.change(within(dialog).getByLabelText('Start date'), { target: { value: '2027-09-05' } })
@@ -825,6 +832,91 @@ describe('TasksPage search and mobile editor', () => {
     expect(patch).toEqual(expect.objectContaining({ title: 'Alpha revised', status: 'in-process', location: 'Home' }))
     expect(patch.start_ical).toEqual({ kind: 'date', value: '20270905' })
     expect(patch.due_ical).toEqual({ kind: 'date', value: '20270905' })
+  })
+
+  describe('moving a task to another list from the editor', () => {
+    const text = messages.TasksPage
+
+    function openEditor(task: Partial<Task> = {}, others: Task[] = []) {
+      visibleLists()
+      storeMock.taskListState.lists.push(
+        { id: 'shared', name: 'Shared', color: '#3b82f6', visible: true, accessLevel: 0 },
+      )
+      storeMock.taskState.moveTask.mockReset()
+      storeMock.taskState.updateTask.mockClear()
+      storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task', ...task }), ...others]
+      renderWithIntl(<TasksPage />)
+      fireEvent.click(screen.getAllByRole('button', { name: 'Edit task' })[0]!)
+      return screen.getByRole('dialog', { name: 'Edit Task' })
+    }
+
+    const pill = (dialog: HTMLElement, name: string) => within(dialog).getByRole('button', { name })
+
+    function moveTo(dialog: HTMLElement, name: string) {
+      fireEvent.click(pill(dialog, name))
+      fireEvent.click(pill(dialog, 'Save'))
+    }
+
+    it('moves the task together with unsaved edits, waits for the answer, then closes', async () => {
+      const dialog = openEditor()
+      let settle!: (outcome: string) => void
+      storeMock.taskState.moveTask.mockReturnValue(new Promise((resolve) => { settle = resolve }))
+      fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Alpha revised' } })
+      moveTo(dialog, 'Secret')
+
+      expect(storeMock.taskState.moveTask).toHaveBeenCalledWith('alpha', 'secret', { title: 'Alpha revised' })
+      expect(storeMock.taskState.updateTask).not.toHaveBeenCalled()
+      expect(pill(dialog, 'Save')).toBeDisabled()
+      expect(dialog).toBeInTheDocument()
+
+      await act(async () => settle('moved'))
+      expect(screen.queryByRole('dialog', { name: 'Edit Task' })).not.toBeInTheDocument()
+    })
+
+    it('leaves out read-only lists', () => {
+      const dialog = openEditor()
+      expect(within(within(dialog).getByRole('group', { name: text.taskList })).getAllByRole('button').map((b) => b.textContent))
+        .toEqual(['Work', 'Secret'])
+    })
+
+    it.each([
+      ['failed', text.moveFailed],
+      ['offline', text.moveOffline],
+    ])('keeps the draft and the chosen list after a move that ended as %s', async (outcome, message) => {
+      const dialog = openEditor()
+      storeMock.taskState.moveTask.mockResolvedValue(outcome)
+      fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Alpha revised' } })
+      moveTo(dialog, 'Secret')
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(message)
+      expect(within(dialog).getByPlaceholderText('Task title')).toHaveValue('Alpha revised')
+      expect(pill(dialog, 'Secret')).toHaveAttribute('aria-pressed', 'true')
+      expect(pill(dialog, 'Save')).toBeEnabled()
+    })
+
+    it('after an unanswered copy, keeps the draft for the original list and offers no second move', async () => {
+      const dialog = openEditor()
+      storeMock.taskState.moveTask.mockResolvedValue('copy-unknown')
+      fireEvent.change(within(dialog).getByPlaceholderText('Task title'), { target: { value: 'Alpha revised' } })
+      moveTo(dialog, 'Secret')
+
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent(text.moveUnconfirmed)
+      expect(pill(dialog, 'Work')).toHaveAttribute('aria-pressed', 'true')
+      expect(pill(dialog, 'Secret')).toBeDisabled()
+      fireEvent.click(pill(dialog, 'Save'))
+      expect(storeMock.taskState.updateTask).toHaveBeenCalledWith('alpha', { title: 'Alpha revised' })
+      expect(storeMock.taskState.moveTask).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['a subtask', { unknownProperties: ['RELATED-TO;RELTYPE=PARENT:other'] }, []],
+      ['a task with a subtask', {}, [taskFixture({ id: 'child', title: 'Child', due_date: null, priority: 'low', unknownProperties: ['RELATED-TO:alpha'] })]],
+    ] as [string, Partial<Task>, Task[]][])('says why %s stays in its list', (_name, task, others) => {
+      const dialog = openEditor({ priority: 'urgent', ...task }, others)
+      expect(within(dialog).getByPlaceholderText('Task title')).toHaveValue('Alpha task')
+      expect(pill(dialog, 'Secret')).toBeDisabled()
+      expect(within(dialog).getByText(text.moveLinked)).toBeInTheDocument()
+    })
   })
 
   it('still sends listId from the create dialog', async () => {
@@ -1150,6 +1242,28 @@ describe('TasksPage mobile metadata line and dialog reachability', () => {
     fireEvent.click(title)
     expect(screen.getByPlaceholderText('Add a description...')).toBeInTheDocument()
     expect(within(titleColumn).queryByText('Urgent')).not.toBeInTheDocument()
+  })
+
+  it('shows no priority for a task without one, and saves one only when it is chosen', () => {
+    visibleLists()
+    storeMock.taskState.updateTask.mockReset()
+    storeMock.taskState.tasks = [taskFixture({ id: 'alpha', title: 'Alpha task', priority: undefined })]
+    renderWithIntl(<TasksPage />)
+    expect(screen.queryByText('Medium')).not.toBeInTheDocument()
+
+    // The dialog starts with no priority selected, and saving another field leaves it unset.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit task' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Edit Task' }))
+    const [low, medium] = ['Low', 'Medium'].map((name) => dialog.getByRole('button', { name }))
+    expect(medium!.className).toBe(low!.className)
+    fireEvent.change(dialog.getByPlaceholderText('Task title'), { target: { value: 'Beta task' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    expect(storeMock.taskState.updateTask.mock.calls).toEqual([['alpha', { title: 'Beta task' }]])
+
+    fireEvent.click(screen.getByText('Alpha task'))
+    fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Medium' }))
+    expect(storeMock.taskState.updateTask).toHaveBeenLastCalledWith('alpha', { priority: 'medium' })
   })
 
   it('scrolls the TaskDialog body with an ordinary constrained div around the pending-safe fieldset', () => {

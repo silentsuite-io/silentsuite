@@ -15,6 +15,7 @@ from etebase_server.fastapi.test_stoken_commit_order import _wait_for_second_wri
 
 from . import control, dav_store, pairing
 from .models import Grant, Pairing
+from .service import ShareError
 from .test_pairing import (
     BASE,
     ORIGIN,
@@ -38,6 +39,10 @@ pytestmark = [pytest.mark.postgres_only, pytest.mark.django_db(transaction=True)
 
 
 def race(client, first, second):
+    # FastAPI builds included routes on the first request, without a lock. Two threads
+    # doing that at once can see a partial table and get its 404 before the handler runs.
+    # A server process routes on one thread, so build the table before racing.
+    assert client.get("/unrouted").status_code == 404
     barrier = Barrier(2)
 
     def run(operation):
@@ -75,9 +80,37 @@ def test_last_slot_across_workers(client, owner, scope, dimension, limit):
         return poll(other, {"pollSecret": "x" * 43})
 
     results = race(client, send, send)
-    expected = {"pair_start": 201, "pair_review": 404, "pair_poll": 410}[scope]
-    assert sorted(result.status_code for result in results) == [expected, 429]
-    assert events.filter(scope=scope).count() == limit
+    # The code tells an admitted lookup (not_found) from an unrouted request, which is also a 404.
+    expected = {
+        "pair_start": (201, ""), "pair_review": (404, "not_found"), "pair_poll": (410, "invalid_or_expired"),
+    }[scope]
+    outcomes = sorted((result.status_code, result.json().get("code", "")) for result in results)
+    assert (outcomes, events.filter(scope=scope).count()) == ([expected, (429, "rate_limited")], limit)
+
+
+def test_last_global_review_waits_for_the_admission_before_it(owner):
+    events = native.MfaRateLimitEvent.objects
+    now = timezone.now()
+    events.bulk_create([native.MfaRateLimitEvent(scope=pairing.REVIEW, created_at=now) for _ in range(599)])
+    first_ready, second_ready, release = Queue(), Queue(), Event()
+
+    def admit():
+        return pairing.admit(pairing.REVIEW, "192.0.2.1", owner[0])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        # The first admission has recorded its event but not committed it.
+        first = pool.submit(_write, admit, first_ready, release=release)
+        try:
+            first_pid = first_ready.get(timeout=10)
+            second = pool.submit(_write, admit, second_ready)
+            assert _wait_for_second_writer(first_pid, second_ready.get(timeout=10), second)
+        finally:
+            release.set()
+        first.result(timeout=10)
+        with pytest.raises(ShareError) as refused:
+            second.result(timeout=10)
+    assert (refused.value.status, refused.value.code) == (429, "rate_limited")
+    assert events.filter(scope=pairing.REVIEW).count() == 600
 
 
 @pytest.mark.parametrize("deny", [False, True])

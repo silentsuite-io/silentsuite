@@ -310,7 +310,8 @@ export class SyncEngine {
     let success: PollResult = false;
     try {
       success = await this.syncAll(scheduled);
-      if (!this.isDestroyed && !this.paused) {
+      // A poll can end after pause(). Its outcome still counts; schedulePoll() waits for resume().
+      if (!this.isDestroyed) {
         if (success === 'deferred') this.setStatus(this.settledStatus, true);
         else {
           this.lastPollAt = Date.now();
@@ -786,8 +787,9 @@ export class SyncEngine {
   }
 
   private handleSyncError(): void {
-    if (this.isDestroyed || this.paused) return;
+    if (this.isDestroyed) return;
     this.setStatus('error');
+    if (this.paused) return;
 
     // Replace the normal poll with exponential backoff after a manual failure.
     if (this.pollTimer !== null) {

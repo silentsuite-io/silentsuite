@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
 
 // Static contract for the StartOS package (self-host/startos) and its non-publishing CI
 // candidate. Nothing here starts containers or StartOS; CI's smoke run does the former.
@@ -258,10 +259,11 @@ describe('StartOS package runtime wiring', () => {
   })
 
   it('reuses the Umbrel bootstrap scripts with only the loopback database host changed', () => {
-    const umbrel = 'self-host/umbrel/silentsuite/data/bootstrap'
-    expect(read('self-host/startos/assets/bootstrap/server-start.sh')).toBe(read(`${umbrel}/server-start.sh`))
+    const { services } = parse(read('self-host/umbrel/silentsuite/docker-compose.yml'))
+    const umbrel = (service: string) => services[service].entrypoint[2].replaceAll('$$', '$')
+    expect(read('self-host/startos/assets/bootstrap/server-start.sh')).toBe(umbrel('server'))
     expect(read('self-host/startos/assets/bootstrap/init.sh')).toBe(
-      read(`${umbrel}/init.sh`).replace('host = silentsuite_postgres_1', 'host = 127.0.0.1'),
+      umbrel('init').replace('host = silentsuite_postgres_1', 'host = 127.0.0.1'),
     )
   })
 

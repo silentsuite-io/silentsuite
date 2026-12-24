@@ -25,6 +25,8 @@ pub(crate) struct View {
     pub(crate) unconfirmed: Vec<UnconfirmedSave>,
     /// By their Etebase UID.
     pub(crate) calendars: BTreeMap<String, CalendarView>,
+    /// Calendars with changes that are not here yet. `None` before the first list of calendars.
+    pub(crate) behind: Option<BTreeSet<String>>,
 }
 
 #[derive(Default)]
@@ -54,6 +56,7 @@ impl Default for View {
             },
             unconfirmed: Vec::new(),
             calendars: BTreeMap::new(),
+            behind: None,
         }
     }
 }
@@ -89,7 +92,18 @@ impl View {
         match self.calendars.get(calendar_id) {
             Some(calendar) if calendar.can_write => Ok(()),
             Some(_) => Err(CoreError::ReadOnly),
-            None => Err(CoreError::NotFound),
+            None => Err(self.absent(calendar_id)),
+        }
+    }
+
+    /// The error for a calendar or an event that is not here. Apps take `NotFound` as deleted, so
+    /// they must not get it for something that was only not read yet.
+    pub(crate) fn absent(&self, calendar_id: &str) -> CoreError {
+        match &self.behind {
+            Some(behind) if !behind.contains(calendar_id) => CoreError::NotFound,
+            _ => CoreError::ServerUnreachable {
+                detail: "the calendars were not read yet".to_owned(),
+            },
         }
     }
 
@@ -170,12 +184,11 @@ impl View {
     ) -> Result<EventDetails> {
         self.require_account()?;
         let (calendar_id, item, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
-        let calendar = self.calendars.get(calendar_id).ok_or(CoreError::NotFound)?;
-        let stored = calendar.events.get(item).ok_or(CoreError::NotFound)?;
-        let occurrence = stored
-            .event
-            .occurrence(key, device)
-            .ok_or(CoreError::NotFound)?;
+        let absent = || self.absent(calendar_id);
+        let calendar = self.calendars.get(calendar_id).ok_or_else(absent)?;
+        let stored = calendar.events.get(item).ok_or_else(absent)?;
+        let occurrence = stored.event.occurrence(key, device);
+        let occurrence = occurrence.ok_or_else(absent)?;
         Ok(EventDetails {
             occurrence_id: occurrence_id.to_owned(),
             revision: stored.revision.clone(),
@@ -249,6 +262,7 @@ mod tests {
                 .enumerate()
                 .map(|(index, calendar)| (format!("calendar{index}"), calendar))
                 .collect(),
+            behind: Some(BTreeSet::new()),
             ..View::default()
         }
     }
@@ -323,6 +337,30 @@ mod tests {
             let details = view.event_details(unknown, &TimeZone::UTC);
             assert_eq!(details, Err(CoreError::NotFound), "{unknown}");
         }
+    }
+
+    #[test]
+    fn an_event_is_only_missing_once_its_calendar_was_read() {
+        let lunch = ["SUMMARY:Lunch\nDTSTART:20260602T100000Z\nDTEND:20260602T110000Z"];
+        let calendars = vec![calendar("Home", "", &lunch), calendar("Work", "", &[])];
+        let mut view = view(AccountAccess::ReadWrite, calendars);
+        let unknown = ["calendar0/item9", "calendar1/item0", "calendar9/item0"];
+        let is_missing = |view: &View, id: &str| match view.event_details(id, &TimeZone::UTC) {
+            Err(CoreError::NotFound) => true,
+            Err(CoreError::ServerUnreachable { .. }) => false,
+            other => panic!("{other:?}"),
+        };
+        let missing = |view: &View| unknown.map(|id| is_missing(view, id));
+
+        view.behind = None;
+        assert_eq!(missing(&view), [false; 3]);
+        // What is here already can be opened.
+        view.behind = Some(["calendar0".to_owned()].into());
+        let known = view.event_details("calendar0/item0", &TimeZone::UTC);
+        assert!(known.is_ok());
+        assert_eq!(missing(&view), [false, true, true]);
+        view.behind = Some(BTreeSet::new());
+        assert_eq!(missing(&view), [true; 3]);
     }
 
     #[test]

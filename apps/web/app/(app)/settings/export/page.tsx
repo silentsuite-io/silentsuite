@@ -189,7 +189,9 @@ function serializeContacts(contacts: Contact[]) {
 function reportSkipped(label: string, skipped: number) {
   if (skipped > 0) {
     showWarningToast(
-      `${skipped} ${label}${skipped === 1 ? '' : 's'} were skipped because they couldn't be serialized.`,
+      skipped === 1
+        ? `1 ${label} was skipped because it couldn't be serialized.`
+        : `${skipped} ${label}s were skipped because they couldn't be serialized.`,
       { stay: true },
     )
   }

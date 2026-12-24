@@ -3,10 +3,10 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { Check, Download, Mail, Share2 } from 'lucide-react'
-import { buildInvitationIcs, type InvitationIcsInput } from '@silentsuite/core'
+import { assertInvitationSendable, buildInvitationIcs, MAX_INVITATION_GUESTS, type InvitationIcsInput } from '@silentsuite/core'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
 import { createAuthenticatedPaymentFetch } from '@/app/lib/authenticated-payment-fetch'
-import { readEventInvitationExperiment } from '@/app/lib/event-invitations/access'
+import { currentInvitationAccess, readEventInvitationExperiment, useInvitationAccess } from '@/app/lib/event-invitations/access'
 import { canShareFile, composeHref, downloadInvitation, invitationFile, shareInvitation } from '@/app/lib/event-invitations/device'
 import { hostedEventFields, sendHostedBatch, type HostedOutcome } from '@/app/lib/event-invitations/hosted'
 import type { PreparedInvitations } from '@/app/lib/event-invitations/prepare'
@@ -30,19 +30,33 @@ interface InvitationSendPanelProps {
 }
 
 /** Shown only after the change was acknowledged by the server: who gets what, and how. */
-export function InvitationSendPanel({ plan, hosted: hostedAvailable, device, epoch, onDone }: InvitationSendPanelProps) {
+export function InvitationSendPanel({ plan, hosted: hostedAvailable, device: deviceAvailable, epoch, onDone }: InvitationSendPanelProps) {
   const t = useTranslations('EventInvitations')
   const locale = useLocale()
-  // A series the hosted service cannot express (an unusual repeat rule) is offered only by email app.
-  const hosted = useMemo(() => hostedAvailable && plan.deliveries.every((d) => {
-    try {
-      hostedEventFields(d.build(false))
-      return true
-    } catch {
-      return false
-    }
-  }), [hostedAvailable, plan])
-  const [method, setMethod] = useState<Method>(hosted ? 'hosted' : 'device')
+  // Premium or the switch can end while this is open: the controls go with it.
+  const access = useInvitationAccess()
+  // A series the hosted service cannot express (an unusual repeat rule) is offered only by email
+  // app, and one no invitation file can carry by neither.
+  const sendable = useMemo(() => {
+    const every = (check: (input: InvitationIcsInput) => unknown) => plan.deliveries.every((d) => {
+      try {
+        check(d.build(false))
+        return true
+      } catch {
+        return false
+      }
+    })
+    return { hosted: every(hostedEventFields), device: every(assertInvitationSendable) }
+  }, [plan])
+  const hosted = hostedAvailable && sendable.hosted && access.kind === 'on' && access.hosted
+  const device = deviceAvailable && sendable.device && access.kind === 'on' && access.device
+  const [chosen, setMethod] = useState<Method>(hosted ? 'hosted' : 'device')
+  const method: Method = !hosted ? 'device' : !device ? 'hosted' : chosen
+  /** Asked again on every action: the same account, still allowed to send this way. */
+  const mayUse = (way: Method) => {
+    const now = currentInvitationAccess()
+    return getAccountEpoch() === epoch && now.kind === 'on' && now[way]
+  }
   const [includeDescription, setIncludeDescription] = useState(false)
   const [status, setStatus] = useState<Record<string, Status>>(() => Object.fromEntries(plan.deliveries.map((d) => [d.id, 'idle'])))
   // A message, once built, stays exactly as it was for every retry (same request ID, same content).
@@ -62,9 +76,10 @@ export function InvitationSendPanel({ plan, hosted: hostedAvailable, device, epo
   }
 
   const sendHosted = async (ids: string[]) => {
-    if (ids.length === 0 || getAccountEpoch() !== epoch) return
+    if (ids.length === 0 || !mayUse('hosted')) return
     setStatus((s) => ({ ...s, ...Object.fromEntries(ids.map((id) => [id, 'sending'])) }))
-    // One request per method and identical event fields (at most ten recipients each).
+    // One request per method and identical event fields, at most ten recipients each: cancelling a
+    // series also tells the guests of its single dates, which can be more.
     const batches = new Map<string, { input: InvitationIcsInput; ids: string[] }>()
     for (const id of ids) {
       const input = messageFor(id)
@@ -76,7 +91,17 @@ export function InvitationSendPanel({ plan, hosted: hostedAvailable, device, epo
     }
     const fetcher = createAuthenticatedPaymentFetch(account, epoch, readEventInvitationExperiment)
     const language = ['en', 'it', 'de'].includes(locale) ? locale : 'en'
-    for (const { input, ids: batchIds } of batches.values()) {
+    const requests = [...batches.values()].flatMap(({ input, ids: all }) =>
+      Array.from({ length: Math.ceil(all.length / MAX_INVITATION_GUESTS) }, (_, i) => (
+        { input, ids: all.slice(i * MAX_INVITATION_GUESTS, (i + 1) * MAX_INVITATION_GUESTS) }
+      )))
+    for (const { input, ids: batchIds } of requests) {
+      if (getAccountEpoch() !== epoch) return
+      if (!mayUse('hosted')) {
+        // Not sent, and it can be tried again should access return.
+        setStatus((s) => ({ ...s, ...Object.fromEntries(batchIds.map((id) => [id, 'failed'])) }))
+        continue
+      }
       const outcomes = await sendHostedBatch(fetcher, {
         method: input.method,
         locale: language,
@@ -90,6 +115,7 @@ export function InvitationSendPanel({ plan, hosted: hostedAvailable, device, epo
   }
 
   const handOver = async (id: string, share: boolean) => {
+    if (!mayUse('device')) return
     const input = messageFor(id)
     const file = invitationFile(buildInvitationIcs(input), input.method)
     if (share) {
@@ -112,8 +138,8 @@ export function InvitationSendPanel({ plan, hosted: hostedAvailable, device, epo
 
   const pending = plan.deliveries.filter((d) => status[d.id] === 'idle').map((d) => d.id)
 
-  // Neither way is open (the hosted service is unavailable or cannot carry this event, and the
-  // app may not hand files to a mail app): say so, and never fall back to device controls.
+  // Neither way is open (access ended, the event cannot be carried, or the hosted service is
+  // unavailable and the app may not hand files to a mail app): say so, and offer no controls.
   if (!hosted && !device) {
     return (
       <section className="space-y-4" aria-labelledby="invitation-send-title" data-testid="invitation-send">

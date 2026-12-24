@@ -85,6 +85,22 @@ def _dav_token_lock(collection_id):
         return _dav_token_locks.setdefault(collection_id, threading.Lock())
 
 
+def collection_counts(etesync):
+    """The dashboard's collection counts for one account, from its local cache."""
+    collections = {"calendars": 0, "contacts": 0, "tasks": 0}
+    for col in etesync.list():
+        # Count what DAV discovery lists: a turned-off Birthdays calendar is hidden.
+        if birthdays.is_retired_birthdays_collection(col.col):
+            continue
+        if col.col_type == "etebase.vevent":
+            collections["calendars"] += 1
+        elif col.col_type == "etebase.vcard":
+            collections["contacts"] += 1
+        elif col.col_type == "etebase.vtodo":
+            collections["tasks"] += 1
+    return collections
+
+
 class SyncThread(threading.Thread):
     """Background thread that periodically syncs with the Etebase server."""
 
@@ -481,19 +497,8 @@ class SyncThread(threading.Thread):
                         status = self._generation_status_snapshot(self._generation_statuses[generation])
                     if not self._stop_sync.is_set() and status["state"] != "timed_out":
                         stage = "collection_sync"
-                        collections = {"calendars": 0, "contacts": 0, "tasks": 0}
-                        for col in etesync.list():
-                            # Count what DAV discovery lists: a turned-off Birthdays calendar is hidden.
-                            if birthdays.is_retired_birthdays_collection(col.col):
-                                continue
-                            if col.col_type == "etebase.vevent":
-                                collections["calendars"] += 1
-                            elif col.col_type == "etebase.vcard":
-                                collections["contacts"] += 1
-                            elif col.col_type == "etebase.vtodo":
-                                collections["tasks"] += 1
+                        successful_collections = collection_counts(etesync)
                         state = "succeeded"
-                        successful_collections = collections
             except SessionSuperseded as exc:
                 error_code = bounded_exception_class(exc)
             except Exception as exc:
@@ -1553,7 +1558,10 @@ class Collection(BaseCollection):
         return self._readable_items(hrefs)
 
     def get_all(self):
-        return (item for _href, item in self._readable_items(self._list()))
+        # Listing and reading are separate cache reads, so a sync can apply a
+        # deletion in between. Such an item is gone: leave it out, because
+        # Radicale fails the whole request on a listed None.
+        return (item for _href, item in self._readable_items(self._list()) if item is not None)
 
     def has_uid(self, uid):
         if self.external is not None:
@@ -2052,8 +2060,7 @@ class Storage(BaseStorage):
                     raise
                 yield child
         elif len(attributes) == 2:
-            for _href, item in collection._readable_items(collection._list()):
-                yield item
+            yield from collection.get_all()
         elif len(attributes) > 2:
             raise RuntimeError(
                 "Found more than one attribute. Shouldn't happen"

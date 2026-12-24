@@ -597,17 +597,21 @@ describe('edge cases', () => {
     expect(task.updated_at.getTime()).toBeLessThanOrEqual(after);
   });
 
-  it('defaults priority to medium when PRIORITY is missing', () => {
+  it.each([[[]], [['PRIORITY:0']]])('keeps a task without a priority unset when it is completed (%j)', (priority) => {
     const ical = [
       'BEGIN:VTODO',
       'UID:no-priority',
       'SUMMARY:No priority set',
+      ...priority,
       'STATUS:NEEDS-ACTION',
       'END:VTODO',
     ].join('\r\n');
 
     const task = fromVTodo(ical);
-    expect(task.priority).toBe('medium');
+    expect(task.priority).toBeUndefined();
+    const saved = toVTodo({ ...task, completed: true });
+    expect(saved).toContain('STATUS:COMPLETED');
+    expect(saved).not.toContain('PRIORITY');
   });
 
   it('handles missing SUMMARY', () => {

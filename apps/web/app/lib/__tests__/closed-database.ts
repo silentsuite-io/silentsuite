@@ -137,6 +137,19 @@ async function storedCacheRows(store: 'items' | 'meta' | 'crypto' | 'collections
 }
 
 export const storedCacheItems = () => storedCacheRows('items')
+export const storedCacheKeys = () => storedCacheRows('crypto')
+
+/** Another tab's session end clears the local cache, its key included; this tab's memory stays. */
+export async function anotherTabClearsCache(): Promise<void> {
+  const db = await openLocalCache()
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(['items', 'meta', 'crypto'], 'readwrite')
+    for (const store of Array.from(tx.objectStoreNames)) tx.objectStore(store).clear()
+    tx.oncomplete = () => resolve()
+    tx.onabort = () => reject(tx.error)
+  })
+  db.close()
+}
 
 /**
  * `account` signed in in another tab before this tab saves: the local cache, which must exist, holds

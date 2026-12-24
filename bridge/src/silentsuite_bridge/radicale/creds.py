@@ -17,7 +17,7 @@ import threading
 from copy import deepcopy
 from functools import wraps
 
-from .. import config
+from .. import config, session_key
 
 logger = logging.getLogger("silentsuite-bridge.creds")
 CREDENTIALS_LOCK = threading.RLock()
@@ -186,7 +186,7 @@ class Credentials:
         return config.ETEBASE_STARTUP_SERVER_URL if server_url is None else server_url
 
     def get_etebase(self, username):
-        """Get stored Etebase session for a user."""
+        """Get stored Etebase session for a user, as saved (see session_key.unseal)."""
         users = self.content.get("users", {})
         if username not in users:
             return None
@@ -201,7 +201,9 @@ class Credentials:
         users = self.content.setdefault("users", {})
         if username not in users:
             users[username] = {}
-        users[username]["storedSession"] = stored_session
+        users[username]["storedSession"] = session_key.protect(
+            stored_session, self.filename, username, replaced=users[username].get("storedSession"),
+        )
         users[username]["serverUrl"] = server_url
         users[username]["reportGeneration"] = secrets.token_hex(16)
         # A new sign-in is a new binding; a renewal (update_session) keeps it.
@@ -209,7 +211,7 @@ class Credentials:
         self._set_refresh_token(users[username], refresh_token)
 
     def get_refresh_token(self, username):
-        """The refresh grant saved with the user's session, or None."""
+        """The refresh grant saved with the user's session, as saved (see session_key.unseal), or None."""
         value = self.content.get("users", {}).get(username, {}).get("refreshToken")
         return value if isinstance(value, str) and value else None
 
@@ -221,7 +223,7 @@ class Credentials:
         """
         user = self.content["users"][username]
         user["sessionBinding"] = self.session_binding(username)
-        user["storedSession"] = stored_session
+        user["storedSession"] = session_key.seal_like(stored_session, user["storedSession"])
         self._set_refresh_token(user, refresh_token)
 
     def session_binding(self, username):
@@ -240,7 +242,7 @@ class Credentials:
     @staticmethod
     def _set_refresh_token(user, refresh_token):
         if refresh_token:
-            user["refreshToken"] = refresh_token
+            user["refreshToken"] = session_key.seal_like(refresh_token, user["storedSession"], session_key.GRANT)
         else:
             user.pop("refreshToken", None)
 

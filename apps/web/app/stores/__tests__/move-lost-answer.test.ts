@@ -3,13 +3,14 @@
 // node like the web744 suites.
 import 'fake-indexeddb/auto'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { _resetForTests as resetOfflineQueue, getAll, holdQueueForSessionEnd, insertIfNoOutstanding, onEnqueue, replay, type EnqueuedEntry, type QueueEntry } from '@/app/lib/offline-queue'
+import { _resetForTests as resetOfflineQueue, _setEncryptedQueuePersistenceAvailableForTests, getAll, holdQueueForSessionEnd, insertIfNoOutstanding, onEnqueue, replay, type EnqueuedEntry, type QueueEntry } from '@/app/lib/offline-queue'
 import { isOfflineToastQuietFor } from '@/app/lib/offline-save-notice'
 import { _resetForTests as resetDataCache } from '@/app/lib/data-cache'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { failCommits } from '@/app/lib/__tests__/idb-commit-failure'
 import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
-import { serializeCalendarEvent, type CalendarEvent } from '@silentsuite/core'
+import { deserializeTask, serializeCalendarEvent, type CalendarEvent } from '@silentsuite/core'
 import { bindNoteContactLinkSync } from '@/app/lib/note-contact-links/trigger'
 
 // Set before any module reads it (the sync store captures it at load); restored after the file.
@@ -34,6 +35,8 @@ import { markNoteObligation, resetNoteLifecycle, useNoteStore } from '../use-not
 import { useNotebookStore } from '../use-notebook-store'
 import { useCalendarStore } from '../use-calendar-store'
 import { useSyncStore } from '../use-sync-store'
+import { useTaskStore } from '../use-task-store'
+import { useTaskListStore } from '../use-task-list-store'
 import { useAuthStore } from '../use-auth-store'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import {
@@ -171,6 +174,7 @@ describe('a move whose answer is lost keeps the copy', () => {
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
     useNoteStore.setState({ notes: [] })
     useCalendarStore.setState({ events: [] })
+    useTaskStore.setState({ tasks: [] })
     useBirthdayMarkerStore.setState({ snapshot: null } as any)
   })
 
@@ -1212,6 +1216,215 @@ describe('a move whose answer is lost keeps the copy', () => {
 
       expect(statuses).toEqual([])
       expect(await serverState(account, source, item.uid)).toBe(content)
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+  })
+
+  describe('task moves', () => {
+    const TASK_MOVE_UNCONFIRMED = 'Move not confirmed: the task may be in both task lists. Check after the next sync.'
+    // A repeating task with a reminder and a property this app does not know.
+    const CONTENT = [
+      'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Other app//EN',
+      'BEGIN:VTODO', 'UID:vtodo-move', 'SUMMARY:Water plants', 'STATUS:NEEDS-ACTION',
+      'DTSTART;VALUE=DATE:20260601', 'DUE;VALUE=DATE:20260601', 'RRULE:FREQ=WEEKLY', 'X-OTHER-APP:kept',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Water plants', 'TRIGGER:-PT15M', 'END:VALARM',
+      'END:VTODO', 'END:VCALENDAR',
+    ].join('\r\n')
+
+    async function shownTask() {
+      const { account } = await makeSavedNote('unused', '')
+      const collectionManager = account.getCollectionManager()
+      const source = await collectionManager.create('etebase.vtodo', { name: 'Home', mtime: 1 }, '')
+      source.encryptedCollection.__markSaved()
+      const target = await collectionManager.create('etebase.vtodo', { name: 'Work', mtime: 1 }, '')
+      target.encryptedCollection.__markSaved()
+      const item = await collectionManager.getItemManager(source).create({ mtime: 1 }, CONTENT)
+      item.encryptedItem.__markSaved()
+      server.seed(source, [item])
+      server.seed(target, [])
+      useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
+      useEtebaseStore.setState({
+        account,
+        accountFingerprint: FINGERPRINT,
+        collections: { calendar: [], tasks: [source, target], contacts: [], notes: [], preferences: [] },
+        itemCache: new Map([[item.uid, item]]),
+        itemTypeMap: new Map([[item.uid, 'tasks']]),
+        itemCollectionMap: new Map([[item.uid, source.uid]]),
+        domainLoadState: { calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: 'loaded', preferences: 'unknown' },
+        isInitialized: true,
+        syncEngine: null,
+      } as any)
+      useTaskListStore.setState({ lists: [source, target].map((list, index) => (
+        { id: list.uid, name: `List ${index}`, color: '#fff', visible: true, accessLevel: 2 })) })
+      useTaskStore.setState({ tasks: [{ ...deserializeTask(CONTENT), id: item.uid, listId: source.uid }] })
+      return { account, source, target, item }
+    }
+
+    const move = (item: any, target: any, patch?: { title: string }) => useTaskStore.getState().moveTask(item.uid, target.uid, patch)
+
+    /** Nothing moved: the original is as it was, and the target holds no live copy. */
+    async function expectUnmoved({ account, source, target, item }: Awaited<ReturnType<typeof shownTask>>, content = CONTENT) {
+      expect(await serverState(account, source, item.uid)).toBe(content)
+      expect(await liveTexts(account, target)).toEqual([])
+      expect(useTaskStore.getState().tasks.map((task) => [task.id, task.listId])).toEqual([[item.uid, source.uid]])
+    }
+
+    it('moves a repeating task with its reminder and unknown fields unchanged', async () => {
+      const { account, source, target, item } = await shownTask()
+
+      expect(await move(item, target)).toBe('moved')
+
+      expect(await liveTexts(account, target)).toEqual([CONTENT])
+      expect(await serverState(account, source, item.uid)).toBe('deleted')
+      const [copy] = await liveItems(account, target)
+      expect(useTaskStore.getState().tasks.map((task) => [task.id, task.uid, task.listId])).toEqual([[copy.uid, 'vtodo-move', target.uid]])
+      expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+    })
+
+    it('moves the task together with edits made in the editor', async () => {
+      const { account, target, item } = await shownTask()
+
+      expect(await move(item, target, { title: 'Water all plants' })).toBe('moved')
+
+      const [text] = await liveTexts(account, target)
+      expect(text).toContain('SUMMARY:Water all plants')
+      for (const line of ['RRULE:FREQ=WEEKLY', 'X-OTHER-APP:kept', 'TRIGGER:-PT15M', 'UID:vtodo-move']) expect(text).toContain(line)
+      expect(useTaskStore.getState().tasks[0]?.title).toBe('Water all plants')
+    })
+
+    it('keeps the task in its list when the copy is refused', async () => {
+      const shown = await shownTask()
+      answerFirstWrite(shown.target, 403, false)
+
+      expect(await move(shown.item, shown.target)).toBe('failed')
+      answerNormally()
+
+      await expectUnmoved(shown)
+    })
+
+    it.each([[502, true], ['network', true], ['network', false]] as const)('says so when the copy is answered with %s (applied: %s), and keeps the original', async (answer, applied) => {
+      const { account, source, target, item } = await shownTask()
+      answerFirstWrite(target, answer, applied)
+
+      expect(await move(item, target)).toBe('copy-unknown')
+      answerNormally()
+
+      expect(await serverState(account, source, item.uid)).toBe(CONTENT)
+      expect(await liveTexts(account, target)).toEqual(applied ? [CONTENT] : [])
+      expect(useTaskStore.getState().tasks.map((task) => task.id)).toEqual([item.uid])
+    })
+
+    it('takes the copy back when the delete of the original is refused', async () => {
+      const shown = await shownTask()
+      answerFirstWrite(shown.source, 403, false)
+
+      expect(await move(shown.item, shown.target)).toBe('failed')
+      answerNormally()
+
+      await expectUnmoved(shown)
+      expect(await getAll(queueGuard())).toEqual([])
+    })
+
+    it.each([true, false])('finishes the move when the delete of the original gets no answer (applied: %s)', async (applied) => {
+      const { account, source, target, item } = await shownTask()
+      answerFirstWrite(source, 502, applied)
+
+      expect(await move(item, target)).toBe('moved')
+      answerNormally()
+      await startedReplay()
+
+      expect(await liveTexts(account, target)).toEqual([CONTENT])
+      expect(await serverState(account, source, item.uid)).toBe('deleted')
+      expect(useTaskStore.getState().tasks.map((task) => task.listId)).toEqual([target.uid])
+    })
+
+    it('keeps both and says so when the unanswered delete cannot be queued', async () => {
+      const { account, source, target, item } = await shownTask()
+      answerFirstWrite(source, 502, false)
+      const disk = failCommits('QuotaExceededError', { storeName: 'mutations' })
+      onTestFinished(() => disk.restore())
+
+      expect(await move(item, target)).toBe('kept-both')
+      answerNormally()
+
+      expect(await liveTexts(account, target)).toEqual([CONTENT])
+      expect(await serverState(account, source, item.uid)).toBe(CONTENT)
+      expect(toastMock.showErrorToast).toHaveBeenCalledWith(TASK_MOVE_UNCONFIRMED, { stay: true })
+    })
+
+    it('does not move an original another device changed', async () => {
+      const shown = await shownTask()
+      const changed = CONTENT.replace('Water plants', 'Water the garden')
+      await peerWrites(shown.account, shown.source, shown.item, changed)
+
+      expect(await move(shown.item, shown.target)).toBe('failed')
+
+      await expectUnmoved(shown, changed)
+    })
+
+    it('sends nothing while an edit of the task is not saved yet', async () => {
+      const shown = await shownTask()
+      const writes = recordWrites(shown.target)
+      useTaskStore.setState((state) => ({ tasks: state.tasks.map((task) => ({ ...task, completed: true, status: 'completed' as const })) }))
+      expect(await move(shown.item, shown.target)).toBe('failed')
+
+      useTaskStore.setState({ tasks: [{ ...deserializeTask(CONTENT), id: shown.item.uid, listId: shown.source.uid }] })
+      _setEncryptedQueuePersistenceAvailableForTests(true)
+      onTestFinished(() => _setEncryptedQueuePersistenceAvailableForTests(false))
+      await insertIfNoOutstanding({ type: 'update', collectionType: 'tasks', collectionUid: shown.source.uid, itemUid: shown.item.uid, content: CONTENT }, queueGuard())
+      expect(await move(shown.item, shown.target)).toBe('failed')
+
+      expect(writes).toEqual([])
+      await expectUnmoved(shown)
+    })
+
+    it('sends nothing to or from a read-only list, or to a paused one', async () => {
+      const shown = await shownTask()
+      const writes = recordWrites(shown.target)
+      const { lists } = useTaskListStore.getState()
+      for (const readOnly of [0, 1]) {
+        useTaskListStore.setState({ lists: lists.map((list, index) => (index === readOnly ? { ...list, accessLevel: 0 } : list)) })
+        expect(await move(shown.item, shown.target)).toBe('failed')
+      }
+      useTaskListStore.setState({ lists })
+      const { hostedPlan } = useAuthStore.getState()
+      useAuthStore.setState({ hostedPlan: 'free' } as any)
+      useFreeSelection.setState({ epoch: getAccountEpoch(), notes: null, usage: {
+        revision: 1, storagePercent: 0, editableCollections: [shown.source.uid],
+        ownedCollections: [shown.source.uid, shown.target.uid], incomingCollections: [],
+      } })
+      onTestFinished(() => {
+        useAuthStore.setState({ hostedPlan } as any)
+        useFreeSelection.setState({ epoch: -1, usage: null, notes: null })
+      })
+      expect(await move(shown.item, shown.target)).toBe('failed')
+
+      expect(writes).toEqual([])
+      await expectUnmoved(shown)
+    })
+
+    it('does not move a task that has a subtask, or the subtask', async () => {
+      const shown = await shownTask()
+      const [parent] = useTaskStore.getState().tasks
+      const child = { ...parent!, id: 'child-item', uid: 'vtodo-child', unknownProperties: ['RELATED-TO;RELTYPE=PARENT:vtodo-move'] }
+      useTaskStore.setState({ tasks: [parent!, child] })
+
+      expect(await move(shown.item, shown.target)).toBe('linked')
+      expect(await useTaskStore.getState().moveTask('child-item', shown.target.uid)).toBe('linked')
+
+      useTaskStore.setState({ tasks: [parent!] })
+      await expectUnmoved(shown)
+    })
+
+    it('sends and queues nothing while the browser is offline', async () => {
+      const shown = await shownTask()
+      const online = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine')!
+      Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, get: () => false })
+      onTestFinished(() => { Object.defineProperty(globalThis.navigator, 'onLine', online) })
+
+      expect(await move(shown.item, shown.target)).toBe('offline')
+
+      await expectUnmoved(shown)
       expect(await getAll(queueGuard())).toEqual([])
     })
   })

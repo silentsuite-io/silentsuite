@@ -1273,9 +1273,14 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         val reminderShown = taskReminder && !reminderHidden
         findViewById<View>(R.id.dashboard_task_reminder_dismiss).visibility =
             if (reminderShown) View.VISIBLE else View.GONE
-        // The headline carries the explanation while it shows the reminder, so the Tasks row keeps
-        // only its status instead of repeating the same sentence.
-        findViewById<View>(R.id.taskdav_status_detail).visibility = if (reminderShown) View.GONE else View.VISIBLE
+        val latest = latestMeaningfulResult(headlineServices.map { it.status })
+        val current = presentAccountDashboard(aggregate, latest?.timestamp)
+        val held = heldServiceIndex(current, headlineServices.map { it.networkBlockers.isNotEmpty() })
+            ?.let(headlineServices::get)
+        val overall = if (held == null) current else current.heldByNetwork()
+        // While the headline carries the explanation, the Tasks row keeps only its status instead of
+        // repeating the same sentence.
+        findViewById<View>(R.id.taskdav_status_detail).visibility = if (overall.explainsTaskApp) View.GONE else View.VISIBLE
         // An all-success headline would imply Tasks sync too, so the headline is omitted instead.
         if (headlineServices.size < services.size && aggregate.state == AccountDashboardState.SUCCESS) {
             row.visibility = View.GONE
@@ -1284,9 +1289,8 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         }
         row.visibility = View.VISIBLE
 
-        val latest = latestMeaningfulResult(headlineServices.map { it.status })
-        val overall = presentAccountDashboard(aggregate, latest?.timestamp)
-        val statusText = dashboardStatusText(overall)
+        val statusText = if (held == null) dashboardStatusText(overall)
+            else "${getString(held.title)}: ${networkHeldText(held.networkBlockers)}"
         val detailText = overall.secondaryIssues.firstOrNull()?.let { issue ->
             val service = headlineServices[issue.serviceIndex]
             val issueModel = AccountDashboardModel(issue.state, issue.blockedBy, failure = issue.category)
@@ -1330,20 +1334,15 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
         // the Notes screen does. Running, queued and failed states keep their own words.
         val networkHeld = service.networkBlockers.isNotEmpty() &&
             (presentation.label == AccountDashboardLabel.SYNCED || presentation.label == AccountDashboardLabel.NEVER_SYNCED)
-        val statusText = when {
-            !networkHeld -> dashboardStatusText(presentation)
-            NotesNetworkPolicy.Blocker.ACCOUNT_NETWORK_NAME in service.networkBlockers ->
-                getString(R.string.dashboard_status_notes_network_name)
-            else -> getString(R.string.dashboard_status_waiting_wifi)
-        }
+        val statusText = if (networkHeld) networkHeldText(service.networkBlockers) else dashboardStatusText(presentation)
         val detailText = dashboardDetailText(presentation, result, service.destination)
         val statusView = findViewById<TextView>(service.statusView)
         statusView.text = statusText
         findViewById<TextView>(service.detailView).text = detailText
         findViewById<View>(service.rowView).contentDescription =
             "${getString(service.title)}. $statusText. $detailText"
-        applyDashboardVisual(findViewById(service.iconView), statusView, if (!networkHeld) presentation
-            else presentation.copy(icon = AccountDashboardIcon.PAUSED, tone = AccountDashboardTone.NEUTRAL))
+        applyDashboardVisual(findViewById(service.iconView), statusView,
+            if (networkHeld) presentation.heldByNetwork() else presentation)
 
         val (reportService, reportButtonId) = when (service.destination) {
             R.string.dashboard_calendar_destination -> SyncStatusStore.Service.CALENDAR to R.id.caldav_report_failure
@@ -1392,6 +1391,10 @@ class AccountActivity : BaseActivity(), Toolbar.OnMenuItemClickListener, PopupMe
             ).show()
         }
     }
+
+    private fun networkHeldText(blockers: Set<NotesNetworkPolicy.Blocker>): String = getString(
+        if (NotesNetworkPolicy.Blocker.ACCOUNT_NETWORK_NAME in blockers) R.string.dashboard_status_notes_network_name
+        else R.string.dashboard_status_waiting_wifi)
 
     private fun dashboardStatusText(presentation: AccountDashboardPresentation): String =
         getString(dashboardStatusLabel(presentation.label))

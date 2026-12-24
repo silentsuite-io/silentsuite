@@ -44,14 +44,15 @@ const STORE_MESSAGE_KEYS: Record<string, string> = {
   // Notes. The first group is raised from the Notes stores with the catalog's own English. The
   // second is still raised by shared code that does not know the reason, so the English it
   // raises is shown reworded: these never end in "try again" for a failure that has a reason.
-  'Note not saved: the server did not confirm the change. Your text is still here.': 'noteSaveFailed',
-  'Note not deleted: the delete could not be completed. The note is still in your list.': 'noteDeleteFailed',
-  'Note not moved: the server did not confirm the move, or the note changed since this page loaded it. Move it again after sync finishes.': 'noteMoveFailed',
-  'Note not moved: some of its details could not be read. It stays in its notebook, unchanged.': 'noteMoveMetaUnreadable',
-  'Note not moved: it changed since this page loaded it. It stays in its notebook. Move it again after sync finishes.': 'noteMoveSourceChanged',
-  'Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.': 'noteMoveNotANote',
+  'Note not saved. Your text is still here.': 'noteSaveFailed',
+  'Note not deleted. It is still in your list.': 'noteDeleteFailed',
+  'Note not moved. Move it again after the next sync.': 'noteMoveFailed',
+  'Note not moved: some of its details could not be read.': 'noteMoveMetaUnreadable',
+  'Note not moved: it changed. Move it again after the next sync.': 'noteMoveSourceChanged',
+  'Note not moved: another app changed it into an item that is not a note.': 'noteMoveNotANote',
   'Note not moved: its latest text is not saved yet.': 'noteMoveTextNotSaved',
   'Note not deleted: its latest text is not saved yet.': 'noteDeleteTextNotSaved',
+  'Note not deleted: it changed somewhere else.': 'noteDeleteChanged',
   'Notebook not created: the server did not confirm it.': 'notebookCreateFailed',
   'Failed to save note. Please try again.': 'noteSaveFailed',
   'Failed to delete note. Please try again.': 'noteDeleteFailed',

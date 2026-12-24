@@ -1119,6 +1119,23 @@ async function reviewAgent() {
   await screen.findByRole('button', { name: 'Deny' })
 }
 
+it('keeps the typed agent code for retry after a rate-limited lookup', async () => {
+  const { routes } = useAgentFetch()
+  const lookup = routes['/pairings/lookup']!
+  routes['/pairings/lookup'] = () => new Response(null, { status: 429 })
+  renderSettings()
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  const typed = sampleCode.toLowerCase()
+  fireEvent.change(await screen.findByLabelText('Agent code'), { target: { value: typed } })
+  const review = screen.getByRole('button', { name: 'Review request' })
+  fireEvent.click(review)
+  await screen.findByText(/Could not find a pending request/)
+  expect(screen.getByLabelText('Agent code')).toHaveValue(typed)
+  routes['/pairings/lookup'] = lookup
+  fireEvent.click(review)
+  await screen.findByRole('button', { name: 'Deny' })
+})
+
 it('looks up only a manually entered code and can deny a request without eligible collections', async () => {
   const { request, send, paths } = useAgentFetch()
   // Address books are requested but this server does not support them.
@@ -1200,6 +1217,25 @@ it('recovers a lost finish via both lists and cancels the waiting grant even aft
   expect(screen.queryByText('Waiting for your agent to collect access')).toBeNull()
 })
 
+it('clears both automatic lists on toggle-off and still allows manual listing', async () => {
+  const { routes, state } = useAgentFetch()
+  routes['/capability'] = () => Response.json({ enabled: true, manageGrantsV2: true, kinds: ['events'], agentPairing: true })
+  routes['/grants-v2'] = () => Response.json({ grants: [
+    { id: 'cfed0667-3aed-4b30-879f-7c0e0b59b280', contractVersion: 2, phase: 'blocked', pending: 0 },
+  ] })
+  state.grants = [pairedGrant]
+  localStorage.setItem(preference, 'on')
+  renderSettings()
+  await screen.findByText('My desk')
+  await screen.findByText(/Unavailable share cfed0667/, undefined, { timeout: 4000 })
+  fireEvent.click(screen.getByRole('switch', { name: toggleName }))
+  expect(screen.queryByText('My desk')).toBeNull()
+  expect(screen.queryByText(/Unavailable share cfed0667/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'List shares' }))
+  await screen.findByText('My desk')
+  await screen.findByText(/Unavailable share cfed0667/)
+})
+
 it('recovers an abandoned preparation through List shares without write access or the opt-in', async () => {
   const { state, waiting, paths } = useAgentFetch()
   state.waiting = [{ ...waiting, state: 'preparing' }]
@@ -1212,7 +1248,7 @@ it('recovers an abandoned preparation through List shares without write access o
   expect(screen.queryByRole('button', { name: /Confirm share/ })).toBeNull()
 })
 
-it.each(['active', 'absent', 'offline'])('rechecks both lists at expiry with the ordinary share %s', async (outcome) => {
+it.each(['active', 'absent', 'offline', 'clock behind'])('rechecks both lists when a pairing disappears (%s)', async (outcome) => {
   vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const { routes, paths, state, waiting } = useAgentFetch()
   state.waiting = [{ ...waiting, expiresAt: new Date(Date.now() + 30_000).toISOString() }]
@@ -1223,10 +1259,10 @@ it.each(['active', 'absent', 'offline'])('rechecks both lists at expiry with the
   paths.length = 0
   if (outcome === 'active') state.grants = [pairedGrant]
   if (outcome === 'offline') routes['/grants'] = () => new Response(null, { status: 503 })
-  vi.setSystemTime(Date.now() + 30_000)
+  if (outcome !== 'clock behind') vi.setSystemTime(Date.now() + 30_000)
   await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
   expect(paths.slice(0, 2)).toEqual(['/pairings', '/grants'])
-  if (outcome === 'absent') await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
+  if (outcome === 'absent' || outcome === 'clock behind') await waitFor(() => expect(approval.remove).toHaveBeenCalledWith(pairingId, expect.anything()))
   else expect(approval.remove).not.toHaveBeenCalled()
 })
 

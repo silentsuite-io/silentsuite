@@ -165,6 +165,8 @@ export function MobileCollectionSheet({ type, open, onClose }: MobileCollectionS
             // away from the finger. Text fields always match, so a field cut at the edge is scrolled in too.
             const target = event.target
             if (!(target instanceof HTMLElement)) return
+            // A panel's confirmation is drawn over the list, not in it.
+            if (target.closest('[aria-modal="true"]') !== sheetRef.current) return
             try {
               if (!target.matches(':focus-visible')) return
             } catch {

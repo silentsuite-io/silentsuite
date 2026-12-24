@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { LabelEditor, LabelChips } from '@/app/components/LabelEditor'
-import { useTaskStore, type TaskSaveError } from '@/app/stores/use-task-store'
+import { useTaskStore, type TaskMoveOutcome, type TaskSaveError } from '@/app/stores/use-task-store'
 import { useDomainInitializing, useTaskListsLoading } from '@/app/hooks/use-domain-initializing'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useTaskListStore } from '@/app/stores/use-task-list-store'
@@ -17,6 +17,8 @@ import { usePreferencesStore } from '@/app/stores/use-preferences-store'
 import { usePreferencesSyncStore } from '@/app/stores/use-preferences-sync-store'
 import { formatDate } from '@/app/lib/date'
 import { canWriteCollection, defaultWritableListId, findItemCollection } from '@/app/lib/collection-access'
+import { currentUsage, useFreeSelection } from '@/app/lib/hosted-plan'
+import { hasTaskRelation, listTakesMoves } from '@/app/lib/task-move'
 
 import { PullToRefresh } from '@/app/components/PullToRefresh'
 import { MobileCollectionSheet } from '@/app/components/MobileCollectionSheet'
@@ -25,6 +27,7 @@ import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { foldForSearch } from '@/app/lib/note-search-fold'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
 import type { Task, TaskStatus, Priority } from '@silentsuite/core'
@@ -154,8 +157,8 @@ function sortTasks(tasks: Task[]): Task[] {
       const diff = a.due_date.getTime() - b.due_date.getTime()
       if (diff !== 0) return diff
     }
-    // By priority (urgent > high > medium > low)
-    return PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority]
+    // By priority (urgent > high > medium > low); a task without one sorts with medium.
+    return PRIORITY_ORDER[a.priority ?? 'medium'] - PRIORITY_ORDER[b.priority ?? 'medium']
   })
 }
 
@@ -505,6 +508,14 @@ const PRIORITY_BUTTON_ACTIVE: Record<Priority, string> = {
   urgent: 'bg-red-100 text-red-800 dark:bg-red-500/30 dark:text-red-300',
 }
 
+// TasksPage message keys.
+const MOVE_ERRORS: Record<Exclude<TaskMoveOutcome, 'moved' | 'kept-both'>, string> = {
+  failed: 'moveFailed',
+  offline: 'moveOffline',
+  linked: 'moveLinked',
+  'copy-unknown': 'moveUnconfirmed',
+}
+
 function TaskDialog({
   mode,
   task,
@@ -516,7 +527,10 @@ function TaskDialog({
 }) {
   const createTask = useTaskStore((s) => s.createTask)
   const updateTask = useTaskStore((s) => s.updateTask)
+  const moveTask = useTaskStore((s) => s.moveTask)
   const canWriteAccount = useAuthStore((s) => s.canWrite())
+  const hostedPlan = useAuthStore((s) => s.hostedPlan)
+  const usage = useFreeSelection(() => currentUsage())
   const taskLists = useTaskListStore((s) => s.lists)
   const activeListId = useTaskListStore((s) => s.activeListId)
   const titleRef = useRef<HTMLInputElement>(null)
@@ -537,19 +551,29 @@ function TaskDialog({
   const [startDate, setStartDate] = useState<string | null>(dateInputValue(task?.start_date))
   const [dueDate, setDueDate] = useState<string | null>(dateInputValue(task?.due_date))
   const datesValid = startDate !== null && dueDate !== null
-  const [priority, setPriority] = useState<Priority>(task?.priority ?? 'medium')
+  const [priority, setPriority] = useState<Priority | undefined>(task ? task.priority : 'medium')
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? (task?.completed ? 'completed' : 'needs-action'))
   const [percentComplete, setPercentComplete] = useState(task?.percent_complete ?? (task?.completed ? 100 : 0))
   const [location, setLocation] = useState(task?.location ?? '')
   const [url, setUrl] = useState(task?.url ?? '')
   const [categories, setCategories] = useState<string[]>(task?.categories ?? [])
-  const [selectedListId, setSelectedListId] = useState(task?.listId ?? defaultListId)
+  const currentListId = mode === 'edit' ? findItemCollection(taskLists, task?.listId)?.id : undefined
+  const [selectedListId, setSelectedListId] = useState(currentListId ?? defaultListId)
   // An edit is checked against the task's own list; a create against the chosen one.
   const listWritable = mode === 'edit'
     ? canWriteCollection(findItemCollection(taskLists, task?.listId))
     : writableLists.some((list) => list.id === selectedListId)
   const canWrite = canWriteAccount && listWritable
   const readOnlyTitle = !canWriteAccount ? tp('subscriptionRequired') : tp('listReadOnly')
+  // An edit offers the task's own list and every list it can move to.
+  const moveLists = taskLists.filter((list) => listTakesMoves(list, hostedPlan, usage))
+  const listOptions = mode === 'create' ? writableLists : moveLists
+  const showLists = mode === 'create'
+    || (canWrite && moveLists.length > 1 && moveLists.some((list) => list.id === currentListId))
+  const linked = useTaskStore((s) => task !== undefined && hasTaskRelation(task, s.tasks))
+  // After a copy whose upload was not answered, another try could add a second one.
+  const [copyUnknown, setCopyUnknown] = useState(false)
+  const keepsList = mode === 'edit' && (linked || copyUnknown)
 
   useEffect(() => {
     if (mode !== 'create' || !defaultListId) return
@@ -563,7 +587,7 @@ function TaskDialog({
     description: task?.description ?? '',
     start: dateInputValue(task?.start_date),
     due: dateInputValue(task?.due_date),
-    priority: task?.priority ?? 'medium',
+    priority: task?.priority,
     status: task?.status ?? (task?.completed ? 'completed' : 'needs-action'),
     percentComplete: task?.percent_complete ?? (task?.completed ? 100 : 0),
     location: task?.location ?? '',
@@ -656,6 +680,26 @@ function TaskDialog({
         ...(url !== was.url ? { url } : {}),
         ...(categoriesChanged ? { categories } : {}),
       }
+      if (selectedListId && currentListId && selectedListId !== currentListId) {
+        dialogRef.current?.focus()
+        setSaving(true)
+        setSaveError(null)
+        let outcome: TaskMoveOutcome = 'failed'
+        try {
+          outcome = await moveTask(task.id, selectedListId, patch)
+        } catch {
+          // Access or the session can change before the move starts.
+        }
+        if (outcome === 'moved' || outcome === 'kept-both') {
+          onClose()
+          return
+        }
+        setSaving(false)
+        if (outcome === 'copy-unknown' || outcome === 'linked') setSelectedListId(currentListId)
+        if (outcome === 'copy-unknown') setCopyUnknown(true)
+        setSaveError(tp(MOVE_ERRORS[outcome]))
+        return
+      }
       if (Object.keys(patch).length > 0) {
         if (isAndroidBundle) {
           dialogRef.current?.focus()
@@ -678,7 +722,7 @@ function TaskDialog({
       }
     }
     onClose()
-  }, [title, saving, canWrite, description, startDate, dueDate, priority, status, percentComplete, location, url, categories, selectedListId, mode, task, createTask, updateTask, onClose, tp])
+  }, [title, saving, canWrite, description, startDate, dueDate, priority, status, percentComplete, location, url, categories, selectedListId, currentListId, mode, task, createTask, updateTask, moveTask, onClose, tp])
 
   if (typeof document === 'undefined') return null
 
@@ -722,7 +766,7 @@ function TaskDialog({
             {saveError && (
               <div>
                 <p role="alert" className="rounded-md bg-red-500/10 px-3 py-2 text-sm text-red-400">{saveError}</p>
-                <ReportFailureLink code="task_save_failed" newTab />
+                {saveError !== tp('moveOffline') && <ReportFailureLink code="task_save_failed" newTab />}
               </div>
             )}
 
@@ -851,30 +895,35 @@ function TaskDialog({
               </div>
             </div>
 
-            {/* List selector — create only. An edit must not move the task. */}
-            {mode === 'create' && (
+            {/* List selector. In an edit, another list moves the task on Save. */}
+            {showLists && (
             <div className="flex items-center gap-3">
               <List className="h-4 w-4 shrink-0 text-[rgb(var(--muted))]" />
-              <div className="flex flex-wrap gap-1.5 max-md:min-w-0">
-                {writableLists.map((list) => (
-                  <button
-                    key={list.id}
-                    type="button"
-                    onClick={() => setSelectedListId(list.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors border max-md:max-w-full ${
-                      selectedListId === list.id
-                        ? 'border-transparent text-white'
-                        : 'border-[rgb(var(--border))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] bg-[rgb(var(--surface))]'
-                    }`}
-                    style={selectedListId === list.id ? { backgroundColor: list.color } : undefined}
-                  >
-                    <div
-                      className="h-2 w-2 rounded-full max-md:shrink-0"
-                      style={{ backgroundColor: list.color }}
-                    />
-                    <span className="max-md:truncate">{list.name}</span>
-                  </button>
-                ))}
+              <div className="min-w-0">
+                <div role="group" aria-label={tp('taskList')} className="flex flex-wrap gap-1.5 max-md:min-w-0">
+                  {listOptions.map((list) => (
+                    <button
+                      key={list.id}
+                      type="button"
+                      onClick={() => setSelectedListId(list.id)}
+                      disabled={keepsList && list.id !== selectedListId}
+                      aria-pressed={list.id === selectedListId}
+                      className={`disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors border max-md:max-w-full ${
+                        selectedListId === list.id
+                          ? 'border-transparent text-white'
+                          : 'border-[rgb(var(--border))] text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] bg-[rgb(var(--surface))]'
+                      }`}
+                      style={selectedListId === list.id ? { backgroundColor: list.color } : undefined}
+                    >
+                      <div
+                        className="h-2 w-2 rounded-full max-md:shrink-0"
+                        style={{ backgroundColor: list.color }}
+                      />
+                      <span className="max-md:truncate">{list.name}</span>
+                    </button>
+                  ))}
+                </div>
+                {mode === 'edit' && linked && <p className="mt-1.5 text-xs text-[rgb(var(--muted))]">{tp('moveLinked')}</p>}
               </div>
             </div>
             )}
@@ -918,7 +967,8 @@ function PrioritySelector({
   disabled = false,
   disabledTitle,
 }: {
-  value: Priority
+  /** Undefined for a task without a priority. */
+  value: Priority | undefined
   onChange: (p: Priority) => void
   disabled?: boolean
   disabledTitle?: string
@@ -943,7 +993,7 @@ function PrioritySelector({
   useEffect(() => {
     if (open) {
       requestAnimationFrame(() => {
-        const idx = priorities.indexOf(value)
+        const idx = priorities.findIndex((p) => p === value)
         optionsRef.current[idx >= 0 ? idx : 0]?.focus()
       })
     }
@@ -978,11 +1028,11 @@ function PrioritySelector({
         disabled={disabled}
         aria-haspopup="listbox"
         aria-expanded={open}
-        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${PRIORITY_COLORS[value]} transition-opacity ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:opacity-80'}`}
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-medium ${value ? PRIORITY_COLORS[value] : 'text-[rgb(var(--muted))]'} transition-opacity ${disabled ? 'opacity-50 cursor-not-allowed' : 'hover:opacity-80'}`}
         title={disabled ? (disabledTitle ?? tp('subscriptionRequired')) : undefined}
       >
         <Flag className="h-3 w-3" />
-        {tp(PRIORITY_LABELS[value])}
+        {tp(value ? PRIORITY_LABELS[value] : 'priority')}
         <ChevronDown className="h-3 w-3" />
       </button>
       {open && (
@@ -990,7 +1040,7 @@ function PrioritySelector({
           className="absolute right-0 top-full z-30 mt-1 w-32 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
           role="listbox"
           aria-label={tp('priority')}
-          aria-activedescendant={`priority-${value}`}
+          aria-activedescendant={value && `priority-${value}`}
           onKeyDown={handleListKeyDown}
         >
           {priorities.map((p, i) => (
@@ -1177,16 +1227,18 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
             </span>
           )}
           {/* Below md the due date and priority sit under the title, leaving the row width to the title. */}
-          {!expanded && (
+          {!expanded && (task.due_date || task.priority) && (
             <div className="mt-0.5 flex items-center gap-2 md:hidden">
               {task.due_date && (
                 <span className={`text-xs ${dueDateColor(task.due_date, closed, now)}`}>
                   {formatDueDate(tp, task.due_date, closed, now)}
                 </span>
               )}
-              <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${PRIORITY_COLORS[task.priority]}`}>
-                {tp(PRIORITY_LABELS[task.priority])}
-              </span>
+              {task.priority && (
+                <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium ${PRIORITY_COLORS[task.priority]}`}>
+                  {tp(PRIORITY_LABELS[task.priority])}
+                </span>
+              )}
             </div>
           )}
           {!expanded && <LabelChips labels={task.categories} className="mt-1" />}
@@ -1199,7 +1251,7 @@ function TaskItem({ task, onEdit, now }: { task: Task; onEdit: (task: Task) => v
               {formatDueDate(tp, task.due_date, closed, now)}
             </span>
           )}
-          {!expanded && (
+          {!expanded && task.priority && (
             <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium max-md:hidden ${PRIORITY_COLORS[task.priority]}`}>
               {tp(PRIORITY_LABELS[task.priority])}
             </span>
@@ -1351,13 +1403,13 @@ export default function TasksPage() {
     clearLinkedTask(null)
   }, [linkedTask, visibleTasks, clearLinkedTask])
   const searchedTasks = useMemo(() => {
-    const query = taskQuery.trim().toLowerCase()
+    const query = foldForSearch(taskQuery.trim())
     if (!query) return visibleTasks
     return visibleTasks.filter((task) => {
-      const title = (task.title ?? '').toLowerCase()
-      const description = (task.description ?? '').toLowerCase()
-      const location = (task.location ?? '').toLowerCase()
-      const categories = (task.categories ?? []).join(' ').toLowerCase()
+      const title = foldForSearch(task.title ?? '')
+      const description = foldForSearch(task.description ?? '')
+      const location = foldForSearch(task.location ?? '')
+      const categories = foldForSearch((task.categories ?? []).join(' '))
       return title.includes(query) || description.includes(query) || location.includes(query) || categories.includes(query)
     })
   }, [visibleTasks, taskQuery])

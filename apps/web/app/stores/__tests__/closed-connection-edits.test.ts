@@ -12,12 +12,14 @@ vi.mock('@/app/stores/use-label-suggestions-store', () => ({
 }))
 
 import {
-  anotherAccountOwnsCache, anotherTabSignsIn, browserCloses, nextOpenThrows, removeDatabases, stopTracking, storedCacheItems, trackConnections,
+  anotherAccountOwnsCache, anotherTabClearsCache, anotherTabSignsIn, browserCloses, nextOpenThrows, removeDatabases, stopTracking, storedCacheItems,
+  storedCacheKeys, trackConnections,
 } from '@/app/lib/__tests__/closed-database'
+import { installLocks } from '@/app/lib/__tests__/web-locks-test-utils'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
 import { _resetForTests as forgetCache, ensureEncryptedEnvelope, ensureFingerprint, getItemsByType } from '@/app/lib/data-cache'
-import { _resetForTests as forgetQueue, getAll, replay } from '@/app/lib/offline-queue'
+import { _resetForTests as forgetQueue, clearAll as clearQueue, getAll, holdQueueForSessionEnd, replay } from '@/app/lib/offline-queue'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '../use-auth-store'
 import { useEtebaseStore } from '../use-etebase-store'
@@ -260,5 +262,70 @@ describe('an offline save after another account signed in in another tab', () =>
     await expectTheirsKept()
     expect(await getAll()).toEqual([])
     expect(vi.mocked(showErrorToast).mock.calls).toEqual([['Failed to save event for offline sync. Please try again.']])
+  })
+})
+
+it('a new calendar event is refused with a message, not queued under the other key, when another tab signs in to another account before it is encrypted', async () => {
+  const calendar = await openEvent()
+  // The databases stay open, so the save's only read of the stored key is the one it encrypts with.
+  const expectSignedIn = await anotherTabSignsIn('another account', 'before the key is read')
+
+  expect(await calendar.create('Of this account')).toBeNull()
+
+  expectSignedIn()
+  expect(await getAll()).toEqual([])
+  expect(await storedCacheItems()).toEqual([])
+  expect(vi.mocked(showErrorToast).mock.calls).toEqual([['Failed to save event for offline sync. Please try again.']])
+})
+
+describe('an offline edit after another tab ended the session of this account', () => {
+  let uninstallLocks: () => void
+  beforeEach(() => { uninstallLocks = installLocks() })
+  afterEach(() => uninstallLocks())
+
+  /** That end records that the session ended, then clears the queue and the local cache, its key included. */
+  async function anotherTabEndsTheSession() {
+    const end = await holdQueueForSessionEnd(FINGERPRINT, 1000)
+    await clearQueue(undefined, true)
+    await anotherTabClearsCache()
+    end!.release()
+  }
+
+  it.each([
+    ['closed', true],
+    ['open', false],
+  ])('of a calendar event is refused with a message, and neither the event nor a key stays (databases %s)', async (_state, closed) => {
+    const calendar = await openEvent()
+    expect(await calendar.save('Before')).toBe('queued')
+    await anotherTabEndsTheSession()
+    if (closed) await browserCloses([CACHE, QUEUE])
+
+    expect(await calendar.save('Edited after the end')).toBe(false)
+
+    expect(await getAll()).toEqual([])
+    expect(await storedCacheItems()).toEqual([])
+    expect(await storedCacheKeys()).toEqual([])
+    expect(vi.mocked(showErrorToast).mock.calls).toEqual([['Failed to save event for offline sync. Please try again.']])
+  })
+
+  it('of a calendar event leaves neither the event nor a key when the session ends while the edit is being saved', async () => {
+    const calendar = await openEvent()
+    await browserCloses([CACHE, QUEUE])
+    const generateKey = crypto.subtle.generateKey.bind(crypto.subtle)
+    const ends = vi.fn(anotherTabEndsTheSession)
+    // The browser closed and emptied the cache, so the save makes a new key; the session ends just before it is stored.
+    await anotherTabClearsCache()
+    vi.spyOn(crypto.subtle, 'generateKey').mockImplementationOnce(async (...args: Parameters<SubtleCrypto['generateKey']>) => {
+      const key = await generateKey(...args)
+      await ends()
+      return key
+    })
+
+    expect(await calendar.save('Edited during the end')).toBe(false)
+
+    expect(ends).toHaveBeenCalledTimes(1)
+    expect(await getAll()).toEqual([])
+    expect(await storedCacheItems()).toEqual([])
+    expect(await storedCacheKeys()).toEqual([])
   })
 })

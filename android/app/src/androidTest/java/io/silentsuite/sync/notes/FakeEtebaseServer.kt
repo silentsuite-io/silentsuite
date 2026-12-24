@@ -275,6 +275,22 @@ class FakeEtebaseServer(val baseUrl: String = "https://etebase-fake.invalid/") :
         stored.changedAt = ++counter
     }
 
+    /**
+     * As after restoring a database that is older than its files: item [itemUid] of [uid] is listed without
+     * its content or, with [forgetChunks], without the chunk list its metadata is bound to. Its revision stays.
+     */
+    @Suppress("UNCHECKED_CAST")
+    fun loseContent(uid: String, itemUid: String, forgetChunks: Boolean = false) = synchronized(lock) {
+        val items = collections.getValue(uid).items
+        val stored = items.getValue(itemUid)
+        val content = stored.body["content"] as Map<String, Any?>
+        val chunks = content["chunks"] as List<List<Any?>>
+        check(chunks.isNotEmpty()) { "the item has no content to lose" }
+        val left = if (forgetChunks) emptyList() else chunks.map { listOf(it[0], null) }
+        val body = LinkedHashMap(stored.body).apply { put("content", LinkedHashMap(content).apply { put("chunks", left) }) }
+        items[itemUid] = StoredItem(body, stored.changedAt)
+    }
+
     /** The uids of the items the server holds in [uid], deleted ones included. */
     fun itemUids(uid: String): Set<String> = synchronized(lock) { collections.getValue(uid).items.keys.toSet() }
 

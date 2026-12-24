@@ -565,6 +565,17 @@ describe('Notes focus after Back, open and delete', () => {
     expect(row(/Beta/)).toHaveFocus()
   })
 
+  it('does not open the note again while the Enter that pressed Back is still held', () => {
+    loaded([note('a', { title: 'Alpha' })])
+    renderWithIntl(<NotesPage />)
+    fireEvent.click(row(/Alpha/), { detail: 1 })
+    fireEvent.click(screen.getByRole('button', { name: 'Back to notes' }))
+    expect(row(/Alpha/)).toHaveFocus()
+    // A prevented keydown keeps the browser from pressing the row.
+    expect(fireEvent.keyDown(row(/Alpha/), { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(row(/Alpha/), { key: 'Enter' })).toBe(true)
+  })
+
   it('moves focus to the title on a keyboard open while the list is hidden, and not on a pointer open', () => {
     loaded([note('a', { title: 'Alpha' }), note('b', { title: 'Beta' })])
     renderWithIntl(<NotesPage />)

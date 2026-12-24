@@ -26,16 +26,38 @@ STORE_ID = "silentsuite"
 STORE_NAME = "SilentSuite"
 SOURCE_APP_ID = "silentsuite"
 APP_ID = f"{STORE_ID}-{SOURCE_APP_ID}"
+STORE_URL = "https://github.com/silentsuite-io/umbrel-store"
 ICON = "https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/dokploy/silentsuite/silentsuite.svg"
 
 STORE_YML = f'id: "{STORE_ID}"\nname: "{STORE_NAME}"\n'
 README = f"""# SilentSuite community app store for umbrelOS
 
-Generated from `self-host/umbrel/silentsuite` in
+End-to-end encrypted calendar, contacts, tasks and notes on your Umbrel.
+
+## Install
+
+1. In umbrelOS, open the App Store.
+2. Click the three dots in the top-right corner and choose **Community App Stores**.
+3. Paste `{STORE_URL}` and click **Add**.
+4. Open the SilentSuite store and install **SilentSuite**.
+
+## Create your account
+
+1. Open SilentSuite and choose **Sign up**.
+2. Enter the password Umbrel shows for SilentSuite as the installation password.
+3. Choose your own account password. It encrypts your data and cannot be recovered.
+
+Full guide: https://docs.silentsuite.io/self-hosting/umbrel
+
+## Support
+
+Report problems at https://github.com/silentsuite-io/silentsuite/issues.
+
+## How this store is built
+
+Each version is generated from `self-host/umbrel/silentsuite` in
 [silentsuite-io/silentsuite](https://github.com/silentsuite-io/silentsuite) by
 `scripts/umbrel-community-store-render.py`. Change the source there, not here.
-
-Install guide: https://docs.silentsuite.io/self-hosting/umbrel
 """
 
 # Relative path -> list of (pattern, replacement, expected match count).
@@ -46,11 +68,11 @@ SEED = (re.compile(rf"\bapp-{SOURCE_APP_ID}-seed-"), f"app-{APP_ID}-seed-")
 REPLACEMENTS = {
     "umbrel-app.yml": [
         (re.compile(rf"^id: {SOURCE_APP_ID}$", re.M), f"id: {APP_ID}\nicon: {ICON}", 1),
+        # A community store has no app store pull request; Umbrel expects its repository here.
+        (re.compile(r'^submission: ""$', re.M), f"submission: {STORE_URL}", 1),
     ],
-    "docker-compose.yml": [(HOST, HOST_TO, 1), (*VAR, 3)],
+    "docker-compose.yml": [(HOST, HOST_TO, 4), (*VAR, 3)],
     "exports.sh": [(*VAR, 2), (*SEED, 2)],
-    "data/router/default.conf": [(HOST, HOST_TO, 2)],
-    "data/bootstrap/init.sh": [(HOST, HOST_TO, 1)],
 }
 
 

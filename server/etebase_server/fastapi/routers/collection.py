@@ -4,10 +4,11 @@ from datetime import timedelta
 from functools import cached_property
 
 from asgiref.sync import sync_to_async
+from django.conf import settings
 from django.core import exceptions as django_exceptions
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Prefetch as OrmPrefetch, Q, QuerySet, prefetch_related_objects
+from django.db.models import Exists, OuterRef, Prefetch as OrmPrefetch, Q, QuerySet, prefetch_related_objects
 from django.utils import timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, status
 
@@ -25,6 +26,7 @@ from ..dependencies import (
     get_item_queryset,
 )
 from ..exceptions import HttpError, PermissionDenied, ValidationError, transform_validation_error
+from ..hosted_uploads import discard
 from ..msgpack import MsgpackRequest, MsgpackResponse, MsgpackRoute
 from ..redis import redisw
 from ..sendfile import sendfile
@@ -87,13 +89,22 @@ class CollectionItemRevisionInOut(BaseModel):
 
                 remaining = context.repeated_chunk_bytes_left
                 if uncharged or remaining > 0:
-                    with open(chunk_obj.chunkFile.path, "rb") as f:
-                        if uncharged:
-                            content = f.read()
-                        elif os.fstat(f.fileno()).st_size <= remaining:
-                            content = f.read(remaining + 1)
-                            if len(content) > remaining:
-                                content = None
+                    try:
+                        with open(chunk_obj.chunkFile.path, "rb") as f:
+                            if uncharged:
+                                content = f.read()
+                            elif os.fstat(f.fileno()).st_size <= remaining:
+                                content = f.read(remaining + 1)
+                                if len(content) > remaining:
+                                    content = None
+                    except FileNotFoundError:
+                        # A restored database can be older than its files. A deletion must not block the
+                        # whole listing then. If it was replaced during this read, fail so a retry gets the new one.
+                        if not (
+                            obj.deleted
+                            and models.CollectionItemRevision.objects.filter(pk=obj.pk, current=True).exists()
+                        ):
+                            raise
                 if not uncharged:
                     if content is None:
                         context.repeated_chunk_bytes_left = 0
@@ -225,6 +236,10 @@ class ItemDepIn(BaseModel):
 # request holds that lock. Shipped clients send at most 50 per request.
 MAX_BULK_ITEMS = 200
 
+# How long after the server received a deletion the item's older revisions can be purged.
+DELETED_ITEM_RETENTION = timedelta(days=30)
+PURGE_PAGE_SIZE = 50
+
 
 class ItemBatchIn(BaseModel):
     items: t.List[CollectionItemIn]
@@ -245,6 +260,17 @@ class ItemBatchIn(BaseModel):
                     errors=errors,
                     status_code=status.HTTP_409_CONFLICT,
                 )
+
+
+class ItemPurgeIn(BaseModel):
+    items: t.List[ItemDepIn]
+    iterator: t.Optional[str] = None
+
+
+class ItemPurgeResponse(BaseModel):
+    data: t.List[ItemDepIn]
+    iterator: t.Optional[str] = None
+    done: bool
 
 
 async def report_items_changed(col_uid: str, stoken: str, items: t.List[CollectionItemIn]):
@@ -338,8 +364,10 @@ def list_multi(
     prefetch: Prefetch = PrefetchQuery,
 ):
     # FIXME: Remove the isnull part once we attach collection types to all objects ("collection-type-migration")
+    # Repeat the user here: chained filter() calls join members again, so the type could match any member's row.
     queryset = queryset.filter(
-        Q(members__collectionType__uid__in=data.collectionTypes) | Q(members__collectionType__isnull=True)
+        Q(members__collectionType__uid__in=data.collectionTypes) | Q(members__collectionType__isnull=True),
+        members__user=user,
     )
 
     return MsgpackResponse(collection_list_common(queryset, user, stoken, limit, prefetch))
@@ -388,7 +416,14 @@ def process_revisions_for_item(
 ):
     chunks_objs = []
 
-    revision = models.CollectionItemRevision(**revision_data.dict(exclude={"chunks"}), item=item)
+    deleted_at = None
+    if revision_data.deleted:
+        # Deleting again, or emptying a deletion, keeps the time of the first one.
+        previous = item.revisions.order_by("-id").values_list("deleted_at", flat=True).first()
+        deleted_at = previous or timezone.now()
+    revision = models.CollectionItemRevision(
+        **revision_data.dict(exclude={"chunks"}), item=item, deleted_at=deleted_at
+    )
     revision.validate_unique()  # Verify there aren't any validation issues
 
     existing = batch_chunks.by_uid if batch_chunks and revision_data.chunks else None
@@ -758,6 +793,86 @@ def item_batch(
 ):
     return MsgpackResponse(
         item_bulk_common(data, user, stoken, collection_uid, validate_etag=False, background_tasks=background_tasks)
+    )
+
+
+def purge_items(expired: QuerySet[models.CollectionItemRevision], items: t.List[ItemDepIn]):
+    """Drop the older revisions of expired deletions that have no content left. Caller holds the collection lock."""
+    etags = {item.uid: item.etag for item in items}
+    emptied = [
+        revision
+        for revision in expired.filter(item__uid__in=list(etags), chunks_relation__isnull=True).select_related("item")
+        if etags[revision.item.uid] == revision.uid
+    ]
+    if not emptied:
+        return
+
+    older = models.CollectionItemRevision.objects.filter(
+        item_id__in=[revision.item_id for revision in emptied]
+    ).exclude(pk__in=[revision.pk for revision in emptied])
+    links = models.RevisionChunkRelation.objects.filter(chunk=OuterRef("pk"))
+    chunks = models.CollectionItemChunk.objects.filter(
+        Exists(links.filter(revision__in=older)),
+        ~Exists(links.exclude(revision__in=older)),
+        collection_id=emptied[0].item.collection_id,
+    )
+    files = list(chunks.values_list("chunkFile", flat=True))
+    chunks.delete()
+    older.delete()
+    for path in files:
+        # One attempt only. Storage gives no new file this name while the file exists, but a later retry
+        # could hit a new upload that took the free name.
+        transaction.on_commit(lambda name=path: discard(name), robust=True)
+
+
+@item_router.post("/item/purge/", response_model=ItemPurgeResponse, dependencies=PERMISSIONS_READWRITE)
+def item_purge(
+    data: ItemPurgeIn,
+    # See item_transaction: Path(...) is required for prefix binding.
+    collection_uid: str = Path(...),
+    user: UserType = Depends(get_authenticated_user),
+):
+    """Purge the older revisions of the given deletions, then list deletions past the retention time.
+
+    Only for the collection's owner. An item keeps its row and its current revision, so every device
+    still learns about the deletion. The caller has to replace a listed deletion with one that has no
+    content first. Items that no longer match are skipped.
+    """
+    if not settings.ETEBASE_ITEM_PURGE_ENABLED:
+        raise HttpError("does_not_exist", "Purging is turned off.", status_code=status.HTTP_404_NOT_FOUND)
+    if len(data.items) > MAX_BULK_ITEMS:
+        raise HttpError("too_many_items", "Request has too many items.", status_code=status.HTTP_400_BAD_REQUEST)
+
+    queryset = models.Collection.objects.filter(owner=user, members__user=user)
+    with transaction.atomic():
+        # Every item write and chunk upload takes this lock.
+        collection = get_object_or_404(queryset.select_for_update(), uid=collection_uid)
+        if collection.content.deleted:
+            raise HttpError("does_not_exist", "The collection is deleted.", status_code=status.HTTP_404_NOT_FOUND)
+
+        now = timezone.now()
+        deletions = models.CollectionItemRevision.objects.filter(
+            item__collection=collection, current=True, deleted=True
+        )
+        expired = deletions.filter(deleted_at__lte=now - DELETED_ITEM_RETENTION)
+        purge_items(expired, data.items)
+        # Deleted before the server kept the time: the retention time starts now.
+        deletions.filter(deleted_at__isnull=True).update(deleted_at=now)
+
+        older = models.CollectionItemRevision.objects.filter(item=OuterRef("item")).exclude(pk=OuterRef("pk"))
+        links = models.RevisionChunkRelation.objects.filter(revision=OuterRef("pk"))
+        pending = expired.filter(Exists(older) | Exists(links)).order_by("item_id")
+        if data.iterator is not None:
+            pending = pending.filter(item_id__gt=get_object_or_404(collection.items, uid=data.iterator).pk)
+        rows = list(pending.values_list("item__uid", "uid")[: PURGE_PAGE_SIZE + 1])
+
+    page = [ItemDepIn(uid=uid, etag=etag) for uid, etag in rows[:PURGE_PAGE_SIZE]]
+    return MsgpackResponse(
+        ItemPurgeResponse(
+            data=page,
+            iterator=page[-1].uid if page else None,
+            done=len(rows) <= PURGE_PAGE_SIZE,
+        )
     )
 
 

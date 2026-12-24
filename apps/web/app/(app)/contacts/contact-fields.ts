@@ -112,6 +112,25 @@ export function removeProperty(lines: string[], index: number) {
   return rest.filter((_, i) => parsed[i].group !== group || parsed[i].name !== 'X-ABLABEL')
 }
 
+/** The lines without extended fields that were left or made empty in the form. */
+export function withoutEmptyProperties(lines: string[]) {
+  return extendedRows(lines).filter(row => !row.value.trim())
+    .reduceRight((rest, row) => removeProperty(rest, row.index), lines)
+}
+
+// Bookkeeping that other apps and the importers keep on a card. Nobody entered it, so it is not
+// shown; the lines stay in the contact. Names are listed, not prefixes: other X- fields of the same
+// apps (X-EVOLUTION-MANAGER, X-EVOLUTION-BLOG-URL) hold what a person typed.
+const internalProperty = new RegExp('^X-(' + [
+  'SILENTSUITE-.+',
+  'EVOLUTION-(FILE-AS|LIST|LIST-NAME|LIST-SHOW-ADDRESSES|BOOK-UID|DEST-.+)', 'MOZILLA-HTML',
+  'ABUID', 'ABADR', 'ABSHOWAS', 'IMAGEHASH', 'IMAGETYPE', 'SHARED-PHOTO-DISPLAY-PREF',
+].join('|') + ')$')
+
+export function isInternalProperty(line: string) {
+  return internalProperty.test(parseProperty(line).name)
+}
+
 export function isAbsoluteUri(value: string) {
   return /^[a-z][a-z0-9+.-]*:/i.test(value)
 }

@@ -462,6 +462,19 @@ class AccountDashboardRuntimeTest {
                 assertEquals(View.GONE, activity.findViewById<View>(R.id.dashboard_task_reminder_dismiss).visibility)
             }
             assertTrue(store.clear(account))
+
+            // Another service's issue takes the headline's detail line, so the Tasks row names the apps.
+            assertTrue(store.recordFailure(account, SyncStatusStore.Service.CALENDAR,
+                SyncStatusStore.FailureCategory.NETWORK, now))
+            refreshAndWait()
+            scenario.onActivity { activity ->
+                assertEquals(activity.getString(R.string.dashboard_status_task_app_needed),
+                    dashboardText(activity, R.id.dashboard_overall_status))
+                assertEquals(activity.getString(R.string.dashboard_detail_task_provider),
+                    dashboardText(activity, R.id.taskdav_status_detail))
+                assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.taskdav_status_detail).visibility)
+            }
+            assertTrue(store.clear(account))
             refreshAndWait()
 
             scenario.onActivity { activity ->

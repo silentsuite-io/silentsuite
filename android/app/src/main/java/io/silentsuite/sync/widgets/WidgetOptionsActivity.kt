@@ -4,7 +4,6 @@ package io.silentsuite.sync.widgets
 import android.accounts.Account
 import android.appwidget.AppWidgetManager
 import android.os.Bundle
-import android.provider.CalendarContract.Calendars
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -97,6 +96,11 @@ class WidgetOptionsActivity : BaseActivity() {
                     }
                 }
             }
+            val savedCalendars = if (options.calendars.isEmpty()) emptySet<String>() else withContext(Dispatchers.IO) {
+                runCatching {
+                    WidgetCalendar.keys(options.calendars, WidgetCalendar.read(applicationContext, listOf(account.name)))
+                }.getOrDefault(options.calendars)
+            }
             form.removeView(progress)
             val todayCalendars = if (kind == WidgetKind.TODAY) withContext(Dispatchers.IO) {
                 runCatching { calendars(account) }.getOrDefault(emptyList())
@@ -142,14 +146,14 @@ class WidgetOptionsActivity : BaseActivity() {
                 form.addView(group)
             }
             if (kind == WidgetKind.TODAY) label(R.string.widget_agenda_title)
-            val calendarChecks = todayCalendars.map { (key, name) -> key to toggle(name, key in options.calendars) }
+            val calendarChecks = todayCalendars.map { (key, name) -> key to toggle(name, key in savedCalendars) }
             if (kind == WidgetKind.TODAY) label(R.string.widget_tasks)
             label(when (kind) {
                 WidgetKind.FAVORITES -> R.string.widget_select_phone
                 WidgetKind.PINNED -> R.string.widget_select_note
                 else -> R.string.widget_select_sources
             })
-            val selected = if (kind.calendar) options.calendars else options.choices
+            val selected = if (kind.calendar) savedCalendars else options.choices
             if (!sources.map { it.first }.containsAll(selected)) label(R.string.widget_choose_again)
             val checks = sources.map { (key, name) -> key to toggle(name, key in selected) }
             if (kind == WidgetKind.PINNED) checks.forEach { (_, box) ->
@@ -173,7 +177,7 @@ class WidgetOptionsActivity : BaseActivity() {
                     beneath = beneath?.isChecked == true, days = days,
                     calendars = when {
                         kind.calendar -> keys
-                        kind == WidgetKind.TODAY && todayCalendars.isEmpty() -> options.calendars
+                        kind == WidgetKind.TODAY && todayCalendars.isEmpty() -> savedCalendars
                         else -> calendarChecks.filter { it.second.isChecked }.map { it.first }.toSet()
                     },
                     choices = if (kind.calendar) emptySet() else keys).save(applicationContext, id)
@@ -187,13 +191,6 @@ class WidgetOptionsActivity : BaseActivity() {
 
     private fun calendars(account: Account): List<Pair<String, String>> {
         check(account in WidgetSettings.access(this).accounts)
-        val selection = "${Calendars.ACCOUNT_TYPE}=? AND ${Calendars.ACCOUNT_NAME}=? AND ${Calendars.VISIBLE}=1"
-        return checkNotNull(contentResolver.query(Calendars.CONTENT_URI,
-            arrayOf(Calendars._ID, Calendars.CALENDAR_DISPLAY_NAME), selection,
-            arrayOf(account.type, account.name), Calendars.CALENDAR_DISPLAY_NAME)).use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) add(cursor.getString(0) to cursor.getString(1).orEmpty())
-            }
-        }
+        return WidgetCalendar.read(this, listOf(account.name)).filter { it.visible }.map { it.key to it.title }
     }
 }

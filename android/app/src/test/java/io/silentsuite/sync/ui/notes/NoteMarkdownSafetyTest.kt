@@ -370,6 +370,28 @@ class NoteMarkdownSafetyTest {
         assertNull(NoteLinks.site("mailto:a@example.com"))
     }
 
+    @Test fun `a link to an IPv6 host keeps its brackets, so its site shows and its address opens`() {
+        // Through the parser, in each link form: the address the link question shows and opens.
+        assertEquals(List(3) { "http://[::1]:8080/" }, links("[a](http://[::1]:8080/) <http://[::1]:8080/> [c][r]\n\n[r]: http://[::1]:8080/"))
+        val sites = mapOf("http://[::1]:8080/" to "[::1]", "https://[2001:db8::1]" to "[2001:db8::1]",
+            "HTTP://[2001:DB8::A]/Path" to "[2001:db8::a]", "http://[::ffff:192.0.2.1]?q#f" to "[::ffff:192.0.2.1]")
+        for ((address, site) in sites) {
+            assertEquals(address, address, NoteLinks.target(address))
+            assertEquals(address, site, NoteLinks.site(address))
+            assertEquals(address, site, java.net.URI(address).host.lowercase(java.util.Locale.ROOT))
+        }
+        // Brackets after the host are still encoded.
+        assertEquals("http://[::1]/%5Ba%5D?%5Bb%5D#%5Bc%5D", NoteLinks.target("http://[::1]/[a]?[b]#[c]"))
+        // Brackets that are not the whole host are encoded as anywhere else, and the site is still the one reached.
+        for (address in listOf("http://[::1]@evil.example/", "http://[::1]:80@evil.example/", "http://[::1]:80\\@evil.example/",
+            "http://[::1].evil.example/", "http://[evil.example]/", "http://[192.0.2.1]/", "http://[]/", "http://[::1", "http://[::1]\n")) {
+            assertEquals(address, NoteLinks.normalize(address), NoteLinks.target(address))
+            assertFalse(address, NoteLinks.target(address)!!.contains('['))
+        }
+        assertEquals("evil.example", NoteLinks.site(NoteLinks.target("http://[::1]@evil.example/")!!))
+        assertEquals("evil.example", NoteLinks.site(NoteLinks.target("http://[::1]:80@evil.example/")!!))
+    }
+
     @Test fun `a table row reads as one, every cell after its column's name`() {
         val pair = { name: String, value: String -> "$name: $value" }
         val names = listOf("Day", "Distance", "Notes")

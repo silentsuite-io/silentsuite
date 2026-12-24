@@ -162,6 +162,15 @@ describe('TaskImport CSV quoted fields across line breaks', () => {
     mocks.onImportComplete.mockReset()
   })
 
+  it('imports a task without a priority without giving it one', async () => {
+    const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
+    const file = new File([[HEADER, 'task,Plain task,,4,1,me,,,,,,', LATER].join('\n')], 'todoist.csv', { type: 'text/csv' })
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } })
+    fireEvent.click(await screen.findByRole('button', { name: /^Import \d+ tasks$/ }))
+    await waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1))
+    expect(mocks.importTasks.mock.calls[0]![0].map((task: { priority?: string }) => task.priority)).toEqual([undefined, 'urgent'])
+  })
+
   it.each(cases)('$name', async ({ eol, record, title, description }) => {
     const { container } = renderWithIntl(<TaskImport onImportComplete={mocks.onImportComplete} />)
 
