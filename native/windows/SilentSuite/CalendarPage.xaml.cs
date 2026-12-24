@@ -55,6 +55,7 @@ public sealed partial class CalendarPage : UserControl
         AccountNote.Message = note;
         AccountNote.IsOpen = note is not null;
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
+        if (session is SessionState.SignedIn) (EditorArea.Content as EventEditor)?.OnSignedIn();
     }
 
     internal void OnCoreChanged(CoreChange change)
@@ -180,6 +181,7 @@ public sealed partial class CalendarPage : UserControl
         var editor = new EventEditor(core, calendars, details, draft);
         editor.Closed += CloseEditor;
         editor.Reopened += current => Edit(current, current.Draft);
+        editor.SignInRequested += signInAgain;
         EditorArea.Content = editor;
         ShowPane(false);
     }

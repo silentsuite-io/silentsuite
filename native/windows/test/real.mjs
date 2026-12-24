@@ -13,7 +13,11 @@ import { SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
 import { startFixtures } from '../../../desktop/test/fixtures/start.mjs'
 
 const [ca, python, ...rest] = process.argv.slice(2)
-const fixtures = await startFixtures({ work: mkdtempSync(path.join(tmpdir(), 'real-')), ca, python })
+const work = mkdtempSync(path.join(tmpdir(), 'real-'))
+// For the server, which reads them when two-factor sign-in is turned on.
+process.env.ETEBASE_MFA_ENCRYPTION_KEY = randomBytes(32).toString('base64url')
+process.env.ETEBASE_MFA_ENROLLMENT_ENABLED = 'true'
+const fixtures = await startFixtures({ work, ca, python })
 try {
   const script = fileURLToPath(new URL('real.ps1', import.meta.url))
   const test = spawnSync('pwsh', ['-NoProfile', '-File', script, ...rest], {
@@ -24,7 +28,7 @@ try {
       SS_FIXTURE_SERVER: SYNC_A,
       SS_FIXTURE_USER: 'windows-app@example.test',
       SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
-      SS_FIXTURE_NEW_PASSWORD: randomBytes(16).toString('hex'),
+      SS_FIXTURE_WORK: work,
     },
   })
   process.exitCode = test.status ?? 1

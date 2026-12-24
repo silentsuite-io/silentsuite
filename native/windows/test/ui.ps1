@@ -101,6 +101,24 @@ Check 'a new repeat rule is for all events only' {
     Assert (Wait-Name 'All events' $types::MenuItem).Current.IsEnabled '"All events" is on'
 }
 
+Check 'a series on several weekdays does not move to another day' {
+    Open-Agenda
+    Open-Event 'Stand-up'
+    $day = Get-Text 'StartDate'
+    Invoke-Element (Wait-Id 'StartDate')
+    Wait-For 'the day to have the focus' { $auto::FocusedElement.Current.ClassName -eq 'CalendarViewDayItem' } | Out-Null
+    Send '{RIGHT}{ENTER}'
+    Wait-For 'the next day' { (Get-Text 'StartDate') -ne $day } | Out-Null
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'All events' $types::MenuItem)
+    Wait-Name 'Change the repeat days to move all events, or save only this event.' | Out-Null
+    Assert ((Get-Text 'StartDate') -ne $day) 'the chosen day after the refusal'
+    Save-Screenshot 'editor-repeat-days'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'This event' $types::MenuItem)
+    Wait-Closed
+}
+
 Check 'deleting one event and one of a repeating event' {
     Open-Agenda
     Open-Event 'Zahnarzt Müller'
@@ -264,7 +282,7 @@ Check 'the keyboard reaches everything' {
     Assert-Reachable 'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',
         'Personal', 'AccountButton'
     Open-Event 'Lisbon'
-    Assert-Reachable 'CloseButton', 'DeleteButton', 'SaveButton', 'TitleBox', 'CalendarBox', 'AllDayBox',
+    Assert-Reachable 'CloseButton', 'DeleteButton', 'SaveButton', 'TitleBox', 'AllDayBox',
         'StartDate', 'EndDate', 'RepeatBox', 'LocationBox', 'DescriptionBox'
 }
 

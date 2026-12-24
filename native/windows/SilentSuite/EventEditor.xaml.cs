@@ -28,6 +28,7 @@ public sealed partial class EventEditor : UserControl
     private DateTimeOffset? untilShown;
     private DateTime lastStart;
     private string? unconfirmedSave;
+    private bool sessionEnded;
     private bool isBusy;
     private bool isAsking;
 
@@ -36,6 +37,9 @@ public sealed partial class EventEditor : UserControl
 
     // The user gives up the edit for what is stored now.
     internal event Action<EventDetails>? Reopened;
+
+    // The session ended. The editor stays as it is meanwhile.
+    internal event Action? SignInRequested;
 
     internal EventEditor(CoreClient core, CalendarItem[] calendars, EventDetails? opened, EventDraft draft)
     {
@@ -52,6 +56,7 @@ public sealed partial class EventEditor : UserControl
         var choices = calendars.Where(c => c.CanWrite || c.Id == draft.CalendarId).ToArray();
         CalendarBox.ItemsSource = choices;
         CalendarBox.SelectedItem = choices.FirstOrDefault(c => c.Id == draft.CalendarId);
+        CalendarBox.IsEnabled = opened is null; // The core cannot move an event to another calendar yet.
 
         string? zone = null;
         if (draft.Span is EventSpan.Timed timed)
@@ -218,7 +223,16 @@ public sealed partial class EventEditor : UserControl
             _ => new RepeatEnd.Forever(),
         };
         return new RepeatRule.Every(
-            frequency, Number(IntervalBox), frequency == RepeatFrequency.Weekly ? CheckedWeekdays() : [], ends);
+            frequency, Number(IntervalBox), frequency == RepeatFrequency.Weekly ? ReadWeekdays() : [], ends);
+    }
+
+    // The core compares the weekdays with the stored ones, to tell whether the user changed them. So
+    // the same days go back in the order they came in.
+    private Weekday[] ReadWeekdays()
+    {
+        var days = CheckedWeekdays();
+        return original.Repeat is RepeatRule.Every { Weekdays: { Length: > 0 } stored } && days.SequenceEqual(stored.Order())
+            ? stored : days;
     }
 
     // An emptied box has no number.
@@ -335,10 +349,19 @@ public sealed partial class EventEditor : UserControl
                 case SaveResult.Unconfirmed:
                     TellUnconfirmed("The server did not answer. The change may already be saved.");
                     break;
+                case SaveResult.Refused { Reason: RefusalReason.RepeatDaysFixed }:
+                    Tell(InfoBarSeverity.Error, "Change the repeat days to move all events, or save only this event.");
+                    break;
                 default:
                     Tell(InfoBarSeverity.Error, "The change was not saved.");
                     break;
             }
+        }
+        catch (CoreException.SessionEnded)
+        {
+            sessionEnded = true;
+            Tell(InfoBarSeverity.Warning, "Your session ended. Sign in to save.", "Sign in",
+                () => SignInRequested?.Invoke());
         }
         catch (CoreException error)
         {
@@ -352,16 +375,37 @@ public sealed partial class EventEditor : UserControl
     private void TellUnconfirmed(string text) =>
         Tell(InfoBarSeverity.Warning, text, "Check again", () => Submit(() => core.CheckSave(unconfirmedSave!)));
 
+    internal void OnSignedIn()
+    {
+        if (!sessionEnded) return;
+        sessionEnded = false;
+        Result.IsOpen = false;
+        if (unconfirmedSave is not null) TellUnconfirmed("The change is not confirmed by the server.");
+    }
+
     private async void Reload()
     {
+        if (isBusy) return;
+        isBusy = true;
+        UpdateEnabled();
         try
         {
-            Reopened?.Invoke(await core.EventDetails(opened!.OccurrenceId));
+            var stored = await core.EventDetails(opened!.OccurrenceId);
+            // The core fetches the other version only after it has reported the conflict.
+            for (var wait = 0; stored.Revision == opened.Revision && wait < 30; wait++)
+            {
+                await Task.Delay(100);
+                stored = await core.EventDetails(opened.OccurrenceId);
+            }
+            Reopened?.Invoke(stored);
+            return;
         }
         catch (CoreException error)
         {
             Tell(InfoBarSeverity.Error, Messages.For(error));
         }
+        isBusy = false;
+        UpdateEnabled();
     }
 
     private void Tell(InfoBarSeverity severity, string text, string? action = null, Action? run = null)
