@@ -239,9 +239,14 @@ class SyncStatusStore internal constructor(
         // Android still runs when request evidence could not commit. Its correlated attempt repairs
         // that evidence instead of making the eventual terminal callback a permanent no-op.
         val repairedRequest = requestId?.takeIf { current.requestId == null }
+        // A contacts attempt ends with its child syncs, after the parent run has returned. Android can start
+        // an automatic parent run in between, which drops those children. The new run then answers their
+        // request too, or nothing would ever close it.
+        val inheritedRequest = current.attemptRequestId.takeIf { service == Service.CONTACTS && requestId == null }
         val next = current.copy(revision = nextRevision(current.revision), requestId = current.requestId ?: repairedRequest,
             requestedAt = current.requestedAt ?: repairedRequest?.let { startedAt }, attemptId = attemptId,
-            attemptStartedAt = startedAt, attemptRequestId = requestId?.takeIf { current.requestId == it || repairedRequest != null },
+            attemptStartedAt = startedAt,
+            attemptRequestId = requestId?.takeIf { current.requestId == it || repairedRequest != null } ?: inheritedRequest,
             contacts = if (service == Service.CONTACTS) ContactsGeneration() else current.contacts)
         return commitLifecycleResult(mapOf(v2RecordKey(identity, service) to encodeV2(next)), setOf(v2FaultKey(identity, service)))
     }

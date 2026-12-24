@@ -1,7 +1,8 @@
 //! The signed-in account: its session, and what the core reads from the server and changes there.
 //!
-//! It works in small steps on the core's thread, so that something the user does waits for one
-//! answer from the server at most, not for a whole sync.
+//! It works in small steps on the core's thread, so that something the user does does not wait for a
+//! whole sync. A step is one answer from the server, or one check of a hosted account, which takes a
+//! few short requests.
 
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
@@ -31,8 +32,8 @@ use crate::view::{read_id, CalendarView, SharedView, StoredEvent, View};
 use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
 const CALENDAR: &str = "etebase.vevent";
-/// In the content of a calendar that the web app fills with the birthdays of the contacts.
-const BIRTHDAYS: &str = "\"silentsuite.birthdays\"";
+/// The type in the content of a calendar that the web app fills with the birthdays of the contacts.
+const BIRTHDAYS: &str = "silentsuite.birthdays";
 /// How often the server is asked for changes, as in the web app.
 const PAUSE: Duration = Duration::from_secs(30);
 /// How often Billing is asked about an account it has admitted, as in the web app.
@@ -52,6 +53,7 @@ pub(crate) struct RealAccount {
     view: SharedView,
     changes: Sender<CoreChange>,
     signing_in: SignIn,
+    billing_wait: Rc<Cell<Option<NextCheck>>>,
     /// What the user chose for the sign-in under way.
     remember: bool,
     open: Option<Open>,
@@ -65,6 +67,8 @@ struct Open {
     kept: Rc<Kept>,
     /// When to ask the hosted service again. `None` for a self-hosted server.
     next_check: Option<NextCheck>,
+    /// The last pause a server asked for. It also holds for the next sign-in.
+    billing_wait: Rc<Cell<Option<NextCheck>>>,
     pins: Pins,
     /// How far the list of calendars was read.
     stoken: Option<String>,
@@ -84,29 +88,54 @@ struct Kept {
     signed_in: RefCell<SignedIn>,
     secrets: Arc<dyn SecretStore>,
     /// Whether the user wants that, and the sign-in is done.
-    is_stored: Cell<bool>,
+    is_wanted: Cell<bool>,
+    /// Whether the last save worked.
+    is_saved: Cell<bool>,
+    /// Whether what is stored is this session, maybe before it was renewed, and not an older one.
+    is_this: Cell<bool>,
 }
 
 impl Kept {
-    /// False if it should be stored and was not.
-    fn save(&self) -> bool {
-        !self.is_stored.get()
-            || self
-                .secrets
-                .save(self.signed_in.borrow().to_secret())
-                .is_ok()
+    fn save(&self) {
+        if self.is_wanted.get() {
+            let saved = self.secrets.save(self.signed_in.borrow().to_secret());
+            self.is_saved.set(saved.is_ok());
+            self.is_this.set(self.is_this.get() || saved.is_ok());
+        }
     }
 
     fn set_admission(&self, admission: Option<Admission>) {
         let before = std::mem::replace(&mut self.signed_in.borrow_mut().admission, admission);
         // An account that lost its access must not get in with the old answer.
-        if before != admission && !self.save() && admission.is_none() {
-            let _ = self.secrets.delete();
+        if before != admission {
+            self.save();
+            if admission.is_none() && self.is_wanted.get() && !self.is_saved.get() {
+                let _ = self.secrets.delete();
+            }
         }
     }
 }
 
+/// A store whose panics count as failures, so that they end neither the core's thread nor what it
+/// was doing.
+struct Contained(Arc<dyn SecretStore>);
+
+impl SecretStore for Contained {
+    fn load(&self) -> std::result::Result<Option<Vec<u8>>, SecretStoreError> {
+        contained(|| self.0.load()).unwrap_or(Err(SecretStoreError::Failed))
+    }
+
+    fn save(&self, secret: Vec<u8>) -> std::result::Result<(), SecretStoreError> {
+        contained(|| self.0.save(secret)).unwrap_or(Err(SecretStoreError::Failed))
+    }
+
+    fn delete(&self) -> std::result::Result<(), SecretStoreError> {
+        contained(|| self.0.delete()).unwrap_or(Err(SecretStoreError::Failed))
+    }
+}
+
 /// By the clock, which goes on while the device sleeps.
+#[derive(Clone, Copy)]
 struct NextCheck {
     since: SystemTime,
     pause: Duration,
@@ -205,10 +234,11 @@ impl RealAccount {
             http,
             data_folder,
             hosted,
-            secrets,
+            secrets: Arc::new(Contained(secrets)),
             stored: false,
             view,
             changes,
+            billing_wait: Rc::default(),
             remember: false,
             open: None,
         })
@@ -219,11 +249,14 @@ impl RealAccount {
         let secret = self.secrets.load();
         self.stored = secret != Ok(None);
         let signed_in = secret.ok().flatten();
-        let signed_in = signed_in.and_then(|secret| SignedIn::from_secret(&secret, &self.hosted));
+        let signed_in = signed_in.and_then(|secret| {
+            contained(|| SignedIn::from_secret(&secret, &self.hosted)).flatten()
+        });
         let open = signed_in.and_then(|signed_in| contained(|| self.prepare(signed_in))?.ok());
         if let Some(open) = open {
-            open.kept.is_stored.set(true);
-            self.remember = true;
+            open.kept.is_wanted.set(true);
+            open.kept.is_saved.set(true);
+            open.kept.is_this.set(true);
             // The first step asks about a hosted account, so that the app opens without waiting.
             let access = if open.next_check.is_some() {
                 AccountAccess::Unconfirmed
@@ -285,20 +318,19 @@ impl RealAccount {
         } else {
             AccountAccess::ReadWrite
         };
-        let kept = open.kept.clone();
-        self.enter(open, access);
         self.stored = if self.remember {
-            kept.is_stored.set(true);
-            if !kept.save() {
-                if let SessionState::SignedIn { remembered, .. } = &mut lock(&self.view).session {
-                    *remembered = false;
-                }
-            }
+            open.kept.is_wanted.set(true);
+            open.kept.save();
             true
         } else {
             self.secrets.delete().is_err()
         };
+        let before = self.enter(open, access);
         self.tell(ACCOUNT_CHANGES);
+        // The server still accepts the old session of an account that lost its access.
+        if let Some(before) = before.filter(|session| !session.has_ended()) {
+            before.log_out();
+        }
         Ok(())
     }
 
@@ -306,7 +338,9 @@ impl RealAccount {
         let kept = Rc::new(Kept {
             signed_in: RefCell::new(signed_in),
             secrets: self.secrets.clone(),
-            is_stored: Cell::new(false),
+            is_wanted: Cell::new(false),
+            is_saved: Cell::new(false),
+            is_this: Cell::new(false),
         });
         let renewed = kept.clone();
         let store = Box::new(move |tokens: &Tokens| {
@@ -330,6 +364,7 @@ impl RealAccount {
             session,
             kept: kept.clone(),
             next_check: hosted.then(NextCheck::now),
+            billing_wait: self.billing_wait.clone(),
             pins,
             stoken: None,
             calendars: BTreeMap::new(),
@@ -348,9 +383,12 @@ impl RealAccount {
         is_another.then(|| count(&before.unconfirmed))
     }
 
-    fn enter(&mut self, mut open: Open, access: AccountAccess) {
+    /// Returns the session it replaces.
+    fn enter(&mut self, mut open: Open, access: AccountAccess) -> Option<Rc<Session>> {
+        let before = self.open.take();
+        let replaced = before.as_ref().map(|before| before.session.clone());
         // After the session ended, the user signs in again and goes on.
-        if let Some(before) = self.open.take().filter(|old| old.owner == open.owner) {
+        if let Some(before) = before.filter(|before| before.owner == open.owner) {
             open.unconfirmed = before.unconfirmed;
             open.next_save = before.next_save;
         }
@@ -362,7 +400,7 @@ impl RealAccount {
                 server_url: server.url.as_str().trim_end_matches('/').to_owned(),
                 hosted: server.hosted,
                 access,
-                remembered: self.remember,
+                remembered: open.kept.is_saved.get(),
             },
             ..View::default()
         };
@@ -370,6 +408,21 @@ impl RealAccount {
         self.open = Some(open);
         self.show_unconfirmed();
         lock(&self.view).sync.phase = SyncPhase::Syncing;
+        replaced
+    }
+
+    /// A renewal in the middle of anything can store the session, or fail to.
+    pub(crate) fn show_remembered(&self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let now = open.kept.is_saved.get();
+        let mut view = lock(&self.view);
+        if let SessionState::SignedIn { remembered, .. } = &mut view.session {
+            if std::mem::replace(remembered, now) != now {
+                self.tell(&[CoreChange::Session]);
+            }
+        }
     }
 
     /// Asks the hosted service again. The user can go on reading if the account may no longer be
@@ -378,7 +431,12 @@ impl RealAccount {
         let Some(open) = &mut self.open else {
             return;
         };
-        match open.check_access(&*self.http, &self.hosted.billing) {
+        let checked = contained(|| open.check_access(&*self.http, &self.hosted.billing));
+        let checked = checked.unwrap_or_else(|| {
+            open.next_check = Some(NextCheck::after(SHORT_CHECK_PAUSE));
+            Ok(None)
+        });
+        match checked {
             Ok(Some(now)) => {
                 let mut view = lock(&self.view);
                 let SessionState::SignedIn { access, .. } = &mut view.session else {
@@ -413,7 +471,8 @@ impl RealAccount {
         if self.stored {
             self.stored = self.secrets.delete().is_err();
             if self.stored {
-                logged_out = open.session.log_out();
+                // The server can end this session, but not an older one that may be stored.
+                logged_out = open.kept.is_this.get() && open.session.log_out();
                 if !logged_out {
                     return Err(CoreError::SessionStillStored);
                 }
@@ -822,7 +881,11 @@ impl Open {
     /// before stays. An error if it may not be used.
     fn check_access(&mut self, http: &dyn Http, billing: &Url) -> Result<Option<AccountAccess>> {
         let before = self.kept.signed_in.borrow().admission;
-        let verdict = admission::check(http, billing, &self.session, before);
+        let wait = self.billing_wait.get().map(|wait| wait.left());
+        let verdict = match wait.filter(|left| !left.is_zero()) {
+            Some(left) => Verdict::Unavailable { wait: Some(left) },
+            None => admission::check(http, billing, &self.session, before),
+        };
         if self.session.has_ended() {
             return Err(CoreError::SessionEnded);
         }
@@ -841,6 +904,9 @@ impl Open {
                     is_fixed: wait.is_some(),
                     ..NextCheck::after(wait.unwrap_or(pause))
                 };
+                if next.is_fixed {
+                    self.billing_wait.set(Some(next));
+                }
                 (before, next)
             }
             Verdict::Unproven => (None, NextCheck::after(SHORT_CHECK_PAUSE)),
@@ -907,6 +973,7 @@ impl Open {
             // A server can list a collection without its type, which is then in the collection.
             let live = collection.filter(|collection| {
                 !collection.is_deleted()
+                    && birthdays(collection) != Some(Birthdays::Retired)
                     && contained(|| collection.collection_type())
                         .is_some_and(|kind| kind.is_ok_and(|kind| kind == CALENDAR))
             });
@@ -1209,7 +1276,7 @@ fn describe(collection: &Collection, shown: &mut CalendarView) -> bool {
     let color = text(meta.as_ref().and_then(|meta| meta.color()));
     // The web app writes the birthdays anew and would overwrite a change.
     let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly
-        && !holds_birthdays(collection);
+        && birthdays(collection).is_none();
     let same = shown.name == name && shown.color == color && shown.can_write == can_write;
     shown.name = name;
     shown.color = color;
@@ -1217,9 +1284,27 @@ fn describe(collection: &Collection, shown: &mut CalendarView) -> bool {
     !same
 }
 
-fn holds_birthdays(collection: &Collection) -> bool {
-    let content = contained(|| collection.content().ok()).flatten();
-    content.is_some_and(|content| String::from_utf8_lossy(&content).contains(BIRTHDAYS))
+#[derive(Debug, PartialEq, Eq)]
+enum Birthdays {
+    Active,
+    /// Turned off. Its events stay on the server, and the web app hides it.
+    Retired,
+}
+
+/// `None` for any other calendar, and if the content cannot be read.
+fn birthdays(collection: &Collection) -> Option<Birthdays> {
+    let content = contained(|| collection.content().ok()).flatten()?;
+    read_marker(&content)
+}
+
+fn read_marker(content: &[u8]) -> Option<Birthdays> {
+    let marker: serde_json::Value = serde_json::from_slice(content).ok()?;
+    let is_retired = marker["v"] == 1 && marker["state"] == "retired";
+    (marker["type"] == BIRTHDAYS).then_some(if is_retired {
+        Birthdays::Retired
+    } else {
+        Birthdays::Active
+    })
 }
 
 fn internal(detail: &str) -> CoreError {
@@ -1230,6 +1315,7 @@ fn internal(detail: &str) -> CoreError {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Mutex};
 
     use serde::Serialize;
@@ -1238,7 +1324,7 @@ mod tests {
     use super::*;
     use crate::admission::tests::{json, proof, summary, whoami};
     use crate::sign_in::tests::{challenge, encoded, login, Reply, PASSWORD, SALT};
-    use crate::transport::script::Script;
+    use crate::transport::script::{answer, Script};
 
     #[derive(Serialize)]
     #[serde(rename_all = "camelCase")]
@@ -1313,11 +1399,23 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Store(Mutex<Option<Vec<u8>>>);
+    struct Store {
+        secret: Mutex<Option<Vec<u8>>>,
+        fails: AtomicBool,
+        panics: AtomicBool,
+    }
 
     impl Store {
+        fn answer(&self) -> std::result::Result<(), SecretStoreError> {
+            assert!(!self.panics.load(Ordering::Relaxed), "on purpose");
+            if self.fails.load(Ordering::Relaxed) {
+                return Err(SecretStoreError::Failed);
+            }
+            Ok(())
+        }
+
         fn admission(&self) -> Option<Admission> {
-            let secret = lock(&self.0).clone().unwrap();
+            let secret = lock(&self.secret).clone().unwrap();
             let signed_in = SignedIn::from_secret(&secret, &Hosted::default());
             signed_in.unwrap().admission
         }
@@ -1325,16 +1423,19 @@ mod tests {
 
     impl SecretStore for Store {
         fn load(&self) -> std::result::Result<Option<Vec<u8>>, SecretStoreError> {
-            Ok(lock(&self.0).clone())
+            self.answer()?;
+            Ok(lock(&self.secret).clone())
         }
 
         fn save(&self, secret: Vec<u8>) -> std::result::Result<(), SecretStoreError> {
-            *lock(&self.0) = Some(secret);
+            self.answer()?;
+            *lock(&self.secret) = Some(secret);
             Ok(())
         }
 
         fn delete(&self) -> std::result::Result<(), SecretStoreError> {
-            *lock(&self.0) = None;
+            self.answer()?;
+            *lock(&self.secret) = None;
             Ok(())
         }
     }
@@ -1347,15 +1448,114 @@ mod tests {
         RealAccount::new(http.clone(), folder, hosted, store.clone(), view, changes).unwrap()
     }
 
-    fn signed_in(lists: impl IntoIterator<Item = Reply>) -> RealAccount {
-        let http = Script::new([challenge(&SALT), login()].into_iter().chain(lists));
-        let mut account = account(&http, &Arc::default());
+    fn sign_in(account: &mut RealAccount, remember: bool) {
         let server = ServerChoice::SelfHosted {
             url: "https://sync.example.com".to_owned(),
         };
-        let step = account.sign_in(&server, "ada", PASSWORD.clone(), false);
+        let step = account.sign_in(&server, "ada", PASSWORD.clone(), remember);
         assert_eq!(step, Ok(SignInStep::Done));
+    }
+
+    fn signed_in(lists: impl IntoIterator<Item = Reply>) -> RealAccount {
+        let http = Script::new([challenge(&SALT), login()].into_iter().chain(lists));
+        let mut account = account(&http, &Arc::default());
+        sign_in(&mut account, false);
         account
+    }
+
+    /// `None` without a session.
+    fn remembered(account: &RealAccount) -> Option<bool> {
+        account.show_remembered();
+        match lock(&account.view).session {
+            SessionState::SignedIn { remembered, .. } => Some(remembered),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn an_older_stored_session_is_not_ended_with_this_one() {
+        let store = Arc::<Store>::default();
+        let http = Script::new([challenge(&SALT), login()]);
+        sign_in(&mut account(&http, &store), true);
+        let older = lock(&store.secret).clone();
+        assert!(older.is_some());
+
+        // The store is locked at the start and stays so.
+        store.fails.store(true, Ordering::Relaxed);
+        let http = Script::new([challenge(&SALT), login(), json(200, "")]);
+        let mut account = account(&http, &store);
+        account.load();
+        assert_eq!(remembered(&account), None);
+        sign_in(&mut account, true);
+        assert_eq!(remembered(&account), Some(false));
+        // To end this session on the server would not help against the older one.
+        assert_eq!(account.sign_out(false), Err(CoreError::SessionStillStored));
+        assert_eq!(remembered(&account), Some(false));
+        assert_eq!(http.paths().len(), 2);
+        assert_eq!(*lock(&store.secret), older);
+
+        store.fails.store(false, Ordering::Relaxed);
+        assert_eq!(account.sign_out(false), Ok(()));
+        assert_eq!(*lock(&store.secret), None);
+        assert_eq!(http.paths().len(), 3);
+    }
+
+    #[test]
+    fn the_app_hears_when_a_renewed_session_is_not_stored() {
+        let store = Arc::<Store>::default();
+        let renewed = || {
+            let grant = "grant-bbbbbbbbbbbbbbbbbbbb";
+            answer(200, &[("token", "next"), ("refreshToken", grant)])
+        };
+        let expired = || [answer(401, &[]), renewed(), list(Vec::new())];
+        let answers = [challenge(&SALT), login()].into_iter().chain(expired());
+        let http = Script::new(answers.chain(expired()));
+        let mut account = account(&http, &store);
+        sign_in(&mut account, true);
+        assert_eq!(remembered(&account), Some(true));
+        store.fails.store(true, Ordering::Relaxed);
+        account.step();
+        assert_eq!(remembered(&account), Some(false));
+        // The end of this sync, and the next one.
+        account.step();
+        store.fails.store(false, Ordering::Relaxed);
+        account.step();
+        assert_eq!(remembered(&account), Some(true));
+    }
+
+    #[test]
+    fn a_store_that_panics_has_only_failed() {
+        let store = Arc::<Store>::default();
+        store.panics.store(true, Ordering::Relaxed);
+        let http = Script::new([challenge(&SALT), login(), list(Vec::new())]);
+        let mut account = account(&http, &store);
+        lock(&account.view).session = SessionState::Opening;
+        account.load();
+        assert_eq!(lock(&account.view).session, SessionState::SignedOut);
+        sign_in(&mut account, true);
+        assert_eq!(remembered(&account), Some(false));
+        account.step();
+        assert_eq!(account.sign_out(false), Err(CoreError::SessionStillStored));
+    }
+
+    #[test]
+    fn a_birthdays_calendar_is_known_by_its_marker() {
+        let marker = |v: &str, state: &str| {
+            let text = format!(r#"{{"type":"silentsuite.birthdays","v":{v},"state":"{state}"}}"#);
+            read_marker(text.as_bytes())
+        };
+        assert_eq!(marker("1", "active"), Some(Birthdays::Active));
+        assert_eq!(marker("1", "retired"), Some(Birthdays::Retired));
+        // What this app does not know is shown, but not changed.
+        assert_eq!(marker("2", "retired"), Some(Birthdays::Active));
+        for other in [
+            "",
+            "text",
+            "[]",
+            r#"{"type":"other","v":1,"state":"retired"}"#,
+        ] {
+            assert_eq!(read_marker(other.as_bytes()), None);
+        }
     }
 
     fn phase(account: &RealAccount) -> SyncPhase {
@@ -1469,8 +1669,10 @@ mod tests {
             [whoami(), proof(), summary(true)],
             [whoami(), proof(), json(503, "")],
             [whoami(), proof(), json(404, "")],
+            [challenge(&SALT), login(), whoami()],
+            [proof(), summary(false), json(200, "")],
         ];
-        let (mut account, _, _) = hosted(answers.into_iter().flatten(), &store);
+        let (mut account, _, http) = hosted(answers.into_iter().flatten(), &store);
         assert_eq!(access(&account), Some(AccountAccess::ReadWrite));
         six_hours_later(&mut account);
         assert_eq!(access(&account), Some(AccountAccess::ReadOnly));
@@ -1485,6 +1687,33 @@ mod tests {
         assert_eq!(account.open.as_ref().unwrap().unconfirmed.len(), 1);
         // The old answer does not count any more at the next start.
         assert_eq!(store.admission(), None);
+
+        // Signing in again also ends the old session, which the server still accepts.
+        let step = account.sign_in(&ServerChoice::Hosted, "ada", PASSWORD.clone(), true);
+        assert_eq!(step, Ok(SignInStep::Done));
+        assert_eq!(access(&account), Some(AccountAccess::ReadWrite));
+        assert_eq!(account.open.as_ref().unwrap().unconfirmed.len(), 1);
+        let last = http.paths().pop();
+        assert_eq!(last.unwrap(), "/api/v1/authentication/logout/");
+    }
+
+    #[test]
+    fn a_pause_the_server_asked_for_outlives_the_sign_out() {
+        let store = Arc::default();
+        let mut limited = json(429, "").ok().unwrap();
+        limited.retry_after = Some(90);
+        let first = [whoami(), proof(), Ok(limited), json(200, "")];
+        // Nothing more is asked after the second sign-in.
+        let answers = first.into_iter().chain([challenge(&SALT), login()]);
+        let (mut account, step, http) = hosted(answers, &store);
+        assert_eq!(step, Ok(SignInStep::Done));
+        account.sign_out(false).unwrap();
+        let step = account.sign_in(&ServerChoice::Hosted, "ada", PASSWORD.clone(), true);
+        assert_eq!(step, Ok(SignInStep::Done));
+        assert_eq!(access(&account), Some(AccountAccess::Unconfirmed));
+        assert_eq!(http.paths().len(), 8);
+        let check = account.open.as_ref().unwrap().next_check.unwrap();
+        assert!(check.is_fixed && check.left() > Duration::from_secs(60));
     }
 
     #[test]
@@ -1494,7 +1723,7 @@ mod tests {
         let (account, step, http) = hosted(answers, &store);
         assert_eq!(step, Err(CoreError::NoHostedAccess));
         assert_eq!(lock(&account.view).session, SessionState::SignedOut);
-        assert_eq!(*lock(&store.0), None);
+        assert_eq!(*lock(&store.secret), None);
         let last = http.paths().pop();
         assert_eq!(last.unwrap(), "/api/v1/authentication/logout/");
     }

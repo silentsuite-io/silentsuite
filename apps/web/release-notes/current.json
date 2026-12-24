@@ -1,39 +1,42 @@
 {
-  "version": "0.5.27-beta",
+  "version": "0.6.0-beta",
   "en": {
     "changes": [
-      "Where the server and your session support it, the app renews an expired session instead of asking you to sign in again.",
-      "Changes to an existing event made offline are kept and sent when you reconnect.",
-      "The app opens with fewer server requests and catches up your calendars when you return to the tab.",
-      "Exported contacts now import into Apple Contacts."
+      "Notes is no longer experimental. Open it from the menu and write encrypted notes in Markdown.",
+      "Set up two-factor authentication under Settings › Security, if your server offers it.",
+      "If you cancelled and your plan is still running, you can keep it under Settings › Subscription.",
+      "If “Keep me signed in” is off, the app asks before you close a tab with changes that have not synced.",
+      "When you are offline, Calendar, Tasks and Contacts tell you whether changes sync later or need a connection."
     ],
     "experimental": [
-      { "text": "Keep an encrypted offline copy on this device.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Create calendar views for 1 to 31 days, with only the calendars you choose.", "href": "/settings/experimental" }
+      { "text": "With an encrypted offline copy, you can open your calendar and add events without a connection. If it drops while you work, you can still edit and complete tasks.", "href": "/settings/experimental#offline-copy" },
+      { "text": "Turn on External sharing to get its own tab, “Apps and AI agents”, under Settings › Sharing. The server can read what you share there.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   },
   "it": {
     "changes": [
-      "Se il server e la sessione lo supportano, l’app rinnova una sessione scaduta invece di chiederti di accedere di nuovo.",
-      "Le modifiche offline a un evento esistente vengono conservate e inviate quando torni online.",
-      "L’app si apre con meno richieste al server e aggiorna i calendari quando torni alla scheda.",
-      "I contatti esportati ora si importano in Contatti di Apple."
+      "Note non è più sperimentale. Aprila dal menu e scrivi note cifrate in Markdown.",
+      "Attiva l’autenticazione a due fattori in Impostazioni › Sicurezza, se il tuo server la offre.",
+      "Se hai annullato ma il piano è ancora attivo, puoi mantenerlo in Impostazioni › Subscription.",
+      "Se “Resta connesso su questo dispositivo” non è attivo, l’app chiede conferma prima di chiudere una scheda con modifiche non ancora sincronizzate.",
+      "Quando sei offline, Calendario, Attività e Contatti indicano se le modifiche si sincronizzano più tardi o richiedono una connessione."
     ],
     "experimental": [
-      { "text": "Conserva una copia offline cifrata su questo dispositivo.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Crea viste del calendario da 1 a 31 giorni, solo con i calendari che scegli.", "href": "/settings/experimental" }
+      { "text": "Con una copia offline cifrata puoi aprire il calendario e aggiungere eventi senza connessione. Se la connessione cade mentre lavori, puoi ancora modificare e completare le attività.", "href": "/settings/experimental#offline-copy" },
+      { "text": "Attiva “External sharing” per avere la scheda “Apps and AI agents” in Impostazioni › Condivisione. Il server può leggere ciò che condividi lì.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   },
   "de": {
     "changes": [
-      "Wenn Server und Sitzung es unterstützen, erneuert die App eine abgelaufene Sitzung, statt dich erneut anmelden zu lassen.",
-      "Offline geänderte bestehende Termine bleiben erhalten und werden gesendet, sobald du wieder online bist.",
-      "Die App öffnet mit weniger Serveranfragen und holt deine Kalender nach, wenn du zum Tab zurückkehrst.",
-      "Exportierte Kontakte lassen sich jetzt in Apple Kontakte importieren."
+      "Notizen sind nicht mehr experimentell. Öffne sie über das Menü und schreibe verschlüsselte Notizen in Markdown.",
+      "Richte die Zwei-Faktor-Authentifizierung unter Einstellungen › Sicherheit ein, wenn dein Server sie anbietet.",
+      "Wenn du gekündigt hast und dein Tarif noch läuft, kannst du ihn unter Einstellungen › Subscription behalten.",
+      "Wenn „Auf diesem Gerät angemeldet bleiben“ aus ist, fragt die App nach, bevor du einen Tab mit nicht synchronisierten Änderungen schließt.",
+      "Wenn du offline bist, zeigen Kalender, Aufgaben und Kontakte, ob Änderungen später synchronisiert werden oder eine Verbindung brauchen."
     ],
     "experimental": [
-      { "text": "Behalte eine verschlüsselte Offline-Kopie auf diesem Gerät.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Erstelle Kalenderansichten für 1 bis 31 Tage, nur mit den Kalendern deiner Wahl.", "href": "/settings/experimental" }
+      { "text": "Mit einer verschlüsselten Offline-Kopie kannst du deinen Kalender ohne Verbindung öffnen und Termine anlegen. Bricht die Verbindung ab, kannst du Aufgaben weiter bearbeiten und abhaken.", "href": "/settings/experimental#offline-copy" },
+      { "text": "Schalte „External sharing“ ein, dann erscheint unter Einstellungen › Freigaben der Tab „Apps and AI agents“. Was du dort teilst, kann der Server lesen.", "href": "/settings/experimental#external-calendar-sharing" }
     ]
   }
 }
