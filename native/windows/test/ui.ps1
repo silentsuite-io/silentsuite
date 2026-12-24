@@ -106,8 +106,13 @@ Check 'a series on several weekdays does not move to another day' {
     Open-Event 'Stand-up'
     $day = Get-Text 'StartDate'
     Invoke-Element (Wait-Id 'StartDate')
-    Wait-For 'the day to have the focus' { $auto::FocusedElement.Current.ClassName -eq 'CalendarViewDayItem' } | Out-Null
-    Send '{RIGHT}{ENTER}'
+    # The first of this month's events, so the next day is the first with its number.
+    $next = [DateTime]::Parse(($day -replace '\u200e')).AddDays(1).Day
+    $item = Wait-For 'the next day in the picker' {
+        Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, "$next")) |
+            Where-Object { $_.GetCurrentPropertyValue($auto::IsSelectionItemPatternAvailableProperty) } | Select-Object -First 1
+    }
+    (Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
     Wait-For 'the next day' { (Get-Text 'StartDate') -ne $day } | Out-Null
     Invoke-Element (Wait-Id 'SaveButton')
     Invoke-Element (Wait-Name 'All events' $types::MenuItem)

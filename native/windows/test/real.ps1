@@ -45,10 +45,10 @@ function Send-RecoveryCode([string] $Code) {
     Invoke-Element (Wait-Id 'ConfirmButton')
 }
 
-function Save-As([string] $Title, [string] $Scope) {
+function Save-As([string] $Title, [string] $Which) {
     Set-Text 'TitleBox' $Title
     Invoke-Element (Wait-Id 'SaveButton')
-    if ($Scope) { Invoke-Element (Wait-Name $Scope $types::MenuItem) }
+    if ($Which) { Invoke-Element (Wait-Name $Which $types::MenuItem) }
 }
 
 node $otherClient signup
