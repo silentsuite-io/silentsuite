@@ -9,8 +9,7 @@
     ],
     "experimental": [
       { "text": "Keep an encrypted offline copy on this device.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Create calendar views for 1 to 31 days, with only the calendars you choose.", "href": "/settings/experimental" },
-      { "text": "In Notes, choose which notebooks the list shows and pick the notebook for a new note.", "href": "/settings/experimental#enable-notes" }
+      { "text": "Create calendar views for 1 to 31 days, with only the calendars you choose.", "href": "/settings/experimental" }
     ]
   },
   "it": {
@@ -22,8 +21,7 @@
     ],
     "experimental": [
       { "text": "Conserva una copia offline cifrata su questo dispositivo.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Crea viste del calendario da 1 a 31 giorni, solo con i calendari che scegli.", "href": "/settings/experimental" },
-      { "text": "In Note, scegli quali blocchi appunti mostra l’elenco e in quale creare una nuova nota.", "href": "/settings/experimental#enable-notes" }
+      { "text": "Crea viste del calendario da 1 a 31 giorni, solo con i calendari che scegli.", "href": "/settings/experimental" }
     ]
   },
   "de": {
@@ -35,8 +33,7 @@
     ],
     "experimental": [
       { "text": "Behalte eine verschlüsselte Offline-Kopie auf diesem Gerät.", "href": "/settings/experimental#offline-copy" },
-      { "text": "Erstelle Kalenderansichten für 1 bis 31 Tage, nur mit den Kalendern deiner Wahl.", "href": "/settings/experimental" },
-      { "text": "Wähle in Notizen, welche Notizbücher die Liste zeigt und in welchem eine neue Notiz entsteht.", "href": "/settings/experimental#enable-notes" }
+      { "text": "Erstelle Kalenderansichten für 1 bis 31 Tage, nur mit den Kalendern deiner Wahl.", "href": "/settings/experimental" }
     ]
   }
 }

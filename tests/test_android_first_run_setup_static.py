@@ -92,7 +92,6 @@ def test_login_flow_uses_choice_root_and_focused_credentials_destination():
     assert choice, "account choice layout must exist"
     for view_id in (
         "account_choice_scroll", "account_choice_heading", "account_choice_privacy",
-        "account_choice_calendar", "account_choice_contacts", "account_choice_tasks",
         "account_choice_sign_in", "account_choice_create_account", "account_choice_native",
     ):
         assert f'android:id="@+id/{view_id}"' in choice
@@ -129,12 +128,9 @@ def test_approved_split_account_entry_copy_typography_and_secret_boundaries():
     credentials_fragment = source(SETUP / "LoginCredentialsFragment.kt")
 
     approved = {
-        "account_choice_title": "Sync privately with Android apps",
+        "account_choice_title": "Calendar, contacts, tasks and notes",
         "account_choice_sign_in": "Sign in",
         "account_choice_native": "Own server or classic app",
-        "account_choice_calendar": "Synced events appear in compatible calendar apps on this device.",
-        "account_choice_contacts": "Synced contacts appear in compatible contacts apps on this device.",
-        "account_choice_tasks": "Synced tasks appear in Tasks.org or OpenTasks when installed.",
         "login_existing_account_heading": "Existing account",
         "login_privacy_reassurance": "Your encryption keys stay on this device.",
         "login_sign_in_and_connect": "Sign in and set up sync",
@@ -150,10 +146,6 @@ def test_approved_split_account_entry_copy_typography_and_secret_boundaries():
     assert '<item name="android:textSize">16sp</item>' in styles
     assert "Widget.Material3.TextInputLayout.OutlinedBox" in styles
     assert choice.count("<com.google.android.material.button.MaterialButton") == 3
-    for view_id in ("account_choice_calendar", "account_choice_contacts", "account_choice_tasks"):
-        outcome = choice.split(f'android:id="@+id/{view_id}"', 1)[1].split("/>", 1)[0]
-        assert 'android:layout_height="wrap_content"' in outcome
-        assert 'android:minHeight="48dp"' in outcome
     assert credentials.count("<com.google.android.material.button.MaterialButton") == 1
     assert 'style="@style/Widget.AppTheme.Material3.Button.Outlined"' in choice.split(
         'android:id="@+id/account_choice_create_account"', 1
@@ -173,7 +165,7 @@ def test_approved_split_account_entry_copy_typography_and_secret_boundaries():
     assert (RES / "drawable/ic_chevron_up.xml").exists()
     manifest = source(MAIN / "AndroidManifest.xml")
     login_decl = manifest.split('android:name=".ui.setup.LoginActivity"', 1)[1].split("</activity>", 1)[0]
-    assert 'android:theme="@style/AppTheme.Material3"' in login_decl
+    assert 'android:theme="@style/AppTheme.Material3.FirstRun"' in login_decl
 
 
 def test_setup_has_approved_stage_surface_stable_ids_and_copy():
@@ -209,24 +201,21 @@ def test_setup_has_approved_stage_surface_stable_ids_and_copy():
             "Collections could not be prepared",
         "post_login_permissions_loading_title":
             "Checking Android integrations…",
-        "post_login_permissions_title": "Show synced data in Android apps",
+        "post_login_permissions_title": "Allow access",
         "post_login_permissions_body":
-            "Allow access so SilentSuite can keep local copies up to date on this device.",
+            "Other apps with this access can read the same data.",
         "post_login_calendar_outcome": "Events appear in Android Calendar.",
         "post_login_contacts_outcome": "Contacts appear in Android Contacts.",
         "post_login_tasks_outcome":
             "Tasks appear in Tasks.org or OpenTasks when a compatible app is installed.",
         "post_login_recommended_apps":
-            "For recommended local Android apps, see our docs.",
-        "post_login_permission_privacy":
-            "These permissions apply to data on this device. Sync remains end-to-end encrypted.",
+            "Recommended apps",
         "post_login_allow_and_continue": "Allow access and continue",
         "post_login_setup_continue": "Continue setup",
         "post_login_initial_sync_title": "Starting your first sync…",
         "post_login_ready_title": "SilentSuite is ready",
         "post_login_ready_body":
-            "Your first encrypted sync has been requested and may continue in the background. "
-            "Synchronized data appears in Android apps where access and a compatible app are available.",
+            "Your first sync was requested and can finish in the background.",
         "post_login_open_sync_overview": "Open sync overview",
         "post_login_complete_title": "Opening sync overview…",
         "post_login_permission_denied_title": "Android access wasn't allowed",

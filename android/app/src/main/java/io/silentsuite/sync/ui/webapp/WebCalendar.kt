@@ -102,6 +102,9 @@ internal class WebCalendar private constructor(private val context: Context) {
 
     @MainThread
     fun enable(row: ExactAccountIdentity): Boolean = webCalendarOperation(false) {
+        // The user confirmed deleting this profile and it cannot open again. Startup releases its Notes
+        // only once WebView has dropped it, and turning the web screens on again must not wait for that.
+        profiles.records().filter { it.owner == row && !it.live }.forEach(::releaseDeletedNotesProfile)
         profiles.enable(row) {
             availability(row) == Availability.AVAILABLE &&
                 AccountSettings.notesEditor(manager, row.account(), row.creationId) == NotesEditor.NATIVE

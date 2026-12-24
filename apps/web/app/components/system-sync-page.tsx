@@ -3,11 +3,11 @@
 import Link from 'next/link'
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
-import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, ListChecks, RefreshCw, Users } from 'lucide-react'
+import { AlertCircle, CalendarDays, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, ListChecks, Plus, RefreshCw, Users } from 'lucide-react'
 import { AndroidSettingsError, connectAndroidSettings, type AndroidSettingsResult } from '@/app/lib/android-settings-channel'
 
 type Snapshot = AndroidSettingsResult<'readSystemSync'>
-type Action = 'openSystemApp' | 'openIntegrationPermissions'
+type Action = 'openSystemApp' | 'openIntegrationPermissions' | 'createCollection'
 
 export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   const t = useTranslations('SystemSync')
@@ -91,7 +91,7 @@ export function AndroidSystemSync({ type }: { type: Snapshot['type'] }) {
   )
   return <SystemSyncPage data={snapshot} busy={busy} settingsHref="/settings/android/#system-sync"
     error={actionError ? actionError === 'openSystemApp' ? t('noApp') : settings('changeFailed') : null}
-    onOpen={() => controls.current?.run('openSystemApp')}
+    onOpen={() => controls.current?.run('openSystemApp')} onAdd={() => controls.current?.run('createCollection')}
     onRepair={() => controls.current?.run('openIntegrationPermissions')} onMore={() => controls.current?.more()} />
 }
 
@@ -101,9 +101,9 @@ const secondary = button + ' border border-[rgb(var(--border))] hover:bg-[rgb(va
 const muted = 'text-sm text-[rgb(var(--muted))]'
 
 /** One read-only view for a type whose data is maintained by the device. */
-export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepair, onMore }: {
+export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onAdd, onRepair, onMore }: {
   data: Snapshot; busy: boolean; error: string | null; settingsHref: string
-  onOpen: () => void; onRepair: () => void; onMore: () => void
+  onOpen: () => void; onAdd: () => void; onRepair: () => void; onMore: () => void
 }) {
   const t = useTranslations('SystemSync')
   const settings = useTranslations('AndroidSettings')
@@ -163,7 +163,10 @@ export function SystemSyncPage({ data, busy, error, settingsHref, onOpen, onRepa
         {error && <p role="alert" className="text-sm">{error}</p>}
       </div>
       <div className="px-1">
-        <h3 className="mb-2 font-semibold">{t(`collections.${data.type}`)}{data.total !== null && <span className={muted}> · {data.total}</span>}</h3>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <h3 className="font-semibold">{t(`collections.${data.type}`)}{data.total !== null && <span className={muted}> · {data.total}</span>}</h3>
+          <button type="button" className={secondary} disabled={busy} onClick={onAdd}><Plus aria-hidden size={16} className="shrink-0" />{t(`add.${data.type}`)}</button>
+        </div>
         {data.total === null ? <p className={muted}>{data.label === 'CHECKING' ? t('status.CHECKING') : t('loadFailed')}</p>
           : data.total === 0 ? <p className={muted}>{t('empty')}</p> : (
             <ul className="space-y-1">

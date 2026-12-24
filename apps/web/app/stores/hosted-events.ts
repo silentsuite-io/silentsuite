@@ -97,7 +97,8 @@ function controller(session: HostedSession) {
     entry.proposals = drafts.filter(p => p.body.epoch <= source.epoch)
     publish()
     for (const proposal of [...entry.proposals]) {
-      if (held(proposal) || expired(source)) continue
+      // The server keeps reading an unknown write back and may settle it later, so its receipt is checked again.
+      if ((held(proposal) && proposal.phase !== 'unknown') || expired(source)) continue
       // Reconcile checks the receipt first and denies an unsent old-epoch edit before opening a write scope.
       const phase = await reconcile(scope, () => write ??= openHostedScope(session, 'write'), source, data, proposal)
       scope.assertCurrent()

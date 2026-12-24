@@ -185,6 +185,14 @@ vi.mock('@/app/stores/use-preferences-sync-store', () => ({
   },
 }))
 
+// A signed-in browser account starts the Notes link session, which keeps its own
+// store watcher (tested in use-note-contact-link-store). These tests count the
+// provider's discovery watcher only.
+vi.mock('@/app/stores/use-note-contact-link-store', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/stores/use-note-contact-link-store')>(),
+  startNoteContactLinkSession: vi.fn(() => () => undefined),
+}))
+
 function renderProvider() {
   return render(<SyncProvider><div>child</div></SyncProvider>)
 }

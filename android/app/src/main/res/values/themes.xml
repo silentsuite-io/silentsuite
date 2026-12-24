@@ -67,6 +67,14 @@
         <item name="alertDialogTheme">@style/AppTheme.Dialog.Alert</item>
     </style>
 
+    <!-- First-run screens: the bar and the status bar take the page colour. The night values come from
+         the parent. The status bar icons are set in BaseActivity. -->
+    <style name="AppTheme.Material3.FirstRun" parent="AppTheme.Material3">
+        <item name="actionBarStyle">@style/Widget.AppTheme.Material3.FirstRunActionBar</item>
+        <item name="actionBarTheme">@style/ThemeOverlay.AppTheme.FirstRunBar</item>
+        <item name="android:statusBarColor">@color/semantic_background</item>
+    </style>
+
     <style name="AppTheme.Material3.NoActionBar" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:colorBackground">@color/semantic_background</item>
         <item name="colorOnBackground">@color/semantic_on_surface</item>

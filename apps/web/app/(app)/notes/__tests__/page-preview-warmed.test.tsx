@@ -110,7 +110,7 @@ describe('the first Preview after the warm-up', () => {
     vi.stubGlobal('cancelIdleCallback', () => {})
     resetNotePreviewWarmupForTests()
     clearNotePreviewVerdict()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    useExperimentalStore.setState({ hydrated: true })
     useNotebookStore.setState({ lists: [NOTEBOOK], activeListId: 'all' })
     storeMock.noteState.notes = [NOTE]
   })

@@ -47,6 +47,7 @@ export interface AndroidSettingsArgs {
   readSystemSync: { type: Integration; offset: number; revision: number }
   syncSystemType: { type: Integration }
   openSystemApp: { type: Integration }
+  createCollection: { type: Integration }
   readDeviceSettings: NoArgs
   readAccountSettings: NoArgs
   readBirthdaysState: NoArgs

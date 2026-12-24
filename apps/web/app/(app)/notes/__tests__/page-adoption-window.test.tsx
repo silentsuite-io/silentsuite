@@ -202,7 +202,7 @@ describe('NotesPage adoption of a synced version, with a key typed as soon as th
     vi.stubGlobal('Worker', OkWorker)
     clearNotePreviewVerdict()
     localStorage.clear()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    useExperimentalStore.setState({ hydrated: true })
     storeMock.notebookState.lists = [NOTEBOOK]
     holder.editor = null
     holder.updateNote!.mockReset().mockImplementation(

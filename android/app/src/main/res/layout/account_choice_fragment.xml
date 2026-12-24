@@ -45,47 +45,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/spacing_8"
-            android:layout_marginBottom="@dimen/spacing_24"
             android:text="@string/account_choice_privacy"
-            android:textAppearance="@style/TextAppearance.AppTheme.FirstRun.Body" />
-
-        <TextView
-            android:id="@+id/account_choice_calendar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:drawableStart="@drawable/ic_calendar_outline"
-            android:drawablePadding="@dimen/spacing_12"
-            android:gravity="center_vertical"
-            android:minHeight="48dp"
-            android:paddingTop="@dimen/spacing_8"
-            android:paddingBottom="@dimen/spacing_8"
-            android:text="@string/account_choice_calendar"
-            android:textAppearance="@style/TextAppearance.AppTheme.FirstRun.Body" />
-
-        <TextView
-            android:id="@+id/account_choice_contacts"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:drawableStart="@drawable/ic_contacts_outline"
-            android:drawablePadding="@dimen/spacing_12"
-            android:gravity="center_vertical"
-            android:minHeight="48dp"
-            android:paddingTop="@dimen/spacing_8"
-            android:paddingBottom="@dimen/spacing_8"
-            android:text="@string/account_choice_contacts"
-            android:textAppearance="@style/TextAppearance.AppTheme.FirstRun.Body" />
-
-        <TextView
-            android:id="@+id/account_choice_tasks"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:drawableStart="@drawable/ic_tasks_outline"
-            android:drawablePadding="@dimen/spacing_12"
-            android:gravity="center_vertical"
-            android:minHeight="48dp"
-            android:paddingTop="@dimen/spacing_8"
-            android:paddingBottom="@dimen/spacing_8"
-            android:text="@string/account_choice_tasks"
             android:textAppearance="@style/TextAppearance.AppTheme.FirstRun.Body" />
 
         <com.google.android.material.button.MaterialButton

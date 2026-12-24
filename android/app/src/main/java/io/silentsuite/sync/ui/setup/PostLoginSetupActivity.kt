@@ -46,6 +46,8 @@ import java.util.UUID
 
 /** Resumes a durable setup row. It deliberately accepts no credentials or session extra. */
 class PostLoginSetupActivity : BaseActivity() {
+    override val statusBarMatchesPage get() = true
+
     // Eager: its result launcher and saved state must be registered before the screen starts.
     private val webHomeSetupChoice = WebHomeSetupChoice(this)
     private val model: PostLoginSetupViewModel by viewModels()
@@ -945,6 +947,8 @@ class PostLoginSetupActivity : BaseActivity() {
             ),
         ).forEach { (integration, viewId, outcome) ->
             val row = findViewById<TextView>(viewId)
+            // A type kept in SilentSuite needs no access and does not reach an Android app.
+            row.visibility = visible(integration in permissions)
             val access = integrationAccessFor(permissions[integration])
             if (access == null) {
                 row.setText(outcome)

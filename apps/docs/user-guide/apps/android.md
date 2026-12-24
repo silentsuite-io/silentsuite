@@ -1,6 +1,6 @@
 # SilentSuite for Android
 
-SilentSuite has its own Android app for end-to-end encrypted sync of your calendar, contacts, and tasks, plus an experimental notes editor. It's a maintained fork of the EteSync Android app, pre-configured to work with SilentSuite.
+SilentSuite has its own Android app for end-to-end encrypted sync of your calendar, contacts, tasks and notes. It's a maintained fork of the EteSync Android app, pre-configured to work with SilentSuite.
 
 ## What You Get
 
@@ -109,16 +109,21 @@ For a self-hosted server, tap **Own server or classic app** instead. Then tap **
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
-- **Android apps** (recommended) syncs calendars and contacts with Android.
-  Grant the requested permissions and choose your SilentSuite account when
-  saving events or contacts. Other apps with permission can also read these
-  copies. Tasks and notes stay in SilentSuite.
-- **SilentSuite only** keeps your data in SilentSuite on this phone. You can
-  still sync across devices without granting calendar or contacts access.
+- **Use the recommended setup** syncs calendars and contacts with your phone's apps.
+  Tasks and notes stay in SilentSuite. A few screens explain each one. Then
+  grant the requested permissions. Other apps with permission can also read
+  these copies.
+- **Choose yourself** asks separately for contacts, calendar and tasks. Pick
+  **SilentSuite** each time to keep everything in SilentSuite on this phone.
+  You can still sync across devices without granting calendar or contacts access.
 
-Open **Advanced** to choose separately for calendars, contacts and tasks.
-Tap **Continue** to save. You can change these choices later in
-**Settings → System sync**.
+For anything you sync with your phone's apps, view, add, change and delete it
+there. When you add something, choose a SilentSuite calendar, address book or
+task list. SilentSuite does not sync what you save elsewhere. To get another
+calendar, address book or task list, open that page in SilentSuite and tap
+**Add calendar**, **Add address book** or **Add task list**.
+
+You can change these choices later in **Settings → System sync**.
 
 ## Calendar, Tasks & Contacts (experimental)
 
@@ -172,7 +177,7 @@ under **System sync**.
 - **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
   If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
 - **Only sync to Android** shows sync status and collections on the page.
-  From there you can check permissions or open the
+  From there you can add a collection, check permissions or open the
   Android app. The sync interval applies to all synced types. Pending web
   changes wait until you switch back to a mode that includes the web app.
 - **Only in this app** stops syncing that type to Android. Existing Android
@@ -211,16 +216,22 @@ For tasks, use:
 - [Tasks.org](./tasks-org.md) (15.14 or later) can use this SilentSuite app for sync. Choose **Continue without sync** when you first open Tasks.org, then follow the permission and sync steps in the Tasks.org guide. The guide also covers direct EteSync setup.
 - **OpenTasks** -- reads tasks from the Android task provider populated by SilentSuite.
 
-## Notes (experimental)
+## Notes
 
-The app can show and edit your encrypted [notes](../notes.md). Notes is off by default and is turned on per account:
+In the new overview, open **Notes** from the menu to read and write your encrypted [notes](../notes.md). There is nothing to turn on, and it works like Notes in the [web app](../notes.md). Opening Notes for the first time creates a notebook if you have none.
+
+If you already use the Android editor below, the app keeps it. To change editors, open **Settings → Experimental** in the new overview and tap **Use web Notes editor** or **Use Android Notes editor**. Sync pending changes first.
+
+## Android Notes editor (experimental)
+
+The classic overview has its own Notes editor. It is off by default and is turned on per account. If you have used Notes in the new overview, turn it on there with **Use Android Notes editor** instead. Otherwise:
 
 1. Open **Settings → Experimental** for the account.
 2. Turn on **Notes**. The app tries to sync your notebooks right away.
 3. Open **Notes** from the navigation drawer, and tap a notebook to see its notes.
 4. Tap a note to edit it, or tap **New note**. A note opens read-only when its notebook is read-only, when its change on this device cannot be read, or when its text is kept under **Unsynced text**; in that last case an **Open Unsynced text** button takes you there.
 
-Turning Notes off hides it again and removes it from the sync overview. Nothing is deleted, including text that has not synced yet.
+Turning Notes off hides it again and removes it from the sync overview. If you use the new overview, Notes then opens in the web editor. Nothing is deleted, including text that has not synced yet.
 
 Not in this version: notebooks in the import and export options.
 

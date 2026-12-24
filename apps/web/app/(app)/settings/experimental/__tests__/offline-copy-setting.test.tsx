@@ -79,6 +79,11 @@ it('shows filling, incomplete, saved and offline states and reports removal fail
   act(() => useEtebaseStore.setState({ offlineCopy: { ...copy, saved: {
     'etebase.vevent': now, 'etebase.vtodo': now, 'etebase.vcard': now,
   } } }))
+  // Notes is kept for every signed-in browser account, so the copy is not ready without them.
+  expect(screen.getByRole('status')).toHaveTextContent('incomplete')
+  act(() => useEtebaseStore.setState({ offlineCopy: { ...copy, saved: {
+    'etebase.vevent': now, 'etebase.vtodo': now, 'etebase.vcard': now, 'etebase.md.note': now,
+  } } }))
   expect(screen.getByRole('status')).toHaveTextContent('Offline copy ready. Last synced')
   act(() => useSyncStore.setState({ isOnline: false }))
   expect(screen.getByRole('status')).toHaveTextContent('Offline. Showing the last saved data.')
@@ -96,7 +101,7 @@ it.each([
   const now = Date.UTC(2026, 9, 23, 16, 5)
   localStorage.setItem(OFFLINE_GENERATION, 'test')
   useEtebaseStore.setState({ offlineCopy: { generation: 'test', saved: {
-    'etebase.vevent': now, 'etebase.vtodo': now, 'etebase.vcard': now,
+    'etebase.vevent': now, 'etebase.vtodo': now, 'etebase.vcard': now, 'etebase.md.note': now,
   } } })
   renderSetting(locale)
   expect(await screen.findByRole('switch', { name })).toBeChecked()

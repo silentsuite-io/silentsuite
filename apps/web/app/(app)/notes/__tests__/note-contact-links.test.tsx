@@ -95,7 +95,7 @@ beforeEach(() => {
     accountFingerprint: 'account-a',
     domainLoadState: { ...useEtebaseStore.getInitialState().domainLoadState, notes: 'loaded', contacts: 'loaded' },
   })
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['account-a'] })
+  useExperimentalStore.setState({ hydrated: true })
   useAuthStore.setState({ canWrite: () => true })
   useNotebookStore.setState({ lists: [notebook] })
   useContactListStore.setState({
@@ -197,7 +197,7 @@ describe('private Notes and Contacts links', () => {
     act(() => useNotebookStore.setState({ lists: [{ ...notebook, visible: false }] }))
     expect(screen.queryByText('Unavailable note')).not.toBeInTheDocument()
     act(() => useNotebookStore.setState({ lists: [notebook] }))
-    act(() => useExperimentalStore.setState({ notesAccounts: [] }))
+    act(() => useEtebaseStore.setState({ accountFingerprint: null }))
     expect(screen.queryByRole('list', { name: 'Linked notes' })).not.toBeInTheDocument()
   })
 
@@ -415,7 +415,6 @@ describe('private Notes and Contacts links', () => {
     fireEvent.click(within(screen.getByRole('list', { name: 'Linked notes' })).getByRole('button', { name: 'Meeting' }))
     act(() => {
       bumpAccountEpoch()
-      useExperimentalStore.setState({ notesAccounts: ['account-a', 'account-b'] })
       useEtebaseStore.setState({ accountFingerprint: 'account-b' })
       useLinkFixture.setState({ notes: [] })
     })

@@ -479,7 +479,7 @@ class PostLoginSetupRuntimeTest {
             "Preparing your encrypted collections…",
             "Collections could not be prepared",
             "Checking Android integrations…",
-            "Show synced data in Android apps",
+            "Allow access",
             "Starting your first sync…",
             "SilentSuite is ready",
             "Opening sync overview…",
@@ -669,7 +669,7 @@ class PostLoginSetupRuntimeTest {
                 assertEquals(null, manager.getUserData(account, INITIAL_SYNC_REQUEST_ID_KEY))
                 scenario.onActivity { activity ->
                     assertEquals(
-                        "Show synced data in Android apps",
+                        "Allow access",
                         activity.findViewById<android.widget.TextView>(
                             requiredViewId(activity, "setup_title")
                         ).text.toString(),
@@ -681,7 +681,7 @@ class PostLoginSetupRuntimeTest {
                         requiredViewId(activity, "setup_recommended_apps")
                     )
                     assertEquals(
-                        "For recommended local Android apps, see our docs.",
+                        "Recommended apps",
                         recommendedApps.text.toString(),
                     )
                     assertTrue(recommendedApps.isShown)
@@ -788,7 +788,7 @@ class PostLoginSetupRuntimeTest {
             ).use { scenario ->
                 scenario.recreate()
                 scenario.onActivity { activity ->
-                    assertEquals("Show synced data in Android apps", setupTitle(activity))
+                    assertEquals("Allow access", setupTitle(activity))
                     org.junit.Assert.assertNotEquals("Allow access in Android settings", setupTitle(activity))
                 }
             }

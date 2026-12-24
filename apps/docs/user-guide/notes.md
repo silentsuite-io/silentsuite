@@ -2,21 +2,17 @@
 
 Your notes are end-to-end encrypted by default. People you share a notebook with in SilentSuite can read its notes. If you use [External sharing](./external-sharing.md) to give an outside app access, the server keeps a readable copy of that notebook.
 
-Notes is an experimental feature and is off by default. You can use it in the web app, including in a phone's browser, and in the Android app. Most of this page describes the web app; [Notes on Android](./apps/android.md#notes-experimental) covers the Android app.
+You can use Notes in the web app, including in a phone's browser, and in the Android app. The Android app's new overview has the same Notes as the web app. Its classic overview has a separate editor that is experimental and off by default. Where this page says something is different in the Android app, it means that [Android editor](./apps/android.md#android-notes-editor-experimental).
 
 Notes use the [Etebase Markdown notes](https://docs.etebase.com/type-specs/notes) collection type (`etebase.md.note`), so existing EteSync Notes notebooks on the same account appear in SilentSuite without conversion.
 
-## Turn On Notes
+## Open Notes
 
-1. Open **Settings → Experimental**.
-2. Turn on **Enable Notes**. The switch becomes available once your account has finished syncing.
-3. Open **Notes** from the navigation.
+Open **Notes** from the navigation. In the web app, Notes is there for every account in every browser, with no switch to turn on.
 
-The setting is remembered for your account in this browser only, so turn it on in each browser where you want Notes. While it is off, the Notes page shows **Notes is experimental** with an **Open Experimental settings** link.
+If your account has no notebooks yet, opening Notes creates one named **Personal Notes**. In German it is named **Persönliche Notizen** and in Italian **Note personali**, following the language the app shows when it is created. A notebook that already exists keeps its name, and you can rename it like any other. No notebook is created when you sign in, or while your account is read-only.
 
-If your account has no notebooks yet, turning on Notes creates one named **Personal Notes**. In German it is named **Persönliche Notizen** and in Italian **Note personali**, following the language the app shows when it is created. A notebook that already exists keeps its name, and you can rename it like any other. No notebook is created when you sign in.
-
-Turning Notes off hides it again. It does not delete notes or stop them from syncing.
+In the Android app's new overview, **Notes** is in the menu too; see [Notes on Android](./apps/android.md#notes).
 
 ## Notebooks
 
@@ -143,6 +139,8 @@ Changes save automatically 1.5 seconds after you stop typing, when you switch to
 
 A label in the row with the notebook menu (above the title on a computer, under it on a phone) shows **Unsaved changes**, **Saving…**, **Saved**, **Saved on this device** (or **Not synced yet**) for an edit waiting to sync (see [Offline](#offline)), or **Not saved**, and **Saved as a copy** on a note that **Save as a copy** just made. **Not saved** means the last save failed, for example while offline without local storage, or was refused because the note changed somewhere else (see [When a Note Changes in Two Places](#when-a-note-changes-in-two-places)) or its notebook was deleted somewhere else (see [When a Notebook Is Deleted Somewhere Else](#when-a-notebook-is-deleted-somewhere-else)), or you can no longer edit its notebook (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). When this browser's storage cannot take a save, for example because the disk is full, the save failed: the editor shows **Not saved** without saying the note changed.
 
+If you close or reload the tab while the label says **Unsaved changes** or **Saving…**, your latest typing can be lost. Browsers on a computer ask first; Safari on iPhone and iPad does not.
+
 ### Text That Was Not Saved
 
 Text that was not saved stays in this browser when you switch notes or leave Notes, and comes back when you open the note again. Text whose save was refused or failed is also kept, encrypted, in this browser's offline storage for your account, so it comes back after you reload the tab. It also comes back after you close the tab if you chose "Keep me signed in on this device" or use a self-hosted server. On the hosted service with that setting off (the default), opening SilentSuite in a new tab while you are online and no other tab is signed in to the same account signs you out and deletes the text. While such text is kept to send, the browser asks before you close or reload the tab (see [Offline](#offline)). A tab the browser restores, or a duplicated tab, can keep the sign-in and the text (see [What a Signed-In Browser Keeps](./encryption-explained.md#what-a-signed-in-browser-keeps)). If the save was refused, you’ll see **Save as a copy**, and the editor does not send that text again on its own, also when you switch notes, leave Notes or the tab is hidden: it saves it once you edit it, and text refused because you can no longer edit its notebook also once write access is back (see [When You Can No Longer Edit a Notebook](#when-you-can-no-longer-edit-a-notebook)). If the save failed, SilentSuite tries again when you reopen the note. If you also tried to save a copy and the server didn’t confirm it, the copy may already exist. A copy the server refused counts the same once this browser has kept it to send, since this browser can still send it. In either case, the editor does not send the text to the note on its own: it waits for you to edit the text or retry the copy. A copy that could not be sent at all, for example while offline, does not hold the text back. Reopened this way, the text counts as unsaved until it is saved or copied.
@@ -258,7 +256,7 @@ If the browser cannot read which account its local data belongs to, the tab sign
 
 ## When a Note Changes in Two Places
 
-If the same note changes in two places, SilentSuite does not overwrite either version.
+If the same note changes in two places, SilentSuite does not overwrite either version, with one exception in the web app. If another device puts the title and text back to what they were when you started your edit, the web app takes the note as unchanged. The same happens with an earlier text of your edit. Your edit is then saved without a message. Text removed on the other device can then come back.
 
 In the web app, a save that conflicts is refused. The editor shows **Not saved**, keeps your text, and says why: the note changed somewhere else after you started editing, or this browser could not confirm that it did not. Two buttons let you decide what to do:
 
@@ -354,7 +352,7 @@ Search ignores case and accents: "cafe" finds "Café", and "strasse" finds "Stra
 
 The deletion syncs to your other devices. If the note changed somewhere else after this browser loaded it, nothing is deleted and the note stays in the list; no message says why, unless text you typed in the note is kept after a save that was refused or failed: then a message says that its latest text is not saved yet.
 
-If you delete a note while the last save of text you typed in it is still running, for example right after you switched to another note, the note stays in the list until that save ends. If that save fails, its text is kept and the note stays listed with it, so you can open it and use **Save as a copy**. The same happens when a note is deleted on another device while such a save runs. A save that could not reach the server is instead kept to send later, and the note leaves the list: once that edit is sent and finds the note deleted, the banner lists it, and it comes back in the note's editor after a reload. Offline, the web app does not delete a note while that save runs or while its text is kept after a save that was refused or failed: a message says so, and nothing is deleted. The same message shows, online too, when you delete a note that is open with such kept text. The server keeps the note's earlier versions, encrypted; see [What the Server Sees in Notes](./notes-server-sees.md#deleting).
+If you delete a note while the last save of text you typed in it is still running, for example right after you switched to another note, the note stays in the list until that save ends. If that save fails, its text is kept and the note stays listed with it, so you can open it and use **Save as a copy**. The same happens when a note is deleted on another device while such a save runs. A save that could not reach the server is instead kept to send later, and the note leaves the list: once that edit is sent and finds the note deleted, the banner lists it, and it comes back in the note's editor after a reload. Offline, the web app does not delete a note while that save runs or while its text is kept after a save that was refused or failed: a message says so, and nothing is deleted. The same message shows, online too, when you delete a note that is open with such kept text. The server keeps the note's earlier versions, encrypted, but the web app has no way to bring one back; see [What the Server Sees in Notes](./notes-server-sees.md#deleting).
 
 In the Android app, open the note, open the menu in the top bar, and choose **Delete note**. See [Notes on Android](./apps/android.md#delete-a-note) for what happens to text that has not synced.
 
@@ -372,7 +370,7 @@ To link contacts:
 Linked contacts appear under the title, only when the note has some. Select one to open it in Contacts. To remove a link, select the **X** beside the contact. Linking and removing a link change neither the note nor the contact.
 
 - Links are private to your account. They are kept in a separate encrypted collection that the web app never shares, so people you share a notebook or address book with do not see them. You can also link notes and contacts that others shared with you, including read-only ones.
-- Links are in the web app only, while Notes is turned on in this browser. The Android app and the [SilentSuite Bridge](./apps/dav-bridge.md) do not show them.
+- Links are in the web app only. The Android app and the [SilentSuite Bridge](./apps/dav-bridge.md) do not show them.
 - Linking and removing a link need a connection. On the hosted service, they also need an active subscription. While either is missing, **Link contacts…** is turned off in the menu and the **X** buttons are hidden.
 - On the Free plan, the menu item reads **Link contacts** with a **Premium** tag and goes to **Compare plans**. In the iOS app, which has no plans page, it is turned off and says "Link notes to contacts with Premium." A Free account does not see linked contacts under the title, even for links made during an earlier Premium period; they show again with Premium.
 - A note does not show links to contacts in hidden address books.
@@ -381,7 +379,7 @@ Linked contacts appear under the title, only when the note has some. Select one 
 
 What happens to a note's links:
 
-- **Moving the note in the web app:** the links move with it, right after the move. If the connection drops during the move, or the server answers the original's delete with an error, they stay with the original note while this browser waits to send that delete, and move to the new note once the server has deleted the original, if the new note is still there. When the move was not confirmed and the note may be in both notebooks, they stay with the original note. They also stay if the tab closes, you sign out, or you turn Notes off before this browser has moved them, for example while the connection is down.
+- **Moving the note in the web app:** the links move with it, right after the move. If the connection drops during the move, or the server answers the original's delete with an error, they stay with the original note while this browser waits to send that delete, and move to the new note once the server has deleted the original, if the new note is still there. When the move was not confirmed and the note may be in both notebooks, they stay with the original note. They also stay if the tab closes or you sign out before this browser has moved them, for example while the connection is down.
 - **Moving the note in the Android app:** the links stay with the original note. Once it is gone, linked contacts show **Unavailable note** in its place, with an **X** to remove that link.
 - **Deleting the note:** its links stay. Linked contacts show **Unavailable note**, with an **X** to remove that link.
 - **Deleting a linked contact:** the note shows **Unavailable contact**, with an **X** to remove that link.
@@ -418,7 +416,7 @@ Read-only members can read notes but cannot change them. For text a member typed
 
 ## Export
 
-In the web app, **Settings → Export** saves notes as Markdown files in a `.zip`, with one folder per notebook and one `.md` file per note. Pick one notebook or **All notebooks**, which includes hidden notebooks. **Export All Data (.zip)** puts the same folders under `silentsuite-notes/`, next to your calendars, tasks, and contacts. Notes are included whenever your account has a notebook, even while Notes is turned off under **Settings → Experimental**. The Android app does not export notebooks yet.
+In the web app, **Settings → Export** saves notes as Markdown files in a `.zip`, with one folder per notebook and one `.md` file per note. Pick one notebook or **All notebooks**, which includes hidden notebooks. **Export All Data (.zip)** puts the same folders under `silentsuite-notes/`, next to your calendars, tasks, and contacts. Notes are included whenever your account has a notebook. The Android app does not export notebooks yet.
 
 Each file starts with a YAML header (frontmatter) holding the note's `title` and `modified` (when it was last edited), when the note has them, followed by the body exactly as stored. The header keeps the full title, but the file name may not. File names and notebook folder names follow these rules:
 
@@ -434,6 +432,7 @@ The export lists your notebooks and notes from the server again, so it needs a c
 
 In the web app:
 
+- We checked the note list, writing, working offline and save errors with NVDA in Chrome and in a test build of Firefox; we have not yet checked what TalkBack or VoiceOver read aloud.
 - The note list is one Tab stop. Up Arrow and Down Arrow move between notes, Home and End go to the first and last note, and Enter or Space opens the note that has focus. With NVDA, the arrow keys read the list in browse mode; to move between notes with them, switch to focus mode with NVDA+Space.
 - On a narrow screen, where the open note takes the place of the list, opening a note with the keyboard moves focus to its title. **Back** returns focus to that note in the list.
 - Tab indents in the editor. To leave it with the keyboard, see [Edit a Note](#edit-a-note); while the editor has focus, a line below it says how (not on an iPhone or iPad while its on-screen keyboard is open and the note is not beside the list, except where the keyboard leaves very little room, as on a small iPhone held sideways). With NVDA, press Escape twice before Tab, or use Ctrl+M: NVDA takes the first Escape.

@@ -9,7 +9,6 @@ import { bindNoteContactLinkSync } from '@/app/lib/note-contact-links/trigger'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { useContactStore, type StoredContact } from '@/app/stores/use-contact-store'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
-import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { useNoteStore, type StoredNote } from '@/app/stores/use-note-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 
@@ -67,9 +66,13 @@ function domain(side: Side): 'notes' | 'contacts' {
   return side === 'note' ? 'notes' : 'contacts'
 }
 
+/**
+ * Links are read only once the account has a notebook, so an account that never used Notes
+ * sends no links-type listings.
+ */
 function isEnabled(fingerprint: string): boolean {
-  const experimental = useExperimentalStore.getState()
-  return !isAndroidBundle && experimental.hydrated && experimental.notesAccounts.includes(fingerprint)
+  const etebase = useEtebaseStore.getState()
+  return !isAndroidBundle && etebase.accountFingerprint === fingerprint && etebase.collections.notes.length > 0
 }
 
 function isCurrent(origin: LinkSession): boolean {
@@ -360,10 +363,8 @@ export function startNoteContactLinkSession(): () => void {
         || link.contactId !== previousLinks[index]?.contactId)) useNoteContactLinkStore.setState({ links })
     }
   })
-  const observeExperiment = useExperimentalStore.subscribe(reconcile)
   reconcile()
   return () => {
-    observeExperiment()
     observeEtebase()
     unbind()
     reset()

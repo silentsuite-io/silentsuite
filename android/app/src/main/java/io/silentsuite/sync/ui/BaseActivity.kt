@@ -62,10 +62,17 @@ open class BaseActivity : AppCompatActivity() {
             applyReadableSystemBars()
         }
 
+    /** First-run screens have no navy bar: their status bar takes the page colour. */
+    protected open val statusBarMatchesPage: Boolean get() = false
+
     private fun applyReadableSystemBars() {
         val webDark = webDarkTheme
         val statusColor = ContextCompat.getColor(this,
-            if (webDark == false) R.color.semantic_on_system_bar else R.color.semantic_system_bar)
+            when {
+                webDark == false -> R.color.semantic_on_system_bar
+                webDark == null && statusBarMatchesPage -> R.color.semantic_background
+                else -> R.color.semantic_system_bar
+            })
         val navigationColor = if (webDark != null) statusColor else ContextCompat.getColor(this, R.color.semantic_background)
         val nightMode = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
@@ -84,8 +91,9 @@ open class BaseActivity : AppCompatActivity() {
         }
         WindowCompat.getInsetsController(window, window.decorView).apply {
             if (webDark == null) {
-                // Native screens always use a navy status bar above the page.
-                isAppearanceLightStatusBars = false
+                // Other native screens always use a navy status bar above the page.
+                if (statusBarMatchesPage) isAppearanceLightStatusBars = !nightMode
+                else isAppearanceLightStatusBars = false
                 isAppearanceLightNavigationBars = !nightMode
             } else {
                 isAppearanceLightStatusBars = !webDark

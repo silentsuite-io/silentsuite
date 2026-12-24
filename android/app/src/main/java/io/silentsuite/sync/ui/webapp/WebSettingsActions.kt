@@ -28,6 +28,7 @@ import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.AccountSettings.Companion.NotesEditor
 import io.silentsuite.sync.App
 import io.silentsuite.sync.BuildConfig
+import io.silentsuite.sync.Constants
 import io.silentsuite.sync.R
 import io.silentsuite.sync.billing.BillingManager
 import io.silentsuite.sync.birthdays.BirthdayMaintenance
@@ -49,6 +50,7 @@ import io.silentsuite.sync.ui.AppSettingsActivity
 import io.silentsuite.sync.ui.DebugInfoActivity
 import io.silentsuite.sync.ui.ExactAccountIdentity
 import io.silentsuite.sync.ui.SchedulingDiagnostics
+import io.silentsuite.sync.ui.etebase.CollectionActivity
 import io.silentsuite.sync.ui.report.ReportProblemActivity
 import io.silentsuite.sync.ui.settings.AppPreferences
 import io.silentsuite.sync.ui.settings.ProxySettingsValidation
@@ -62,6 +64,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import io.silentsuite.sync.ui.webapp.WebSettingsProtocol.Operation
 import org.json.JSONObject
@@ -102,6 +106,34 @@ internal class WebSettingsActions(
 
     fun invalidateNotesAttempt() {
         webAttempt = null
+    }
+
+    /** Commits only while the native store is clean and unused, and [canSwitch] still holds. */
+    private suspend fun moveNotesToWeb(row: ExactAccountIdentity, canSwitch: () -> Boolean): Boolean {
+        val account = Account(row.name, row.type)
+        return runInterruptible(Dispatchers.IO) {
+            NativeNotesCustody.withCleanStore(activity, account, row.creationId) {
+                runBlocking(Dispatchers.Main.immediate) {
+                    if (canSwitch()) AccountSettings.writeNotesEditor(manager, account, row.creationId, profile, NotesEditor.WEB)
+                    Unit
+                }
+            }
+        }
+    }
+
+    // A second read waits for the first one's result, so it never reports the owner from before the move.
+    private val startingNotes = Mutex()
+
+    /**
+     * Web home shows Notes without a switch. An account with native Notes off has nothing to confirm.
+     * One that uses the Android editor keeps it, because choosing that editor turns native Notes on,
+     * and unsynced native text blocks the move.
+     */
+    private suspend fun startNotesInWebHome(row: ExactAccountIdentity, canSwitch: () -> Boolean): Unit = startingNotes.withLock {
+        fun unused() = !switchingToWeb && canSwitch() && notesEditor(row) == "native" &&
+            !AccountSettings.notesEnabled(manager, Account(row.name, row.type))
+        if (activity.hasBundledNotes() && unused() && moveNotesToWeb(row, ::unused))
+            io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
     }
 
     private val manager get() = AccountManager.get(activity)
@@ -296,6 +328,7 @@ internal class WebSettingsActions(
                     if (home == null) respond(null)
                     else activity.lifecycleScope.launch {
                         val binding = withContext(Dispatchers.IO) { WebOfflineBinding.read(activity, home) }
+                        startNotesInWebHome(row) { canSwitchNotes() && WebHome.canOpen(activity, row) }
                         respond(binding?.takeIf {
                             WebHome.canOpen(activity, row) && WebCalendar.get().enabledProfile(row) == home
                         })
@@ -336,6 +369,15 @@ internal class WebSettingsActions(
                     if (intent == null) return unavailable()
                     openingNativeScreen = AccountActivity.launchSystemApp(intent) { activity.startActivity(it) }
                     done(openingNativeScreen)
+                }
+                WebSettingsProtocol.Operation.createCollection -> {
+                    val type = when (request.string("type")) {
+                        "calendar" -> Constants.ETEBASE_TYPE_CALENDAR
+                        "contacts" -> Constants.ETEBASE_TYPE_ADDRESS_BOOK
+                        "tasks" -> Constants.ETEBASE_TYPE_TASKS
+                        else -> return unavailable()
+                    }
+                    done(open(CollectionActivity.newCreateCollectionIntent(activity, account, row.creationId, type)))
                 }
                 WebSettingsProtocol.Operation.readDeviceSettings -> complete(deviceSnapshot(prefs), null)
                 WebSettingsProtocol.Operation.readAccountSettings -> {
@@ -405,15 +447,7 @@ internal class WebSettingsActions(
                             switchingToWeb = true
                             activity.lifecycleScope.launch {
                                 try {
-                                    val switched = runInterruptible(Dispatchers.IO) {
-                                        NativeNotesCustody.withCleanStore(activity, account, row.creationId) {
-                                            runBlocking(Dispatchers.Main.immediate) {
-                                                if (canSwitchNotes()) AccountSettings.writeNotesEditor(manager, account,
-                                                    row.creationId, profile, NotesEditor.WEB)
-                                                Unit
-                                            }
-                                        }
-                                    }
+                                    val switched = moveNotesToWeb(row, ::canSwitchNotes)
                                     io.silentsuite.sync.widgets.WidgetRefresh.notesChanged(activity)
                                     if (allowed()) {
                                         if (switched || notesEditor(row) == "web") done()

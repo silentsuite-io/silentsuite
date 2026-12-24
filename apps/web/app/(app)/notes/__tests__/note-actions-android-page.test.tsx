@@ -53,7 +53,7 @@ beforeEach(() => {
     accountFingerprint: 'account-a',
     domainLoadState: { ...useEtebaseStore.getInitialState().domainLoadState, notes: 'loaded', contacts: 'loaded' },
   })
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['account-a'] })
+  useExperimentalStore.setState({ hydrated: true })
   useAuthStore.setState({ canWrite: () => true, hostedPlan: 'free' })
   useNotebookStore.setState({ lists: [writable, readOnly] })
   useContactListStore.setState({ lists: [] })

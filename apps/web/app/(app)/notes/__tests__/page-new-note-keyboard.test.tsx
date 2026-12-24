@@ -166,7 +166,7 @@ const WAYS_IN = {
 beforeEach(() => {
   vi.stubGlobal('Worker', OkWorker)
   localStorage.clear()
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+  useExperimentalStore.setState({ hydrated: true })
   useSidebarStore.setState({ isExpanded: true })
   useToastStore.setState({ toasts: [] })
   storeMock.noteState.notes = [note('existing', 'Existing')]

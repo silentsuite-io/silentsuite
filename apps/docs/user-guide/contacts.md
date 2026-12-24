@@ -39,7 +39,7 @@ On Android, starring an aggregate contact may also affect constituent raw contac
 
 ## Linked Notes
 
-When Notes is turned on in this browser (see [Notes](./notes.md#turn-on-notes)), a contact's card in the web app shows **Linked notes**: the notes you linked to this contact, most recently edited first, each with the date it was last edited. Select a note to open it in Notes. To remove a link, select the **X** beside the note. Removing a link changes neither the contact nor the note. The section appears only when the contact has linked notes or when links could not be loaded. If they could not be loaded, it shows **Could not load links.** with **Reload links**.
+A contact's card in the web app shows **Linked notes**: the notes you linked to this contact, most recently edited first, each with the date it was last edited. Select a note to open it in Notes. To remove a link, select the **X** beside the note. Removing a link changes neither the contact nor the note. The section appears only when the contact has linked notes or when links could not be loaded. If they could not be loaded, it shows **Could not load links.** with **Reload links**.
 
 You link a note to contacts from the note, with **Link contacts…** in the note's **Note actions** menu ([Linked Contacts](./notes.md#linked-contacts) has the steps).
 

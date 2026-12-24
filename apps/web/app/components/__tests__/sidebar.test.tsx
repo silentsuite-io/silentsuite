@@ -2,13 +2,15 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Sidebar } from '../sidebar'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
-import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 
-vi.mock('@/app/stores/use-etebase-store', () => ({
-  useEtebaseStore: (selector: (state: { accountFingerprint: string }) => unknown) => selector({ accountFingerprint: 'sidebar-account' }),
+const state = vi.hoisted(() => ({
+  preferenceStatus: 'loading', miniCalendar: vi.fn(), android: false, expanded: true,
+  fingerprint: 'sidebar-account' as string | null,
 }))
 
-const state = vi.hoisted(() => ({ preferenceStatus: 'loading', miniCalendar: vi.fn(), android: false, expanded: true }))
+vi.mock('@/app/stores/use-etebase-store', () => ({
+  useEtebaseStore: (selector: (value: { accountFingerprint: string | null }) => unknown) => selector({ accountFingerprint: state.fingerprint }),
+}))
 
 vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/app/lib/android-bundle')>(),
@@ -44,7 +46,8 @@ describe('Sidebar preference readiness', () => {
     state.miniCalendar.mockClear()
     state.android = false
     state.expanded = true
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: [] })
+    state.fingerprint = 'sidebar-account'
+    localStorage.clear()
   })
 
   // Class checks record the intended layout. They are not measured geometry.
@@ -118,11 +121,14 @@ describe('Sidebar preference readiness', () => {
     expect(screen.getByText('checklist md-up')).toBeInTheDocument()
   })
 
-  it('only exposes Notes after opting in', () => {
+  it('exposes Notes once the account is known, whatever the old Notes choice says', () => {
+    state.fingerprint = null
     const view = render(<Sidebar />)
     expect(screen.queryByRole('link', { name: 'notes' })).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'calendar' })).toBeInTheDocument()
     view.unmount()
-    useExperimentalStore.setState({ notesAccounts: ['sidebar-account'] })
+    localStorage.setItem('silentsuite-experimental-v1', '[]')
+    state.fingerprint = 'sidebar-account'
     render(<Sidebar />)
     expect(screen.getByRole('link', { name: 'notes' })).toHaveAttribute('href', '/notes')
   })
@@ -131,7 +137,6 @@ describe('Sidebar preference readiness', () => {
     state.android = true
     vi.stubEnv('__NEXT_TRAILING_SLASH', 'true')
     onTestFinished(() => { vi.unstubAllEnvs() })
-    useExperimentalStore.setState({ notesAccounts: ['sidebar-account'] })
     render(<Sidebar />)
     expect(screen.getByRole('navigation')).toHaveClass('hidden', 'md:flex')
     expect(screen.getAllByRole('link').map((link) => link.getAttribute('href')))

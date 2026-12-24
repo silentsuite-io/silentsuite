@@ -46,11 +46,14 @@ it('keeps the previous success distinct from an error and a new request', async 
   fireEvent.click(screen.getByRole('button', { name: 'Open calendar app' }))
   expect(screen.queryByRole('button', { name: 'Sync now' })).toBeNull()
   await waitFor(() => expect(screen.getByRole('button', { name: 'Open calendar app' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: 'Add calendar' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Add calendar' })).toBeEnabled())
   snapshot = { ...sample, label: 'REQUESTED' }
   fireEvent(window, new Event('systemsyncchange'))
   expect(await screen.findByText('Sync requested')).toBeInTheDocument()
   expect(commands.filter(c => c.operation !== 'readSystemSync')).toMatchObject([
     { operation: 'openSystemApp', args: { type: 'calendar' } },
+    { operation: 'createCollection', args: { type: 'calendar' } },
   ])
 })
 

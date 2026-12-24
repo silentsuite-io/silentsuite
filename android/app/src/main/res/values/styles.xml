@@ -252,6 +252,17 @@
         <item name="android:textColor">@color/semantic_on_system_bar</item>
     </style>
 
+    <style name="Widget.AppTheme.Material3.FirstRunActionBar" parent="Widget.Material3.ActionBar.Solid">
+        <item name="background">@color/semantic_background</item>
+        <item name="backgroundStacked">@color/semantic_background</item>
+        <item name="backgroundSplit">@color/semantic_background</item>
+        <item name="elevation">0dp</item>
+    </style>
+
+    <style name="ThemeOverlay.AppTheme.FirstRunBar" parent="">
+        <item name="colorControlNormal">@color/semantic_on_surface</item>
+    </style>
+
     <!-- Dashboard top bar overlay, scoped to that toolbar: white action/overflow icons and drawer
          toggle. Text colours are deliberately not set, so the overflow popup keeps its light-surface text. -->
     <style name="ThemeOverlay.AppTheme.TopBar" parent="">

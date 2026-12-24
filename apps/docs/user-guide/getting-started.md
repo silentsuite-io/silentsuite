@@ -18,7 +18,7 @@ Your password is used to derive your encryption keys locally on your device. It 
 
 ## 2. Set Up Your First Device
 
-After creating your account, you can use SilentSuite immediately in the web app. Add calendar events, contacts, and tasks right from your browser, and turn on experimental [Notes](./notes.md#turn-on-notes) under **Settings → Experimental** if you want them. You can also [install the web app](./apps/web.md) on your computer or phone.
+After creating your account, you can use SilentSuite immediately in the web app. Add calendar events, contacts, tasks and [notes](./notes.md) right from your browser. You can also [install the web app](./apps/web.md) on your computer or phone.
 
 To sync with other apps and devices, see the [Apps & Integrations](./apps/index.md) page for supported Android and desktop setup guides. On Android, install SilentSuite from Google Play, the [official F-Droid package](https://f-droid.org/packages/io.silentsuite.android), Obtainium, Zapstore or GitHub Releases, and keep updating through the channel you installed from. In **Settings → Mobile app**, the QR code opens the [Android installation guide](https://docs.silentsuite.io/user-guide/apps/android), while the separate APK link opens the latest GitHub Release. iOS is not supported yet; a native app is [planned](./apps/ios.md).
 
@@ -29,7 +29,7 @@ Once set up, you can start adding:
 - **Calendar events** -- see [Calendar](./calendar.md)
 - **Contacts** -- see [Contacts](./contacts.md)
 - **Tasks** -- see [Tasks](./tasks.md)
-- **Notes** (experimental) -- see [Notes](./notes.md)
+- **Notes** -- see [Notes](./notes.md)
 
 Your devices encrypt your data before syncing. With [External sharing](./external-sharing.md), the server keeps a readable copy of each collection you share with an outside app. For scheduling, it keeps combined busy times and bookings instead.
 

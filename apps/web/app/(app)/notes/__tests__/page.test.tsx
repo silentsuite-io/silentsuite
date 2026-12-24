@@ -13,7 +13,6 @@ import type { Note } from '@silentsuite/core'
 import type { Notebook } from '@/app/stores/use-notebook-store'
 import type { StoredNote } from '@/app/stores/use-note-store'
 import { useSidebarStore } from '@/app/stores/use-sidebar-store'
-import { useExperimentalStore } from '@/app/stores/use-experimental-store'
 import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
 import { NoteNotCreatedError } from '@/app/lib/note-not-created'
 import { useToastStore } from '@/app/stores/use-toast-store'
@@ -31,12 +30,15 @@ type DomainStatus = 'unknown' | 'loaded' | 'failed'
 
 const storeMock = vi.hoisted(() => ({
   etebaseState: {
-    accountFingerprint: 'notes-test-account',
+    accountFingerprint: 'notes-test-account' as string | null,
     account: null as object | null,
     isInitialized: false,
     restoreBlocked: false,
     domainLoadState: {} as Record<'calendar' | 'tasks' | 'contacts' | 'notes' | 'preferences', DomainStatus>,
+    // Read by the first notebook setup, which now runs in browsers too.
+    collections: { notes: [] as { uid: string }[] },
   },
+  ensureFirstNotebook: vi.fn(async () => 'created' as const),
   noteState: {
     notes: [] as Note[],
     isLoading: true,
@@ -91,6 +93,11 @@ vi.mock('@/app/stores/use-notebook-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/app/stores/use-notebook-store')>()),
   // The notebook panel reads the whole state, the page one field at a time.
   useNotebookStore: (selector: (state: typeof storeMock.notebookState) => unknown = (state) => state) => selector(storeMock.notebookState),
+}))
+
+// The first notebook setup has its own test file; here it only shows that the page runs it in browsers.
+vi.mock('@/app/lib/first-notebook', () => ({
+  ensureFirstNotebook: (...args: unknown[]) => storeMock.ensureFirstNotebook(...(args as [])),
 }))
 
 vi.mock('@/app/stores/use-sync-store', () => ({
@@ -182,6 +189,7 @@ function coldRestore() {
   storeMock.etebaseState.isInitialized = false
   storeMock.etebaseState.restoreBlocked = false
   storeMock.etebaseState.domainLoadState = { calendar: 'unknown', tasks: 'unknown', contacts: 'unknown', notes: 'unknown', preferences: 'unknown' }
+  storeMock.etebaseState.collections.notes = []
 }
 
 function loaded(notes: Note[], lists: Notebook[] = [NOTEBOOK]) {
@@ -189,6 +197,7 @@ function loaded(notes: Note[], lists: Notebook[] = [NOTEBOOK]) {
   storeMock.etebaseState.domainLoadState = { ...storeMock.etebaseState.domainLoadState, notes: 'loaded' }
   storeMock.noteState.notes = notes
   storeMock.notebookState.lists = lists
+  storeMock.etebaseState.collections.notes = lists.map(({ id }) => ({ uid: id }))
 }
 
 /** What a selection in the sidebar or the phone picker leaves in the store; the stand-in does not notify. */
@@ -225,23 +234,43 @@ async function noteBody() {
   return screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note body' })
 }
 
+beforeEach(() => {
+  storeMock.etebaseState.accountFingerprint = 'notes-test-account'
+  storeMock.ensureFirstNotebook.mockReset().mockResolvedValue('created')
+})
+
 describe('NotesPage loading skeleton (#747)', () => {
   beforeEach(() => {
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
     coldRestore()
     storeMock.noteState.notes = []
     storeMock.notebookState.lists = [NOTEBOOK]
     storeMock.authState.canWrite.mockReturnValue(true)
   })
 
-  it('renders the disabled branch on direct entry with the Notes flag off', () => {
-    useExperimentalStore.setState({ notesAccounts: [] })
+  it('keeps the loading skeleton, not an experimental panel, on direct entry before the account is known', () => {
+    storeMock.etebaseState.accountFingerprint = null
     renderWithIntl(<NotesPage />)
-    expect(screen.getByRole('heading', { name: 'Notes is experimental' })).toBeVisible()
-    expect(screen.getByRole('link', { name: 'Open Experimental settings' }))
-      .toHaveAttribute('href', '/settings/experimental')
+    expect(hasSkeleton()).toBe(true)
+    expect(screen.queryByRole('heading', { name: 'Notes is experimental' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open Experimental settings' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Experimental/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'New note' })).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Note body' })).not.toBeInTheDocument()
+    expect(storeMock.ensureFirstNotebook).not.toHaveBeenCalled()
+  })
+
+  // Start-up ends without an account fingerprint on these two paths.
+  it.each([
+    ['the session restore is blocked', () => { storeMock.etebaseState.restoreBlocked = true }],
+    ['initialization failed', () => { storeMock.etebaseState.isInitialized = true }],
+  ])('shows the page, not an endless skeleton, with no account once %s', (_label, settle) => {
+    storeMock.etebaseState.accountFingerprint = null
+    storeMock.notebookState.lists = []
+    settle()
+    renderWithIntl(<NotesPage />)
+    expect(hasSkeleton()).toBe(false)
+    expect(screen.getByRole('heading', { name: 'Notes' })).toBeInTheDocument()
+    expect(storeMock.ensureFirstNotebook).not.toHaveBeenCalled()
   })
 
   // The legacy note-store flag is set opposite to the expected outcome each
@@ -297,7 +326,6 @@ describe('NotesPage', () => {
     vi.stubGlobal('Worker', OkWorker)
     clearNotePreviewVerdict()
     localStorage.clear()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
     storeMock.noteState.isLoading = true
     coldRestore()
     storeMock.noteState.notes = []
@@ -326,32 +354,60 @@ describe('NotesPage', () => {
     expect(screen.queryByText('No notes yet')).not.toBeInTheDocument()
   })
 
-  it('blocks direct URLs until opted in without mounting the editor or mutating notes', () => {
-    useExperimentalStore.setState({ notesAccounts: [] })
+  it.each([
+    ['never set', null],
+    ['turned off', '[]'],
+    ['turned on for another account only', '["another-account"]'],
+  ])('opens on a direct URL once signed in, with the old Notes choice %s, and changes nothing on the way', (_label, stored) => {
+    if (stored !== null) localStorage.setItem('silentsuite-experimental-v1', stored)
+    // A cold start: the store names the account before any notebook is loaded.
+    coldRestore()
+    storeMock.etebaseState.accountFingerprint = null
+    const view = renderWithIntl(<NotesPage />)
+    expect(hasSkeleton()).toBe(true)
+    expect(screen.queryByRole('button', { name: /existing/ })).not.toBeInTheDocument()
+    storeMock.etebaseState.accountFingerprint = 'notes-test-account'
     loaded([note('existing')])
-    renderWithIntl(<NotesPage />)
-    expect(screen.getByRole('heading', { name: 'Notes is experimental' })).toBeInTheDocument()
-    expect(screen.getByText(/Enable Notes in Settings to use encrypted Markdown notes/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open Experimental settings' })).toHaveAttribute('href', '/settings/experimental')
-    expect(screen.queryByRole('button', { name: 'New note' })).not.toBeInTheDocument()
+    view.rerender(<NotesPage />)
+    expect(screen.getByRole('button', { name: /existing/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'New note' })).toBeEnabled()
+    expect(screen.queryByRole('heading', { name: 'Notes is experimental' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open Experimental settings' })).not.toBeInTheDocument()
     expect(storeMock.noteState.createNote).not.toHaveBeenCalled()
     expect(storeMock.noteState.updateNote).not.toHaveBeenCalled()
     expect(storeMock.noteState.deleteNote).not.toHaveBeenCalled()
-    act(() => useExperimentalStore.getState().setNotesEnabled('notes-test-account', true))
-    expect(screen.getByRole('button', { name: /existing/ })).toBeInTheDocument()
+    expect(localStorage.getItem('silentsuite-experimental-v1')).toBe(stored)
   })
 
-  it('shows the not-enabled panel in Italian when that catalog is chosen', () => {
-    useExperimentalStore.setState({ notesAccounts: [] })
+  it('shows the Notes heading in Italian with no experimental panel or label', () => {
+    localStorage.setItem('silentsuite-experimental-v1', '[]')
     loaded([note('existing')])
     render(
       <NextIntlClientProvider locale="it" messages={itMessages}>
         <NotesPage />
       </NextIntlClientProvider>,
     )
-    expect(screen.getByRole('heading', { name: 'Le note sono una funzione sperimentale' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Apri le impostazioni sperimentali' })).toHaveAttribute('href', '/settings/experimental')
-    expect(screen.queryByText('Open Experimental settings')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 2, name: 'Note' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Le note sono una funzione sperimentale' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Apri le impostazioni sperimentali' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Sperimentale')).not.toBeInTheDocument()
+  })
+
+  it('creates the first notebook from the page in a browser when the account has none', async () => {
+    storeMock.etebaseState.isInitialized = true
+    loaded([], [])
+    renderWithIntl(<NotesPage />)
+    await vi.waitFor(() => expect(storeMock.ensureFirstNotebook).toHaveBeenCalledExactlyOnceWith('notes-test-account', false, 'Personal Notes'))
+  })
+
+  it('names the read-only reason in a browser instead of creating the first notebook', async () => {
+    storeMock.etebaseState.isInitialized = true
+    storeMock.authState.canWrite.mockReturnValue(false)
+    loaded([], [])
+    renderWithIntl(<NotesPage />)
+    expect(screen.getByRole('status')).toHaveTextContent('Your account is currently read-only, so your first notebook can’t be created yet.')
+    await act(async () => {})
+    expect(storeMock.ensureFirstNotebook).not.toHaveBeenCalled()
   })
 
   it('explains a refused save and offers the copy and the newer version in Italian', async () => {
@@ -527,16 +583,18 @@ describe('NotesPage', () => {
     expect(within(dialog).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
   })
 
-  it('flushes pending edits when hidden and preserves existing notes for re-enabling', async () => {
+  it('flushes pending edits when the account goes away and keeps existing notes for when it is back', async () => {
     loaded([note('existing')])
-    renderWithIntl(<NotesPage />)
+    const view = renderWithIntl(<NotesPage />)
     fireEvent.click(screen.getByRole('button', { name: /existing/ }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Note title' }), { target: { value: 'Pending title' } })
-    await act(async () => useExperimentalStore.getState().setNotesEnabled('notes-test-account', false))
+    storeMock.etebaseState.accountFingerprint = null
+    await act(async () => view.rerender(<NotesPage />))
     expect(storeMock.noteState.updateNote).toHaveBeenCalledWith('existing', expect.objectContaining({ title: 'Pending title' }), typedOn('existing', ''))
     expect(storeMock.noteState.deleteNote).not.toHaveBeenCalled()
     expect(storeMock.noteState.notes).toHaveLength(1)
-    act(() => useExperimentalStore.getState().setNotesEnabled('notes-test-account', true))
+    storeMock.etebaseState.accountFingerprint = 'notes-test-account'
+    act(() => view.rerender(<NotesPage />))
     expect(screen.getByRole('button', { name: /existing/ })).toBeInTheDocument()
   })
 
@@ -681,12 +739,13 @@ describe('NotesPage', () => {
 
   it('does not flush an old account draft into the next account on gate unmount', async () => {
     loaded([note('existing')])
-    renderWithIntl(<NotesPage />)
+    const view = renderWithIntl(<NotesPage />)
     fireEvent.click(screen.getByRole('button', { name: /existing/ }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Note title' }), { target: { value: 'Old account draft' } })
     await act(async () => {
       bumpAccountEpoch()
-      useExperimentalStore.setState({ notesAccounts: [] })
+      storeMock.etebaseState.accountFingerprint = null
+      view.rerender(<NotesPage />)
     })
     expect(storeMock.noteState.updateNote).not.toHaveBeenCalled()
   })
@@ -2760,24 +2819,17 @@ describe('NotesPage', () => {
     })
   })
 
-  it('shows the compact Experimental label next to the heading on every layout', () => {
+  it('names the heading Notes with no Experimental label in a browser, on every layout', () => {
     loaded([note('note-1', { title: 'Any' })])
     renderWithIntl(<NotesPage />)
 
-    // One label, attached to the Notes heading, with no responsive hiding:
-    // the same DOM serves desktop and mobile (only the panes below switch).
-    // Notes also runs in the Android app, so the label no longer says "Web app only".
-    const label = screen.getByTestId('notes-experimental-label')
-    expect(screen.getAllByTestId('notes-experimental-label')).toHaveLength(1)
-    expect(label).toHaveTextContent(/^Experimental$/)
-    expect(label.className).not.toMatch(/(^|\s)(hidden|md:hidden|lg:hidden|max-md:hidden)(\s|$)/)
-    // Inside the heading, so screen readers announce it as part of the name.
-    const heading = screen.getByRole('heading', { level: 2, name: 'Notes Experimental' })
-    expect(label.parentElement).toBe(heading)
+    expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeInTheDocument()
+    expect(screen.queryByText('Experimental')).not.toBeInTheDocument()
 
-    // Still present with a note open (mobile single-pane view).
+    // Still absent with a note open (mobile single-pane view).
     fireEvent.click(screen.getByRole('button', { name: /Any/ }))
-    expect(screen.getByTestId('notes-experimental-label')).toHaveTextContent(/^Experimental$/)
+    expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeInTheDocument()
+    expect(screen.queryByText('Experimental')).not.toBeInTheDocument()
   })
 
   // #295: the mobile bottom nav sits outside the page's `main`, which is its own stacking context, so a
@@ -2832,7 +2884,6 @@ describe('NotesPage notebook order: the default first, then by name', () => {
 
   beforeEach(() => {
     localStorage.clear()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
     coldRestore()
     storeMock.noteState.closingNoteIds = []
     storeMock.notebookState.activeListId = 'work'
@@ -2931,7 +2982,6 @@ describe('NotesPage preview warm-up', () => {
     resetNotePreviewWarmupForTests()
     clearNotePreviewVerdict()
     localStorage.clear()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
     coldRestore()
     storeMock.noteState.closingNoteIds = []
     storeMock.notebookState.activeListId = 'all'
@@ -3079,7 +3129,6 @@ describe('NotesPage: a read-only note says why', () => {
     vi.stubGlobal('Worker', OkWorker)
     clearNotePreviewVerdict()
     localStorage.clear()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
     storeMock.noteState.isLoading = true
     coldRestore()
     storeMock.noteState.notes = []
