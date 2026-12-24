@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class CalendarTests: XCTestCase {
     override func tearDown() async throws {
-        if testRun?.hasSucceeded == false {
+        if let testRun, testRun.totalFailureCount > 0 {
             screenshot(XCUIApplication(), "failed-" + name.filter(\.isLetter))
         }
     }
@@ -183,7 +183,7 @@ final class CalendarTests: XCTestCase {
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
 
         signOut(app)
-        let warning = app.buttons["Sign Out"]
+        let warning = app.windows.buttons["Sign Out"].firstMatch
         XCTAssertTrue(warning.waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "sign-out-warning")
         warning.click()
@@ -271,8 +271,10 @@ final class CalendarTests: XCTestCase {
     }
 
     private func choose(_ button: String, in app: XCUIApplication) {
-        XCTAssertTrue(app.buttons[button].waitForExistence(timeout: 5), app.debugDescription)
-        app.buttons[button].click()
+        // Dialog buttons are in the Touch Bar as well, so a click needs one of them.
+        let shown = app.windows.buttons[button].firstMatch
+        XCTAssertTrue(shown.waitForExistence(timeout: 5), app.debugDescription)
+        shown.click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
     }
 
