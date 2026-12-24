@@ -172,6 +172,12 @@ test('shared chunk numbers do not depend on the order modules finished loading',
         splitChunks: { cacheGroups: { shared: { test: /[abc]\.js$/, chunks: 'all', enforce: true } } },
       },
       plugins: [
+        // Finding a file takes longer the later it is in the order: a module's imports are linked as they are found.
+        { apply: ({ hooks }) => hooks.normalModuleFactory.tap('LoadOrder', (factory) => {
+          factory.hooks.beforeResolve.tapPromise('LoadOrder', ({ request }) => new Promise((resolve) => {
+            setTimeout(resolve, 20 * Math.max(0, order.indexOf(basename(request, '.js'))))
+          }))
+        }) },
         { apply: ({ hooks }) => hooks.compilation.tap('LoadOrder', (compilation) => {
           compilation.hooks.afterOptimizeChunks.tap('LoadOrder', (chunks) => {
             for (const chunk of chunks) {

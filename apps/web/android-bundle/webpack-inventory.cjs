@@ -31,12 +31,13 @@ module.exports = {
     })
 
     // Webpack numbers a shared chunk after the modules at the top of its import
-    // graph. In an import cycle, which modules it picks depends on the order they
-    // finished loading, so give each chunk's modules a fixed order first.
+    // graph. In an import cycle, which modules it finds there depends on the order
+    // they finished loading. Number it after all its modules, sorted, instead.
     compiler.hooks.thisCompilation.tap('AndroidBundleChunkIds', (compilation) => {
       const byIdentifier = (a, b) => (a.identifier() < b.identifier() ? -1 : a.identifier() > b.identifier() ? 1 : 0)
-      compilation.hooks.beforeChunkIds.tap('AndroidBundleChunkIds', (chunks) => {
-        for (const chunk of chunks) compilation.chunkGraph.getOrderedChunkModulesIterable(chunk, byIdentifier)
+      compilation.hooks.beforeChunkIds.tap('AndroidBundleChunkIds', () => {
+        const { chunkGraph } = compilation
+        chunkGraph.getChunkRootModules = (chunk) => chunkGraph.getOrderedChunkModules(chunk, byIdentifier)
       })
     })
 
