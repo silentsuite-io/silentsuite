@@ -220,6 +220,94 @@ describe('foreground calendar sync', () => {
     expect(connected).toHaveBeenCalledOnce()
   })
 
+  it('publishes a read that ends while foreground discovery has paused polling', async () => {
+    const previous = useSyncStore.getState().lastSyncedAt!
+    vi.setSystemTime(Date.now() + 31_000)
+    let finish!: () => void
+    list.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(page) }))
+    reconcile.mockImplementationOnce(async () => {
+      const read = engine.syncOnReturn()
+      await vi.waitFor(() => expect(list).toHaveBeenCalledOnce())
+      engine.pause()
+      finish()
+      await read
+      engine.resume()
+    })
+    foreground()
+    await waitFor(() => expect(reconcile).toHaveBeenCalledOnce())
+    await waitFor(() => expect(useSyncStore.getState().syncStatus).toBe('synced'))
+    await vi.dynamicImportSettled()
+    expect(useSyncStore.getState().lastSyncedAt!.getTime()).toBeGreaterThan(previous.getTime())
+    expect(list).toHaveBeenCalledOnce()
+  })
+
+  describe('a refresh requested during a foreground return', () => {
+    let finish!: (error?: Error) => void
+    async function startReturn() {
+      vi.setSystemTime(Date.now() + 31_000)
+      reconcile.mockImplementationOnce(() => new Promise((resolve, reject) => {
+        finish = error => error ? reject(error) : resolve()
+      }))
+      window.dispatchEvent(new Event('focus'))
+      await waitFor(() => expect(reconcile).toHaveBeenCalledOnce())
+    }
+    afterEach(async () => {
+      finish()
+      await vi.dynamicImportSettled()
+    })
+
+    it('runs once as a full refresh after the return, never beside it', async () => {
+      await startReturn()
+      expect(useSyncStore.getState().simulateSyncCycle()).toBe(true)
+      useSyncStore.getState().simulateSyncCycle()
+      await vi.dynamicImportSettled()
+      expect(reconcile).toHaveBeenCalledOnce()
+      finish()
+      await waitFor(() => expect(connected).toHaveBeenCalledOnce())
+      await vi.dynamicImportSettled()
+      expect(reconcile).toHaveBeenCalledTimes(2)
+      // The return reads changes only. The full refresh reads everything again.
+      expect(list.mock.calls).toEqual([
+        [expect.objectContaining({ stoken: 'first' })], [expect.objectContaining({ stoken: undefined })],
+      ])
+      expect(useSyncStore.getState().syncStatus).toBe('synced')
+    })
+
+    it('runs after a reconnect replay, without replaying again', async () => {
+      await startReturn()
+      window.dispatchEvent(new Event('online'))
+      await waitFor(() => expect(replay).toHaveBeenCalledOnce())
+      finish(new Error('offline'))
+      await waitFor(() => expect(connected).toHaveBeenCalledOnce())
+      await vi.dynamicImportSettled()
+      expect(reconcile).toHaveBeenCalledTimes(2)
+      expect(replay).toHaveBeenCalledOnce()
+      expect(list).toHaveBeenCalledOnce()
+    })
+
+    it('keeps the replay a reconnect still needs when a manual refresh follows it', async () => {
+      useEtebaseStore.setState({ offlineReplayBlocked: true })
+      await startReturn()
+      useSyncStore.getState().simulateSyncCycle('background-recovery')
+      useSyncStore.getState().simulateSyncCycle()
+      reconcile.mockImplementationOnce(async () => { useEtebaseStore.setState({ offlineReplayBlocked: false }) })
+      finish(new Error('offline'))
+      await waitFor(() => expect(list).toHaveBeenCalledOnce())
+      expect(reconcile).toHaveBeenCalledTimes(2)
+      expect(replay).toHaveBeenCalledOnce()
+    })
+
+    it.each(['logout', 'offline'])('does not run after %s', async reason => {
+      await startReturn()
+      useSyncStore.getState().simulateSyncCycle()
+      if (reason === 'logout') bumpAccountEpoch()
+      else window.dispatchEvent(new Event('offline'))
+      finish()
+      await vi.dynamicImportSettled()
+      expect(reconcile).toHaveBeenCalledOnce()
+    })
+  })
+
   describe('live calendar updates', () => {
     const protocol = 'silentsuite.hints.v1'
     const ticket = 'x'.repeat(43)

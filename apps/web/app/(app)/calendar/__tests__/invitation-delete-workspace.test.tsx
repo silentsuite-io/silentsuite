@@ -98,12 +98,12 @@ beforeEach(() => {
 
 describe('deleting an invited event from the calendar page', () => {
   it('offers the cancellation after the editor closed, once the delete is acknowledged', async () => {
-    let acknowledge!: (value: boolean) => void
+    let acknowledge!: (value: 'saved') => void
     // As the store does: the event leaves the calendar at once, the server answers later.
     useCalendarStore.setState({
       deleteEvent: (id: string) => {
         useCalendarStore.setState((state) => ({ events: state.events.filter((e) => e.id !== id) }))
-        return new Promise<boolean>((resolve) => { acknowledge = resolve })
+        return new Promise<'saved'>((resolve) => { acknowledge = resolve })
       },
     } as never)
     renderWithIntl(<CalendarPage />)
@@ -114,7 +114,7 @@ describe('deleting an invited event from the calendar page', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit event' })).toBeNull())
     expect(screen.queryByTestId('invitation-send')).toBeNull()
 
-    acknowledge(true)
+    acknowledge('saved')
     const panel = await screen.findByTestId('invitation-send')
     expect(within(panel).getByText('a@example.com')).toBeVisible()
     fireEvent.click(within(panel).getByRole('button', { name: /Send \(1\)/ }))

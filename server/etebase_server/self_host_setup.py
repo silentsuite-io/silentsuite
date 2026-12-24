@@ -32,8 +32,9 @@ REGISTRATION_SIGNING = "registration-signing"
 HEX_VALUE = re.compile(r"[0-9a-f]{64}\n?")
 MAX_READ = 200
 DEFAULT_WAIT_SECONDS = 300
-# Present once SilentSuite's migrations have run against this database.
-ACCOUNT_TABLE = "myauth_user"
+# Either one means migrations have started against this database. Django creates its own
+# table first, so an interrupted first migration can leave it without the account table.
+MIGRATED_TABLES = ("myauth_user", "django_migrations")
 
 
 class SetupError(Exception):
@@ -187,6 +188,33 @@ def prepare_folder(path: str) -> None:
         raise SetupError(f"{path} is not writable. {_ownership_hint(path)}")
 
 
+def tighten_credentials_folder(locations: dict) -> None:
+    """Make an existing credentials folder private (0700), like the files in it.
+
+    Best effort: some mounts cannot change modes, and that must not stop a working server.
+    Leaves the folder alone when it also holds the key file, static or media folder (for
+    example /data itself), which another program may need to reach.
+    """
+    credentials = os.path.realpath(locations["credentials_dir"])
+    for other in (locations["secret_file"], locations["static_root"], locations["media_root"]):
+        if os.path.commonpath([credentials, os.path.realpath(other)]) == credentials:
+            return
+    try:
+        descriptor = os.open(
+            locations["credentials_dir"].rstrip("/"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        )
+    except OSError:
+        return
+    try:
+        info = os.fstat(descriptor)
+        if info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) & 0o077:
+            os.fchmod(descriptor, 0o700)
+    except OSError:
+        pass
+    finally:
+        os.close(descriptor)
+
+
 def _ownership_hint(path: str) -> str:
     return (
         f"The server runs as user {os.getuid()}:{os.getgid()}; give it the host folder mounted at {path} "
@@ -243,16 +271,21 @@ def wait_for_database(connect, timeout: float, describe: str, retry_on=(Exceptio
 
 def database_initialised(connection) -> bool:
     with connection.cursor() as cursor:
-        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (ACCOUNT_TABLE,))
-        return bool(cursor.fetchone()[0])
+        for table in MIGRATED_TABLES:
+            cursor.execute("SELECT to_regclass(%s) IS NOT NULL", (table,))
+            if cursor.fetchone()[0]:
+                return True
+    return False
 
 
-def ensure_credentials(locations: dict, initialised: bool, log=print) -> None:
+def ensure_credentials(locations: dict, initialised: bool, database_password: str, log=print) -> None:
     """Keep valid credentials, generate missing ones on a new database, refuse otherwise.
 
     Mirrors the package init scripts: a database that SilentSuite already set up never gets
     new keys or a new installation password silently (that would lock out or confuse the
-    owner and change the login salts), and the three values must all differ.
+    owner and change the login salts), and the three values must all differ. Reusing the
+    database password is refused on a new database only: v0.5.27-beta accepted it, and an
+    existing install has to keep starting.
     """
     credentials = locations["credentials_dir"]
     files = {
@@ -270,6 +303,11 @@ def ensure_credentials(locations: dict, initialised: bool, log=print) -> None:
     kept = [value for value in values.values() if value is not None]
     if len(set(kept)) != len(kept):
         raise SetupError("The server key, installation password and signing key must all differ. Nothing was changed.")
+    if database_password in kept:
+        reused = "The database password is also used as the server key, installation password or signing key"
+        if not initialised:
+            raise SetupError(f"{reused}. Choose another database password. Nothing was changed.")
+        log(f"[setup] warning: {reused}. Change the database password.")
     for name, (path, kind) in files.items():
         if values[name] is None:
             values[name] = secrets.token_hex(32)
@@ -312,7 +350,15 @@ def run(environ=os.environ, connect=None, retry_on=(Exception,), log=print) -> N
         initialised = database_initialised(connection)
     finally:
         connection.close()
-    ensure_credentials(locations, initialised, log=log)
+    # prepare_folder misses a link written with a trailing slash, because lstat follows it.
+    # v0.5.27-beta accepted that, so only a new database is refused; an existing one keeps starting.
+    credentials = locations["credentials_dir"]
+    if os.path.islink(credentials.rstrip("/")):
+        if not initialised:
+            raise SetupError(f"{credentials} is not a plain folder (links are refused). Use the folder it points to.")
+        log(f"[setup] warning: {credentials} is a link; set ETEBASE_CREDENTIALS_DIR to the folder it points to.")
+    ensure_credentials(locations, initialised, database["PASSWORD"], log=log)
+    tighten_credentials_folder(locations)
     log(
         "[setup] ready. The installation password is in "
         + os.path.join(locations["credentials_dir"], OWNER_PASSWORD)

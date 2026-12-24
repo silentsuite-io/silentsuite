@@ -232,6 +232,17 @@ function noteOwner(associatedData: string): string | null {
   return /^([^|]+)\|notes\|/.exec(associatedData)?.[1] ?? null
 }
 
+/**
+ * The account whose queued edit `associatedData` binds, in each form its producers use
+ * (kept-changes payloadBinding); null for any other binding.
+ */
+function sealOwner(associatedData: string): string | null {
+  if (!associatedData.startsWith('[')) return /^([^|]+)\|/.exec(associatedData)?.[1] ?? null
+  const parts = JSON.parse(associatedData) as unknown[]
+  const owner = parts[1] === 'calendar-create' ? parts[0] : parts[2] === 'external-caldav-v1' ? parts[1] : null
+  return typeof owner === 'string' ? owner : null
+}
+
 /** Stores `key` unless one is stored; resolves the stored one, and the account it belongs to. */
 async function putStoredEnvelopeKey(key: CryptoKey, accountEpoch?: number, owner?: string): Promise<OwnedEnvelopeKey> {
   if (accountEpoch === undefined) {
@@ -484,8 +495,9 @@ async function restoreEnvelopeKey(accountEpoch: number | undefined, associatedDa
  * text with this tab's in-memory key and puts that key back, as
  * restoreEnvelopeKey allows. It is asked only when no key is stored, after the
  * end that deleted the key wrote its session-ended record. A key-read error
- * throws to the caller. Note text is sealed only while the cache belongs to the
- * account it is bound to (noteOwner); null otherwise, as when no key is stored.
+ * throws to the caller. An edit is sealed only while the cache belongs to the
+ * account it is bound to (sealOwner); null otherwise, as when no key is stored:
+ * another tab may have signed in to another account since the caller checked.
  */
 export async function sealQueuePayload(
   plaintext: string,
@@ -494,7 +506,7 @@ export async function sealQueuePayload(
   options?: { putKeyBack?: () => Promise<boolean> },
 ): Promise<{ iv: number[]; ct: number[] } | null> {
   if (!hasWebCrypto()) return null
-  const stored = await getStoredEnvelopeKey(noteOwner(associatedData))
+  const stored = await getStoredEnvelopeKey(sealOwner(associatedData))
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)
   const putKeyBack = !stored && options?.putKeyBack ? await options.putKeyBack() : false
   if (accountEpoch !== undefined) assertCurrentAccountEpoch(accountEpoch)

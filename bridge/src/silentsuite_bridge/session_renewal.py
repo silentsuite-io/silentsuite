@@ -40,7 +40,7 @@ from urllib.parse import urlsplit
 
 import msgpack
 
-from . import config, etebase_transport, scheduler_busy
+from . import config, etebase_transport, scheduler_busy, session_key
 from .privacy_logging import bounded_exception_class
 from .tls import https_context
 
@@ -76,6 +76,7 @@ def _b64decode(text):
 
 def _sdk_blob(stored):
     """(SDK blob, function that puts a new blob back in the Bridge wrapper)."""
+    stored = session_key.unseal(stored)
     prefix = etebase_transport._SESSION_PREFIX
     if stored.startswith(prefix):
         original_url, blob = json.loads(stored[len(prefix):])
@@ -115,6 +116,7 @@ def with_session_token(stored, token):
 
 def _session_origin(server_url, stored):
     """(server, relayed): where this session's requests go, before any proxy or relay port."""
+    stored = session_key.unseal(stored)
     prefix = etebase_transport._SESSION_PREFIX
     if stored.startswith(prefix):
         return json.loads(stored[len(prefix):])[0], True
@@ -248,6 +250,7 @@ def pending_logout(server_url, stored, grant, *, now=None):
         if not isinstance(server, str):
             return None
         token = session_token(stored)
+        grant = session_key.unseal(grant, session_key.GRANT) if grant is not None else None
         if grant is not None and (relayed or etebase_transport.grant_route_ok(server)):
             authorization = f"Refresh {grant}"
         elif token:
@@ -329,23 +332,33 @@ def logout_on_server(server_url, stored, grant, *, pending=None, creds_path=None
     return thread
 
 
-def retry_pending_logouts(creds_path=None, *, now=None):
+def retry_pending_logouts(creds_path=None, *, clock=time.time):
     """One pass over the saved unconfirmed sign-outs, read fresh (a CLI sign-out's too).
 
-    Expired or malformed records are dropped without a request; every other
-    record gets one attempt, and an answer removes it. A failing record never
-    stops the others.
+    Expired or malformed records are dropped before any request; every other
+    record still inside its 7 days when its turn comes gets one attempt, and an
+    answer removes it. A failing record never stops the others.
     """
     from .radicale.creds import CREDENTIALS_LOCK, Credentials
 
     path = _creds_path(creds_path)
     with CREDENTIALS_LOCK:
         pending = Credentials(path).pending_logouts()
-    now = time.time() if now is None else now
-    done = []
-    for key, record in pending.items():
+    now = clock()
+    valid = {key: record for key, record in pending.items() if _valid_pending(record, now)}
+    live = {key: record for key, record in valid.items() if record["until"] > now}
+    if len(live) < len(pending):
         try:
-            if not _valid_pending(record, now) or record["until"] <= now or _attempt(record) is not None:
+            _drop_pending(path, pending.keys() - live.keys())
+            if len(valid) < len(pending):
+                logger.warning("Dropped %d invalid saved server sign-outs", len(pending) - len(valid))
+        except Exception as exc:  # noqa: BLE001 - the next pass drops them; the others are still due
+            logger.warning("Could not drop old saved server sign-outs (%s)", bounded_exception_class(exc))
+    done = []
+    for key, record in live.items():
+        try:
+            # Read the time again: a stalled earlier request can outlast this record's cutoff.
+            if record["until"] <= clock() or _attempt(record) is not None:
                 done.append(key)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Server sign-out retry failed (%s)", bounded_exception_class(exc))
@@ -445,7 +458,7 @@ def renew(username, server_url, failed_token, *, binding=None, creds_path=None):
             # Remote plain http: no renewal, the user signs in again.
             return None
         try:
-            token, new_grant = _refresh(route, grant)
+            token, new_grant = _refresh(route, session_key.unseal(grant, session_key.GRANT))
         except _GrantRejected as rejected:
             if rejected.clear:
                 creds, current, current_grant = read()
@@ -462,7 +475,8 @@ def renew(username, server_url, failed_token, *, binding=None, creds_path=None):
                 # Other save errors propagate: the file may already hold the
                 # new pair, so that session must not be logged out.
                 creds.save()
-                return renewed
+                # As saved, so a cached account still matches the file.
+                return creds.get_etebase(username)
             except CredentialsConflictError:
                 pass
         # The saved account changed meanwhile: the new server session belongs

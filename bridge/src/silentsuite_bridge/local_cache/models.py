@@ -41,6 +41,20 @@ class CollectionEntity(db.BaseModel):
         )
 
 
+class CollectionDeletion(db.BaseModel):
+    """What a queued collection deletion cleared, kept until the server answers.
+
+    A separate table, because the row itself must give up its DAV path at once
+    (the path may be reused) and earlier versions ignore tables they do not know.
+    """
+
+    collection = pw.ForeignKeyField(
+        CollectionEntity, primary_key=True, backref="deletion", on_delete="CASCADE"
+    )
+    dav_href = pw.CharField(null=True, default=None)
+    meta_pending = pw.BooleanField(null=False, default=False)
+
+
 class ItemEntity(db.BaseModel):
     collection = pw.ForeignKeyField(
         CollectionEntity, backref="items", on_delete="CASCADE"

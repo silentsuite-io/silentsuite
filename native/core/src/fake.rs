@@ -2,7 +2,7 @@
 //! repeat rules cover only what `RepeatRule::Every` can say.
 
 use std::collections::BTreeMap;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -13,6 +13,9 @@ use crate::types::*;
 use crate::Result;
 
 const ZONE: &str = "Europe/Berlin";
+/// Long enough to see the app before and after.
+const FOUND_AFTER: Duration = Duration::from_secs(5);
+const CHANGED_AFTER: Duration = Duration::from_secs(2);
 
 pub(crate) struct FakeAccount {
     pub(crate) session: SessionState,
@@ -22,7 +25,17 @@ pub(crate) struct FakeAccount {
     calendars: Vec<Calendar>,
     events: BTreeMap<u32, FakeEvent>,
     unconfirmed: BTreeMap<String, (Pending, UnconfirmedSave)>,
+    later: Vec<(Instant, Later)>,
     next_id: u32,
+}
+
+/// What a sync brings some time after a save.
+#[derive(PartialEq, Eq)]
+enum Later {
+    /// The change without an answer was saved after all.
+    Found(String),
+    /// Someone else has changed the event.
+    Changed(u32),
 }
 
 #[derive(Clone)]
@@ -51,6 +64,7 @@ impl FakeAccount {
             calendars: Vec::new(),
             events: BTreeMap::new(),
             unconfirmed: BTreeMap::new(),
+            later: Vec::new(),
             next_id: 1,
         };
         account.fill()?;
@@ -67,7 +81,7 @@ impl FakeAccount {
         if matches!(self.session, SessionState::SignedIn { .. }) {
             return Err(invalid("sign out first"));
         }
-        let mut session = match server {
+        let session = match server {
             ServerChoice::Hosted => signed_in(&username, "https://sync.example.com", true),
             ServerChoice::SelfHosted { url } => {
                 let host = url.strip_prefix("https://").unwrap_or_default();
@@ -81,14 +95,6 @@ impl FakeAccount {
         };
         if username.is_empty() || password.is_empty() || password == "wrong" {
             return Err(CoreError::WrongCredentials);
-        }
-        if matches!(session, SessionState::SignedIn { hosted: true, .. }) {
-            match username.as_str() {
-                "no-access" => return Err(CoreError::NoHostedAccess),
-                "read-only" => set_access(&mut session, AccountAccess::ReadOnly),
-                "unconfirmed" => set_access(&mut session, AccountAccess::Unconfirmed),
-                _ => {}
-            }
         }
         if username == "two-factor" {
             self.signing_in = Some(session);
@@ -118,12 +124,56 @@ impl FakeAccount {
         self.calendars.clear();
         self.events.clear();
         self.unconfirmed.clear();
+        self.later.clear();
         self.sync = SyncStatus {
             phase: SyncPhase::Idle,
             last_synced: None,
             waiting_changes: 0,
         };
         Ok(())
+    }
+
+    /// When a sync brings something. None does before the user is signed in again.
+    pub(crate) fn due(&self) -> Option<Instant> {
+        self.require_session().ok()?;
+        self.later.iter().map(|(at, _)| *at).min()
+    }
+
+    pub(crate) fn step(&mut self) -> &'static [CoreChange] {
+        let now = Instant::now();
+        let Some(index) = self.later.iter().position(|(at, _)| *at <= now) else {
+            return &[];
+        };
+        match self.later.swap_remove(index).1 {
+            Later::Found(save_id) => {
+                let Some((pending, _)) = self.unconfirmed.remove(&save_id) else {
+                    return &[];
+                };
+                self.store(pending);
+                self.sync.waiting_changes -= 1;
+                self.sync.last_synced = Some(SystemTime::now());
+                crate::EVENT_CHANGES
+            }
+            Later::Changed(id) => {
+                let Some(event) = self.events.get_mut(&id) else {
+                    return &[];
+                };
+                event.revision += 1;
+                let changed = event.changed.values_mut().flatten();
+                for draft in changed.chain([&mut event.draft]) {
+                    draft.location = "Changed elsewhere".to_owned();
+                }
+                &[CoreChange::Events]
+            }
+        }
+    }
+
+    /// What is on this device can still be read after the session has ended.
+    fn require_account(&self) -> Result<()> {
+        match self.session {
+            SessionState::Opening | SessionState::SignedOut => Err(CoreError::NotSignedIn),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn require_session(&self) -> Result<()> {
@@ -135,8 +185,12 @@ impl FakeAccount {
     }
 
     pub(crate) fn calendars(&self) -> Result<Vec<Calendar>> {
-        self.require_session()?;
-        Ok(self.calendars.clone())
+        self.require_account()?;
+        let mut calendars = self.calendars.clone();
+        for calendar in &mut calendars {
+            calendar.can_write = self.can_write(calendar);
+        }
+        Ok(calendars)
     }
 
     pub(crate) fn days(
@@ -145,7 +199,7 @@ impl FakeAccount {
         day_count: i32,
         display_zone: &str,
     ) -> Result<Vec<DayEvents>> {
-        self.require_session()?;
+        self.require_account()?;
         let zone = time_zone(display_zone)?;
         let (first, last) = range(first_day, day_count)?;
 
@@ -169,7 +223,7 @@ impl FakeAccount {
     }
 
     pub(crate) fn event_details(&self, occurrence_id: &str) -> Result<EventDetails> {
-        self.require_session()?;
+        self.require_account()?;
         let (id, day) = self.find(occurrence_id)?;
         let event = &self.events[&id];
         let draft = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
@@ -177,7 +231,7 @@ impl FakeAccount {
             occurrence_id: occurrence_id.to_owned(),
             revision: event.revision.to_string(),
             repeats: event.draft.repeat != RepeatRule::Never,
-            can_write: self.calendar(&draft.calendar_id)?.can_write,
+            can_write: self.can_write(self.calendar(&draft.calendar_id)?),
             draft,
         })
     }
@@ -188,6 +242,7 @@ impl FakeAccount {
         if draft.repeat == RepeatRule::Custom {
             return Err(invalid("a new event cannot have a custom repeat rule"));
         }
+        check_end(&draft.repeat, civil(start_day(&draft.span)?))?;
         let id = self.next_id;
         self.next_id += 1;
         let change = UnconfirmedSave {
@@ -202,7 +257,7 @@ impl FakeAccount {
             draft,
             changed: BTreeMap::new(),
         };
-        Ok(self.write(change, (id, Some(event))))
+        self.write(change, (id, Some(event)))
     }
 
     pub(crate) fn update_event(
@@ -245,6 +300,7 @@ impl FakeAccount {
                 });
             };
             let first = add_days(start_day(&event.draft.span)?, moved)?;
+            check_end(&repeat, civil(first))?;
             let offset = days_between(start_day(&draft.span)?, first);
             event.draft = EventDraft {
                 span: move_span(&draft.span, offset)?,
@@ -258,7 +314,7 @@ impl FakeAccount {
                 .collect::<Result<_>>()?;
         }
         event.revision += 1;
-        Ok(self.write(change, (id, Some(event))))
+        self.write(change, (id, Some(event)))
     }
 
     pub(crate) fn delete_event(
@@ -287,12 +343,13 @@ impl FakeAccount {
         } else {
             None
         };
-        Ok(self.write(change, (id, left)))
+        self.write(change, (id, left))
     }
 
     pub(crate) fn retry_save(&mut self, save_id: &str) -> Result<SaveResult> {
-        self.require_session()?;
+        self.require_account()?;
         let (pending, change) = self.unconfirmed.get(save_id).ok_or(CoreError::NotFound)?;
+        self.require_access()?;
         if change.title == "unconfirmed conflict" {
             return Ok(SaveResult::Conflict);
         }
@@ -317,32 +374,94 @@ impl FakeAccount {
             .collect()
     }
 
-    fn open(&mut self, session: SessionState) -> Result<()> {
+    /// In the order of the real core. The state stays as it was if this fails.
+    fn open(&mut self, mut session: SessionState) -> Result<()> {
+        // After the session ended, the same user signs in again and goes on.
+        let goes_on = owner(&self.session) == owner(&session);
+        if !goes_on && self.sync.waiting_changes > 0 {
+            return Err(CoreError::WaitingChanges {
+                count: self.sync.waiting_changes,
+            });
+        }
+        if let SessionState::SignedIn {
+            username,
+            hosted: true,
+            access,
+            ..
+        } = &mut session
+        {
+            match username.as_str() {
+                "no-access" => return Err(CoreError::NoHostedAccess),
+                "read-only" => *access = AccountAccess::ReadOnly,
+                "unconfirmed" => *access = AccountAccess::Unconfirmed,
+                _ => {}
+            }
+        }
         self.session = session;
+        self.sync.phase = SyncPhase::Idle;
+        self.sync.last_synced = Some(SystemTime::now());
+        if goes_on {
+            return Ok(());
+        }
+        self.later.clear();
         self.fill()
     }
 
-    fn write(&mut self, mut change: UnconfirmedSave, pending: Pending) -> SaveResult {
+    fn end_session(&mut self) {
+        if let SessionState::SignedIn {
+            username,
+            server_url,
+            hosted,
+            ..
+        } = self.session.clone()
+        {
+            self.session = SessionState::Ended {
+                username,
+                server_url,
+                hosted,
+            };
+            self.sync.phase = SyncPhase::Failed;
+        }
+    }
+
+    fn write(&mut self, mut change: UnconfirmedSave, pending: Pending) -> Result<SaveResult> {
         // Deleting always works.
-        match change.draft.as_ref().map_or("", |draft| &draft.title) {
-            "conflict" => SaveResult::Conflict,
+        let title = change.draft.as_ref().map(|draft| draft.title.clone());
+        let title = title.unwrap_or_default();
+        Ok(match title.as_str() {
+            "ended" => {
+                self.end_session();
+                return Err(CoreError::SessionEnded);
+            }
+            "conflict" => {
+                let changed = Later::Changed(pending.0);
+                let is_known = self.later.iter().any(|(_, later)| *later == changed);
+                if change.occurrence_id.is_some() && !is_known {
+                    self.later.push((Instant::now() + CHANGED_AFTER, changed));
+                }
+                SaveResult::Conflict
+            }
             "refused" => SaveResult::Refused {
                 reason: RefusalReason::Server,
                 detail: "refused by the fake".to_owned(),
             },
-            "unconfirmed" | "unconfirmed conflict" => {
+            "unconfirmed" | "unconfirmed conflict" | "unconfirmed found" => {
                 let save_id = format!("save-{}", self.next_id);
                 self.next_id += 1;
                 change.save_id.clone_from(&save_id);
                 self.unconfirmed.insert(save_id.clone(), (pending, change));
                 self.sync.waiting_changes += 1;
+                if title == "unconfirmed found" {
+                    let found = Later::Found(save_id.clone());
+                    self.later.push((Instant::now() + FOUND_AFTER, found));
+                }
                 SaveResult::Unconfirmed { save_id }
             }
             _ => {
                 self.store(pending);
                 SaveResult::Saved
             }
-        }
+        })
     }
 
     fn store(&mut self, (id, event): Pending) {
@@ -359,11 +478,23 @@ impl FakeAccount {
             .ok_or(CoreError::NotFound)
     }
 
-    fn check_writable(&self, calendar_id: &str) -> Result<()> {
+    fn require_access(&self) -> Result<()> {
         self.require_session()?;
         if self.has_access(AccountAccess::Unconfirmed) {
             return Err(CoreError::AccessUnconfirmed);
         }
+        if self.has_access(AccountAccess::ReadOnly) {
+            return Err(CoreError::ReadOnly);
+        }
+        Ok(())
+    }
+
+    fn can_write(&self, calendar: &Calendar) -> bool {
+        self.require_access().is_ok() && calendar.can_write
+    }
+
+    fn check_writable(&self, calendar_id: &str) -> Result<()> {
+        self.require_access()?;
         if self.calendar(calendar_id)?.can_write {
             Ok(())
         } else {
@@ -387,14 +518,13 @@ impl FakeAccount {
     }
 
     fn find_writable(&self, occurrence_id: &str) -> Result<(u32, Date)> {
-        self.require_session()?;
+        self.require_access()?;
         let (id, day) = self.find(occurrence_id)?;
         self.check_writable(&self.events[&id].draft.calendar_id)?;
         Ok((id, day))
     }
 
     fn fill(&mut self) -> Result<()> {
-        let is_open = self.has_access(AccountAccess::ReadWrite);
         self.calendars = [
             ("personal", "Personal", "#10B981", true),
             ("work", "Work", "#3B82F6", true),
@@ -405,7 +535,7 @@ impl FakeAccount {
             id: id.to_owned(),
             name: name.to_owned(),
             color: color.to_owned(),
-            can_write: is_open && can_write,
+            can_write,
         })
         .to_vec();
         self.events.clear();
@@ -626,9 +756,19 @@ impl FakeEvent {
     }
 }
 
-fn set_access(session: &mut SessionState, now: AccountAccess) {
-    if let SessionState::SignedIn { access, .. } = session {
-        *access = now;
+fn owner(session: &SessionState) -> Option<(&str, &str)> {
+    match session {
+        SessionState::SignedIn {
+            username,
+            server_url,
+            ..
+        }
+        | SessionState::Ended {
+            username,
+            server_url,
+            ..
+        } => Some((username.as_str(), server_url.as_str())),
+        _ => None,
     }
 }
 

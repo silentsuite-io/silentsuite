@@ -9,7 +9,7 @@ from etebase_server.outbound_caldav.models import access_lost
 
 from .. import hosted
 from ..db_hack import django_db_cleanup_decorator
-from ..exceptions import HttpError
+from ..exceptions import HttpError, PermissionDenied
 from ..msgpack import MsgpackResponse, MsgpackRoute
 from ..stoken_handler import filter_by_stoken_and_limit
 from ..utils import (
@@ -86,7 +86,10 @@ def member_list(
 def locked_member(instance: models.CollectionMember, user: UserType) -> models.CollectionMember:
     collection = get_object_or_404(models.Collection.objects.select_for_update(), pk=instance.collection_id)
     verify_collection_admin(collection, user)
-    return get_object_or_404(collection.members, pk=instance.pk)
+    member = get_object_or_404(collection.members, pk=instance.pk)
+    if member.user_id == collection.owner_id and user.pk != collection.owner_id:
+        raise PermissionDenied("owner_protected", "Only the owner can change or remove the owner's membership.")
+    return member
 
 
 @member_router.delete(

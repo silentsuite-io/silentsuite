@@ -159,6 +159,7 @@ verified server image, so it is not an installable source.
 ### Inspecting a release before installing it
 
 ```bash
+curl -fsSLO https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh
 bash install.sh --version v0.1.0-beta --stage-only ./silentsuite-release
 ```
 
@@ -480,11 +481,11 @@ that release’s tag.
 ./update.sh upgrade --version vX.Y.Z
 ```
 
-An updater from a release that does not yet pass the multi-factor
-authentication settings to the server refuses a target that does, with “The
-target changes the installed Compose services or resource bindings.” It stops
-before taking sync offline. Run that one upgrade with the staged steps below;
-later upgrades can use the command above.
+An installed updater only accepts the server settings it knows. It refuses a
+release that adds others, with “The target changes the installed Compose
+services or resource bindings.” It stops before taking sync offline. Use the
+staged steps below for that upgrade. They are needed when you move from
+`v0.5.27-beta` or earlier to a later release.
 
 When upgrading from `v0.5.21-beta.2`, `v0.5.22-beta` or `v0.5.23-beta`,
 skip `v0.5.24-beta`. Its server runs under a different numeric user and cannot
@@ -492,13 +493,23 @@ read the existing private key. Choose a later release that includes the volume
 ownership fix. If a previous attempt left your stack stopped in the migration
 phase, follow the fresh-volume recovery steps below using that attempt's backup.
 
-For your first upgrade from an older supported release, use its installer to
-stage a published target that includes the new updater. The sibling directory
-must be new. Run the updater from the staged release.
+Stage the published target with your installed installer, then run the updater
+from the staged release. The sibling directory must be new.
 
 ```bash
 bash ./install.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 bash ../silentsuite-vX.Y.Z/update.sh upgrade --install-dir "$PWD"
+```
+
+Installers up to `v0.5.24-beta` refuse releases after `v0.5.24-beta`, with “is
+not a valid SilentSuite release manifest (image repository).” From those versions,
+stage with the installer of the release you are moving to instead. Download it from
+`https://raw.githubusercontent.com/silentsuite-io/silentsuite/vX.Y.Z/self-host/install.sh`
+and save it as `../install-vX.Y.Z.sh`. Stage with it, then run the same `update.sh`
+command as above.
+
+```bash
+bash ../install-vX.Y.Z.sh --version vX.Y.Z --stage-only ../silentsuite-vX.Y.Z
 ```
 
 If staging stops with a message that the release is a draft or is missing files,
@@ -616,9 +627,11 @@ the physical volume mounted at `/data` and `/var/lib/postgresql/data`.
 ### Back up
 
 ```bash
+mkdir -p -m 700 ~/silentsuite-backups
 ./backup.sh backup ~/silentsuite-backups/$(date +%Y%m%d-%H%M%S)
 ```
 
+The parent directory must exist, belong to you and not be writable by anyone else.
 The destination must not exist. Work happens in a private `.partial` sibling
 that is removed on any failure and renamed into place only after every check
 passes, so a failed run never leaves something that looks like a backup.

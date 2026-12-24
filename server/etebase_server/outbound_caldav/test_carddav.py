@@ -107,9 +107,8 @@ def test_carddav_preserves_both_advertised_versions(mixed_wire):
 
     hrefs = f"<d:href>{three}</d:href><d:href>{four}</d:href>"
     selected = rows(card_report(client, "addressbook-multiget", hrefs, address_data='<a:address-data version="4.0"/>'))
-    assert property_values(selected[four])[A + "address-data"].text == bodies[four]
-    assert A + "address-data" not in property_values(selected[three])
-    assert D + "getetag" in property_values(selected[three])
+    # DAVx5 asks for 4.0 because it is advertised; a card saved as 3.0 must still arrive.
+    assert {path: property_values(row)[A + "address-data"].text for path, row in selected.items()} == bodies
     assert card_report(
         client, "addressbook-multiget", hrefs, address_data='<a:address-data version="2.1"/>',
     ).status_code == 403

@@ -210,6 +210,24 @@ class TestInvitationLifecycle:
         assert not removed.exists()
         assert set(models.Stoken.objects.values_list("pk", flat=True)) == tokens
 
+    def test_revoking_an_already_removed_membership_keeps_the_readmitted_member(self, user_factory):
+        owner = user_factory(username="test_user_stale_revoke_owner", email="stale-revoke-owner@example.com")
+        recipient = user_factory(username="test_user_stale_revoke_member", email="stale-revoke-member@example.com")
+        collection = _make_collection(owner)
+        owner_member = _add_member(owner, collection)
+        original = _add_member(recipient, collection)
+        models.CollectionMember.objects.get(pk=original.pk).revoke()
+        incoming_accept(
+            _invite(owner_member, recipient).uid,
+            CollectionInvitationAcceptIn(collectionType=b"etebase.vtodo", encryptionKey=b"accepted-key"),
+            queryset=models.CollectionInvitation.objects.filter(user=recipient),
+        )
+
+        original.revoke()
+
+        assert collection.members.filter(user=recipient).exists()
+        assert not collection.removed_members.filter(user=recipient).exists()
+
     def test_role_edit_updates_role_and_allocates_one_token(self, user_factory):
         owner = user_factory(username="test_user_role_edit_owner", email="role-edit-owner@example.com")
         recipient = user_factory(username="test_user_role_edit_member", email="role-edit-member@example.com")
@@ -357,6 +375,52 @@ class TestInvitationLifecycle:
         assert excinfo.value.code == "already_member"
         assert models.CollectionInvitation.objects.filter(pk=invitation.pk).exists()
         assert models.CollectionMember.objects.filter(collection=collection, user=invited).count() == 1
+
+    def test_accept_rejects_invite_from_demoted_admin(self, user_factory):
+        owner = user_factory(username="test_user_demote_owner")
+        admin = user_factory(username="test_user_demote_admin")
+        recipient = user_factory(username="test_user_demote_recipient")
+        collection = _make_collection(owner)
+        owner_member, admin_member = _add_member(owner, collection), _add_member(admin, collection)
+        stale, valid = _invite(admin_member, recipient), _invite(owner_member, recipient)
+        member_patch(
+            CollectionMemberModifyAccessLevelIn(accessLevel=models.AccessLevels.READ_WRITE), admin_member, owner
+        )
+        data = CollectionInvitationAcceptIn(collectionType=b"etebase.vevent", encryptionKey=b"accepted-key")
+        incoming = models.CollectionInvitation.objects.filter(user=recipient)
+
+        with pytest.raises(PermissionDenied) as rejected:
+            incoming_accept(stale.uid, data, queryset=incoming)
+        assert rejected.value.code == "sender_not_admin"
+        assert not collection.members.filter(user=recipient).exists()
+
+        incoming_accept(valid.uid, data, queryset=incoming)
+        assert collection.members.filter(user=recipient).exists()
+
+    def test_only_the_owner_can_change_or_remove_the_owner(self, user_factory):
+        from etebase_server.fastapi.routers.member import member_delete
+
+        owner = user_factory(username="test_user_kept_owner")
+        admin = user_factory(username="test_user_other_admin")
+        collection = _make_collection(owner)
+        owner_member, admin_member = _add_member(owner, collection), _add_member(admin, collection)
+        read_only = CollectionMemberModifyAccessLevelIn(accessLevel=models.AccessLevels.READ_ONLY)
+
+        with pytest.raises(PermissionDenied) as demoted:
+            member_patch(read_only, owner_member, admin)
+        with pytest.raises(PermissionDenied) as removed:
+            member_delete(owner_member, admin)
+        assert demoted.value.code == removed.value.code == "owner_protected"
+        owner_member.refresh_from_db()
+        assert owner_member.accessLevel == models.AccessLevels.ADMIN
+
+        # The owner still manages everyone, themselves included, and admins still manage each other.
+        member_patch(read_only, admin_member, owner)
+        admin_member.refresh_from_db()
+        assert admin_member.accessLevel == models.AccessLevels.READ_ONLY
+        member_patch(read_only, owner_member, owner)
+        owner_member.refresh_from_db()
+        assert owner_member.accessLevel == models.AccessLevels.READ_ONLY
 
     def test_demoted_admin_cannot_change_members_or_invite(self, user_factory):
         from etebase_server.fastapi.routers.member import member_delete

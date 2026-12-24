@@ -309,6 +309,18 @@ describe('edge cases', () => {
     expect(restored.emails).toEqual([]);
   });
 
+  it('never writes empty phone, email or address rows', () => {
+    const empty = { street: '', city: ' ', state: '', postalCode: '', country: '' };
+    const vcardStr = toVCard(makeFullContact({
+      phones: [{ type: 'cell', value: '' }, { type: 'work', value: '+1' }, { type: 'cell', value: '  ' }],
+      emails: [{ type: 'home', value: '' }],
+      addresses: [{ type: 'home', ...empty }, { type: 'work', ...empty, poBox: 'Box 7' }],
+    }));
+    expect(vcardStr).not.toMatch(/^EMAIL/m);
+    expect(fromVCard(vcardStr).phones).toEqual([{ type: 'work', value: '+1' }]);
+    expect(fromVCard(vcardStr).addresses).toMatchObject([{ type: 'work', poBox: 'Box 7' }]);
+  });
+
   it('handles special characters in names and notes', () => {
     const contact = makeFullContact({
       displayName: 'O\'Brien; Jr.',

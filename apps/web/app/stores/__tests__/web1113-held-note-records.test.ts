@@ -9,6 +9,7 @@ import {
   replay,
 } from '@/app/lib/offline-queue'
 import { getAccountEpoch } from '@/app/lib/account-epoch'
+import { useFreeSelection } from '@/app/lib/hosted-plan'
 import {
   _resetForTests as resetDataCache,
   ensureEncryptedEnvelope,
@@ -319,6 +320,42 @@ describe('#1113 D1 refused note text kept in a sealed record', () => {
 
     expect(useNoteStore.getState().notes.map((note) => [note.id, note.title, note.content, note.notebookId]))
       .toEqual([[item.uid, DRAFT_TITLE, DRAFT_BODY, collection.uid]])
+  })
+
+  it.each([[9, 'copied'], [10, 'failed']])('on Free with %i live notes, a copy of the reopened text of a deleted note is %s', async (live, kind) => {
+    const { account, collection, item, peerItem } = await refusedText()
+    const manager = account.getCollectionManager().getItemManager(collection)
+    const deleted = peerItem._clone()
+    deleted.delete()
+    const others = await Promise.all(Array.from({ length: live }, (_, i) => manager.create({ type: 'text/markdown', name: `Live ${i}`, mtime: 1 }, 'live')))
+    await manager.transaction([deleted, ...others])
+    resetNoteLifecycle()
+    const at = new Date(1000)
+    useNoteStore.setState({ notes: [] })
+    useNoteStore.getState().syncFromRemote(others.map((other) => ({ id: other.uid, uid: other.uid, title: 'Live', content: 'live', notebookId: collection.uid, created_at: at, updated_at: at, revision: other.etag })))
+    await reopenHeldNoteText()
+    expect(useNoteStore.getState().notes).toHaveLength(live + 1)
+    useAuthStore.setState({ hostedPlan: 'free' } as any)
+    useFreeSelection.setState({ epoch: getAccountEpoch(), usage: { revision: 1, storagePercent: 1, editableCollections: [collection.uid], ownedCollections: [collection.uid], incomingCollections: [] }, notes: null })
+    onTestFinished(() => {
+      useAuthStore.setState({ hostedPlan: null } as any)
+      useFreeSelection.setState(useFreeSelection.getInitialState(), true)
+    })
+
+    const result = await useNoteStore.getState().saveNoteCopy(item.uid, getHeldNoteDraft(item.uid)!)
+
+    expect(result).toMatchObject(kind === 'copied' ? { kind } : { kind, reason: 'note-limit' })
+    expect(await liveCopies(account, collection)).toHaveLength(kind === 'copied' ? 1 : 0)
+    // The text stays held until its copy is confirmed.
+    expect(getHeldNoteDraft(item.uid) === undefined).toBe(kind === 'copied')
+    if (kind !== 'copied') return
+    // The deleted note leaves the list with its text: ten notes are left, and Free edits them all.
+    // It is still listed as the copy is announced, so an open editor follows the copy first.
+    expect(useNoteStore.getState().notes.some((note) => note.id === item.uid)).toBe(true)
+    await vi.waitFor(() => expect(useNoteStore.getState().notes).toHaveLength(10))
+    const { notes, canWriteNote } = useNoteStore.getState()
+    expect(notes.some((note) => note.id === item.uid)).toBe(false)
+    expect(notes.filter((note) => !canWriteNote(note))).toEqual([])
   })
 
   it('never opens or reopens another account\'s held records', async () => {

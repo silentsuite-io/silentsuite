@@ -348,11 +348,14 @@ check_effective_config() {
       if ($source[0].services.server.environment | has($mfa[0]) or has($mfa[1]) | not) and
         (.services.server.environment | [.[$mfa[]]]) == ["false", ""]
       then del(.services.server.environment[$mfa[]]) else . end |
-      # Later settings arrive one by one, each only with its empty default.
-      reduce ("ETEBASE_WEBAUTHN_ORIGIN", "ETEBASE_CALENDAR_WAKE_ORIGIN") as $origin (.;
-        if ($source[0].services.server.environment | has($origin) | not) and
-          .services.server.environment[$origin] == ""
-        then del(.services.server.environment[$origin]) else . end)
+      # Later settings arrive one by one, each only with its default.
+      reduce (
+        {"ETEBASE_WEBAUTHN_ORIGIN": "", "ETEBASE_CALENDAR_WAKE_ORIGIN": "", "ETEBASE_ITEM_PURGE_ENABLED": "true"} |
+        to_entries[]
+      ) as $setting (.;
+        if ($source[0].services.server.environment | has($setting.key) | not) and
+          .services.server.environment[$setting.key] == $setting.value
+        then del(.services.server.environment[$setting.key]) else . end)
     ' "$RUN_DIR/target-config") ||
     die "The target changes the installed Compose services or resource bindings."
 

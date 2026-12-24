@@ -244,7 +244,7 @@ Not in this version: notebooks in the import and export options.
 - Before it deletes a notebook, the app lists the notebook's notes on the server again. Deleting a notebook needs a connection.
   - If the notebook holds an item this device cannot show, such as a note another app wrote in a form this app cannot read, the app does not delete it, because a delete cannot be undone. In a shared notebook, such an item can also come from another member. Deleting every note the notebook shows does not help.
   - The app also does not delete a notebook whose notes change on the server during that check, or that someone joins or has their access changed in that time.
-  - In both cases a **Notebook not deleted** message says why, and nothing is deleted or discarded. Notes that had not synced stay on this device and sync to the notebook as usual, even if you chose to discard them. In a shared notebook, that means they sync where the notebook's other members can read them.
+  - In both cases a **Notebook not deleted** message says why, and nothing is deleted or discarded. Edits you chose to discard stay on this device and are paused: they do not sync until you open **Unsynced text** and choose **Try again**, or **Discard** to delete them. In a shared notebook, edits you sync again go where the notebook's other members can read them.
   - If you leave the app during the check, that message shows when you come back to the notebook's settings. If those settings closed in the meantime, for example after **Back** or when the screen rotated, a shorter message shows instead. Android drops such a message while the app is in the background and may not show notifications.
   - If the notebook itself was deleted, for example from another device, before or during that check, the app counts your delete as done and closes the settings, but discards nothing. It cannot tell that deletion from your own, so notes that had not synced are kept under **Unsynced text**, as for any notebook deleted somewhere else.
 
@@ -283,7 +283,7 @@ The server cannot move a note between notebooks, so the app creates the note aga
 - If another device changed the note first, its old notebook became read-only for you, the server refused the original's delete twice in a row, or that delete could not be prepared on this device, the note stays in both notebooks. If a read-only notebook stopped the original's delete after this device had tried to send it, the list says the note may already be deleted there.
 - If, before that check, another device deleted the note in its new notebook, the note stays in its old notebook as it last synced there, and changes it had not synced before the move went with the deleted copy.
 - If the new notebook was deleted or you lost access to it, the note stays in its old notebook as it last synced there, and the text it had in the new notebook, those changes included, is kept under **Unsynced text**. The exception is access lost after this device sent the copy and before it checked it: those changes are then only in the new notebook, which you can no longer open.
-- In the last two cases, if this device had already tried to send the original's delete, the note may already be deleted in its old notebook too, so the list says to check it there. Text kept under **Unsynced text** stays there.
+- If the note was deleted in its new notebook, or that notebook was deleted or you lost access to it, and this device had already tried to send the original's delete, the note may already be deleted in its old notebook too, so the list says to check it there. Text kept under **Unsynced text** stays there.
 
 One case gets no message: if another device deletes the note or its new notebook, or you lose access to that notebook, in the moment between this device's check and the original's delete, the original is deleted too, and the note is in neither notebook.
 
@@ -326,7 +326,7 @@ With the default settings, an edit you save on mobile data waits for Wi-Fi unles
 
 ## Sign Out
 
-Android sign-out stops sync and removes the selected account from this device. It also tries to end the session on the server. If the server does not confirm it, the app usually retries about hourly. It deletes the key once the server confirms, or after 7 days.
+Android sign-out stops sync and removes the selected account from this device. It also tries to end the session on the server. If the server does not confirm it, the app usually retries about hourly. It deletes the key once the server confirms. After 7 days it stops retrying and deletes the key at the next app start or retry check.
 
 Before you sign out with **Sign out** in the app, it counts the Notes changes that have not synced and offers **Sync now**. Signing out without syncing deletes them from this device, after a separate confirmation. If the changes cannot be read at all, going on deletes nothing, and the account stays signed in.
 

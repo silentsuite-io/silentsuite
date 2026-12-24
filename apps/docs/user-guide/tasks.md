@@ -28,6 +28,19 @@ Click the checkbox again to reopen the task.
 2. Make your changes.
 3. Save. The updated task is re-encrypted and synced.
 
+## Move a Task to Another List
+
+1. Open the task in the web app's task editor.
+2. Select another list.
+3. Save.
+
+The task keeps its details, including a repeat rule or a reminder set in another app. In a shared list, everyone with access to that list can then see it.
+
+- You need a connection. Read-only lists, and lists paused on the Free plan, are not offered.
+- The web app saves the task in the new list first and then deletes the original, so other devices see one task appear as another is deleted. If the original changed on another device, it stays where it is.
+- If a message says the move is not confirmed, the task may be in both lists. Check after the next sync before you move it again.
+- Subtasks and tasks with subtasks, made in an app such as Tasks.org, can't be moved, because that would separate them.
+
 ## Delete a Task
 
 1. Open the task.
@@ -36,7 +49,7 @@ Click the checkbox again to reopen the task.
 
 ## Plan Time for a Task (Experimental)
 
-Planning view is experimental and off by default. It lets you block time in your calendar for a task while the task keeps its due date. It works in the web app's week view on a larger screen.
+Planning view is experimental and off by default. It lets you block time in your calendar for a task while the task keeps its due date. It works in the web app's week view on a larger screen. You don't need Premium for it.
 
 ### Turn On Planning View
 
@@ -47,21 +60,39 @@ Go to **Settings → Experimental** and turn on **Planning view**. Two more choi
 
 These settings are saved for your account in this browser only. They don't sync to your other devices.
 
+![The Planning view card in Settings, turned on, with Event length set to 30 minutes and tasks kept open with the label "Scheduled"](/screenshots/plan-task-settings.png)
+
 ### Example: Due Friday, Worked On Earlier
 
 With the default settings:
 
-1. In **Tasks**, type "Draft the workshop agenda" in **Add a task** and press Enter.
-2. Open the task and set its due date to Friday.
-3. In **Calendar**, switch to **Week** and select **Tasks** at the right edge to open the tasks sidebar.
-4. Drag the task to Wednesday at 10:00. You can also select **Place** next to the task and then click the time slot. SilentSuite adds an event with the task's title to the calendar chosen under **Add events to**.
-5. Drag the event to Thursday at 12:00. Moving the event doesn't change the task.
-6. Back in **Tasks**, the task is still open, labelled "Scheduled", and due Friday. Mark it complete. It keeps its Friday due date, and the Thursday event stays in your calendar.
+1. In **Tasks**, type "Draft the workshop agenda" in **Add a task**. Select **Due**, then **Choose date…**, enter Friday's date and press Enter.
+
+   ![The Add a task field with the title "Draft the workshop agenda" and Friday's date](/screenshots/plan-task-add.png)
+
+2. In **Calendar**, switch to **Week** and select **Tasks** at the right edge to open the tasks sidebar.
+3. Drag the task to Wednesday at 10:00. SilentSuite adds an event with the task's title to the calendar chosen under **Add events to**.
+
+   You can also select **Place** next to the task. Then click a time slot, or enter a date and start time and select **Add**, which works from the keyboard too. The duration and calendar you set there apply to this one event.
+
+   <img src="/screenshots/plan-task-place.png" alt="The tasks sidebar with the Place form filled in for Wednesday at 10:00" width="288" height="380">
+
+   A note in the sidebar says where the task went and when it is due.
+
+   [![The new event on Wednesday at 10:00, and the note "Added Wed 10:00–10:30 to Work. Task still open, due Fri."](/screenshots/plan-task-placed.png)](/screenshots/plan-task-placed.png)
+
+4. Drag the event to Thursday at 12:00. Moving the event doesn't change the task.
+
+   [![The event moved to Thursday at 12:00](/screenshots/plan-task-moved.png)](/screenshots/plan-task-moved.png)
+
+5. Back in **Tasks**, the task is still open, labelled "Scheduled", and due Friday. Mark it complete. It moves to **Completed** and keeps its Friday due date, and the Thursday event stays in your calendar.
+
+   ![The task under Completed on Thursday, labelled "Scheduled" and still due tomorrow](/screenshots/plan-task-completed.png)
 
 ### Good to Know
 
 - The event is a separate item. It copies the task's title, notes, link, location and labels. Changing or deleting the event later doesn't change the task, and the other way round.
-- The sidebar hides tasks labelled "Scheduled". After you place a task, a note at the top of the sidebar says where it went. Select **Show scheduled tasks** in that note, or tick **Show tasks labelled "Scheduled"**, to see them.
+- The sidebar hides tasks labelled "Scheduled". Select **Show scheduled tasks** in the note that appears after you place a task, or tick **Show tasks labelled "Scheduled"**, to see them.
 - Only open tasks can be planned. Repeating tasks and tasks in read-only lists can't be planned yet.
 - The task is changed only after the server has saved the event. If you are offline, the event is saved for later and the task is left as it is.
 
@@ -85,4 +116,4 @@ Tasks use the VTODO standard (part of the iCalendar specification). SilentSuite 
 ## Limits
 
 - Start and due dates are shown and edited as calendar days. Times and time zones (`TZID`) set in other apps or imported from `.ics` files are kept when you rename, complete or otherwise edit a task, but picking a new date in SilentSuite saves it as a date without a time.
-- There are no subtasks or dependencies: each task list is flat.
+- You can't create or see subtasks or dependencies in SilentSuite: each task list is flat. Links between tasks made in other apps are kept.

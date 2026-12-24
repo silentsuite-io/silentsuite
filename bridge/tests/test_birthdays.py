@@ -943,6 +943,9 @@ def _configured_account(monkeypatch, account, configured=(USERNAME,)):
 
     monkeypatch.setattr(etesync_cache, "etesync_for_user", fake_etesync_for_user)
     monkeypatch.setattr(accounts, "list_accounts", lambda: list(configured))
+    # The dashboard action publishes collection counts; keep them out of other tests.
+    for key in ("collections", "collections_by_account"):
+        monkeypatch.setitem(web_module._bridge_status, key, {})
     return service, calls
 
 
@@ -986,6 +989,29 @@ def test_dashboard_turn_off_retires_through_the_configured_account(monkeypatch):
     assert result.get("status") == "done"
     assert calendar.content == RETIRED
     calendar.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("action, calendars", [("on", 1), ("off", 0)])
+def test_dashboard_action_updates_the_collection_count_at_once(monkeypatch, action, calendars):
+    """The count follows the switch without waiting for the next sync; the sync state stays."""
+    if action == "on":
+        book = _sdk_collection(BOOK, "etebase.vcard")
+        account = FakeAccount([book], {BOOK: [_sdk_item(CONTACT, ALEX_VCARD)]}, {BOOK: [USERNAME]})
+        _allow_calendar_creation(account)
+    else:
+        _calendar, account = _account()
+    service, _calls = _configured_account(monkeypatch, account)
+    service.list.side_effect = lambda: [
+        MagicMock(col=collection, col_type=collection.collection_type) for collection in account.collections
+    ]
+    monkeypatch.setitem(web_module._bridge_status, "state", "error")
+
+    assert birthdays.set_dashboard_birthdays(USERNAME, action).get("status") == "done"
+
+    expected = {"calendars": calendars, "contacts": 1, "tasks": 0}
+    assert web_module._bridge_status["collections_by_account"] == {USERNAME: expected}
+    assert web_module._bridge_status["collections"] == expected
+    assert web_module._bridge_status["state"] == "error"
 
 
 def test_dashboard_action_for_an_unconfigured_account_loads_nothing(monkeypatch):

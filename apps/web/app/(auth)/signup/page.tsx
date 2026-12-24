@@ -480,7 +480,7 @@ function StepConfirmLinkEmail({
             type="checkbox"
             checked={rememberDevice}
             onChange={(e) => onRememberDeviceChange(e.target.checked)}
-            className="mt-0.5 h-4 w-4 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
+            className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
           />
           <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">Keep me signed in on this device</span>
         </label>
@@ -716,7 +716,7 @@ function StepCreateAccount({
               type="checkbox"
               checked={rememberDevice}
               onChange={(e) => onRememberDeviceChange(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
+              className="mt-0.5 h-4 w-4 accent-emerald-600 rounded border-[rgb(var(--border))] bg-[rgb(var(--surface))] text-[rgb(var(--primary-text))] focus:ring-[rgb(var(--focus-ring))] focus:ring-offset-0"
             />
             <span className="text-xs text-[rgb(var(--muted))] leading-relaxed">Keep me signed in on this device</span>
           </label>
@@ -1606,20 +1606,16 @@ function StepAdminInfo({ serverUrl, onNext }: { serverUrl: string; onNext: () =>
 
 type Step = 'account' | 'verifiedAccount' | 'plan' | 'selfhost' | 'admin' | 'paidAccount' | 'vault'
 
-const STEPS_SIGNUP = [
+// Shown from the first screen on, so the number of steps never grows midway through signup.
+const STEPS_HOSTED = [
   { key: 'account', label: 'Email', number: 1 },
   { key: 'verify', label: 'Confirm email', number: 2 },
   { key: 'verifiedAccount', label: 'Password', number: 3 },
+  { key: 'plan', label: 'Plan', number: 4 },
 ]
 
-const STEPS_PLAN_CHOICE = [...STEPS_SIGNUP, { key: 'plan', label: 'Plan', number: 4 }]
-
-const STEPS_HOSTED = [
-  { key: 'account' as const, label: 'Email', number: 1 },
-  { key: 'verifiedAccount' as const, label: 'Password', number: 2 },
-  { key: 'plan' as const, label: 'Plan', number: 3 },
-  { key: 'vault' as const, label: 'Finish', number: 4 },
-]
+// Only when the server confirms that Free is the sole option: there is no plan to choose.
+const STEPS_FREE_ONLY = STEPS_HOSTED.slice(0, 3)
 
 const STEPS_SELFHOST = [
   { key: 'account' as const, label: 'Account', number: 1 },
@@ -3059,17 +3055,14 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
 
   const email = formDataRef.current?.email || ''
 
-  const activeSteps = usingSelfHostedServer
-    ? STEPS_SELFHOST
-    // Plan appears once discovery confirms both Free and Premium; older flows keep their steps.
-    : canChoose ? STEPS_PLAN_CHOICE
-    : step === 'account' || (step === 'verifiedAccount' && freeAvailable !== false) || freeSignup
-      ? STEPS_SIGNUP : STEPS_HOSTED
-  const progressStep = activeSteps === STEPS_SIGNUP || activeSteps === STEPS_PLAN_CHOICE
-    ? step === 'account'
+  const selfHostSteps = usingSelfHostedServer || isSelfHosted
+    || isCustomServer(serverUrl.trim() ? normalizeServerUrl(serverUrl) : undefined)
+  const activeSteps = selfHostSteps ? STEPS_SELFHOST
+    : freeAvailable === true && !canChoose ? STEPS_FREE_ONLY : STEPS_HOSTED
+  const progressStep = selfHostSteps ? step
+    : step === 'account'
       ? awaitingEmailProof || sendingEmail || linkNeedsEmail || emailProofBusy ? 'verify' : 'account'
-      : step === 'verifiedAccount' || activeSteps === STEPS_SIGNUP ? 'verifiedAccount' : 'plan'
-    : !usingSelfHostedServer && (step === 'paidAccount' || (provisioning && step === 'plan' && claimAttemptedRef.current)) ? 'vault' : step
+      : step === 'verifiedAccount' || activeSteps === STEPS_FREE_ONLY ? 'verifiedAccount' : 'plan'
 
   // A refresh during payment continues the same owned payment inline: the
   // pending-payment continuation restores its capability and controls itself.
@@ -3160,7 +3153,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
             <p className="text-sm">Sent cryptocurrency for it, or not sure? Don&apos;t start again: email <a href="mailto:support@silentsuite.io" className="underline">support@silentsuite.io</a>.</p>
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" checked={unfinishedAcknowledged} disabled={provisioning}
-                onChange={(event) => setUnfinishedAcknowledged(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0" />
+                onChange={(event) => setUnfinishedAcknowledged(event.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-600" />
               <span>I have not sent cryptocurrency for this payment.</span>
             </label>
             {unfinishedError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{unfinishedError}</p>}
@@ -3240,7 +3233,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
               onRememberDeviceChange={setRememberDevice}
             />}
             {(sendingEmail || awaitingEmailProof) && <section aria-label="Email verification" className="flex flex-col items-center justify-center gap-5 py-8 text-center">
-              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <p className="text-sm">We sent a link to <strong className="break-all">{sentEmailContext.email}</strong>.</p>}
+              {!sendingEmail && !emailConfirmedElsewhere && sentEmailContext && <p className="text-sm">We sent a link to <strong className="[overflow-wrap:anywhere]">{sentEmailContext.email}</strong>.</p>}
               <p role="status" className="text-sm text-[rgb(var(--muted))]">{sendingEmail
                 ? 'Sending verification email...'
                 : emailConfirmedElsewhere
@@ -3385,7 +3378,7 @@ function SignupJourney({ initialPaymentRecovery = false }: { initialPaymentRecov
         )}
       </div>
       {/* Build version indicator */}
-      <div className="fixed bottom-2 left-2 text-[10px] text-slate-600 font-mono select-none pointer-events-none">
+      <div className="hidden md:block fixed bottom-2 left-2 text-[10px] text-slate-600 font-mono select-none pointer-events-none">
         v{DISPLAY_VERSION}
       </div>
     </div>

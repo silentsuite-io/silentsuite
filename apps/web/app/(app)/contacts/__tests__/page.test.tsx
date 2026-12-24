@@ -84,6 +84,14 @@ vi.mock('@/app/components/MobileCollectionSheet', () => ({
   MobileCollectionSheet: ({ open }: { open: boolean }) => (open ? <div data-testid="collection-sheet" /> : null),
 }))
 
+function contactWith(patch: Partial<Contact>): Contact {
+  return {
+    id: 'jd', uid: 'jd', displayName: 'John Doe', name: { prefix: '', given: 'John', family: 'Doe', suffix: '' },
+    phones: [], emails: [], addresses: [], organization: '', title: '', notes: '', birthday: null, photoUrl: null,
+    listId: 'book', created_at: new Date(), updated_at: new Date(), ...patch,
+  }
+}
+
 describe('ContactsPage mobile reachability', () => {
   beforeEach(() => {
     useEtebaseStore.setState(useEtebaseStore.getInitialState(), true)
@@ -397,6 +405,79 @@ describe('ContactsPage mobile reachability', () => {
     // A quoted ENCODING is not a parameter, so this TEXT value is unescaped; a real VALUE=uri stays raw.
     expect(values).toEqual(['one\ntwo', 'one\\ntwo'])
     expect(storeMock.contactState.contacts[0]!.unknownProperties).toEqual(raw)
+  })
+
+  it('hides app-internal properties from Other fields and keeps them stored', () => {
+    const raw = ['X-EVOLUTION-FILE-AS:Doe\\, John', 'item1.X-ABUID:ABC', 'X-SILENTSUITE-IMPORT-SOURCE:google/1', 'X-EVOLUTION-MANAGER:Grace']
+    storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    storeMock.contactState.contacts = [contactWith({ unknownProperties: [...raw] })]
+    renderWithIntl(<ContactsPage />)
+    fireEvent.click(screen.getByText('John Doe'))
+    const section = screen.getByText('Other fields').parentElement!
+    expect([...section.querySelectorAll('span.whitespace-pre-wrap')].map((el) => el.textContent)).toEqual(['Grace'])
+    expect(storeMock.contactState.contacts[0]!.unknownProperties).toEqual(raw)
+  })
+
+  describe('empty rows', () => {
+    beforeEach(() => {
+      storeMock.contactState.updateContact.mockReset()
+      storeMock.contactListState.lists = [{ id: 'book', name: 'Book', color: '#fff', visible: true, accessLevel: 2 }]
+    })
+
+    it.each([
+      ['+ Add phone', 'Phone number', { phones: [{ type: 'cell', value: 'x1' }] }],
+      ['+ Add email', 'Email address', { emails: [{ type: 'home', value: 'x1' }] }],
+      ['+ Add address', 'Street', { addresses: [{ type: 'home', street: 'x1', city: '', state: '', postalCode: '', country: '' }] }],
+    ])('%s puts the cursor in the new row and saves nothing until it has a value', (add, field, patch) => {
+      storeMock.contactState.contacts = [contactWith({})]
+      renderWithIntl(<ContactsPage />)
+      fireEvent.click(screen.getByText('John Doe'))
+      fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
+      fireEvent.click(screen.getByRole('button', { name: add }))
+      expect(screen.getByPlaceholderText(field)).toHaveFocus()
+      // Adding again returns to the row still waiting for a value.
+      fireEvent.click(screen.getByRole('button', { name: add }))
+      const input = screen.getByPlaceholderText(field)
+      expect(input).toHaveFocus()
+      fireEvent.blur(input)
+      expect(storeMock.contactState.updateContact).not.toHaveBeenCalled()
+
+      fireEvent.change(input, { target: { value: 'x1' } })
+      fireEvent.blur(input)
+      expect(storeMock.contactState.updateContact.mock.calls).toEqual([['jd', patch]])
+    })
+
+    it('forgets an untouched new row on Done and hides empty rows that are already stored', () => {
+      storeMock.contactState.contacts = [contactWith({ phones: [{ type: 'cell', value: '' }, { type: 'work', value: '+1' }], unknownProperties: ['URL:'] })]
+      renderWithIntl(<ContactsPage />)
+      fireEvent.click(screen.getByText('John Doe'))
+      expect(screen.queryByText('Cell:')).toBeNull()
+      expect(screen.queryByText('Website')).toBeNull()
+      expect(screen.getByText('Work:')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
+      fireEvent.click(screen.getByRole('button', { name: '+ Add phone' }))
+      expect(screen.getAllByPlaceholderText('Phone number')).toHaveLength(3)
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
+      expect(screen.getAllByPlaceholderText('Phone number')).toHaveLength(2)
+      expect(storeMock.contactState.updateContact).not.toHaveBeenCalled()
+    })
+
+    it('puts the cursor in a new website field and removes a cleared one', () => {
+      storeMock.contactState.contacts = [contactWith({ unknownProperties: ['URL:https://example.org/'] })]
+      renderWithIntl(<ContactsPage />)
+      fireEvent.click(screen.getByText('John Doe'))
+      fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }))
+      const website = screen.getByRole('textbox', { name: 'Website' })
+      fireEvent.change(website, { target: { value: '' } })
+      fireEvent.blur(website)
+      expect(storeMock.contactState.updateContact).toHaveBeenLastCalledWith('jd', { unknownProperties: [] })
+
+      fireEvent.click(screen.getByRole('button', { name: messages.ContactFields.more }))
+      fireEvent.change(screen.getByRole('combobox', { name: messages.ContactFields.add }), { target: { value: 'website' } })
+      expect(screen.getAllByRole('textbox', { name: 'Website' }).at(-1)).toHaveFocus()
+    })
   })
 
   it('exposes the primary create action on all widths', () => {

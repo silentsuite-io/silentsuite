@@ -1695,6 +1695,61 @@ describe('an offline note edit held as read-only, in two tabs of one browser', (
       expect(started).not.toHaveBeenCalled()
     })
 
+    for (const goesThrough of [true, false]) {
+      it(`a Discard pressed while this tab opens the record another tab stored the same text in, that ${goesThrough ? 'ends later: nothing is sent' : 'does not go through: the text is sent once'}`, async () => {
+        const setup = await bothTabsHoldReplayedText()
+        const { shared, id, A, B, record } = setup
+        await storeIn(B, id, DRAFT_BODY)
+        writeAccessBack(shared, A)
+        const open = A.etebase.openHeldNoteRecords
+        let discarding: Promise<boolean> | undefined
+        vi.spyOn(A.etebase, 'openHeldNoteRecords').mockImplementationOnce(async (...args) => {
+          const opened = await open(...args)
+          discarding = A.notes.discardHeldNoteRecord(id, record.id, async () => {
+            // The delete ends only after the save has read the record.
+            await new Promise((resolve) => setTimeout(resolve, 30))
+            const [now] = await records()
+            return goesThrough && await casStub(record.id, now!.rev!, 'delete', queueGuard())
+          })
+          return opened
+        })
+
+        expect(await editorSavesHeldText(setup, A)).toEqual(goesThrough ? DISCARDED : SENT)
+
+        expect(await discarding).toBe(goesThrough)
+      })
+    }
+
+    it('a Discard this tab was never told of, and one failed read of the record as the save starts: nothing is sent', async () => {
+      const setup = await bothTabsHoldReplayedText()
+      const { shared, A, record } = setup
+      await discardUntold(record)
+      writeAccessBack(shared, A)
+      vi.spyOn(A.etebase, 'heldNoteTextKeptState').mockRejectedValueOnce(new Error('read failed'))
+
+      expect(await editorSavesHeldText(setup, A)).toEqual(DISCARDED)
+    })
+
+    it('newer text another tab stored after this tab\'s last write was blocked: text typed here since stays in this page and is sent', async () => {
+      const setup = await bothTabsHoldReplayedText()
+      const { account, shared, item, id, A, B } = setup
+      const write = vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockResolvedValue('blocked')
+      const held = A.notes.getHeldNoteDraft(id)!
+      await readOnlySave(A, id, held.draft, held.base)
+      expect(write).toHaveBeenCalled()
+      write.mockRestore()
+      await storeIn(B, id, B2_BODY)
+      A.listNotebooks(0)
+      await readOnlySave(A, id, { title: DRAFT_TITLE, content: A2_BODY }, held.base)
+
+      expect([...A.notes.noteIdsWithTextOnlyInPage()]).toEqual([id])
+      expect((await records()).map((kept) => kept.body)).toEqual([B2_BODY])
+      writeAccessBack(shared, A)
+      expect(await editorResends(A, id)).toBe(true)
+      expect(await serverText(account, shared, item.uid)).toBe(A2_BODY)
+      expect((await records()).map((kept) => kept.body)).toEqual([B2_BODY])
+    })
+
     it('newer text another tab stores while this tab opens the record that tab stored the same text in: no save is started', async () => {
       const setup = await bothTabsHoldReplayedText()
       const { shared, id, A, B } = setup

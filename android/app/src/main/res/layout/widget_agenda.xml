@@ -17,7 +17,7 @@
                 android:text="@string/widget_agenda_window" android:textColor="@color/semantic_on_surface_variant"
                 android:textSize="12sp" android:maxLines="1" android:ellipsize="end" />
         </LinearLayout>
-        <TextView android:id="@+id/widget_settings" android:textColor="@color/semantic_on_surface" android:layout_width="40dp" android:layout_height="40dp"
+        <TextView android:id="@+id/widget_settings" android:textColor="@color/semantic_on_surface" android:layout_width="48dp" android:layout_height="48dp"
             android:gravity="center" android:text="⚙" android:textSize="21sp"
             android:contentDescription="@string/widget_settings_label" />
         <ImageButton android:id="@+id/widget_add" android:layout_width="48dp" android:layout_height="48dp"

@@ -13,7 +13,8 @@ const workflowPath = resolve(repoRoot, '.github/workflows/ci-umbrel-candidate.ym
 const POSTGRES_DIGEST = '81e77a4833487b8132fe4b00bedd39dc3f74b8641e387f19312a48f7de218c2e'
 const NGINX_UNPRIVILEGED_DIGEST = 'f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03'
 // Released v0.5.26-beta images: release tag and multi-arch index digest kept together.
-const RELEASE_VERSION = '0.5.26-beta'
+// Umbrel's convention for a package-only change is the upstream version plus -patch.N.
+const PACKAGE_VERSION = '0.5.26-beta-patch.1'
 const WEB_IMAGE = 'ghcr.io/silentsuite-io/silentsuite-web-selfhost:v0.5.26-beta@sha256:ad1bfe6c08a6b2d54f7162ac38eaf828b3c5d066ea488a94bd3a82ce2e755a53'
 const SERVER_IMAGE = 'ghcr.io/silentsuite-io/silentsuite-server:v0.5.26-beta@sha256:7feaaae98cfea326ac9c7dc417d87671aeeddeed53ed3e0fbe5c5990ae06e0c9'
 const PINNED_ACTIONS: Record<string, string> = {
@@ -98,12 +99,19 @@ describe('Umbrel package', () => {
     expect(copy).not.toMatch(/\bssh\b|docker logs|\.env\b|bootstrap|token/i)
   })
 
-  it('declares the released upstream version 0.5.26-beta', () => {
-    expect(manifest().version).toBe(RELEASE_VERSION)
+  it('declares the released upstream version and the package patch', () => {
+    expect(manifest().version).toBe(PACKAGE_VERSION)
   })
 
   it('does not describe the store package as a development package', () => {
     expect(String(manifest().description ?? '')).not.toMatch(/development package/i)
+  })
+
+  it('ships nothing under data/ except empty folders, which umbrelOS copies only at install', () => {
+    const shipped = readdirSync(join(packageDir, 'data'), { recursive: true, withFileTypes: true })
+    expect(shipped.filter((entry) => !entry.isDirectory()).map((entry) => entry.name)).toEqual(
+      ['.gitkeep', '.gitkeep', '.gitkeep'],
+    )
   })
 
   it('routes app_proxy to the router with Umbrel auth kept on', () => {

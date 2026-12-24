@@ -69,7 +69,6 @@ class Properties:
     names: tuple[str, ...] | None = None
     names_only: bool = False
     expand: tuple[datetime | None, datetime | None] | None = None
-    address_version: str | None = None
 
 
 def _select_props(element: ET.Element, *, report: str | None = None) -> Properties:
@@ -80,15 +79,13 @@ def _select_props(element: ET.Element, *, report: str | None = None) -> Properti
     if element.tag != D + "prop" or len(element) > 64:
         raise DavError(400)
     expand = None
-    address_version = None
     names = []
     for prop in element:
         if prop.tag == A + "address-data" and report in ADDRESS_REPORTS:
-            address_version = prop.get("version")
             if (
                 len(prop)
                 or prop.attrib.keys() - {"version", "content-type"}
-                or (address_version is not None and address_version not in VCARD_VERSIONS)
+                or prop.get("version", "3.0") not in VCARD_VERSIONS
                 or prop.get("content-type", "text/vcard") != "text/vcard"
             ):
                 raise DavError(403, A + "supported-address-data")
@@ -114,7 +111,7 @@ def _select_props(element: ET.Element, *, report: str | None = None) -> Properti
         if (prop.text or "").strip() or (prop.tail or "").strip() or prop.tag in names:
             raise DavError(400)
         names.append(prop.tag)
-    return Properties(tuple(names), expand=expand, address_version=address_version)
+    return Properties(tuple(names), expand=expand)
 
 
 def propfind_properties(body: bytes) -> Properties:

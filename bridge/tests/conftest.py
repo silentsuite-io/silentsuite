@@ -101,6 +101,7 @@ def mem_db():
             models.Config,
             models.User,
             models.CollectionEntity,
+            models.CollectionDeletion,
             models.ItemEntity,
             models.HrefMapper,
             models.DavChange,

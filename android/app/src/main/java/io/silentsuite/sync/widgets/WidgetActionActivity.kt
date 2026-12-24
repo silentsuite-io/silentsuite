@@ -1,9 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 package io.silentsuite.sync.widgets
 
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
 import android.content.ContentUris
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.CalendarContract
 import android.widget.Toast
@@ -54,13 +59,14 @@ class WidgetActionActivity : ComponentActivity() {
                         val begin = intent.getLongExtra(BEGIN, Long.MIN_VALUE)
                         val end = intent.getLongExtra(END, Long.MIN_VALUE)
                         // Old launcher rows must not open an event after its account opted out or calendar was hidden.
-                        val widget = intent.getIntExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
+                        val widget = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
                         val options = WidgetOptions.load(this@WidgetActionActivity, widget)
-                        if (WidgetKind.placed(this@WidgetActionActivity, widget) != WidgetKind.AGENDA ||
-                            intent.getStringExtra("token") != options.token) return@launch
+                        val selected = intent.getStringExtra(DATE)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                        val (first, days) = options.eventWindow(WidgetKind.placed(this@WidgetActionActivity, widget),
+                            selected, LocalDate.now()) ?: return@launch
+                        if (intent.getStringExtra("token") != options.token) return@launch
                         val allowed = withContext(Dispatchers.IO) {
-                            val zone = ZoneId.systemDefault()
-                            WidgetEventReader.read(this@WidgetActionActivity, LocalDate.now(zone), options.days, zone, options)
+                            WidgetEventReader.read(this@WidgetActionActivity, first, days, options = options)
                                 .days.any { day -> day.events.any { it.eventId == id && it.begin == begin && it.end == end } }
                         }
                         if (!allowed || options != WidgetOptions.load(this@WidgetActionActivity, widget)) {
@@ -95,5 +101,16 @@ class WidgetActionActivity : ComponentActivity() {
         const val EVENT_ID = "event_id"
         const val BEGIN = "begin"
         const val END = "end"
+
+        /** Click template for event rows; [selected] is the day shown below Month. The launcher fills in the event. */
+        internal fun eventTemplate(context: Context, id: Int, token: String, selected: LocalDate? = null): PendingIntent {
+            val template = Intent(context, WidgetActionActivity::class.java).setAction(EVENT)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                .putExtra("token", token)
+                .setData(Uri.parse("silentsuite-widget://agenda/$id/event/$token"))
+            if (selected != null) template.putExtra(DATE, selected.toString())
+            val mutable = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            return PendingIntent.getActivity(context, id, template, PendingIntent.FLAG_UPDATE_CURRENT or mutable)
+        }
     }
 }

@@ -200,6 +200,16 @@ describe('Free with ten owned notes', () => {
     useFreeSelection.setState(useFreeSelection.getInitialState())
   })
 
+  it.each([
+    ['en', 'Free includes up to 10 notes.'],
+    ['de', 'Free umfasst bis zu 10 Notizen.'],
+    ['it', 'Free include fino a 10 note.'],
+  ] as const)('says the limit in the language of the screen (%s)', (locale, text) => {
+    useNotebookStore.setState({ lists: [PERSONAL], activeListId: 'personal' })
+    renderWithIntl(<NotesPage />, { locale })
+    expect(screen.getByText(text, { exact: false })).toBeInTheDocument()
+  })
+
   it('keeps a blocked search open and lets the keyboard choose a shared notebook', async () => {
     renderApp([PERSONAL, WORK])
     expect(main()).toBeDisabled()

@@ -289,6 +289,9 @@ ETEBASE_MFA_ISSUER = os.environ.get("ETEBASE_MFA_ISSUER", "SilentSuite")
 # https://push.example.org. Empty turns the feature off.
 ETEBASE_CALENDAR_WAKE_ORIGIN = os.environ.get("ETEBASE_CALENDAR_WAKE_ORIGIN", "")
 
+# Purging cannot be undone and installed apps can stay old for long, so the server needs its own off switch.
+ETEBASE_ITEM_PURGE_ENABLED = env_flag("ETEBASE_ITEM_PURGE_ENABLED", default=True)
+
 # ──────────────────────────────────────────────────────────────────────
 # Production HTTPS and secure-cookie defaults (SEC-R7.8)
 #

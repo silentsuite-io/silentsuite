@@ -2,7 +2,7 @@
 
 import { create } from 'zustand'
 import type { Task, TaskICalDate, TaskStatus, Priority, SyncStatus } from '@silentsuite/core'
-import { useEtebaseStore } from '@/app/stores/use-etebase-store'
+import { useEtebaseStore, type MoveUnconfirmed } from '@/app/stores/use-etebase-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { enqueue, isQueueStorageFailure, readOutstanding } from '@/app/lib/offline-queue'
 import { assertOfflineQueueAccountGuard, captureOfflineQueueAccountGuard, isOfflineQueueBoundaryCancellation } from '@/app/lib/offline-queue-account'
@@ -14,6 +14,8 @@ import { useTaskListStore } from '@/app/stores/use-task-list-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
 import { assertCurrentAccountEpoch, getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { findItemCollection } from '@/app/lib/collection-access'
+import { hasTaskRelation, listTakesMoves } from '@/app/lib/task-move'
 
 interface NewTask {
   title: string
@@ -34,6 +36,12 @@ interface NewTask {
 }
 
 export type TaskSyncOutcome = 'remote' | 'queued' | false
+
+/**
+ * How a move to another list ended. After 'failed', 'offline' and 'linked' the task is unchanged in
+ * its list. 'copy-unknown' and 'kept-both' are MoveUnconfirmed: the task may be in both lists.
+ */
+export type TaskMoveOutcome = 'moved' | 'failed' | 'offline' | 'linked' | MoveUnconfirmed
 
 interface TaskState {
   tasks: Task[]
@@ -64,6 +72,11 @@ interface TaskActions {
    */
   updateTask: (id: string, patch: Partial<Task>) => Promise<TaskSyncOutcome>
   deleteTask: (id: string) => Promise<TaskSyncOutcome>
+  /**
+   * Moves a task to another list, with `patch` applied to the copy. The original is deleted only
+   * after the server confirmed the copy, and only if it is still what this list shows.
+   */
+  moveTask: (id: string, listId: string, patch?: Partial<Task>) => Promise<TaskMoveOutcome>
   toggleComplete: (id: string) => Promise<void>
   /** Resolves the requested count only when every task was acknowledged; otherwise rejects with ImportIncompleteError. */
   /** `report` collects retry and failure facts for the screen's problem-report record. */
@@ -121,6 +134,17 @@ function syncTargetId(id: string): string | Promise<string> {
   const saving = savingCreates.get(id)
   if (!saving) return id
   return saving.then((itemUid) => itemUid ?? id)
+}
+
+/**
+ * Whether the saved item still holds the shown task. An edit that is not saved yet, or a synced
+ * change the list does not show yet, makes them differ. Timestamps are left out: a task imported
+ * without them gets new ones each time it is parsed.
+ */
+function showsSavedTask(core: typeof import('@silentsuite/core'), shown: Task, source: string): boolean {
+  const at = new Date(0)
+  const compared = (content: string) => core.serializeTask({ ...core.deserializeTask(content), created_at: at, updated_at: at })
+  return compared(core.serializeTask(shown)) === compared(source)
 }
 
 async function syncTaskEdit(id: string, updated: Task, accountEpoch: number, copy?: { previous: Task; generation: string }): Promise<TaskSyncOutcome> {
@@ -379,6 +403,65 @@ export const useTaskStore = create<TaskState & TaskActions>()(
         return false
       },
 
+      moveTask: async (id, listId, patch = {}) => {
+        if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
+        const accountEpoch = getAccountEpoch()
+        const shown = get().tasks.find((t) => t.id === id)
+        const { lists } = useTaskListStore.getState()
+        const { hostedPlan } = useAuthStore.getState()
+        const source = findItemCollection(lists, shown?.listId)
+        const target = lists.find((list) => list.id === listId)
+        if (!shown || !source || source.id === listId) return 'failed'
+        if (!listTakesMoves(source, hostedPlan) || !listTakesMoves(target, hostedPlan)) return 'failed'
+        if (hasTaskRelation(shown, get().tasks)) return 'linked'
+        // Not queued: a queued move would delete the original without checking that it is unchanged.
+        if (!navigator.onLine) return 'offline'
+
+        const etebase = useEtebaseStore.getState()
+        const item = etebase.itemCache.get(id)
+        const guard = captureOfflineQueueAccountGuard(etebase)
+        if (!guard || !item || item.isDeleted || etebase.itemCollectionMap.get(id) !== source.id) return 'failed'
+        let unconfirmed: MoveUnconfirmed | undefined
+        try {
+          const core = await import('@silentsuite/core')
+          // The copy's content and the revision the original is deleted at come from the same item.
+          const revision = core.savedRevisionOf(item)
+          const raw = await item.getContent()
+          const saved = typeof raw === 'string' ? raw : new TextDecoder().decode(raw)
+          const waiting = await readOutstanding({ collectionType: 'tasks', itemUid: id }, guard)
+          assertOfflineQueueAccountGuard(guard, useEtebaseStore.getState())
+          const current = get().tasks.find((t) => t.id === id)
+          if (!revision || waiting.length > 0 || !current || !showsSavedTask(core, current, saved)
+            || useEtebaseStore.getState().itemCache.get(id) !== item) return 'failed'
+
+          // A move alone is not an edit: the content travels as it is.
+          const edited = Object.keys(patch).length > 0
+          const moving = edited ? applyTaskPatch(current, patch) : current
+          const movedId = await etebase.moveItem('tasks', id, edited ? core.serializeTask(moving) : saved, listId, source.id, undefined, {
+            sourceRevision: revision,
+            keepBothOnNetworkError: true,
+            suppressErrorToast: true,
+            onUnconfirmed: (state) => { unconfirmed = state },
+          })
+          if (!isCurrentAccountEpoch(accountEpoch)) return 'failed'
+          if (unconfirmed === 'kept-both') {
+            showErrorToast('Move not confirmed: the task may be in both task lists. Check after the next sync.', { stay: true })
+          }
+          if (!movedId) return unconfirmed ?? 'failed'
+          const moved: Task = { ...moving, id: movedId, listId }
+          // A sync during the move may have removed the original or listed the copy already.
+          set((state) => {
+            const others = state.tasks.filter((t) => t.id !== movedId)
+            return { tasks: others.some((t) => t.id === id) ? others.map((t) => (t.id === id ? moved : t)) : [...others, moved] }
+          })
+          if (patch.categories) void useLabelSuggestionsStore.getState().recordUsage('tasks', patch.categories)
+          return 'moved'
+        } catch (err) {
+          if (isCurrentAccountEpoch(accountEpoch)) console.error('[task-store] Failed to move task', getSafeErrorDetails(err))
+          return unconfirmed ?? 'failed'
+        }
+      },
+
       toggleComplete: async (id: string) => {
         if (!useAuthStore.getState().canWrite()) throw new Error('Your subscription has ended. Upgrade to make changes.')
         const pendingCreate = isAndroidBundle ? savingCreates.get(id) : undefined
@@ -466,7 +549,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
             start_date: nt.start_date ?? null,
             due_date: nt.due_date ?? null,
             ...temporalSources(nt),
-            priority: nt.priority ?? 'medium',
+            priority: nt.priority,
             completed: nt.completed ?? false,
             status: nt.status ?? (nt.completed ? 'completed' : 'needs-action'),
             percent_complete: nt.percent_complete ?? (nt.completed ? 100 : 0),

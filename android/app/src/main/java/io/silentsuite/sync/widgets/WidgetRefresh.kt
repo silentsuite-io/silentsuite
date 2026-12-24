@@ -132,6 +132,7 @@ object WidgetRefresh {
 class WidgetRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == AccountManager.ACTION_ACCOUNT_REMOVED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) WidgetCalendar.upgradeSelections(context)
             WidgetSettings.applyComponentState(context)
             io.silentsuite.sync.wake.CalendarWake.sweep(context)
         } else {

@@ -3,8 +3,8 @@
 
 use jiff::tz::TimeZone;
 
-use super::{Event, When};
-use crate::days::{invalid, move_rule};
+use super::{day_of, Event, When};
+use crate::days::{check_end, invalid, move_rule};
 use crate::ical::{Component, Document};
 use crate::types::*;
 use crate::zones::{
@@ -236,6 +236,7 @@ pub(crate) fn create(draft: &EventDraft, stamp: &Stamp) -> Result<String> {
         EventSpan::AllDay { .. } => Form::Date,
         EventSpan::Timed { zone, .. } => Form::for_zone(zone.as_deref())?,
     };
+    check_end(&draft.repeat, day_of(times(&draft.span)?.0))?;
     let mut event = new_event(draft, &form, stamp)?;
     if let Some(rule) = rule_line(&draft.repeat, &form)? {
         event.add(rule);
@@ -382,6 +383,7 @@ fn update_all(
     let old_form = Form::of(event);
     let mut form = old_form.clone();
     let mut repeat = draft.repeat.clone();
+    let mut series_start = event.first_times(host).0;
     let is_moved = draft.span != before.span;
     if is_moved {
         let (opened, opened_end) = times(&before.span)?;
@@ -412,6 +414,7 @@ fn update_all(
             return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         };
         repeat = rule;
+        series_start = moved_first;
         set_times(document.main_mut(), &form, moved_first, moved_end);
 
         // What names an occurrence moves along.
@@ -445,6 +448,7 @@ fn update_all(
     // As long as the rule says what it should, it stays as it was written.
     let written = Event::read_component(document.main()).map(|event| event.repeat_rule(host));
     if written.as_ref() != Some(&repeat) || (ends_on_a_day && form != old_form) {
+        check_end(&repeat, day_of(series_start))?;
         let main = document.main_mut();
         if before.repeat == RepeatRule::Custom {
             main.remove("RDATE");
@@ -721,6 +725,54 @@ mod tests {
         let edited = change_all(&content, 1, |draft| draft.repeat = RepeatRule::Never);
         assert_eq!(times_of(&edited), [(1, 10)]);
         assert!(!edited.contains("RECURRENCE-ID") && !edited.contains("EXDATE"));
+    }
+
+    #[test]
+    fn a_series_cannot_end_before_it_starts() {
+        let all = EditScope::AllOccurrences;
+        let refused = invalid("the repeat ends before it starts");
+        let until = |day: i32| RepeatRule::Every {
+            frequency: RepeatFrequency::Daily,
+            interval: 1,
+            weekdays: Vec::new(),
+            ends: RepeatEnd::OnDate {
+                last_day: june(day),
+            },
+        };
+        let new = |last_day: i32| {
+            let draft = EventDraft {
+                calendar_id: "home".to_owned(),
+                title: "New".to_owned(),
+                location: String::new(),
+                description: String::new(),
+                span: timed(10, 9),
+                repeat: until(last_day),
+            };
+            stamped(|stamp| create(&draft, stamp))
+        };
+        assert_eq!(new(9), Err(refused.clone()));
+        assert_eq!(times_of(&new(10).unwrap()), [(10, 9)]);
+
+        // What counts is the first day of the series after the move, not the opened occurrence.
+        let content = weekly("FREQ=DAILY;UNTIL=20260603T080000Z");
+        let edited = change_all(&content, 3, |draft| draft.repeat = until(1));
+        assert_eq!(times_of(&edited), [(1, 10)]);
+        let move_to_fifth = |last_day: i32| {
+            change(&content, 1, all, |draft| {
+                draft.span = timed(5, 10);
+                draft.repeat = until(last_day);
+            })
+        };
+        assert_eq!(move_to_fifth(4), Err(refused));
+        assert!(move_to_fifth(5).is_ok());
+        // A last day that the user leaves alone moves along.
+        let edited = change_all(&content, 1, |draft| draft.span = timed(5, 10));
+        assert_eq!(times_of(&edited), [(5, 10), (6, 10), (7, 10)]);
+        // One occurrence can move past the end of its series.
+        let one = change(&content, 3, EditScope::ThisOccurrence, |draft| {
+            draft.span = timed(20, 10);
+        });
+        assert!(one.is_ok());
     }
 
     /// The web app ends a series one second before the occurrence that is cut off.

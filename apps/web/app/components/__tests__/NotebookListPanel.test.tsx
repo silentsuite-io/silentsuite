@@ -379,6 +379,31 @@ describe('NotebookListPanel', () => {
     expect(add).toHaveFocus()
   })
 
+  it('does not open the field again while the Enter that added a notebook is still held', async () => {
+    mockEtebaseState.createCollection.mockResolvedValue('notes-4')
+    renderWithIntl(<NotebookListPanel />)
+    const add = screen.getByRole('button', { name: 'Add notebook' })
+    fireEvent.click(add)
+    submitNotebook('Recipes')
+    await vi.waitFor(() => expect(add).toHaveFocus())
+
+    // A prevented keydown keeps the browser from pressing the button.
+    expect(fireEvent.keyDown(add, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(add, { key: 'Enter' })).toBe(true)
+  })
+
+  it('leaves Enter and Escape in the add field to an input method that is composing', () => {
+    renderWithIntl(<NotebookListPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Add notebook' }))
+    const input = screen.getByLabelText('Notebook name')
+    fireEvent.change(input, { target: { value: 'Reci' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+
+    expect(mockEtebaseState.createCollection).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Notebook name')).toHaveValue('Reci')
+  })
+
   it('returns focus to "+" after Escape, without adding a notebook', () => {
     renderWithIntl(<NotebookListPanel />)
     const add = screen.getByRole('button', { name: 'Add notebook' })

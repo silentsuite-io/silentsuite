@@ -118,10 +118,12 @@ For each width:
   labels within the visible lists, with a no-match message. It stays available
   for read-only accounts and is hidden while tasks load or when there are none.
 - [x] Edit on mobile — each row's mobile edit button opens the full task editor
-  (title, dates, status, progress, priority, location, URL, labels, notes). The
-  editor does not offer moving the task to another list; the task stays in its
-  list. On desktop the pencil still expands the row inline. Read-only accounts
-  get no editor.
+  (title, dates, status, progress, priority, location, URL, labels, notes). On
+  desktop the pencil still expands the row inline. Read-only accounts get no
+  editor.
+- [x] Move to another list — with two or more writable lists, the task editor
+  shows them as on a new task, at every width. Subtasks and tasks with subtasks
+  show why they stay in their list.
 - [x] Delete on mobile — per-row delete button with a confirmation.
 - [x] Row layout on narrow screens — below `md` the due date and priority sit on
   a line under the title, so the title keeps room next to the 44px complete,
@@ -185,8 +187,6 @@ For each width:
 Open items and known limitations. Some may be split into child issues of #295;
 see the epic for any live links.
 
-- Moving a task to another list from the task editor is not available (on any
-  width).
 - Admin link and the onboarding checklist are only in the desktop sidebar.
   Every checklist step is also reachable through Settings → Import, and
   `/admin` still opens by URL.

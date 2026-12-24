@@ -42,7 +42,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import pkcs12
 
-from . import config
+from . import config, session_key
 from .tls import https_context
 
 _LOCK = threading.Lock()
@@ -52,6 +52,10 @@ _MAX_MFA_REPLY = 1024 * 1024
 _TIMEOUT = 120
 # The SDK's HTTP client gives up on a request after this many seconds.
 _SDK_TIMEOUT = 30
+# The SDK sends its request as soon as it connects to the relay, so a
+# connection without one is dropped early. Accepted requests get the full time.
+_RELAY_IDLE_TIMEOUT = 10
+_RELAY_REQUEST_TIMEOUT = 120
 _HEADERS = ("Accept", "Authorization", "Content-Type", "User-Agent")
 _HTTP_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
 # Quoted parameters can contain commas, semicolons and escaped quotes.
@@ -668,6 +672,7 @@ def _relay(server_url):
 
 
 def check_cached_transport(server_url, session):
+    session = session_key.unseal(session)
     if session.startswith(_SESSION_PREFIX) and _relay(server_url) is None:
         raise ConnectionError("The Bridge mTLS server is no longer enrolled")
 
@@ -866,6 +871,8 @@ def _plain_login_route(server_url):
 
 
 def restore(account_class, client_class, server_url, session, *, offline=False):
+    # An opt-in storage key may seal the stored value; see session_key.
+    session = session_key.unseal(session)
     if not session.startswith(_SESSION_PREFIX):
         # The native SDK uses the URL embedded in older blobs; never redirect
         # those blobs to a certificate-enrolled server on the basis of metadata.
@@ -937,7 +944,7 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None)
 
     class RelayHandler(BaseHTTPRequestHandler):
         def setup(self):
-            self.request.settimeout(120)
+            self.request.settimeout(_RELAY_IDLE_TIMEOUT)
             super().setup()
 
         def log_message(self, *_args):
@@ -969,6 +976,7 @@ def _bind_relay(server, tls, mfa=None, proxy=None, *, endpoint=None, grant=None)
             ):
                 self.send_error(404)
                 return
+            self.connection.settimeout(_RELAY_REQUEST_TIMEOUT)
 
             lengths = self.headers.get_all("Content-Length", [])
             if self.headers.get("Transfer-Encoding") or len(lengths) > 1:

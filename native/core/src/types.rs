@@ -121,7 +121,7 @@ pub enum RepeatEnd {
     AfterCount {
         count: i32,
     },
-    /// The last day an occurrence can start on.
+    /// The last day an occurrence can start on. Not before the series starts, or it is `InvalidInput`.
     OnDate {
         last_day: CivilDate,
     },
@@ -291,7 +291,7 @@ pub enum CoreError {
     InvalidServer {
         detail: String,
     },
-    /// Also right after signing in, for an event or a calendar that was not read yet.
+    /// Also after a sign-in or a start, for an event whose calendar was not read yet. It may exist.
     ServerUnreachable {
         detail: String,
     },
@@ -302,6 +302,7 @@ pub enum CoreError {
     ReadOnly,
     /// See `AccountAccess::Unconfirmed`.
     AccessUnconfirmed,
+    /// It does not exist. For an event: its calendar was read, and it is not in there.
     NotFound,
     /// Signing out now would lose changes the server does not have.
     WaitingChanges {

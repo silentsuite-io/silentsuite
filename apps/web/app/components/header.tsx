@@ -113,7 +113,8 @@ export function Header() {
       items[(idx + 1) % items.length]?.focus()
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      items[(idx - 1 + items.length) % items.length]?.focus()
+      // -1 is the menu itself, focused by a click on the email address.
+      items[(Math.max(idx, 0) - 1 + items.length) % items.length]?.focus()
     } else if (e.key === 'Home') {
       e.preventDefault()
       items[0]?.focus()
@@ -187,8 +188,10 @@ export function Header() {
 
           {menuOpen && (
             <div
-              className="absolute right-0 top-full z-[100] mt-1 w-48 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg"
+              className="absolute right-0 top-full z-[100] mt-1 w-48 rounded-lg border border-[rgb(var(--border))] bg-[rgb(var(--background))] py-1 shadow-lg focus:outline-none"
               role="menu"
+              // Focusable, so a click on the email address keeps focus inside and the menu open.
+              tabIndex={-1}
               aria-label={chrome('userMenu')}
               onKeyDown={handleMenuKeyDown}
               onBlur={(event) => {

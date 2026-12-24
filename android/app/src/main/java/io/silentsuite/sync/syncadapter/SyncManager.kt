@@ -425,8 +425,8 @@ constructor(protected val context: Context, protected val account: Account, prot
 
     private fun persistItem(item: Item) {
         synchronized(etebaseLocalCache) {
-            val cached = etebaseLocalCache.itemGet(itemMgr, cachedCollection.col.uid, item.uid)
-            if (cached?.item?.etag != item.etag) {
+            // Read without decoding: a cached deletion whose content is missing cannot be decoded, and must still be replaced.
+            if (etebaseLocalCache.itemEtag(itemMgr, cachedCollection.col.uid, item.uid) != item.etag) {
                 syncItemsTotal++
 
                 if (item.isDeleted) {

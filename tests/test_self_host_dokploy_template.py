@@ -21,7 +21,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 BLUEPRINT = ROOT / "self-host/dokploy/silentsuite"
-UMBREL_DATA = ROOT / "self-host/umbrel/silentsuite/data"
+UMBREL_COMPOSE = ROOT / "self-host/umbrel/silentsuite/docker-compose.yml"
 RENDER = ROOT / "scripts/dokploy-template-render.py"
 SECRETS = {
     "SILENTSUITE_INSTALLATION_PASSWORD": 32,
@@ -124,7 +124,7 @@ class Pins(unittest.TestCase):
         self.assertEqual(services["silentsuite-init"]["image"], services["silentsuite-server"]["image"])
 
     def test_infrastructure_images_follow_the_umbrel_package(self):
-        umbrel = yaml.safe_load((ROOT / "self-host/umbrel/silentsuite/docker-compose.yml").read_text(encoding="utf-8"))
+        umbrel = yaml.safe_load(UMBREL_COMPOSE.read_text(encoding="utf-8"))
         services = compose()["services"]
         self.assertEqual(services["silentsuite"]["image"], umbrel["services"]["router"]["image"])
         self.assertEqual(services["silentsuite-postgres"]["image"], umbrel["services"]["postgres"]["image"])
@@ -174,8 +174,9 @@ class Mounts(unittest.TestCase):
         self.assertEqual((BLUEPRINT / "template.toml").read_text(encoding="utf-8"), render_module.build_template())
 
     def test_startup_wrapper_is_the_umbrel_wrapper(self):
+        umbrel = yaml.safe_load(UMBREL_COMPOSE.read_text(encoding="utf-8"))
         self.assertEqual(mounts()["/silentsuite/server-start.sh"],
-                         (UMBREL_DATA / "bootstrap/server-start.sh").read_text(encoding="utf-8"))
+                         umbrel["services"]["server"]["entrypoint"][2].replace("$$", "$"))
 
     def test_only_names_change_in_router_and_init(self):
         router = mounts()["/silentsuite/router.conf"]

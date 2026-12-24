@@ -60,13 +60,13 @@ export function NotebookFilterLabel({ notebooks, onClear }: {
 }
 
 /**
- * Says what the list shows when the selection changes. The phone picker is left to speak for
+ * Says what the list shows when the selection changes, or a selected notebook gets a new name. The phone picker is left to speak for
  * itself: its options and its button say what is selected, so changes made in it are silent.
  */
 export function NotebookFilterStatus({ notebooks, pickerOpen }: { notebooks: Notebook[]; pickerOpen: boolean }) {
   const t = useTranslations('Notes')
-  // Which notebooks, not their order: a new default or a rename reorders them and changes nothing listed.
-  const key = notebooks.map((notebook) => notebook.id).sort().join('\n')
+  // Which notebooks and their names, not their order: a new default reorders them and changes nothing listed.
+  const key = notebooks.map((notebook) => `${notebook.id}\t${notebook.name}`).sort().join('\n')
   const previousKey = useRef(key)
   const previousOpen = useRef(pickerOpen)
   const [message, setMessage] = useState('')

@@ -26,10 +26,12 @@ export class GoogleApiError extends Error {
 export interface GoogleRequestOptions {
   signal?: AbortSignal
   fetcher?: typeof fetch
+  /** The token of the sign-in these reads belong to; defaults to the current token. */
+  token?: () => string | null
 }
 
-export async function googleGet<T>(url: URL, { signal, fetcher = fetch }: GoogleRequestOptions = {}): Promise<T> {
-  const token = getGoogleAccessToken()
+export async function googleGet<T>(url: URL, { signal, fetcher = fetch, token: tokenFor = getGoogleAccessToken }: GoogleRequestOptions = {}): Promise<T> {
+  const token = tokenFor()
   if (!token) throw new GoogleApiError(401)
   let response: Response
   try {

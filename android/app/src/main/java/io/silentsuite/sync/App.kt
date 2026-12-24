@@ -237,8 +237,10 @@ class App : Application() {
 
     class AppUpdatedReceiver : BroadcastReceiver() {
 
-        @SuppressLint("UnsafeProtectedBroadcastReceiver,MissingPermission")
+        @SuppressLint("MissingPermission")
         override fun onReceive(context: Context, intent: Intent) {
+            // Act only on Android's own update broadcast.
+            if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
             Logger.log.info("SilentSuite was updated, checking for app version")
 
             (context.applicationContext as App).runUpgradeMigrations()

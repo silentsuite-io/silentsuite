@@ -66,35 +66,38 @@ beforeEach(() => {
 })
 
 describe('acknowledged writes', () => {
-  it('an update resolves true only when the server reported a saved revision', async () => {
+  it('an update is saved only when the server reported a revision', async () => {
     etebaseMock.state.updateItem.mockImplementation(async (_t, _id, _content, options) => {
       options?.onSaved?.('rev-2')
       return 'remote'
     })
-    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe(true)
+    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe('saved')
   })
 
-  it('an update held in the offline queue resolves false', async () => {
+  it('an update held in the offline queue is queued', async () => {
     etebaseMock.state.updateItem.mockResolvedValue('queued')
-    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe(false)
+    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe('queued')
   })
 
-  it('an update that failed resolves false', async () => {
+  it('an update that failed is failed, not queued', async () => {
     etebaseMock.state.updateItem.mockResolvedValue(false)
-    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe(false)
+    await expect(useCalendarStore.getState().updateEvent('single-item', { title: 'Moved' })).resolves.toBe('failed')
   })
 
-  it('a delete resolves true only when the server took it', async () => {
+  it('a delete is saved only when the server took it', async () => {
     etebaseMock.state.deleteItem.mockResolvedValue('remote')
-    await expect(useCalendarStore.getState().deleteEvent('single-item')).resolves.toBe(true)
+    await expect(useCalendarStore.getState().deleteEvent('single-item')).resolves.toBe('saved')
     useCalendarStore.setState({ events: [single(), invitedSeries()] })
     etebaseMock.state.deleteItem.mockResolvedValue('queued')
-    await expect(useCalendarStore.getState().deleteEvent('single-item')).resolves.toBe(false)
+    await expect(useCalendarStore.getState().deleteEvent('single-item')).resolves.toBe('queued')
+    etebaseMock.state.deleteItem.mockResolvedValue(false)
+    useCalendarStore.setState({ events: [single(), invitedSeries()] })
+    await expect(useCalendarStore.getState().deleteEvent('single-item')).resolves.toBe('failed')
   })
 
-  it('deleting a whole series resolves true only when the server took it', async () => {
+  it('deleting a whole series is saved only when the server took it', async () => {
     etebaseMock.state.deleteItem.mockResolvedValue('queued')
-    await expect(useCalendarStore.getState().deleteRecurringEvent('series-item', 'all', new Date('2027-03-15T08:00:00Z'))).resolves.toBe(false)
+    await expect(useCalendarStore.getState().deleteRecurringEvent('series-item', 'all', new Date('2027-03-15T08:00:00Z'))).resolves.toBe('queued')
   })
 })
 
@@ -230,7 +233,7 @@ describe('an invited series', () => {
     })
     const slot = new Date('2027-03-22T08:00:00Z')
     const masterPatch = { unknownProperties: withInvitation(invitedSeries().unknownProperties, { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 2, stamp: STAMP }) }
-    await expect(useCalendarStore.getState().deleteRecurringEvent('series-item', 'this', slot, undefined, masterPatch)).resolves.toBe(true)
+    await expect(useCalendarStore.getState().deleteRecurringEvent('series-item', 'this', slot, undefined, masterPatch)).resolves.toBe('saved')
     const saved = deserializeCalendarEvent(content)
     expect(saved.exceptions.map((d) => d.getTime())).toEqual([slot.getTime()])
     expect(readInvitation(saved).sequence).toBe(2)

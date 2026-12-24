@@ -109,9 +109,15 @@ impl CoreClient {
     ///
     /// To try the other cases: signing in takes any name, the password `wrong` is refused, and the
     /// name `two-factor` needs the code `123456`. The names `no-access`, `read-only` and
-    /// `unconfirmed` are such accounts on the hosted service. Saving an event titled `conflict`, `refused` or
-    /// `unconfirmed` gives that result. Trying `unconfirmed` again saves it; for an event titled
-    /// `unconfirmed conflict` it finds a conflict.
+    /// `unconfirmed` are such accounts on the hosted service.
+    ///
+    /// Saving an event with one of these titles gives that result:
+    /// - `refused`
+    /// - `conflict`: for an event that exists, the other version is there two seconds later.
+    /// - `unconfirmed`: trying it again saves it.
+    /// - `unconfirmed conflict`: trying it again finds a conflict.
+    /// - `unconfirmed found`: a sync finds five seconds later that it was saved.
+    /// - `ended`: the session ends, and nothing is saved.
     #[uniffi::constructor]
     pub fn fake(today: CivilDate) -> Result<Arc<Self>> {
         Self::start(None, move |_| {
@@ -460,9 +466,14 @@ impl CoreClient {
         change: impl FnOnce(&mut Account) -> Result<SaveResult> + Send + 'static,
     ) -> Result<SaveResult> {
         self.run(move |worker| {
-            let result = change(&mut worker.account)?;
-            worker.changed(EVENT_CHANGES);
-            Ok(result)
+            let result = change(&mut worker.account);
+            let is_fake = matches!(worker.account, Account::Fake(_));
+            if result.is_ok() {
+                worker.changed(EVENT_CHANGES);
+            } else if is_fake && result == Err(CoreError::SessionEnded) {
+                worker.changed(ACCOUNT_CHANGES);
+            }
+            result
         })
         .await
     }
@@ -517,7 +528,7 @@ impl Worker {
         }
         loop {
             let due = match &self.account {
-                Account::Fake(_) => None,
+                Account::Fake(account) => account.due(),
                 Account::Real(account) => account.due(),
             };
             let job = match due {
@@ -527,11 +538,13 @@ impl Worker {
             };
             match job {
                 Ok(job) => job(self),
-                Err(RecvTimeoutError::Timeout) => {
-                    if let Account::Real(account) = &mut self.account {
-                        account.step();
+                Err(RecvTimeoutError::Timeout) => match &mut self.account {
+                    Account::Fake(account) => {
+                        let changes = account.step();
+                        self.changed(changes);
                     }
-                }
+                    Account::Real(account) => account.step(),
+                },
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             if let Account::Real(account) = &self.account {

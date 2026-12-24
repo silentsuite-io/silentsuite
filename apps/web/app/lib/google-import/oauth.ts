@@ -127,10 +127,19 @@ export interface GoogleSignInOptions {
 }
 
 /**
+ * A verified sign-in: `token` for this sign-in's token only (null once a newer sign-in
+ * replaced it, or it was cleared or expired), and `release` to drop it when the import ends.
+ */
+export interface GoogleSignIn {
+  token: () => string | null
+  release: () => void
+}
+
+/**
  * Opens the Google popup and resolves once a verified token is held in memory. Must be called
  * from a user gesture so the popup is not blocked. Rejects with GoogleAuthError.
  */
-export function signInWithGoogle({ clientId, scopes, win = window, popup: opened, timeoutMs = OAUTH_TIMEOUT_MS }: GoogleSignInOptions): Promise<void> {
+export function signInWithGoogle({ clientId, scopes, win = window, popup: opened, timeoutMs = OAUTH_TIMEOUT_MS }: GoogleSignInOptions): Promise<GoogleSignIn> {
   clearGoogleAccessToken()
   const origin = win.location.origin
   const state = randomState()
@@ -159,9 +168,9 @@ export function signInWithGoogle({ clientId, scopes, win = window, popup: opened
     return Promise.reject(new GoogleAuthError('blocked'))
   }
 
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<GoogleSignIn>((resolve, reject) => {
     let settled = false
-    const finish = (failure: GoogleAuthFailure | null) => {
+    const finish = (result: GoogleAuthFailure | GoogleSignIn) => {
       if (settled) return
       settled = true
       win.removeEventListener('message', onMessage)
@@ -170,8 +179,8 @@ export function signInWithGoogle({ clientId, scopes, win = window, popup: opened
       if (cancelPending === cancel) cancelPending = null
       try { win.localStorage.removeItem(OAUTH_STATE_KEY) } catch { /* single use is also enforced by the callback */ }
       try { if (!popup.closed) popup.close() } catch { /* cross-origin popup may refuse */ }
-      if (failure) reject(new GoogleAuthError(failure))
-      else resolve()
+      if (typeof result === 'string') reject(new GoogleAuthError(result))
+      else resolve(result)
     }
 
     function onMessage(event: MessageEvent) {
@@ -188,8 +197,18 @@ export function signInWithGoogle({ clientId, scopes, win = window, popup: opened
       const expiresIn = Number(data.expiresIn)
       const lifetimeMs = Number.isFinite(expiresIn) && expiresIn > 0 ? Math.min(expiresIn, 3600) * 1000 : 3600 * 1000
       accessToken = token
-      tokenOwner = { epoch, userId, expiresAt: Date.now() + lifetimeMs }
-      finish(null)
+      const owner: TokenOwner = { epoch, userId, expiresAt: Date.now() + lifetimeMs }
+      tokenOwner = owner
+      finish({
+        // A run's reads must never borrow a newer sign-in's token (another Google account).
+        token: () => (tokenOwner === owner ? getGoogleAccessToken() : null),
+        // Drops this run's token only: a newer sign-in's token (or pending popup) is left alone.
+        release: () => {
+          if (tokenOwner !== owner) return
+          accessToken = null
+          tokenOwner = null
+        },
+      })
     }
 
     const cancel = () => finish('cancelled')

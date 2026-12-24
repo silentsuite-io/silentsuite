@@ -175,6 +175,9 @@ def incoming_accept(
         # an invitation loaded before removal must not recreate membership.
         models.Collection.objects.select_for_update().get(pk=invitation.collection.pk)
         invitation = get_object_or_404(queryset.select_related("fromMember__collection"), pk=invitation.pk)
+        # Demotion keeps the sender's membership, and with it their invitations. They stop working here.
+        if invitation.fromMember.accessLevel != models.AccessLevels.ADMIN:
+            raise PermissionDenied("sender_not_admin", "The sender of this invitation is no longer an admin")
         user = invitation.user
         if invitation.collection.members.filter(user=user).exists():
             raise HttpError(
