@@ -373,7 +373,16 @@ public sealed partial class EventEditor : UserControl
     }
 
     private void TellUnconfirmed(string text) =>
-        Tell(InfoBarSeverity.Warning, text, "Check again", () => Submit(() => core.CheckSave(unconfirmedSave!)));
+        Tell(InfoBarSeverity.Warning, text, "Check again", () => Submit(CheckAgain));
+
+    private async Task<SaveResult> CheckAgain()
+    {
+        var saveId = unconfirmedSave!;
+        var result = await core.CheckSave(saveId);
+        // From here on it is an ordinary failed save, and only this editor holds what was typed.
+        if (result is SaveResult.Conflict or SaveResult.Refused) await core.DismissSave(saveId);
+        return result;
+    }
 
     internal void OnSignedIn()
     {

@@ -193,6 +193,24 @@ Check 'an unconfirmed save can be checked after its editor is closed' {
     Wait-For 'the note to go' { -not (Find-Id 'CheckButton') } | Out-Null
 }
 
+Check 'an unconfirmed save that turns out as not saved' {
+    Open-Agenda
+    New-Event 'unconfirmed conflict'
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Wait-Name 'The change was not saved.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+    Invoke-Element (Wait-Id 'CheckButton')
+    $note = "$([char]0x201C)unconfirmed conflict$([char]0x201D) was not saved."
+    Wait-Name $note | Out-Null
+    Save-Screenshot 'agenda-not-saved'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-For 'no other note' { -not (Find-Name $note) -and -not (Find-Id 'CheckButton') } | Out-Null
+}
+
 Check 'a read-only calendar cannot be changed' {
     Open-Agenda
     Open-Event 'Office closed'

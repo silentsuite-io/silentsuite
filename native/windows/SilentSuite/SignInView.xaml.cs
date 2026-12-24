@@ -35,8 +35,8 @@ public sealed partial class SignInView : UserControl
         ServerChoice server = OwnServer.IsChecked == true
             ? new ServerChoice.SelfHosted(ServerField.Text.Trim())
             : new ServerChoice.Hosted();
-        // The session ends with the app until the core can store it safely.
-        var step = await core.SignIn(server, NameField.Text.Trim(), PasswordField.Password, remember: false);
+        var step = await core.SignIn(
+            server, NameField.Text.Trim(), PasswordField.Password, remember: RememberBox.IsChecked == true);
         PasswordField.Password = "";
         if (step == SignInStep.TwoFactorNeeded) ShowCodeStep(true);
     });

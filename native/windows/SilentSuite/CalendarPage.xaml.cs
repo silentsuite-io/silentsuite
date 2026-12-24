@@ -19,6 +19,7 @@ public sealed partial class CalendarPage : UserControl
     private DateOnly shownFrom; // The first of `days`.
     private DateOnly day = Dates.Today; // The day the period on screen is around.
     private UnconfirmedSave? unconfirmed; // The one the note is about.
+    private readonly HashSet<string> notSaved = []; // Of those, what was checked and is not saved.
     private object? lastOpened; // The button the editor was opened from.
     private int latestRequest;
 
@@ -110,9 +111,19 @@ public sealed partial class CalendarPage : UserControl
 
         // One at a time. The next one shows when this one is settled.
         unconfirmed = (await core.UnconfirmedSaves()).FirstOrDefault();
-        UnconfirmedNote.Message = $"{Quoted(unconfirmed)} is not confirmed by the server.";
-        UnconfirmedNote.IsOpen = unconfirmed is not null;
+        ShowUnconfirmed();
     });
+
+    private void ShowUnconfirmed()
+    {
+        var failed = unconfirmed is not null && notSaved.Contains(unconfirmed.SaveId);
+        UnconfirmedNote.Message = !failed ? $"{Quoted(unconfirmed)} is not confirmed by the server."
+            : unconfirmed!.Draft is null ? $"{Quoted(unconfirmed)} was not deleted."
+            : $"{Quoted(unconfirmed)} was not saved.";
+        UnconfirmedNote.IsClosable = failed;
+        CheckButton.Visibility = VisibleIf(!failed);
+        UnconfirmedNote.IsOpen = unconfirmed is not null;
+    }
 
     private void GoTo(DateOnly newDay)
     {
@@ -254,19 +265,27 @@ public sealed partial class CalendarPage : UserControl
         try
         {
             Problem.IsOpen = false;
-            var problem = await core.CheckSave(save.SaveId) switch
+            switch (await core.CheckSave(save.SaveId))
             {
-                SaveResult.Saved => null,
-                SaveResult.Unconfirmed => "The server did not answer.",
-                _ => $"{Quoted(save)} was not saved.",
-            };
-            Problem.Message = problem;
-            Problem.IsOpen = problem is not null;
+                case SaveResult.Unconfirmed:
+                    Problem.Message = "The server did not answer.";
+                    Problem.IsOpen = true;
+                    break;
+                case SaveResult.Conflict or SaveResult.Refused:
+                    notSaved.Add(save.SaveId);
+                    ShowUnconfirmed();
+                    break;
+            }
         }
         finally
         {
             CheckButton.IsEnabled = true;
         }
+    });
+
+    private void OnDismissSave(InfoBar sender, object e) => Try(async () =>
+    {
+        if (unconfirmed is { } save) await core.DismissSave(save.SaveId);
     });
 
     private static string Quoted(UnconfirmedSave? save) =>

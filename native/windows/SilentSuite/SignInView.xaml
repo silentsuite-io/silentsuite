@@ -29,6 +29,7 @@
             IsSpellCheckEnabled="False"
             KeyDown="OnPasswordStepKey" />
         <PasswordBox x:Name="PasswordField" Header="Password" KeyDown="OnPasswordStepKey" />
+        <CheckBox x:Name="RememberBox" Content="Keep me signed in" IsChecked="True" />
         <CheckBox
             x:Name="OwnServer"
             Checked="OnOwnServerChanged"

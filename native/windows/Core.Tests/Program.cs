@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Checks the boundary between C# and the Rust core with the core's made-up account: text, typed
 // errors, callbacks and object lifetimes. What the core itself does is tested in native/core.
-// Also the one piece of the app that is arithmetic and not screen.
+// Also the pieces of the app that are not screen.
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using SilentSuite.Core;
@@ -159,6 +159,42 @@ await Check("overlapping events share the width of the day", () =>
         [(540, 600), (570, 720), (600, 660), (780, 840), (900, 930), (930, 960)]);
     Equal("0/2 1/2 0/2 0/1 0/1 0/1", string.Join(' ', places.Select(p => $"{p.Lane}/{p.Lanes}")));
     Equal(0, SilentSuite.DayLayout.Arrange([]).Length);
+    return Task.CompletedTask;
+});
+
+await Check("the session file keeps a session that only Windows can read", () =>
+{
+    var folder = Directory.CreateTempSubdirectory("session-").FullName;
+    try
+    {
+        var store = new SilentSuite.SessionFile(folder);
+        Equal(true, store.Load() is null);
+        store.Delete(); // Nothing to delete is no error.
+        var secret = "synthetic session"u8.ToArray();
+        store.Save([.. secret, 1]);
+        store.Save(secret);
+        True(secret.SequenceEqual(new SilentSuite.SessionFile(folder).Load() ?? []), "the last one saved");
+        var file = Directory.GetFiles(folder).Single();
+        var stored = File.ReadAllBytes(file);
+        True(stored.AsSpan().IndexOf("synthetic"u8) < 0, "not readable in the file");
+
+        stored[stored.Length / 2] ^= 1;
+        File.WriteAllBytes(file, stored);
+        try
+        {
+            store.Load();
+            throw new InvalidOperationException("a damaged file was accepted");
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+        }
+        store.Delete();
+        Equal(0, Directory.GetFiles(folder).Length);
+    }
+    finally
+    {
+        Directory.Delete(folder, recursive: true);
+    }
     return Task.CompletedTask;
 });
 

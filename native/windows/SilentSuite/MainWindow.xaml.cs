@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
     {
         session = await core.SessionState();
         if (isClosed) return;
+        if (session is SessionState.Opening) return; // The window stays empty for this moment.
         if (session is SessionState.SignedOut)
         {
             calendar = null;
