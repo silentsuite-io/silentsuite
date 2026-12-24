@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from etebase_server.hosted_caldav import provider, transport  # noqa: E402
 
 resolve = transport._resolve
-transport._resolve = lambda host: "127.0.0.1" if host.endswith(".interop.test") else resolve(host)
+transport._resolve = lambda host: "127.0.0.2" if host.endswith(".interop.test") else resolve(host)
 
 SERVERS = {
     "radicale": ("/", "test-only-password"),
@@ -44,8 +44,8 @@ class Other:
 
     def send(self, method, path, body=None, headers=None):
         context = ssl.create_default_context()
-        connection = http.client.HTTPSConnection("127.0.0.1", 443, context=context, timeout=60)
-        raw = __import__("socket").create_connection(("127.0.0.1", 443), 60)
+        connection = http.client.HTTPSConnection("127.0.0.2", 443, context=context, timeout=60)
+        raw = __import__("socket").create_connection(("127.0.0.2", 443), 60)
         connection.sock = context.wrap_socket(raw, server_hostname=self.host)
         connection.request(method, path, body=body, headers={
             "Host": self.host, "Authorization": self.auth, "Content-Type": "text/calendar; charset=utf-8", **(headers or {})})
