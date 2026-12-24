@@ -49,7 +49,8 @@ public sealed partial class CalendarPage : UserControl
             SessionState.Ended s => (s.Username, "Your session ended. Sign in to sync and make changes."),
             _ => ("", (string?)null),
         };
-        AccountButton.Content = name;
+        AccountButton.Content = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis };
+        AutomationProperties.SetName(AccountButton, name);
         ToolTipService.SetToolTip(AccountButton, name);
         AccountNote.Message = note;
         AccountNote.IsOpen = note is not null;

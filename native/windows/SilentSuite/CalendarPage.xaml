@@ -42,7 +42,7 @@
           x:Name="AccountButton"
           Grid.Row="1"
           HorizontalAlignment="Stretch"
-          HorizontalContentAlignment="Left">
+          HorizontalContentAlignment="Stretch">
         <DropDownButton.Flyout>
           <MenuFlyout>
             <MenuFlyoutItem Click="OnSignOut" Text="Sign out" />
