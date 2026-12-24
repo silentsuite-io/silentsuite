@@ -170,31 +170,73 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
 
         checkAgain.click()
-        let saveAsNew = app.windows.buttons["Save as New Event"].firstMatch
-        XCTAssertTrue(saveAsNew.waitForExistence(timeout: 5), app.debugDescription)
+        let discard = app.windows.buttons["Discard"].firstMatch
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "not-saved")
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(saveAsNew.waitForNonExistence(timeout: 5), app.debugDescription)
-        checkAgain.click()
-        XCTAssertTrue(saveAsNew.waitForExistence(timeout: 5), app.debugDescription)
-        saveAsNew.click()
-        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(titleField(app).value as? String, "unconfirmed conflict")
-        replaceTitle("Rescued", in: app)
-        app.buttons["Save"].click()
-        XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(checkAgain.waitForNonExistence(timeout: 5), app.debugDescription)
-        XCTAssertEqual(buttons("Rescued", in: app).count, 1)
-
-        create("unconfirmed conflict", in: app)
-        app.buttons["Save"].click()
-        waitForProblem(containing: "did not answer", in: app)
-        app.buttons["Close"].click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 5), app.debugDescription)
         checkAgain.click()
         choose("Discard", in: app)
         XCTAssertTrue(checkAgain.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertFalse(event("unconfirmed conflict", in: app).exists)
+    }
+
+    func testUnsavedChangeIsEditedAgain() {
+        let app = launchDemo()
+        failToSave("Zahnarzt Müller", in: app)
+        editAgain(app)
+        XCTAssertTrue(app.buttons["Show Current"].exists, app.debugDescription)
+        screenshot(app, "edit-again")
+        replaceTitle("Rescued", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        // It is the same event, not a second one.
+        XCTAssertTrue(event("Zahnarzt Müller", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testUnsavedChangeOfAnEventThatIsGone() {
+        let app = launchDemo()
+        failToSave("Stand-up", scope: "Only This Event", in: app)
+        event("Stand-up", in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Delete"].firstMatch.click()
+        choose("All Events", in: app)
+        XCTAssertTrue(event("Stand-up", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
+
+        editAgain(app)
+        XCTAssertFalse(app.buttons["Show Current"].exists, app.debugDescription)
+        replaceTitle("Rescued", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        // One occurrence was changed, so it does not become a series.
+        XCTAssertEqual(buttons("Rescued", in: app).count, 1)
+        XCTAssertTrue(app.buttons["Check Again"].waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// Changes an event and closes the editor before it is known that this is not saved.
+    private func failToSave(_ title: String, scope: String? = nil, in app: XCUIApplication) {
+        event(title, in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        replaceTitle("unconfirmed conflict", in: app)
+        app.buttons["Save"].click()
+        if let scope {
+            let button = app.windows.buttons[scope].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 5), app.debugDescription)
+            button.click()
+        }
+        waitForProblem(containing: "did not answer", in: app)
+        app.buttons["Close"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    private func editAgain(_ app: XCUIApplication) {
+        app.buttons["Check Again"].click()
+        let edit = app.windows.buttons["Edit"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 5), app.debugDescription)
+        edit.click()
+        waitForProblem(containing: "changed elsewhere", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "unconfirmed conflict")
     }
 
     func testConflictShowsCurrentEvent() {

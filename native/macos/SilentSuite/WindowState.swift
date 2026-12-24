@@ -14,11 +14,20 @@ enum CalendarMode: CaseIterable {
     }
 }
 
+/// Why a change is not saved, or not known to be.
+enum SaveProblem: Hashable {
+    case conflict
+    case refused(RefusalReason)
+    /// The change may have been saved, so it must not be sent again as a new one.
+    case unconfirmed(saveID: String)
+    case other(String)
+}
+
 enum EditorTarget: Hashable, Identifiable {
     case new(Date)
     case existing(occurrenceID: String)
-    /// A new event from a change that was not saved.
-    case unsaved(saveID: String, draft: EventDraft)
+    /// A change that was not saved, and why.
+    case unsaved(UnconfirmedSave, SaveProblem)
 
     var id: Self { self }
 }
@@ -81,46 +90,36 @@ final class WindowState {
         defer { isChecking = false }
         for save in model.unconfirmed {
             switch try? await model.client.retrySave(saveId: save.saveId) {
-            case .conflict, .refused:
-                if await isEditedInstead(save, model) { return }
+            case .conflict:
+                if await isEdited(save, .conflict, model) { return }
+            case .refused(let reason, _):
+                if await isEdited(save, .refused(reason), model) { return }
             // Without an answer it stays in the list.
             case .saved, .unconfirmed, nil: break
             }
         }
     }
 
-    /// Asks what to do with a change that was not saved. Unless the user discards it, or saves it as
-    /// a new event, the core keeps it.
-    private func isEditedInstead(_ save: UnconfirmedSave, _ model: AppModel) async -> Bool {
-        // Several of these can follow each other, which SwiftUI's alerts cannot do.
+    /// Asks what to do with a change that was not saved. Unless the user discards it, or edits and
+    /// then saves it, the core keeps it.
+    private func isEdited(_ save: UnconfirmedSave, _ problem: SaveProblem, _ model: AppModel) async -> Bool {
         let alert = NSAlert()
         alert.messageText = save.draft == nil
             ? String(localized: "“\(save.title)” was not deleted")
             : String(localized: "“\(save.title)” was not saved")
         alert.informativeText = String(localized: "The server refused the change, or the event was changed elsewhere.")
-        let draft = model.canCreate ? save.draft : nil
-        if draft != nil { alert.addButton(withTitle: String(localized: "Save as New Event")) }
-        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
-        cancel.keyEquivalent = "\u{1b}"
+        let edit = save.draft != nil && model.canCreate ? alert.addButton(withTitle: String(localized: "Edit")) : nil
+        // Esc is the shortcut of a button with this name only in English.
+        alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
         let discard = alert.addButton(withTitle: String(localized: "Discard"))
         discard.hasDestructiveAction = true
 
-        let answer: NSApplication.ModalResponse
-        if let window = NSApp.mainWindow {
-            answer = await alert.beginSheetModal(for: window)
-            // Makes room for the editor.
-            alert.window.orderOut(nil)
-        } else {
-            answer = alert.runModal()
-        }
-        let index = answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-        guard alert.buttons.indices.contains(index) else { return false }
-        let chosen = alert.buttons[index]
+        let chosen = await alert.ask()
         if chosen == discard {
             // It fails only if a sync has found the change on the server meanwhile.
             try? await model.client.dismissSave(saveId: save.saveId)
-        } else if chosen != cancel, let draft {
-            editor = .unsaved(saveID: save.saveId, draft: draft)
+        } else if let edit, chosen == edit {
+            editor = .unsaved(save, problem)
             return true
         }
         return false
@@ -133,6 +132,10 @@ final class WindowState {
             date = .now
         } catch CoreError.WaitingChanges(let count) {
             changesLostBySignOut = count
+        } catch CoreError.SessionStillStored {
+            await NSAlert.say(
+                String(localized: "You are still signed in"),
+                String(localized: "The stored session could not be deleted, and the server cannot be reached."))
         } catch {}
     }
 }

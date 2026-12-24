@@ -12,21 +12,13 @@ struct EventEditor: View {
     @State private var details: EventDetails?
     @State private var form: EventForm?
     @State private var isBusy = false
-    @State private var problem: Problem?
+    @State private var problem: SaveProblem?
     /// The change the core keeps for this editor. It is kept until the user has saved something
     /// else instead, so closing the editor loses nothing.
     @State private var keptSaveID: String?
     @State private var isAskingToSave = false
     @State private var isAskingToDelete = false
     @FocusState private var isTitleFocused: Bool
-
-    private enum Problem: Equatable {
-        case conflict
-        case refused(RefusalReason)
-        /// The change may have been saved, so it must not be sent again as a new one.
-        case unconfirmed(saveID: String)
-        case other(String)
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -51,14 +43,8 @@ struct EventEditor: View {
                 isTitleFocused = true
             case .existing(let id):
                 await load(id)
-            case .unsaved(let saveID, var draft):
-                if !calendars.contains(where: { $0.id == draft.calendarId }) {
-                    guard let calendar = calendars.first else { return dismiss() }
-                    draft.calendarId = calendar.id
-                }
-                keptSaveID = saveID
-                form = EventForm(draft)
-                isTitleFocused = true
+            case .unsaved(let change, let problem):
+                await reopen(change, problem)
             }
         }
     }
@@ -104,6 +90,8 @@ struct EventEditor: View {
                             Button("Only This Event") { save(.thisOccurrence) }
                         }
                         Button("All Events") { save(.allOccurrences) }
+                    } message: {
+                        Text("Events changed on their own stay as they are.")
                     }
             } else {
                 Button("Done") { dismiss() }
@@ -113,7 +101,7 @@ struct EventEditor: View {
         .padding(12)
     }
 
-    private func problemBar(_ problem: Problem) -> some View {
+    private func problemBar(_ problem: SaveProblem) -> some View {
         HStack {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
             Group {
@@ -157,6 +145,30 @@ struct EventEditor: View {
         }
     }
 
+    /// Shows what the user typed over the event as it is now.
+    private func reopen(_ change: UnconfirmedSave, _ problem: SaveProblem) async {
+        guard var draft = change.draft else { return dismiss() }
+        keptSaveID = change.saveId
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            guard let id = change.occurrenceId else { throw CoreError.NotFound }
+            details = try await model.client.eventDetails(occurrenceId: id)
+        } catch CoreError.NotFound {
+            // It becomes a new event. The draft of one occurrence has the rule of its series.
+            if change.scope == .thisOccurrence { draft.repeat = .never }
+            if !calendars.contains(where: { $0.id == draft.calendarId }), let calendar = calendars.first {
+                draft.calendarId = calendar.id
+            }
+        } catch {
+            self.problem = .other(message(for: error))
+            return
+        }
+        form = EventForm(draft)
+        self.problem = problem
+        isTitleFocused = true
+    }
+
     /// The core changes the calendar and the repeat rule only for the whole series.
     private var canChangeOnlyThis: Bool {
         guard let old = details?.draft, let new = form?.draft else { return false }
@@ -165,7 +177,10 @@ struct EventEditor: View {
 
     private func askOrSave() {
         if let details, details.draft == form?.draft {
-            dismiss()
+            Task {
+                await keep(nil)
+                dismiss()
+            }
         } else if details?.repeats == true {
             isAskingToSave = true
         } else {
@@ -200,7 +215,7 @@ struct EventEditor: View {
         }
     }
 
-    private func run(ifThrown: Problem? = nil, _ change: @escaping @MainActor () async throws -> SaveResult) {
+    private func run(ifThrown: SaveProblem? = nil, _ change: @escaping @MainActor () async throws -> SaveResult) {
         isBusy = true
         problem = ifThrown
         Task {
@@ -222,6 +237,7 @@ struct EventEditor: View {
         }
     }
 
+    /// Has the core forget the change it kept until now, if there was one.
     private func keep(_ saveID: String?) async {
         let old = keptSaveID
         keptSaveID = saveID

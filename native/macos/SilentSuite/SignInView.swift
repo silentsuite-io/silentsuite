@@ -10,6 +10,7 @@ struct SignInView: View {
     @State private var server = ""
     @State private var username = ""
     @State private var password = ""
+    @State private var keepsSession = true
     @State private var needsCode = false
     @State private var method = TwoFactorMethod.authenticatorCode
     @State private var code = ""
@@ -86,6 +87,7 @@ struct SignInView: View {
         SecureField("Password", text: $password)
             .focused($focus, equals: .password)
             .accessibilityIdentifier("password")
+        Toggle("Keep me signed in", isOn: $keepsSession)
     }
 
     @ViewBuilder private var codeFields: some View {
@@ -111,15 +113,14 @@ struct SignInView: View {
         do {
             if needsCode {
                 try await client.confirmTwoFactor(method: method, code: code)
-                finish()
+                await finish()
             } else {
-                // The session ends with the app until it can be kept in the Keychain.
                 let step = try await client.signIn(
                     server: isOwnServer ? .selfHosted(url: server) : .hosted,
-                    username: username, password: password, remember: false)
+                    username: username, password: password, remember: keepsSession)
                 password = ""
                 switch step {
-                case .done: finish()
+                case .done: await finish()
                 case .twoFactorNeeded:
                     needsCode = true
                     focus = .code
@@ -133,9 +134,13 @@ struct SignInView: View {
         }
     }
 
-    private func finish() {
+    private func finish() async {
         code = ""
         close?()
+        if keepsSession, case .signedIn(_, _, _, _, false) = try? await client.sessionState() {
+            await NSAlert.say(String(localized: "Your session could not be stored"),
+                              String(localized: "Sign in again the next time you open the app."))
+        }
     }
 
     private func startOver() {

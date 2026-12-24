@@ -157,9 +157,9 @@ private struct AccessBar: View {
 
     @ViewBuilder private var access: some View {
         switch model.session {
-        case .signedIn(_, _, _, .readOnly):
+        case .signedIn(_, _, _, .readOnly, _):
             bar { Text("This account is read-only.") }
-        case .signedIn(_, _, _, .unconfirmed):
+        case .signedIn(_, _, _, .unconfirmed, _):
             bar { Text("This account is not confirmed yet. Changes are off.") }
         case .ended:
             bar {

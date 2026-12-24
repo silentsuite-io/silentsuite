@@ -26,14 +26,15 @@ final class AppModel {
         if CommandLine.arguments.contains("--demo") {
             client = try CoreClient.fake(today: CivilDate(.now))
         } else {
-            client = try CoreClient.open(dataFolder: DataFolder.claim().path(percentEncoded: false))
+            client = try CoreClient.open(
+                dataFolder: DataFolder.claim().path(percentEncoded: false), secrets: KeychainStore())
         }
     }
 
     var username: String? {
         switch session {
-        case .signedIn(let username, _, _, _), .ended(let username, _, _): username
-        case .signedOut, nil: nil
+        case .signedIn(let username, _, _, _, _), .ended(let username, _, _): username
+        case .opening, .signedOut, nil: nil
         }
     }
 

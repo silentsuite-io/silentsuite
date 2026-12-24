@@ -39,6 +39,8 @@ private struct RootView: View {
                 } else {
                     ProgressView()
                 }
+            case .opening:
+                ProgressView()
             case .signedOut:
                 SignInView(client: model.client)
             case .signedIn, .ended:

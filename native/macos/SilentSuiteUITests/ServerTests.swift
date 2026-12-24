@@ -50,20 +50,27 @@ final class ServerTests: AppTestCase {
         XCTAssertTrue(event("Second", in: app).waitForNonExistence(timeout: 30), app.debugDescription)
         screenshot(app, "server-month")
 
-        // The session is not stored, so it ends with the app.
+        // The keychain has the session.
         app.terminate()
         app.launch()
-        XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertFalse(event("Changed", in: app).exists)
-
-        app.descendants(matching: .any)["Own server"].firstMatch.click()
-        type(server, into: app.textFields["server"])
-        type(user, into: username)
-        type(password, into: app.secureTextFields["password"])
-        app.typeKey(.return, modifierFlags: [])
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
         signOut(app)
         XCTAssertTrue(username.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertFalse(event("Changed", in: app).exists)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
+        app.descendants(matching: .any)["Own server"].firstMatch.click()
+        type(server, into: app.textFields["server"])
+        type(user, into: username)
+        type(password, into: app.secureTextFields["password"])
+        app.descendants(matching: .any)["Keep me signed in"].firstMatch.click()
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
     }
 }
