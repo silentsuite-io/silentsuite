@@ -276,7 +276,9 @@ class CollectionMember(models.Model):
     def revoke(self):
         with stoken_write_transaction():
             Collection.objects.select_for_update().get(pk=self.collection_id)
-            self.revoke_locked()
+            # Already removed, and perhaps added again since: a removal record would hide the new membership.
+            if CollectionMember.objects.filter(pk=self.pk).exists():
+                self.revoke_locked()
 
     def revoke_locked(self):
         """Caller holds the collection lock in a stoken write transaction."""
