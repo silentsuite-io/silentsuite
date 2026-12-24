@@ -8,6 +8,7 @@ import base64
 import http.client
 import ssl
 import sys
+import time
 import traceback
 from pathlib import Path
 
@@ -70,9 +71,13 @@ def find(items, title):
 
 
 def write(profile, proposal, base=None):
+    """As the worker does it: one send, then one read-back. "unknown" would be raised here."""
+    began = time.monotonic()
     intent = provider.prepare(profile, proposal, base)
     provider.dispatch(profile, intent)
-    return provider.reconcile(profile, intent)
+    result = provider.reconcile(profile, intent)
+    print(f"  {proposal['action']} took {time.monotonic() - began:.2f} s")
+    return result
 
 
 def check(name, condition, detail=""):
@@ -100,10 +105,18 @@ def run(name, path, password):
           candidate is not None and set(candidate["rights"]) == {"read", "create", "update", "delete"})
     profile = {"input": credentials, "candidate": candidate, "consent": "write", "token": None}
     collection = "/" + candidate["collection"].split("/", 3)[3]
+    start = poll(profile, [])
+    own = {item["href"] for item in start}  # Nextcloud may create a sample event in a new account.
+    print("  already there", [line for item in start for line in item["ics"].splitlines() if line.startswith(("SUMMARY", "UID"))])
+    profile["token"] = None
+
+    def added(items):
+        return sum(item["href"] not in own for item in items)
+
     print("  other app adds", other.send("PUT", collection + "o1.ics", event("o1@x", "Planning", "20270104", "BEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:x\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n"))[0],
           other.send("PUT", collection + "o2.ics", event("o2@x", "Series", "20270105", "RRULE:FREQ=WEEKLY;COUNT=4\r\n"))[0])
     items = poll(profile, [])
-    check("first sync shows both events", len(items) == 2 and find(items, "Planning") and find(items, "Series"),
+    check("first sync shows both events", added(items) == 2 and find(items, "Planning") and find(items, "Series"),
           str([i["rights"] for i in items]))
     print("  other app adds", other.send("PUT", collection + "o3.ics", event("o3@x", "Added later", "20270106"))[0])
     items = poll(profile, items)
@@ -117,7 +130,7 @@ def run(name, path, password):
         "SUMMARY": "All day", "DTSTART": {"form": "date", "value": "20270108"}, "DTEND": {"form": "date", "value": "20270109"}}})
     check("all-day create is confirmed", whole is not None)
     items = poll(profile, items)
-    check("created events come back in the next sync", len(items) == 5)
+    check("created events come back in the next sync", added(items) == 5)
 
     base = find(items, "Planning")
     changed = write(profile, {"action": "update", "componentKey": {"uid": "o1@x", "recurrenceId": None}, "changes": [
@@ -135,7 +148,7 @@ def run(name, path, password):
     check("deleting a series is confirmed", gone is None)
     print("  other app deletes", other.send("DELETE", collection + "o3.ics")[0])
     items = poll(profile, items)
-    check("both deletions reach the next sync", len(items) == 3 and not find(items, "Series") and not find(items, "Added later"))
+    check("both deletions reach the next sync", added(items) == 3 and not find(items, "Series") and not find(items, "Added later"))
 
     invited = event("o4@x", "Meeting", "20270111", "ORGANIZER:mailto:boss@example.com\r\nATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:qa@example.com\r\n")
     print("  other app adds a meeting", other.send("PUT", collection + "o4.ics", invited)[0])
