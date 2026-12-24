@@ -398,6 +398,38 @@ def test_auth_post_does_not_distinguish_unknown_account_from_wrong_password():
     assert login.called
 
 
+def test_silent_connection_does_not_hold_up_sign_in_or_closing(monkeypatch):
+    # Uses the real limit: setting a shorter one here would hide a missing one.
+    reading_body = threading.Event()
+    do_post = AuthCallbackHandler.do_POST
+
+    def observed_post(handler):
+        reading_body.set()
+        do_post(handler)
+
+    monkeypatch.setattr(AuthCallbackHandler, "do_POST", observed_post)
+    server = BoundedAuthHTTPServer(("127.0.0.1", 0), AuthCallbackHandler)
+    server.csrf_token = "expected-token"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    closing = threading.Thread(target=server.shutdown, daemon=True)
+    port = server.server_address[1]
+    try:
+        with socket.create_connection(server.server_address, timeout=5):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=30) as response:
+                assert b"expected-token" in response.read()
+
+        with socket.create_connection(server.server_address, timeout=5) as client:
+            # The announced body never arrives.
+            client.sendall(f"POST /auth HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 10\r\n\r\n".encode())
+            assert reading_body.wait(30)
+            closing.start()
+            closing.join(30)
+            assert not closing.is_alive()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_auth_post_completes_without_another_browser_request():
     server, thread = _serve_one_auth_request()
     server.auth_complete = threading.Event()

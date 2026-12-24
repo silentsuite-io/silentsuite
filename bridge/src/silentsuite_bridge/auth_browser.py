@@ -927,6 +927,11 @@ SUCCESS_PAGE_HTML = """<!DOCTYPE html>
 class AuthCallbackHandler(http.server.BaseHTTPRequestHandler):
     """HTTP request handler for the browser auth flow."""
 
+    # Longest wait for the browser's next bytes. The listener handles one
+    # connection at a time, so a silent one (browsers also open spare
+    # connections) would hold up sign-in and closing the listener. The sign-in
+    # itself is not limited by this.
+    timeout = 5
     server_instance = None
 
     @staticmethod

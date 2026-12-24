@@ -150,8 +150,10 @@ def consume_for_purpose(proof: str, audience: str) -> UserType:
             ).update(consumed_at=consumed_at)
             if claimed != 1:
                 forbidden()
+            # Checked here, not in the claim above: a join there would move the single-use predicate
+            # into a subquery that PostgreSQL does not recheck after waiting for a concurrent claim.
             try:
-                return BillingLinkProof.objects.select_related("user").get(proof_hash=digest).user
+                return BillingLinkProof.objects.select_related("user").get(proof_hash=digest, user__is_active=True).user
             except BillingLinkProof.DoesNotExist:
                 forbidden()
 
