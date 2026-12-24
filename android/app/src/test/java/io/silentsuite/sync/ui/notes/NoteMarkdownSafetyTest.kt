@@ -549,23 +549,23 @@ class NoteMarkdownSafetyTest {
         assertTrue(NoteMarkdown.tableCellsAtMost(web) > NoteMarkdown.MAX_TABLE_CELLS)
         assertTrue(NoteMarkdown.parse(web, label) is Rendered.Plain)
         val mixed = "| a | b |\r|:--|--:|\r\n| 1 | 2 |\n\r\n| c |\r|---|\r| 3 |"
-        assertEquals(9L, NoteMarkdown.tableCellsAtMost(mixed))
+        assertEquals(6L, NoteMarkdown.tableCellsAtMost(mixed))
         // An ordinary table, and a long narrow one, still render.
-        assertEquals(6L, NoteMarkdown.tableCellsAtMost("| a | b |\n|:--|--:|\n| 1 | 2 |"))
+        assertEquals(4L, NoteMarkdown.tableCellsAtMost("| a | b |\n|:--|--:|\n| 1 | 2 |"))
         assertEquals(0L, NoteMarkdown.tableCellsAtMost("a\n---\nb\n\n- x\n- y"))
         val long = "| n | v |\n|---|---|\n" + (0 until 1_000).joinToString("") { "| $it | v |\n" }
         assertTrue(NoteMarkdown.parse(long, label) is Rendered.Blocks)
         // Many small tables in one run of lines, a heading between them and no blank line: 63 days of 4 columns and
-        // 10 rows are 2,772 cells, so the count stays near the real cells (each line counts its own table's width,
-        // not every table's) and the note formats. Counting every table through the whole run gave 104,580.
+        // 10 rows are 2,772 cells, and the count is the same (each line counts its own table's width, not every
+        // table's), so the note formats. Counting every table through the whole run gave 104,580.
         val days = (1..63).joinToString("\n") { day ->
             "## Day $day\n| a | b | c | d |\n|---|---|---|---|\n" + (1..10).joinToString("\n") { "| 1 | 2 | 3 | 4 |" }
         }
-        assertTrue(NoteMarkdown.tableCellsAtMost(days) in 2_772L..4_000L)
+        assertEquals(2_772L, NoteMarkdown.tableCellsAtMost(days))
         assertTrue(NoteMarkdown.parse(days, label) is Rendered.Blocks)
     }
 
-    @Test fun `a heading ends a table for the cell count, which still bounds the cells the parser makes`() {
+    @Test fun `a heading or list item ends a table for the cell count, which still bounds the cells the parser makes`() {
         fun parsedCells(markdown: String): Long {
             fun count(node: Node): Long {
                 var total = if (node is TableCell) 1L else 0L
@@ -582,21 +582,35 @@ class NoteMarkdownSafetyTest {
         // 100 columns followed at once by 999 headings: each heading is a block of its own, so the table has only its
         // header row. Counting the headings as rows made 100,100 cells and showed the note as plain text, links dead.
         val headings = "| [site](https://example.com/) " + "| a ".repeat(99) + "|\n|" + "-|".repeat(100) + "\n" + "# h\n".repeat(999)
-        assertEquals(100L, parsedCells(headings))
-        assertEquals(200L, NoteMarkdown.tableCellsAtMost(headings))
-        assertEquals(listOf("https://example.com/"), links(headings))
+        // A list item ends a table in the same way.
+        for (line in listOf("# h", "- h", "+ h", "* h", "1. h", "20) h")) {
+            val body = headings.replace("# h", line)
+            assertEquals(line, 100L, parsedCells(body))
+            assertEquals(line, 100L, NoteMarkdown.tableCellsAtMost(body))
+            assertEquals(line, listOf("https://example.com/"), links(body))
+        }
+        // The header sets the width, not a delimiter row with more columns.
+        val wideDelimiter = "| a |\n|" + "-|".repeat(1_000) + "\n" + "| [site](https://example.com/) |\n".repeat(999)
+        assertEquals(1_000L, parsedCells(wideDelimiter))
+        assertTrue(NoteMarkdown.tableCellsAtMost(wideDelimiter) in 1_000L..3_000L)
+        assertEquals(999, links(wideDelimiter).size)
+        // A row that looks like a delimiter row is still a row.
+        val dashes = "| a | b |\n" + "|-|-|\n".repeat(1_000)
+        assertEquals(2_000L, parsedCells(dashes))
+        assertEquals(2_000L, NoteMarkdown.tableCellsAtMost(dashes))
         // Rows of uneven widths are padded or cut to the header's; after a heading, a narrower table counts its own.
         val uneven = "| a | b | c |\n|---|---|---|\n| 1 |\n| 1 | 2 | 3 | 4 | 5 |\n## Next\n| a | b |\n|---|---|\n| 1 | 2 | 3 |"
         assertEquals(13L, parsedCells(uneven))
-        assertEquals(18L, NoteMarkdown.tableCellsAtMost(uneven))
+        assertEquals(13L, NoteMarkdown.tableCellsAtMost(uneven))
         // A wide table, a heading, then a long narrow one: each narrow row counts two cells, not a hundred.
         val narrowAfterWide = header(100) + "## Log\n" + header(2) + "| 1 | 2 |\n".repeat(999)
         assertEquals(2_100L, parsedCells(narrowAfterWide))
-        assertEquals(2_202L, NoteMarkdown.tableCellsAtMost(narrowAfterWide))
+        assertEquals(2_100L, NoteMarkdown.tableCellsAtMost(narrowAfterWide))
         assertTrue(NoteMarkdown.parse(narrowAfterWide, label) is Rendered.Blocks)
         // Lines that only look like headings stay rows, as does a heading with a pipe, and an indented one or one in a
         // quote or list ends the table too: in a quote or not, the count is never below the parser's cells.
-        for (line in listOf("#h", "####### h", "# h | x", "#\th", "#", "    # h", "> # h", "  - # h", "x", "|")) {
+        for (line in listOf("#h", "####### h", "# h | x", "#\th", "#", "    # h", "> # h", "  - # h", "x", "|",
+            "-", "-x", "    - x", "- x | y", "1.", "1.x", "1234567890. x", "1", "> - x", "- | a |", "- |-|-|", "|-|-|-|-|", "-|-", "||-|")) {
             val body = header(3) + "$line\n".repeat(3) + "| 1 | 2 | 3 |\n"
             val quoted = body.lines().joinToString("\n") { "> $it" }
             assertTrue(line, NoteMarkdown.tableCellsAtMost(body) >= parsedCells(body))
