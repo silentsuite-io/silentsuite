@@ -2961,12 +2961,16 @@ def test_brand_colours_are_readable_in_light_and_dark():
             for text in ("text", "muted", "accent", "warning", "danger"):
                 assert contrast(theme[text], theme[background]) >= 4.5, (text, background)
         assert contrast("#ffffff", theme["primary"]) >= 4.5
+        assert contrast(theme["switch"], theme["surface"]) >= 3  # a switch that is off
+        assert contrast("#ffffff", theme["switch"]) >= 3  # its knob
 
 
 def test_dav_password_step_lets_the_header_update():
     page = web_module.DASHBOARD_HTML
     start = page.index("function showDavPassword(")
-    assert "setAttribute('data-required', 'false')" in page[start:page.index("function finishDavPassword(")]
+    step = page[start:page.index("function finishDavPassword(")]
+    assert "setAttribute('data-required', 'false')" in step
+    assert "getElementById('syncNowBtn').hidden = true" in step
 
 
 @pytest.mark.parametrize(("length", "status"), [("-1", 400), ("invalid", 400), ("65537", 413), ("9", 400)])

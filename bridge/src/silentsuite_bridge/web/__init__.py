@@ -953,7 +953,7 @@ BRAND_CSS = """
             --bg: #fcfdff; --surface: #f3f5f9; --field: #ffffff; --border: #c8d2de;
             --text: #111b27; --muted: #475569;
             --accent: #047857; --accent-soft: #0478571a; --focus: #059669;
-            --primary: #047857; --primary-hover: #065f46;
+            --primary: #047857; --primary-hover: #065f46; --switch: #6b7c90;
             --success: #10b981; --warning: #92400e; --danger: #b91c1c; --danger-soft: #b91c1c14;
         }
         @media (prefers-color-scheme: dark) {
@@ -1138,7 +1138,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             flex-shrink: 0;
             width: 36px; height: 20px;
             border-radius: 10px;
-            background: var(--border);
+            background: var(--switch);
             cursor: pointer;
             transition: background 0.15s;
         }
@@ -1393,6 +1393,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 // The page still has its signed-out markup: let pollProgress update the header.
                 document.getElementById('dashboardLoginPanel').setAttribute('data-required', 'false');
                 document.getElementById('syncNowStatus').textContent = '';
+                // A finished sync reloads the page, which would lose the password: offer it after Done.
+                document.getElementById('syncNowBtn').hidden = true;
                 panel.scrollIntoView({block: 'nearest'});
             }
             function finishDavPassword() {
