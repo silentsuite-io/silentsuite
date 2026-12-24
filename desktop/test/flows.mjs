@@ -130,7 +130,7 @@ async function scenario(name, run) {
     // Give each scenario its own account so earlier logins cannot exhaust its rate limit.
     const email = `desktop-${name.toLowerCase()}@example.test`
     assert(second(opt, 'signup', HOSTED_SYNC, email).ok)
-    await run({ open, report, email })
+    await run({ open, close, report, email })
     assert(billing().slice(before).every(entry => entry.method === 'POST' && entry.path === '/subscription/summary' &&
       entry.origin === APP_ORIGIN && entry.cookieNames.length === 0), 'Desktop used a cookie-based Billing route')
     report.passed = true
@@ -289,10 +289,13 @@ try {
     })
   }
 
-  await scenario('restore-mismatched-principal', async ({ open, email }) => {
+  await scenario('restore-mismatched-principal', async ({ open, close, email }) => {
     const current = await open()
     await signIn(current.page, { email })
     await calendar(current.page).waitFor()
+    // The admitted window goes on listing collections after the calendar appears, for example to
+    // clean up deleted contacts. Close it before counting, so only the restored window is measured.
+    await close()
     const begin = sync().length
     const before = summary()
     fixtures.changePrincipal(true)
@@ -300,7 +303,8 @@ try {
     await restored.page.getByText(/signed in to a different account/i).waitFor()
     assert.equal(await calendar(restored.page).count(), 0)
     assert.equal(summary(), before)
-    assert(!sync().slice(begin).some(entry => entry.path.startsWith(collectionPath)))
+    assert.deepEqual(sync().slice(begin).filter(entry => entry.path.startsWith(collectionPath))
+      .map(entry => `${entry.method} ${entry.path}`), [], 'A mismatched session accessed synced collections')
   })
 
   await scenario('retry-after-and-coalescing', async ({ open, email }) => {
