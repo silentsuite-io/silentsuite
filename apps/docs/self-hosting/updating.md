@@ -41,7 +41,7 @@ An installed updater only accepts the server settings it knows. It refuses a
 release that adds others, with “The target changes the installed Compose
 services or resource bindings.” It stops before taking sync offline. Use the
 staged steps below for that upgrade. They are needed when you move from
-`v0.5.27-beta` or earlier to a later release.
+`v0.6.0-beta` or earlier to a later release.
 
 Stage the published target with your installed installer, then run the updater
 from the staged release. The sibling directory must be new.

@@ -3573,6 +3573,7 @@ class Web(BaseWeb):
                 "syncInterval": "the sync interval",
                 "e2eeLockPrefix": "the lock setting",
                 sharing: "the external sharing setting",
+                session_key.SETTING: "the sign-in key setting",
             }
             updates = {key: data[key] for key in labels if key in data}
             if "syncInterval" in updates:
@@ -3629,16 +3630,8 @@ class Web(BaseWeb):
                 config.E2EE_LOCK_PREFIX = saved["e2eeLockPrefix"] = updates["e2eeLockPrefix"]
             if sharing in updates:
                 saved[sharing] = config.outbound_sharing_enabled()
-            if session_key.SETTING in data:
+            if session_key.SETTING in updates:
                 # Existing sessions move at the next start, before any account is restored.
-                try:
-                    config.save_settings({session_key.SETTING: data[session_key.SETTING]})
-                except config.SettingsDurabilityError:
-                    return _json_response(500, {"error": "Sign-in key setting was not confirmed durable"})
-                except config.SettingsLockError:
-                    return _json_response(503, {"error": "Another Bridge process is updating settings. Retry shortly."})
-                except (config.SettingsFileError, OSError):
-                    return _json_response(500, {"error": "Could not save the sign-in key setting"})
                 saved[session_key.SETTING] = session_key.enabled()
             return _json_response(200, saved)
 
