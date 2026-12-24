@@ -51,6 +51,8 @@ struct WeekView: View {
                         }
                     }
                 }
+                // A scroll bar that is always visible would push the columns out of line with the days.
+                .scrollIndicators(.never)
                 .onAppear { proxy.scrollTo(8, anchor: .top) }
             }
         }

@@ -5,6 +5,12 @@ import XCTest
 /// tells it to, so every check for a changed event, calendar or session also covers the listener.
 @MainActor
 final class CalendarTests: XCTestCase {
+    override func tearDown() async throws {
+        if testRun?.hasSucceeded == false {
+            screenshot(XCUIApplication(), "failed-" + name.filter(\.isLetter))
+        }
+    }
+
     func testMonth() {
         let app = launch()
         let title = app.windows.firstMatch.title
