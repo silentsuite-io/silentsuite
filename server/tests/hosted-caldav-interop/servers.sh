@@ -46,7 +46,9 @@ EOF
 docker run -d --name front --network host -v "$dir:/etc/interop:ro" -v "$dir/nginx.conf:/etc/nginx/nginx.conf:ro" nginx:1.28-alpine >/dev/null
 for _ in $(seq 90); do
   if docker exec -u www-data nextcloud php occ status 2>/dev/null | grep -q 'installed: true' \
-    && curl -so /dev/null http://127.0.0.1:5232/; then echo "calendar servers ready"; exit 0; fi
+    && curl -so /dev/null http://127.0.0.1:5232/ \
+    && curl -so /dev/null --cacert ca.pem --resolve radicale.interop.test:443:127.0.0.1 https://radicale.interop.test/ \
+    && curl -so /dev/null --cacert ca.pem --resolve nextcloud.interop.test:443:127.0.0.1 https://nextcloud.interop.test/status.php; then echo "calendar servers ready"; exit 0; fi
   sleep 2
 done
-docker logs nextcloud | tail -20; tail -20 radicale.log; exit 1
+docker logs front 2>&1 | tail -20; docker logs nextcloud 2>&1 | tail -20; tail -20 radicale.log; exit 1
