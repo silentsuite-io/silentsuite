@@ -16,6 +16,8 @@ The installer supports Linux on x86_64 and ARM64. Run the stable installer in a 
 curl -fsSL https://silentsuite.io/bridge/install.sh | sh
 ```
 
+Ubuntu Desktop does not include `curl`. If the command is not found, run `sudo apt install curl` first.
+
 The installer downloads the current bridge release, verifies the checksum against the release's `.sha256` sidecar before installing, installs it at `~/.local/bin/silentsuite-bridge`, and configures a systemd user service. Checksum verification is mandatory — the installer refuses to install when the verifier, release checksum sidecar, or asset/binary is unavailable, ambiguous, malformed, or mismatched. If you require manual verification, download the binary and its `.sha256` file from GitHub Releases and compare them before running it.
 
 If your current shell cannot find the command immediately, open a new terminal or run:
@@ -57,7 +59,7 @@ If the browser does not open automatically, open that address yourself. Sign in 
 http://localhost:37358/your@email.com/
 ```
 
-Use the matching SilentSuite account email and password when your desktop app asks for DAV credentials. Keep the bridge running while your apps sync.
+When your desktop app asks for DAV credentials, use your SilentSuite account email and the Bridge DAV password, not your account password. Keep the bridge running while your apps sync.
 
 ## Start Automatically
 

@@ -5,6 +5,7 @@ import android.accounts.Account
 import android.accounts.AccountManager
 import android.content.ContentResolver
 import android.content.Context
+import android.content.PeriodicSync
 import android.content.SyncRequest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -32,6 +33,7 @@ internal class SystemSyncPolicy(
     context: Context,
     private val isSyncPending: (Account, String) -> Boolean = ContentResolver::isSyncPending,
     private val cancelCalendarSchedule: (SyncRequest) -> Unit = ContentResolver::cancelSync,
+    private val periodicSyncs: (Account, String) -> List<PeriodicSync> = ContentResolver::getPeriodicSyncs,
 ) {
     private val app = context.applicationContext
     private val manager = AccountManager.get(app)
@@ -251,7 +253,13 @@ internal class SystemSyncPolicy(
             if (persist(row, record)) Result.APPLIED else Result.UNAVAILABLE
         }
 
-    /** null leaves the legacy setup path in charge. A missing permission can be completed later. */
+    /**
+     * null leaves the legacy setup path in charge. A missing permission can be completed later.
+     *
+     * Setup also goes on while Android finishes or drops earlier work of a type: the saved choice
+     * already refuses the runs it excludes, and the app's sync observer and the later setup steps
+     * complete the change. A switch that Android did not take is a failure.
+     */
     fun configureSetup(account: Account): Boolean? = synchronized(lock) {
         val row = row(account) ?: return@synchronized null
         val record = runCatching { load(row) }.getOrElse { return@synchronized false }
@@ -260,9 +268,19 @@ internal class SystemSyncPolicy(
             !record.settings.getValue(type).mode.allowsAndroid ||
                 (providerAvailable(type) && hasPermissions(type))
         }
-        mutate(account, row.generation ?: return@synchronized false) {
+        val result = mutate(account, row.generation ?: return@synchronized false) {
             apply(it, load(it) ?: return@mutate Result.UNAVAILABLE, applicable)
-        } == Result.APPLIED
+        }
+        result == Result.APPLIED || (result == Result.WAITING &&
+            applicable.all { switched(row, it, record.settings.getValue(it).mode) })
+    }
+
+    private fun switched(row: Row, type: Type, mode: Mode): Boolean = when {
+        !mode.allowsAndroid -> targets(row, type).all { it.syncableValue() == 0 && !it.automatic() }
+        primary(row, type)?.let { it.syncable() && it.automatic() } == true -> true
+        // Tasks waits for work of the other Tasks providers before its own switch is set.
+        else -> type == Type.TASKS && (active[RunKey(row, type)]?.isNotEmpty() == true ||
+            targets(row, type).any { it != primary(row, type) && (it.syncableValue() != 0 || it.busy()) })
     }
 
     /** Reconcile one integration when requested. An account-wide result waits for every type. */
@@ -400,8 +418,11 @@ internal class SystemSyncPolicy(
         if (type == Type.CONTACTS && change == Change.ENABLE) {
             targets(row, type).filter { it != target }.forEach { setSchedule(it, seconds, automatic, false) }
         }
+        // Android registers the periodic sync after addPeriodicSync returns. Waiting for it here would
+        // report a new integration as unfinished and refuse the first sync that setup requests next.
+        // A schedule that is still missing at a later reconcile is added again above.
         return target == primary(row, type) && target.syncable() && target.automatic() == automatic &&
-            (seconds == AccountSettings.SYNC_INTERVAL_MANUALLY || !automatic ||
+            (change == Change.ENABLE || seconds == AccountSettings.SYNC_INTERVAL_MANUALLY || !automatic ||
                 !ContentResolver.getMasterSyncAutomatically() || hasSchedule(target, seconds))
     }
 
@@ -420,7 +441,7 @@ internal class SystemSyncPolicy(
     private fun hasSchedule(target: Target, seconds: Long) =
         periodic(target).any { it.period == seconds && it.extras.isEmpty }
 
-    private fun periodic(target: Target) = ContentResolver.getPeriodicSyncs(target.account, target.authority)
+    private fun periodic(target: Target) = periodicSyncs(target.account, target.authority)
 
     private fun primary(row: Row, type: Type): Target? = when (type) {
         Type.CALENDAR -> Target(row.account, CalendarContract.AUTHORITY)

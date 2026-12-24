@@ -2,12 +2,31 @@
 
 package io.silentsuite.sync.ui.webapp
 
+import android.content.Context
 import android.webkit.WebResourceResponse
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.app.LocaleManagerCompat
 import java.io.ByteArrayInputStream
 import java.io.InputStream
 
 /** Responses for files of the bundled web app, shared by the web home and the web sign-in. */
 internal object WebBundleResponses {
+    /**
+     * Tells a bundled page which language the app uses: the app's own choice, else the system's.
+     * A comment preserves the exported HTML and its CSP script hashes.
+     */
+    fun languageMarker(context: Context): String {
+        // Read the preferred language before Android falls back to matching native resources.
+        val preferred = AppCompatDelegate.getApplicationLocales()[0]
+            ?: LocaleManagerCompat.getSystemLocales(context)[0]
+        val language = when (preferred?.language) {
+            "de" -> "de"
+            "it" -> "it"
+            else -> "en"
+        }
+        return "<!--android-web-language:$language-->"
+    }
+
     fun bundled(
         bundle: WebAppBundle, path: String, status: Int, reason: String,
         decorate: (InputStream) -> InputStream = { it },

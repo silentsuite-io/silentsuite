@@ -34,6 +34,14 @@
   "Signup": {
     "suggestDomain": "Intendevi {domain}?"
   },
+  "AuthLayout": {
+    "tagline": "Produttività crittografata end-to-end",
+    "encrypted": "Crittografia end-to-end",
+    "zeroKnowledge": "Zero-knowledge",
+    "control": "I tuoi dati, sotto il tuo controllo",
+    "lightMode": "Passa al tema chiaro",
+    "darkMode": "Passa al tema scuro"
+  },
   "Login": {
     "forgotPassword": "Password dimenticata?",
     "setupFailed": "Impossibile aggiungere questo account. Riprova.",
@@ -110,7 +118,9 @@
     "connectionHelp": "Controlla la connessione e l'indirizzo del server. Se gestisci il server, potrebbe essere necessario consentire l'accesso all'app desktop.",
     "checkAgain": "Controlla di nuovo",
     "finishInBrowser": "Completa nel browser",
-    "logOut": "Esci"
+    "logOut": "Esci",
+    "offline": "Sei ancora connesso. SilentSuite si apre quando torna la connessione.",
+    "logOutOffline": "Uscire? Le modifiche non sincronizzate verranno eliminate."
   },
   "KeptChanges": {
     "title": "Modifiche conservate su questo dispositivo",

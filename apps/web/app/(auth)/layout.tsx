@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
+import { useTranslations } from 'next-intl'
 import { useTheme } from 'next-themes'
 import { Shield, ShieldCheck, Calendar, CheckSquare, Users, Sun, Moon, Lock, EyeOff, Globe } from 'lucide-react'
 import { PublicWebVitals } from './public-web-vitals'
@@ -11,6 +12,7 @@ export default function AuthLayout({
 }: {
   children: React.ReactNode
 }) {
+  const t = useTranslations('AuthLayout')
   const pathname = usePathname()
   const { theme, setTheme, resolvedTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
@@ -85,7 +87,7 @@ export default function AuthLayout({
                   ? 'text-navy-400 hover:text-white hover:bg-navy-800'
                   : 'text-gray-400 hover:text-gray-700 hover:bg-gray-200'
               }`}
-              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={isDark ? t('lightMode') : t('darkMode')}
             >
               {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
@@ -104,7 +106,7 @@ export default function AuthLayout({
           <div className="mt-2 sm:mt-3 flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4 text-success-500" aria-hidden="true" />
             <p className="text-sm font-medium text-success-500">
-              End-to-End Encrypted Productivity
+              {t('tagline')}
             </p>
           </div>
         </div>
@@ -114,15 +116,15 @@ export default function AuthLayout({
         }`}>
           <div className="flex items-center gap-1.5">
             <Lock className="h-3.5 w-3.5 text-emerald-500" />
-            <span>End-to-end encrypted</span>
+            <span>{t('encrypted')}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <EyeOff className="h-3.5 w-3.5 text-emerald-500" />
-            <span>Zero-knowledge</span>
+            <span>{t('zeroKnowledge')}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <Globe className="h-3.5 w-3.5 text-emerald-500" />
-            <span>Your Data, Your Control</span>
+            <span>{t('control')}</span>
           </div>
         </div>
 

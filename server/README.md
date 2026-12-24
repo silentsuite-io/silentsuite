@@ -206,8 +206,9 @@ In simple terms: you can use, modify, and self-host this server freely. If you m
 
 ### Optional external DAV sharing
 
-External sharing is off by default. One full-detail login can cover up to
-eight explicitly selected collections. The server stores readable copies of
+External sharing is off by default. An account can share collections it owns or
+administers. Losing admin access ends its shares of that collection.
+One full-detail login can cover up to eight explicitly selected collections. The server stores readable copies of
 shared events and tasks (CalDAV), contacts (CardDAV), and Markdown notes (WebDAV).
 Collections outside the share stay end-to-end encrypted. A read-only share can
 list and download items. For a read/write share, the owner app or Bridge turns
@@ -223,7 +224,7 @@ publication is capped at 2 MiB and 2,000 items. It expires after 90 seconds or
 when a selected collection changes, and becomes available again when a
 publisher sends a current snapshot.
 
-A scheduling share covers up to eight of the owner's calendars and puts bookings
+A scheduling share covers up to eight of those calendars and puts bookings
 in one of them. It stores occupied time ranges and the bookings that recipients
 submit. Its published busy time stays valid until one of those calendars
 changes, so it keeps working with no owner app online. The server accepts or

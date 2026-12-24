@@ -11,7 +11,7 @@ Mozilla Thunderbird supports CalDAV and CardDAV natively (since version 91). Con
 ## Add Calendars
 
 1. In Thunderbird, switch to the **Calendar** view.
-2. Right-click the calendar list (or click **+**) > **New Calendar**.
+2. Right-click the calendar list > **New Calendar**, or click **Add Calendar…**.
 3. Select **On the Network**.
 4. Enter:
    - **Username**: your account email
@@ -23,7 +23,7 @@ Mozilla Thunderbird supports CalDAV and CardDAV natively (since version 91). Con
 ## Add Address Books
 
 1. Switch to the **Address Book** view.
-2. Go to **File > New > CardDAV Address Book**.
+2. Go to **File > New > Address Book > CardDAV Address Book**.
 3. Enter:
    - **Username**: your account email
    - **Location**: `http://localhost:37358/your@email.com/`

@@ -4,6 +4,8 @@ package io.silentsuite.sync.ui.webapp
 
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -25,7 +27,10 @@ import java.util.concurrent.TimeUnit
  * Password sign-in derives the key with Argon2 at 256 MiB, so the page must also be able to grow
  * one WebAssembly memory past that. Some 32-bit WebView renderers stop near 128 MiB, and then the
  * web sign-in fails before any server request. The fixture carries no Argon2 itself; growing the
- * memory checks the step that fails there. Kept in this method so the runtime ledger is unchanged.
+ * memory checks the step that fails there.
+ *
+ * The page also follows the language chosen in the app: its storage is new at each sign-in, so it has
+ * no preference of its own. All kept in one method so the runtime ledger is unchanged.
  */
 @RunWith(AndroidJUnit4::class)
 class WebSignInBundleRuntimeTest {
@@ -55,7 +60,8 @@ class WebSignInBundleRuntimeTest {
             }
             var view: WebView? = null
             scenario.onActivity { activity ->
-                view = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? WebView
+                val frame = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ViewGroup
+                view = frame?.getChildAt(0) as? WebView
             }
             val web = requireNotNull(view) { "sign-in view" }
             val deadline = System.currentTimeMillis() + 30_000
@@ -79,6 +85,41 @@ class WebSignInBundleRuntimeTest {
                 probe = evaluate(web, "window.__probe")
             }
             assertEquals("\"object:true:true\"", probe)
+
+            awaitLanguage(scenario) { it.startsWith("\"android-web-language:") }
         }
+        val original = AppCompatDelegate.getApplicationLocales()
+        // The language only changes from a live screen; the next launch reads it.
+        fun choose(locales: LocaleListCompat) = ActivityScenario.launch(WebSignInActivity::class.java).use { scenario ->
+            scenario.onActivity { AppCompatDelegate.setApplicationLocales(locales) }
+        }
+        try {
+            choose(LocaleListCompat.forLanguageTags("de"))
+            ActivityScenario.launch(WebSignInActivity::class.java).use { scenario ->
+                awaitLanguage(scenario) { it == "\"android-web-language:de\"" }
+            }
+        } finally {
+            choose(original)
+        }
+    }
+
+    /** The served document's language comment. */
+    private fun awaitLanguage(scenario: ActivityScenario<WebSignInActivity>, expected: (String) -> Boolean): String {
+        val deadline = System.currentTimeMillis() + 30_000
+        var language = ""
+        while (System.currentTimeMillis() < deadline) {
+            val answered = CountDownLatch(1)
+            var answer = ""
+            scenario.onActivity { activity ->
+                val frame = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as? ViewGroup
+                (frame?.getChildAt(0) as? WebView)?.evaluateJavascript(
+                    "(Array.from(document.childNodes).find(n => n.nodeType === 8 && n.data.startsWith('android-web-language:')) || {}).data"
+                ) { answer = it; answered.countDown() }
+            }
+            if (answered.await(2, TimeUnit.SECONDS)) language = answer
+            if (expected(language)) return language
+            Thread.sleep(200)
+        }
+        throw AssertionError("Unexpected page language: $language")
     }
 }

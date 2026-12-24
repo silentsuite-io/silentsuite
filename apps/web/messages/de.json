@@ -34,6 +34,14 @@
   "Signup": {
     "suggestDomain": "Meintest du {domain}?"
   },
+  "AuthLayout": {
+    "tagline": "Ende-zu-Ende-verschlüsselte Produktivität",
+    "encrypted": "Ende-zu-Ende-verschlüsselt",
+    "zeroKnowledge": "Zero-Knowledge",
+    "control": "Deine Daten, deine Kontrolle",
+    "lightMode": "Zum hellen Design wechseln",
+    "darkMode": "Zum dunklen Design wechseln"
+  },
   "Login": {
     "forgotPassword": "Passwort vergessen?",
     "setupFailed": "Dieses Konto konnte nicht hinzugefügt werden. Versuche es erneut.",
@@ -110,7 +118,9 @@
     "connectionHelp": "Prüfe deine Verbindung und die Serveradresse. Wenn du einen eigenen Server betreibst, musst du dort möglicherweise den Zugriff für die Desktop-App erlauben.",
     "checkAgain": "Erneut prüfen",
     "finishInBrowser": "Im Browser abschließen",
-    "logOut": "Abmelden"
+    "logOut": "Abmelden",
+    "offline": "Du bist weiterhin angemeldet. SilentSuite öffnet sich, sobald die Verbindung wieder da ist.",
+    "logOutOffline": "Abmelden? Nicht synchronisierte Änderungen werden gelöscht."
   },
   "KeptChanges": {
     "title": "Änderungen auf diesem Gerät aufbewahrt",

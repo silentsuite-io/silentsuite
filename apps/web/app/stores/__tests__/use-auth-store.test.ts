@@ -314,6 +314,18 @@ describe('useAuthStore', () => {
     expect(init?.body).not.toContain('savedSession')
   })
 
+  it('login reads the subscription, so an ended trial and its Free offer show without a reload', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json({ id: 'user-1', email: 'test@example.com' }))
+      .mockResolvedValueOnce(Response.json({ status: 'trialing', hostedAccess: 'trial_ended', freeOffer: true, trialPath: '7day', trial: { active: false, endsAt: '2026-12-01T00:00:00.000Z' } }))
+
+    await useAuthStore.getState().login('test@example.com', 'password123')
+
+    await vi.waitFor(() => expect(useAuthStore.getState().freeOffer).not.toBeNull())
+    expect(useAuthStore.getState().isReadOnly()).toBe(true)
+    expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/subscription'))).toHaveLength(1)
+  })
+
   describe('login after a started signup in the same tab', () => {
     const FLAG = 'silentsuite-signup-in-progress'
 
@@ -4038,6 +4050,20 @@ describe('desktop account admission', () => {
     expect(calls).toEqual([whoami, proof, summary])
   })
 
+  it('reports an unanswered restore as offline, not signed out, and opens on a later check', async () => {
+    storeAdmission()
+    const online = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockRejectedValue(new TypeError('Failed to fetch'))
+    await auth().restoreSession()
+    expectNoAdmission()
+    expect(auth().desktopAuthIssue).toBe('offline')
+    expect(await auth().checkDesktopAccount()).toBe(false)
+    expect(auth().desktopAuthIssue).toBe('offline')
+    vi.mocked(fetch).mockImplementation(online)
+    expect(await auth().checkDesktopAccount()).toBe(true)
+    expect(auth().desktopAuthIssue).toBeNull()
+  })
+
   it('refuses another whoami id or embedded server before attaching anything', async () => {
     storeAdmission(true, 99)
     await auth().restoreSession()
@@ -4171,7 +4197,7 @@ describe('desktop account admission', () => {
       .mockResolvedValueOnce(Response.json({ id: 'web-account', rememberDevice: true }))
       .mockResolvedValueOnce(Response.json({ status: 'active' }))
     await auth().login(email, 'test password')
-    await auth().fetchSubscription()
+    await vi.waitFor(() => expect(auth().subscriptionStatus).toBe('active'))
     expect(vi.mocked(fetch).mock.calls.map(([url, init]) => [String(url), init?.credentials])).toEqual([
       [BILLING_API_URL + '/auth/token-exchange', 'include'],
       [BILLING_API_URL + '/subscription', 'include'],

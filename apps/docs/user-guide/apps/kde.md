@@ -22,6 +22,8 @@ sudo dnf install kdepim-runtime-etesync
 
 ### Debian / Ubuntu
 
+Packages are built for Ubuntu 24.04 and earlier. On newer releases, such as 26.04, use the [DAV bridge](#alternative-via-dav-bridge).
+
 Add the OBS repository for `home:fawz:libetebase` and install:
 
 ```bash
@@ -60,8 +62,8 @@ Your calendars, contacts, and task lists will appear in KOrganizer, KAddressBook
 If the native resource is not available, use the [DAV bridge](./dav-bridge.md):
 
 1. Set up the [SilentSuite Bridge](./dav-bridge.md).
-2. In KOrganizer, add a new CalDAV/CardDAV resource.
-3. Server URL: `http://localhost:37358/`.
+2. In KOrganizer, add a **DAV groupware resource** and configure it manually.
+3. Add two entries, one **CalDAV** and one **CardDAV**, each with the URL `http://localhost:37358/your@email.com/`. The address without your email finds nothing.
 4. Use your SilentSuite email address and Bridge DAV password.
 
 ## Troubleshooting

@@ -51,6 +51,8 @@ internal class WebSessionAdmission(private val context: Context) {
             }
                 .followRedirects(false).followSslRedirects(false)
                 .addInterceptor(SessionDestinationGuard(base))
+                // The sign-in screen cannot be left during these requests.
+                .callTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             val account = try {
                 com.etebase.client.Account.restore(Client.create(client, base.toString()), message.session, null)

@@ -22,10 +22,42 @@ import { adoptAndroidSession, androidSetupBridge, handOffSession } from '@/app/l
 
 type LoginFormData = { email: string; password: string }
 
+const OFFLINE_RETRY_MS = 15_000
+
 function DesktopLoginNotice() {
   const t = useTranslations('DesktopLogin')
   const { desktopAuthIssue, isLoading, checkDesktopAccount, logout } = useAuthStore()
+  const offline = desktopAuthIssue === 'offline'
+  useEffect(() => {
+    if (!offline) return
+    const retry = () => { void checkDesktopAccount() }
+    window.addEventListener('online', retry)
+    // 'online' can fire before the server is reachable, and not at all when only the server was down.
+    const timer = setInterval(retry, OFFLINE_RETRY_MS)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('online', retry)
+    }
+  }, [offline, checkDesktopAccount])
+
   if (!desktopAuthIssue) return null
+  if (offline) {
+    return (
+      <div className="max-w-md mx-auto space-y-4 text-center">
+        <h2 className="text-xl font-semibold text-[rgb(var(--foreground))]">{t('serverUnreachable')}</h2>
+        <p role="status" className="text-sm text-[rgb(var(--muted))]">{t('offline')}</p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <Button type="button" disabled={isLoading} onClick={() => { void checkDesktopAccount() }}>
+            {t('checkAgain')}
+          </Button>
+          {/* The only way out if the server is gone for good. Log out drops unsent changes. */}
+          <Button type="button" variant="outline" disabled={isLoading} onClick={() => { if (window.confirm(t('logOutOffline'))) void logout() }}>
+            {t('logOut')}
+          </Button>
+        </div>
+      </div>
+    )
+  }
   if (desktopAuthIssue === 'notesKept') {
     return <p role="status" className="text-sm text-[rgb(var(--foreground))]">{t('notesKept')}</p>
   }
@@ -65,7 +97,7 @@ const loginSchema = z.object({
   })
   const router = useRouter()
   const searchParams = useSearchParams()
-  const { login, unlockEtebaseSession, restoreSession, fetchSubscription, isLoading, error, clearError, isAuthenticated, signupUnfinished } = useAuthStore()
+  const { login, unlockEtebaseSession, restoreSession, fetchSubscription, isLoading, error, clearError, isAuthenticated, signupUnfinished, desktopAuthIssue } = useAuthStore()
   const [serverUrl, setServerUrl] = useState('')
   const [isRetryingRestore, setIsRetryingRestore] = useState(false)
   const [rememberDevice, setRememberDevice] = useState(isAndroidBundle)
@@ -212,6 +244,8 @@ const loginSchema = z.object({
       router.replace(returnTo)
     }
   }
+
+  if (isDesktopBundle && desktopAuthIssue === 'offline') return <DesktopLoginNotice />
 
   return (
     <div className="max-w-md mx-auto space-y-6">

@@ -13,28 +13,18 @@ GNOME Calendar and GNOME Contacts support CalDAV and CardDAV through GNOME Onlin
 GNOME uses a centralized account system. Adding one account enables both calendars and contacts.
 
 1. Open **Settings** > **Online Accounts**.
-2. Click **Other** (or **CalDAV / CardDAV** if listed separately).
+2. Click **Calendar, Contacts and Files (WebDAV)**. Older GNOME versions call this **Other** or **CalDAV / CardDAV**.
 3. Enter:
-   - **CalDAV URL**: `http://localhost:37358/your@email.com/`
-   - **CardDAV URL**: `http://localhost:37358/your@email.com/`
+   - **Server Address**: `http://localhost:37358/your@email.com/`
    - **Username**: your account email
    - **Password**: your Bridge DAV password
-4. Click **Connect**.
+4. Click **Sign In** (or **Connect**).
 
-Your calendars, tasks, and contacts will now appear in:
+Your calendars and contacts will now appear in:
 - **GNOME Calendar** for events
 - **GNOME Contacts** for address books
-- **GNOME To Do** for tasks (if installed)
 
-## Alternative: Direct CalDAV Setup
-
-If GNOME Online Accounts doesn't show CalDAV/CardDAV:
-
-1. Open **GNOME Calendar**.
-2. Click the menu button > **Calendar Sources** > **+**.
-3. Select **CalDAV**.
-4. Enter the CalDAV URL: `http://localhost:37358/your@email.com/`
-5. Enter your account email and Bridge DAV password.
+For tasks, use [Evolution](./evolution.md#alternative-via-dav-bridge) or [Thunderbird](./thunderbird.md). The GNOME tasks app (Endeavour) showed no task lists on Ubuntu 26.04.
 
 ## Troubleshooting
 

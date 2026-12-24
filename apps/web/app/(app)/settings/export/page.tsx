@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
-import { serializeCalendarEvent, toVTodo, toVCard, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
+import { resolveTimeZone, serializeCalendarEvent, toVTodo, toVCard, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
 import { splitCalendarItem, generateRetainedComponent, foldRetainedLine, topLevelProperty } from '@silentsuite/core/utils/ical-parser'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
@@ -167,8 +167,10 @@ function serializeEvents(events: CalendarEvent[]) {
       const text = generateRetainedComponent(block, 'VTIMEZONE')
       if (!id || text === null) throw new Error('Invalid time zone definition')
       const existing = pending.get(id) ?? definitions.get(id)
-      if (existing !== undefined && existing !== text) throw new Error('Conflicting time zone definitions')
-      if (!definitions.has(id)) pending.set(id, text)
+      // Apps word the same zone differently, and a file holds one definition per name. Readers
+      // know a recognised name's rules, so the first one serves. A custom name has only its definition.
+      if (existing !== undefined && existing !== text && !resolveTimeZone(id)) throw new Error('Conflicting time zone definitions')
+      if (existing === undefined) pending.set(id, text)
     }
     // Register definitions only after the entire item passes the collision check.
     for (const [id, text] of pending) definitions.set(id, text)

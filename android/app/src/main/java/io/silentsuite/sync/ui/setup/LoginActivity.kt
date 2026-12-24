@@ -89,6 +89,8 @@ open class LoginActivity : BaseActivity() {
     private var ordinaryCredentialFocusPending = false
     private var pendingCreationFailureMessage: Int? = null
     private var accountEntryAdmissionPublished = false
+    /** From the launch until this screen pauses: a second tap or callback opens nothing more. */
+    private var webSignInLaunching = false
     private val unsyncedNotes = UnsyncedNotesEntry(this)
 
     private val signupResumeObserver = LifecycleEventObserver { _, event ->
@@ -197,6 +199,7 @@ open class LoginActivity : BaseActivity() {
     }
 
     override fun onPause() {
+        webSignInLaunching = false
         if (::admission.isInitialized) LoginFlowOwnerRegistry.browserPaused(this, admission)
         super.onPause()
     }
@@ -364,11 +367,23 @@ open class LoginActivity : BaseActivity() {
 
     internal fun hasPendingAccountCreationFailure(): Boolean = pendingCreationFailureMessage != null
 
-    fun requestSignIn() = navigateToCredentials(fromCallback = false)
+    /** The bundled web app where it can run, otherwise the native form. */
+    fun requestSignIn() = if (WebSignInActivity.entryAllowed()) requestWebSignIn() else requestNativeSignIn()
+
+    /** The native form: for other servers, and the fallback where the web app can run. */
+    fun requestNativeSignIn() = navigateToCredentials(fromCallback = false)
+
+    private fun requestWebSignIn() {
+        if (webSignInLaunching || credentialsTransactionPending || currentDestination() != Destination.CHOICE ||
+            lifecycle.currentState != Lifecycle.State.RESUMED) return
+        webSignInLaunching = true
+        // A signup return can bring this screen in front of an open web sign-in: reuse that one.
+        webSignIn.launch(WebSignInActivity.newIntent(this).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+    }
 
     private fun navigateToCredentials(fromCallback: Boolean) {
         if (!::admission.isInitialized || supportFragmentManager.isStateSaved ||
-            credentialsTransactionPending || currentDestination() != Destination.CHOICE ||
+            webSignInLaunching || credentialsTransactionPending || currentDestination() != Destination.CHOICE ||
             supportFragmentManager.backStackEntryCount != 0) return
         credentialsTransactionPending = true
         try {
@@ -452,9 +467,14 @@ open class LoginActivity : BaseActivity() {
                     detector?.ownsActivePresentation(this, admission.lease) == true ||
                         (destination == Destination.CREATOR &&
                             creator?.ownsActivePresentation(this, admission.lease) == true)
-                if (operationOwnsPresentation) {
-                    if (SignupContinuationRegistry.markHandled(token, admission.flowId))
+                // From the choice the web sign-in follows; a native form already open keeps its guidance.
+                val opensWebSignIn = destination == Destination.CHOICE && !credentialsTransactionPending &&
+                    WebSignInActivity.entryAllowed()
+                if (operationOwnsPresentation || opensWebSignIn) {
+                    if (SignupContinuationRegistry.markHandled(token, admission.flowId)) {
                         completeSignupTransportWithoutGuidance()
+                        if (opensWebSignIn) requestWebSignIn()
+                    }
                     return
                 }
                 if (!ensurePendingAcknowledgement(token)) return
@@ -651,6 +671,15 @@ open class LoginActivity : BaseActivity() {
 
     // The web sign-in creates the account itself and returns its exact row.
     private val webSignIn = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        webSignInLaunching = false
+        when (result.resultCode) {
+            WebSignInActivity.RESULT_FAILED -> return@registerForActivityResult navigateToCredentials(fromCallback = false)
+            WebSignInActivity.RESULT_UNKNOWN -> {
+                // App start opens setup or recovery for an account that exists, and this screen for none.
+                startActivity(Intent(this, io.silentsuite.sync.ui.AccountActivity::class.java))
+                return@registerForActivityResult finish()
+            }
+        }
         val name = result.data?.getStringExtra(WebSignInActivity.EXTRA_ACCOUNT)
         val id = result.data?.getStringExtra(WebSignInActivity.EXTRA_CREATION_ID)
         if (result.resultCode != RESULT_OK || name == null || id == null) return@registerForActivityResult
@@ -665,17 +694,7 @@ open class LoginActivity : BaseActivity() {
      * Help, and Unsynced Notes in the overflow, in every mode: also when Android's Add account opened the screen.
      * Unsynced Notes hides only while there is certainly nothing on this device to show there ([UnsyncedNotesEntry]).
      */
-    /** The experimental web sign-in, only in debug builds that allow the web home. */
-    private fun addWebSignIn(menu: Menu) {
-        if (!WebSignInActivity.entryAllowed()) return
-        menu.add(R.string.web_sign_in).setOnMenuItemClickListener {
-            webSignIn.launch(WebSignInActivity.newIntent(this))
-            true
-        }
-    }
-
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        addWebSignIn(menu)
         menuInflater.inflate(R.menu.activity_login, menu)
         unsyncedNotes.addTo(menu)
         return true

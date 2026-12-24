@@ -193,9 +193,11 @@ abstract class SyncAdapterService : Service() {
             val certificateAlerts = ClientCertificateAlerts()
             var succeeded = false
             try {
-                SystemSyncPolicy.checkRun()
-                val completion = ClientCertificateAlerts.track(certificateAlerts) {
-                    onPerformSyncDo(account, extras, authority, provider, syncResult)
+                val completion = exclusiveRuns.run(account to authority) {
+                    SystemSyncPolicy.checkRun()
+                    ClientCertificateAlerts.track(certificateAlerts) {
+                        onPerformSyncDo(account, extras, authority, provider, syncResult)
+                    }
                 }
                 SystemSyncPolicy.checkRun()
                 succeeded = completion == Completion.SUCCESS && !syncResult.hasError()
@@ -226,6 +228,11 @@ abstract class SyncAdapterService : Service() {
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
             } catch (e: StaleSyncRunException) {
                 Logger.log.info("Sync stopped: its account or integration is no longer current")
+                persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
+            } catch (e: SyncRunBusyException) {
+                // Nothing was read or written. A soft error makes Android repeat this request later.
+                Logger.log.info("Sync postponed: an earlier sync of the same data is still running")
+                if (SystemSyncPolicy.runWanted()) signalPersistenceRetry(syncResult)
                 persistStatus(syncResult) { finishWithoutOutcome(account, extras) }
             } catch (e: InterruptedException) {
                 // Android stopped this sync (network lost, time used up) and schedules the next one itself:
@@ -428,6 +435,9 @@ abstract class SyncAdapterService : Service() {
     }
 
     companion object {
+        // Shared by all adapters: Android can start the next sync on a new service, with a new adapter.
+        private val exclusiveRuns = ExclusiveSyncRuns()
+
         val collectionLastFetchMap: java.util.concurrent.ConcurrentHashMap<String, Long>
             get() = CollectionListRefresh.collectionLastFetchMap
     }

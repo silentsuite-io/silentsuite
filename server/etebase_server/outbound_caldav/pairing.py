@@ -170,7 +170,7 @@ def check_scope(row, share):
 
 def prepare(owner, body):
     check_scope(pending(body), body.share)
-    with hosted.sharing_write(owner.pk):
+    with hosted.sharing_write(owner.pk, *control.collection_owners(owner.pk, control.requested_uids(body.share))):
         grant, tokens = control.create_locked(owner.pk, body.share, kinds=True)
         # Lock the request last. A concurrent denial rolls back the new grant.
         row = pending(body, lock=True)

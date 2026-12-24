@@ -519,6 +519,23 @@ describe('ExportPage', () => {
     expect(showWarningToast).toHaveBeenCalledWith(expect.stringContaining('1 event'), { stay: true })
   })
 
+  it('keeps events whose definitions of a recognised zone are worded differently', async () => {
+    const make = (uid: string, extra: string[]) => deserializeCalendarEvent(['BEGIN:VCALENDAR', 'BEGIN:VTIMEZONE', 'TZID:Europe/Berlin', ...extra,
+      'BEGIN:STANDARD', 'DTSTART:19701025T030000', 'TZOFFSETFROM:+0200', 'TZOFFSETTO:+0100', 'END:STANDARD', 'END:VTIMEZONE',
+      'BEGIN:VEVENT', `UID:${uid}`, 'DTSTART;TZID=Europe/Berlin:20261117T100000', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'))
+    mockData.events = [make('one', []), make('two', ['X-LIC-LOCATION:Europe/Berlin'])]
+    render(<ExportPage />)
+    fireEvent.click(screen.getByText(/Export Calendar/))
+    const text = await new Promise<string>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.readAsText(vi.mocked(URL.createObjectURL).mock.calls[0]![0] as Blob)
+    })
+    expect(text.match(/BEGIN:VTIMEZONE/g)).toHaveLength(1)
+    expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(2)
+    expect(showWarningToast).not.toHaveBeenCalled()
+  })
+
   it('verifies calendar export has text/calendar MIME type', () => {
     render(<ExportPage />)
     fireEvent.click(screen.getByText(/Export Calendar/))

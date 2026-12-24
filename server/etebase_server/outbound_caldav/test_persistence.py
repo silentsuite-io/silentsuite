@@ -136,7 +136,7 @@ def do_stage(grant, body, *, collection="full", href=EVENT_NAME, method="PUT", e
 def test_owner_scope_and_disabled_http_boundary(sharing, owner, settings):
     _, source, headers = owner
     stranger = User.objects.create_user(username="synthetic-stranger", password=None)
-    _add_member(source, stranger, native.AccessLevels.ADMIN)
+    _add_member(source, stranger, native.AccessLevels.READ_WRITE)
     stranger_headers = token(stranger)
     assert sharing.get(f"{BASE}/sources", headers=stranger_headers).json() == {"sourceUids": []}
     assert sharing.get(f"{BASE}/sources", headers=headers).json() == {"sourceUids": [source.uid]}
@@ -1531,3 +1531,106 @@ def test_availability_downgrade_command_counts_and_revokes_only_matching_grants(
     assert dav_store.authenticate(issued["username"], issued["password"]) is None
     assert kind_state(sharing, headers, full["id"])["grant"] == full
     assert book(scheduler, slot(now, 4))["status"] == 201
+
+
+@pytest.fixture
+def admin(owner):
+    user = User.objects.create_user(username="synthetic-admin", password=None)
+    _add_member(owner[1], user, native.AccessLevels.ADMIN)
+    return user, owner[1], token(user)
+
+
+def demote(owner, admin):
+    from etebase_server.fastapi.routers.member import CollectionMemberModifyAccessLevelIn, member_patch
+
+    member = native.CollectionMember.objects.get(collection=owner[1], user=admin[0])
+    member_patch(CollectionMemberModifyAccessLevelIn(accessLevel=native.AccessLevels.READ_WRITE), member, owner[0])
+
+
+def remove(owner, admin):
+    native.CollectionMember.objects.get(collection=owner[1], user=admin[0]).revoke()
+
+
+@pytest.mark.parametrize("lose", [demote, remove])
+def test_admin_shares_a_collection_until_admin_access_ends(sharing, owner, admin, lose):
+    _, source, headers = admin
+    assert sharing.get(f"{BASE}/sources", headers=headers).json() == {"sourceUids": [source.uid]}
+    kept = add_grant(sharing, owner)
+    issued = add_grant(sharing, admin)
+    grant = publish(sharing, issued["grant"], headers, full=[])
+    credentials = issued["username"], issued["password"]
+    assert dav_store.authenticate(*credentials) == grant["id"]
+    staged = do_stage(grant, ics(), create=True)
+    item = wire(_uid("item"))
+    committed = sharing.post(commit_path(grant, staged), headers=headers, json=guard(grant) | {"item": item})
+    assert committed.json() == {"committed": True}
+    assert source.items.filter(uid=item["uid"]).exists()
+    assert Resource.objects.filter(grant_id=grant["id"]).exists()
+    # Another admin neither sees nor revokes it.
+    assert [row["id"] for row in sharing.get(f"{BASE}/grants", headers=owner[2]).json()["grants"]] == [kept["grant"]["id"]]
+    assert sharing.delete(f"{BASE}/grants/{grant['id']}", headers=owner[2]).status_code == 404
+
+    lose(owner, admin)
+    assert dav_store.authenticate(*credentials) is None
+    assert not Resource.objects.filter(grant_id=grant["id"]).exists()
+    assert sharing.get(f"{BASE}/sources", headers=headers).json() == {"sourceUids": []}
+    assert sharing.get(f"{BASE}/grants", headers=headers).json() == {"grants": []}
+    assert dav_store.authenticate(kept["username"], kept["password"]) == kept["grant"]["id"]
+
+
+def test_losing_a_busy_calendar_drops_its_times_but_keeps_accepted_bookings(sharing, owner, admin):
+    user, source, headers = admin
+    own = _add_collection(user)
+    now = timezone.now().replace(microsecond=0)
+    span = slot(now, 5)
+    busy = {"id": str(uuid4()), "start": utc_string(span[0]), "end": utc_string(span[1])}
+    grant = add_scheduler(sharing, admin, destination=own, extras=[source])
+    grant = publish(sharing, grant, headers, busy=[busy], **year_window(now))
+    assert book(grant, slot(now, 3))["status"] == 201
+    demote(owner, admin)
+    record = Grant.objects.get(pk=grant["id"])
+    assert (record.busy, record.published_token) == ([], "")
+    assert Resource.objects.filter(grant=record).count() == 1
+    assert dav_store.snapshot(grant["id"])["fresh"] is False
+    assert book(grant, slot(now, 4), uid="synthetic-late") == {"status": 503}
+
+
+def test_bookings_block_every_admins_share_of_the_calendar(sharing, owner, admin):
+    now = timezone.now().replace(microsecond=0)
+    first = publish(sharing, add_scheduler(sharing, owner), owner[2], busy=[], **year_window(now))
+    second = publish(sharing, add_scheduler(sharing, admin), admin[2], busy=[], **year_window(now))
+    span = slot(now, 3)
+    assert book(second, span)["status"] == 201
+    assert served(first["id"]) == [as_wire(span)] == served(second["id"])
+    assert book(first, span, uid="synthetic-double") == {"status": 409}
+
+    # Copying the booking keeps both shares current with no other app running.
+    assert copy_once(sharing, second["id"], admin[2])[0].json() == {"committed": True}
+    assert [dav_store.snapshot(entry["id"])["fresh"] for entry in (first, second)] == [True, True]
+    assert book(first, span, uid="synthetic-double") == {"status": 409}
+
+    # The copied event stays in the calendar when its share ends, so the slot must not look free.
+    demote(owner, admin)
+    assert not Grant.objects.filter(pk=second["id"]).exists()
+    assert dav_store.snapshot(first["id"])["fresh"] is False
+    assert book(first, span, uid="synthetic-double") == {"status": 503}
+
+
+def test_admin_share_needs_the_owners_plan(sharing, owner, admin, monkeypatch):
+    from etebase_server.fastapi import hosted
+
+    issued = add_grant(sharing, admin)
+    grant = publish(sharing, issued["grant"], admin[2], full=[])
+    credentials = issued["username"], issued["password"]
+    monkeypatch.setattr(hosted, "plan", lambda pk: "free" if pk == owner[0].pk else "premium")
+    assert dav_store.authenticate(*credentials) is None
+    assert dav_store.snapshot(grant["id"]) is None
+    assert do_stage(grant, ics(), create=True) == {"status": 403}
+    blocked = sharing.post(f"{BASE}/grants", headers=admin[2], json={
+        "sourceUid": owner[1].uid, "mode": "full", "label": "Another recipient", "zone": "UTC",
+    })
+    assert blocked.status_code == 403
+    monkeypatch.setattr(hosted, "plan", lambda pk: "premium")
+    assert dav_store.authenticate(*credentials) == grant["id"]
+    monkeypatch.setattr(hosted, "plan", lambda pk: "free" if pk == owner[0].pk else "premium")
+    assert sharing.delete(f"{BASE}/grants/{grant['id']}", headers=admin[2]).status_code == 204

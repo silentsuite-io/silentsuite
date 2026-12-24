@@ -4,7 +4,7 @@ from queue import Queue
 from threading import Event
 
 import pytest
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from django.utils import timezone
 from fastapi import BackgroundTasks
 
@@ -13,8 +13,8 @@ from etebase_server.fastapi.routers import collection as native_routes
 from etebase_server.fastapi.test_list_limits import _add_collection, _uid
 from etebase_server.fastapi.test_stoken_commit_order import _wait_for_second_writer, _write
 from etebase_server.myauth.models import get_typed_user_model
-from etebase_server.outbound_caldav import config, control, dav_store
-from etebase_server.outbound_caldav.models import Intent, Resource
+from etebase_server.outbound_caldav import config, control, dav_store, dav_v2_store, service
+from etebase_server.outbound_caldav.models import Grant, GrantSource, Intent, Resource
 from etebase_server.outbound_caldav.schema import (
     BusyAdd,
     BusyPublication,
@@ -225,6 +225,34 @@ def test_concurrent_bookings_across_shares_take_one_slot(enabled, monkeypatch):
     results.append(fixtures.book(second, overlapping, uid="synthetic-other"))
     assert [result["status"] for result in results] == [201, 409]
     assert Resource.objects.count() == 1
+
+
+def test_parallel_reads_do_not_wait_for_the_owner_lock(enabled):
+    owner, source = owner_and_source("synthetic-parallel-reads")
+    now, (grant, _) = scheduler_pair(owner, source, _add_collection(owner))
+    assert fixtures.book(grant, fixtures.slot(now, 3))["status"] == 201
+    # A publish or booking holds the owner's rows for longer than lock_timeout.
+    with transaction.atomic(), ThreadPoolExecutor(max_workers=8) as pool:
+        service.lock_source_and_grant(grant["id"])
+        reads = list(pool.map(dav_store.snapshot, [grant["id"]] * 16))
+    assert all(read["fresh"] and len(read["busy"]) == 1 for read in reads)
+
+
+def test_parallel_v2_reads_do_not_wait_for_the_owner_lock(enabled, settings, monkeypatch):
+    monkeypatch.setattr(settings, "ETEBASE_OUTBOUND_CALDAV_GRANTS_V2_ENABLED", True, raising=False)
+    owner, source = owner_and_source("synthetic-parallel-v2")
+    monkeypatch.setattr(dav_store, "password_verifier", lambda *_: bytes(32))
+    grant = Grant.objects.create(
+        owner=owner, source=source, contract_version=2, expected_count=1, active=True, mode="full", label="Synthetic",
+        zone="UTC", access_level="read_only", username="u" * 43, salt=bytes(32), verifier=bytes(32),
+    )
+    GrantSource.objects.create(grant=grant, ordinal=0, native_source=source)
+    with transaction.atomic(), ThreadPoolExecutor(max_workers=8) as pool:
+        service.lock_source_and_grant(grant.pk, version=2)
+        logins = list(pool.map(lambda _: dav_v2_store.authenticate("u" * 43, "p" * 43), range(16)))
+        reads = list(pool.map(dav_v2_store.snapshot, [str(grant.pk)] * 16))
+    assert logins == [str(grant.pk)] * 16
+    assert all(read["mode"] == "full" for read in reads)
 
 
 def test_native_write_racing_busy_add_is_refused(enabled):

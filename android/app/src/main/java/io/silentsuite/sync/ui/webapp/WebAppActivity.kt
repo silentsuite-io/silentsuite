@@ -39,8 +39,6 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.VisibleForTesting
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.app.LocaleManagerCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
@@ -253,14 +251,17 @@ class WebAppActivity : BaseActivity() {
     override fun onPause() {
         webView?.removeCallbacks(upgradeTimeout)
         settingsChannel?.pause()
-        // The web view writes cookies to disk only now and then. Without this, a
-        // sign-in refreshed just before the app is killed is lost and the next
-        // start cannot restore the session.
-        val view = webView
-        if (view != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-            WebViewCompat.getProfile(view).cookieManager.flush()
-        }
+        saveCookies()
         super.onPause()
+    }
+
+    // The web view writes cookies to disk only now and then. Without this, a
+    // sign-in refreshed just before the app is killed is lost and the next
+    // start cannot restore the session.
+    private fun saveCookies() {
+        val view = webView ?: return
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+            WebViewCompat.getProfile(view).cookieManager.flush()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -345,17 +346,7 @@ class WebAppActivity : BaseActivity() {
             return unsupportedWebView(row)
         }
         settingsChannel = channel
-        // Read the preferred language before Android falls back to matching native resources.
-        val preferredLanguage = AppCompatDelegate.getApplicationLocales()[0]
-            ?: LocaleManagerCompat.getSystemLocales(this)[0]
-        val webLanguage = when (preferredLanguage?.language) {
-            "de" -> "de"
-            "it" -> "it"
-            else -> "en"
-        }
-
-        // A comment preserves the exported HTML and its CSP script hashes.
-        val languageMarker = "<!--android-web-language:$webLanguage-->".toByteArray()
+        val languageMarker = WebBundleResponses.languageMarker(this).toByteArray()
 
         var pageFailed = false
         view.webViewClient = object : WebViewClient() {
@@ -379,7 +370,16 @@ class WebAppActivity : BaseActivity() {
                         else stream
                     }
                     WebAppRequestPolicy.Request.MethodNotAllowed -> empty(405, "Method Not Allowed")
-                    WebAppRequestPolicy.Request.Network -> null
+                    WebAppRequestPolicy.Request.Network -> {
+                        // Its answer can replace the sign-in cookie, and the app can be killed without a pause.
+                        // The web view does not report the answer, so save soon and again after the web app's timeout.
+                        val path = request.url.path.orEmpty()
+                        if (path.startsWith("/auth/") || path == "/account/password")
+                            COOKIE_SAVE_DELAYS_MS.forEach { delay ->
+                                view.postDelayed({ if (webView === view) saveCookies() }, delay)
+                            }
+                        null
+                    }
                     WebAppRequestPolicy.Request.Blocked -> blocked()
                 }
             }
@@ -675,6 +675,7 @@ class WebAppActivity : BaseActivity() {
         private const val EXTRA_SETUP = "webapp.setup"
         private const val STATE_NOTIFICATION_PENDING = "webapp.notification_pending"
         private const val STATE_RUNTIME_STARTED = "webapp.runtime_started"
+        private val COOKIE_SAVE_DELAYS_MS = longArrayOf(3_000L, 16_000L)
 
         internal fun newIntent(context: Context, account: Account, creationId: String?): Intent =
             Intent(context, WebAppActivity::class.java)

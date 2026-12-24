@@ -34,6 +34,14 @@
   "Signup": {
     "suggestDomain": "Did you mean {domain}?"
   },
+  "AuthLayout": {
+    "tagline": "End-to-End Encrypted Productivity",
+    "encrypted": "End-to-end encrypted",
+    "zeroKnowledge": "Zero-knowledge",
+    "control": "Your Data, Your Control",
+    "lightMode": "Switch to light mode",
+    "darkMode": "Switch to dark mode"
+  },
   "Login": {
     "forgotPassword": "Forgot password?",
     "setupFailed": "This account could not be added. Try again.",
@@ -110,7 +118,9 @@
     "connectionHelp": "Check your connection and server address. If you run your own server, it may need to allow the desktop app.",
     "checkAgain": "Check again",
     "finishInBrowser": "Finish in browser",
-    "logOut": "Log out"
+    "logOut": "Log out",
+    "offline": "You're still signed in. SilentSuite opens when the connection returns.",
+    "logOutOffline": "Log out? Changes that haven't synced will be deleted."
   },
   "KeptChanges": {
     "title": "Changes kept on this device",

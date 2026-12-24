@@ -150,8 +150,14 @@ public class StoreScreenshotsTest {
         if (signIn == null) {
             throw new AssertionError("Account-choice Sign in action was not available");
         }
-        signIn.click();
-        device.wait(Until.hasObject(By.res(PACKAGE, "user_name")), LAUNCH_TIMEOUT);
+        // These captures show the native form, also where Sign in would open the web app.
+        io.silentsuite.sync.ui.webapp.WebHomeGateOverride.INSTANCE.setForceOff(true);
+        try {
+            signIn.click();
+            device.wait(Until.hasObject(By.res(PACKAGE, "user_name")), LAUNCH_TIMEOUT);
+        } finally {
+            io.silentsuite.sync.ui.webapp.WebHomeGateOverride.INSTANCE.setForceOff(false);
+        }
         SystemClock.sleep(500);
     }
 
