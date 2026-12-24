@@ -4,22 +4,22 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using SilentSuite.Core;
 
 namespace SilentSuite;
 
-// `End` is exclusive.
-internal sealed record MonthEvent(
-    string Title, DateTime Start, DateTime End, bool AllDay, SolidColorBrush Brush);
-
 public sealed partial class MonthView : UserControl
 {
+    public const int DayCount = Weeks * 7;
+
     private const int Weeks = 6;
     private const double WeekdayHeight = 24;
     private const double DayHeaderHeight = 34; // Padding, top line and day number.
     private const double EventHeight = 22; // Event height and spacing.
 
     private DateOnly month;
-    private MonthEvent[] events = [];
+    private DayEvents[] days = [];
+    private Dictionary<string, SolidColorBrush> brushes = [];
     private int linesPerDay;
 
     public MonthView()
@@ -36,10 +36,18 @@ public sealed partial class MonthView : UserControl
         }
     }
 
-    internal void Show(DateOnly newMonth, MonthEvent[] newEvents)
+    public static DateOnly FirstDay(DateOnly month)
+    {
+        var firstOfWeek = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+        return month.AddDays(-(((int)month.DayOfWeek - (int)firstOfWeek + 7) % 7));
+    }
+
+    // `newDays` starts on FirstDay(newMonth). Only events of the calendars in `newBrushes` show.
+    internal void Show(DateOnly newMonth, DayEvents[] newDays, Dictionary<string, SolidColorBrush> newBrushes)
     {
         month = newMonth;
-        events = newEvents;
+        days = newDays;
+        brushes = newBrushes;
         Render();
     }
 
@@ -55,23 +63,24 @@ public sealed partial class MonthView : UserControl
     private void Render()
     {
         Days.Children.Clear();
+        if (days.Length == 0) return;
         var format = CultureInfo.CurrentCulture.DateTimeFormat;
-        var offset = ((int)month.DayOfWeek - (int)format.FirstDayOfWeek + 7) % 7;
-        var first = month.AddDays(-offset);
         var today = DateOnly.FromDateTime(DateTime.Today);
 
         for (var i = 0; i < 7; i++)
         {
-            Place(Text(format.GetAbbreviatedDayName(first.AddDays(i).DayOfWeek), "WeekdayStyle"), 0, i);
+            var weekday = days[i].Date.ToDate().DayOfWeek;
+            Place(Text(format.GetAbbreviatedDayName(weekday), "WeekdayStyle"), 0, i);
         }
-        for (var i = 0; i < Weeks * 7; i++)
+        for (var i = 0; i < days.Length; i++)
         {
-            Place(Day(first.AddDays(i), today), 1 + i / 7, i % 7);
+            Place(Day(days[i], today), 1 + i / 7, i % 7);
         }
     }
 
-    private Border Day(DateOnly day, DateOnly today)
+    private Border Day(DayEvents events, DateOnly today)
     {
+        var day = events.Date.ToDate();
         var numberStyle = day == today ? "TodayNumberStyle"
             : day.Month == month.Month ? "DayNumberStyle" : "OtherMonthStyle";
         var number = Text(day.Day.ToString(CultureInfo.CurrentCulture), numberStyle);
@@ -84,23 +93,21 @@ public sealed partial class MonthView : UserControl
             Child = number,
         });
 
-        var start = day.ToDateTime(TimeOnly.MinValue);
-        var onDay = events
-            .Where(e => e.Start < start.AddDays(1) && (e.End > start || e.Start >= start))
-            .OrderByDescending(e => e.AllDay).ThenBy(e => e.Start).ToArray();
+        var onDay = events.Occurrences.Where(o => brushes.ContainsKey(o.CalendarId)).ToArray();
         // Keep the last line for the count when they do not all fit.
         var visible = onDay.Length <= linesPerDay ? onDay.Length : Math.Max(0, linesPerDay - 1);
         foreach (var item in onDay.Take(visible))
         {
-            var label = item.AllDay || item.Start < start
-                ? item.Title
-                : $"{item.Start.ToString("t", CultureInfo.CurrentCulture)} {item.Title}";
+            // The time is that of the start, so later days of the same event leave it out.
+            var label = item.Span is EventSpan.Timed timed && timed.Start.Date == events.Date
+                ? $"{timed.Start.ToTime().ToString("t", CultureInfo.CurrentCulture)} {item.Title}"
+                : item.Title;
             var text = Text(label, "EventTextStyle");
             ToolTipService.SetToolTip(text, label);
             lines.Children.Add(new Border
             {
                 Style = StyleFor("EventStyle"),
-                BorderBrush = item.Brush,
+                BorderBrush = brushes[item.CalendarId],
                 Child = text,
             });
         }

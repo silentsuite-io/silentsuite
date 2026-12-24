@@ -24,14 +24,13 @@
       </TitleBar.IconSource>
     </TitleBar>
 
-    <ListView
+    <ItemsControl
         x:Name="CalendarList"
         Grid.Row="1"
-        Margin="4,8"
+        Margin="16,8"
         AutomationProperties.Name="Calendars"
-        IsItemClickEnabled="False"
-        SelectionMode="None">
-      <ListView.ItemTemplate>
+        IsTabStop="False">
+      <ItemsControl.ItemTemplate>
         <DataTemplate x:DataType="local:CalendarItem">
           <CheckBox
               AutomationProperties.Name="{x:Bind Name}"
@@ -44,8 +43,8 @@
             </StackPanel>
           </CheckBox>
         </DataTemplate>
-      </ListView.ItemTemplate>
-    </ListView>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
 
     <Grid
         Grid.Row="1"

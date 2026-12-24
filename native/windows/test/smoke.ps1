@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-# Starts the app, checks through UI Automation that the synthetic month is on screen, uses the
+# Starts the app, checks through UI Automation that the core's made-up month is on screen, uses the
 # month buttons and a calendar check box, saves a screenshot per theme, and closes the window.
 param(
     [Parameter(Mandatory)] [string] $App,
@@ -30,8 +30,13 @@ function Get-Title {
     $window.FindFirst($descendants, $condition).Current.Name
 }
 
+function Get-Pattern($Element, $Pattern) {
+    try { $Element.GetCurrentPattern($Pattern) }
+    catch { throw "'$($Element.Current.Name)' ($($Element.Current.ClassName)) has no $($Pattern.ProgrammaticName)" }
+}
+
 function Invoke-Button([string] $Name) {
-    (Find $Name).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    Get-Pattern (Find $Name) ([Windows.Automation.InvokePattern]::Pattern) | ForEach-Object Invoke
 }
 
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -46,10 +51,10 @@ foreach ($theme in 'light', 'dark') {
         Wait-For 'the main window' { $process.Refresh(); $process.HasExited -or $process.MainWindowHandle -ne 0 } | Out-Null
         if ($process.HasExited) { throw "The app exited with code $($process.ExitCode)" }
         $window = $auto::FromHandle($process.MainWindowHandle)
-        $frame = $window.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)
+        $frame = Get-Pattern $window ([Windows.Automation.WindowPattern]::Pattern)
         $frame.SetWindowVisualState([Windows.Automation.WindowVisualState]::Maximized)
 
-        foreach ($name in 'Personal', 'Work', 'Familie', 'Ferien') {
+        foreach ($name in 'Personal', 'Familie', 'Team holidays', 'Lisbon') {
             Wait-For "'$name'" { Find $name } | Out-Null
         }
         Start-Sleep -Seconds 2 # Let the opening animations finish before the screenshot.
@@ -66,9 +71,9 @@ foreach ($theme in 'light', 'dark') {
         Invoke-Button 'Previous month'
         Wait-For 'the first month again' { (Get-Title) -eq $title } | Out-Null
 
-        $toggle = (Find 'Familie').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
+        $toggle = Get-Pattern (Find 'Familie') ([Windows.Automation.TogglePattern]::Pattern)
         $toggle.Toggle()
-        Wait-For 'the hidden calendar to leave the month' { -not (Find 'Ferien') } | Out-Null
+        Wait-For 'the hidden calendar to leave the month' { -not (Find 'Lisbon') } | Out-Null
 
         $frame.Close()
         if (-not $process.WaitForExit(15000)) { throw 'The app did not exit after its window closed' }

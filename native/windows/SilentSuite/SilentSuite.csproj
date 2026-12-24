@@ -35,6 +35,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Core\SilentSuite.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Content Include="Assets\SilentSuite.ico" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Assets\SilentSuite.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

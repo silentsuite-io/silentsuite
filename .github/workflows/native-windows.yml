@@ -5,12 +5,16 @@ on:
     paths:
       - native/windows/**
       - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-windows.yml
   push:
     branches: [main]
     paths:
       - native/windows/**
       - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-windows.yml
 
 permissions:
@@ -25,6 +29,8 @@ concurrency:
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
   DOTNET_NOLOGO: '1'
+  # The revision make-core.ps1 names.
+  BINDGEN_REVISION: b9c7a749336545753068aff0e454cefe392ae22d
 
 jobs:
   app:
@@ -39,8 +45,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - name: Reuse the C# bindings generator
+        id: bindgen
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/bindgen
+          key: uniffi-bindgen-cs-${{ runner.os }}-${{ env.BINDGEN_REVISION }}
+      - name: Build the C# bindings generator
+        if: steps.bindgen.outputs.cache-hit != 'true'
+        run: cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --rev $env:BINDGEN_REVISION --root "$env:RUNNER_TEMP/bindgen"
+      - name: Build the shared core and its bindings
+        run: |
+          $env:PATH = "$env:RUNNER_TEMP/bindgen/bin;$env:PATH"
+          ./make-core.ps1
       - name: Restore pinned packages
-        run: dotnet restore SilentSuite
+        run: |
+          dotnet restore SilentSuite
+          dotnet restore Core.Tests
+      - name: Test the boundary between C# and the core
+        run: dotnet run --project Core.Tests -c Release --no-restore
       - name: Build
         run: dotnet publish SilentSuite -c Release --no-restore -o "$env:RUNNER_TEMP/app"
       - name: Open the app and take screenshots

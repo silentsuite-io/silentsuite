@@ -1,15 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System.Globalization;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using SilentSuite.Core;
 
 namespace SilentSuite;
 
 public sealed partial class MainWindow : Window
 {
-    private readonly List<CalendarItem> calendars;
+    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
+
+    // The made-up account. It uses no network and keeps nothing.
+    private readonly CoreClient core = CoreClient.Fake(Today.ToCivil());
+    private CalendarItem[] calendars = [];
+    private DayEvents[] days = [];
     private DateOnly month;
+    private int latestRequest;
 
     public MainWindow()
     {
@@ -18,18 +26,62 @@ public sealed partial class MainWindow : Window
         SetTitleBar(AppTitleBar);
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "SilentSuite.ico"));
 
-        calendars = [.. SampleData.Calendars.Select(
-            c => new CalendarItem(c.Id, c.Name, CalendarColor.Brush(c.Color)))];
+        core.SetListener(new UiListener(DispatcherQueue, OnCoreChanged));
+        Closed += (_, _) =>
+        {
+            core.ClearListener();
+            core.Dispose();
+        };
+        LoadCalendars();
+        GoTo(Today);
+    }
+
+    private void OnCoreChanged(CoreChange change)
+    {
+        if (change == CoreChange.Calendars) LoadCalendars();
+        if (change == CoreChange.Events) LoadDays();
+    }
+
+    private async void LoadCalendars()
+    {
+        var hidden = calendars.Where(c => !c.IsShown).Select(c => c.Id).ToHashSet();
+        calendars = [.. (await core.Calendars()).Select(
+            c => new CalendarItem(c.Id, c.Name, CalendarColor.Brush(c.Color), !hidden.Contains(c.Id)))];
         CalendarList.ItemsSource = calendars;
-        GoTo(DateOnly.FromDateTime(DateTime.Today));
+        ShowMonth();
+    }
+
+    private async void LoadDays()
+    {
+        var request = ++latestRequest;
+        var answer = await core.Days(
+            MonthView.FirstDay(month).ToCivil(), MonthView.DayCount, SilentsuiteCoreMethods.DeviceZone());
+        // The user may have gone on to another month meanwhile.
+        if (request != latestRequest) return;
+        days = answer;
+        ShowMonth();
+    }
+
+    private void GoTo(DateOnly day)
+    {
+        month = new DateOnly(day.Year, day.Month, 1);
+        MonthTitle.Text = month.ToString("Y", CultureInfo.CurrentCulture);
+        LoadDays();
+    }
+
+    private void ShowMonth()
+    {
+        if (days.Length > 0)
+        {
+            Month.Show(month, days, calendars.Where(c => c.IsShown).ToDictionary(c => c.Id, c => c.Brush));
+        }
     }
 
     private void OnPrevious(object sender, RoutedEventArgs e) => GoTo(month.AddMonths(-1));
 
     private void OnNext(object sender, RoutedEventArgs e) => GoTo(month.AddMonths(1));
 
-    private void OnToday(object sender, RoutedEventArgs e) =>
-        GoTo(DateOnly.FromDateTime(DateTime.Today));
+    private void OnToday(object sender, RoutedEventArgs e) => GoTo(Today);
 
     private void OnCalendarToggled(object sender, RoutedEventArgs e)
     {
@@ -39,27 +91,18 @@ public sealed partial class MainWindow : Window
         item.IsShown = box.IsChecked == true;
         ShowMonth();
     }
-
-    private void GoTo(DateOnly day)
-    {
-        month = new DateOnly(day.Year, day.Month, 1);
-        MonthTitle.Text = month.ToString("Y", CultureInfo.CurrentCulture);
-        ShowMonth();
-    }
-
-    private void ShowMonth()
-    {
-        var shown = calendars.Where(c => c.IsShown).ToDictionary(c => c.Id, c => c.Brush);
-        Month.Show(month, [.. SampleData.EventsIn(month)
-            .Where(e => shown.ContainsKey(e.CalendarId))
-            .Select(e => new MonthEvent(e.Title, e.Start, e.End, e.AllDay, shown[e.CalendarId]))]);
-    }
 }
 
-internal sealed partial class CalendarItem(string id, string name, SolidColorBrush brush)
+internal sealed partial class CalendarItem(string id, string name, SolidColorBrush brush, bool isShown)
 {
     public string Id => id;
     public string Name => name;
     public SolidColorBrush Brush => brush;
-    public bool IsShown { get; set; } = true;
+    public bool IsShown { get; set; } = isShown;
+}
+
+// The core calls this on a thread of its own.
+internal sealed class UiListener(DispatcherQueue queue, Action<CoreChange> changed) : ChangeListener
+{
+    public void Changed(CoreChange change) => queue.TryEnqueue(() => changed(change));
 }
