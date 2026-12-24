@@ -13,10 +13,10 @@ target=${CARGO_TARGET_DIR:-target}
 library=$target/aarch64-apple-darwin/release/libsilentsuite_core.a
 cargo build --locked --release --target aarch64-apple-darwin
 cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
-  "$library" "$bindings" --swift-sources --headers --modulemap
+  "$library" "$bindings" --swift-sources --headers \
+  --modulemap --module-name SilentSuiteCoreFFI --modulemap-filename module.modulemap
 
 mkdir -p "$here/Core/include" "$here/SilentSuite/Generated"
 cp "$library" "$here/Core/"
-cp "$bindings/SilentSuiteCoreFFI.h" "$here/Core/include/"
-cp "$bindings/SilentSuiteCoreFFI.modulemap" "$here/Core/include/module.modulemap"
+cp "$bindings/SilentSuiteCoreFFI.h" "$bindings/module.modulemap" "$here/Core/include/"
 cp "$bindings/SilentSuiteCore.swift" "$here/SilentSuite/Generated/"
