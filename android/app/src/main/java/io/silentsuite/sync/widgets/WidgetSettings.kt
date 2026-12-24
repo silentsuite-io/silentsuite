@@ -76,8 +76,10 @@ object WidgetSettings {
         WidgetRefresh.schedule(context, replaceContentJob = true)
     }
 
-    internal fun hasPlacedWidgets(context: Context): Boolean {
+    internal fun placedWidgets(context: Context): List<Int> {
         val manager = AppWidgetManager.getInstance(context)
-        return providers(context).any { manager.getAppWidgetIds(it).isNotEmpty() }
+        return providers(context).flatMap { manager.getAppWidgetIds(it).toList() }
     }
+
+    internal fun hasPlacedWidgets(context: Context): Boolean = placedWidgets(context).isNotEmpty()
 }
