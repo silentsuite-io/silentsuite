@@ -156,6 +156,47 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(buttons("unconfirmed", in: app).count, 2)
     }
 
+    /// The core keeps a change without an answer until the user says what to do with it.
+    func testUnsavedChangeIsKept() {
+        let app = launchDemo()
+        let checkAgain = app.buttons["Check Again"]
+        create("unconfirmed conflict", in: app)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "did not answer", in: app)
+        app.sheets.buttons["Check Again"].click()
+        waitForProblem(containing: "changed elsewhere", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "unconfirmed conflict")
+        app.sheets.buttons["Cancel"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+
+        checkAgain.click()
+        let saveAsNew = app.windows.buttons["Save as New Event"].firstMatch
+        XCTAssertTrue(saveAsNew.waitForExistence(timeout: 5), app.debugDescription)
+        screenshot(app, "not-saved")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(saveAsNew.waitForNonExistence(timeout: 5), app.debugDescription)
+        checkAgain.click()
+        XCTAssertTrue(saveAsNew.waitForExistence(timeout: 5), app.debugDescription)
+        saveAsNew.click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, "unconfirmed conflict")
+        replaceTitle("Rescued", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(checkAgain.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(buttons("Rescued", in: app).count, 1)
+
+        create("unconfirmed conflict", in: app)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "did not answer", in: app)
+        app.buttons["Close"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        checkAgain.click()
+        choose("Discard", in: app)
+        XCTAssertTrue(checkAgain.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(event("unconfirmed conflict", in: app).exists)
+    }
+
     func testConflictShowsCurrentEvent() {
         let app = launchDemo()
         event("Zahnarzt Müller", in: app).click()

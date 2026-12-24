@@ -69,14 +69,6 @@ struct CalendarWindow: View {
         } message: { count in
             Text("Changes the server has not confirmed: \(count)")
         }
-        .alert(
-            "“\(state.notSaved ?? "")” was not saved",
-            isPresented: Binding(get: { state.notSaved != nil }, set: { if !$0 { state.notSaved = nil } })
-        ) {
-            Button("OK") {}
-        } message: {
-            Text("The server refused the change, or the event was changed elsewhere.")
-        }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
@@ -156,9 +148,8 @@ private struct AccessBar: View {
                 bar {
                     Text("Not confirmed by the server: \(model.unconfirmed.map(\.title).formatted())")
                         .lineLimit(1)
-                    Button("Check Again") {
-                        Task { await state.checkAgain(model.unconfirmed, model.client) }
-                    }
+                    Button("Check Again") { Task { await state.checkAgain(model) } }
+                        .disabled(state.isChecking)
                 }
             }
         }

@@ -13,13 +13,16 @@ struct EventEditor: View {
     @State private var form: EventForm?
     @State private var isBusy = false
     @State private var problem: Problem?
+    /// The change the core keeps for this editor. It is kept until the user has saved something
+    /// else instead, so closing the editor loses nothing.
+    @State private var keptSaveID: String?
     @State private var isAskingToSave = false
     @State private var isAskingToDelete = false
     @FocusState private var isTitleFocused: Bool
 
     private enum Problem: Equatable {
         case conflict
-        case refused
+        case refused(RefusalReason)
         /// The change may have been saved, so it must not be sent again as a new one.
         case unconfirmed(saveID: String)
         case other(String)
@@ -48,6 +51,14 @@ struct EventEditor: View {
                 isTitleFocused = true
             case .existing(let id):
                 await load(id)
+            case .unsaved(let saveID, var draft):
+                if !calendars.contains(where: { $0.id == draft.calendarId }) {
+                    guard let calendar = calendars.first else { return dismiss() }
+                    draft.calendarId = calendar.id
+                }
+                keptSaveID = saveID
+                form = EventForm(draft)
+                isTitleFocused = true
             }
         }
     }
@@ -108,7 +119,9 @@ struct EventEditor: View {
             Group {
                 switch problem {
                 case .conflict: Text("This event was changed elsewhere. Your change is not saved.")
-                case .refused: Text("The server refused this change. It is not saved.")
+                case .refused(.server): Text("The server refused this change. It is not saved.")
+                case .refused(.repeatDaysFixed):
+                    Text("These events cannot all move to another day. Move only this one, or change the days.")
                 case .unconfirmed: Text("The server did not answer. This change may be saved.")
                 case .other(let text): Text(text)
                 }
@@ -194,14 +207,27 @@ struct EventEditor: View {
             defer { isBusy = false }
             do {
                 switch try await change() {
-                case .saved: dismiss()
+                case .saved:
+                    await keep(nil)
+                    dismiss()
                 case .conflict: problem = .conflict
-                case .refused: problem = .refused
-                case .unconfirmed(let saveID): problem = .unconfirmed(saveID: saveID)
+                case .refused(let reason, _): problem = .refused(reason)
+                case .unconfirmed(let saveID):
+                    await keep(saveID)
+                    problem = .unconfirmed(saveID: saveID)
                 }
             } catch {
                 problem = ifThrown ?? .other(message(for: error))
             }
+        }
+    }
+
+    private func keep(_ saveID: String?) async {
+        let old = keptSaveID
+        keptSaveID = saveID
+        if let old, old != saveID {
+            // It fails if this was the change that is now saved: the core has forgotten that one.
+            try? await model.client.dismissSave(saveId: old)
         }
     }
 }

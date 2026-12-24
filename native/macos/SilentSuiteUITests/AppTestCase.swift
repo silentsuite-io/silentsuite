@@ -65,7 +65,7 @@ class AppTestCase: XCTestCase {
         let shown = app.windows.buttons[button].firstMatch
         XCTAssertTrue(shown.waitForExistence(timeout: 5), app.debugDescription)
         shown.click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
     }
 
     func signOut(_ app: XCUIApplication) {

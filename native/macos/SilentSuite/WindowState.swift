@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import Foundation
+import AppKit
 import Observation
 
 enum CalendarMode: CaseIterable {
@@ -17,6 +17,8 @@ enum CalendarMode: CaseIterable {
 enum EditorTarget: Hashable, Identifiable {
     case new(Date)
     case existing(occurrenceID: String)
+    /// A new event from a change that was not saved.
+    case unsaved(saveID: String, draft: EventDraft)
 
     var id: Self { self }
 }
@@ -32,8 +34,8 @@ final class WindowState {
     var isSigningInAgain = false
     /// Set while the user is asked about changes that signing out would delete.
     var changesLostBySignOut: Int32?
-    /// The title of a change that turned out not to be saved after its editor was closed.
-    var notSaved: String?
+    /// While changes without an answer are looked for on the server.
+    private(set) var isChecking = false
 
     private var calendar: SystemCalendar { .current }
 
@@ -74,14 +76,54 @@ final class WindowState {
 
     func isToday(_ day: Date) -> Bool { calendar.isDate(day, inSameDayAs: today) }
 
-    func checkAgain(_ saves: [UnconfirmedSave], _ client: CoreClient) async {
-        for save in saves {
-            switch try? await client.retrySave(saveId: save.saveId) {
-            case .conflict, .refused: notSaved = save.title
+    func checkAgain(_ model: AppModel) async {
+        isChecking = true
+        defer { isChecking = false }
+        for save in model.unconfirmed {
+            switch try? await model.client.retrySave(saveId: save.saveId) {
+            case .conflict, .refused:
+                if await isEditedInstead(save, model) { return }
             // Without an answer it stays in the list.
             case .saved, .unconfirmed, nil: break
             }
         }
+    }
+
+    /// Asks what to do with a change that was not saved. Unless the user discards it, or saves it as
+    /// a new event, the core keeps it.
+    private func isEditedInstead(_ save: UnconfirmedSave, _ model: AppModel) async -> Bool {
+        // Several of these can follow each other, which SwiftUI's alerts cannot do.
+        let alert = NSAlert()
+        alert.messageText = save.draft == nil
+            ? String(localized: "“\(save.title)” was not deleted")
+            : String(localized: "“\(save.title)” was not saved")
+        alert.informativeText = String(localized: "The server refused the change, or the event was changed elsewhere.")
+        let draft = model.canCreate ? save.draft : nil
+        if draft != nil { alert.addButton(withTitle: String(localized: "Save as New Event")) }
+        let cancel = alert.addButton(withTitle: String(localized: "Cancel"))
+        cancel.keyEquivalent = "\u{1b}"
+        let discard = alert.addButton(withTitle: String(localized: "Discard"))
+        discard.hasDestructiveAction = true
+
+        let answer: NSApplication.ModalResponse
+        if let window = NSApp.mainWindow {
+            answer = await alert.beginSheetModal(for: window)
+            // Makes room for the editor.
+            alert.window.orderOut(nil)
+        } else {
+            answer = alert.runModal()
+        }
+        let index = answer.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        guard alert.buttons.indices.contains(index) else { return false }
+        let chosen = alert.buttons[index]
+        if chosen == discard {
+            // It fails only if a sync has found the change on the server meanwhile.
+            try? await model.client.dismissSave(saveId: save.saveId)
+        } else if chosen != cancel, let draft {
+            editor = .unsaved(saveID: save.saveId, draft: draft)
+            return true
+        }
+        return false
     }
 
     func signOut(_ client: CoreClient, discardingChanges: Bool = false) async {

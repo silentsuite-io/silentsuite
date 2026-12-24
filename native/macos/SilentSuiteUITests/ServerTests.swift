@@ -3,7 +3,7 @@ import XCTest
 
 /// Signs in to the repo's own sync server, which test/run.mjs starts. Another client, with the web
 /// app's library, made the account and the event "First". It adds "Second" once this app has read
-/// the calendar.
+/// the calendar. At the end test/run.mjs looks for this app's changes with that client.
 final class ServerTests: AppTestCase {
     func testSignInAndSync() throws {
         let settings = ProcessInfo.processInfo.environment
@@ -29,28 +29,41 @@ final class ServerTests: AppTestCase {
 
         // Nobody asks for this sync. The core looks for changes every 30 seconds.
         XCTAssertTrue(event("Second", in: app).waitForExistence(timeout: 90), app.debugDescription)
-        screenshot(app, "server-month")
+
+        create("Third", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(event("Third", in: app).waitForExistence(timeout: 30), app.debugDescription)
 
         event("First", in: app).click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "First")
-        app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
+        replaceTitle("Changed", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+
+        event("Second", in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        app.buttons["Delete"].firstMatch.click()
+        choose("Delete Event", in: app)
+        XCTAssertTrue(event("Second", in: app).waitForNonExistence(timeout: 30), app.debugDescription)
+        screenshot(app, "server-month")
 
         // The session is not stored, so it ends with the app.
         app.terminate()
         app.launch()
         XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertFalse(event("First", in: app).exists)
+        XCTAssertFalse(event("Changed", in: app).exists)
 
         app.descendants(matching: .any)["Own server"].firstMatch.click()
         type(server, into: app.textFields["server"])
         type(user, into: username)
         type(password, into: app.secureTextFields["password"])
         app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(event("Second", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
         signOut(app)
         XCTAssertTrue(username.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertFalse(event("Second", in: app).exists)
+        XCTAssertFalse(event("Changed", in: app).exists)
     }
 }

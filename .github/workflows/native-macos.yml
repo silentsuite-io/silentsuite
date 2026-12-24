@@ -5,6 +5,7 @@ on:
     paths:
       - native/macos/**
       - native/core/**
+      - packages/core/src/utils/windows-zones.ts
       - desktop/test/fixtures/**
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
@@ -16,6 +17,7 @@ on:
     paths:
       - native/macos/**
       - native/core/**
+      - packages/core/src/utils/windows-zones.ts
       - desktop/test/fixtures/**
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch

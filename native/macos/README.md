@@ -1,8 +1,8 @@
 # SilentSuite for macOS
 
-A SwiftUI app on the shared core in `native/core`. It signs in to a server and shows its calendars.
-The core cannot save changes yet, and the session ends with the app. With the argument `--demo` the
-app shows a made-up account, where everything works in memory only.
+A SwiftUI app on the shared core in `native/core`. It signs in to a server, shows its calendars and
+changes events. The session ends with the app. With the argument `--demo` the app shows a made-up
+account, where everything works in memory only.
 
 - Minimum macOS: 15. It is the oldest version the app is tested on (GitHub's `macos-15`
   runner), and every Apple Silicon Mac can run it.

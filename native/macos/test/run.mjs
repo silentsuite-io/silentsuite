@@ -2,6 +2,7 @@
 // Runs a command that starts the UI tests, with the repo's own sync server beside it.
 //   node run.mjs <folder with the test certificates> <python with the server's packages> <command...>
 // The system must trust the certificates and know the host names, see native-macos.yml.
+import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -17,14 +18,16 @@ const [ca, python, command, ...commandArguments] = process.argv.slice(2)
 const work = mkdtempSync(path.join(tmpdir(), 'macos-app-'))
 const settings = {
   SS_FIXTURE_SERVER: SYNC_A,
+  SS_FIXTURE_WORK: work,
   SS_FIXTURE_USER: 'macos-app@example.test',
   SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
 }
 
 /** The other client: the library the web app uses, in a process of its own. */
 function otherClient(argument, input = '') {
-  execFileSync(process.execPath, [fileURLToPath(new URL('../../core/tests/second-client.mjs', import.meta.url)), argument], {
+  return execFileSync(process.execPath, [fileURLToPath(new URL('../../core/tests/second-client.mjs', import.meta.url)), argument], {
     input,
+    encoding: 'utf8',
     env: { ...process.env, ...settings, NODE_EXTRA_CA_CERTS: path.join(ca, 'ca.pem') },
   })
 }
@@ -56,6 +59,10 @@ try {
   const [status] = await once(tests, 'exit')
   clearInterval(watch)
   process.exitCode = status ?? 1
+  if (status === 0) {
+    const titles = JSON.parse(otherClient('show')).map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
+    assert.deepEqual(titles, ['Changed', 'Third'], 'the changes of the app are not on the server')
+  }
 } finally {
   await fixtures.stop()
 }
