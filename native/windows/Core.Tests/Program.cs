@@ -206,6 +206,30 @@ await Check("the session file keeps a session that only Windows can read", () =>
         catch (System.ComponentModel.Win32Exception)
         {
         }
+        True(store.IsUnreadable, "known as unreadable");
+
+        // A folder in the place of the new file, so that nothing can be written.
+        var blocked = Directory.CreateDirectory(Path.Combine(folder, "session.new"));
+        try
+        {
+            store.Save(secret);
+            throw new InvalidOperationException("a blocked file was written");
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+        True(store.IsNotStored && !store.IsUnreadable, "known as not stored");
+        blocked.Delete();
+        store.Save(secret);
+        True(!store.IsNotStored, "stored again");
+
+        // No folder, and one that cannot be made because a file has its name.
+        foreach (var nowhere in new[] { Path.Combine(folder, "missing"), Path.Combine(folder, "session") })
+        {
+            var none = new SilentSuite.SessionFile(nowhere);
+            True(none.Load() is null && !none.IsUnreadable, "nothing stored without a folder");
+            none.Delete();
+        }
         store.Delete();
         Equal(0, Directory.GetFiles(folder).Length);
     }

@@ -9,13 +9,15 @@ namespace SilentSuite;
 public sealed partial class MainWindow : Window
 {
     private readonly CoreClient core;
+    private readonly SessionFile? stored; // Null for the made-up account.
     private CalendarPage? calendar;
     private SessionState? session;
     private bool isClosed;
 
-    internal MainWindow(CoreClient core)
+    internal MainWindow(CoreClient core, SessionFile? stored = null)
     {
         this.core = core;
+        this.stored = stored;
         InitializeComponent();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -57,11 +59,11 @@ public sealed partial class MainWindow : Window
         if (session is SessionState.SignedOut)
         {
             calendar = null;
-            Body.Content = new SignInView(core);
+            Body.Content = new SignInView(core, isUnreadable: stored?.IsUnreadable == true);
             return;
         }
         calendar ??= new CalendarPage(core, SignInAgain);
-        calendar.SetSession(session);
+        calendar.SetSession(session, isStored: stored?.IsNotStored != true);
         Body.Content = calendar;
     }
 

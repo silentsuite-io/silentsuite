@@ -47,13 +47,15 @@ public sealed partial class CalendarPage : UserControl
 
     private bool IsEditing => EditorArea.Content is not null;
 
-    internal void SetSession(SessionState session)
+    internal void SetSession(SessionState session, bool isStored)
     {
         var (name, note) = session switch
         {
             SessionState.SignedIn { Access: AccountAccess.ReadOnly } s => (s.Username, "This account is read-only."),
             SessionState.SignedIn { Access: AccountAccess.Unconfirmed } s =>
                 (s.Username, "Access is not confirmed yet. Changes are off."),
+            SessionState.SignedIn s when !isStored =>
+                (s.Username, "Windows could not store your session. Sign in again at the next start."),
             SessionState.SignedIn s => (s.Username, null),
             SessionState.Ended s => (s.Username, "Your session ended. Sign in to sync and make changes."),
             _ => ("", (string?)null),
@@ -62,6 +64,7 @@ public sealed partial class CalendarPage : UserControl
         AutomationProperties.SetName(AccountButton, name);
         ToolTipService.SetToolTip(AccountButton, name);
         AccountNote.Message = note;
+        AccountNote.IsClosable = session is SessionState.SignedIn { Access: AccountAccess.ReadWrite };
         var isWaiting = session is SessionState.SignedIn { Access: AccountAccess.Unconfirmed };
         if (!isWaiting)
         {

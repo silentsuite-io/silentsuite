@@ -18,7 +18,7 @@ internal static class Messages
             $"Too many attempts. Try again in {Math.Max(1, (seconds + 59) / 60)} min.",
         CoreException.TooManyAttempts => "Too many attempts. Try again later.",
         CoreException.SessionStillStored =>
-            "You are still signed in. Windows could not remove the session, and the server cannot be reached. Try again.",
+            "You are still signed in. Windows could not remove the session. Try again.",
         CoreException.NoSignInWaiting => "That took too long. Sign in again.",
         CoreException.InvalidServer => "Check the address. It starts with https://.",
         CoreException.ServerUnreachable => "The server cannot be reached.",

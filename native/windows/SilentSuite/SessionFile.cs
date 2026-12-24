@@ -14,14 +14,35 @@ internal sealed class SessionFile(string folder) : SecretStore
 
     private readonly string file = Path.Combine(folder, "session");
     private readonly string next = Path.Combine(folder, "session.new");
+    private volatile bool isUnreadable;
+    private volatile bool isNotStored;
+
+    // For the user, whom the core does not tell why the app starts signed out or will do so next time.
+    public bool IsUnreadable => isUnreadable;
+    public bool IsNotStored => isNotStored;
 
     // Null if there is none. Throws if there is one that Windows cannot decrypt, for example after an
     // administrator has reset the password.
-    public byte[]? Load() => File.Exists(file) ? Convert(File.ReadAllBytes(file), CryptUnprotectData) : null;
+    public byte[]? Load()
+    {
+        isUnreadable = true;
+        byte[]? secret = null;
+        try
+        {
+            secret = Convert(File.ReadAllBytes(file), CryptUnprotectData);
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+        }
+        isUnreadable = false;
+        return secret;
+    }
 
     // Replaced in one step: a crash leaves the old session or the new one.
     public void Save(byte[] secret)
     {
+        isUnreadable = false;
+        isNotStored = true;
         Directory.CreateDirectory(folder);
         using (var stream = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None))
         {
@@ -29,12 +50,21 @@ internal sealed class SessionFile(string folder) : SecretStore
             stream.Flush(flushToDisk: true);
         }
         File.Move(next, file, overwrite: true);
+        isNotStored = false;
     }
 
     public void Delete()
     {
-        File.Delete(next);
-        File.Delete(file);
+        isUnreadable = isNotStored = false;
+        try
+        {
+            File.Delete(file);
+            File.Delete(next);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            // Without the folder there is no session. Signing out must work then too.
+        }
     }
 
     private static byte[] Convert(byte[] data, Conversion conversion)

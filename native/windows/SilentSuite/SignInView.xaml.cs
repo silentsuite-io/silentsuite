@@ -15,12 +15,15 @@ public sealed partial class SignInView : UserControl
     private TwoFactorMethod method = TwoFactorMethod.AuthenticatorCode;
 
     // With `ended`, signs in again to a session that ended. `cancel` goes back to its calendar.
-    internal SignInView(CoreClient core, SessionState.Ended? ended = null, Action? cancel = null)
+    internal SignInView(
+        CoreClient core, SessionState.Ended? ended = null, Action? cancel = null, bool isUnreadable = false)
     {
         this.core = core;
         this.cancel = cancel;
         InitializeComponent();
         CancelButton.Visibility = VisibleIf(cancel is not null);
+        Problem.Message = "Your session could not be read. Sign in again.";
+        Problem.IsOpen = isUnreadable;
         if (ended is not null)
         {
             NameField.Text = ended.Username;

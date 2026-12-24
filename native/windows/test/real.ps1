@@ -51,10 +51,14 @@ function Save-As([string] $Title, [string] $Which) {
     if ($Which) { Invoke-Element (Wait-Name $Which $types::MenuItem) }
 }
 
-function Exit-Account {
+function Send-SignOut {
     (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
     Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
     Invoke-Element (Wait-Name 'Sign out' $types::Button)
+}
+
+function Exit-Account {
+    Send-SignOut
     Wait-Id 'NameField' | Out-Null
 }
 
@@ -226,8 +230,68 @@ Check 'signing in for this time only' {
 }
 
 Set-Content "$folder/session" 'damaged'
-Check 'a damaged session file asks for a sign-in' {
+$notRead = 'Your session could not be read. Sign in again.'
+Check 'a session that cannot be read, and one that cannot be stored' {
+    Wait-Name $notRead | Out-Null
     Assert (-not (Find-Id 'NewButton')) 'no calendar before the sign-in'
+    Save-Screenshot 'session-not-read'
+
+    # A folder in the place of the new file, so that nothing can be written.
+    New-Item -ItemType Directory "$folder/session.new" | Out-Null
+    Set-Server
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[3]
+    Wait-Event 'Kept' | Out-Null
+    Wait-Name 'Windows could not store your session. Sign in again at the next start.' | Out-Null
+    Assert ((Wait-Id 'NewButton').Current.IsEnabled) 'changes are possible'
+    Save-Screenshot 'session-not-stored'
+    Remove-Item "$folder/session.new"
+}
+
+Check 'the next sign-in stores the session again' {
+    Set-Server
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[4]
+    Wait-Event 'Kept' | Out-Null
+    Assert-Disk 'session'
+}
+
+# While another program has the file open like this, it can be read but not deleted.
+function Lock-Session { [IO.File]::Open("$folder/session", 'Open', 'Read', 'Read') }
+
+$ready = { Wait-Event 'Kept' | Out-Null }
+Check 'signing out with a session that cannot be deleted' {
+    $held = Lock-Session
+    try { Exit-Account } finally { $held.Dispose() }
+    Assert (-not (Find-Name $notRead)) 'nothing about reading'
+    Assert-Disk 'session'
+}
+
+$ready = { Wait-For 'the sign-in' { (Find-Id 'NameField') -or (Find-Id 'SignInButton') } | Out-Null }
+Check 'the session that was left cannot be used' {
+    Assert (-not (Get-Events 'Kept')) 'no events'
+    Save-Screenshot 'session-left'
+}
+
+Remove-Item "$folder/session"
+$ready = { Wait-Id 'NameField' | Out-Null }
+Check 'signing out with neither the session deleted nor the server there' {
+    Set-Server
+    Send-Password $env:SS_FIXTURE_PASSWORD
+    Send-RecoveryCode $script:codes[5]
+    Wait-Event 'Kept' | Out-Null
+    $held = Lock-Session
+    try {
+        # The last use of the server.
+        Get-NetTCPConnection -LocalPort 8445 -State Listen | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }
+        Send-SignOut
+        Wait-Name 'You are still signed in. Windows could not remove the session. Try again.' | Out-Null
+        Assert ([bool](Get-Events 'Kept')) 'the calendar is still there'
+        Save-Screenshot 'session-not-deleted'
+    }
+    finally { $held.Dispose() }
+    Exit-Account
+    Assert-Disk
 }
 
 if ($script:failed) { throw "$($script:failed) checks failed" }

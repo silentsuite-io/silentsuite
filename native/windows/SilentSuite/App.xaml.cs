@@ -14,21 +14,25 @@ public partial class App : Application
     {
         // The core's made-up account, for looking at the screens and testing them.
         var demo = Environment.GetCommandLineArgs().Contains("--demo");
-        var main = new MainWindow(demo ? CoreClient.Fake(Dates.Today.ToCivil()) : Open());
+        var main = demo ? new MainWindow(CoreClient.Fake(Dates.Today.ToCivil())) : Open();
         var queue = main.DispatcherQueue;
         if (!demo) SingleInstance.OnSecondStart(() => queue.TryEnqueue(main.BringForward));
         main.Activate();
         window = main;
     }
 
-    private static CoreClient Open()
+    private static MainWindow Open()
     {
         // Local, not roaming. The Bridge uses the folder "SilentSuite".
         var folder = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SilentSuite Desktop");
         try
         {
-            if (SingleInstance.Claim(folder)) return CoreClient.Open(folder, new SessionFile(folder));
+            if (SingleInstance.Claim(folder))
+            {
+                var stored = new SessionFile(folder);
+                return new MainWindow(CoreClient.Open(folder, stored), stored);
+            }
             Environment.Exit(0);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or CoreException)
