@@ -654,7 +654,7 @@ Do not copy the browser address-bar URL from the temporary sign-in page into Thu
 2. Confirm the dashboard shows your configured account and a recent successful sync. If the sync log shows an error, fix that first.
 3. In Thunderbird, use the full account URL from the dashboard: `http://127.0.0.1:37358/your@email.com/`.
 4. Use your SilentSuite account email as the username and your Bridge DAV password as the password.
-5. If discovery still returns nothing, copy the dashboard sync log plus `%LOCALAPPDATA%\silentsuite\silentsuite-bridge\bridge.log` into a support report. Do not include passwords or session tokens.
+5. If discovery still returns nothing, choose **Report a problem or request a feature** at the bottom of the dashboard. See [Reporting a Problem](../reporting-a-problem.md). Do not include passwords or session tokens.
 
 ### No tray icon
 
