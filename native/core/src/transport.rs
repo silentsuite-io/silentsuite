@@ -238,14 +238,22 @@ impl Session {
         self.unanswered.get()
     }
 
-    /// Ends the session on the server as well, as far as it can be reached.
-    pub(crate) fn log_out(&self) {
+    /// Ends the session on the server as well. False if the server did not say that it is over.
+    pub(crate) fn log_out(&self) -> bool {
         let tokens = self.tokens.borrow().clone();
         let authorization = match tokens.grant {
             Some(grant) => format!("Refresh {grant}"),
             None => format!("Token {}", tokens.access),
         };
-        let _ = self.post("authentication/logout/", authorization);
+        let answer = self.post("authentication/logout/", authorization);
+        // With 401 it was over before.
+        matches!(
+            answer,
+            Ok(Answer {
+                status: 200..=299 | 401,
+                ..
+            })
+        )
     }
 
     fn post(&self, path: &str, authorization: String) -> Result<Answer, NoAnswer> {

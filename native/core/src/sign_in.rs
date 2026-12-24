@@ -32,6 +32,7 @@ const LOGIN: &str = "authentication/login/";
 const VERIFY: &str = "authentication/mfa/verify/";
 
 /// Everything needed to open the account again. All of it is secret.
+#[derive(Clone)]
 pub(crate) struct SignedIn {
     pub(crate) server: Server,
     /// As the server spells it, which can differ from what the user typed.
@@ -41,7 +42,48 @@ pub(crate) struct SignedIn {
     pub(crate) tokens: Tokens,
 }
 
+/// A [`SignedIn`] in the app's secret store.
+#[derive(Serialize, Deserialize)]
+struct Secret {
+    version: u8,
+    server: String,
+    username: String,
+    account: String,
+    access: String,
+    grant: Option<String>,
+}
+
+const SECRET_VERSION: u8 = 1;
+
 impl SignedIn {
+    pub(crate) fn to_secret(&self) -> Vec<u8> {
+        rmp_serde::to_vec_named(&Secret {
+            version: SECRET_VERSION,
+            server: self.server.url.to_string(),
+            username: self.username.clone(),
+            account: self.account.clone(),
+            access: self.tokens.access.clone(),
+            grant: self.tokens.grant.clone(),
+        })
+        .expect("strings can be encoded")
+    }
+
+    pub(crate) fn from_secret(secret: &[u8]) -> Option<Self> {
+        let secret: Secret = decode(secret)?;
+        if secret.version != SECRET_VERSION {
+            return None;
+        }
+        Some(Self {
+            server: Server::parse(&secret.server, false).ok()?,
+            username: secret.username,
+            account: secret.account,
+            tokens: Tokens {
+                access: secret.access,
+                grant: secret.grant,
+            },
+        })
+    }
+
     /// `store` keeps renewed tokens.
     pub(crate) fn open(
         &self,

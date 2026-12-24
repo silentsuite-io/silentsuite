@@ -154,12 +154,18 @@ pub enum ServerChoice {
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum SessionState {
+    /// The stored session is being read, which can wait for the user to unlock something. The
+    /// listener hears `Session` when it is over.
+    Opening,
     SignedOut,
     SignedIn {
         username: String,
         server_url: String,
         hosted: bool,
         access: AccountAccess,
+        /// Whether the session is still there when the app starts again. If the user asked for
+        /// that and this is false, the `SecretStore` did not take it.
+        remembered: bool,
     },
     /// The server no longer accepts this session. What is on this device can be read; sign in
     /// again to sync and to make changes.
@@ -228,6 +234,12 @@ pub struct UnconfirmedSave {
     pub title: String,
     /// What the user typed. `None` if the event or an occurrence was deleted.
     pub draft: Option<EventDraft>,
+    /// What was changed or deleted, for `event_details`, which says `NotFound` if it is gone by now.
+    /// `None` for a new event.
+    pub occurrence_id: Option<String>,
+    /// As the app passed it, and `AllOccurrences` for a new event. With `ThisOccurrence` the draft
+    /// still has the repeat rule of the series, so a new event made from it needs `Never`.
+    pub scope: EditScope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -291,6 +303,9 @@ pub enum CoreError {
     WaitingChanges {
         count: i32,
     },
+    /// The user is still signed in: the `SecretStore` did not delete the session, and the server
+    /// could not be asked to end it. One of the two is enough, so trying again can help.
+    SessionStillStored,
     InvalidInput {
         detail: String,
     },
@@ -309,3 +324,24 @@ impl std::fmt::Display for CoreError {
 }
 
 impl std::error::Error for CoreError {}
+
+/// The only thing a [`SecretStore`](crate::SecretStore) can say went wrong. Whatever else it throws
+/// counts as this, and its text is dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Error)]
+pub enum SecretStoreError {
+    Failed,
+}
+
+impl std::fmt::Display for SecretStoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for SecretStoreError {}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for SecretStoreError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Failed
+    }
+}

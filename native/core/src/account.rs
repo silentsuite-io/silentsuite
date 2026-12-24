@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use etebase::error::Error as SdkError;
@@ -20,11 +21,11 @@ use crate::event::edit::{self, Edited, Stamp};
 use crate::event::Event;
 use crate::pins::{self, Pins};
 use crate::server::Server;
-use crate::sign_in::SignIn;
-use crate::transport::{Http, Session};
+use crate::sign_in::{SignIn, SignedIn};
+use crate::transport::{Http, Session, Tokens};
 use crate::types::*;
 use crate::view::{read_id, CalendarView, SharedView, StoredEvent, View};
-use crate::{contained, lock, Result, ACCOUNT_CHANGES};
+use crate::{contained, lock, Result, SecretStore, ACCOUNT_CHANGES};
 
 const CALENDAR: &str = "etebase.vevent";
 /// In the content of a calendar that the web app fills with the birthdays of the contacts.
@@ -37,9 +38,14 @@ const MOST_COLLECTION_PAGES: usize = 1000;
 pub(crate) struct RealAccount {
     http: Rc<dyn Http>,
     data_folder: PathBuf,
+    secrets: Arc<dyn SecretStore>,
+    /// Whether something may be in `secrets`.
+    stored: bool,
     view: SharedView,
     changes: Sender<CoreChange>,
     signing_in: SignIn,
+    /// What the user chose for the sign-in under way.
+    remember: bool,
     open: Option<Open>,
 }
 
@@ -77,9 +83,8 @@ struct Change {
     items: Vec<Item>,
     /// The revision each item is based on. `None` for a new one.
     bases: Vec<Option<String>>,
-    title: String,
-    /// `None` for a deletion.
-    draft: Option<EventDraft>,
+    /// For the app. It gets its `save_id` when no answer came.
+    shown: UnconfirmedSave,
 }
 
 /// What the server made of a change.
@@ -123,6 +128,7 @@ impl RealAccount {
     pub(crate) fn new(
         http: Rc<dyn Http>,
         data_folder: PathBuf,
+        secrets: Arc<dyn SecretStore>,
         view: SharedView,
         changes: Sender<CoreChange>,
     ) -> Result<Self> {
@@ -131,10 +137,26 @@ impl RealAccount {
             signing_in: SignIn::new(http.clone()),
             http,
             data_folder,
+            secrets,
+            stored: false,
             view,
             changes,
+            remember: false,
             open: None,
         })
+    }
+
+    /// Goes on with the session from the last time, if there is one.
+    pub(crate) fn load(&mut self) {
+        let secret = self.secrets.load();
+        self.stored = secret != Ok(None);
+        let signed_in = secret.ok().flatten();
+        let signed_in = signed_in.and_then(|secret| SignedIn::from_secret(&secret));
+        let opened = signed_in.map(|signed_in| contained(|| self.begin(&signed_in, true)));
+        if !matches!(opened, Some(Some(Ok(())))) {
+            lock(&self.view).session = SessionState::SignedOut;
+        }
+        self.tell(ACCOUNT_CHANGES);
     }
 
     pub(crate) fn sign_in(
@@ -142,6 +164,7 @@ impl RealAccount {
         server: &ServerChoice,
         username: &str,
         password: String,
+        remember: bool,
     ) -> Result<SignInStep> {
         self.signing_in.cancel();
         if matches!(lock(&self.view).session, SessionState::SignedIn { .. }) {
@@ -152,6 +175,7 @@ impl RealAccount {
         if username.is_empty() || password.is_empty() {
             return Err(CoreError::WrongCredentials);
         }
+        self.remember = remember;
         let step = self
             .signing_in
             .start(server, username.to_owned(), password)?;
@@ -168,8 +192,37 @@ impl RealAccount {
 
     fn open(&mut self) -> Result<()> {
         let signed_in = self.signing_in.take().ok_or(CoreError::NoSignInWaiting)?;
-        // The session is not stored yet, so it ends with the app.
-        let (account, session) = signed_in.open(self.http.clone(), Box::new(|_| {}))?;
+        self.begin(&signed_in, self.remember)?;
+        if self.remember {
+            self.stored = true;
+            if self.secrets.save(signed_in.to_secret()).is_err() {
+                if let SessionState::SignedIn { remembered, .. } = &mut lock(&self.view).session {
+                    *remembered = false;
+                }
+            }
+        } else {
+            self.stored = self.secrets.delete().is_err();
+        }
+        self.tell(ACCOUNT_CHANGES);
+        Ok(())
+    }
+
+    fn begin(&mut self, signed_in: &SignedIn, remember: bool) -> Result<()> {
+        let store: Box<dyn Fn(&Tokens)> = if remember {
+            let (secrets, before) = (self.secrets.clone(), signed_in.clone());
+            Box::new(move |tokens| {
+                let renewed = SignedIn {
+                    tokens: tokens.clone(),
+                    ..before.clone()
+                };
+                // The server takes the old tokens no more, so this session goes on in any case. If
+                // the new ones are not stored, the user signs in again at the next start.
+                let _ = secrets.save(renewed.to_secret());
+            })
+        } else {
+            Box::new(|_| {})
+        };
+        let (account, session) = signed_in.open(self.http.clone(), store)?;
         let server = &signed_in.server;
         let identity = account
             .invitation_manager()
@@ -201,6 +254,7 @@ impl RealAccount {
                 } else {
                     AccountAccess::ReadWrite
                 },
+                remembered: remember,
             },
             ..View::default()
         };
@@ -219,11 +273,11 @@ impl RealAccount {
         });
         self.show_unconfirmed();
         lock(&self.view).sync.phase = SyncPhase::Syncing;
-        self.tell(ACCOUNT_CHANGES);
         Ok(())
     }
 
-    /// Only the key pins stay on this device.
+    /// Only the key pins stay on this device. The user must not believe to be signed out while a
+    /// session that still works is stored.
     pub(crate) fn sign_out(&mut self, discard_waiting_changes: bool) -> Result<()> {
         if let Some(open) = &self.open {
             if !open.unconfirmed.is_empty() && !discard_waiting_changes {
@@ -233,11 +287,24 @@ impl RealAccount {
             }
         }
         self.signing_in.cancel();
+        let Some(open) = &self.open else {
+            return Ok(());
+        };
+        let mut logged_out = false;
+        if self.stored {
+            self.stored = self.secrets.delete().is_err();
+            if self.stored {
+                logged_out = open.session.log_out();
+                if !logged_out {
+                    return Err(CoreError::SessionStillStored);
+                }
+            }
+        }
         let open = self.open.take();
         *lock(&self.view) = View::default();
         self.tell(ACCOUNT_CHANGES);
         // Last, because the server may take long to answer or not be there.
-        if let Some(open) = open {
+        if let Some(open) = open.filter(|_| !logged_out) {
             open.session.log_out();
         }
         Ok(())
@@ -252,8 +319,13 @@ impl RealAccount {
             calendar: draft.calendar_id.clone(),
             items: vec![item],
             bases: vec![None],
-            title: draft.title.clone(),
-            draft: Some(draft.clone()),
+            shown: UnconfirmedSave {
+                save_id: String::new(),
+                title: draft.title.clone(),
+                draft: Some(draft.clone()),
+                occurrence_id: None,
+                scope: EditScope::AllOccurrences,
+            },
         })
     }
 
@@ -291,8 +363,13 @@ impl RealAccount {
             calendar: calendar.to_owned(),
             items: vec![item],
             bases: vec![Some(revision.to_owned())],
-            title: draft.title.clone(),
-            draft: Some(draft.clone()),
+            shown: UnconfirmedSave {
+                save_id: String::new(),
+                title: draft.title.clone(),
+                draft: Some(draft.clone()),
+                occurrence_id: Some(occurrence_id.to_owned()),
+                scope,
+            },
         };
         if let Some(separate) = separate {
             let own = self.opened()?.new_item(calendar, &separate)?;
@@ -329,8 +406,13 @@ impl RealAccount {
             calendar: calendar.to_owned(),
             items: vec![item],
             bases: vec![Some(revision.to_owned())],
-            title: title?,
-            draft: None,
+            shown: UnconfirmedSave {
+                save_id: String::new(),
+                title: title?,
+                draft: None,
+                occurrence_id: Some(occurrence_id.to_owned()),
+                scope,
+            },
         })
     }
 
@@ -394,7 +476,7 @@ impl RealAccount {
         self.open.as_ref().ok_or(CoreError::NotSignedIn)
     }
 
-    fn save(&mut self, change: Change) -> Result<SaveResult> {
+    fn save(&mut self, mut change: Change) -> Result<SaveResult> {
         let sent = self.opened()?.send(&change);
         let sent = sent.map_err(|failure| self.report(&failure))?;
         let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
@@ -415,6 +497,7 @@ impl RealAccount {
             Sent::Unanswered => {
                 let save_id = format!("save-{}", open.next_save);
                 open.next_save += 1;
+                change.shown.save_id.clone_from(&save_id);
                 open.unconfirmed.insert(save_id.clone(), change);
                 // The next sync may find it.
                 open.due = Some(Instant::now());
@@ -454,12 +537,8 @@ impl RealAccount {
         view.sync.waiting_changes = count(&open.unconfirmed);
         view.unconfirmed = open
             .unconfirmed
-            .iter()
-            .map(|(save_id, change)| UnconfirmedSave {
-                save_id: save_id.clone(),
-                title: change.title.clone(),
-                draft: change.draft.clone(),
-            })
+            .values()
+            .map(|change| change.shown.clone())
             .collect();
     }
 
@@ -1061,16 +1140,33 @@ mod tests {
         }
     }
 
+    struct NoStore;
+
+    impl SecretStore for NoStore {
+        fn load(&self) -> std::result::Result<Option<Vec<u8>>, SecretStoreError> {
+            Ok(None)
+        }
+
+        fn save(&self, _: Vec<u8>) -> std::result::Result<(), SecretStoreError> {
+            Err(SecretStoreError::Failed)
+        }
+
+        fn delete(&self) -> std::result::Result<(), SecretStoreError> {
+            Ok(())
+        }
+    }
+
     fn signed_in(lists: impl IntoIterator<Item = Reply>) -> RealAccount {
         let http = Script::new([challenge(&SALT), login()].into_iter().chain(lists));
         // Nothing is written there, because no list has a key to keep.
         let folder = std::env::temp_dir().join("silentsuite-core-account");
         let (changes, _) = mpsc::channel();
-        let mut account = RealAccount::new(http, folder, SharedView::default(), changes).unwrap();
+        let view = SharedView::default();
+        let mut account = RealAccount::new(http, folder, Arc::new(NoStore), view, changes).unwrap();
         let server = ServerChoice::SelfHosted {
             url: "https://sync.example.com".to_owned(),
         };
-        let step = account.sign_in(&server, "ada", PASSWORD.clone());
+        let step = account.sign_in(&server, "ada", PASSWORD.clone(), false);
         assert_eq!(step, Ok(SignInStep::Done));
         account
     }
@@ -1086,8 +1182,13 @@ mod tests {
             calendar: "calendar".to_owned(),
             items: Vec::new(),
             bases: Vec::new(),
-            title: "Waiting".to_owned(),
-            draft: None,
+            shown: UnconfirmedSave {
+                save_id: "save-1".to_owned(),
+                title: "Waiting".to_owned(),
+                draft: None,
+                occurrence_id: None,
+                scope: EditScope::AllOccurrences,
+            },
         };
         let open = account.open.as_mut().unwrap();
         open.unconfirmed.insert("save-1".to_owned(), waiting);
