@@ -8,18 +8,18 @@ final class MonthTests: XCTestCase {
         let app = launch()
         let title = app.windows.firstMatch.title
 
-        for name in ["Personal", "Work", "Family"] {
+        for name in ["Personal", "Work", "Familie", "Team holidays"] {
             XCTAssertTrue(app.checkBoxes[name].exists, app.debugDescription)
         }
-        XCTAssertTrue(event("Dentist", in: app).exists, app.debugDescription)
-        XCTAssertTrue(event("Weekend away", in: app).exists, app.debugDescription)
+        XCTAssertTrue(event("Zahnarzt Müller", in: app).exists, app.debugDescription)
+        XCTAssertTrue(event("Lisbon", in: app).exists, app.debugDescription)
         screenshot(app, "month-light")
 
         app.checkBoxes["Personal"].click()
-        XCTAssertTrue(event("Dentist", in: app).waitForNonExistence(timeout: 5))
-        XCTAssertTrue(event("Weekend away", in: app).exists)
+        XCTAssertTrue(event("Zahnarzt Müller", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(event("Lisbon", in: app).exists)
         app.checkBoxes["Personal"].click()
-        XCTAssertTrue(event("Dentist", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(event("Zahnarzt Müller", in: app).waitForExistence(timeout: 5))
 
         app.typeKey(.rightArrow, modifierFlags: .command)
         XCTAssertNotEqual(app.windows.firstMatch.title, title)
@@ -36,7 +36,7 @@ final class MonthTests: XCTestCase {
     private func launch() -> XCUIApplication {
         let app = XCUIApplication()
         app.launch()
-        XCTAssertTrue(event("Team meeting", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
         return app
     }
 

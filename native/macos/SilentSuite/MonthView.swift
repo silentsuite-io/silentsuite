@@ -4,16 +4,14 @@ import SwiftUI
 struct MonthView: View {
     let month: Date
     let today: Date
-    let source: any CalendarSource
+    let model: CalendarModel
     let hidden: Set<String>
 
-    private let calendar = Calendar.current
+    private let calendar = SystemCalendar.current
 
     var body: some View {
         let days = visibleDays
-        let range = DateInterval(start: days[0], end: calendar.date(byAdding: .day, value: 1, to: days.last!)!)
-        let occurrences = source.occurrences(in: range).filter { !hidden.contains($0.calendarID) }
-        let calendars = Dictionary(uniqueKeysWithValues: source.calendars.map { ($0.id, $0) })
+        let calendars = Dictionary(uniqueKeysWithValues: model.calendars.map { ($0.id, $0) })
 
         VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -36,13 +34,22 @@ struct MonthView: View {
                             day: day,
                             isInMonth: calendar.isDate(day, equalTo: month, toGranularity: .month),
                             isToday: calendar.isDate(day, inSameDayAs: today),
-                            occurrences: occurrences.filter { overlaps($0, day: day) },
+                            occurrences: (model.occurrences[CivilDate(day)] ?? []).filter { !hidden.contains($0.calendarId) },
                             calendars: calendars,
                             height: height
                         )
                     }
                 }
             }
+        }
+        .overlay {
+            if model.failed {
+                ContentUnavailableView("Could Not Load the Calendar", systemImage: "exclamationmark.triangle")
+                    .background()
+            }
+        }
+        .task(id: days) {
+            await model.load(firstDay: CivilDate(days[0]), dayCount: days.count)
         }
     }
 
@@ -63,12 +70,6 @@ struct MonthView: View {
         let first = calendar.firstWeekday - 1
         return Array(names[first...] + names[..<first])
     }
-
-    private func overlaps(_ occurrence: Occurrence, day: Date) -> Bool {
-        let next = calendar.date(byAdding: .day, value: 1, to: day)!
-        // An event without a duration still belongs to the day it starts on.
-        return occurrence.start < next && (occurrence.end > day || occurrence.start >= day)
-    }
 }
 
 private struct DayCell: View {
@@ -76,7 +77,7 @@ private struct DayCell: View {
     let isInMonth: Bool
     let isToday: Bool
     let occurrences: [Occurrence]
-    let calendars: [String: CalendarInfo]
+    let calendars: [String: Calendar]
     let height: CGFloat
 
     private static let rowHeight: CGFloat = 18
@@ -90,11 +91,11 @@ private struct DayCell: View {
                 .fontWeight(isToday ? .semibold : .regular)
                 .foregroundStyle(isToday ? AnyShapeStyle(.white) : AnyShapeStyle(isInMonth ? .primary : .tertiary))
                 .frame(minWidth: 24, minHeight: 24)
-                .background(isToday ? Color(rgb: 0x047857) : .clear, in: .circle)
+                .background(isToday ? Color(hex: "#047857") : .clear, in: .circle)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(4)
                 .accessibilityHidden(true)
-            ForEach(occurrences.prefix(shown)) { occurrence in
+            ForEach(occurrences.prefix(shown), id: \.id) { occurrence in
                 row(occurrence)
             }
             if shown < occurrences.count {
@@ -114,9 +115,10 @@ private struct DayCell: View {
     }
 
     private func row(_ occurrence: Occurrence) -> some View {
-        let info = calendars[occurrence.calendarID]
-        let color = info.map { Color(rgb: $0.color) } ?? .secondary
-        let time = occurrence.isAllDay ? nil : occurrence.start.formatted(date: .omitted, time: .shortened)
+        let info = calendars[occurrence.calendarId]
+        let color = info.map { Color(hex: $0.color) } ?? .secondary
+        let isAllDay = if case .allDay = occurrence.span { true } else { false }
+        let time = startTime(of: occurrence)
         return HStack(spacing: 4) {
             Circle().fill(color).frame(width: 7, height: 7)
             // The time shows only where the whole title fits beside it.
@@ -135,11 +137,17 @@ private struct DayCell: View {
         .font(.caption)
         .padding(.horizontal, 4)
         .frame(height: Self.rowHeight - 2)
-        .background(occurrence.isAllDay ? color.opacity(0.2) : .clear, in: .rect(cornerRadius: 4))
+        .background(isAllDay ? color.opacity(0.2) : .clear, in: .rect(cornerRadius: 4))
         .padding(.horizontal, 4)
         .padding(.bottom, 2)
         .opacity(isInMonth ? 1 : 0.5)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([occurrence.title, time, info?.name].compactMap(\.self).joined(separator: ", "))
+    }
+
+    /// Nothing for an all-day event, and nothing on the later days of one that runs past midnight.
+    private func startTime(of occurrence: Occurrence) -> String? {
+        guard case .timed(let start, _, _) = occurrence.span, start.date == CivilDate(day) else { return nil }
+        return start.timeText
     }
 }
