@@ -137,10 +137,13 @@ private struct WeekBlock: Identifiable {
     init?(_ event: DayEvent) {
         guard case .timed(let start, let end, _) = event.occurrence.span else { return nil }
         self.event = event
-        self.start = start.date == event.day ? Int(start.hour * 60 + start.minute) : 0
+        // Tall enough for one line of text, also just before midnight and in the hour a clock
+        // change repeats.
+        let lowest = 24
+        let first = start.date == event.day ? Int(start.hour * 60 + start.minute) : 0
         let last = end.date == event.day ? Int(end.hour * 60 + end.minute) : 24 * 60
-        // Tall enough for one line of text, also in the hour a clock change repeats.
-        self.end = max(last, self.start + 24)
+        self.start = min(first, 24 * 60 - lowest)
+        self.end = max(last, self.start + lowest)
     }
 
     func height(perHour hourHeight: CGFloat) -> CGFloat {

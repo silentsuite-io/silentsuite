@@ -40,6 +40,8 @@ final class WindowState {
     var today = Date.now
     var hidden: Set<String> = []
     var editor: EditorTarget?
+    /// Whether closing the editor now loses what was typed, or the result of a save.
+    var editorHasChanges = false
     var isSigningInAgain = false
     /// Set while the user is asked about changes that signing out would delete.
     var changesLostBySignOut: Int32?
@@ -89,13 +91,20 @@ final class WindowState {
         isChecking = true
         defer { isChecking = false }
         for save in model.unconfirmed {
-            switch try? await model.client.retrySave(saveId: save.saveId) {
-            case .conflict:
-                if await isEdited(save, .conflict, model) { return }
-            case .refused(let reason, _):
-                if await isEdited(save, .refused(reason), model) { return }
-            // Without an answer it stays in the list.
-            case .saved, .unconfirmed, nil: break
+            do {
+                switch try await model.client.retrySave(saveId: save.saveId) {
+                case .saved: break
+                case .conflict:
+                    if await isEdited(save, .conflict, model) { return }
+                case .refused(let reason, _):
+                    if await isEdited(save, .refused(reason), model) { return }
+                // It stays in the list, and after an error as well.
+                case .unconfirmed: return await NSAlert.say(String(localized: "The server did not answer."))
+                }
+            } catch CoreError.NotFound {
+                // A sync has found it on the server meanwhile.
+            } catch {
+                return await NSAlert.say(message(for: error))
             }
         }
     }
@@ -136,6 +145,8 @@ final class WindowState {
             await NSAlert.say(
                 String(localized: "You are still signed in"),
                 String(localized: "The stored session could not be deleted. Try again."))
-        } catch {}
+        } catch {
+            await NSAlert.say(message(for: error))
+        }
     }
 }

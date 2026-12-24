@@ -117,6 +117,24 @@ struct EventForm {
         start = date
     }
 
+    /// An event that ends at midnight is not on the day that starts then. The second is given back
+    /// when the event gets its times again.
+    mutating func setAllDay(_ allDay: Bool) {
+        let time = SystemCalendar.gmt.dateComponents([.hour, .minute, .second], from: end)
+        if allDay && !isAllDay && time == DateComponents(hour: 0, minute: 0, second: 0) && end > start {
+            end.addTimeInterval(-1)
+        } else if !allDay && isAllDay && time == DateComponents(hour: 23, minute: 59, second: 59) {
+            end.addTimeInterval(1)
+        }
+        isAllDay = allDay
+    }
+
+    /// Whether the last day it repeats on is before the day it starts on.
+    var repeatsNever: Bool {
+        guard case .every = repeats, ending == .onDate else { return false }
+        return SystemCalendar.gmt.startOfDay(for: lastDay) < SystemCalendar.gmt.startOfDay(for: start)
+    }
+
     /// Without any weekday the event repeats on the one it starts on.
     func isOn(_ weekday: Weekday) -> Bool {
         weekdays.isEmpty ? weekday == startWeekday : weekdays.contains(weekday)

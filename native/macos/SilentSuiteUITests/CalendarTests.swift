@@ -185,7 +185,7 @@ final class CalendarTests: AppTestCase {
         let app = launchDemo()
         failToSave("Zahnarzt Müller", in: app)
         editAgain(app)
-        XCTAssertTrue(app.buttons["Show Current"].exists, app.debugDescription)
+        XCTAssertTrue(app.buttons["Discard and Reload"].exists, app.debugDescription)
         screenshot(app, "edit-again")
         replaceTitle("Rescued", in: app)
         app.buttons["Save"].click()
@@ -205,7 +205,7 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(event("Stand-up", in: app).waitForNonExistence(timeout: 5), app.debugDescription)
 
         editAgain(app)
-        XCTAssertFalse(app.buttons["Show Current"].exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["Discard and Reload"].exists, app.debugDescription)
         replaceTitle("Rescued", in: app)
         app.buttons["Save"].click()
         XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
@@ -239,17 +239,156 @@ final class CalendarTests: AppTestCase {
         XCTAssertEqual(titleField(app).value as? String, "unconfirmed conflict")
     }
 
+    /// Somebody else changes the event a moment after the conflict, as a sync brings it.
     func testConflictShowsCurrentEvent() {
         let app = launchDemo()
         event("Zahnarzt Müller", in: app).click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
+        // The core cannot move an event to another calendar yet.
+        XCTAssertFalse(app.popUpButtons["calendar"].exists, app.debugDescription)
         replaceTitle("conflict", in: app)
         app.buttons["Save"].click()
-        XCTAssertTrue(app.buttons["Show Current"].waitForExistence(timeout: 5), app.debugDescription)
+        let reload = app.buttons["Discard and Reload"]
+        XCTAssertTrue(reload.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "conflict")
-        app.buttons["Show Current"].click()
-        XCTAssertTrue(problem(app).waitForNonExistence(timeout: 5))
+        reload.click()
+        XCTAssertTrue(problem(app).waitForNonExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(titleField(app).value as? String, "Zahnarzt Müller")
+        XCTAssertEqual(app.textFields["location"].value as? String, "Changed elsewhere")
+
+        // The next change is made to that version.
+        replaceTitle("Rescued", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    /// A sync finds the change on the server while the editor still says that there was no answer.
+    func testChangeFoundBySyncClosesTheEditor() {
+        let app = launchDemo()
+        create("unconfirmed found", in: app)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "did not answer", in: app)
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(buttons("unconfirmed found", in: app).count, 1)
+        XCTAssertFalse(app.buttons["Check Again"].exists, app.debugDescription)
+    }
+
+    func testQuittingAsksFirst() {
+        let app = launchDemo()
+        let question = app.staticTexts.matching(
+            NSPredicate(format: "value == %@ OR label == %@", "Quit and delete changes?", "Quit and delete changes?"))
+        create("Picnic", in: app)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(question.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, "Picnic")
+
+        replaceTitle("unconfirmed", in: app)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "did not answer", in: app)
+        app.buttons["Close"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(question.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["Check Again"].exists, app.debugDescription)
+
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        app.dialogs.buttons["Quit"].firstMatch.click()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    }
+
+    /// With nothing to lose there is no question.
+    func testClosingTheWindowQuits() {
+        let app = launchDemo()
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    }
+
+    func testSignInFromTheEditorKeepsTheText() {
+        let app = launchDemo()
+        endSession(whileEditing: "Zahnarzt Müller", in: app)
+        XCTAssertFalse(app.buttons["Save"].isEnabled)
+        screenshot(app, "ended-in-editor")
+        signInAgain(in: app)
+        XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(titleField(app).value as? String, "ended")
+        replaceTitle("Rescued", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(event("Rescued", in: app).waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testOtherAccountWhileChangesWait() {
+        let app = launchDemo()
+        create("unconfirmed", in: app)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "did not answer", in: app)
+        app.buttons["Close"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        endSession(whileEditing: "Zahnarzt Müller", in: app)
+        signInAgain(as: "somebody else", in: app)
+        waitForProblem(containing: "Sign out first", in: app)
+
+        // Quitting asks over the editor too.
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 5), app.debugDescription)
+        app.typeKey("q", modifierFlags: .command)
+        let quit = app.dialogs.buttons["Quit"].firstMatch
+        XCTAssertTrue(quit.waitForExistence(timeout: 5), app.debugDescription)
+        quit.click()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    }
+
+    /// The save finds out that the session has ended.
+    private func endSession(whileEditing title: String, in app: XCUIApplication) {
+        event(title, in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        replaceTitle("ended", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(app.sheets.buttons["Sign In"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    private func signInAgain(as username: String? = nil, in app: XCUIApplication) {
+        app.sheets.buttons["Sign In"].firstMatch.click()
+        let password = app.secureTextFields["password"]
+        XCTAssertTrue(password.waitForExistence(timeout: 5), app.debugDescription)
+        if let username { type(username, into: app.textFields["username"]) }
+        type("made-up", into: password)
+        app.buttons["submit"].click()
+    }
+
+    func testLastDayBeforeTheStart() {
+        let app = launchDemo()
+        create("Short", in: app)
+        // This one a new event does have.
+        XCTAssertTrue(app.popUpButtons["calendar"].exists, app.debugDescription)
+        pick("Daily", from: "repeat", in: app)
+        pick("On date", from: "ending", in: app)
+        let lastDay = app.datePickers["last-day"]
+        XCTAssertTrue(lastDay.waitForExistence(timeout: 5), app.debugDescription)
+        lastDay.click()
+        // Whichever part of the date was clicked, this gets to the year as well.
+        for _ in 0..<3 {
+            app.typeKey(.downArrow, modifierFlags: [])
+            app.typeKey(.rightArrow, modifierFlags: [])
+        }
+        app.buttons["Save"].click()
+        waitForProblem(containing: "last day is before the start", in: app)
+        XCTAssertEqual(titleField(app).value as? String, "Short")
+        pick("Never", from: "ending", in: app)
+        app.buttons["Save"].click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(event("Short", in: app).waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    private func pick(_ choice: String, from picker: String, in app: XCUIApplication) {
+        app.popUpButtons[picker].click()
+        app.popUpButtons[picker].menuItems[choice].click()
     }
 
     func testReadOnlyCalendar() {

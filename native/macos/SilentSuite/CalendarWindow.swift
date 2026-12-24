@@ -51,7 +51,7 @@ struct CalendarWindow: View {
             state.today = .now
         }
         .sheet(item: $state.editor) { target in
-            EventEditor(model: model, target: target)
+            EventEditor(model: model, state: state, target: target)
         }
         .sheet(isPresented: $state.isSigningInAgain) {
             SignInView(client: model.client, session: model.session) { state.isSigningInAgain = false }

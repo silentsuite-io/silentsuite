@@ -15,6 +15,8 @@ final class AppModel {
     private(set) var sync: SyncStatus?
     /// Changes the server did not answer. Only the user can have them sent again.
     private(set) var unconfirmed: [UnconfirmedSave] = []
+    /// Counts the times the two above were read, for those who have to look closer.
+    private(set) var syncReads = 0
     private(set) var failed = false
 
     @ObservationIgnored let client: CoreClient
@@ -44,6 +46,10 @@ final class AppModel {
         case .signedIn(let username, _, _, _, _), .ended(let username, _, _): username
         case .opening, .signedOut, nil: nil
         }
+    }
+
+    var hasEnded: Bool {
+        if case .ended = session { true } else { false }
     }
 
     var canCreate: Bool { calendars.contains(where: \.canWrite) }
@@ -83,6 +89,7 @@ final class AppModel {
     private func readSync() async {
         sync = try? await client.syncStatus()
         unconfirmed = (try? await client.unconfirmedSaves()) ?? []
+        syncReads += 1
     }
 
     private func readCalendar() async {
@@ -139,6 +146,8 @@ func message(for error: any Error) -> String {
     case .AccessUnconfirmed: String(localized: "This account is not confirmed yet.")
     case .Unsupported: String(localized: "This is not possible yet.")
     case .NotFound: String(localized: "This event no longer exists.")
+    // Only signing in as somebody else comes here, signOut has a question of its own.
+    case .WaitingChanges: String(localized: "Another account has unsaved changes. Sign out first.")
     case .TooManyAttempts(let seconds?):
         String(localized: "Too many attempts. Try again in \(Duration.seconds(seconds).formatted(.units(width: .wide))).")
     case .TooManyAttempts(nil): String(localized: "Too many attempts. Try again later.")

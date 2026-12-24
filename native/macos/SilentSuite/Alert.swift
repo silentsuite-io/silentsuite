@@ -3,9 +3,9 @@ import AppKit
 
 extension NSAlert {
     /// For questions in the middle of a task, which SwiftUI's alerts cannot ask. Gives the button.
-    func ask() async -> NSButton? {
+    func ask(over window: NSWindow? = NSApp.mainWindow) async -> NSButton? {
         let answer: NSApplication.ModalResponse
-        if let window = NSApp.mainWindow {
+        if let window {
             answer = await beginSheetModal(for: window)
             // Makes room for what comes next.
             self.window.orderOut(nil)
@@ -16,10 +16,10 @@ extension NSAlert {
         return buttons.indices.contains(index) ? buttons[index] : nil
     }
 
-    static func say(_ what: String, _ text: String) async {
+    static func say(_ what: String, _ text: String = "", over window: NSWindow? = NSApp.mainWindow) async {
         let alert = NSAlert()
         alert.messageText = what
         alert.informativeText = text
-        _ = await alert.ask()
+        _ = await alert.ask(over: window)
     }
 }

@@ -61,6 +61,7 @@ struct SignInView: View {
                 Button("Sign In") { Task { await submit() } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isComplete)
+                    .accessibilityIdentifier("submit")
             }
             .disabled(isBusy)
         }
@@ -136,11 +137,13 @@ struct SignInView: View {
 
     private func finish() async {
         code = ""
-        close?()
         if keepsSession, case .signedIn(_, _, _, _, false) = try? await client.sessionState() {
+            // The key window, because this view can be a sheet over the editor.
             await NSAlert.say(String(localized: "Your session could not be stored"),
-                              String(localized: "Sign in again the next time you open the app."))
+                              String(localized: "Sign in again the next time you open the app."),
+                              over: NSApp.keyWindow)
         }
+        close?()
     }
 
     private func startOver() {

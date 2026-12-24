@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct SilentSuiteApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
     @State private var model = try? AppModel()
     @State private var state = WindowState()
 
@@ -11,6 +12,11 @@ struct SilentSuiteApp: App {
             Group {
                 if let model {
                     RootView(model: model, state: state)
+                        .background(WindowReader { window in
+                            delegate.model = model
+                            delegate.state = state
+                            delegate.watch(window)
+                        })
                 } else {
                     ContentUnavailableView("SilentSuite Could Not Start", systemImage: "exclamationmark.triangle")
                 }

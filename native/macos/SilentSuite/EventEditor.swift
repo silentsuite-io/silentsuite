@@ -5,12 +5,19 @@ import SwiftUI
 /// closes it; until then the fields keep what was typed.
 struct EventEditor: View {
     let model: AppModel
+    let state: WindowState
     let target: EditorTarget
 
     @Environment(\.dismiss) private var dismiss
     /// Nothing for a new event.
     @State private var details: EventDetails?
     @State private var form: EventForm?
+    /// What the fields were filled with.
+    @State private var filled: EventDraft?
+    /// Those a new event can be in. Taken once: when the session ends, none can be changed.
+    @State private var calendars: [Calendar] = []
+    /// The revision the server no longer takes changes to.
+    @State private var outdated: String?
     @State private var isBusy = false
     @State private var problem: SaveProblem?
     /// The change the core keeps for this editor. It is kept until the user has saved something
@@ -18,15 +25,25 @@ struct EventEditor: View {
     @State private var keptSaveID: String?
     @State private var isAskingToSave = false
     @State private var isAskingToDelete = false
+    @State private var isSigningIn = false
     @FocusState private var isTitleFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
             if let form = Binding($form) {
-                EventFields(form: form, calendars: calendars, isTitleFocused: $isTitleFocused)
+                EventFields(form: form, calendars: calendars, fixedCalendar: fixedCalendar,
+                            isTitleFocused: $isTitleFocused)
                     .disabled(!canEdit)
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if model.hasEnded && canWrite {
+                HStack {
+                    Text("Your session has ended.")
+                    Spacer()
+                    Button("Sign In") { isSigningIn = true }
+                }
+                .padding(12)
             }
             if let problem {
                 problemBar(problem)
@@ -35,11 +52,22 @@ struct EventEditor: View {
             buttons
         }
         .frame(width: 460, height: 540)
+        // Otherwise the app cannot be asked to quit while this is open.
+        .background(WindowReader { $0.preventsApplicationTerminationWhenModal = false })
+        .sheet(isPresented: $isSigningIn) {
+            SignInView(client: model.client, session: model.session) { isSigningIn = false }
+        }
+        .onChange(of: hasChanges, initial: true) { _, hasChanges in state.editorHasChanges = hasChanges }
+        .onDisappear { state.editorHasChanges = false }
+        .task(id: SettledCheck(saveID: unconfirmedID, syncReads: model.syncReads, isBusy: isBusy)) {
+            await closeIfSettled()
+        }
         .task {
+            calendars = model.calendars.filter(\.canWrite)
             switch target {
             case .new(let day):
                 guard let calendar = calendars.first else { return dismiss() }
-                form = EventForm(newOn: day, calendarID: calendar.id)
+                fill(EventForm(newOn: day, calendarID: calendar.id))
                 isTitleFocused = true
             case .existing(let id):
                 await load(id)
@@ -49,24 +77,34 @@ struct EventEditor: View {
         }
     }
 
-    /// Those the event can be in, and the one it is in.
-    private var calendars: [Calendar] {
-        model.calendars.filter { $0.canWrite || $0.id == details?.draft.calendarId }
+    /// The core cannot move an event to another calendar yet.
+    private var fixedCalendar: String? {
+        guard let details else { return nil }
+        return model.calendars.first { $0.id == details.draft.calendarId }?.name ?? ""
     }
 
     private var canWrite: Bool { details?.canWrite ?? true }
 
-    private var isUnconfirmed: Bool {
-        if case .unconfirmed = problem { true } else { false }
+    private var unconfirmedID: String? {
+        if case .unconfirmed(let saveID) = problem { saveID } else { nil }
     }
 
+    private var isUnconfirmed: Bool { unconfirmedID != nil }
+
     private var canEdit: Bool { canWrite && !isBusy && !isUnconfirmed }
+
+    private var canSend: Bool { canEdit && !model.hasEnded }
+
+    private var hasChanges: Bool {
+        guard let form else { return false }
+        return isBusy || form.draft != filled
+    }
 
     @ViewBuilder private var buttons: some View {
         HStack {
             if details != nil && canWrite {
                 Button("Delete", role: .destructive) { isAskingToDelete = true }
-                    .disabled(!canEdit)
+                    .disabled(!canSend)
                     .confirmationDialog("Delete this event?", isPresented: $isAskingToDelete) {
                         if details?.repeats == true {
                             Button("Only This Event", role: .destructive) { delete(.thisOccurrence) }
@@ -84,7 +122,7 @@ struct EventEditor: View {
                     .disabled(isBusy)
                 Button("Save") { askOrSave() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(form == nil || !canEdit)
+                    .disabled(form == nil || !canSend)
                     .confirmationDialog("Change this event?", isPresented: $isAskingToSave) {
                         if canChangeOnlyThis {
                             Button("Only This Event") { save(.thisOccurrence) }
@@ -120,7 +158,9 @@ struct EventEditor: View {
             switch problem {
             case .conflict:
                 if let details {
-                    Button("Show Current") { Task { await load(details.occurrenceId) } }
+                    Button("Discard and Reload") { Task { await reload(details.occurrenceId) } }
+                        // The event could not be changed then.
+                        .disabled(model.hasEnded)
                 }
             case .unconfirmed(let saveID):
                 Button("Check Again") { checkAgain(saveID) }
@@ -136,13 +176,48 @@ struct EventEditor: View {
         isBusy = true
         defer { isBusy = false }
         do {
-            let details = try await model.client.eventDetails(occurrenceId: occurrenceID)
-            self.details = details
-            form = EventForm(details.draft)
-            problem = nil
+            show(try await model.client.eventDetails(occurrenceId: occurrenceID))
         } catch {
             problem = .other(message(for: error))
         }
+    }
+
+    private func show(_ details: EventDetails) {
+        self.details = details
+        fill(EventForm(details.draft))
+        problem = nil
+    }
+
+    private func fill(_ form: EventForm) {
+        self.form = form
+        filled = form.draft
+    }
+
+    /// Shows the event as it is on the server instead of what the user typed. After a conflict the
+    /// core still has to fetch that; if it does not come, everything stays as it is.
+    private func reload(_ occurrenceID: String) async {
+        isBusy = true
+        defer { isBusy = false }
+        for _ in 0..<40 {
+            do {
+                let details = try await model.client.eventDetails(occurrenceId: occurrenceID)
+                if details.revision != outdated { return show(details) }
+            } catch CoreError.NotFound {
+                problem = .other(message(for: CoreError.NotFound))
+                return
+            } catch {}
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+    }
+
+    /// A sync can find the change on the server. Then the core no longer keeps it, and it is saved.
+    private func closeIfSettled() async {
+        guard !isBusy, let saveID = unconfirmedID,
+              let waiting = try? await model.client.unconfirmedSaves(),
+              !waiting.contains(where: { $0.saveId == saveID }), !isBusy, unconfirmedID == saveID
+        else { return }
+        await keep(nil)
+        dismiss()
     }
 
     /// Shows what the user typed over the event as it is now.
@@ -164,16 +239,13 @@ struct EventEditor: View {
             self.problem = .other(message(for: error))
             return
         }
-        form = EventForm(draft)
+        fill(EventForm(draft))
         self.problem = problem
         isTitleFocused = true
     }
 
-    /// The core changes the calendar and the repeat rule only for the whole series.
-    private var canChangeOnlyThis: Bool {
-        guard let old = details?.draft, let new = form?.draft else { return false }
-        return old.repeat == new.repeat && old.calendarId == new.calendarId
-    }
+    /// The core changes the repeat rule only for the whole series.
+    private var canChangeOnlyThis: Bool { details?.draft.repeat == form?.draft.repeat }
 
     private func askOrSave() {
         if let details, details.draft == form?.draft {
@@ -181,6 +253,8 @@ struct EventEditor: View {
                 await keep(nil)
                 dismiss()
             }
+        } else if form?.repeatsNever == true && !canChangeOnlyThis {
+            problem = .other(String(localized: "The last day is before the start."))
         } else if details?.repeats == true {
             isAskingToSave = true
         } else {
@@ -211,11 +285,17 @@ struct EventEditor: View {
     private func checkAgain(_ saveID: String) {
         // If this cannot be answered either, the change is still unconfirmed.
         run(ifThrown: .unconfirmed(saveID: saveID)) {
-            try await model.client.retrySave(saveId: saveID)
+            do {
+                return try await model.client.retrySave(saveId: saveID)
+            } catch CoreError.NotFound {
+                // A sync has found it on the server meanwhile, so the core no longer keeps it.
+                return .saved
+            }
         }
     }
 
     private func run(ifThrown: SaveProblem? = nil, _ change: @escaping @MainActor () async throws -> SaveResult) {
+        guard !isBusy else { return }
         isBusy = true
         problem = ifThrown
         Task {
@@ -225,12 +305,17 @@ struct EventEditor: View {
                 case .saved:
                     await keep(nil)
                     dismiss()
-                case .conflict: problem = .conflict
+                case .conflict:
+                    outdated = details?.revision
+                    problem = .conflict
                 case .refused(let reason, _): problem = .refused(reason)
                 case .unconfirmed(let saveID):
                     await keep(saveID)
                     problem = .unconfirmed(saveID: saveID)
                 }
+            } catch CoreError.SessionEnded {
+                // Another bar says so, with a way to sign in.
+                problem = ifThrown
             } catch {
                 problem = ifThrown ?? .other(message(for: error))
             }
@@ -248,9 +333,18 @@ struct EventEditor: View {
     }
 }
 
+/// When to look whether a change without an answer was found on the server.
+private struct SettledCheck: Equatable {
+    let saveID: String?
+    let syncReads: Int
+    let isBusy: Bool
+}
+
 private struct EventFields: View {
     @Binding var form: EventForm
     let calendars: [Calendar]
+    /// Set if the event stays in the calendar it is in.
+    let fixedCalendar: String?
     @FocusState.Binding var isTitleFocused: Bool
 
     var body: some View {
@@ -260,12 +354,18 @@ private struct EventFields: View {
                     .focused($isTitleFocused)
                     .accessibilityIdentifier("title")
                 TextField("Location", text: $form.location)
-                Picker("Calendar", selection: $form.calendarID) {
-                    ForEach(calendars, id: \.id) { Text($0.name).tag($0.id) }
+                    .accessibilityIdentifier("location")
+                if let fixedCalendar {
+                    LabeledContent("Calendar", value: fixedCalendar)
+                } else {
+                    Picker("Calendar", selection: $form.calendarID) {
+                        ForEach(calendars, id: \.id) { Text($0.name).tag($0.id) }
+                    }
+                    .accessibilityIdentifier("calendar")
                 }
             }
             Section {
-                Toggle("All day", isOn: $form.isAllDay)
+                Toggle("All day", isOn: Binding(get: { form.isAllDay }, set: { form.setAllDay($0) }))
                 DatePicker("Starts", selection: Binding(get: { form.start }, set: { form.moveStart(to: $0) }),
                            displayedComponents: components)
                 DatePicker("Ends", selection: $form.end, in: form.start..., displayedComponents: components)
@@ -306,6 +406,7 @@ private struct EventFields: View {
                 Text("Custom").tag(EventForm.Repeat.custom)
             }
         }
+        .accessibilityIdentifier("repeat")
         if case .every(let frequency) = form.repeats {
             Stepper(value: $form.interval, in: 1...999) {
                 switch frequency {
@@ -330,12 +431,14 @@ private struct EventFields: View {
                 Text("After").tag(EventForm.Ending.afterCount)
                 Text("On date").tag(EventForm.Ending.onDate)
             }
+            .accessibilityIdentifier("ending")
             switch form.ending {
             case .never: EmptyView()
             case .afterCount:
                 Stepper("^[\(Int(form.count)) time](inflect: true)", value: $form.count, in: 1...999)
             case .onDate:
                 DatePicker("Last day", selection: $form.lastDay, displayedComponents: .date)
+                    .accessibilityIdentifier("last-day")
             }
         }
     }
