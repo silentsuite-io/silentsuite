@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.SyncResult
 import android.os.Bundle
 import at.bitfire.ical4android.CalendarStorageException
+import at.bitfire.ical4android.InvalidCalendarException
 import at.bitfire.ical4android.Task
 import com.etebase.client.Item
 import io.silentsuite.sync.AccountSettings
@@ -67,8 +68,13 @@ class TasksSyncManager(
         return localCollection as LocalTaskList
     }
 
+    /** Whether a complete listing has filled this task list, as read in [replayFromStart]. */
+    private var populated = false
+
     override fun replayFromStart(sharedToken: String?): Boolean {
-        val replay = localTaskList().completedListing().needsReplay(sharedToken)
+        val listing = localTaskList().completedListing()
+        populated = listing.populated
+        val replay = listing.needsReplay(sharedToken)
         if (replay)
             Logger.log.info("Listing from the start because this task list has not applied the saved collection cursor")
         return replay
@@ -127,15 +133,23 @@ class TasksSyncManager(
             Logger.log.info("Keeping a local change made during this listing for the next upload")
             return
         }
-        if (replayKeepsStoredRevision(replaying, item.isDeleted, local?.eTag, item.etag)) {
-            // A listing from the start fills in missing tasks; it doesn't rewrite ones already current.
+        if (replayKeepsStoredRevision(replaying, populated, item.isDeleted, local?.eTag, item.etag)) {
+            // Once the list is populated, a listing from the start only fills in what it missed.
             return
         }
 
         if (!item.isDeleted) {
             val inputReader = StringReader(String(item.content))
 
-            val tasks = Task.tasksFromReader(inputReader)
+            val tasks = try {
+                Task.tasksFromReader(inputReader)
+            } catch (e: InvalidCalendarException) {
+                // Failing here would end every later sync of this list too, over a task it already shows.
+                if (local?.eTag != item.etag)
+                    throw e
+                Logger.log.warning("Keeping the stored task because its server copy can't be read")
+                return
+            }
             if (tasks.size == 0) {
                 Logger.log.warning("Received VTODO without data, ignoring")
                 return
@@ -176,7 +190,8 @@ class TasksSyncManager(
 
 /**
  * Whether a listing from the start leaves a local task alone because it already holds the listed
- * revision. Outside such a listing every item is applied as before.
+ * revision. A list that isn't [populated] yet has every task stored again, see
+ * [LocalTaskList.POPULATED]. Outside such a listing every item is applied as before.
  */
-internal fun replayKeepsStoredRevision(replaying: Boolean, remoteDeleted: Boolean, localETag: String?, remoteETag: String?): Boolean =
-    replaying && !remoteDeleted && localETag != null && localETag == remoteETag
+internal fun replayKeepsStoredRevision(replaying: Boolean, populated: Boolean, remoteDeleted: Boolean, localETag: String?, remoteETag: String?): Boolean =
+    replaying && populated && !remoteDeleted && localETag != null && localETag == remoteETag
