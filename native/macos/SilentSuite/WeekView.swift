@@ -84,7 +84,7 @@ struct WeekView: View {
             GeometryReader { proxy in
                 ForEach(WeekBlock.arrange(events)) { block in
                     let width = proxy.size.width / CGFloat(block.laneCount)
-                    button(block)
+                    button(block, day: day)
                         .frame(width: max(0, width - 2), height: block.height(perHour: Self.hourHeight))
                         .offset(x: width * CGFloat(block.lane) + 1,
                                 y: CGFloat(block.start) / 60 * Self.hourHeight)
@@ -98,11 +98,9 @@ struct WeekView: View {
         .onTapGesture(count: 2) {
             if model.canCreate { state.editor = .new(day) }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
     }
 
-    private func button(_ block: WeekBlock) -> some View {
+    private func button(_ block: WeekBlock, day: Date) -> some View {
         Button { state.editor = .existing(occurrenceID: block.id) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 Text(block.event.title).fontWeight(.medium)
@@ -121,7 +119,7 @@ struct WeekView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(block.event.spokenText)
+        .accessibilityLabel(block.event.spokenText + ", " + day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
     }
 }
 

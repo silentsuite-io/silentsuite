@@ -50,7 +50,10 @@ private struct MonthCell: View {
             DayNumber(day: day, isToday: isToday, isDimmed: !isInMonth)
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(4)
-                .accessibilityHidden(true)
+                // A heading of its own. SwiftUI stretches the only element in a container over all
+                // of it, so without this VoiceOver would outline the whole day for a single event.
+                .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                .accessibilityAddTraits(.isHeader)
             ForEach(events.prefix(shown)) { event in
                 EventLine(event: event) { state.editor = .existing(occurrenceID: event.id) }
                     .opacity(isInMonth ? 1 : 0.5)
@@ -76,6 +79,5 @@ private struct MonthCell: View {
             if model.canCreate { state.editor = .new(day) }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
     }
 }

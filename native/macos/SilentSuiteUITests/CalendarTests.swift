@@ -144,7 +144,8 @@ final class CalendarTests: XCTestCase {
         XCTAssertFalse(app.buttons["Save"].isEnabled)
         XCTAssertFalse(titleField(app).isEnabled)
         screenshot(app, "save-unconfirmed")
-        app.buttons["Check Again"].click()
+        // The bar behind the editor has the same button.
+        app.sheets.buttons["Check Again"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5))
         XCTAssertTrue(event("unconfirmed", in: app).waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(buttons("unconfirmed", in: app).count, 1)
