@@ -71,10 +71,10 @@ def _start_mfa_upstream(tls=None, gate=None):
             if path == "/base/api/v1/authentication/login/":
                 if gate is not None:
                     gate.wait(10)
-                _reply(self, 401, {
+                _reply(self, *getattr(self.server, "login_reply", (401, {
                     "code": "mfa_required", "detail": etebase_transport._MFA_REQUIRED_DETAIL,
                     "mfaToken": "pending-token", "methods": ["totp", "recovery"],
-                })
+                })))
             elif path == "/base/api/v1/authentication/mfa/verify/":
                 _verify_reply(self, body)
             else:
@@ -97,9 +97,9 @@ def mfa_upstream():
         server.server_close()
 
 
-def _relayed_post(upstream, continuation, api_path):
+def _relayed_post(upstream, continuation, api_path, grant=None):
     relay, (_, login_url) = etebase_transport._bind_relay(
-        ("127.0.0.1", upstream.server_port, "/base"), None, continuation,
+        ("127.0.0.1", upstream.server_port, "/base"), None, continuation, grant=grant,
     )
     threading.Thread(target=relay.serve_forever, daemon=True).start()
     target = urlsplit(login_url)
@@ -160,6 +160,44 @@ def test_relay_forwards_only_one_valid_content_type(mfa_upstream, endpoint, valu
     expected = (200, LOGIN_REPLY) if endpoint == "login" else (201, msgpack.packb({"echo": True}))
     assert (status, body) == expected
     assert types == (values if valid else [])
+
+
+@pytest.mark.parametrize(("content_type", "valid"), [
+    ("application/msgpack;\tcharset=utf-8", True),
+    ("application/msgpack; charset", False),
+])
+def test_relay_checks_the_content_type_of_a_login_with_a_grant(mfa_upstream, content_type, valid):
+    upstream, requests = mfa_upstream
+    upstream.content_types = [content_type]
+    upstream.login_reply = (200, {"token": "fixture", "refreshToken": "grant-1"})
+    grant = etebase_transport._GrantCapture()
+
+    status, body, types = _relayed_post(upstream, None, "api/v1/authentication/login/", grant)
+
+    assert (status, body) == (200, LOGIN_REPLY)
+    assert grant.value == "grant-1"
+    assert types == ([content_type] if valid else [])
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize(("content_type", "valid"), [
+    ("application/msgpack;\tcharset=utf-8", True),
+    ("application/msgpack; charset", False),
+])
+def test_relay_checks_the_content_type_of_a_401_it_passes_through(mfa_upstream, content_type, valid):
+    upstream, requests = mfa_upstream
+    refusal = {"code": "wrong_password", "detail": "Wrong password for user."}
+    upstream.content_types = [content_type]
+    upstream.login_reply = (401, refusal)
+    continuation = etebase_transport._MfaContinuation("totp", "123456")
+
+    status, body, types = _relayed_post(upstream, continuation, "api/v1/authentication/login/")
+
+    assert (status, body) == (401, msgpack.packb(refusal))
+    assert types == ([content_type] if valid else [])
+    # Without a pending challenge the code is not sent.
+    assert continuation.error is None
+    assert len(requests) == 1
 
 
 def test_relay_accepts_a_recovery_code(mfa_upstream):
