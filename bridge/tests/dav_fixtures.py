@@ -49,6 +49,9 @@ class SdkCollection:
     def verify(self):
         return True
 
+    def delete(self):
+        self.deleted = True
+
     @property
     def content(self):
         return self.item.content

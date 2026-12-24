@@ -309,6 +309,7 @@ def _ensure_cache_tables(database):
         _create_and_migrate_base_tables(database)
         database.create_tables(
             [
+                models.CollectionDeletion,
                 models.DavChange,
                 models.DavRevision,
                 models.DavSyncToken,
@@ -1109,6 +1110,27 @@ def is_session_refused(error):
     )
 
 
+# The details the server sends with a 403 for a member whose role does not allow
+# the write (server/etebase_server/fastapi/routers/collection.py and hosted.py).
+# A generic 403, a plan limit or a missing collection is not on this list: those
+# can come from a proxy or pass, so they must never settle a queued change.
+_WRITE_REFUSED_DETAILS = frozenset(
+    {
+        "Only collection admins can delete the collection.",
+        "You need write access to write to this collection",
+        "Write access required.",
+    }
+)
+
+
+def is_write_refused(error):
+    """Return True when the server refused a write because of the member's role."""
+    return (
+        isinstance(error, _etebase_sdk.Error)
+        and str(error) in _WRITE_REFUSED_DETAILS
+    )
+
+
 class StorageException(Exception):
     pass
 
@@ -1233,6 +1255,7 @@ class Etebase:
         _create_and_migrate_base_tables(database)
         database.create_tables(
             [
+                models.CollectionDeletion,
                 models.DavChange,
                 models.DavRevision,
                 models.DavSyncToken,
@@ -1389,6 +1412,7 @@ class Etebase:
         membership while it still has unsynced edits) does not stop the
         others. Its edits stay pending, and the first failure is raised once
         every collection has had its turn so the cycle is reported as failed.
+        A collection that may no longer be written still receives changes.
         A refused session (HTTP 401) is raised in preference to earlier
         failures so the account is reported as needing a new sign-in.
         """
@@ -1682,9 +1706,11 @@ class Etebase:
     def push_collection_list(self):
         """Upload changed collections, one failure not blocking the others.
 
-        Failed collections stay dirty. Within ``sync`` the failures are
-        handed to the cycle, which raises after the remaining work; a direct
-        call raises the first failure once every collection was tried.
+        Failed collections stay dirty, except a deletion the server refuses
+        because of the member's role: it can never succeed, so it is undone.
+        Within ``sync`` the failures are handed to the cycle, which raises
+        after the remaining work; a direct call raises the first failure once
+        every collection was tried.
         """
         col_mgr = self.etebase.get_collection_manager()
         failures = []
@@ -1719,6 +1745,13 @@ class Etebase:
                 except SessionSuperseded:
                     raise
                 except Exception as exc:
+                    if (
+                        original_deleted
+                        and not original_new
+                        and is_write_refused(exc)
+                        and self._undo_refused_deletion(col_mgr, collection)
+                    ):
+                        continue
                     # The collection stays dirty and is retried next cycle.
                     _log_collection_failure("Collection upload", exc)
                     failures.append(exc)
@@ -1748,12 +1781,112 @@ class Etebase:
                             .execute()
                         )
                         reanchor_dav_state(collection, previous_state_hash)
+                        if original_deleted:
+                            models.CollectionDeletion.delete().where(
+                                models.CollectionDeletion.collection == collection
+                            ).execute()
         if failures and getattr(self, "_deferred_collection_failures", None) is None:
             raise failures[0]
 
+    def _undo_refused_deletion(self, col_mgr, collection):
+        """Replace a refused collection deletion with the server's current state.
+
+        Returns False, changing nothing, when the deletion has to stay queued:
+        the server copy cannot be read, the account administers the collection
+        again, or undoing could lose a local name/colour change or make a DAV
+        path ambiguous.
+        """
+        try:
+            current = _verified_collection(col_mgr.fetch(collection.uid))
+            local_meta = dict(_load_collection(col_mgr, collection.eb_col).meta)
+            current_meta = dict(current.meta)
+        except Exception as exc:
+            _log_collection_failure("Refused collection deletion check", exc)
+            return False
+        if not current.deleted and current.access_level == CollectionAccessLevel.Admin:
+            return False
+        kept = models.CollectionDeletion.get_or_none(
+            models.CollectionDeletion.collection == collection
+        )
+        keep_meta = False
+        if not current.deleted and local_meta != current_meta:
+            if kept is None:
+                # Queued by an earlier version: a local change cannot be told
+                # apart from one another member made since. Overwrite neither.
+                return False
+            keep_meta = kept.meta_pending
+        if keep_meta:
+            # Same outcome as uploading the change without the deletion.
+            current.meta = {**current_meta, **local_meta}
+        envelope = col_mgr.cache_save(current)
+        with self._mutation_session_guard():
+            with db.database_proxy.atomic("IMMEDIATE"):
+                self._assert_session_current()
+                _refuse_shared_collection_keys(
+                    self._cached_collection_envelopes() + [(collection.uid, envelope)]
+                )
+                row = models.CollectionEntity.get_by_id(collection.id)
+                if (row.eb_col, row.deleted, row.dirty) != (
+                    collection.eb_col, True, True,
+                ):
+                    return False
+                if not current.deleted:
+                    live = models.CollectionEntity.select().where(
+                        (models.CollectionEntity.local_user == self.user)
+                        & ~models.CollectionEntity.deleted
+                    )
+                    if live.where(models.CollectionEntity.dav_href == row.uid).exists():
+                        return False
+                    href = kept.dav_href if kept is not None else None
+                    # Reused since the deletion: the newer collection keeps the path.
+                    if href is not None and not live.where(
+                        (models.CollectionEntity.dav_href == href)
+                        | (models.CollectionEntity.uid == href)
+                    ).exists():
+                        row.dav_href = href
+                    # Clients may have dropped every item while the collection
+                    # was gone, so an old token must not answer "no changes".
+                    models.DavSyncToken.delete().where(
+                        models.DavSyncToken.collection == row
+                    ).execute()
+                row.eb_col = envelope
+                row.stoken = current.stoken
+                row.deleted = current.deleted
+                row.dirty = keep_meta
+                row.save(
+                    only=[
+                        models.CollectionEntity.eb_col,
+                        models.CollectionEntity.stoken,
+                        models.CollectionEntity.deleted,
+                        models.CollectionEntity.dirty,
+                        models.CollectionEntity.dav_href,
+                    ]
+                )
+                models.CollectionDeletion.delete().where(
+                    models.CollectionDeletion.collection == row
+                ).execute()
+        logger.warning(
+            "Collection deletion refused by the server; %s",
+            "the collection was already deleted there"
+            if current.deleted
+            else "the collection is shown again",
+        )
+        return True
+
     def sync_collection(self, uid):
-        """Sync a single collection (push then pull)."""
-        self.push_collection(uid)
+        """Sync a single collection (push then pull).
+
+        When the server refuses the push because the member may no longer
+        write, waiting would never help, so remote changes are still pulled.
+        The refused edits stay pending and the refusal is still reported. After
+        any other failed push the pull waits for the next cycle.
+        """
+        try:
+            self.push_collection(uid)
+        except Exception as exc:
+            if is_write_refused(exc):
+                self.pull_collection(uid)
+            raise
         self.pull_collection(uid)
 
     def _quarantine_unresolved_item(self, cache_col, item_mgr, item):
@@ -2811,6 +2944,12 @@ class Collection:
             raise StorageException("linked collection requires the replica adapter")
         with db.database_proxy.atomic("IMMEDIATE"):
             current_cache = models.CollectionEntity.get_by_id(self.cache_col.id)
+            if not current_cache.deleted:
+                models.CollectionDeletion.replace(
+                    collection=current_cache,
+                    dav_href=current_cache.dav_href,
+                    meta_pending=current_cache.dirty,
+                ).execute()
             current_cache.deleted = True
             current_cache.dirty = True
             current_cache.dav_href = None
