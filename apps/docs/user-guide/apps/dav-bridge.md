@@ -258,9 +258,18 @@ client must be present in the certificate's Subject Alternative Names
 (SANs). Do not bypass certificate verification. The auto-generated localhost
 certificate from `--setup-macos-apple-accounts` covers `localhost`,
 `127.0.0.1`, and `::1` only; an explicit Tailscale IP or MagicDNS name is
-not in that SAN set and must be added to a custom certificate. Certificate
-support for explicit Tailscale IPs and MagicDNS names is tracked in
-[#518](https://github.com/silentsuite-io/silentsuite/issues/518).
+not in that SAN set. Add the exact names and addresses your clients use when
+you create the certificate:
+
+```bash
+silentsuite-bridge --setup-macos-apple-accounts \
+  --dns-san bridge-name.your-tailnet.ts.net \
+  --ip-san 100.64.10.20
+```
+
+If a certificate already exists, add `--replace-existing`. Clients must then
+trust the new certificate. On macOS, the command also turns on HTTPS. On Linux and
+Windows, it prints the setting to change. Restart the Bridge afterwards.
 
 Opening a remote or wildcard listener in a browser can show `Radicale
 works!` or a similar generic Radicale status response. That confirms the
