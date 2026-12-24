@@ -1,8 +1,6 @@
 import { ContactsMapSetting } from '../../account/contacts-map-setting'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { NextIntlClientProvider } from 'next-intl'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { getMessagesForLocale } from '@/i18n/messages'
-import { BrowserExperiments } from '../browser-experiments'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as mfa from '@/app/lib/mfa'
 import ExperimentalSettingsPage from '../page'
@@ -47,7 +45,7 @@ beforeEach(() => {
   vi.restoreAllMocks()
   useEtebaseStore.setState({ account: {} as NonNullable<ReturnType<typeof useEtebaseStore.getState>['account']> })
   localStorage.clear()
-  useExperimentalStore.setState({ hydrated: false, notesAccounts: [], planningAccounts: [], planningDispositions: {}, planningDurations: {}, contactsMapModes: {} })
+  useExperimentalStore.setState({ hydrated: false, planningAccounts: [], planningDispositions: {}, planningDurations: {}, contactsMapModes: {} })
   calls.reconcile.mockReset()
   calls.refreshNotebooks.mockReset().mockResolvedValue(undefined)
   useEtebaseStore.setState({ accountFingerprint: 'account-a', isInitialized: true, restoreBlocked: false, collections: { calendar: [], tasks: [], contacts: [], notes: [], preferences: [] }, domainLoadState: { calendar: 'loaded', tasks: 'loaded', contacts: 'loaded', notes: 'loaded', preferences: 'unknown' } })
@@ -89,148 +87,59 @@ describe('Experimental 2FA', () => {
   })
 })
 
-describe('Experimental Notes opt-in', () => {
-  it('is off without creating anything; enabling creates a notebook once and updates mounted navigation', async () => {
+describe('Notes is no longer experimental', () => {
+  const OLD_SWITCH_KEY = 'silentsuite-experimental-v1'
+
+  it.each<[string, string | null]>([
+    ['never set', null],
+    ['off', '[]'],
+    ['on for another account', '["account-b"]'],
+    ['on', '["account-a"]'],
+  ])('shows no Notes switch, keeps Notes in the navigation and creates nothing (old switch %s)', (_case, stored) => {
+    if (stored !== null) localStorage.setItem(OLD_SWITCH_KEY, stored)
     renderSettings()
-    const toggle = screen.getByRole('switch', { name: 'Enable Notes' })
-    expect(toggle).not.toBeChecked()
-    expect(calls.create).not.toHaveBeenCalled()
-    expect(screen.queryByRole('link', { name: 'Notes' })).not.toBeInTheDocument()
-    fireEvent.click(toggle)
-    fireEvent.click(toggle)
-    await waitFor(() => expect(toggle).toBeChecked())
-    expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', 'Personal Notes', '#f59e0b')
+    expect(screen.queryByRole('switch', { name: 'Enable Notes' })).toBeNull()
+    expect(screen.queryByText(/Enable Notes|End-to-end encrypted Markdown notes|The Android app has its own switch for Notes/)).toBeNull()
     expect(screen.getByRole('link', { name: 'Notes' })).toBeInTheDocument()
-    const collections = useEtebaseStore.getState().collections
-    fireEvent.click(toggle)
-    await waitFor(() => expect(toggle).not.toBeChecked())
-    expect(screen.queryByRole('link', { name: 'Notes' })).not.toBeInTheDocument()
-    expect(useEtebaseStore.getState().collections).toBe(collections)
-    fireEvent.click(toggle)
-    await waitFor(() => expect(toggle).toBeChecked())
-    expect(calls.create).toHaveBeenCalledTimes(1)
+    expect(calls.create).not.toHaveBeenCalled()
+    // Never written or removed, so a revert brings back each browser's earlier choice.
+    expect(localStorage.getItem(OLD_SWITCH_KEY)).toBe(stored)
   })
 
-  it.each<[AppLocale, string, string]>([
-    ['de', 'Notizen aktivieren', 'Persönliche Notizen'],
-    ['it', 'Attiva Note', 'Note personali'],
-  ])('creates the first notebook in %s with the translated name', async (locale, label, name) => {
+  it('shows no Notes switch in the iOS build either', () => {
+    calls.ios = true
+    renderSettings()
+    expect(screen.queryByRole('switch', { name: 'Enable Notes' })).toBeNull()
+    expect(screen.queryByText(/This choice is saved for this account on this iPhone/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Notes' })).toBeInTheDocument()
+  })
+
+  it.each<[AppLocale, string]>([
+    ['de', 'Notizen aktivieren'],
+    ['it', 'Attiva Note'],
+  ])('shows no Notes switch in %s', (locale, label) => {
     renderSettings(locale)
-    fireEvent.click(screen.getByRole('switch', { name: label }))
-    await waitFor(() => expect(screen.getByRole('switch', { name: label })).toBeChecked())
-    expect(calls.create).toHaveBeenCalledExactlyOnceWith('notes', name, '#f59e0b')
+    expect(screen.queryByRole('switch', { name: label })).toBeNull()
   })
 
-  it('reuses existing notebooks even for a read-only account', async () => {
-    useEtebaseStore.setState({ collections: { ...useEtebaseStore.getState().collections, notes: [{ uid: 'existing' }] } })
-    calls.canWrite.mockReturnValue(false)
+  it('keeps Notes in the navigation across account switches without touching the old switch', () => {
+    localStorage.setItem(OLD_SWITCH_KEY, '["account-a"]')
     renderSettings()
-    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Enable Notes' })).toBeChecked())
-    expect(calls.create).not.toHaveBeenCalled()
-  })
-
-  it('restores the setting on reload and isolates account switches without manual rerender', async () => {
-    localStorage.setItem('silentsuite-experimental-v1', '["account-a"]')
-    renderSettings()
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).toBeChecked()
     act(() => { bumpAccountEpoch(); useEtebaseStore.setState({ accountFingerprint: null }) })
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeChecked()
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).toBeDisabled()
+    expect(screen.queryByRole('link', { name: 'Notes' })).toBeNull()
     act(() => useEtebaseStore.setState({ accountFingerprint: 'account-b' }))
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeChecked()
+    expect(screen.getByRole('link', { name: 'Notes' })).toBeInTheDocument()
     act(() => useEtebaseStore.setState({ accountFingerprint: 'account-a' }))
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).toBeChecked()
+    expect(screen.getByRole('link', { name: 'Notes' })).toBeInTheDocument()
     expect(calls.create).not.toHaveBeenCalled()
+    expect(localStorage.getItem(OLD_SWITCH_KEY)).toBe('["account-a"]')
   })
 
-  it('does not opt in after notebook creation fails and permits retry', async () => {
-    calls.create.mockResolvedValueOnce(null)
-    renderSettings()
-    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
-    await screen.findByRole('alert')
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeChecked()
-    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
-    await waitFor(() => expect(screen.getByRole('switch', { name: 'Enable Notes' })).toBeChecked())
-    expect(calls.refreshNotebooks).toHaveBeenCalledOnce()
-  })
-
-  it('does not apply a stale enable when the account changes during creation', async () => {
-    let resolve!: (value: string) => void
-    calls.create.mockReturnValue(new Promise<string>((done) => { resolve = done }))
-    renderSettings()
-    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
-    act(() => { bumpAccountEpoch(); useEtebaseStore.setState({ accountFingerprint: 'account-b' }) })
-    await act(async () => resolve('old-notebook'))
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeChecked()
-    expect(useExperimentalStore.getState().notesAccounts).toEqual([])
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeDisabled()
-  })
-
-  it.each(['unknown', 'failed'] as const)('cannot create based on a %s notebook read', (status) => {
-    useEtebaseStore.setState({ domainLoadState: { ...useEtebaseStore.getState().domainLoadState, notes: status } })
-    renderSettings()
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).toBeDisabled()
-    expect(calls.create).not.toHaveBeenCalled()
-  })
-
-  it('reports storage failures without falsely enabling Notes', async () => {
-    renderSettings()
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
-    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
-    expect((await screen.findByRole('alert')).textContent).toBe('Notes was left as it was: this browser could not save the setting. Check that browser storage is available.')
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeChecked()
-  })
-
-  // Each reason Notes stayed off is named, and none ends in a generic "try again".
-  it.each([
-    ['the server does not confirm the first notebook', () => { calls.create.mockResolvedValueOnce(null) }, 'Notes is still off: the server did not confirm the first notebook that Notes needs.'],
-    ['the account is read-only', () => { calls.canWrite.mockReturnValue(false) }, 'Your account is currently read-only. You can enable Notes after write access is restored.'],
-    ['there is no connection', () => { vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false) }, 'Notes is still off: Notes needs a first notebook, and creating one needs a connection. Connect, then switch Notes on again.'],
-  ])('names why Notes stayed off when %s', async (_reason, arrange, text) => {
-    arrange()
-    renderSettings()
-    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toBe(text)
-    expect(alert.textContent).not.toMatch(/try again|sync and try/i)
-    expect(screen.getByRole('switch', { name: 'Enable Notes' })).not.toBeChecked()
-  })
-
-  // The account leaves this page while the first notebook is being created (first-notebook.ts:48),
-  // one way the setup answers 'unavailable' after the switch was enabled.
-  it('names an account that is not loaded when it goes away during setup', async () => {
-    let resolve!: (value: string) => void
-    calls.create.mockReturnValue(new Promise<string>((done) => { resolve = done }))
-    renderSettings()
-    fireEvent.click(screen.getByRole('switch', { name: 'Enable Notes' }))
-    await waitFor(() => expect(calls.create).toHaveBeenCalled())
-    act(() => { useEtebaseStore.setState({ account: null }) })
-    await act(async () => resolve('notebook'))
-    const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toBe('Notes is still off: your account has not finished loading on this page. Wait for syncing to finish, then switch Notes on again.')
-    expect(alert.textContent).not.toMatch(/try again|sync and try/i)
-    expect(useExperimentalStore.getState().notesAccounts).toEqual([])
-  })
-
-  it.each(['de', 'it'] as const)('has every Notes switch reason in %s', (locale) => {
-    const english = getMessagesForLocale('en').Experiments as Record<string, string>
-    const own = getMessagesForLocale(locale).Experiments as Record<string, string>
-    for (const key of ['notesReadOnly', 'notesOffline', 'notesNotLoaded', 'notesFirstNotebookFailed', 'notesSaveFailed']) {
-      expect(own[key], key).toBeTruthy()
-      expect(own[key], key).not.toBe(english[key])
-    }
-  })
-
-  it('shows the switch and its text in the chosen language', () => {
-    render(
-      <NextIntlClientProvider locale="de" messages={getMessagesForLocale('de')}>
-        <BrowserExperiments />
-      </NextIntlClientProvider>,
-    )
-    expect(screen.getByRole('switch', { name: 'Notizen aktivieren' })).toBeInTheDocument()
-    expect(screen.getByText(/Ende-zu-Ende-verschlüsselte Markdown-Notizen/)).toBeInTheDocument()
-    expect(screen.getByText(/Wenn du Notizen ausschaltest/)).toBeInTheDocument()
+  it.each(['en', 'de', 'it'] as const)('has no Notes switch text left in %s', (locale) => {
+    const messages = getMessagesForLocale(locale)
+    const experiments = Object.keys(messages.Experiments as Record<string, string>)
+    expect(experiments.filter((key) => /notes/i.test(key))).toEqual([])
+    expect((messages.Notes as Record<string, string>).disabledDescription).toBeUndefined()
   })
 })
 

@@ -369,6 +369,28 @@ it('honours an applied receipt from the original epoch after a lost response', a
   expect(writes()).toHaveLength(1)
 })
 
+it('clears an unknown outcome once the server settles it, without another write', async () => {
+  await open()
+  const original = send.getMockImplementation()!
+  let phase = 'unknown'
+  send.mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/operations')) return respond({ opId: writes()[0].opId, phase: 'queued', result: null }, 202)
+    if (String(url).endsWith('/operation-status') && writes().length) {
+      return respond({ opId: writes()[0].opId, phase, result: phase === 'applied' ? { resourceId, removed: true } : null })
+    }
+    return original(url, init)
+  })
+  const event = view().events[0]!
+  await useCalendarStore.getState().deleteEvent(event.id, event)
+  await waitFor(() => expect(writes()).toHaveLength(1))
+  await hostedEvents()!.refresh()
+  await waitFor(() => expect(view().calendars[0]?.proposals[0]?.phase).toBe('unknown'))
+  phase = 'applied'
+  await hostedEvents()!.refresh()
+  await waitFor(() => expect(view().calendars[0]?.proposals).toEqual([]))
+  expect(writes()).toHaveLength(1)
+})
+
 it('accepts an uncertain read-only source and preserves a 1 MiB fallback on the second page', async () => {
   const { snapshot } = await import('@/app/lib/hosted-events/events')
   setHostedEnabled(session, true)

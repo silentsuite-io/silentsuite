@@ -193,7 +193,7 @@ describe('the seven-day storage warning in a WebKit tab', () => {
     vi.stubGlobal('Worker', OkWorker)
     clearNotePreviewVerdict()
     localStorage.clear()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    useExperimentalStore.setState({ hydrated: true })
     storeMock.etebaseState.accountFingerprint = 'notes-test-account'
     storeMock.noteState.createNote.mockReset()
     storeMock.noteState.updateNote.mockReset().mockResolvedValue(false)

@@ -219,7 +219,7 @@ describe('a note save that fails while the browser stays online', () => {
     EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
     useAuthStore.setState({ canWrite: () => true } as any)
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: [FINGERPRINT] } as any)
+    useExperimentalStore.setState({ hydrated: true })
     useSidebarStore.setState({ isExpanded: true } as any)
     useSyncStore.setState({ isOnline: true })
     // The sync store's listeners, as the sync provider starts them for the app.

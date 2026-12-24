@@ -1247,7 +1247,7 @@ def test_material3_window_action_bars_match_the_navy_top_bar_in_both_themes():
         for activity in manifest.find("application").findall("activity")
         if activity.attrib.get(f"{ANDROID_NS}theme") == "@style/AppTheme.Material3"
     ]
-    assert ".ui.setup.LoginActivity" in material3 and ".ui.notes.NotesActivity" in material3, material3
+    assert ".ui.PermissionsActivity" in material3 and ".ui.notes.NotesActivity" in material3, material3
 
     for qualifier in ("values", "values-night"):
         theme = styles(qualifier)["AppTheme.Material3"]
@@ -1264,10 +1264,35 @@ def test_material3_window_action_bars_match_the_navy_top_bar_in_both_themes():
         assert "colorControlNormal" not in theme and "android:textColorSecondary" not in theme, qualifier
 
     # Action icons with a fixed tint sit on the navy bar too.
-    assert 'app:iconTint="@color/semantic_on_system_bar"' in source("android/app/src/main/res/menu/activity_login.xml")
     editor_action = ET.parse(RES / "color/note_editor_action.xml").getroot()
     assert [item.attrib.get(f"{ANDROID_NS}color") for item in editor_action] == [ON_TOP_BAR, ON_TOP_BAR]
     assert editor_action[0].attrib.get(f"{ANDROID_NS}state_enabled") == "false"
+
+
+def test_first_run_bars_take_the_page_colour_with_readable_foreground():
+    manifest = ET.parse(ROOT / "android/app/src/main/AndroidManifest.xml").getroot()
+    first_run = {
+        activity.attrib[f"{ANDROID_NS}name"]
+        for activity in manifest.find("application").findall("activity")
+        if activity.attrib.get(f"{ANDROID_NS}theme") == "@style/AppTheme.Material3.FirstRun"
+    }
+    assert first_run == {".ui.setup.LoginActivity", ".ui.setup.PostLoginSetupActivity"}
+    for name in ("LoginActivity", "PostLoginSetupActivity"):
+        activity = source(f"android/app/src/main/java/io/silentsuite/sync/ui/setup/{name}.kt")
+        assert "override val statusBarMatchesPage get() = true" in activity, name
+
+    # Only the day file declares it; the night colours come from its parent and the colour roles.
+    assert "AppTheme.Material3.FirstRun" not in styles("values-night")
+    theme = styles("values")["AppTheme.Material3.FirstRun"]
+    assert theme["android:statusBarColor"] == "@color/semantic_background"
+    bar = app_style("values", theme["actionBarStyle"])
+    for item in ("background", "backgroundStacked", "backgroundSplit"):
+        assert bar[item] == "@color/semantic_background", item
+    assert app_style("values", theme["actionBarTheme"]) == {"colorControlNormal": "@color/semantic_on_surface"}
+    assert 'app:iconTint="@color/semantic_on_surface"' in source("android/app/src/main/res/menu/activity_login.xml")
+    for qualifier in ("values", "values-night"):
+        declared = colors(qualifier)
+        assert contrast_ratio(declared["semantic_on_surface"], declared["semantic_background"]) >= 4.5
 
 
 def test_dashboard_top_bar_is_navy_with_toolbar_scoped_white_foregrounds_in_both_themes():

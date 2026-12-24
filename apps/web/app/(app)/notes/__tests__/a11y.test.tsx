@@ -162,7 +162,7 @@ beforeEach(() => {
   vi.stubGlobal('Worker', OkWorker)
   clearNotePreviewVerdict()
   localStorage.clear()
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+  useExperimentalStore.setState({ hydrated: true })
   storeMock.etebaseState.account = null
   storeMock.etebaseState.isInitialized = false
   storeMock.etebaseState.restoreBlocked = false

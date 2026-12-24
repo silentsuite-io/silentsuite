@@ -139,7 +139,7 @@ const notebook = (id: string) => useNotebookStore.getState().lists.find((list) =
 beforeEach(() => {
   vi.stubGlobal('Worker', OkWorker)
   localStorage.clear()
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+  useExperimentalStore.setState({ hydrated: true })
   useSidebarStore.setState({ isExpanded: true })
   storeMock.initializing = false
   storeMock.syncState.isOnline = true

@@ -6,13 +6,12 @@ import { BottomNav } from '../bottom-nav'
 import { AndroidDomainRoute } from '../android-home-policy'
 import { publishAndroidPresentation } from '@/app/lib/android-presentation'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
-import { useExperimentalStore } from '@/app/stores/use-experimental-store'
+
+const nav = vi.hoisted(() => ({ pathname: '/calendar', android: false, replace: vi.fn(), fingerprint: 'nav-account' as string | null }))
 
 vi.mock('@/app/stores/use-etebase-store', () => ({
-  useEtebaseStore: (selector: (state: { accountFingerprint: string }) => unknown) => selector({ accountFingerprint: 'nav-account' }),
+  useEtebaseStore: (selector: (state: { accountFingerprint: string | null }) => unknown) => selector({ accountFingerprint: nav.fingerprint }),
 }))
-
-const nav = vi.hoisted(() => ({ pathname: '/calendar', android: false, replace: vi.fn() }))
 
 vi.mock('next/navigation', () => ({ usePathname: () => nav.pathname, useRouter: () => ({ replace: nav.replace }) }))
 vi.mock('@/app/lib/android-bundle', async (importOriginal) => ({
@@ -32,7 +31,8 @@ function renderNav(pathname: string) {
 
 describe('BottomNav', () => {
   beforeEach(() => {
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['nav-account'] })
+    nav.fingerprint = 'nav-account'
+    localStorage.clear()
     nav.pathname = '/calendar'
     nav.android = false
   })
@@ -50,8 +50,14 @@ describe('BottomNav', () => {
     expect(within(mobileNav).getAllByRole('link', { name: 'Notes' })).toHaveLength(1)
   })
 
-  it('hides Notes while disabled without removing other navigation', () => {
-    useExperimentalStore.setState({ notesAccounts: [] })
+  it('shows Notes for a signed-in account where the old Notes choice was off', () => {
+    localStorage.setItem('silentsuite-experimental-v1', '[]')
+    const mobileNav = renderNav('/calendar')
+    expect(within(mobileNav).getByRole('link', { name: 'Notes' })).toHaveAttribute('href', '/notes')
+  })
+
+  it('hides Notes before the account is known without removing other navigation', () => {
+    nav.fingerprint = null
     const mobileNav = renderNav('/calendar')
     expect(within(mobileNav).getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual(['/calendar', '/tasks', '/contacts', '/settings'])
   })

@@ -93,20 +93,7 @@
     "referralsTitle": "Invita un amico",
     "referrals": "Mostra il tuo codice di invito in Subscription. Vale per questo browser.",
     "eventInvitationsTitle": "Inviti agli eventi",
-    "eventInvitations": "Invita persone a un evento via email. Vale per questo browser.",
-    "enableNotes": "Attiva Note",
-    "notesDescription": "Note Markdown crittografate end-to-end. Sperimentale.",
-    "notesChoiceIos": "Questa scelta viene salvata per questo account su questo iPhone.",
-    "notesChoiceBrowser": "L’app Android ha un proprio interruttore per le note. Questa scelta viene salvata per questo account in questo browser e non viene sincronizzata con gli altri dispositivi.",
-    "notesOffEffect": "Se disattivi le note, la funzione viene nascosta senza eliminare le tue note né interrompere la sincronizzazione.",
-    "notesFinishSyncing": "Completa la sincronizzazione del tuo account prima di attivare le note.",
-    "notesUpdating": "Aggiornamento delle note…",
-    "openNotes": "Apri le note",
-    "notesReadOnly": "Il tuo account è attualmente in sola lettura. Potrai attivare le note quando l’accesso in scrittura sarà ripristinato.",
-    "notesOffline": "Le note restano disattivate: serve un primo blocco appunti, e per crearlo serve una connessione. Connettiti, poi attiva di nuovo le note.",
-    "notesNotLoaded": "Le note restano disattivate: il tuo account non ha ancora finito di caricarsi in questa pagina. Attendi la fine della sincronizzazione, poi attiva di nuovo le note.",
-    "notesFirstNotebookFailed": "Le note restano disattivate: il server non ha confermato il primo blocco appunti di cui le note hanno bisogno.",
-    "notesSaveFailed": "Le note restano come prima: questo browser non ha potuto salvare l’impostazione. Controlla che l’archiviazione del browser sia disponibile."
+    "eventInvitations": "Invita persone a un evento via email. Vale per questo browser."
   },
   "DesktopLogin": {
     "unfinished": "La configurazione del tuo account non è terminata",
@@ -264,6 +251,9 @@
     "nativeRefusal": "Su questo dispositivo Note usa l’editor web.",
     "setupOffline": "Connettiti per creare il tuo primo taccuino.",
     "setupFailed": "Impossibile creare il tuo primo taccuino. Riprova.",
+    "setupReadOnly": "Il tuo account è attualmente in sola lettura, quindi non è ancora possibile creare il tuo primo blocco appunti. Verrà creato quando l’accesso in scrittura sarà ripristinato.",
+    "setupListFailed": "Il tuo primo blocco appunti non è stato creato: non è stato possibile caricare dal server l’elenco dei tuoi blocchi appunti, e un blocco appunti viene creato solo dopo aver verificato che non ne hai.",
+    "setupNotConfirmed": "Il server non ha confermato il tuo primo blocco appunti. Prima di crearne un altro, viene verificato sul server se esiste già.",
     "retry": "Riprova"
   },
   "Notes": {
@@ -407,9 +397,6 @@
     "deleteNotebookUnsaved": "Blocco appunti non eliminato: una nota al suo interno ha modifiche non ancora presenti sul server, ad esempio una nota segnata come Non salvata. Non è stato eliminato nulla.",
     "deleteNotebookChanged": "Blocco appunti non eliminato: questo browser non ha potuto confermare di mostrarne tutto il contenuto. Non è stato eliminato nulla.",
     "deleteNotebookUnreadable": "Blocco appunti non eliminato: contiene una nota che questo browser non riesce a leggere. L'eliminazione non può essere annullata, quindi l'app web non elimina una nota che non può mostrarti. Non è stato eliminato nulla.",
-    "experimentalWebOnly": "Sperimentale",
-    "disabledTitle": "Le note sono una funzione sperimentale",
-    "disabledDescription": "Attiva le note in Impostazioni per usare note Markdown crittografate. Le note esistenti vengono conservate mentre questa funzione è disattivata.",
     "openExperimentalSettings": "Apri le impostazioni sperimentali",
     "cancel": "Annulla"
   },
@@ -586,6 +573,11 @@
       "PERMISSION_NEEDED": "Autorizzazione necessaria",
       "TASK_APP_NEEDED": "Installa un’app per le attività compatibile",
       "SETUP_NEEDED": "Configurazione necessaria"
+    },
+    "add": {
+      "calendar": "Aggiungi calendario",
+      "tasks": "Aggiungi elenco attività",
+      "contacts": "Aggiungi rubrica"
     }
   },
   "AndroidTransfers": {
@@ -1572,32 +1564,67 @@
     "errFailed": "Qualcosa è andato storto. Riprova."
   },
   "SyncSetup": {
-    "title": "Ti diamo il benvenuto in SilentSuite",
-    "intro": "SilentSuite sincronizza le modifiche tra i tuoi dispositivi. Scegli dove visualizzare e modificare i dati su questo telefono.",
-    "choose": "Scegli le app",
-    "android": "App Android",
+    "welcomeTitle": "Ti diamo il benvenuto in SilentSuite",
     "recommended": "Consigliato",
-    "androidDetail": "Usa le tue solite app Calendario e Contatti. Le attività e le note restano in SilentSuite.",
-    "app": "Solo SilentSuite",
-    "appDetail": "Gestisci tutto in SilentSuite. Gli eventi e i contatti non appariranno nelle altre app del telefono.",
-    "advanced": "Avanzate",
-    "custom": "Scelta personalizzata",
-    "calendar": "Calendario",
+    "usual": "Usa la configurazione consigliata",
+    "usualDetail": "Calendario e contatti nelle app del telefono. Attività e note in SilentSuite.",
+    "custom": "Scegli tu",
+    "customDetail": "Decidi per ogni voce.",
     "contacts": "Contatti",
+    "contactsApp": "La tua app Contatti",
+    "contactsAppDetail": "Mostra anche i nomi quando ti chiamano.",
+    "calendar": "Calendario",
+    "calendarApp": "La tua app Calendario",
+    "calendarAppDetail": "Vedi gli eventi accanto agli altri calendari.",
     "tasks": "Attività",
-    "notes": "Se attivi le note, resteranno in SilentSuite.",
-    "androidOnly": "App Android",
+    "tasksApp": "Un’app per le attività",
+    "tasksAppDetail": "Richiede Tasks.org o OpenTasks.",
     "webOnly": "SilentSuite",
-    "permission": "Consenti l’accesso su Android",
-    "permissionDetail": "Concedi le autorizzazioni richieste per sincronizzare i dati con il telefono. Anche altre app autorizzate possono leggere queste copie.",
-    "private": "Mantieni i dati in SilentSuite",
-    "privateDetail": "Non serve concedere l’accesso a calendario e contatti. Puoi comunque sincronizzare i dati con gli altri dispositivi.",
-    "sync": "Avvia la sincronizzazione",
-    "syncDetail": "Dopo la configurazione, scegli il tuo account SilentSuite quando salvi in Android. Le modifiche si sincronizzano in entrambe le direzioni.",
-    "appSync": "Apri SilentSuite per vedere e modificare i tuoi dati. Le modifiche si sincronizzano tra i tuoi dispositivi.",
-    "footer": "Puoi cambiare la scelta in Impostazioni → Sincronizzazione di sistema.",
+    "webOnlyDetail": "Non visibili alle altre app.",
+    "footer": "Puoi cambiare la scelta più tardi nelle Impostazioni.",
     "failed": "Impossibile salvare. Riprova.",
-    "continue": "Continua"
+    "back": "Indietro",
+    "progress": "Avanzamento della configurazione",
+    "continue": "Continua",
+    "info": {
+      "calendar": {
+        "lead": "Sincronizzato con il calendario del telefono",
+        "detail": "I tuoi eventi SilentSuite compaiono nell’app calendario che usi già. Lì puoi vederli, aggiungerli, modificarli ed eliminarli. Anche altre app con accesso al calendario possono leggerli."
+      },
+      "contacts": {
+        "lead": "Sincronizzati con i contatti del telefono",
+        "detail": "I tuoi contatti SilentSuite compaiono nell’app contatti che usi già, e vedi il nome quando ti chiamano. Lì puoi vederli, aggiungerli, modificarli ed eliminarli. Anche altre app con accesso ai contatti possono leggerli."
+      },
+      "tasks": {
+        "lead": "Restano in SilentSuite",
+        "detail": "Vedi, aggiungi, modifichi ed elimini le attività qui in questa app. Le altre app del telefono non possono leggerle."
+      },
+      "notes": {
+        "lead": "Restano in SilentSuite",
+        "detail": "Leggi e scrivi le note qui in questa app."
+      }
+    },
+    "infoSync": "Ogni modifica si sincronizza tramite SilentSuite con crittografia end-to-end.",
+    "usingTitle": "Come funzionano le tue app con SilentSuite",
+    "using": {
+      "apps": {
+        "title": "Continua a usare le tue solite app",
+        "detail": "Lì vedi, aggiungi, modifichi ed elimini tutto. SilentSuite ne mostra lo stato di sincronizzazione, non le voci."
+      },
+      "save": {
+        "title": "Salva in SilentSuite",
+        "detail": "Quando aggiungi qualcosa, scegli un calendario, una rubrica o un elenco attività di SilentSuite. Ciò che salvi altrove non viene sincronizzato da SilentSuite."
+      },
+      "sync": {
+        "title": "Sincronizzato e crittografato",
+        "detail": "SilentSuite sincronizza ogni modifica con gli altri dispositivi, con crittografia end-to-end."
+      },
+      "add": {
+        "title": "Ti serve un altro calendario o rubrica?",
+        "detail": "Apri la sua pagina in SilentSuite e aggiungilo lì."
+      }
+    },
+    "notes": "Note"
   },
   "EventInvitations": {
     "sharedCalendar": "Gli eventi con invitati non possono essere spostati in un calendario condiviso.",

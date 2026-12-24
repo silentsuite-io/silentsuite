@@ -477,7 +477,10 @@ class WebAppActivity : BaseActivity() {
                 val url = view.url
                 val atLogin = url.isNullOrEmpty() || url == "about:blank" || Uri.parse(url).path == bundle.startPath
                 if (isSetup) {
-                    endSetup(SetupOutcome.CANCELLED)
+                    // Each setup screen is a history entry. Back on the first one leaves the app and keeps
+                    // setup open. A page that is not verified cancels instead, so nobody is stuck on it.
+                    if (view.canGoBack()) view.goBack()
+                    else if (settingsChannel?.onAppPage() != true || !moveTaskToBack(true)) endSetup(SetupOutcome.CANCELLED)
                 } else if (upgrading) {
                     openNativeDashboard(row, leaveWeb = true)
                 } else if (view.canGoBack()) {

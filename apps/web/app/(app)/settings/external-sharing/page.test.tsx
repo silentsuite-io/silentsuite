@@ -93,7 +93,7 @@ beforeEach(() => {
   approval.remove.mockReset().mockResolvedValue(undefined)
   approval.load.mockReset().mockResolvedValue(approval.loaded)
   approval.approved.mockReset().mockRejectedValue(new Error('approvals unavailable'))
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: [] })
+  useExperimentalStore.setState({ hydrated: true })
   useEtebaseStore.setState({ collections: { calendar: [{ uid: 'owned' }, { uid: 'shared' }, { uid: 'birthdays' }, { uid: 'replica' }] } } as never)
   vi.stubGlobal('isSecureContext', true)
   fixture.canWrite.mockReturnValue(true)
@@ -514,21 +514,19 @@ async function openForm() {
   await screen.findByRole('checkbox', { name: 'cal-a' })
 }
 
-it('offers each kind of collection and shows notebooks only when Notes is on', async () => {
+it('offers each kind of collection, notebooks included, to a signed-in account whatever the old Notes choice says', async () => {
+  localStorage.setItem('silentsuite-experimental-v1', '[]')
   useMixedCollections()
   mixedFetch()
   await openForm()
+  expect(await screen.findByRole('checkbox', { name: 'note-a' })).toBeInTheDocument()
   expect(screen.queryByRole('option', { name: 'Availability only' })).toBeNull()
   const picker = screen.getByRole('group', { name: 'What to share' })
-  for (const [group, name] of [['Calendars', 'cal-a'], ['Task lists', 'task-a'], ['Address books', 'book-a']]) {
+  for (const [group, name] of [['Calendars', 'cal-a'], ['Task lists', 'task-a'], ['Address books', 'book-a'], ['Notebooks', 'note-a']]) {
     expect(within(screen.getByRole('group', { name: group })).getByRole('checkbox', { name })).not.toBeChecked()
   }
   expect(picker).toContainElement(screen.getByRole('group', { name: 'Address books' }))
-  expect(screen.queryByRole('group', { name: 'Notebooks' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('checkbox', { name: 'note-a' })).not.toBeInTheDocument()
-  act(() => { useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] }) })
-  expect(await screen.findByRole('checkbox', { name: 'note-a' })).toBeInTheDocument()
-  expect(screen.getByRole('group', { name: 'Notebooks' })).toBeInTheDocument()
+  expect(picker).toContainElement(screen.getByRole('group', { name: 'Notebooks' }))
 })
 
 it('limits scheduling access to calendars', async () => {
@@ -547,7 +545,6 @@ it('limits scheduling access to calendars', async () => {
 
 it('stacks one warning per ticked kind and shows the timezone only for calendars and task lists', async () => {
   useMixedCollections()
-  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
   mixedFetch()
   await openForm()
   await screen.findByRole('checkbox', { name: 'note-a' })
@@ -576,7 +573,6 @@ it('stacks one warning per ticked kind and shows the timezone only for calendars
 
 it('creates a read-only share across kinds after consent and shows one address per kind', async () => {
   useMixedCollections()
-  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
   const send = mixedFetch()
   await openForm()
   await screen.findByRole('checkbox', { name: 'note-a' })
@@ -904,7 +900,6 @@ it('creates a single full-access calendar share in the original request shape on
 
 it('reads approvals again after creating a share the list already showed', async () => {
   useMixedCollections()
-  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
   // The publisher listed the new share before its approval was saved.
   mixedFetch([mixedGrant])
   approval.state.mockReturnValue('needs_confirmation')
@@ -1126,7 +1121,8 @@ async function reviewAgent() {
 
 it('looks up only a manually entered code and can deny a request without eligible collections', async () => {
   const { request, send, paths } = useAgentFetch()
-  request.kinds = ['notes']
+  // Address books are requested but this server does not support them.
+  request.kinds = ['contacts']
   request.accessLevel = 'read_only'
   renderSettings()
   fireEvent.click(screen.getByRole('switch', { name: toggleName }))
@@ -1156,7 +1152,9 @@ async function selectForAgent() {
   const calendar = await screen.findByRole('checkbox', { name: 'cal-a' })
   expect(calendar).not.toBeChecked()
   expect(screen.queryByRole('option', { name: 'Scheduling access' })).toBeNull()
-  for (const name of ['task-a', 'book-a', 'note-a']) expect(screen.queryByRole('checkbox', { name })).toBeNull()
+  // Requested and supported: calendars and notebooks. Task lists were not requested; address books are not supported.
+  expect(screen.getByRole('checkbox', { name: 'note-a' })).not.toBeChecked()
+  for (const name of ['task-a', 'book-a']) expect(screen.queryByRole('checkbox', { name })).toBeNull()
   const access = screen.getByLabelText('Access')
   expect(access).toHaveValue('read_only')
   fireEvent.click(calendar)
@@ -1308,9 +1306,8 @@ it('keeps manual sharing separate and holds the one-time password until Done', a
   expect(screen.queryByLabelText('Password')).toBeNull()
 })
 
-it('stops approval if Notes is switched off while checking a selected notebook', async () => {
+it('stops approval if Notes goes away with the account while checking a selected notebook', async () => {
   const { paths } = useAgentFetch()
-  useExperimentalStore.setState({ notesAccounts: ['fingerprint-a'] })
   await reviewAgent()
   fireEvent.click(await screen.findByRole('checkbox', { name: 'note-a' }))
   fireEvent.change(screen.getByLabelText('Recipient label'), { target: { value: 'Notes share' } })
@@ -1324,11 +1321,11 @@ it('stops approval if Notes is switched off while checking a selected notebook',
   })
   fireEvent.click(screen.getByRole('button', { name: 'Approve agent' }))
   await waitFor(() => expect(fixture.source.mock.calls.filter(([uid]) => uid === 'note-a')).toHaveLength(1))
-  act(() => { useExperimentalStore.setState({ notesAccounts: [] }) })
+  act(() => { useEtebaseStore.setState({ accountFingerprint: null }) })
   await act(async () => finish())
   expect(paths).not.toContain('/pairings/prepare')
   expect(approval.write).not.toHaveBeenCalled()
-  expect(screen.getByRole('checkbox', { name: /I confirm/ })).not.toBeChecked()
+  expect(screen.queryByRole('checkbox', { name: /I confirm/, checked: true })).toBeNull()
 })
 
 it('polls waiting shares every five seconds until pickup and clears the review at its deadline', async () => {

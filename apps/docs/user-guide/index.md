@@ -11,7 +11,7 @@ How-to guides for using SilentSuite -- your private, end-to-end encrypted sync f
 | [Calendar](./calendar.md) | How to manage your encrypted calendar |
 | [Contacts](./contacts.md) | How to manage your encrypted contacts |
 | [Tasks](./tasks.md) | How to manage your encrypted tasks |
-| [Notes](./notes.md) | How to manage your encrypted Markdown notes (experimental), and [what the server can and can't see](./notes-server-sees.md) about them |
+| [Notes](./notes.md) | How to manage your encrypted Markdown notes, and [what the server can and can't see](./notes-server-sees.md) about them |
 | [External Sharing](./external-sharing.md) | Give an app or AI agent access to chosen collections (experimental; shared collections are not end-to-end encrypted) |
 | [How Encryption Works](./encryption-explained.md) | Understand what's encrypted, how, and why it matters |
 | [FAQ](./faq.md) | Frequently asked questions |

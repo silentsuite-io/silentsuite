@@ -93,20 +93,7 @@
     "referralsTitle": "Freunde einladen",
     "referrals": "Zeigt deinen Einladungscode unter Subscription. Gilt für diesen Browser.",
     "eventInvitationsTitle": "Termineinladungen",
-    "eventInvitations": "Lade Personen per E-Mail zu einem Termin ein. Gilt für diesen Browser.",
-    "enableNotes": "Notizen aktivieren",
-    "notesDescription": "Ende-zu-Ende-verschlüsselte Markdown-Notizen. Experimentell.",
-    "notesChoiceIos": "Diese Auswahl wird für dieses Konto auf diesem iPhone gespeichert.",
-    "notesChoiceBrowser": "Die Android-App hat einen eigenen Schalter für Notizen. Diese Auswahl wird für dieses Konto in diesem Browser gespeichert und nicht mit anderen Geräten synchronisiert.",
-    "notesOffEffect": "Wenn du Notizen ausschaltest, wird die Funktion ausgeblendet. Deine Notizen werden nicht gelöscht und die Synchronisierung läuft weiter.",
-    "notesFinishSyncing": "Schließe die Synchronisierung deines Kontos ab, bevor du Notizen aktivierst.",
-    "notesUpdating": "Notizen werden aktualisiert…",
-    "openNotes": "Notizen öffnen",
-    "notesReadOnly": "Dein Konto ist derzeit schreibgeschützt. Du kannst Notizen aktivieren, sobald der Schreibzugriff wiederhergestellt ist.",
-    "notesOffline": "Die Notizen-Funktion bleibt ausgeschaltet: Sie braucht ein erstes Notizbuch, und zum Anlegen ist eine Verbindung nötig. Stelle eine Verbindung her und schalte Notizen dann erneut ein.",
-    "notesNotLoaded": "Die Notizen-Funktion bleibt ausgeschaltet: Dein Konto ist auf dieser Seite noch nicht fertig geladen. Warte, bis die Synchronisierung abgeschlossen ist, und schalte Notizen dann erneut ein.",
-    "notesFirstNotebookFailed": "Die Notizen-Funktion bleibt ausgeschaltet: Der Server hat das erste Notizbuch, das sie braucht, nicht bestätigt.",
-    "notesSaveFailed": "Die Notizen-Funktion bleibt unverändert: Dieser Browser konnte die Einstellung nicht speichern. Prüfe, ob der Browser-Speicher verfügbar ist."
+    "eventInvitations": "Lade Personen per E-Mail zu einem Termin ein. Gilt für diesen Browser."
   },
   "DesktopLogin": {
     "unfinished": "Dein Konto ist noch nicht fertig eingerichtet",
@@ -264,6 +251,9 @@
     "nativeRefusal": "Notizen verwenden auf diesem Gerät den Web-Editor.",
     "setupOffline": "Stelle eine Verbindung her, um dein erstes Notizbuch zu erstellen.",
     "setupFailed": "Dein erstes Notizbuch konnte nicht erstellt werden. Versuche es erneut.",
+    "setupReadOnly": "Dein Konto ist derzeit schreibgeschützt, daher kann dein erstes Notizbuch noch nicht erstellt werden. Es wird erstellt, sobald der Schreibzugriff wiederhergestellt ist.",
+    "setupListFailed": "Dein erstes Notizbuch wurde nicht erstellt: Die Liste deiner Notizbücher konnte nicht vom Server geladen werden, und ein Notizbuch wird erst erstellt, wenn geprüft ist, dass du noch keines hast.",
+    "setupNotConfirmed": "Der Server hat dein erstes Notizbuch nicht bestätigt. Bevor ein weiteres erstellt wird, wird auf dem Server geprüft, ob es schon existiert.",
     "retry": "Erneut versuchen"
   },
   "Notes": {
@@ -407,9 +397,6 @@
     "deleteNotebookUnsaved": "Notizbuch nicht gelöscht: Eine Notiz darin hat Änderungen, die noch nicht auf dem Server sind, etwa eine als „Nicht gespeichert“ markierte Notiz. Es wurde nichts gelöscht.",
     "deleteNotebookChanged": "Notizbuch nicht gelöscht: Dieser Browser konnte nicht bestätigen, dass er alles darin anzeigt. Es wurde nichts gelöscht.",
     "deleteNotebookUnreadable": "Notizbuch nicht gelöscht: Es enthält eine Notiz, die dieser Browser nicht lesen kann. Löschen lässt sich nicht rückgängig machen, daher löscht die Web-App keine Notiz, die sie dir nicht zeigen kann. Es wurde nichts gelöscht.",
-    "experimentalWebOnly": "Experimentell",
-    "disabledTitle": "Die Notizfunktion ist experimentell",
-    "disabledDescription": "Aktiviere Notizen in den Einstellungen, um verschlüsselte Markdown-Notizen zu nutzen. Bestehende Notizen bleiben erhalten, solange diese Funktion ausgeschaltet ist.",
     "openExperimentalSettings": "Experimentelle Einstellungen öffnen",
     "cancel": "Abbrechen"
   },
@@ -586,6 +573,11 @@
       "PERMISSION_NEEDED": "Berechtigung erforderlich",
       "TASK_APP_NEEDED": "Kompatible Aufgaben-App installieren",
       "SETUP_NEEDED": "Einrichtung erforderlich"
+    },
+    "add": {
+      "calendar": "Kalender hinzufügen",
+      "tasks": "Aufgabenliste hinzufügen",
+      "contacts": "Adressbuch hinzufügen"
     }
   },
   "AndroidTransfers": {
@@ -1572,32 +1564,67 @@
     "errFailed": "Etwas ist schiefgelaufen. Versuch es noch einmal."
   },
   "SyncSetup": {
-    "title": "Willkommen bei SilentSuite",
-    "intro": "SilentSuite hält deine Geräte auf dem gleichen Stand. Wähle, wo du deine Daten auf diesem Gerät ansehen und bearbeiten möchtest.",
-    "choose": "Apps auswählen",
-    "android": "Android-Apps",
+    "welcomeTitle": "Willkommen bei SilentSuite",
     "recommended": "Empfohlen",
-    "androidDetail": "Nutze deine gewohnten Kalender- und Kontakte-Apps. Aufgaben und Notizen bleiben in SilentSuite.",
-    "app": "Nur SilentSuite",
-    "appDetail": "Verwalte alles in SilentSuite. Termine und Kontakte erscheinen nicht in anderen Apps auf diesem Gerät.",
-    "advanced": "Erweitert",
-    "custom": "Eigene Auswahl",
-    "calendar": "Kalender",
+    "usual": "Empfohlene Einrichtung verwenden",
+    "usualDetail": "Kalender und Kontakte in den Apps deines Telefons. Aufgaben und Notizen in SilentSuite.",
+    "custom": "Selbst auswählen",
+    "customDetail": "Entscheide für jeden Bereich.",
     "contacts": "Kontakte",
+    "contactsApp": "Deine Kontakte-App",
+    "contactsAppDetail": "Zeigt auch Namen bei Anrufen.",
+    "calendar": "Kalender",
+    "calendarApp": "Deine Kalender-App",
+    "calendarAppDetail": "Termine neben deinen anderen Kalendern.",
     "tasks": "Aufgaben",
-    "notes": "Wenn du Notizen aktivierst, bleiben sie in SilentSuite.",
-    "androidOnly": "Android-App",
+    "tasksApp": "Eine Aufgaben-App",
+    "tasksAppDetail": "Benötigt Tasks.org oder OpenTasks.",
     "webOnly": "SilentSuite",
-    "permission": "Zugriff in Android erlauben",
-    "permissionDetail": "Erteile die angefragten Berechtigungen für die Synchronisierung mit deinem Gerät. Andere Apps mit diesen Berechtigungen können die lokalen Kopien ebenfalls lesen.",
-    "private": "Daten in SilentSuite behalten",
-    "privateDetail": "Du brauchst keinen Zugriff auf Kalender und Kontakte zu erlauben. Die Synchronisierung mit deinen anderen Geräten funktioniert weiterhin.",
-    "sync": "Synchronisierung starten",
-    "syncDetail": "Wähle nach der Einrichtung beim Speichern in Android dein SilentSuite-Konto. Änderungen werden in beide Richtungen synchronisiert.",
-    "appSync": "Öffne SilentSuite, um deine Daten anzusehen und zu bearbeiten. Änderungen werden zwischen deinen Geräten synchronisiert.",
-    "footer": "Änderbar unter Einstellungen → Systemsynchronisierung.",
+    "webOnlyDetail": "Für andere Apps nicht sichtbar.",
+    "footer": "Du kannst das später in den Einstellungen ändern.",
     "failed": "Speichern fehlgeschlagen. Bitte erneut versuchen.",
-    "continue": "Weiter"
+    "back": "Zurück",
+    "progress": "Fortschritt der Einrichtung",
+    "continue": "Weiter",
+    "info": {
+      "calendar": {
+        "lead": "Mit dem Kalender deines Telefons synchronisiert",
+        "detail": "Deine SilentSuite-Termine erscheinen in deiner gewohnten Kalender-App. Dort kannst du sie ansehen, hinzufügen, ändern und löschen. Andere Apps mit Kalenderzugriff können sie auch lesen."
+      },
+      "contacts": {
+        "lead": "Mit den Kontakten deines Telefons synchronisiert",
+        "detail": "Deine SilentSuite-Kontakte erscheinen in deiner gewohnten Kontakte-App, und bei Anrufen siehst du ihre Namen. Dort kannst du sie ansehen, hinzufügen, ändern und löschen. Andere Apps mit Kontaktzugriff können sie auch lesen."
+      },
+      "tasks": {
+        "lead": "Bleiben in SilentSuite",
+        "detail": "Deine Aufgaben siehst, ergänzt, änderst und löschst du hier in dieser App. Andere Apps auf deinem Telefon können sie nicht lesen."
+      },
+      "notes": {
+        "lead": "Bleiben in SilentSuite",
+        "detail": "Deine Notizen liest und schreibst du hier in dieser App."
+      }
+    },
+    "infoSync": "Jede Änderung wird über SilentSuite Ende-zu-Ende-verschlüsselt synchronisiert.",
+    "usingTitle": "So arbeiten deine Apps mit SilentSuite",
+    "using": {
+      "apps": {
+        "title": "Nutze weiter deine gewohnten Apps",
+        "detail": "Dort kannst du alles ansehen, hinzufügen, ändern und löschen. SilentSuite zeigt dafür den Sync-Status, nicht die Einträge."
+      },
+      "save": {
+        "title": "In SilentSuite speichern",
+        "detail": "Wähle beim Hinzufügen einen SilentSuite-Kalender, ein Adressbuch oder eine Aufgabenliste. Was du woanders speicherst, synchronisiert SilentSuite nicht."
+      },
+      "sync": {
+        "title": "Synchronisiert und verschlüsselt",
+        "detail": "SilentSuite synchronisiert jede Änderung Ende-zu-Ende-verschlüsselt mit deinen anderen Geräten."
+      },
+      "add": {
+        "title": "Noch ein Kalender oder Adressbuch?",
+        "detail": "Öffne die Seite dafür in SilentSuite und füge es dort hinzu."
+      }
+    },
+    "notes": "Notizen"
   },
   "EventInvitations": {
     "sharedCalendar": "Termine mit Gästen können nicht in einen geteilten Kalender verschoben werden.",

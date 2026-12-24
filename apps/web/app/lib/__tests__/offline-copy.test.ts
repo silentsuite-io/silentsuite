@@ -410,7 +410,7 @@ it.each(['sync', 'queued edit', 'conflicting edit', 'already saved', 'replay dur
     vi.spyOn(core, 'restoreSession').mockResolvedValue(account)
     establishLogoutGeneration(null)
     useAuthStore.setState({ user: { id: 'self-hosted' } as any, isAuthenticated: true })
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: [profile] })
+    useExperimentalStore.setState({ hydrated: true })
     useEtebaseStore.setState({ account, accountFingerprint: profile })
     const access = (await admitOfflineCopy(true))!
     expect(access).toBeTruthy()
@@ -586,7 +586,7 @@ it('retries a transient pin read once and stops persistence after a missing writ
   const { OfflineResume } = await import('../offline-resume')
   const cache = await import('../data-cache')
   const { useExperimentalStore } = await import('../../stores/use-experimental-store')
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: [f.access.profile] })
+  useExperimentalStore.setState({ hydrated: true })
   const rev = await f.commit(null)
   const pin = vi.spyOn(cache, 'requireStoredPins').mockRejectedValueOnce(new Error('temporarily unavailable'))
   const resume = new OfflineResume(f.account, f.access)
@@ -599,8 +599,21 @@ it('retries a transient pin read once and stops persistence after a missing writ
   await vi.waitFor(() => expect(seal).toHaveBeenCalledOnce())
   await vi.waitFor(() => expect(resume.prepare(domain, [page])).toBeUndefined())
   expect((await f.read()).revision).toBe(rev)
-  useExperimentalStore.setState({ notesAccounts: [] })
-  expect(await resume.read(domain)).toBeUndefined()
+})
+
+it('keeps notes like the other types for a browser account that never opened the experimental settings', async () => {
+  const { OfflineResume } = await import('../offline-resume')
+  const { useExperimentalStore } = await import('../../stores/use-experimental-store')
+  useExperimentalStore.setState(useExperimentalStore.getInitialState(), true)
+  const rev = await f.commit(null)
+  const resume = new OfflineResume(f.account, f.access)
+  for (const type of ['etebase.vevent', 'etebase.vtodo', 'etebase.vcard', domain]) expect(resume.allowed(type)).toBe(true)
+  expect((await resume.read(domain))?.collections[0]?.cursor).toBe(f.page.next)
+  const page = { ...f.page, done: true as const, items: [], previous: f.page.next, next: 'item-list-2', snapshot: false }
+  const prepared = resume.prepare(domain, [page])
+  expect(prepared).toBeDefined()
+  expect(useExperimentalStore.getState().hydrated).toBe(false)
+  expect((await f.read()).revision).toBe(rev)
 })
 
 it('replaces all rows of just the collection whose item cursor was rejected', async () => {
@@ -614,7 +627,7 @@ it('replaces all rows of just the collection whose item cursor was rejected', as
 it.each(['stale', 'missing'])('purges revoked data even with a %s local chain', async state => {
   const { OfflineResume } = await import('../offline-resume')
   const { useExperimentalStore } = await import('../../stores/use-experimental-store')
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: [f.access.profile] })
+  useExperimentalStore.setState({ hydrated: true })
   const resume = new OfflineResume(f.account, f.access)
   const rev = await f.commit(null)
   if (state === 'stale') expect(await resume.read(domain)).toBeTruthy()
@@ -761,7 +774,7 @@ it('fills on opt-in, resumes unchanged, refills after replay and removes only th
     vi.spyOn(core, 'restoreSession').mockResolvedValue(account)
     establishLogoutGeneration(null)
     useAuthStore.setState({ user: { id: 'self-hosted' } as any, isAuthenticated: true })
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: [profile] })
+    useExperimentalStore.setState({ hydrated: true })
     begin()
     await open()
     report('cold')

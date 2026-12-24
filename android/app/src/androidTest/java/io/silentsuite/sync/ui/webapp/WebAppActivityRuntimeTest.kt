@@ -1424,7 +1424,7 @@ class WebAppActivityRuntimeTest {
     }
 
     @Test
-    fun rendererLossAndBackOnTheSetupPageAskAgainWithoutConfiguring() = firstOpenSetup("setup-renderer") { f ->
+    fun rendererLossAndCancelOnTheSetupPageAskAgainWithoutConfiguring() = firstOpenSetup("setup-renderer") { f ->
         ActivityScenario.launch<PostLoginSetupActivity>(PostLoginSetupActivity.newIntent(context, f.account, f.row.creationId)).use {
             val first = setupPage(f)
             onMain {
@@ -1442,7 +1442,8 @@ class WebAppActivityRuntimeTest {
 
             onView(withText(R.string.dashboard_retry_sync)).inRoot(isDialog()).perform(click())
             val second = setupPage(f)
-            onMain { second.onBackPressedDispatcher.onBackPressed() }
+            // What Back does when it cannot leave the app; leaving it would end this scenario's foreground.
+            onMain { second.endSetup(WebAppActivity.SetupOutcome.CANCELLED) }
             assertSetupDialog(failed = false)
             assertNothingConfigured(f)
             assertEquals(2, f.monitor.hits)
@@ -1924,6 +1925,59 @@ class WebAppActivityRuntimeTest {
         } finally {
             if (AccountSettings.notesEditor(manager, account, row.creationId) == AccountSettings.Companion.NotesEditor.NATIVE)
                 store.discard(note)
+        }
+    }
+
+    @Test
+    fun webHomeShowsWebNotesUnlessNativeNotesAreOnOrUnsynced() {
+        if (refusedByAWebViewWithoutSettingsChannel()) return
+        fun homeNotesOwner(account: Account): String = launchWebHome(account).use { scenario ->
+            awaitPage(scenario, START_TITLE)
+            loadSettings(scenario)
+            settingsCommand(scenario, "readPresentation").getJSONObject("result").getString("notesEditor")
+        }
+        fun homeAccount(prefix: String) = addHostedAccount(prefix).also { account ->
+            assertTrue(onMain { WebHome.setChoice(context, identity(account), enabled = true) })
+        }
+        withHomeFixture {
+            val unused = homeAccount("home-notes-unused")
+            val row = identity(unused)
+            assertEquals("web", homeNotesOwner(unused))
+            assertFalse(AccountSettings.notesEnabled(manager, unused))
+            // The same write as confirming the Android editor in Settings: it stays chosen.
+            assertTrue(AccountSettings.writeNotesEditor(manager, unused, row.creationId,
+                checkNotNull(WebCalendar.get().ownProfile(row)).name, AccountSettings.Companion.NotesEditor.NATIVE,
+                enableNative = true))
+            assertEquals("native", homeNotesOwner(unused))
+
+            val native = homeAccount("home-notes-native")
+            assertTrue(AccountSettings.writeNotesEnabled(manager, native, true))
+            assertEquals("native", homeNotesOwner(native))
+
+            val pending = homeAccount("home-notes-pending")
+            val pendingRow = identity(pending)
+            val store = PendingNotesStore.forIdentity(context, pendingRow.type, pendingRow.name, pendingRow.creationId)
+            val note = "fixture-home-pending"
+            try {
+                assertTrue(store.saveLocal(note, "fixture-notebook", "r1", byteArrayOf(1), isCreate = false)
+                    is PendingNotesStore.SaveOutcome.Saved)
+                assertEquals("native", homeNotesOwner(pending))
+                assertEquals(1, store.unsynced().count)
+            } finally {
+                store.discard(note)
+            }
+            assertEquals("web", homeNotesOwner(pending))
+
+            // Deleting the web data leaves its Notes owner behind until a later start. Turning home on again works now.
+            val deleted = checkNotNull(WebCalendar.get().ownProfile(pendingRow)).name
+            onMain {
+                val calendar = WebCalendar.get()
+                assertNotNull(calendar.settleChoice(checkNotNull(calendar.beginChoice(pendingRow)), delete = true))
+                assertTrue(AccountSettings.notesOwnsWebProfile(manager, pending, pendingRow.creationId, deleted))
+                assertTrue(WebHome.setChoice(context, pendingRow, enabled = true))
+                assertNotEquals(deleted, calendar.ownProfile(pendingRow)?.name)
+            }
+            assertEquals("web", homeNotesOwner(pending))
         }
     }
 

@@ -2,23 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as experimental from '../use-experimental-store'
 import { contactsMapModeFor, planningDispositionFor, planningDurationFor, useExperimentalStore } from '../use-experimental-store'
 
-const key = 'silentsuite-experimental-v1'
+const oldNotesKey = 'silentsuite-experimental-v1'
+const liveKey = 'silentsuite-experimental-live-calendar-v1'
 const birthdaysKey = 'silentsuite-experimental-birthdays-v1'
 
 beforeEach(() => {
   vi.restoreAllMocks()
   localStorage.clear()
-  useExperimentalStore.setState({ hydrated: false, notesAccounts: [] })
+  useExperimentalStore.setState({ hydrated: false, liveCalendarAccounts: [] })
 })
 
 describe('experimental preferences', () => {
   it('reads other accounts before writing and follows remote changes', () => {
     const store = useExperimentalStore.getState()
     store.hydrate()
-    store.setNotesEnabled('a', true)
-    localStorage.removeItem(key)
-    store.setNotesEnabled('b', true)
-    expect(JSON.parse(localStorage.getItem(key)!)).toEqual(['b'])
+    store.setLiveCalendarEnabled('a', true)
+    localStorage.removeItem(liveKey)
+    store.setLiveCalendarEnabled('b', true)
+    expect(JSON.parse(localStorage.getItem(liveKey)!)).toEqual(['b'])
     const durations = 'silentsuite-experimental-planning-duration-v1'
     localStorage.setItem(durations, '{"a":45}')
     store.setPlanningDuration('b', 60)
@@ -30,28 +31,28 @@ describe('experimental preferences', () => {
 
   it('defaults off, persists explicit choices, and restores after a reload', () => {
     useExperimentalStore.getState().hydrate()
-    expect(useExperimentalStore.getState().notesAccounts).toEqual([])
-    useExperimentalStore.getState().setNotesEnabled('account-a', true)
-    useExperimentalStore.getState().setNotesEnabled('account-b', true)
-    useExperimentalStore.getState().setNotesEnabled('account-a', false)
-    useExperimentalStore.setState({ hydrated: false, notesAccounts: [] })
+    expect(useExperimentalStore.getState().liveCalendarAccounts).toEqual([])
+    useExperimentalStore.getState().setLiveCalendarEnabled('account-a', true)
+    useExperimentalStore.getState().setLiveCalendarEnabled('account-b', true)
+    useExperimentalStore.getState().setLiveCalendarEnabled('account-a', false)
+    useExperimentalStore.setState({ hydrated: false, liveCalendarAccounts: [] })
     useExperimentalStore.getState().hydrate()
-    expect(useExperimentalStore.getState().notesAccounts).toEqual(['account-b'])
+    expect(useExperimentalStore.getState().liveCalendarAccounts).toEqual(['account-b'])
   })
 
   it.each(['not-json', 'true', '{}', '[true]', '["account-a", null]', '[""]'])('fails closed for malformed storage %s', (value) => {
-    localStorage.setItem(key, value)
+    localStorage.setItem(liveKey, value)
     useExperimentalStore.getState().hydrate()
-    expect(useExperimentalStore.getState()).toMatchObject({ hydrated: true, notesAccounts: [] })
+    expect(useExperimentalStore.getState()).toMatchObject({ hydrated: true, liveCalendarAccounts: [] })
   })
 
   it('does not overwrite storage during hydration or before it', () => {
-    localStorage.setItem(key, '["account-a"]')
+    localStorage.setItem(liveKey, '["account-a"]')
     const write = vi.spyOn(Storage.prototype, 'setItem')
-    useExperimentalStore.getState().setNotesEnabled('account-b', true)
+    useExperimentalStore.getState().setLiveCalendarEnabled('account-b', true)
     useExperimentalStore.getState().hydrate()
     expect(write).not.toHaveBeenCalled()
-    expect(useExperimentalStore.getState().notesAccounts).toEqual(['account-a'])
+    expect(useExperimentalStore.getState().liveCalendarAccounts).toEqual(['account-a'])
   })
 
   it('allows a safe default when reading storage fails, but does not claim a failed write succeeded', () => {
@@ -59,23 +60,51 @@ describe('experimental preferences', () => {
     useExperimentalStore.getState().hydrate()
     expect(useExperimentalStore.getState().hydrated).toBe(true)
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
-    expect(() => useExperimentalStore.getState().setNotesEnabled('account-a', true)).toThrow()
-    expect(useExperimentalStore.getState().notesAccounts).toEqual([])
+    expect(() => useExperimentalStore.getState().setLiveCalendarEnabled('account-a', true)).toThrow()
+    expect(useExperimentalStore.getState().liveCalendarAccounts).toEqual([])
   })
 
   it('has no Birthdays flag any more and leaves an old stored value untouched', () => {
     localStorage.setItem(birthdaysKey, '["account-a"]')
-    localStorage.setItem(key, '["account-b"]')
     const write = vi.spyOn(Storage.prototype, 'setItem')
     const remove = vi.spyOn(Storage.prototype, 'removeItem')
     useExperimentalStore.getState().hydrate()
-    useExperimentalStore.getState().setNotesEnabled('account-b', false)
+    useExperimentalStore.getState().setLiveCalendarEnabled('account-b', false)
     expect(useExperimentalStore.getState()).not.toHaveProperty('birthdayAccounts')
     expect(useExperimentalStore.getState()).not.toHaveProperty('setBirthdaysEnabled')
     expect(experimental).not.toHaveProperty('isBirthdaysEnabledFor')
     expect(localStorage.getItem(birthdaysKey)).toBe('["account-a"]')
     expect(write.mock.calls.every(([written]) => written !== birthdaysKey)).toBe(true)
     expect(remove).not.toHaveBeenCalled()
+  })
+
+  it.each([null, '[]', '["account-a"]', 'not-json'])('has no Notes switch and never reads, writes or removes the old Notes key (stored %j)', (stored) => {
+    if (stored !== null) localStorage.setItem(oldNotesKey, stored)
+    const read = vi.spyOn(Storage.prototype, 'getItem')
+    const write = vi.spyOn(Storage.prototype, 'setItem')
+    const remove = vi.spyOn(Storage.prototype, 'removeItem')
+    const store = useExperimentalStore.getState()
+    store.hydrate()
+    store.setLiveCalendarEnabled('account-a', true)
+    store.setPlanningEnabled('account-a', true)
+    store.setPlanningDisposition('account-a', 'complete')
+    store.setPlanningDuration('account-a', 45)
+    store.setContactsMapMode('account-a', 'cities')
+    store.setContactsMapMode('account-a', 'off')
+    window.dispatchEvent(new StorageEvent('storage', { key: oldNotesKey, newValue: '["account-a"]' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    const touched = [...read.mock.calls, ...write.mock.calls, ...remove.mock.calls].map(([key]) => key)
+    expect(touched).not.toContain(oldNotesKey)
+    expect(localStorage.getItem(oldNotesKey)).toBe(stored)
+    expect(useExperimentalStore.getState()).not.toHaveProperty('notesAccounts')
+    expect(useExperimentalStore.getState()).not.toHaveProperty('setNotesEnabled')
+    expect(useExperimentalStore.getState()).toMatchObject({
+      liveCalendarAccounts: ['account-a'],
+      planningAccounts: ['account-a'],
+      planningDispositions: { 'account-a': 'complete' },
+      planningDurations: { 'account-a': 45 },
+      contactsMapModes: {},
+    })
   })
 
   it('keeps the planning view off and its disposition non-destructive by default, per account', () => {
@@ -90,7 +119,6 @@ describe('experimental preferences', () => {
     expect(state().planningAccounts).toEqual(['account-a'])
     expect(planningDispositionFor(state(), 'account-a')).toBe('delete')
     expect(planningDispositionFor(state(), 'account-b')).toBe('label')
-    expect(state().notesAccounts).toEqual([])
   })
 
   it.each(['not-json', '[]', '{"account-a":"purge"}', '{"account-a":1}'])('falls back to labelling for malformed disposition storage %s', (value) => {
@@ -221,15 +249,15 @@ describe('contacts map preference across tabs', () => {
   it('takes in another tab’s change for that account only', async () => {
     localStorage.setItem(keyFor('account-a'), 'cities')
     localStorage.setItem(keyFor('account-b'), 'cities')
-    localStorage.setItem('silentsuite-experimental-v1', JSON.stringify(['account-a']))
+    localStorage.setItem(liveKey, JSON.stringify(['account-a']))
     const tab2 = await openTab()
     localStorage.removeItem(keyFor('account-a'))
-    localStorage.setItem('silentsuite-experimental-v1', JSON.stringify([]))
+    localStorage.setItem(liveKey, JSON.stringify([]))
     window.dispatchEvent(new StorageEvent('storage', { key: keyFor('account-a'), oldValue: 'cities', newValue: null }))
     const state = tab2.useExperimentalStore.getState()
     expect(tab2.contactsMapModeFor(state, 'account-a')).toBe('off')
     expect(tab2.contactsMapModeFor(state, 'account-b')).toBe('cities')
-    expect(state.notesAccounts).toEqual(['account-a'])
+    expect(state.liveCalendarAccounts).toEqual(['account-a'])
     window.dispatchEvent(new StorageEvent('storage', { key: keyFor('account-c'), newValue: 'everything' }))
     expect(tab2.contactsMapModeFor(tab2.useExperimentalStore.getState(), 'account-c')).toBe('off')
   })

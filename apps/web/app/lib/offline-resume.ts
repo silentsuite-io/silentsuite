@@ -4,7 +4,6 @@ import { androidDomainVisible } from './android-presentation'
 import { offlineGeneration } from './offline-generation'
 import { admitOfflineCopy, type OfflineAccess } from './offline-admission'
 import { discardOfflineSnapshot, prepareOfflineSnapshot, readOfflineSnapshot, type AcceptedCollection } from './offline-copy'
-import { useExperimentalStore } from '../stores/use-experimental-store'
 
 type Account = Awaited<ReturnType<typeof restoreSession>>
 type Revision = string | null
@@ -64,9 +63,8 @@ export class OfflineResume {
         default: return false
       }
     }
-    if (domain !== 'etebase.md.note') return true
-    const settings = useExperimentalStore.getState()
-    return settings.hydrated && settings.notesAccounts.includes(this.access.profile)
+    // Browsers keep notes like the other three types.
+    return true
   }
 
   async read(domain: string, forDisplay = false) {

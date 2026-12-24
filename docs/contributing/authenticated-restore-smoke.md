@@ -27,7 +27,7 @@ Production smoke is mutation-free only when the account is already initialized. 
 
 - Use an approved internal/test account, or a customer/user-approved account where the user supplied the redacted diagnostics.
 - For production, get explicit owner approval first.
-- For production, confirm the account is already initialized with calendar, tasks, and contacts collections before running the smoke. If it is a new/empty account or required collections are missing, abort production smoke. Notes collections are optional: Notes is an experimental, default-off opt-in, and the first notebook is created only when the account turns Notes on in Settings → Experimental. Sign-in and restore never create one, so an account without notebooks is still initialized; do not opt the smoke account in during the smoke.
+- For production, confirm the account is already initialized with calendar, tasks, and contacts collections before running the smoke. If it is a new/empty account or required collections are missing, abort production smoke. Notes collections are optional: the first notebook is created only when the account first opens Notes. Sign-in and restore never create one, so an account without notebooks is still initialized; do not open Notes in the smoke account during the smoke.
 - Use a browser profile approved for the smoke account.
 - Keep raw diagnostics in a temporary local file outside the repo and delete it after generating the report.
 
@@ -83,7 +83,7 @@ Use these gates for an authenticated restore check on production:
 
 1. Get explicit owner approval for the production smoke.
 2. Use only an approved, already-initialized internal/test account or a user-approved account.
-3. Abort if the account is first-login, empty, partially initialized, or missing expected calendar/tasks/contacts collections. Missing notes collections are expected when the account has not opted in to Notes.
+3. Abort if the account is first-login, empty, partially initialized, or missing expected calendar/tasks/contacts collections. Missing notes collections are expected when the account has never opened Notes.
 4. Do not create, update, import, delete, or rename any data during the smoke.
 5. Open production with explicit debug opt-in:
 
@@ -118,7 +118,7 @@ The raw diagnostics in `sessionStorage` should be JSON under the key `silentsuit
   - `listItems:calendar`
   - `listItems:tasks`
   - `listItems:contacts`
-  - `listItems:notes` (still recorded as `ok` with zero collections when the account has not opted in to Notes)
+  - `listItems:notes` (still recorded as `ok` with zero collections when the account has never opened Notes)
   - `syncEngineTrackCollections`
   - `syncEngineStart`
 

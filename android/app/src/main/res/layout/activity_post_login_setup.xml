@@ -212,13 +212,6 @@
                 android:text="@string/post_login_recommended_apps"
                 android:textAppearance="@style/TextAppearance.AppTheme.FirstRun.Body"
                 android:textColor="@color/semantic_action_text" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="@dimen/spacing_16"
-                android:text="@string/post_login_permission_privacy"
-                android:textAppearance="@style/TextAppearance.AppTheme.FirstRun.Body" />
         </LinearLayout>
 
         <TextView

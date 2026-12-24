@@ -181,19 +181,17 @@ final class SignIn: XCTestCase {
             shot(name)
         }
         XCTAssertFalse(web.links.matching(NSPredicate(format: "label BEGINSWITH 'Subscription'")).firstMatch.exists)
-        XCTAssertFalse(web.links["Notes"].exists)
+        // Notes is in the navigation for every signed-in account, with no switch to turn on first.
+        ready(web.links["Notes"])
         follow("Experimental")
         follow("App lock")
         ready(app.buttons["Turn on app lock"])
         shot("AppLock")
         app.buttons["Done"].tap()
         web.swipeDown()
-        enableSwitch("Enable Notes")
-        let open = web.links.matching(identifier: "Open Notes").firstMatch
-        let enabled = open.waitForExistence(timeout: 30)
+        XCTAssertFalse(web.switches.matching(identifier: "Enable Notes").firstMatch.exists)
         shot("Experimental")
-        XCTAssertTrue(enabled)
-        open.tap()
+        follow("Notes")
         ready(web.staticTexts.matching(identifier: "Notes").firstMatch)
         shot("Notes")
         follow("Settings")

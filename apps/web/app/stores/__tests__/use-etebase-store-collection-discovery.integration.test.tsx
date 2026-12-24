@@ -81,8 +81,16 @@ vi.mock('@/app/stores/use-preferences-sync-store', () => ({
     getState: () => ({ initialize: vi.fn(async () => {}), loadFromRemote: vi.fn(async () => {}) }),
   },
 }))
+// A signed-in browser account starts the Notes link session, which keeps its own
+// store watcher (tested in use-note-contact-link-store). These tests count the
+// discovery and queue watchers only.
+vi.mock('@/app/stores/use-note-contact-link-store', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/stores/use-note-contact-link-store')>(),
+  startNoteContactLinkSession: vi.fn(() => () => undefined),
+}))
 
 import { _createdCollectionMarksForTests, CONTACTS_REQUEST_TIMEOUT_MS, useEtebaseStore, type InitialDomainLoadEvent } from '../use-etebase-store'
+import { ensureFirstNotebook } from '@/app/lib/first-notebook'
 import { useSyncStore } from '../use-sync-store'
 import { useAuthStore } from '../use-auth-store'
 import { useTaskStore } from '../use-task-store'
@@ -347,6 +355,32 @@ describe('useEtebaseStore collection discovery error state', () => {
     // Honest, recoverable error through the existing per-domain contract.
     expect(visibleDomainState()).toEqual({ calendar: 'failed', tasks: 'failed', contacts: 'failed', notes: 'failed' })
     expect(events.map((event) => [event.type, event.status])).toEqual(VISIBLE.map((key) => [key, 'failed']))
+  })
+
+  it('ends a first-notebook listing that never answers after the request timeout, creates nothing and resumes syncing', async () => {
+    const { account, create } = fakeAccount({ ...existingPlan(), [NOTES]: () => new Promise<ListPage>(() => {}) })
+    const engine = new coreMock.SyncEngine()
+    useEtebaseStore.setState({
+      account: account as any,
+      accountFingerprint: TEST_FINGERPRINT,
+      isInitialized: true,
+      syncEngine: engine as any,
+      domainLoadState: { ...useEtebaseStore.getState().domainLoadState, notes: 'loaded' },
+    })
+    useAuthStore.setState({ canWrite: () => true })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    try {
+      let result: string | undefined
+      void ensureFirstNotebook(TEST_FINGERPRINT, false, 'Personal Notes').then((value) => { result = value })
+      await vi.waitFor(() => expect(account.getCollectionManager().list).toHaveBeenCalled())
+      await vi.advanceTimersByTimeAsync(CONTACTS_REQUEST_TIMEOUT_MS)
+
+      expect(result).toBe('list-failed')
+      expect(create).not.toHaveBeenCalled()
+      expect(engine.resume).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('fails a stalled startup contacts download after the request timeout and still loads the other domains', async () => {

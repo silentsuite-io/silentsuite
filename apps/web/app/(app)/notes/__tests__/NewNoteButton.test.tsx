@@ -167,7 +167,7 @@ beforeEach(() => {
     removeEventListener: () => {},
   }))
   localStorage.clear()
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+  useExperimentalStore.setState({ hydrated: true })
   useSidebarStore.setState({ isExpanded: true })
   storeMock.initializing = false
   storeMock.syncState.isOnline = true

@@ -6,7 +6,6 @@ import { noteContactLinkMoveCommitted, requestNoteContactLinkRefresh, resetNoteC
 import { useAuthStore } from '../use-auth-store'
 import { useContactStore } from '../use-contact-store'
 import { useEtebaseStore } from '../use-etebase-store'
-import { useExperimentalStore } from '../use-experimental-store'
 import { useNoteStore } from '../use-note-store'
 import { useSyncStore } from '../use-sync-store'
 import {
@@ -74,6 +73,10 @@ function install(fingerprint = 'account-a') {
   useContactStore.setState({ contacts: [contact] as never[] })
 }
 
+function setNotebooks(notes: typeof notebook[]) {
+  useEtebaseStore.setState((state) => ({ collections: { ...state.collections, notes } }))
+}
+
 function removeNote() {
   const state = useEtebaseStore.getState()
   const cache = new Map(state.itemCache)
@@ -96,7 +99,6 @@ beforeEach(() => {
   bumpAccountEpoch()
   useAuthStore.setState({ canWrite: () => true })
   useSyncStore.setState({ isOnline: true })
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['account-a'] })
   install()
   fetchCollection.mockImplementation(async (uid) => uid === notebook.uid ? notebook : book)
   fetchItem.mockResolvedValue({ uid: note.id, isDeleted: true, verify: () => true })
@@ -129,14 +131,17 @@ afterEach(() => {
 })
 
 describe('private Notes and Contacts link session', () => {
-  it('starts on per-account opt-in and discovers new pairs on an otherwise idle sync tick', async () => {
-    useExperimentalStore.setState({ notesAccounts: [] })
+  it('sends no links listing for an account with no notebook, starts with its first one and discovers new pairs on an otherwise idle sync tick', async () => {
+    setNotebooks([])
     await start()
     requestNoteContactLinkRefresh(getAccountEpoch())
+    await useNoteContactLinkStore.getState().refresh()
     expect(transport.create).not.toHaveBeenCalled()
+    expect(transport.read).not.toHaveBeenCalled()
     expect(useNoteContactLinkStore.getState().status).toBe('idle')
 
-    useExperimentalStore.setState({ notesAccounts: ['account-a'] })
+    setNotebooks([notebook])
+    await waitFor(() => expect(transport.read).toHaveBeenCalledTimes(1))
     await useNoteContactLinkStore.getState().refresh()
     expect(useNoteContactLinkStore.getState().links).toEqual([])
     transport.read.mockResolvedValue([pair])
@@ -174,14 +179,15 @@ describe('private Notes and Contacts link session', () => {
     expect(transport.setLinked).toHaveBeenCalledTimes(1)
   })
 
-  it('never publishes an old read after opt-out or a new account restores', async () => {
+  it('never publishes an old read after the last notebook goes or a new account restores', async () => {
     const old = deferred<NoteContactPair[]>()
     transport.read.mockReturnValueOnce(old.promise)
     const pending = start()
     await waitFor(() => expect(transport.read).toHaveBeenCalledTimes(1))
-    useExperimentalStore.setState({ notesAccounts: [] })
+    setNotebooks([])
     expect(useNoteContactLinkStore.getState().status).toBe('idle')
-    useExperimentalStore.setState({ notesAccounts: ['account-b'] })
+    requestNoteContactLinkRefresh(getAccountEpoch())
+    expect(transport.read).toHaveBeenCalledTimes(1)
     bumpAccountEpoch()
     resetNoteContactLinks()
     // Old account writes to its display map before the replacement is published.

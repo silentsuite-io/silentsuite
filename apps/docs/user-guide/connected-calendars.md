@@ -7,7 +7,7 @@ Connected calendars are off by default. To add a calendar in the web app, your s
 ::: warning The server can read connected calendars
 To find your calendars, you send the provider address, username and app password to your SilentSuite server. The server uses them to sign in to your provider. If you connect a calendar, the server keeps the login and a copy of the selected calendar, including event details, organizer and attendee addresses and any changes you submit. Even **Read only** gives the server access to these details.
 
-The server encrypts this data with keys it holds. Connected calendars have no end-to-end encryption. The server keeps this connection until you disconnect, the provider revokes calendar access or your SilentSuite account is removed or deactivated. Your existing encrypted SilentSuite calendars and their keys stay separate. Connecting a calendar gives no other SilentSuite user or [external sharing](./external-sharing.md) recipient access to it.
+The server encrypts this data with keys it holds. Connected calendars have no end-to-end encryption. The server keeps this connection until you disconnect, the provider revokes calendar access or the server operator removes or deactivates your sync account. **Delete my account** in settings does not remove it, so disconnect first. Your existing encrypted SilentSuite calendars and their keys stay separate. Connecting a calendar gives no other SilentSuite user or [external sharing](./external-sharing.md) recipient access to it.
 :::
 
 ## Before you connect
@@ -44,7 +44,7 @@ Open the change under the calendar name to check its status.
 
 Turning off the device switch clears local copies. Signing out ends the local session. **Server sync continues** in both cases. Check pending edits before clearing local data or pausing. Pausing cancels changes that the server hasn’t sent yet. Changes already sent can still take effect.
 
-If hosted access expires or a payment is being retried, sync pauses. The server keeps the login and calendar copies until you disconnect or your account is removed. Once access returns, sync normally resumes within an hour. You can still disconnect during the pause.
+If hosted access expires or a payment is being retried, sync pauses. The server keeps the login and calendar copies until you disconnect or the server operator removes your sync account. Once access returns, sync normally resumes within an hour. You can still disconnect during the pause.
 
 Under **Manage CalDAV connections**, choose the action for the affected calendar.
 

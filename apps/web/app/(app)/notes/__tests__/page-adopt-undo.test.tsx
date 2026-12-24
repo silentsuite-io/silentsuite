@@ -140,7 +140,7 @@ describe('NotesPage with the real editor', () => {
     vi.stubGlobal('Worker', OkWorker)
     clearNotePreviewVerdict()
     localStorage.clear()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    useExperimentalStore.setState({ hydrated: true })
     storeMock.notebookState.lists = [NOTEBOOK]
     storeMock.noteState.updateNote.mockReset().mockImplementation(
       async (_id: string, _draft: unknown, capture?: { onSaved?: (revision: string) => void }) => {

@@ -235,7 +235,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
     EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' })
     useAuthStore.setState({ canWrite: () => true } as any)
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: [FINGERPRINT] } as any)
+    useExperimentalStore.setState({ hydrated: true })
     useSidebarStore.setState({ isExpanded: true } as any)
   })
 

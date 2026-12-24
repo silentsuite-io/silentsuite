@@ -78,6 +78,8 @@ open class LoginActivity : BaseActivity() {
         val claim: SignupContinuationRegistry.ClaimRef,
     )
 
+    override val statusBarMatchesPage get() = true
+
     private lateinit var authenticatorResponse: AuthenticatorResponseController
     private lateinit var admission: LoginFlowOwnerRegistry.Admission
     private var authenticatorMode = false
@@ -615,6 +617,8 @@ open class LoginActivity : BaseActivity() {
     }
 
     private fun updateDestinationTitle() {
+        // The first screen has its own heading. The title stays set for screen readers.
+        supportActionBar?.setDisplayShowTitleEnabled(currentDestination() != Destination.CHOICE)
         title = getString(
             if (currentDestination() == Destination.CHOICE) R.string.login_title
             else R.string.account_choice_sign_in,

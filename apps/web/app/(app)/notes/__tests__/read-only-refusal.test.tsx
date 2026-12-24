@@ -229,7 +229,7 @@ describe('a note whose notebook this account can no longer edit', () => {
     storeMock.notebookState.addToNarrowing = () => {}
     clearNotePreviewVerdict()
     localStorage.clear()
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    useExperimentalStore.setState({ hydrated: true })
     storeMock.noteState.updateNote.mockReset().mockResolvedValue(false)
     storeMock.noteState.saveNoteCopy.mockReset().mockResolvedValue({ kind: 'failed', reason: 'offline' })
     storeMock.syncState.isOnline = true

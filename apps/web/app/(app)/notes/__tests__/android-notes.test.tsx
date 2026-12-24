@@ -67,7 +67,7 @@ beforeEach(async () => {
   })
   vi.stubGlobal(ANDROID_SETTINGS_BRIDGE, port)
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true)
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: [fingerprint] })
+  useExperimentalStore.setState({ hydrated: true })
   useAuthStore.setState({ isAuthenticated: true, user: { id: 'notes-user', email }, canWrite: () => true })
   useSyncStore.setState({ isOnline: true, simulateSyncCycle: vi.fn() })
   useEtebaseStore.setState({
@@ -92,7 +92,7 @@ afterEach(() => {
 })
 
 describe('Notes in the Android bundle', () => {
-  it('uses the verified owner instead of the browser flag and gates item download, mutations and replay', async () => {
+  it('uses the verified owner instead of the browser rule and gates item download, mutations and replay', async () => {
     owner = 'native'
     const guard = { accountEpoch: getAccountEpoch(), accountFingerprint: fingerprint }
     await enqueue({ type: 'delete', collectionType: 'notes', collectionUid: notebook.uid, itemUid: item.uid }, guard)
@@ -109,7 +109,6 @@ describe('Notes in the Android bundle', () => {
     expect(sdk.createCollection).not.toHaveBeenCalled()
     expect(sdk.deleteItem).not.toHaveBeenCalled()
 
-    useExperimentalStore.setState({ notesAccounts: [] })
     await changeOwner('web')
     expect(await screen.findByRole('button', { name: 'New note' })).toBeInTheDocument()
     await waitFor(async () => expect(await getAll(guard)).toHaveLength(0))
@@ -181,6 +180,13 @@ describe('Notes in the Android bundle', () => {
     expect(androidDomainCanWrite('notes')).toBe(false)
   })
 
+  it('shows no Experimental label in the Android app', async () => {
+    bundle()
+    await screen.findByRole('button', { name: 'New note' })
+    expect(screen.getByRole('heading', { level: 2, name: 'Notes' })).toBeInTheDocument()
+    expect(screen.queryByText('Experimental')).not.toBeInTheDocument()
+  })
+
   it('requires the authenticated bound profile and its exact fingerprint', async () => {
     useAuthStore.setState({ isAuthenticated: false })
     bundle()
@@ -232,6 +238,7 @@ describe('Notes in the Android bundle', () => {
     bundle()
     await screen.findByRole('button', { name: 'New note' })
     if (mode === 'offline') expect(screen.getByText('Connect to create your first notebook.')).toBeInTheDocument()
+    if (mode === 'read-only') expect(screen.queryByText(/first notebook can.t be created yet/)).toBeNull()
     expect(sdk.createCollection).not.toHaveBeenCalled()
   })
 

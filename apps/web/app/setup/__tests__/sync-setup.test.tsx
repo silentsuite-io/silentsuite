@@ -45,46 +45,108 @@ afterEach(() => {
   fetchSpy.mockReset()
   Reflect.deleteProperty(window, ANDROID_SETTINGS_BRIDGE)
   build.android = true
+  window.history.replaceState(null, '')
 })
 
 describe('Android first-open sync choice', () => {
-  it.each([
-    ['Android apps', 'androidOnly'],
-    ['SilentSuite only', 'webOnly'],
-  ])('saves %s only after confirmation', async (label, mode) => {
+  const next = () => fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  const title = () => screen.getByRole('heading').textContent
+
+  it('preselects the recommended setup and explains each type before saving it', async () => {
     const bridge = install(true)
     renderSetup()
-    expect(screen.getByRole('heading', { name: 'Welcome to SilentSuite' })).toBeTruthy()
+    expect(title()).toBe('Welcome to SilentSuite')
     expect(screen.getAllByRole('radio')).toHaveLength(2)
-    expect(screen.getByRole('radio', { name: 'Android apps' })).toBeChecked()
-    fireEvent.click(screen.getByRole('radio', { name: label }))
-    expect(screen.getByRole('radio', { name: label })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'Use the recommended setup' })).toBeChecked()
+    for (const [type, lead] of [['Calendar', /Synced with your phone/], ['Contacts', /Synced with your phone/], ['Tasks', /Stay in SilentSuite/], ['Notes', /Stay in SilentSuite/]] as const) {
+      next()
+      expect(title()).toBe(type)
+      expect(screen.getByText(lead)).toBeTruthy()
+      expect(screen.queryByRole('radio')).toBeNull()
+    }
+    next()
+    expect(title()).toBe('How your phone’s apps work with SilentSuite')
+    expect(screen.getAllByRole('listitem')).toHaveLength(4)
     expect(bridge.commands).toHaveLength(0)
-    expect(!!screen.queryByText(/Other apps with permission/)).toBe(mode === 'androidOnly')
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    next()
     await waitFor(() => expect(bridge.commands).toHaveLength(1))
     expect(bridge.commands[0].operation).toBe('saveSetupModes')
-    expect(bridge.commands[0].args).toEqual({ calendar: mode, contacts: mode, tasks: 'webOnly' })
+    expect(bridge.commands[0].args).toEqual({ calendar: 'androidOnly', contacts: 'androidOnly', tasks: 'webOnly' })
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('keeps individual choices under Advanced and leaves Notes alone', async () => {
+  it('does not skip a screen on a double tap', () => {
+    renderSetup()
+    next()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }), { detail: 2 })
+    expect(title()).toBe('Calendar')
+  })
+
+  it('asks for one type per screen and saves each choice', async () => {
     const bridge = install(true)
     renderSetup()
-    fireEvent.click(screen.getByText('Advanced'))
-    fireEvent.change(screen.getByLabelText('Contacts'), { target: { value: 'webOnly' } })
-    fireEvent.change(screen.getByLabelText('Tasks'), { target: { value: 'androidOnly' } })
-    expect(screen.getByText('Custom settings')).toBeTruthy()
-    expect(screen.queryByRole('combobox', { name: 'Notes' })).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Choose yourself' }))
+    next()
+    expect(title()).toBe('Contacts')
+    expect(screen.getByRole('radio', { name: 'Your contacts app' })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'SilentSuite' }))
+    next()
+    expect(title()).toBe('Calendar')
+    next()
+    expect(title()).toBe('Tasks')
+    expect(screen.getByRole('radio', { name: 'SilentSuite' })).toBeChecked()
+    expect(screen.getByRole('radio', { name: 'A tasks app' })).toHaveAccessibleDescription('Not recommended Needs Tasks.org or OpenTasks.')
+    fireEvent.click(screen.getByRole('radio', { name: 'A tasks app' }))
+    next()
+    expect(title()).toBe('Notes')
+    expect(screen.queryByRole('radio')).toBeNull()
+    next()
+    expect(title()).toBe('How your phone’s apps work with SilentSuite')
+    next()
     await waitFor(() => expect(bridge.commands).toHaveLength(1))
     expect(bridge.commands[0].args).toEqual({ calendar: 'androidOnly', contacts: 'webOnly', tasks: 'androidOnly' })
+  })
+
+  it('skips the Android screens when everything stays in SilentSuite', async () => {
+    const bridge = install(true)
+    renderSetup()
+    fireEvent.click(screen.getByRole('radio', { name: 'Choose yourself' }))
+    next()
+    for (const type of ['Contacts', 'Calendar']) {
+      expect(title()).toBe(type)
+      fireEvent.click(screen.getByRole('radio', { name: 'SilentSuite' }))
+      next()
+    }
+    next()
+    expect(title()).toBe('Notes')
+    next()
+    await waitFor(() => expect(bridge.commands).toHaveLength(1))
+    expect(bridge.commands[0].args).toEqual({ calendar: 'webOnly', contacts: 'webOnly', tasks: 'webOnly' })
+  })
+
+  it('goes back one screen, keeps the choices, and continues after Android rebuilds the page', async () => {
+    install(true)
+    const page = renderSetup()
+    fireEvent.click(screen.getByRole('radio', { name: 'Choose yourself' }))
+    next()
+    fireEvent.click(screen.getByRole('radio', { name: 'SilentSuite' }))
+    next()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(title()).toBe('Contacts'))
+    expect(screen.getByRole('radio', { name: 'SilentSuite' })).toBeChecked()
+    next()
+    page.unmount()
+    renderSetup()
+    expect(title()).toBe('Calendar')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await waitFor(() => expect(title()).toBe('Contacts'))
+    expect(screen.getByRole('radio', { name: 'SilentSuite' })).toBeChecked()
   })
 
   it('stays on the page with a retry message when Android refuses or is absent', async () => {
     install(false)
     renderSetup()
-    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    for (let screens = 0; screens < 6; screens++) next()
     expect((await screen.findByRole('alert')).textContent).toBe('Could not save. Try again.')
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(false)
 

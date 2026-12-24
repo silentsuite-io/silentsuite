@@ -74,9 +74,8 @@ With [Keep an offline copy on this device](./apps/web.md#keep-an-offline-copy-ex
 
 What it keeps:
 
-- **Data:** your calendar events, tasks and contacts, and your notes while Notes is on, encrypted with a separate key that the same browser holds.
+- **Data:** your calendar events, tasks, contacts and notes, encrypted with a separate key that the same browser holds.
 - **Names:** your calendar, address book, task list and notebook names are stored encrypted with the copy.
-- **Notes turned off later:** notes already in the copy stay there. Turn the offline copy off to remove them.
 - **Shared with you:** it includes what others share with you. If they remove you, the copy keeps it until this device reaches the server again.
 
 Who can read it:

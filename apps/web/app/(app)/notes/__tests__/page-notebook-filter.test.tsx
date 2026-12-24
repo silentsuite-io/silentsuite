@@ -150,7 +150,7 @@ beforeEach(() => {
   vi.stubGlobal('Worker', OkWorker)
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
   localStorage.clear()
-  useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+  useExperimentalStore.setState({ hydrated: true })
   useSidebarStore.setState({ isExpanded: true })
   storeMock.initializing = false
   storeMock.syncState.isOnline = true

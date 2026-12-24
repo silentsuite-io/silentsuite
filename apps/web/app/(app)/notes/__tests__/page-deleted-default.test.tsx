@@ -104,7 +104,7 @@ const defaultLeavesTheList = () => act(() => {
 
 describe('a default notebook that leaves the list', () => {
   beforeEach(() => {
-    useExperimentalStore.setState({ hydrated: true, notesAccounts: ['notes-test-account'] })
+    useExperimentalStore.setState({ hydrated: true })
     useNotebookStore.setState({ lists: [WORK, IDEAS, JOURNAL, ARCHIVE], activeListId: 'ideas' })
     storeMock.noteState.notes = [NOTE]
     renderWithIntl(
