@@ -81,8 +81,8 @@ if [ -n "${PRIOR_RELEASE:-}" ]; then
   cp "$PRIOR_RELEASE/$archive" "$PRIOR_RELEASE/prior-release.json" "$FIXTURE_WORK/"
   installer_path="$FIXTURE/prior-bin:$PATH"
 else
-  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://github.com/silent-suite/silentsuite/releases/download/$PRIOR/$archive" -o "$FIXTURE_WORK/$archive"
-  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://api.github.com/repos/silent-suite/silentsuite/releases/tags/$PRIOR" -o "$FIXTURE_WORK/prior-release.json"
+  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://github.com/silentsuite-io/silentsuite/releases/download/$PRIOR/$archive" -o "$FIXTURE_WORK/$archive"
+  "$FIXTURE_REAL_CURL" -fsSL --retry 3 "https://api.github.com/repos/silentsuite-io/silentsuite/releases/tags/$PRIOR" -o "$FIXTURE_WORK/prior-release.json"
 fi
 printf '75e423c08b9626ce420a9ec1f41480351899adefea6e69a88543fe18f73769e5  %s\n' "$FIXTURE_WORK/$archive" | sha256sum --check
 tar -xzf "$FIXTURE_WORK/$archive" -C "$FIXTURE_WORK"

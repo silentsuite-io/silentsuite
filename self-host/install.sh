@@ -5,7 +5,7 @@ set -euo pipefail
 # -----------------------------------
 # Installs the SilentSuite sync server with PostgreSQL from a published,
 # checksummed release bundle. Can be run standalone via:
-#   curl -fsSL https://raw.githubusercontent.com/silent-suite/silentsuite/main/self-host/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh | bash
 #
 # Pin to a specific release:
 #   curl -fsSL .../install.sh | SILENTSUITE_VERSION=v0.1.0-beta bash
@@ -30,7 +30,11 @@ set -euo pipefail
 # image: the server runs the exact OCI index digest recorded in the manifest,
 # checked against the registry before anything starts.
 
-REPO="silent-suite/silentsuite"
+# Every release, including those published before the repository moved, is served
+# from the organization. Never fetch through the old owner name: that only works
+# as a redirect. Images up to v0.5.24-beta do stay under the old image namespace
+# and are pulled by digest.
+REPO="silentsuite-io/silentsuite"
 IMAGE_REPOSITORY="ghcr.io/silent-suite/silentsuite-server"
 # The checksummed bundle pins its database image. Accept only these reviewed
 # immutable indexes, so this installer also works with earlier release bundles.
@@ -348,18 +352,13 @@ is_release_tag() {
 }
 
 if [ "$UPGRADE_PUBLISHER" = transferred ]; then
-  REPO="silentsuite-io/silentsuite"
   IMAGE_REPOSITORY="ghcr.io/silentsuite-io/silentsuite-server"
 fi
 
 if [ -n "$UPGRADE_PUBLISHER" ]; then
-  # GitHub keeps the repository ID across a transfer. The old path may
-  # redirect to the new one when verifying releases published before transfer.
+  # GitHub keeps the repository ID across a transfer.
   if ! curl -fsSL "https://api.github.com/repos/${REPO}" |
-    jq -e --arg repo "$REPO" --arg publisher "$UPGRADE_PUBLISHER" '
-      .id == 1186208712 and (.full_name == $repo or
-        ($publisher == "current" and .full_name == "silentsuite-io/silentsuite"))
-    ' >/dev/null; then
+    jq -e --arg repo "$REPO" '.id == 1186208712 and .full_name == $repo' >/dev/null; then
     echo "ERROR: the SilentSuite release publisher could not be verified." >&2
     exit 1
   fi

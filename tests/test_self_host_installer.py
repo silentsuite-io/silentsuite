@@ -44,8 +44,8 @@ ARM64_DIGEST = "sha256:" + "3" * 64
 SERVER_IMAGE = f"ghcr.io/silentsuite-io/silentsuite-server@{INDEX_DIGEST}"
 IDENTITY = ReleaseIdentity(TAG, COMMIT, INDEX_DIGEST, AMD64_DIGEST, ARM64_DIGEST)
 
-API = "https://api.github.com/repos/silent-suite/silentsuite"
-DOWNLOAD = f"https://github.com/silent-suite/silentsuite/releases/download/{TAG}"
+API = "https://api.github.com/repos/silentsuite-io/silentsuite"
+DOWNLOAD = f"https://github.com/silentsuite-io/silentsuite/releases/download/{TAG}"
 COMPARE = f"{API}/compare/{COMMIT}...{TAG}"
 IDENTICAL_COMPARE = (
     '{\n  "status": "identical",\n  "ahead_by": 0,\n  "behind_by": 0,\n  "total_commits": 0,\n'
@@ -1500,7 +1500,7 @@ def test_reviewed_database_digest_must_match_the_bundle(workspace, bundle_image,
 
 def test_installer_never_falls_back_to_branch_sources():
     source = INSTALLER.read_text(encoding="utf-8")
-    assert "raw.githubusercontent.com/silent-suite/silentsuite/main/self-host/docker-compose.yml" not in source
+    assert "/main/self-host/docker-compose.yml" not in source
     assert "GITHUB_RAW_BASE" not in source
     assert 'echo "main"' not in source
 
@@ -1540,10 +1540,9 @@ def test_upgrade_publishers_and_transport_are_fixed_in_the_shipped_interface():
     def assignments(source, name):
         return re.findall(rf"(?m)^\s*(?:(?:readonly|export) )?{name}=(.+)$", source)
 
-    assert assignments(installer, "REPO") == [
-        '"silent-suite/silentsuite"',
-        '"silentsuite-io/silentsuite"',
-    ]
+    assert assignments(installer, "REPO") == ['"silentsuite-io/silentsuite"']
+    # The old owner name survives only as the image namespace of older releases.
+    assert "silent-suite/silentsuite" not in installer.replace("ghcr.io/silent-suite/silentsuite-server", "")
     # Default, --verify-upgrade transferred, and a fresh install of an org-namespace release.
     assert assignments(installer, "IMAGE_REPOSITORY") == [
         '"ghcr.io/silent-suite/silentsuite-server"',
