@@ -5,7 +5,7 @@ import { annualOfferAnalyticsDimensions, type AnnualOfferAnalyticsDimensions } f
 // same rules as silentsuite.io. A value has to look like a label: email addresses,
 // UUIDs and free text do not match and are dropped.
 const CAMPAIGN_LABEL = /^[a-z0-9][a-z0-9._-]{0,63}$/
-const CAMPAIGN_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/
+const CAMPAIGN_ID = /[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}/
 
 // Baseline pageviews are deliberately property-free: a Plausible site property
 // allowlist can discard every pageview that carries an unapproved custom property,
@@ -141,9 +141,8 @@ function hasNonCanonicalAuthoritySyntax(raw: string): boolean {
   return !authority || !isCanonicalDnsAuthority(authority)
 }
 
-// The last label has to start with a letter, which rules out IP addresses and
-// single-word intranet names.
-const SITE_REFERRER = /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])\/$/
+// IP addresses and names that only exist inside a private network do not match.
+const SITE_REFERRER = /^https:\/\/(?!.*\.(?:local|localdomain|lan|internal|home|home\.arpa)\/$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])\/$/
 const APP_REFERRER = /^android-app:\/\/[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+\/?$/
 
 /**
@@ -181,7 +180,8 @@ export function canonicalizeReferrer(raw: string): string | undefined {
 
 export function buildSignupPageviewPayload(rawUrl: string, rawReferrer: string): SignupPageviewPayload {
   const url = sanitizedSignupPageUrl(rawUrl)
-  const referrer = canonicalizeReferrer(rawReferrer)
+  // The other pages are reached from a payment provider, which is not where the visit came from.
+  const referrer = new URL(url).pathname === '/signup' ? canonicalizeReferrer(rawReferrer) : undefined
   return {
     domain: 'app.silentsuite.io',
     name: 'pageview',

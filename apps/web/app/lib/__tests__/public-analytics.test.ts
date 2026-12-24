@@ -109,6 +109,10 @@ describe('public analytics privacy contract', () => {
     expect(Object.keys(payload)).toEqual(['domain', 'name', 'url', 'referrer'])
   })
 
+  it('reports no source for a return from a payment provider', () => {
+    expect(buildSignupPageviewPayload(`${signup}/success`, 'https://pay.example/session')).not.toHaveProperty('referrer')
+  })
+
   it('sends the fixed Google referrer for a recognized regional Google source', () => {
     const payload = buildSignupPageviewPayload(
       'https://app.silentsuite.io/signup',
@@ -169,7 +173,7 @@ describe('public analytics privacy contract', () => {
     'https://-a.github.com/private', 'https://a-.github.com/private',
     'https://user:password@github.com/private', 'https://github.com:443/private',
     ' https://github.com:443/private', 'https://github.com:443\\private', 'https://127.0.0.1/private',
-    'https://localhost/private', 'https://intranet/private', 'android-app://com.example.reader/user', 'ftp://github.com/private', 'javascript://github.com/private',
+    'https://localhost/private', 'https://intranet/private', 'https://nas.local/', 'http://cloud.home.arpa/x', 'https://router.lan/', 'android-app://com.example.reader/user', 'ftp://github.com/private', 'javascript://github.com/private',
   ])('omits the referrer for malformed input, ports, credentials and IPs %s', (raw) => {
     expect(canonicalizeReferrer(raw)).toBeUndefined()
     expect(buildSignupPageviewPayload('https://app.silentsuite.io/signup', raw)).not.toHaveProperty('referrer')
