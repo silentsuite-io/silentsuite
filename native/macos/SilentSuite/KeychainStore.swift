@@ -20,7 +20,8 @@ final class KeychainStore: SecretStore {
         let query = item.merging([kSecReturnData: true, kSecMatchLimit: kSecMatchLimitOne]) { $1 }
         switch SecItemCopyMatching(query as CFDictionary, &found) {
         case errSecSuccess: return found as? Data
-        case errSecItemNotFound: return nil
+        // Without a keychain nothing is stored. As an error it would keep the user from signing out.
+        case errSecItemNotFound, errSecNoDefaultKeychain: return nil
         default: throw SecretStoreError.Failed
         }
     }
@@ -35,14 +36,28 @@ final class KeychainStore: SecretStore {
     }
 
     func delete() throws {
-        let status = SecItemDelete(item as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw SecretStoreError.Failed }
+        switch SecItemDelete(item as CFDictionary) {
+        case errSecSuccess, errSecItemNotFound, errSecNoDefaultKeychain: break
+        default: throw SecretStoreError.Failed
+        }
     }
 }
 
-/// Like a keychain that is damaged or stays locked.
+/// For the UI tests, which cannot take the keychain away from the app: one that is damaged or stays
+/// locked, or none at all.
 final class FailingStore: SecretStore {
-    func load() throws -> Data? { throw SecretStoreError.Failed }
+    private let isMissing: Bool
+
+    init(isMissing: Bool) { self.isMissing = isMissing }
+
+    func load() throws -> Data? {
+        if !isMissing { throw SecretStoreError.Failed }
+        return nil
+    }
+
     func save(secret: Data) throws { throw SecretStoreError.Failed }
-    func delete() throws { throw SecretStoreError.Failed }
+
+    func delete() throws {
+        if !isMissing { throw SecretStoreError.Failed }
+    }
 }

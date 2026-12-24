@@ -26,11 +26,16 @@ final class AppModel {
         if CommandLine.arguments.contains("--demo") {
             client = try CoreClient.fake(today: CivilDate(.now))
         } else {
-            // For the UI tests, which cannot take the keychain away from the app.
-            let fails = CommandLine.arguments.contains("--failing-key-store")
+            let secrets: any SecretStore =
+                if CommandLine.arguments.contains("--failing-key-store") {
+                    FailingStore(isMissing: false)
+                } else if CommandLine.arguments.contains("--no-key-store") {
+                    FailingStore(isMissing: true)
+                } else {
+                    KeychainStore()
+                }
             client = try CoreClient.open(
-                dataFolder: DataFolder.claim().path(percentEncoded: false),
-                secrets: fails ? FailingStore() : KeychainStore())
+                dataFolder: DataFolder.claim().path(percentEncoded: false), secrets: secrets)
         }
     }
 

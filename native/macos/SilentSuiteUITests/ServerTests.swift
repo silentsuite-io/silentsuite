@@ -46,6 +46,17 @@ final class ServerTests: AppTestCase {
         app = launch()
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(app.textFields["username"].exists)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)
+
+        // Without any keychain nothing is stored, so signing out works.
+        app.terminate()
+        app = launch(arguments: ["--no-key-store"])
+        try signIn(app)
+        closeAlert("Your session could not be stored", in: app)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 10), app.debugDescription)
     }
 
     private func closeAlert(_ text: String, screenshot name: String? = nil, in app: XCUIApplication) {
