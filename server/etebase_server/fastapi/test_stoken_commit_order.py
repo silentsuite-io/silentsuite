@@ -382,6 +382,33 @@ def test_failed_item_does_not_supply_chunks_to_later_items(user_factory, setting
     assert not collection.chunks.exists()
 
 
+def test_failed_batch_removes_only_the_files_it_wrote(user_factory, settings, tmp_path):
+    settings.MEDIA_ROOT = str(tmp_path)
+
+    def stored_files():
+        return {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+
+    owner = user_factory("chunk-cleanup")
+    collection = _add_collection(owner)
+    shared = _uid("chunk")
+    existing = _item(_uid("item"), _uid("rev"))
+    existing.content.chunks = [(shared, b"existing")]
+    _batch(owner, collection, [existing])
+    before = stored_files()
+    assert list(before.values()) == [b"existing"]
+
+    valid, invalid = [_item(_uid("item"), _uid("rev")) for _ in range(2)]
+    valid.content.chunks = [(shared, b"existing"), (_uid("chunk"), b"new")]
+    invalid.content.chunks = [(_uid("chunk"), None)]
+    with pytest.raises(ValidationError):
+        _batch(owner, collection, [valid, invalid])
+    assert stored_files() == before
+
+    # The same item is stored normally once the rest of the batch is valid.
+    _batch(owner, collection, [valid])
+    assert sorted(stored_files().values()) == [b"existing", b"new"]
+
+
 def test_batch_does_not_query_invalid_chunk_uid_on_replay(user_factory):
     owner = user_factory("chunk-replay")
     collection = _add_collection(owner)
