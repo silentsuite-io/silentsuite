@@ -38,8 +38,11 @@ class LocalTaskList private constructor(
          * A task list row created later (the tasks app was reinstalled or switched, or its data was
          * cleared) lacks this, so it is listed from the start even though the collection's sync
          * token survived in the app's own cache.
+         *
+         * Lists marked v1 may hold times resolved with ical4j's 2020 zone rules: the provider keeps
+         * the instant it is given. v2 means every task was stored again with the current rules.
          */
-        internal const val POPULATED = "silentsuite.tasks.populated.v1"
+        internal const val POPULATED = "silentsuite.tasks.populated.v2"
 
         fun tasksProviderAvailable(context: Context, provider: ProviderName): Boolean =
                 context.packageManager.resolveContentProvider(provider.authority, 0) != null
@@ -81,7 +84,7 @@ class LocalTaskList private constructor(
             null, null, null)?.use { cursor ->
             if (!cursor.moveToFirst())
                 throw CalendarStorageException("The task list no longer exists")
-            TaskListListing(cursor.getString(0) == POPULATED, cursor.getString(1))
+            TaskListListing.stored(cursor.getString(0), cursor.getString(1))
         } ?: throw CalendarStorageException("Couldn't read the task list's last complete listing")
 
     internal fun markListingCompleted(token: String?) {
@@ -148,5 +151,9 @@ class LocalTaskList private constructor(
 }
 
 internal data class TaskListListing(val populated: Boolean, val token: String?) {
+    companion object {
+        fun stored(marker: String?, token: String?) = TaskListListing(marker == LocalTaskList.POPULATED, token)
+    }
+
     fun needsReplay(sharedToken: String?): Boolean = !populated || token == null || token != sharedToken
 }
