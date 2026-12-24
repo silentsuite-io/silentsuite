@@ -93,7 +93,10 @@ struct EventEditor: View {
 
     private var canEdit: Bool { canWrite && !isBusy && !isUnconfirmed }
 
-    private var canSend: Bool { canEdit && !model.hasEnded }
+    private var canSend: Bool { canEdit && !model.hasEnded && !isCovered }
+
+    /// While something is on top of the editor, Escape and Return must not reach its buttons.
+    private var isCovered: Bool { isSigningIn || state.isAskingToQuit }
 
     private var hasChanges: Bool {
         guard let form else { return false }
@@ -119,7 +122,7 @@ struct EventEditor: View {
             if canWrite {
                 Button(isUnconfirmed ? "Close" : "Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                    .disabled(isBusy)
+                    .disabled(isBusy || isCovered)
                 Button("Save") { askOrSave() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(form == nil || !canSend)

@@ -57,6 +57,7 @@ struct SignInView: View {
                 } else if let close {
                     Button("Cancel", action: close)
                         .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("cancel-sign-in")
                 }
                 Button("Sign In") { Task { await submit() } }
                     .keyboardShortcut(.defaultAction)

@@ -298,7 +298,8 @@ final class CalendarTests: AppTestCase {
 
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-        app.dialogs.buttons["Quit"].firstMatch.click()
+        screenshot(app, "quit-warning")
+        app.windows.buttons["Quit"].firstMatch.click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
     }
 
@@ -335,10 +336,10 @@ final class CalendarTests: AppTestCase {
         waitForProblem(containing: "Sign out first", in: app)
 
         // Quitting asks over the editor too.
-        app.typeKey(.escape, modifierFlags: [])
+        app.buttons["cancel-sign-in"].click()
         XCTAssertTrue(app.buttons["submit"].waitForNonExistence(timeout: 5), app.debugDescription)
         app.typeKey("q", modifierFlags: .command)
-        let quit = app.dialogs.buttons["Quit"].firstMatch
+        let quit = app.windows.buttons["Quit"].firstMatch
         XCTAssertTrue(quit.waitForExistence(timeout: 5), app.debugDescription)
         quit.click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
@@ -377,6 +378,8 @@ final class CalendarTests: AppTestCase {
             app.typeKey(.downArrow, modifierFlags: [])
             app.typeKey(.rightArrow, modifierFlags: [])
         }
+        // Closes the calendar of the field, which covers the button.
+        titleField(app).click()
         app.buttons["Save"].click()
         waitForProblem(containing: "last day is before the start", in: app)
         XCTAssertEqual(titleField(app).value as? String, "Short")

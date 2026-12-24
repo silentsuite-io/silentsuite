@@ -9,24 +9,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel?
     var state: WindowState?
     private var guardian: CloseGuard?
+    private weak var window: NSWindow?
+    private var mayQuit = false
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model, let state, state.editorHasChanges || !model.unconfirmed.isEmpty else { return .terminateNow }
+        guard !mayQuit, let model, let state, state.editorHasChanges || !model.unconfirmed.isEmpty else {
+            return .terminateNow
+        }
+        if !state.isAskingToQuit {
+            Task { await askToQuit(waiting: model.unconfirmed.count, state) }
+        }
+        return .terminateCancel
+    }
+
+    private func askToQuit(waiting: Int, _ state: WindowState) async {
+        state.isAskingToQuit = true
         let alert = NSAlert()
         alert.messageText = String(localized: "Quit and delete changes?")
-        if !model.unconfirmed.isEmpty {
-            alert.informativeText = String(
-                localized: "Changes the server has not confirmed: \(model.unconfirmed.count)")
+        if waiting > 0 {
+            alert.informativeText = String(localized: "Changes the server has not confirmed: \(waiting)")
         }
         let quit = alert.addButton(withTitle: String(localized: "Quit"))
         quit.hasDestructiveAction = true
         quit.keyEquivalent = ""
         alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
-        return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+        // On top of the editor if that is open.
+        var top = window
+        while let sheet = top?.attachedSheet { top = sheet }
+        let chosen = await alert.ask(over: top)
+        state.isAskingToQuit = false
+        if chosen == quit {
+            mayQuit = true
+            NSApp.terminate(nil)
+            mayQuit = false
+        }
     }
 
     /// Has the window ask as well, while it is still there.
     func watch(_ window: NSWindow) {
+        self.window = window
         // SwiftUI sets its own delegate when it has put the window together.
         DispatchQueue.main.async {
             guard !(window.delegate is CloseGuard) else { return }

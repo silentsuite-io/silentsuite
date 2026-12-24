@@ -42,6 +42,7 @@ final class WindowState {
     var editor: EditorTarget?
     /// Whether closing the editor now loses what was typed, or the result of a save.
     var editorHasChanges = false
+    var isAskingToQuit = false
     var isSigningInAgain = false
     /// Set while the user is asked about changes that signing out would delete.
     var changesLostBySignOut: Int32?
