@@ -9,3 +9,10 @@ in LICENSE.
 
 The Android app in android/ is licensed under the GNU General Public License,
 version 3, and keeps its upstream copyright notices. See android/LICENSE.
+
+The desktop core in native/core/ is built with a modified etebase-rs
+(https://github.com/etesync/etebase-rs), copyright (c) 2020 Etebase Authors,
+licensed under the GNU Lesser General Public License, version 2.1 only. Its
+source is not in this repository: native/core/scripts/prepare-etebase.sh
+fetches it, with its LICENSE file, and applies the changes from
+android/scripts/etebase-rs-*.patch.

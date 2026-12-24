@@ -14,7 +14,8 @@ a server: three versions of that code could each damage the same calendar in the
 - `ChangeListener` is called on a thread of the core. Move to the UI thread, then read again what
   it names.
 - A save is one of four things: saved, a conflict, refused, or unconfirmed when no answer came. Only
-  `retry_save` may send an unconfirmed one again, because it first looks at what the server has.
+  `retry_save` may send an unconfirmed one again, because it first looks at what the server has. The
+  core keeps such a change with its draft until it is saved or the app calls `dismiss_save`.
 - `days` returns finished days for the month, the week and the agenda. Pass `device_zone()` as the
   display zone.
 - Keep the editor open with what the user typed until a save answers `Saved`.

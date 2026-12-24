@@ -4,12 +4,14 @@
 //   show           prints all events with their metadata
 //   edit <uid>     replaces an event with the one on stdin
 //   delete <uid>
+//   damage <uid>   cuts what the server has stored of an event down to a few bytes
 //   share          another user shares a calendar that this one can only read
+//   birthdays      adds a calendar as the web app makes one for birthdays
 //   two-factor     turns it on, which ends all other sessions, and prints the recovery codes
 //   expire         makes the access tokens of all sessions that can be renewed too old
 //   renewals       prints how often a session was renewed at most
 import { createHmac } from 'node:crypto'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, truncateSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -23,12 +25,16 @@ const [command, uid] = process.argv.slice(2)
 // The server limits how often one user signs in, so the session is kept between the commands.
 const session = path.join(work, `${user}.session`)
 
+async function addCalendar(account, name, content) {
+  const manager = account.getCollectionManager()
+  const collection = await manager.create(CALENDAR, { name, color: '#3b82f6' }, content)
+  await manager.upload(collection)
+  return collection
+}
+
 async function signUp(username, name) {
   const account = await Etebase.Account.signup({ username, email: username }, password, server)
-  const manager = account.getCollectionManager()
-  const collection = await manager.create(CALENDAR, { name, color: '#3b82f6' }, '')
-  await manager.upload(collection)
-  return { account, collection }
+  return { account, collection: await addCalendar(account, name, '') }
 }
 
 function database(use) {
@@ -69,6 +75,13 @@ if (command === 'signup') {
 } else if (command === 'expire') {
   database(opened => opened.exec(
     "UPDATE token_auth_authtoken SET expiry = datetime('now', '-1 day') WHERE refresh_digest IS NOT NULL"))
+} else if (command === 'damage') {
+  const { chunkFile } = database(opened => opened.prepare(`
+    SELECT chunk.chunkFile FROM django_etebase_collectionitemchunk chunk
+    JOIN django_etebase_revisionchunkrelation relation ON relation.chunk_id = chunk.id
+    JOIN django_etebase_collectionitemrevision revision ON revision.id = relation.revision_id AND revision.current
+    JOIN django_etebase_collectionitem item ON item.id = revision.item_id WHERE item.uid = ?`).get(uid))
+  truncateSync(path.join(work, 'sync-a', 'media', chunkFile), 5)
 } else if (command === 'renewals') {
   console.log(database(opened => opened.prepare('SELECT max(generation) AS most FROM token_auth_authtoken').get().most))
 } else {
@@ -80,6 +93,8 @@ if (command === 'signup') {
     await invitations.invite(collection, user, pubkey, Etebase.CollectionAccessLevel.ReadOnly)
     const received = await account.getInvitationManager().listIncoming()
     await account.getInvitationManager().accept(received.data[0])
+  } else if (command === 'birthdays') {
+    await addCalendar(account, 'Birthdays', JSON.stringify({ type: 'silentsuite.birthdays', v: 1, state: 'active' }))
   } else if (command === 'two-factor') {
     const { response, signature } = await account.signMfaAction('mfaEnroll')
     const { secret, enrollmentToken } = await post(account, 'enroll', { response, signature })

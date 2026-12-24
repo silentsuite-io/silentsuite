@@ -206,6 +206,15 @@ impl Event {
             .expect("checked when it was read")
     }
 
+    /// The wall clock times of the first start and end.
+    fn first_times(&self, host: &TimeZone) -> (i64, i64) {
+        let zone = self.repeat_zone().map(known_zone);
+        let start = self.start.civil().expect("checked when it was read");
+        let end = self.end_from(self.start_at(host), host);
+        let end = wall_time_in_zone(zone.as_ref().unwrap_or(host), end);
+        (start, end.max(start))
+    }
+
     /// The end of the event if it started at `start`. A length in days or weeks keeps the wall
     /// clock when the clocks change; an end that is written as a time gives a fixed length.
     fn end_from(&self, start: i64, host: &TimeZone) -> i64 {
@@ -372,12 +381,12 @@ impl Event {
         })
     }
 
-    fn repeat_rule(&self) -> RepeatRule {
+    fn repeat_rule(&self, host: &TimeZone) -> RepeatRule {
         match &self.rule {
             None if self.has_more_dates => RepeatRule::Custom,
             None => RepeatRule::Never,
             Some(_) if self.has_more_dates => RepeatRule::Custom,
-            Some(rule) => read_rule(rule, self).unwrap_or(RepeatRule::Custom),
+            Some(rule) => read_rule(rule, self, host).unwrap_or(RepeatRule::Custom),
         }
     }
 }
@@ -448,7 +457,7 @@ impl Shown<'_> {
             location: text(&event.location, &series.location),
             description: text(&event.description, &series.description),
             span,
-            repeat: series.repeat_rule(),
+            repeat: series.repeat_rule(host),
         }
     }
 }
@@ -532,7 +541,7 @@ fn units(mut text: &str, units: &[(char, i64)]) -> Option<i64> {
 }
 
 /// The rule as the editor can show it. `None` if it says more than that.
-fn read_rule(rule: &str, event: &Event) -> Option<RepeatRule> {
+fn read_rule(rule: &str, event: &Event, host: &TimeZone) -> Option<RepeatRule> {
     let mut frequency = None;
     let mut interval = 1;
     let mut weekdays = Vec::new();
@@ -560,14 +569,18 @@ fn read_rule(rule: &str, event: &Event) -> Option<RepeatRule> {
                     value: value.to_owned(),
                     zone: None,
                 };
-                // A limit in UTC is a day in the event's zone.
                 let zone = event.repeat_zone().map(known_zone);
-                let civil = match zone {
-                    Some(zone) if until.is_utc() => wall_time_in_zone(&zone, until.civil()?),
-                    _ => until.civil()?,
-                };
+                let mut limit = until.civil()?;
+                if until.is_utc() {
+                    limit = wall_time_in_zone(zone.as_ref().unwrap_or(host), limit);
+                }
+                // A series that was cut off ends just before an occurrence, so its last day is the
+                // one before. A limit without a time is the start of its day.
+                if limit.rem_euclid(DAY_MS) < event.start.civil()?.rem_euclid(DAY_MS) {
+                    limit -= DAY_MS;
+                }
                 ends = RepeatEnd::OnDate {
-                    last_day: day_of(civil),
+                    last_day: day_of(limit),
                 };
             }
             "BYDAY" => {
@@ -812,10 +825,10 @@ mod tests {
             "FREQ=DAILY;COUNT=x",
         ] {
             let event = event(&format!("DTSTART;VALUE=DATE:20260601\nRRULE:{rule}"));
-            assert_eq!(event.repeat_rule(), RepeatRule::Custom, "{rule}");
+            assert_eq!(event.repeat_rule(&berlin()), RepeatRule::Custom, "{rule}");
         }
         let dates = event("DTSTART;VALUE=DATE:20260601\nRDATE;VALUE=DATE:20260603");
-        assert_eq!(dates.repeat_rule(), RepeatRule::Custom);
+        assert_eq!(dates.repeat_rule(&berlin()), RepeatRule::Custom);
     }
 
     #[test]

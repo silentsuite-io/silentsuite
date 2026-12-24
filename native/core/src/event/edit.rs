@@ -13,6 +13,8 @@ use crate::zones::{
 use crate::Result;
 
 const WEEKDAYS: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+/// The length of an event that would otherwise not end after its start, as in the web app.
+const SHORTEST_MS: i64 = 30 * 60 * 1000;
 
 /// What becomes of an item.
 #[derive(Debug, PartialEq, Eq)]
@@ -382,25 +384,35 @@ fn update_all(
     let mut repeat = draft.repeat.clone();
     let is_moved = draft.span != before.span;
     if is_moved {
-        // The draft has the times of the opened occurrence. The first one moves by as many days
-        // and gets the same time of day.
-        let (opened, _) = times(&before.span)?;
+        let (opened, opened_end) = times(&before.span)?;
         let (start, end) = times(&draft.span)?;
-        let days = start.div_euclid(DAY_MS) - opened.div_euclid(DAY_MS);
-        let first = event.start.civil().expect("checked when it was read");
-        let moved_first = (first.div_euclid(DAY_MS) + days) * DAY_MS + start.rem_euclid(DAY_MS);
+        let (first, first_end) = event.first_times(host);
+        form = old_form.after(&before.span, &draft.span)?;
+        let same_kind = matches!(old_form, Form::Date) == matches!(form, Form::Date);
+        let (moved_first, mut moved_end) = if same_kind {
+            // By as much as the opened occurrence, which can have another time than the series.
+            (first + start - opened, first_end + end - opened_end)
+        } else {
+            let day = |civil: i64| civil.div_euclid(DAY_MS) * DAY_MS;
+            let moved = day(first) + start - day(opened);
+            (moved, moved + end - start)
+        };
+        if moved_end < moved_first || (moved_end == moved_first && start < end) {
+            // The opened occurrence was longer than the others and lost more than they have.
+            let shortest = if form == Form::Date {
+                DAY_MS
+            } else {
+                SHORTEST_MS
+            };
+            moved_end = moved_first + shortest;
+        }
         let moved_by = moved_first - first;
+        let days = moved_first.div_euclid(DAY_MS) - first.div_euclid(DAY_MS);
         let Some(rule) = move_rule(&before.repeat, &draft.repeat, days)? else {
             return Ok(Edited::Refused(RefusalReason::RepeatDaysFixed));
         };
         repeat = rule;
-        form = old_form.after(&before.span, &draft.span)?;
-        set_times(
-            document.main_mut(),
-            &form,
-            moved_first,
-            moved_first + end - start,
-        );
+        set_times(document.main_mut(), &form, moved_first, moved_end);
 
         // What names an occurrence moves along.
         let excluded: Vec<i64> = event
@@ -412,7 +424,6 @@ fn update_all(
             let line = form.line("EXDATE", &excluded);
             document.main_mut().set("EXDATE", line);
         }
-        let same_kind = matches!(old_form, Form::Date) == matches!(form, Form::Date);
         document.retain_overrides(|changed| {
             let Some(key) = replaced_key(event, changed, host) else {
                 return true;
@@ -431,7 +442,9 @@ fn update_all(
             ..
         }
     );
-    if repeat != before.repeat || (is_moved && ends_on_a_day) {
+    // As long as the rule says what it should, it stays as it was written.
+    let written = Event::read_component(document.main()).map(|event| event.repeat_rule(host));
+    if written.as_ref() != Some(&repeat) || (ends_on_a_day && form != old_form) {
         let main = document.main_mut();
         if before.repeat == RepeatRule::Custom {
             main.remove("RDATE");
@@ -708,6 +721,65 @@ mod tests {
         let edited = change_all(&content, 1, |draft| draft.repeat = RepeatRule::Never);
         assert_eq!(times_of(&edited), [(1, 10)]);
         assert!(!edited.contains("RECURRENCE-ID") && !edited.contains("EXDATE"));
+    }
+
+    /// The web app ends a series one second before the occurrence that is cut off.
+    #[test]
+    fn an_occurrence_that_was_cut_off_does_not_come_back() {
+        let longer = |draft: &mut EventDraft| {
+            if let EventSpan::Timed { end, .. } = &mut draft.span {
+                end.minute = 30;
+            }
+        };
+        for until in ["20260604T075959Z", "20260604"] {
+            let rule = format!("FREQ=DAILY;UNTIL={until}");
+            let content = weekly(&rule);
+            assert_eq!(times_of(&content), [(1, 10), (2, 10), (3, 10)]);
+            let RepeatRule::Every { ends, .. } = shown(&content)[0].2.repeat.clone() else {
+                panic!("the rule is simple");
+            };
+            assert_eq!(ends, RepeatEnd::OnDate { last_day: june(3) });
+
+            // A rule that still means the same is not written anew.
+            let edited = change_all(&content, 1, longer);
+            assert_eq!(times_of(&edited), [(1, 10), (2, 10), (3, 10)]);
+            assert!(edited.contains(&format!("\r\nRRULE:{rule}\r\n")));
+            for hour in [6, 11, 22] {
+                let edited = change_all(&content, 1, |draft| draft.span = timed(1, hour));
+                assert_eq!(times_of(&edited), [(1, hour), (2, hour), (3, hour)]);
+            }
+            let edited = change_all(&content, 1, |draft| draft.span = timed(2, 10));
+            assert_eq!(times_of(&edited), [(2, 10), (3, 10), (4, 10)]);
+            let edited = change_all(&content, 1, |draft| {
+                if let RepeatRule::Every { interval, .. } = &mut draft.repeat {
+                    *interval = 3;
+                }
+            });
+            assert_eq!(times_of(&edited), [(1, 10)]);
+        }
+    }
+
+    #[test]
+    fn a_changed_occurrence_moves_its_series_by_the_same_amount() {
+        let content = item(&format!("{DAILY}\n{CHANGED}"));
+        // It takes place at 15:00 and the series at 10:00.
+        let longer = change_all(&content, 4, |draft| {
+            if let EventSpan::Timed { end, .. } = &mut draft.span {
+                end.minute = 30;
+            }
+        });
+        assert_eq!(times_of(&longer), times_of(&content));
+        assert!(longer.contains("\r\nDTSTART;TZID=Europe/Berlin:20260601T100000\r\n"));
+        assert!(longer.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T113000\r\n"));
+        let later = change_all(&content, 4, |draft| draft.span = timed(4, 16));
+        assert_eq!(times_of(&later), [(1, 11), (3, 11), (4, 15), (5, 11)]);
+        assert!(later.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T120000\r\n"));
+        let next_day = change_all(&content, 4, |draft| draft.span = timed(5, 15));
+        assert_eq!(times_of(&next_day), [(2, 10), (4, 10), (4, 15), (6, 10)]);
+        // Shorter by more than the series lasts.
+        let content = content.replace("20260604T150000", "20260604T150000\r\nDURATION:PT3H");
+        let shorter = change_all(&content, 4, |draft| draft.span = timed(4, 15));
+        assert!(shorter.contains("\r\nDTEND;TZID=Europe/Berlin:20260601T103000\r\n"));
     }
 
     #[test]

@@ -35,7 +35,8 @@ const proxy = createServer({
     const isChange = pathname.endsWith('/item/transaction/')
     if (what && (pathname.endsWith('/item/') || (isChange && what === 'request'))) return drop()
     const passed = request({
-      host: '127.0.0.1', port: direct.port, servername: direct.hostname, ca: readFileSync(authority),
+      // The server closes a connection that waits, which can cross with the next request.
+      agent: false, host: '127.0.0.1', port: direct.port, servername: direct.hostname, ca: readFileSync(authority),
       method: incoming.method, path: incoming.url, headers: incoming.headers,
     })
     passed.end(body)
