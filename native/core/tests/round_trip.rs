@@ -16,6 +16,7 @@ use silentsuite_core::*;
 const BERLIN: &str = "Europe/Berlin";
 const READER: &str = "reader@example.test";
 const WRITER: &str = "writer@example.test";
+const UNLUCKY: &str = "unlucky@example.test";
 
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("run round-trip.mjs, which sets {name}"))
@@ -401,15 +402,19 @@ fn changes_reach_the_other_client() {
     unanswered_changes_are_sorted_out(&app);
     two_factor_ends_the_session(&app, password);
 
-    // A calendar that this user can only read.
+    // Calendars that this user can only read: one of someone else, and one the web app fills.
     other_client(WRITER, &["share"], "");
+    other_client(WRITER, &["birthdays"], "");
     let calendars = || block_on(app.client.calendars()).unwrap();
-    app.sync_until("the shared calendar", || calendars().len() == 2);
-    let shared = calendars().into_iter().find(|one| one.name == "Shared");
-    let shared = shared.unwrap();
-    assert!(!shared.can_write);
-    let refused = app.client.create_event(draft(&shared.id, "No", 1));
-    assert_eq!(block_on(refused), Err(CoreError::ReadOnly));
+    app.sync_until("the other calendars", || calendars().len() == 3);
+    for calendar in calendars() {
+        let is_own = calendar.name == "Fixture calendar";
+        assert_eq!(calendar.can_write, is_own, "{}", calendar.name);
+        if !is_own {
+            let refused = app.client.create_event(draft(&calendar.id, "No", 1));
+            assert_eq!(block_on(refused), Err(CoreError::ReadOnly));
+        }
+    }
     block_on(app.client.sign_out(false)).unwrap();
 }
 
@@ -460,6 +465,10 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
         .to_owned();
     other_client(WRITER, &["edit", &uid], &event("Theirs", ""));
     assert_eq!(app.retry(&save), SaveResult::Conflict);
+    // What the user typed stays until the user no longer needs it.
+    let kept = block_on(app.client.unconfirmed_saves()).unwrap();
+    assert_eq!(kept[0].draft.as_ref().unwrap().title, "Third");
+    assert_eq!(block_on(app.client.dismiss_save(save)), Ok(()));
     assert!(app.unconfirmed().is_empty());
     stored_with("SUMMARY:Theirs");
 
@@ -502,4 +511,23 @@ fn two_factor_ends_the_session(app: &Writer, password: String) {
     assert_eq!(app.unconfirmed(), ["Waiting"]);
     assert_eq!(app.retry(&save), SaveResult::Saved);
     stored_with("SUMMARY:Waiting");
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn a_damaged_event_does_not_hide_the_others() {
+    other_client(UNLUCKY, &["signup"], "");
+    let damaged = other_client(UNLUCKY, &["add"], &event("Damaged", ""));
+    other_client(UNLUCKY, &["add"], &event("Whole", ""));
+    other_client(UNLUCKY, &["damage", &damaged], "");
+    let client = open(&data_folder(UNLUCKY));
+    let signed_in = sign_in(&client, UNLUCKY, setting("SS_FIXTURE_PASSWORD"));
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    let whole = [(2, "Whole".to_owned())];
+    wait_until("the other event", || week(&client) == whole);
+    wait_until("the end of the sync", || phase(&client) == SyncPhase::Idle);
+    let calendar = block_on(client.calendars()).unwrap()[0].id.clone();
+    let saved = block_on(client.create_event(draft(&calendar, "New", 1)));
+    assert_eq!(saved, Ok(SaveResult::Saved));
+    block_on(client.sign_out(false)).unwrap();
 }

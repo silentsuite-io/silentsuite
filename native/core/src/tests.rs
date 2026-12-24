@@ -226,6 +226,7 @@ fn a_save_reports_what_became_of_it() {
     let waiting = UnconfirmedSave {
         save_id: save_id.clone(),
         title: "unconfirmed".to_owned(),
+        draft: Some(draft("unconfirmed", date)),
     };
     assert_eq!(block_on(client.unconfirmed_saves()), Ok(vec![waiting]));
     let retried = block_on(client.retry_save(save_id.clone()));
@@ -234,6 +235,24 @@ fn a_save_reports_what_became_of_it() {
     assert_eq!(days_of(&client, "unconfirmed"), [(6, 2)]);
     assert_eq!(
         block_on(client.retry_save(save_id)),
+        Err(CoreError::NotFound)
+    );
+
+    // What the user typed stays until the user no longer needs it.
+    let SaveResult::Unconfirmed { save_id } = create("unconfirmed conflict") else {
+        panic!("expected an unconfirmed save");
+    };
+    for _ in 0..2 {
+        let retried = block_on(client.retry_save(save_id.clone()));
+        assert_eq!(retried, Ok(SaveResult::Conflict));
+        let kept = block_on(client.unconfirmed_saves()).unwrap();
+        assert_eq!(kept[0].draft, Some(draft("unconfirmed conflict", date)));
+    }
+    assert_eq!(block_on(client.dismiss_save(save_id.clone())), Ok(()));
+    assert_eq!(block_on(client.unconfirmed_saves()), Ok(Vec::new()));
+    assert_eq!(block_on(client.sync_status()).unwrap().waiting_changes, 0);
+    assert_eq!(
+        block_on(client.dismiss_save(save_id)),
         Err(CoreError::NotFound)
     );
 }
@@ -363,6 +382,15 @@ fn a_failing_listener_still_hears_the_next_change() {
     for change in [CoreChange::Events, CoreChange::Sync] {
         assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(change));
     }
+}
+
+#[test]
+fn a_panic_ends_only_the_call_it_happened_in() {
+    let client = client();
+    let failed: Result<()> = block_on(client.run(|_| panic!("on purpose")));
+    assert!(matches!(failed, Err(CoreError::Internal { .. })));
+    let saved = block_on(client.create_event(draft("New", day(2026, 6, 2))));
+    assert_eq!(saved, Ok(SaveResult::Saved));
 }
 
 #[test]

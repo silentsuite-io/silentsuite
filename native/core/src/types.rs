@@ -204,8 +204,8 @@ pub enum SaveResult {
         detail: String,
     },
     /// The change was sent and no answer came, so it may be saved. Do not save again: that could
-    /// make a second event. Pass `save_id` to `retry_save`. The core keeps the change if the editor
-    /// is closed, see `CoreClient::unconfirmed_saves`.
+    /// make a second event. Pass `save_id` to `retry_save`. The core keeps the change, also if the
+    /// editor is closed, see `CoreClient::unconfirmed_saves`.
     Unconfirmed {
         save_id: String,
     },
@@ -226,6 +226,8 @@ pub struct UnconfirmedSave {
     pub save_id: String,
     /// Of the event that was changed or deleted.
     pub title: String,
+    /// What the user typed. `None` if the event or an occurrence was deleted.
+    pub draft: Option<EventDraft>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -274,6 +276,7 @@ pub enum CoreError {
     InvalidServer {
         detail: String,
     },
+    /// Also right after signing in, for an event or a calendar that was not read yet.
     ServerUnreachable {
         detail: String,
     },

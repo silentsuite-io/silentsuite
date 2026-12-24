@@ -11,6 +11,7 @@ on:
       - packages/core/src/utils/recurrence.ts
       - packages/core/src/utils/windows-zones.ts
       - packages/core/src/utils/zoned-time.ts
+      - server/**
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml
@@ -25,6 +26,7 @@ on:
       - packages/core/src/utils/recurrence.ts
       - packages/core/src/utils/windows-zones.ts
       - packages/core/src/utils/zoned-time.ts
+      - server/**
       - android/scripts/build-etebase-client-16kb.sh
       - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-core.yml

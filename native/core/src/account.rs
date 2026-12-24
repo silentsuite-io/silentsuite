@@ -24,9 +24,11 @@ use crate::sign_in::SignIn;
 use crate::transport::{Http, Session};
 use crate::types::*;
 use crate::view::{read_id, CalendarView, SharedView, StoredEvent, View};
-use crate::{lock, Result, ACCOUNT_CHANGES};
+use crate::{contained, lock, Result, ACCOUNT_CHANGES};
 
 const CALENDAR: &str = "etebase.vevent";
+/// In the content of a calendar that the web app fills with the birthdays of the contacts.
+const BIRTHDAYS: &str = "\"silentsuite.birthdays\"";
 /// How often the server is asked for changes, as in the web app.
 const PAUSE: Duration = Duration::from_secs(30);
 const ITEMS_IN_A_PAGE: usize = 200;
@@ -53,7 +55,7 @@ struct Open {
     /// Calendars with changes that are not here yet.
     behind: BTreeSet<String>,
     round: Option<Round>,
-    /// Changes without an answer, by save ID.
+    /// Changes that got no answer at first, by save ID.
     unconfirmed: BTreeMap<String, Change>,
     next_save: u32,
     /// When to go on. `None` after the session has ended.
@@ -76,6 +78,8 @@ struct Change {
     /// The revision each item is based on. `None` for a new one.
     bases: Vec<Option<String>>,
     title: String,
+    /// `None` for a deletion.
+    draft: Option<EventDraft>,
 }
 
 /// What the server made of a change.
@@ -241,7 +245,7 @@ impl RealAccount {
 
     pub(crate) fn create_event(&mut self, draft: &EventDraft) -> Result<SaveResult> {
         check(draft)?;
-        lock(&self.view).require_writable(&draft.calendar_id)?;
+        self.require_writable(&draft.calendar_id)?;
         let content = with_stamp(|stamp| edit::create(draft, stamp))?;
         let item = self.opened()?.new_item(&draft.calendar_id, &content)?;
         self.save(Change {
@@ -249,6 +253,7 @@ impl RealAccount {
             items: vec![item],
             bases: vec![None],
             title: draft.title.clone(),
+            draft: Some(draft.clone()),
         })
     }
 
@@ -261,9 +266,9 @@ impl RealAccount {
     ) -> Result<SaveResult> {
         check(draft)?;
         let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
-        lock(&self.view).require_writable(calendar)?;
+        self.require_writable(calendar)?;
         if draft.calendar_id != calendar {
-            lock(&self.view).require_writable(&draft.calendar_id)?;
+            self.require_writable(&draft.calendar_id)?;
             return Err(CoreError::Unsupported {
                 detail: "an event cannot move to another calendar yet".to_owned(),
             });
@@ -287,6 +292,7 @@ impl RealAccount {
             items: vec![item],
             bases: vec![Some(revision.to_owned())],
             title: draft.title.clone(),
+            draft: Some(draft.clone()),
         };
         if let Some(separate) = separate {
             let own = self.opened()?.new_item(calendar, &separate)?;
@@ -303,7 +309,7 @@ impl RealAccount {
         scope: EditScope,
     ) -> Result<SaveResult> {
         let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
-        lock(&self.view).require_writable(calendar)?;
+        self.require_writable(calendar)?;
         let title = lock(&self.view)
             .event_details(occurrence_id, &TimeZone::system())
             .map(|details| details.draft.title);
@@ -324,6 +330,7 @@ impl RealAccount {
             items: vec![item],
             bases: vec![Some(revision.to_owned())],
             title: title?,
+            draft: None,
         })
     }
 
@@ -352,7 +359,10 @@ impl RealAccount {
             });
         }
         let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
-        open.unconfirmed.remove(save_id);
+        // The editor may be closed. Then this is the only place that still has what the user typed.
+        if matches!(sent, Sent::Saved) {
+            open.unconfirmed.remove(save_id);
+        }
         // The next sync brings what is on the server now.
         open.due = Some(Instant::now());
         self.show_unconfirmed();
@@ -361,6 +371,23 @@ impl RealAccount {
             Sent::Refused => refused_by_server(),
             _ => SaveResult::Conflict,
         })
+    }
+
+    pub(crate) fn dismiss_save(&mut self, save_id: &str) -> Result<()> {
+        let open = self.open.as_mut().ok_or(CoreError::NotSignedIn)?;
+        open.unconfirmed
+            .remove(save_id)
+            .ok_or(CoreError::NotFound)?;
+        self.show_unconfirmed();
+        Ok(())
+    }
+
+    fn require_writable(&self, calendar: &str) -> Result<()> {
+        let writable = lock(&self.view).require_writable(calendar);
+        match (writable, &self.open) {
+            (Err(CoreError::NotFound), Some(open)) => Err(open.absent(calendar)),
+            (writable, _) => writable,
+        }
     }
 
     fn opened(&self) -> Result<&Open> {
@@ -431,6 +458,7 @@ impl RealAccount {
             .map(|(save_id, change)| UnconfirmedSave {
                 save_id: save_id.clone(),
                 title: change.title.clone(),
+                draft: change.draft.clone(),
             })
             .collect();
     }
@@ -456,7 +484,8 @@ impl RealAccount {
             return;
         };
         let Some(mut round) = open.round.take() else {
-            match open.list_calendars(&self.view) {
+            let listed = contained(|| open.list_calendars(&self.view));
+            match listed.unwrap_or(Err(Failure::Other)) {
                 Ok(changed) => {
                     let left: Vec<String> = open.behind.iter().cloned().collect();
                     let quiet = left.is_empty();
@@ -480,7 +509,7 @@ impl RealAccount {
             self.finish(&round);
             return;
         };
-        let page = open.next_page(uid, &self.view);
+        let page = contained(|| open.next_page(uid, &self.view)).unwrap_or(Err(Failure::Other));
         let changed = matches!(page, Ok(Page { changed: true, .. }));
         let settled = matches!(page, Ok(Page { settled: true, .. }));
         match page {
@@ -628,9 +657,8 @@ impl Open {
             // A server can list a collection without its type, which is then in the collection.
             let live = collection.filter(|collection| {
                 !collection.is_deleted()
-                    && collection
-                        .collection_type()
-                        .is_ok_and(|kind| kind == CALENDAR)
+                    && contained(|| collection.collection_type())
+                        .is_some_and(|kind| kind.is_ok_and(|kind| kind == CALENDAR))
             });
             let Some(collection) = live else {
                 self.behind.remove(&uid);
@@ -738,6 +766,18 @@ impl Open {
         })
     }
 
+    /// The error for a calendar or an event that is not here. Right after signing in it may only
+    /// not have been read yet.
+    fn absent(&self, calendar: &str) -> CoreError {
+        if self.stoken.is_none() || self.behind.contains(calendar) {
+            CoreError::ServerUnreachable {
+                detail: "the calendars were not read yet".to_owned(),
+            }
+        } else {
+            CoreError::NotFound
+        }
+    }
+
     fn items_of(&self, calendar: &str) -> Result<ItemManager> {
         let synced = self.calendars.get(calendar).ok_or(CoreError::NotFound)?;
         self.account
@@ -763,14 +803,14 @@ impl Open {
     /// The item the editor read, with its content. `None` if it has changed since. The change is
     /// made to this one and never to a fresh copy from the server, which would hide a conflict.
     fn item_at(&self, calendar: &str, uid: &str, revision: &str) -> Result<Option<(Item, String)>> {
-        let synced = self.calendars.get(calendar).ok_or(CoreError::NotFound)?;
-        let item = synced.items.get(uid).ok_or(CoreError::NotFound)?;
+        let synced = self.calendars.get(calendar);
+        let item = synced.and_then(|synced| synced.items.get(uid));
+        let item = item.ok_or_else(|| self.absent(calendar))?;
         if item.etag() != revision {
             return Ok(None);
         }
-        let content = item
-            .content()
-            .ok()
+        let content = contained(|| item.content().ok())
+            .flatten()
             .and_then(|content| String::from_utf8(content).ok())
             .ok_or_else(|| internal("the event cannot be read"))?;
         Ok(Some((item.clone(), content)))
@@ -849,7 +889,7 @@ fn take_in(item: &Item, synced: &mut Synced, shown: &mut CalendarView) -> bool {
     }
     synced.items.insert(uid.to_owned(), item.clone());
     // An item that cannot be read must not hide the others.
-    let content = item.content().ok();
+    let content = contained(|| item.content().ok()).flatten();
     let event = content.and_then(|content| Event::read(&String::from_utf8_lossy(&content)));
     let Some(event) = event else {
         return shown.events.remove(uid).is_some();
@@ -913,11 +953,13 @@ fn is_stale(error: &SdkError) -> bool {
 
 /// Says whether something in the calendar list changed.
 fn describe(collection: &Collection, shown: &mut CalendarView) -> bool {
-    let meta = collection.meta().ok();
+    let meta = contained(|| collection.meta().ok()).flatten();
     let text = |value: Option<&str>| value.unwrap_or_default().to_owned();
     let name = text(meta.as_ref().and_then(|meta| meta.name()));
     let color = text(meta.as_ref().and_then(|meta| meta.color()));
-    let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly;
+    // The web app writes the birthdays anew and would overwrite a change.
+    let can_write = collection.access_level() != CollectionAccessLevel::ReadOnly
+        && !holds_birthdays(collection);
     let same = shown.name == name && shown.color == color && shown.can_write == can_write;
     shown.name = name;
     shown.color = color;
@@ -925,8 +967,153 @@ fn describe(collection: &Collection, shown: &mut CalendarView) -> bool {
     !same
 }
 
+fn holds_birthdays(collection: &Collection) -> bool {
+    let content = contained(|| collection.content().ok()).flatten();
+    content.is_some_and(|content| String::from_utf8_lossy(&content).contains(BIRTHDAYS))
+}
+
 fn internal(detail: &str) -> CoreError {
     CoreError::Internal {
         detail: detail.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use serde::Serialize;
+    use serde_bytes::ByteBuf;
+
+    use super::*;
+    use crate::sign_in::tests::{challenge, encoded, login, Reply, PASSWORD, SALT};
+    use crate::transport::script::Script;
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Listed {
+        data: Vec<ListedCollection>,
+        done: bool,
+        stoken: &'static str,
+        removed_memberships: Option<Vec<()>>,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ListedCollection {
+        item: ListedItem,
+        access_level: u32,
+        collection_key: ByteBuf,
+        collection_type: ByteBuf,
+        stoken: &'static str,
+    }
+
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct ListedItem {
+        uid: &'static str,
+        version: u8,
+        encryption_key: Option<ByteBuf>,
+        content: Revision,
+        etag: &'static str,
+    }
+
+    #[derive(Serialize)]
+    struct Revision {
+        uid: &'static str,
+        meta: ByteBuf,
+        deleted: bool,
+        chunks: Vec<()>,
+    }
+
+    fn list(data: Vec<ListedCollection>) -> Reply {
+        encoded(
+            200,
+            &Listed {
+                data,
+                done: true,
+                stoken: "listed",
+                removed_memberships: None,
+            },
+        )
+    }
+
+    /// Everything that is encrypted is too short, on which the SDK panics.
+    fn cut_short() -> ListedCollection {
+        let short = || ByteBuf::from([1; 5]);
+        ListedCollection {
+            item: ListedItem {
+                uid: "AAAAAAAAAAAAAAAAAAAAAAAA",
+                version: 1,
+                encryption_key: None,
+                content: Revision {
+                    uid: "BBBBBBBBBBBBBBBBBBBBBBBB",
+                    meta: short(),
+                    deleted: false,
+                    chunks: Vec::new(),
+                },
+                etag: "BBBBBBBBBBBBBBBBBBBBBBBB",
+            },
+            access_level: 1,
+            collection_key: short(),
+            collection_type: short(),
+            stoken: "one",
+        }
+    }
+
+    fn signed_in(lists: impl IntoIterator<Item = Reply>) -> RealAccount {
+        let http = Script::new([challenge(&SALT), login()].into_iter().chain(lists));
+        // Nothing is written there, because no list has a key to keep.
+        let folder = std::env::temp_dir().join("silentsuite-core-account");
+        let (changes, _) = mpsc::channel();
+        let mut account = RealAccount::new(http, folder, SharedView::default(), changes).unwrap();
+        let server = ServerChoice::SelfHosted {
+            url: "https://sync.example.com".to_owned(),
+        };
+        let step = account.sign_in(&server, "ada", PASSWORD.clone());
+        assert_eq!(step, Ok(SignInStep::Done));
+        account
+    }
+
+    fn phase(account: &RealAccount) -> SyncPhase {
+        lock(&account.view).sync.phase
+    }
+
+    #[test]
+    fn a_damaged_list_of_calendars_fails_only_this_sync() {
+        let mut account = signed_in([list(vec![cut_short()]), list(Vec::new())]);
+        let waiting = Change {
+            calendar: "calendar".to_owned(),
+            items: Vec::new(),
+            bases: Vec::new(),
+            title: "Waiting".to_owned(),
+            draft: None,
+        };
+        let open = account.open.as_mut().unwrap();
+        open.unconfirmed.insert("save-1".to_owned(), waiting);
+        account.step();
+        assert_eq!(phase(&account), SyncPhase::Failed);
+        let session = lock(&account.view).session.clone();
+        assert!(matches!(session, SessionState::SignedIn { .. }));
+        assert!(account.due().unwrap() > Instant::now());
+
+        account.step();
+        account.step();
+        assert_eq!(phase(&account), SyncPhase::Idle);
+        assert_eq!(account.open.as_ref().unwrap().unconfirmed.len(), 1);
+    }
+
+    #[test]
+    fn what_was_not_read_yet_is_not_called_missing() {
+        let mut account = signed_in([list(Vec::new())]);
+        let delete = |account: &mut RealAccount| {
+            account.delete_event("calendar/event", "revision", EditScope::AllOccurrences)
+        };
+        assert!(matches!(
+            delete(&mut account),
+            Err(CoreError::ServerUnreachable { .. })
+        ));
+        account.step();
+        assert_eq!(delete(&mut account), Err(CoreError::NotFound));
     }
 }
