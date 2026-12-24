@@ -68,11 +68,20 @@ describe('Import from Google button', () => {
     expect(importer.evaluated).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
-    expect(window.open).toHaveBeenCalledWith('about:blank', 'silentsuite-google-import', 'popup,width=520,height=680')
+    expect(window.open).toHaveBeenCalledWith('about:blank', 'silentsuite-google-import-calendar', 'popup,width=520,height=680')
     expect(popup.sessionStorage.clear).toHaveBeenCalled()
     await waitFor(() => expect(onLoaded).toHaveBeenCalledWith(result))
     expect(importer.evaluated).toHaveBeenCalledTimes(1)
     expect(importer.loadGoogleCalendars).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'client-1.apps.googleusercontent.com', popup }))
+  })
+
+  it('calendar and contacts runs use different popup windows', () => {
+    importer.loadGoogleCalendars.mockReturnValue(new Promise(() => undefined))
+    importer.loadGoogleContacts.mockReturnValue(new Promise(() => undefined))
+    render(<><GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={vi.fn()} /><GoogleImportButton kind="contacts" onLoaded={vi.fn()} onError={vi.fn()} /></>)
+    for (const button of screen.getAllByRole('button', { name: 'Import from Google' })) fireEvent.click(button)
+    const names = vi.mocked(window.open).mock.calls.map((call) => call[1])
+    expect(names).toEqual(['silentsuite-google-import-calendar', 'silentsuite-google-import-contacts'])
   })
 
   it('replaces a popup left on the sign-in page by an earlier run, in the same click', async () => {

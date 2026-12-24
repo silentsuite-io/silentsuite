@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const oauth = vi.hoisted(() => ({
   token: null as string | null,
   signInWithGoogle: vi.fn(),
-  clearGoogleAccessToken: vi.fn(),
+  release: vi.fn(),
 }))
 
 vi.mock('../oauth', () => ({
@@ -11,7 +11,7 @@ vi.mock('../oauth', () => ({
   GOOGLE_CONTACTS_SCOPE: 'https://www.googleapis.com/auth/contacts.readonly',
   getGoogleAccessToken: () => oauth.token,
   signInWithGoogle: oauth.signInWithGoogle,
-  clearGoogleAccessToken: oauth.clearGoogleAccessToken,
+  clearGoogleAccessToken: vi.fn(),
 }))
 
 import { GoogleApiError, googleGetAllPages } from '../google-api'
@@ -35,8 +35,11 @@ function mockFetch(route: Route) {
 
 beforeEach(() => {
   oauth.token = null
-  oauth.signInWithGoogle.mockReset().mockImplementation(async () => { oauth.token = TOKEN })
-  oauth.clearGoogleAccessToken.mockReset().mockImplementation(() => { oauth.token = null })
+  oauth.signInWithGoogle.mockReset().mockImplementation(async () => {
+    oauth.token = TOKEN
+    return { token: () => oauth.token, release: oauth.release }
+  })
+  oauth.release.mockReset().mockImplementation(() => { oauth.token = null })
 })
 
 describe('Google API paging', () => {
@@ -97,7 +100,7 @@ describe('loadGoogleCalendars', () => {
     expect(result.calendars[1]!.color).toBe('#336699')
     expect(result.calendars[0]!.units[0]!.sourceKey).toBe(importSourceKey('google', 'me@example.com', 'me@example.com', 'p1@google.com'))
     expect(result.calendars[1]!.units[0]!.sourceKey).toBe(importSourceKey('google', 'me@example.com', 'team@group.calendar.google.com', 't1@google.com'))
-    expect(oauth.clearGoogleAccessToken).toHaveBeenCalled()
+    expect(oauth.release).toHaveBeenCalledTimes(1)
     expect(oauth.token).toBeNull()
   })
 
@@ -110,7 +113,7 @@ describe('loadGoogleCalendars', () => {
   it('clears the token when sign-in fails or the run is cancelled', async () => {
     oauth.signInWithGoogle.mockRejectedValueOnce(Object.assign(new Error('closed'), { name: 'GoogleAuthError' }))
     await expect(loadGoogleCalendars({ clientId: 'client' })).rejects.toThrow('closed')
-    expect(oauth.clearGoogleAccessToken).toHaveBeenCalledTimes(1)
+    expect(oauth.token).toBeNull()
 
     const controller = new AbortController()
     controller.abort()
