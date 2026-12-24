@@ -135,7 +135,7 @@ final class WindowState {
         } catch CoreError.SessionStillStored {
             await NSAlert.say(
                 String(localized: "You are still signed in"),
-                String(localized: "The stored session could not be deleted, and the server cannot be reached."))
+                String(localized: "The stored session could not be deleted. Try again."))
         } catch {}
     }
 }

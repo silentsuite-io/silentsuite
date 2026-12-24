@@ -5,7 +5,7 @@ import XCTest
 /// app's library, made the account and the event "First". It adds "Second" once this app has read
 /// the calendar. At the end test/run.mjs looks for this app's changes with that client.
 ///
-/// Xcode runs the tests in the order of their names. The second one stops the server.
+/// Xcode runs the tests in the order of their names, so the second one finds what the first one left.
 final class ServerTests: AppTestCase {
     private func setting(_ name: String) throws -> String {
         guard let value = ProcessInfo.processInfo.environment["SS_FIXTURE_\(name)"] else {
@@ -36,27 +36,16 @@ final class ServerTests: AppTestCase {
         try signIn(app)
         closeAlert("Your session could not be stored", screenshot: "session-not-stored", in: app)
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
-        // It cannot be deleted either, but the server ends it.
+        // What was stored before cannot be deleted, and the server cannot end a session it is not told of.
         signOut(app)
-        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 30), app.debugDescription)
+        closeAlert("You are still signed in", screenshot: "still-signed-in", in: app)
+        XCTAssertTrue(event("Changed", in: app).exists, app.debugDescription)
 
-        // What was stored before is still there.
+        // It is still there.
         app.terminate()
         app = launch()
         XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
         XCTAssertFalse(app.textFields["username"].exists)
-
-        // The server cannot end this one: test/run.mjs stops it after this sign-in.
-        app.terminate()
-        app = launch(arguments: ["--failing-key-store"])
-        try signIn(app)
-        closeAlert("Your session could not be stored", in: app)
-        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
-        let offline = app.buttons.matching(NSPredicate(format: "label == 'Sync' AND value == 'Offline'"))
-        XCTAssertTrue(offline.firstMatch.waitForExistence(timeout: 120), app.debugDescription)
-        signOut(app)
-        closeAlert("You are still signed in", screenshot: "still-signed-in", in: app)
-        XCTAssertTrue(event("Changed", in: app).exists, app.debugDescription)
     }
 
     private func closeAlert(_ text: String, screenshot name: String? = nil, in app: XCUIApplication) {
