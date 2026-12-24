@@ -5,7 +5,22 @@ use url::Url;
 use crate::types::{CoreError, ServerChoice};
 use crate::Result;
 
-const HOSTED_SERVER: &str = "https://server.silentsuite.io/";
+/// The hosted service. Only tests use other addresses than the default ones.
+#[derive(Clone)]
+pub(crate) struct Hosted {
+    pub(crate) sync: Url,
+    pub(crate) billing: Url,
+}
+
+impl Default for Hosted {
+    fn default() -> Self {
+        let url = |address| Url::parse(address).expect("a valid address");
+        Self {
+            sync: url("https://server.silentsuite.io/"),
+            billing: url("https://api.silentsuite.io/"),
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Server {
@@ -15,24 +30,17 @@ pub(crate) struct Server {
 }
 
 impl Server {
-    pub(crate) fn hosted() -> Self {
-        Self {
-            url: Url::parse(HOSTED_SERVER).expect("a valid address"),
-            hosted: true,
-        }
-    }
-
     /// Only HTTPS. This is stricter than the web app's desktop build on purpose: the address and
     /// the session would otherwise cross the network in the clear.
-    pub(crate) fn choose(choice: &ServerChoice) -> Result<Self> {
+    pub(crate) fn choose(choice: &ServerChoice, hosted: &Hosted) -> Result<Self> {
         match choice {
-            ServerChoice::Hosted => Ok(Self::hosted()),
-            ServerChoice::SelfHosted { url } => Self::parse(url, false),
+            ServerChoice::Hosted => Self::parse(hosted.sync.as_str(), false, hosted),
+            ServerChoice::SelfHosted { url } => Self::parse(url, false, hosted),
         }
     }
 
     /// `loopback_http` is for tests against a server on this machine.
-    pub(crate) fn parse(address: &str, loopback_http: bool) -> Result<Self> {
+    pub(crate) fn parse(address: &str, loopback_http: bool, hosted: &Hosted) -> Result<Self> {
         let refuse = |detail: &str| CoreError::InvalidServer {
             detail: detail.to_owned(),
         };
@@ -54,12 +62,14 @@ impl Server {
         // Another spelling of the hosted address must not pass for a self-hosted server, which
         // has no subscription check. The parser has already lowered the case of the host and left
         // out the default port; a trailing dot remains.
-        let hosted = Self::hosted();
         if url.scheme() == "https"
-            && url.port().is_none()
-            && Some(host.trim_end_matches('.')) == hosted.url.host_str()
+            && url.port() == hosted.sync.port()
+            && Some(host.trim_end_matches('.')) == hosted.sync.host_str()
         {
-            return Ok(hosted);
+            return Ok(Self {
+                url: hosted.sync.clone(),
+                hosted: true,
+            });
         }
         let path = format!("{}/", url.path().trim_end_matches('/'));
         url.set_path(&path);
@@ -71,8 +81,15 @@ impl Server {
 mod tests {
     use super::*;
 
+    fn parse(address: &str, loopback_http: bool) -> Result<Server> {
+        Server::parse(address, loopback_http, &Hosted::default())
+    }
+
     #[test]
     fn every_spelling_of_the_hosted_address_is_the_hosted_service() {
+        let hosted = Server::choose(&ServerChoice::Hosted, &Hosted::default()).unwrap();
+        assert!(hosted.hosted);
+        assert_eq!(hosted.url.as_str(), "https://server.silentsuite.io/");
         for address in [
             "https://server.silentsuite.io",
             "https://SERVER.SilentSuite.io/",
@@ -80,16 +97,16 @@ mod tests {
             "https://server.silentsuite.io:443/any/path",
             " https://server.silentsuite.io ",
         ] {
-            assert_eq!(Server::parse(address, false), Ok(Server::hosted()));
+            assert_eq!(parse(address, false), Ok(hosted.clone()));
         }
     }
 
     #[test]
     fn a_self_hosted_server_keeps_its_port_and_path() {
-        let server = Server::parse("https://home.example.com:8443/sync//", false).unwrap();
+        let server = parse("https://home.example.com:8443/sync//", false).unwrap();
         assert_eq!(server.url.as_str(), "https://home.example.com:8443/sync/");
         assert!(!server.hosted);
-        let other_port = Server::parse("https://server.silentsuite.io:8443", false).unwrap();
+        let other_port = parse("https://server.silentsuite.io:8443", false).unwrap();
         assert!(!other_port.hosted);
     }
 
@@ -105,13 +122,13 @@ mod tests {
             "home.example.com",
             "",
         ] {
-            let refused = Server::parse(address, false);
+            let refused = parse(address, false);
             assert!(
                 matches!(refused, Err(CoreError::InvalidServer { .. })),
                 "{address}"
             );
         }
-        assert!(Server::parse("http://127.0.0.1:3735", true).is_ok());
-        assert!(Server::parse("http://home.example.com", true).is_err());
+        assert!(parse("http://127.0.0.1:3735", true).is_ok());
+        assert!(parse("http://home.example.com", true).is_err());
     }
 }

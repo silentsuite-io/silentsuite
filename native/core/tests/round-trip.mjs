@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
+import { BILLING, HOSTED_SYNC, SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
 import { startFixtures } from '../../../desktop/test/fixtures/start.mjs'
 
 const [ca, python] = process.argv.slice(2)
@@ -67,6 +67,8 @@ try {
       // On Linux this is how the test certificate is trusted, for this run only.
       ...(process.platform === 'linux' && { SSL_CERT_FILE: authority }),
       SS_FIXTURE_SERVER: proxied.origin,
+      SS_FIXTURE_HOSTED: HOSTED_SYNC,
+      SS_FIXTURE_BILLING: BILLING,
       SS_FIXTURE_WORK: work,
       SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
     },

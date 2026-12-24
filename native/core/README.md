@@ -1,9 +1,10 @@
 # Desktop core
 
 The part the Linux, macOS and Windows apps share. `CoreClient::open` signs in to a server, shows its
-calendars and changes their events. The app gives it a `SecretStore` for the session. On the hosted service nothing can
-be changed yet. `CoreClient::fake` keeps made-up data in memory, for building the screens. The
-interface is provisional.
+calendars and changes their events. The app gives it a `SecretStore` for the session. On the hosted
+service Billing says whether the account may be used and changed; a self-hosted server is never asked
+that. `CoreClient::fake` keeps made-up data in memory, for building the screens. The interface is
+provisional.
 
 The apps contain screens and platform integration. They do not read iCalendar, encrypt or talk to
 a server: three versions of that code could each damage the same calendar in their own way.

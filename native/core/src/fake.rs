@@ -67,7 +67,7 @@ impl FakeAccount {
         if matches!(self.session, SessionState::SignedIn { .. }) {
             return Err(invalid("sign out first"));
         }
-        let session = match server {
+        let mut session = match server {
             ServerChoice::Hosted => signed_in(&username, "https://sync.example.com", true),
             ServerChoice::SelfHosted { url } => {
                 let host = url.strip_prefix("https://").unwrap_or_default();
@@ -81,6 +81,14 @@ impl FakeAccount {
         };
         if username.is_empty() || password.is_empty() || password == "wrong" {
             return Err(CoreError::WrongCredentials);
+        }
+        if matches!(session, SessionState::SignedIn { hosted: true, .. }) {
+            match username.as_str() {
+                "no-access" => return Err(CoreError::NoHostedAccess),
+                "read-only" => set_access(&mut session, AccountAccess::ReadOnly),
+                "unconfirmed" => set_access(&mut session, AccountAccess::Unconfirmed),
+                _ => {}
+            }
         }
         if username == "two-factor" {
             self.signing_in = Some(session);
@@ -353,6 +361,9 @@ impl FakeAccount {
 
     fn check_writable(&self, calendar_id: &str) -> Result<()> {
         self.require_session()?;
+        if self.has_access(AccountAccess::Unconfirmed) {
+            return Err(CoreError::AccessUnconfirmed);
+        }
         if self.calendar(calendar_id)?.can_write {
             Ok(())
         } else {
@@ -371,6 +382,10 @@ impl FakeAccount {
         }
     }
 
+    fn has_access(&self, kind: AccountAccess) -> bool {
+        matches!(self.session, SessionState::SignedIn { access, .. } if access == kind)
+    }
+
     fn find_writable(&self, occurrence_id: &str) -> Result<(u32, Date)> {
         self.require_session()?;
         let (id, day) = self.find(occurrence_id)?;
@@ -379,6 +394,7 @@ impl FakeAccount {
     }
 
     fn fill(&mut self) -> Result<()> {
+        let is_open = self.has_access(AccountAccess::ReadWrite);
         self.calendars = [
             ("personal", "Personal", "#10B981", true),
             ("work", "Work", "#3B82F6", true),
@@ -389,7 +405,7 @@ impl FakeAccount {
             id: id.to_owned(),
             name: name.to_owned(),
             color: color.to_owned(),
-            can_write,
+            can_write: is_open && can_write,
         })
         .to_vec();
         self.events.clear();
@@ -607,6 +623,12 @@ impl FakeEvent {
             }
         }
         Ok(days)
+    }
+}
+
+fn set_access(session: &mut SessionState, now: AccountAccess) {
+    if let SessionState::SignedIn { access, .. } = session {
+        *access = now;
     }
 }
 
