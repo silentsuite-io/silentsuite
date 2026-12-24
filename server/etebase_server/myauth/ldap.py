@@ -44,6 +44,9 @@ class LDAPConnection:
             logging.error("Invalid value for cache_ttl. Defaulting to 1 hour")
             self.__LDAP_CACHE_TTL = 1
 
+    @staticmethod
+    def __connect():
+        """Connect only for a lookup, so a cached user needs no round trip to the directory."""
         password = ldap_setting("BIND_PW", "")
         if not password:
             pw_file = ldap_setting("BIND_PW_FILE", "")
@@ -51,22 +54,22 @@ class LDAPConnection:
                 with open(pw_file, "r") as f:
                     password = f.read().replace("\n", "")
 
-        self.__ldap_connection = ldap.initialize(ldap_setting("SERVER", ""))
+        connection = ldap.initialize(ldap_setting("SERVER", ""))
         try:
-            self.__ldap_connection.simple_bind_s(ldap_setting("BIND_DN", ""), password)
+            connection.simple_bind_s(ldap_setting("BIND_DN", ""), password)
         except ldap.LDAPError as err:
-            logging.error(f"LDAP Error occurring during bind: {err.desc}")
+            logging.error(f"LDAP Error occurring during bind: {err}")
+            raise
+        return connection
 
     def __is_cache_valid(self, username):
         """Returns True if the cache entry is still valid. Returns False otherwise."""
-        if username in self.__user_cache:
-            if timezone.now() <= self.__user_cache[username]:
-                # Cache entry is still valid
-                return True
-        return False
+        valid_until = self.__user_cache.get(username)
+        return valid_until is not None and timezone.now() <= valid_until
 
     def __remove_cache(self, username):
-        del self.__user_cache[username]
+        # Another thread may have removed the same expired entry.
+        self.__user_cache.pop(username, None)
 
     def has_user(self, username):
         """
@@ -75,19 +78,20 @@ class LDAPConnection:
         """
         if self.__is_cache_valid(username):
             return True
-        if username in self.__user_cache:
-            self.__remove_cache(username)
+        self.__remove_cache(username)
 
+        connection = self.__connect()
         filterstr = self.__LDAP_FILTER.replace("%s", ldap.filter.escape_filter_chars(username))
         try:
-            result = self.__ldap_connection.search_s(self.__LDAP_SEARCH_BASE, ldap.SCOPE_SUBTREE, filterstr=filterstr)
+            result = connection.search_s(self.__LDAP_SEARCH_BASE, ldap.SCOPE_SUBTREE, filterstr=filterstr)
         except ldap.NO_RESULTS_RETURNED:
             # We handle the specific error first and the the generic error, as
             # we may expect ldap.NO_RESULTS_RETURNED, but not any other error
             return False
         except ldap.LDAPError as err:
-            logging.error(f"Error occurred while performing an LDAP query: {err.desc}")
-            return False
+            # An unreachable directory says nothing about the user, so do not report them as absent.
+            logging.error(f"Error occurred while performing an LDAP query: {err}")
+            raise
 
         if len(result) == 1:
             self.__user_cache[username] = timezone.now() + timezone.timedelta(hours=self.__LDAP_CACHE_TTL)
@@ -98,6 +102,10 @@ class LDAPConnection:
 def is_user_in_ldap(user: UserType = Depends(get_authenticated_user)):
     if not LDAPConnection.get_instance().has_user(user.username):
         raise FastAPIPermissionDenied(detail="User not in LDAP directory.")
+
+
+# Needs only the user, so an open WebSocket can repeat it without an HTTP request.
+is_user_in_ldap.recheck_on_websocket = True
 
 
 def create_user(context: CallbackContext, *args, **kwargs):
