@@ -640,13 +640,8 @@ class RealTests(AppTestCase):
 
     @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
     def test_store_that_fails(self):
-        """The keyring is gone, or locked. This stops the server, so it has to be the last test."""
-        user = unittest.mock.patch.dict(os.environ, SS_FIXTURE_USER='linux-keyring@example.test')
-        user.start()
-        self.addCleanup(user.stop)
-        password = os.environ['SS_FIXTURE_PASSWORD']
-        self.other_client('signup')
-        self.other_client('add', self.event('First', 10))
+        """The keyring does not work, or is locked. This stops the server, so it has to be the last test."""
+        password = self.new_account('linux-keyring@example.test')
         self.launch()
         self.sign_in(password)
         self.see('First,', timeout=30)
@@ -682,6 +677,49 @@ class RealTests(AppTestCase):
         self.screenshot('still-signed-in')
         self.press('OK')
         self.see('First,')
+
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_no_keyring(self):
+        """Without a Secret Service nothing is stored, and signing out works."""
+        password = self.new_account('linux-no-keyring@example.test')
+        # A message bus that knows of no services. The app gets to the accessibility bus without it.
+        settings = pathlib.Path(tempfile.mkdtemp(), 'bus.conf')
+        settings.write_text('''<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+              "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+            <busconfig>
+              <type>session</type>
+              <listen>unix:tmpdir=/tmp</listen>
+              <policy context="default">
+                <allow send_destination="*" eavesdrop="true"/>
+                <allow eavesdrop="true"/>
+                <allow own="*"/>
+              </policy>
+            </busconfig>''')
+        bus = subprocess.Popen(['dbus-daemon', f'--config-file={settings}', '--print-address', '--nofork'],
+                               stdout=subprocess.PIPE, text=True)
+        self.addCleanup(bus.wait, 10)
+        self.addCleanup(bus.stdout.close)
+        self.addCleanup(bus.terminate)
+        accessibility = KEYRING.bus.call_sync('org.a11y.Bus', '/org/a11y/bus', 'org.a11y.Bus', 'GetAddress',
+                                              None, None, Gio.DBusCallFlags.NONE, -1).unpack()[0]
+        self.launch(DBUS_SESSION_BUS_ADDRESS=bus.stdout.readline().strip(), AT_SPI_BUS_ADDRESS=accessibility)
+        self.sign_in(password)
+        self.see('Your session could not be stored', timeout=30)
+        self.press('OK')
+        self.see('First,', timeout=30)
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+        self.start_again()
+        self.wait(lambda: self.field('Email or Username'), 'no sign-in', 30)
+
+    def new_account(self, user):
+        """An account of its own with one event. Gives the password."""
+        change = unittest.mock.patch.dict(os.environ, SS_FIXTURE_USER=user)
+        change.start()
+        self.addCleanup(change.stop)
+        self.other_client('signup')
+        self.other_client('add', self.event('First', 10))
+        return os.environ['SS_FIXTURE_PASSWORD']
 
     def sign_in(self, password):
         self.wait(lambda: self.field('Email or Username'), 'no sign-in', 30)
