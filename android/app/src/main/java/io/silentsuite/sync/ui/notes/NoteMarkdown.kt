@@ -107,7 +107,8 @@ internal object NoteMarkdown {
         class Blocks(val blocks: List<Block>) : Rendered()
         /**
          * The body as plain text: parsing or building failed, or was not tried. [tooLarge] when that was for the memory
-         * it takes, which a line above the text then says. U+0000 is shown as U+FFFD, as CommonMark does.
+         * it takes, which a line above the text then says. [text] is the body itself, not a copy: [NoteMarkdownRows]
+         * shows U+0000 as U+FFFD, as CommonMark does, one row's text at a time.
          */
         class Plain(val text: String, val tooLarge: Boolean = false) : Rendered()
     }
@@ -147,7 +148,7 @@ internal object NoteMarkdown {
     }
 
     fun plain(markdown: String, tooLarge: Boolean = false): Rendered =
-        Rendered.Plain(markdown.replace('\u0000', '\uFFFD'), tooLarge)
+        Rendered.Plain(markdown, tooLarge)
 
     /**
      * Whether formatting [markdown] could take more of [memory], the most the app may use, than is safe, judged without

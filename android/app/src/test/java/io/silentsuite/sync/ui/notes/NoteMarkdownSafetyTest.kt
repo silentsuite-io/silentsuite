@@ -12,6 +12,7 @@ import org.commonmark.node.Node
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -161,7 +162,6 @@ class NoteMarkdownSafetyTest {
             { throw NoClassDefFoundError("x") })) {
             val rendered = NoteMarkdown.parseWith(body, label) { failure() }
             assertTrue(rendered is Rendered.Plain)
-            assertEquals("# Title\n\nbody with \uFFFD a nul", (rendered as Rendered.Plain).text)
             val rows = NoteMarkdownRows.rows(rendered)
             assertEquals(listOf(Kind.PLAIN), rows.map { it.kind })
             assertEquals("# Title\n\nbody with \uFFFD a nul", NoteMarkdownRows.visibleText(rows))
@@ -173,11 +173,39 @@ class NoteMarkdownSafetyTest {
         val parsed = NoteMarkdown.parse(body, label)
         // Out of memory while parsing, and while laying out the rows of a parse that worked.
         val fromParse = NoteMarkdownRows.rows(NoteMarkdown.parseWith(body, label) { throw OutOfMemoryError() })
-        val fromRows = NoteMarkdownRows.rowsOrPlain(parsed, body) { throw OutOfMemoryError() }
+        val fromRows = NoteMarkdownRows.rowsOrPlain(parsed, body) {
+            if (it is Rendered.Blocks) throw OutOfMemoryError() else NoteMarkdownRows.rows(it)
+        }
         for (rows in listOf(fromParse, fromRows)) {
             assertEquals(listOf(Kind.TOO_LARGE, Kind.PLAIN), rows.map { it.kind })
             assertEquals(body, NoteMarkdownRows.visibleText(rows.drop(1)))
         }
+    }
+
+    @Test fun `plain text that takes more memory than there is is not laid out again`() {
+        val body = "# Title\n\n- item"
+        val tried = ArrayList<Rendered>()
+        fun rows(rendered: Rendered) = NoteMarkdownRows.rowsOrPlain(rendered, body) {
+            tried += it
+            throw OutOfMemoryError()
+        }.map { it.kind }
+        // A body already found too large: its plain text is tried once, then only the line about its size shows.
+        assertEquals(listOf(Kind.TOO_LARGE), rows(NoteMarkdown.plain(body, tooLarge = true)))
+        assertEquals(1, tried.size)
+        // A formatted body falls back to plain text once.
+        tried.clear()
+        assertEquals(listOf(Kind.TOO_LARGE), rows(NoteMarkdown.parse(body, label)))
+        assertEquals(listOf(false, true), tried.map { it is Rendered.Plain })
+    }
+
+    @Test fun `plain text is not copied whole, and each row replaces its own NULs`() {
+        val body = "a\u0000 b\n".repeat(5_000)
+        val rendered = NoteMarkdown.plain(body, tooLarge = true) as Rendered.Plain
+        assertSame(body, rendered.text)
+        val rows = NoteMarkdownRows.rows(rendered).drop(1)
+        assertTrue(rows.size > 1)
+        assertTrue(rows.all { it.text!!.text.length <= NoteMarkdownRows.MAX_ROW_CHARS })
+        assertEquals(body.replace('\u0000', '\uFFFD').trimEnd('\n'), NoteMarkdownRows.visibleText(rows).trimEnd('\n'))
     }
 
     @Test fun `a note that is large for the app's memory shows as plain text without being parsed`() {
@@ -624,7 +652,7 @@ class NoteMarkdownSafetyTest {
         val body = "# Title\n\n- item"
         val parsed = NoteMarkdown.parse(body, label)
         for (failure in listOf<() -> Nothing>({ throw StackOverflowError() }, { throw IndexOutOfBoundsException() })) {
-            val rows = NoteMarkdownRows.rowsOrPlain(parsed, body) { failure() }
+            val rows = NoteMarkdownRows.rowsOrPlain(parsed, body) { if (it is Rendered.Blocks) failure() else NoteMarkdownRows.rows(it) }
             assertEquals(listOf(Kind.PLAIN), rows.map { it.kind })
             assertEquals(body, NoteMarkdownRows.visibleText(rows))
         }
