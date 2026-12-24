@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from etebase import etebase_python
 
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_frozen_etebase.py"
 
@@ -29,6 +30,8 @@ class _Archive:
 
 @pytest.fixture
 def check(monkeypatch, tmp_path):
+    # The test stand-in for etebase is a plain module, so its submodule needs its own entry.
+    monkeypatch.setitem(sys.modules, "etebase.etebase_python", etebase_python)
     spec = importlib.util.spec_from_file_location("check_frozen_etebase", _SCRIPT)
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
