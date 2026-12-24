@@ -37,6 +37,12 @@ On Android, starring an aggregate contact may also affect constituent raw contac
 2. Select delete.
 3. The deletion syncs across all your devices.
 
+SilentSuite removes a deleted contact's details from the server 30 days after the server received the deletion. For contacts deleted before this version, the 30 days start when you first open the updated app. The cleanup runs when the owner of the address book opens the web app, or the Android app with its web screens.
+
+Until then you can restore the contact in the Android app under **Settings → Recover deleted contacts**. A restored contact is a new copy: its earlier versions are still removed after the 30 days.
+
+Backups and exports keep their copies until you or the server's operator delete them. Deleting a whole address book does not start this cleanup.
+
 ## Linked Notes
 
 A contact's card in the web app shows **Linked notes**: the notes you linked to this contact, most recently edited first, each with the date it was last edited. Select a note to open it in Notes. To remove a link, select the **X** beside the note. Removing a link changes neither the contact nor the note. The section appears only when the contact has linked notes or when links could not be loaded. If they could not be loaded, it shows **Could not load links.** with **Reload links**.

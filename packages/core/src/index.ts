@@ -64,6 +64,7 @@ export {
   reconcileScopedCalendarItems,
   deleteItemIfUnchanged,
   deleteCollectionIfUnchanged,
+  purgeDeletedItems,
 } from './etebase/collections.js';
 export { CollectionKeyPinError, collectionKeyFingerprints, admitCollections, setCollectionKeyPinStore } from './etebase/collection-key-pins.js';
 export type { CollectionKeyPins, CollectionKeyPinStore } from './etebase/collection-key-pins.js';

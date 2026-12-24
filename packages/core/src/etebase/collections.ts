@@ -1,4 +1,5 @@
 import * as Etebase from 'etebase';
+import { encode } from '@msgpack/msgpack';
 
 import { admitCollections } from './collection-key-pins.js';
 import { EXTERNAL_CALDAV_TYPE } from './external-caldav-wire.js';
@@ -471,6 +472,96 @@ export async function deleteItemIfUnchanged(
     throw err;
   }
   return { kind: 'deleted' };
+}
+
+interface DeletedItemRef {
+  uid: string;
+  etag: string;
+}
+
+/** Upper bound on purge requests for one collection before purgeDeletedItems gives up. */
+const MAX_PURGE_REQUESTS = 1000;
+
+/**
+ * Remove what the server still keeps of items that were deleted long enough ago (the server
+ * decides, and lists them): the content and metadata of the deletion, then every earlier
+ * version. The item and its emptied deletion stay, so other devices still learn about it.
+ *
+ * Only the collection's owner can do this. Resolves `unsupported` when the server has no such
+ * route, has it turned off or refuses this account. Every listed deletion is checked with the
+ * keys first; one that fails its checks is left alone and the rest go on. A failed request, a
+ * conflict included, rejects. `beforeDispatch` runs before each request; when it throws,
+ * nothing more is sent.
+ */
+export async function purgeDeletedItems(
+  account: Etebase.Account,
+  collection: Etebase.Collection,
+  beforeDispatch: () => void,
+): Promise<'done' | 'unsupported'> {
+  const itemManager = account.getCollectionManager().getItemManager(collection);
+
+  /** Purges `emptied`, then lists the next deletions after `iterator`. */
+  const purge = async (emptied: DeletedItemRef[], iterator: string | null) => {
+    beforeDispatch();
+    // The SDK's own request, so a session is renewed here like anywhere else.
+    return await (itemManager as any).onlineManager.newCall(['purge'], {
+      method: 'post',
+      body: encode({ items: emptied, iterator }),
+    }) as { data: DeletedItemRef[]; iterator: string | null; done: boolean };
+  };
+
+  /** Empties the listed deletions that still hold something and returns the ones ready to purge. */
+  const empty = async (listed: DeletedItemRef[]): Promise<DeletedItemRef[]> => {
+    const etags = new Map(listed.map(({ uid, etag }) => [uid, etag]));
+    beforeDispatch();
+    // Medium: the content is not needed, only what the signature covers. The SDK does not export its enum.
+    const options = { prefetch: 'medium' } as Parameters<typeof itemManager.fetchMulti>[1];
+    const { data } = await itemManager.fetchMulti([...etags.keys()], options);
+    const ready: Etebase.Item[] = [];
+    const changed: Etebase.Item[] = [];
+    for (const item of data) {
+      try {
+        // Reading the metadata verifies the item's signature, which covers its uid and the deletion.
+        const meta = item.getMeta() as Record<string, unknown> | null;
+        if (!item.isDeleted || etags.get(item.uid) !== item.etag) continue;
+        etags.delete(item.uid);
+        const emptied = meta?.mtime === 0 && Object.keys(meta).every((key) => key === 'name' || key === 'mtime')
+          && (item as any).encryptedItem.content.chunks.length === 0;
+        if (!emptied) {
+          // Apps match a deletion by its name, and mtime 0 tells them nothing is left to restore.
+          // Android and the Bridge read only a few fixed fields, so the mark has to be one of those.
+          item.setMeta({ ...(typeof meta?.name === 'string' ? { name: meta.name } : {}), mtime: 0 });
+          item.delete();
+          changed.push(item);
+        }
+        ready.push(item);
+      } catch {
+        // Unreadable or altered: never write over it. The next page starts after it.
+      }
+    }
+    if (changed.length > 0) {
+      beforeDispatch();
+      // Only against the listed revisions: an item that is live again conflicts and stays.
+      await itemManager.transaction(changed);
+    }
+    return ready.map(({ uid, etag }) => ({ uid, etag }));
+  };
+
+  let emptied: DeletedItemRef[] = [];
+  let iterator: string | null = null;
+  for (let requests = 0; requests < MAX_PURGE_REQUESTS; requests += 1) {
+    let page: Awaited<ReturnType<typeof purge>>;
+    try {
+      page = await purge(emptied, iterator);
+    } catch (err) {
+      if (err instanceof Etebase.NotFoundError || (err instanceof Etebase.HttpError && err.status === 405)) return 'unsupported';
+      throw err;
+    }
+    emptied = page.data.length > 0 ? await empty(page.data) : [];
+    if (emptied.length === 0 && (page.done || page.data.length === 0)) return 'done';
+    iterator = page.iterator ?? iterator;
+  }
+  throw new Error(`Purging deleted items exceeded ${MAX_PURGE_REQUESTS} requests`);
 }
 
 /**

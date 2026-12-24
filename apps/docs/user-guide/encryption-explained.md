@@ -29,6 +29,7 @@ The server knows:
 - How many items each collection holds, and how often each one changes
 - When data was last synced
 - Which items are deleted, and when it received each deletion
+- Which collections are address books, because the [cleanup of deleted contacts](./contacts.md#delete-a-contact) runs only for them
 
 Without External sharing, the server **cannot** see:
 
