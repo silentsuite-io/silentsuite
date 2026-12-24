@@ -9,6 +9,7 @@ import { once } from 'node:events'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 import { SYNC_A } from '../../../desktop/test/fixtures/origins.mjs'
@@ -50,19 +51,38 @@ try {
     // xcodebuild hands variables with this prefix to the tests, without the prefix.
     env: { ...process.env, ...Object.fromEntries(Object.entries(settings).map(([name, value]) => [`TEST_RUNNER_${name}`, value])) },
   })
+  // Each step waits for the app to read events after that many sign-ins, wrong ones included.
+  const steps = [
+    [0, () => {
+      otherClient('add', event('Second', 12))
+      console.log('The app has read the calendar; the other client added an event')
+    }],
+    // Three in testSignInAndSync, then the third one in testStoreThatFails.
+    [6, async () => {
+      const titles = JSON.parse(otherClient('show')).map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
+      assert.deepEqual(titles, ['Changed', 'Third'], 'the changes of the app are not on the server')
+      // The log has a request before its answer.
+      await setTimeout(5000)
+      await fixtures.stop()
+      console.log('The changes of the app are on the server, which is now stopped')
+    }],
+  ]
   const watch = setInterval(() => {
-    if (!requests().slice(before).some(request => request.method === 'GET' && request.path.includes('/item/'))) return
-    clearInterval(watch)
-    otherClient('add', event('Second', 12))
-    console.log('The app has read the calendar; the other client added an event')
+    const [signIns, act] = steps[0] ?? []
+    if (!act) return
+    let seen = 0
+    const isDue = requests().slice(before).some(({ method, path }) => {
+      if (method === 'POST' && path.endsWith('/login/')) seen += 1
+      return seen >= signIns && method === 'GET' && path.includes('/item/')
+    })
+    if (!isDue) return
+    steps.shift()
+    act()
   }, 500)
   const [status] = await once(tests, 'exit')
   clearInterval(watch)
+  assert.equal(steps.length, 0, 'the tests ended before the server was stopped')
   process.exitCode = status ?? 1
-  if (status === 0) {
-    const titles = JSON.parse(otherClient('show')).map(({ content }) => /^SUMMARY:(.*)\r$/m.exec(content)?.[1]).sort()
-    assert.deepEqual(titles, ['Changed', 'Third'], 'the changes of the app are not on the server')
-  }
 } finally {
   await fixtures.stop()
 }

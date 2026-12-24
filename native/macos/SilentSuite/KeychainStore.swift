@@ -39,3 +39,10 @@ final class KeychainStore: SecretStore {
         guard status == errSecSuccess || status == errSecItemNotFound else { throw SecretStoreError.Failed }
     }
 }
+
+/// Like a keychain that is damaged or stays locked.
+final class FailingStore: SecretStore {
+    func load() throws -> Data? { throw SecretStoreError.Failed }
+    func save(secret: Data) throws { throw SecretStoreError.Failed }
+    func delete() throws { throw SecretStoreError.Failed }
+}

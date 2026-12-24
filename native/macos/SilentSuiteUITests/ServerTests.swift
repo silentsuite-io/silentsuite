@@ -4,13 +4,72 @@ import XCTest
 /// Signs in to the repo's own sync server, which test/run.mjs starts. Another client, with the web
 /// app's library, made the account and the event "First". It adds "Second" once this app has read
 /// the calendar. At the end test/run.mjs looks for this app's changes with that client.
+///
+/// Xcode runs the tests in the order of their names. The second one stops the server.
 final class ServerTests: AppTestCase {
-    func testSignInAndSync() throws {
-        let settings = ProcessInfo.processInfo.environment
-        guard let server = settings["SS_FIXTURE_SERVER"], let user = settings["SS_FIXTURE_USER"],
-              let password = settings["SS_FIXTURE_PASSWORD"] else {
+    private func setting(_ name: String) throws -> String {
+        guard let value = ProcessInfo.processInfo.environment["SS_FIXTURE_\(name)"] else {
             throw XCTSkip("Run test/run.mjs, which starts the server")
         }
+        return value
+    }
+
+    private func signIn(_ app: XCUIApplication) throws {
+        let username = app.textFields["username"]
+        XCTAssertTrue(username.waitForExistence(timeout: 30), app.debugDescription)
+        app.descendants(matching: .any)["Own server"].firstMatch.click()
+        type(try setting("SERVER"), into: app.textFields["server"])
+        type(try setting("USER"), into: username)
+        type(try setting("PASSWORD"), into: app.secureTextFields["password"])
+        app.buttons["Sign In"].click()
+    }
+
+    /// The keychain cannot be read, written or cleared.
+    func testStoreThatFails() throws {
+        _ = try setting("SERVER")
+        var app = launch()
+        try signIn(app)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+
+        app.terminate()
+        app = launch(arguments: ["--failing-key-store"])
+        try signIn(app)
+        closeAlert("Your session could not be stored", screenshot: "session-not-stored", in: app)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        // It cannot be deleted either, but the server ends it.
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 30), app.debugDescription)
+
+        // What was stored before is still there.
+        app.terminate()
+        app = launch()
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertFalse(app.textFields["username"].exists)
+
+        // The server cannot end this one: test/run.mjs stops it after this sign-in.
+        app.terminate()
+        app = launch(arguments: ["--failing-key-store"])
+        try signIn(app)
+        closeAlert("Your session could not be stored", in: app)
+        XCTAssertTrue(event("Changed", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        let offline = app.buttons.matching(NSPredicate(format: "label == 'Sync' AND value == 'Offline'"))
+        XCTAssertTrue(offline.firstMatch.waitForExistence(timeout: 120), app.debugDescription)
+        signOut(app)
+        closeAlert("You are still signed in", screenshot: "still-signed-in", in: app)
+        XCTAssertTrue(event("Changed", in: app).exists, app.debugDescription)
+    }
+
+    private func closeAlert(_ text: String, screenshot name: String? = nil, in app: XCUIApplication) {
+        let alert = app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 30), app.debugDescription)
+        if let name { screenshot(app, name) }
+        app.windows.buttons["OK"].firstMatch.click()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testSignInAndSync() throws {
+        let (server, user) = (try setting("SERVER"), try setting("USER"))
+        let password = try setting("PASSWORD")
 
         let app = launch()
         let username = app.textFields["username"]

@@ -26,8 +26,11 @@ final class AppModel {
         if CommandLine.arguments.contains("--demo") {
             client = try CoreClient.fake(today: CivilDate(.now))
         } else {
+            // For the UI tests, which cannot take the keychain away from the app.
+            let fails = CommandLine.arguments.contains("--failing-key-store")
             client = try CoreClient.open(
-                dataFolder: DataFolder.claim().path(percentEncoded: false), secrets: KeychainStore())
+                dataFolder: DataFolder.claim().path(percentEncoded: false),
+                secrets: fails ? FailingStore() : KeychainStore())
         }
     }
 
