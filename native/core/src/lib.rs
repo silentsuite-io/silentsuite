@@ -4,6 +4,7 @@
 //! to the core's own thread and is awaited. A [`ChangeListener`] says when to read again.
 
 mod account;
+mod admission;
 mod days;
 mod event;
 mod fake;
@@ -30,8 +31,10 @@ use account::RealAccount;
 use fake::FakeAccount;
 use futures_channel::oneshot;
 use jiff::tz::TimeZone;
+use server::Hosted;
 use transport::HttpClient;
 pub use types::*;
+use url::Url;
 use view::{SharedView, View};
 
 uniffi::setup_scaffolding!();
@@ -104,7 +107,8 @@ impl CoreClient {
     /// uses the network.
     ///
     /// To try the other cases: signing in takes any name, the password `wrong` is refused, and the
-    /// name `two-factor` needs the code `123456`. Saving an event titled `conflict`, `refused` or
+    /// name `two-factor` needs the code `123456`. The names `no-access`, `read-only` and
+    /// `unconfirmed` are such accounts on the hosted service. Saving an event titled `conflict`, `refused` or
     /// `unconfirmed` gives that result. Trying `unconfirmed` again saves it; for an event titled
     /// `unconfirmed conflict` it finds a conflict.
     #[uniffi::constructor]
@@ -121,21 +125,7 @@ impl CoreClient {
     /// client may use it at a time, so the app must not run twice.
     #[uniffi::constructor]
     pub fn open(data_folder: String, secrets: Arc<dyn SecretStore>) -> Result<Arc<Self>> {
-        let view = SharedView::default();
-        lock(&view).session = SessionState::Opening;
-        let shown = view.clone();
-        let (reads, waiting_reads) = mpsc::channel::<Read>();
-        start("core-reads", move || {
-            for read in waiting_reads {
-                contained(|| read(&lock(&shown)));
-            }
-        })?;
-        Self::start(Some(reads), move |changes| {
-            let http = HttpClient::new(false).map_err(|detail| CoreError::Internal { detail })?;
-            let folder = PathBuf::from(data_folder);
-            RealAccount::new(Rc::new(http), folder, secrets, view, changes.clone())
-                .map(|account| Account::Real(Box::new(account)))
-        })
+        Self::open_at(data_folder, secrets, Hosted::default())
     }
 
     pub async fn session_state(&self) -> Result<SessionState> {
@@ -148,6 +138,9 @@ impl CoreClient {
 
     /// Never creates an account. With `remember` false the session is not stored and ends with the
     /// app. A sign-in that waits for a code is dropped by the next `sign_in` or `sign_out`.
+    ///
+    /// On the hosted service this and `confirm_two_factor` throw `NoHostedAccess` if the account
+    /// may not be used, for example because its sign-up was never finished.
     ///
     /// The password is an argument, not a record field, because generated C# records print
     /// their fields.
@@ -308,7 +301,8 @@ impl CoreClient {
             .await
     }
 
-    /// Starts a sync and returns before it is done. The listener hears how it goes.
+    /// Starts a sync and returns before it is done. The listener hears how it goes. A hosted account
+    /// that cannot make changes is checked again as well, in case the user has just paid.
     pub async fn sync_now(&self) -> Result<()> {
         let jobs = self.jobs.clone();
         self.run(move |worker| {
@@ -341,6 +335,55 @@ impl CoreClient {
 }
 
 impl CoreClient {
+    /// `open` with a hosted service of the tests. Not part of the interface for the apps.
+    #[doc(hidden)]
+    pub fn open_for_tests(
+        data_folder: String,
+        secrets: Arc<dyn SecretStore>,
+        hosted_sync: &str,
+        billing: &str,
+    ) -> Result<Arc<Self>> {
+        let url = |address| {
+            Url::parse(address).map_err(|_| CoreError::InvalidServer {
+                detail: "not a web address".to_owned(),
+            })
+        };
+        let hosted = Hosted {
+            sync: url(hosted_sync)?,
+            billing: url(billing)?,
+        };
+        Self::open_at(data_folder, secrets, hosted)
+    }
+
+    fn open_at(
+        data_folder: String,
+        secrets: Arc<dyn SecretStore>,
+        hosted: Hosted,
+    ) -> Result<Arc<Self>> {
+        let view = SharedView::default();
+        lock(&view).session = SessionState::Opening;
+        let shown = view.clone();
+        let (reads, waiting_reads) = mpsc::channel::<Read>();
+        start("core-reads", move || {
+            for read in waiting_reads {
+                contained(|| read(&lock(&shown)));
+            }
+        })?;
+        Self::start(Some(reads), move |changes| {
+            let http = HttpClient::new(false).map_err(|detail| CoreError::Internal { detail })?;
+            let folder = PathBuf::from(data_folder);
+            RealAccount::new(
+                Rc::new(http),
+                folder,
+                hosted,
+                secrets,
+                view,
+                changes.clone(),
+            )
+            .map(|account| Account::Real(Box::new(account)))
+        })
+    }
+
     /// `open` runs on the core's thread, which the account never leaves.
     fn start(
         reads: Option<Sender<Read>>,

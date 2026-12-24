@@ -17,7 +17,8 @@ use url::Url;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const TIMEOUT: Duration = Duration::from_secs(60);
-const RENEWAL_TIMEOUT: Duration = Duration::from_secs(15);
+/// For the short requests of the core itself.
+const SHORT_TIMEOUT: Duration = Duration::from_secs(15);
 /// More than a page of items can be; it only keeps a broken server from filling the memory.
 const MAX_ANSWER: u64 = 256 * 1024 * 1024;
 
@@ -35,6 +36,8 @@ pub(crate) struct Request<'a> {
     pub(crate) url: Url,
     pub(crate) authorization: Option<String>,
     pub(crate) body: &'a [u8],
+    /// Else MessagePack, which the SDK uses.
+    pub(crate) json: bool,
     pub(crate) timeout: Duration,
 }
 
@@ -86,12 +89,17 @@ impl Http for HttpClient {
             Method::Patch => reqwest::Method::PATCH,
             Method::Delete => reqwest::Method::DELETE,
         };
+        let format = if request.json {
+            "application/json"
+        } else {
+            "application/msgpack"
+        };
         let mut builder = self
             .0
             .request(method, request.url.clone())
             .timeout(request.timeout)
-            .header("Accept", "application/msgpack")
-            .header("Content-Type", "application/msgpack");
+            .header("Accept", format)
+            .header("Content-Type", format);
         if let Some(authorization) = &request.authorization {
             builder = builder.header("Authorization", authorization);
         }
@@ -262,7 +270,8 @@ impl Session {
             url: self.api.join(path).expect("a relative path"),
             authorization: Some(authorization),
             body: &[],
-            timeout: RENEWAL_TIMEOUT,
+            json: false,
+            timeout: SHORT_TIMEOUT,
         })
     }
 
@@ -308,8 +317,32 @@ impl Session {
             url: url.clone(),
             authorization,
             body,
+            json: false,
             timeout: TIMEOUT,
         })
+    }
+
+    /// A request of the core itself, answered in JSON. It has no body.
+    pub(crate) fn ask(&self, method: Method, path: &str) -> Result<Answer, NoAnswer> {
+        let send = || {
+            self.http.send(&Request {
+                method,
+                url: self.api.join(path).expect("a relative path"),
+                authorization: Some(format!("Token {}", self.tokens.borrow().access)),
+                body: &[],
+                json: true,
+                timeout: SHORT_TIMEOUT,
+            })
+        };
+        let answer = send()?;
+        if answer.status != 401 || !self.renew()? {
+            return Ok(answer);
+        }
+        let again = send()?;
+        if again.status == 401 {
+            self.ended.set(true);
+        }
+        Ok(again)
     }
 
     fn finish(&self, sent: Result<Answer, NoAnswer>) -> Response {

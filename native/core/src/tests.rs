@@ -346,6 +346,28 @@ impl ChangeListener for Recorder {
 }
 
 #[test]
+fn a_hosted_account_can_be_without_access() {
+    let client = client();
+    block_on(client.sign_out(false)).unwrap();
+    let sign_in = |name: &str| {
+        let password = "password".to_owned();
+        block_on(client.sign_in(ServerChoice::Hosted, name.to_owned(), password, false))
+    };
+    assert_eq!(sign_in("no-access"), Err(CoreError::NoHostedAccess));
+    for (name, refusal) in [
+        ("read-only", CoreError::ReadOnly),
+        ("unconfirmed", CoreError::AccessUnconfirmed),
+    ] {
+        assert_eq!(sign_in(name), Ok(SignInStep::Done));
+        let calendars = block_on(client.calendars()).unwrap();
+        assert!(calendars.iter().all(|calendar| !calendar.can_write));
+        let saved = client.create_event(draft("New", day(2026, 6, 2)));
+        assert_eq!(block_on(saved), Err(refusal));
+        block_on(client.sign_out(false)).unwrap();
+    }
+}
+
+#[test]
 fn a_listener_hears_a_sync_from_another_thread() {
     let client = client();
     let (sender, heard) = mpsc::channel();

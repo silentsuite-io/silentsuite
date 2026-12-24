@@ -167,8 +167,9 @@ pub enum SessionState {
         /// that and this is false, the `SecretStore` did not take it.
         remembered: bool,
     },
-    /// The server no longer accepts this session. What is on this device can be read; sign in
-    /// again to sync and to make changes.
+    /// The server no longer accepts this session, or the hosted service no longer admits the
+    /// account; then signing in again throws `NoHostedAccess`. What is on this device can be read;
+    /// sign in again to sync and to make changes.
     Ended {
         username: String,
         server_url: String,
@@ -181,7 +182,8 @@ pub enum AccountAccess {
     ReadWrite,
     /// The account can be read but not changed, for example after a hosted trial ended.
     ReadOnly,
-    /// The hosted service has not confirmed the account on this device yet. No changes until then.
+    /// The hosted service has not confirmed the account yet, or could not be asked. No changes until
+    /// then. Each start of the app begins like this for a moment.
     Unconfirmed,
 }
 
@@ -292,7 +294,8 @@ pub enum CoreError {
     ServerUnreachable {
         detail: String,
     },
-    /// The hosted account has no access that includes this app.
+    /// The hosted service does not admit this account, for example because its sign-up was never
+    /// finished or its access was withdrawn.
     NoHostedAccess,
     /// The calendar or the account can be read but not changed.
     ReadOnly,

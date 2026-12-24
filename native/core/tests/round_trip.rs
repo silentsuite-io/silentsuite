@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,6 +19,7 @@ const READER: &str = "reader@example.test";
 const WRITER: &str = "writer@example.test";
 const UNLUCKY: &str = "unlucky@example.test";
 const RETURNER: &str = "returner@example.test";
+const SUBSCRIBER: &str = "subscriber@example.test";
 
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("run round-trip.mjs, which sets {name}"))
@@ -671,4 +672,102 @@ fn a_session_outlives_the_app_if_the_user_wants() {
     block_on(client.sign_out(false)).unwrap();
     drop(client);
     assert_eq!(remembered(&reopen(&store)), None);
+}
+
+/// What the hosted service's Billing says from now on.
+fn billing_says(state: &str) {
+    static REVISION: AtomicU32 = AtomicU32::new(100);
+    let revision = REVISION.fetch_add(1, Ordering::Relaxed);
+    let file = Path::new(&setting("SS_FIXTURE_WORK")).join("billing-state.json");
+    let state = format!(r#"{{"revision":{revision},"states":["{state}"]}}"#);
+    fs::write(file, state).unwrap();
+}
+
+fn access(client: &CoreClient) -> Option<AccountAccess> {
+    match block_on(client.session_state()).unwrap() {
+        SessionState::SignedIn { access, hosted, .. } => {
+            assert!(hosted);
+            Some(access)
+        }
+        _ => None,
+    }
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn a_hosted_account_may_do_what_billing_says() {
+    use AccountAccess::{ReadOnly, ReadWrite, Unconfirmed};
+
+    other_client(SUBSCRIBER, &["signup"], "");
+    other_client(SUBSCRIBER, &["add"], &event("Here", ""));
+    let store = Arc::<Store>::default();
+    let start = || {
+        let folder = data_folder(SUBSCRIBER).to_str().unwrap().to_owned();
+        let (hosted, billing) = (setting("SS_FIXTURE_HOSTED"), setting("SS_FIXTURE_BILLING"));
+        let client = CoreClient::open_for_tests(folder, store.clone(), &hosted, &billing).unwrap();
+        let is_opening = || block_on(client.session_state()) == Ok(SessionState::Opening);
+        wait_until("the stored session", || !is_opening());
+        client
+    };
+    let sign_in = |client: &CoreClient| {
+        let password = setting("SS_FIXTURE_PASSWORD");
+        block_on(client.sign_in(ServerChoice::Hosted, SUBSCRIBER.to_owned(), password, true))
+    };
+    let add = |client: &CoreClient| {
+        let calendar = block_on(client.calendars()).unwrap()[0].id.clone();
+        block_on(client.create_event(draft(&calendar, "New", 1)))
+    };
+    let shows = |client: &CoreClient, titles: usize| {
+        week(client).len() == titles && phase(client) == SyncPhase::Idle
+    };
+
+    billing_says("incomplete");
+    let client = start();
+    assert_eq!(sign_in(&client), Err(CoreError::NoHostedAccess));
+    assert_eq!(
+        block_on(client.session_state()),
+        Ok(SessionState::SignedOut)
+    );
+    assert_eq!(store.content(), None);
+
+    billing_says("unavailable");
+    assert_eq!(sign_in(&client), Ok(SignInStep::Done));
+    assert_eq!(access(&client), Some(Unconfirmed));
+    wait_until("the event", || shows(&client, 1));
+    assert_eq!(add(&client), Err(CoreError::AccessUnconfirmed));
+    billing_says("active");
+    block_on(client.sync_now()).unwrap();
+    wait_until("the access", || access(&client) == Some(ReadWrite));
+    wait_until("the sync", || shows(&client, 1));
+    assert_eq!(add(&client), Ok(SaveResult::Saved));
+    drop(client);
+
+    // It was admitted before, so it goes on without Billing.
+    billing_says("unavailable");
+    let client = start();
+    wait_until("the old access", || access(&client) == Some(ReadWrite));
+    wait_until("both events", || shows(&client, 2));
+    drop(client);
+
+    billing_says("trialEnded");
+    let client = start();
+    wait_until("the end of the trial", || access(&client) == Some(ReadOnly));
+    wait_until("both events", || shows(&client, 2));
+    assert_eq!(add(&client), Err(CoreError::ReadOnly));
+    drop(client);
+
+    billing_says("missing");
+    let client = start();
+    let has_ended = || {
+        let state = block_on(client.session_state());
+        matches!(state, Ok(SessionState::Ended { .. }))
+    };
+    wait_until("the end of the access", has_ended);
+    assert_eq!(sign_in(&client), Err(CoreError::NoHostedAccess));
+    assert!(has_ended());
+    billing_says("active");
+    assert_eq!(sign_in(&client), Ok(SignInStep::Done));
+    assert_eq!(access(&client), Some(ReadWrite));
+    block_on(client.sign_out(false)).unwrap();
+    assert_eq!(store.content(), None);
 }
