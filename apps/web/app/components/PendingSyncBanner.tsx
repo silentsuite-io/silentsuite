@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useState, useEffect, useId } from 'react'
+import { useCallback, useState, useEffect, useId, useRef } from 'react'
 import { useTranslations } from 'next-intl'
 import { AlertTriangle, CloudOff, RefreshCw, Trash2 } from 'lucide-react'
 import { heldEditRetried, useSyncStore } from '@/app/stores/use-sync-store'
@@ -100,6 +100,7 @@ export function PendingSyncBanner() {
   const [actionFailedFor, setActionFailedFor] = useState<string | null>(null)
   const unlisted = !!accountFingerprint && unlistedFor === accountFingerprint
   const unlistedTextId = useId()
+  const stackRef = useRef<HTMLDivElement>(null)
   const actionFailed = !!accountFingerprint && actionFailedFor === accountFingerprint
 
   // Held and legacy records of this account, read again on every queue change.
@@ -199,6 +200,9 @@ export function PendingSyncBanner() {
     if (err instanceof AccountBoundaryChangedError) return
     logger.warn('[pending-sync] A pending-changes action did not finish', getSafeErrorDetails(err))
     setActionFailedFor(accountOfAction)
+    // The alert is near the top of the scroller; the button pressed may be far below it. Not a sticky alert: on a
+    // short phone with large text it could cover every row.
+    if (stackRef.current) stackRef.current.scrollTop = 0
   }
 
   /** Asserts the captured account, runs one queue action, then always reads the list again. */
@@ -298,7 +302,7 @@ export function PendingSyncBanner() {
   }
 
   return (
-    <div className="mx-3 mt-2 max-h-[33vh] space-y-2 overflow-y-auto overscroll-contain supports-[height:1dvh]:max-h-[33dvh] md:mx-4">
+    <div ref={stackRef} className="mx-3 mt-2 max-h-[33vh] space-y-2 overflow-y-auto overscroll-contain supports-[height:1dvh]:max-h-[33dvh] md:mx-4">
       {/* The rows share one scroller capped at a third of the visible height (dvh where the browser has it, so a
           toolbar that hides does not leave the cap too large), so the page below always keeps room. */}
       {/* Main pending/failed banner */}
