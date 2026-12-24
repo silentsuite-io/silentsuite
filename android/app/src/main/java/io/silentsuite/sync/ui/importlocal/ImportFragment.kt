@@ -4,6 +4,7 @@ import android.accounts.Account
 import android.app.Activity
 import android.app.Dialog
 import android.content.ActivityNotFoundException
+import android.content.ContentResolver
 import android.content.Intent
 import android.os.Bundle
 import android.provider.CalendarContract
@@ -168,6 +169,9 @@ class ImportFragment : DialogFragment() {
                         // Get the URI of the selected file
                         Logger.log.info("Starting import from selected file")
                         try {
+                            // Import reads a document provider's content, never a file path.
+                            if (uri.scheme != ContentResolver.SCHEME_CONTENT)
+                                throw FileNotFoundException("Failed to open selected file.")
                             inputStream = requireActivity().contentResolver.openInputStream(uri)
 
                             Thread(ImportEntriesLoader(requireActivity().intent.getStringExtra(WebTransfers.EXTRA_PROFILE))).start()

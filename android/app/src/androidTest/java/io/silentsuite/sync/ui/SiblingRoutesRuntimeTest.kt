@@ -59,6 +59,7 @@ import io.silentsuite.sync.syncadapter.CalendarSyncManager
 import io.silentsuite.sync.syncadapter.ContactsSyncManager
 import io.silentsuite.sync.syncadapter.SyncManager
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -1082,11 +1083,19 @@ class SiblingRoutesRuntimeTest {
                 itemMgr.batch(arrayOf(kept, gone))
                 gone.delete()
                 itemMgr.batch(arrayOf(gone))
+                val entries = mutableListOf(kept, gone)
+                if (type == Constants.ETEBASE_TYPE_ADDRESS_BOOK) {
+                    // The 30-day cleanup removed this deleted contact's details, so no address book list shows it.
+                    val emptied = itemMgr.create(com.etebase.client.ItemMetadata().apply { this.name = "emptied"; mtime = 0L }, "")
+                    emptied.delete()
+                    itemMgr.batch(arrayOf(emptied))
+                    entries += emptied
+                }
                 if (readOnly) fake.setAccessLevel(created.uid, 0L)
                 val current = colMgr.fetch(created.uid)
                 synchronized(cache) {
                     cache.collectionSet(colMgr, current)
-                    listOf(kept, gone).forEach { cache.itemSet(colMgr.getItemManager(current), current.uid, it) }
+                    entries.forEach { cache.itemSet(colMgr.getItemManager(current), current.uid, it) }
                 }
                 return current.uid
             }
@@ -1909,6 +1918,21 @@ class SiblingRoutesRuntimeTest {
             item.delete()
             itemMgr.batch(arrayOf(item))
         }
+
+        /** Replaces the deletion of [uid] as the web cleanup does: no content, only its name and mtime 0 left. */
+        fun emptyRemote(uid: String) {
+            val itemMgr = items()
+            val item = itemMgr.fetch(itemUids.getValue(uid))
+            item.meta = com.etebase.client.ItemMetadata().apply { this.name = uid; mtime = 0L }
+            item.setContent("")
+            item.delete()
+            itemMgr.batch(arrayOf(item))
+        }
+
+        /** The recovery screen's Restore of a deleted contact into the native address book. */
+        fun restoreContact(vcard: String): Boolean = CollectionItemFragment.restoreContact(context,
+            CollectionLifecycleIdentity.existing(requireNotNull(main), generation, colUid, Constants.ETEBASE_TYPE_ADDRESS_BOOK),
+            synchronized(cache) { cache.collectionGet(colMgr, colUid) }, vcard)
 
         fun recache() = synchronized(cache) { cache.collectionSet(colMgr, colMgr.fetch(colUid)) }
         fun cursor(): String? = synchronized(cache) { cache.collectionLoadStoken(colUid) }
@@ -3362,6 +3386,102 @@ class SiblingRoutesRuntimeTest {
         }
         contactAndGroupEditsMadeDuringUploadStayQueued()
         calendarEditMadeDuringUploadStaysQueued()
+        emptiedDeletionWrittenByTheWebIsRecognised()
+        emptiedDeletionKeepsARestoredContact(beforeItsUpload = false)
+        emptiedDeletionKeepsARestoredContact(beforeItsUpload = true)
+        emptiedDeletionReplacesOneThatCannotBeDecoded()
+    }
+
+    /** The real client reads the deletions from packages/core/src/etebase/emptied-deletion.test.ts. */
+    private fun emptiedDeletionWrittenByTheWebIsRecognised() {
+        val vector = org.json.JSONObject(InstrumentationRegistry.getInstrumentation().context.assets
+            .open("emptied-deletion.json").bufferedReader().use { it.readText() })
+        val uid = vector.getString("collectionUid")
+        val fake = FakeEtebaseServer()
+        val http = okhttp3.OkHttpClient.Builder().addInterceptor(fake).build()
+        fun upload(path: String, field: String) {
+            val bytes = android.util.Base64.decode(vector.getString(field), android.util.Base64.NO_WRAP)
+            val request = okhttp3.Request.Builder().url(fake.baseUrl + "api/v1/" + path)
+                .post(bytes.toRequestBody()).build()
+            http.newCall(request).execute().use { assertTrue("upload of the web's $field", it.isSuccessful) }
+        }
+        upload("collection/", "collection")
+        upload("collection/$uid/item/batch/", "batch")
+        val colMgr = com.etebase.client.Account.restore(
+            com.etebase.client.Client.create(http, fake.baseUrl), vector.getString("saved"), null).collectionManager
+        val entries = colMgr.getItemManager(colMgr.fetch(uid)).list().data
+            .map { io.silentsuite.sync.CachedItem(it, it.meta, it.contentString) }
+        assertEquals(2, entries.size)
+        entries.forEach { assertTrue(it.item.verify() && it.item.isDeleted && it.content.isEmpty()) }
+        val emptied = entries.single { it.item.uid == vector.getString("emptiedUid") }
+        assertEquals("emptied-contact", emptied.meta.name)
+        assertEquals(0L, emptied.meta.mtime)
+        // An ordinary deletion made on the web is empty too, and stays recoverable from its history.
+        assertEquals(listOf(vector.getString("webDeletionUid")), ItemPresentation.DELETED_CONTACTS.select(
+            Constants.ETEBASE_TYPE_ADDRESS_BOOK, entries, { it.item.isDeleted },
+            { isEmptiedDeletion(it.item.isDeleted, it.content, it.meta.mtime) }).map { it.item.uid })
+    }
+
+    /** A restored contact is a new item, so the emptied deletion of its old item never touches it. */
+    private fun emptiedDeletionKeepsARestoredContact(beforeItsUpload: Boolean) = withNativeStore("native-emptied-restore") { f ->
+        val native = f.populated("Restored contacts", people("a", "b"))
+        f.deleteRemote("a")
+        f.recache()
+        assertEquals(success, f.sync(native))
+        assertEquals(listOf("b"), f.liveUids(native))
+        if (beforeItsUpload) {
+            f.emptyRemote("a")
+            f.recache()
+            val hold = f.holdItemList()
+            val run = f.syncInBackground(native)
+            try {
+                hold.awaitArrival()
+                assertTrue(f.restoreContact(nativeVcard("a", "Person a")))
+            } finally {
+                hold.release()
+            }
+            assertEquals(success, f.join(run))
+            assertTrue("the restored contact still waits for its upload", f.dirty(f.rawId(native, "a")))
+            assertEquals(success, f.sync(native))
+        } else {
+            assertTrue(f.restoreContact(nativeVcard("a", "Person a")))
+            assertEquals(success, f.sync(native))
+            f.emptyRemote("a")
+        }
+        f.recache()
+        assertEquals(success, f.sync(native))
+        assertEquals("the emptied deletion arrived", f.serverEtag("a"), f.cachedEtag("a"))
+        assertEquals("the restored contact stays, once", listOf("a", "b"), f.liveUids(native))
+        val restored = f.rawId(native, "a")
+        assertFalse(f.dirty(restored))
+        val itemUid = requireNotNull(f.rawString(restored, ContactsContract.RawContacts.SOURCE_ID))
+        assertTrue("the restored contact is another item", itemUid != f.itemUid("a"))
+        assertTrue(f.serverItemContent(itemUid).contains("Person a"))
+        assertTrue("the old item stays deleted", f.serverDeleted("a"))
+    }
+
+    /**
+     * A server restored from a database older than its files can list a deletion that cannot be decoded.
+     * Once cached, it must not fail every later sync of the address book.
+     */
+    private fun emptiedDeletionReplacesOneThatCannotBeDecoded() = withNativeStore("native-lost-content") { f ->
+        val native = f.populated("Lost content", people("a", "b", "c"))
+        val lost = listOf("a", "b")
+        lost.forEach { f.deleteRemote(it) }
+        f.fake.loseContent(f.colUid, f.itemUid("a"))
+        f.fake.loseContent(f.colUid, f.itemUid("b"), forgetChunks = true)
+        f.recache()
+        assertEquals(success, f.sync(native))
+        assertEquals(listOf("c"), f.liveUids(native))
+        lost.forEach {
+            assertTrue("the cached deletion of $it cannot be decoded",
+                runCatching { f.cachedEtag(it) }.exceptionOrNull() is com.etebase.client.exceptions.EtebaseException)
+        }
+        lost.forEach { f.emptyRemote(it) }
+        f.recache()
+        assertEquals(success, f.sync(native))
+        lost.forEach { assertEquals("the deletion of $it was replaced", f.serverEtag(it), f.cachedEtag(it)) }
+        assertEquals(listOf("c"), f.liveUids(native))
     }
 
     private fun contactAndGroupEditsMadeDuringUploadStayQueued() = withNativeStore("native-upload-race") { f ->

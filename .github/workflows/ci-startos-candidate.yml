@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - "self-host/startos/**"
-      - "self-host/umbrel/silentsuite/data/bootstrap/**"
+      - "self-host/umbrel/silentsuite/docker-compose.yml"
       - "scripts/startos-candidate-*"
       - "apps/web/app/lib/__tests__/startos-package-contract.test.ts"
       - ".github/workflows/ci-startos-candidate.yml"
@@ -17,7 +17,7 @@ on:
     branches: [main]
     paths:
       - "self-host/startos/**"
-      - "self-host/umbrel/silentsuite/data/bootstrap/**"
+      - "self-host/umbrel/silentsuite/docker-compose.yml"
       - "scripts/startos-candidate-*"
       - "apps/web/app/lib/__tests__/startos-package-contract.test.ts"
       - ".github/workflows/ci-startos-candidate.yml"

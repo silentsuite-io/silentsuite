@@ -1127,7 +1127,8 @@ internal class NoteEditorViewModel(
             if (!current()) return MoveAnswer.STALE to null
             when (val outcome = store.moveNote(uid, notebookUid, shown.version, shown.digest, item.etag, deleted, copy,
                 notebookCopy = if (read == PendingNotesStore.Read.Missing) source.copyToKeep else null,
-                targetCopy = into.copyToKeep, landedRevision = landed?.revision)) {
+                targetCopy = into.copyToKeep, landedRevision = landed?.revision,
+                copyBase = (read as? PendingNotesStore.Read.Present)?.entry?.version)) {
                 is PendingNotesStore.NoteMove.Moved -> MoveAnswer.MOVED to outcome.copyUid
                 is PendingNotesStore.NoteMove.Unsure -> MoveAnswer.UNSURE to outcome.copyUid
                 PendingNotesStore.NoteMove.NotMoved -> MoveAnswer.NOT_MOVED to null

@@ -228,3 +228,115 @@ def test_direct_upload_keeps_live_uid_owner(tmp_path, monkeypatch):
 
     (owner,) = _rows(user, uid="contact-a")
     assert owner.remote_uid == "remote-a" and owner.deleted is False
+
+
+def _emptied_deletion():
+    """What the web app leaves of contact A 30 days after its deletion."""
+    return _remote_item(
+        "remote-a",
+        "",
+        meta={"name": "contact-a", "mtime": 0},
+        deleted=True,
+        etag="etag-a-emptied",
+    )
+
+
+def test_emptied_deletion_still_reports_the_contact_as_deleted(
+    tmp_path, monkeypatch
+):
+    app, database, user, remote, _direct = _bridge(tmp_path, monkeypatch)
+    service = _service(database, user, remote)
+    contact_a, _contact_b = _seed(remote, service)
+    _status, _responses, token_before = _report(app)
+    _delete_remotely(remote, service, contact_a)
+    _status, _responses, token_deleted = _report(app)
+
+    remote.queue_item_page(_emptied_deletion(), stoken="items-emptied")
+    service.sync()
+
+    assert models.DavUnresolvedItem.select().count() == 0
+    (row,) = _rows(user, remote_uid="remote-a")
+    assert row.uid == "contact-a"
+    assert row.deleted is True and row.dirty is False
+    # The deletion now stored is the emptied one, not the one with the contact in its metadata.
+    stored = remote.item_mgr.cache_load(row.eb_item)
+    assert stored.etag == "etag-a-emptied"
+    assert models.HrefMapper.get(models.HrefMapper.content == row).href == (
+        "contact-a.vcf"
+    )
+    # A client that never saw the deletion is still told about it.
+    deleted = {"contact-a.vcf": ("HTTP/1.1 404 Not Found", None)}
+    status, responses, _token = _report(app, token_before)
+    assert status == "207 Multi-Status"
+    assert responses == deleted
+    # One that did keeps its token; hearing it again does no harm.
+    status, responses, _token = _report(app, token_deleted)
+    assert status == "207 Multi-Status"
+    assert responses in ({}, deleted)
+    assert set(_report(app)[1]) == {"contact-b.vcf"}
+
+
+def test_emptied_deletion_reaches_a_bridge_that_was_offline(
+    tmp_path, monkeypatch
+):
+    app, database, user, remote, _direct = _bridge(tmp_path, monkeypatch)
+    service = _service(database, user, remote)
+    _seed(remote, service)
+    _status, _responses, token_before = _report(app)
+
+    remote.queue_item_page(_emptied_deletion(), stoken="items-emptied")
+    service.sync()
+
+    assert models.DavUnresolvedItem.select().count() == 0
+    status, responses, _token = _report(app, token_before)
+    assert status == "207 Multi-Status"
+    assert responses == {"contact-a.vcf": ("HTTP/1.1 404 Not Found", None)}
+
+
+def test_emptied_deletion_keeps_an_unsent_local_edit(tmp_path, monkeypatch):
+    _app, database, user, remote, _direct = _bridge(tmp_path, monkeypatch)
+    service = _service(database, user, remote)
+    _seed(remote, service)
+    (edited,) = _rows(user, uid="contact-a")
+    edited.dirty = True
+    edited.save()
+    before = bytes(edited.eb_item)
+
+    cache_col = _cache_col(user)
+    result = service._apply_pulled_item(
+        cache_col,
+        remote.col_mgr.cache_load(cache_col.eb_col),
+        remote.item_mgr,
+        _emptied_deletion(),
+    )
+
+    assert result == "preserved"
+    (kept,) = _rows(user, uid="contact-a")
+    assert kept.dirty is True and kept.deleted is False
+    assert bytes(kept.eb_item) == before
+
+
+def test_emptied_deletion_leaves_a_restored_contact_with_the_same_name(
+    tmp_path, monkeypatch
+):
+    app, database, user, remote, _direct = _bridge(tmp_path, monkeypatch)
+    service = _service(database, user, remote)
+    contact_a, _contact_b = _seed(remote, service)
+    _delete_remotely(remote, service, contact_a)
+    # Restoring on Android uploads a new item that carries the same name.
+    remote.queue_item_page(_replacement("contact-a.vcf"), stoken="items-again")
+    service.sync()
+    _status, _responses, token_restored = _report(app)
+
+    remote.queue_item_page(_emptied_deletion(), stoken="items-emptied")
+    service.sync()
+
+    assert models.DavUnresolvedItem.select().count() == 0
+    (row,) = _rows(user, uid="contact-a")
+    assert row.remote_uid == "remote-a-new" and row.deleted is False
+    assert _rows(user, remote_uid="remote-a") == []
+    assert _report(app, token_restored)[1] == {}
+    assert _report(app)[1] == {
+        "contact-a.vcf": ("HTTP/1.1 200 OK", '"etag-a-new"'),
+        "contact-b.vcf": ("HTTP/1.1 200 OK", '"etag-b-1"'),
+    }

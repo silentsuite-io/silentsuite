@@ -79,6 +79,8 @@ services:
       ETEBASE_WEBAUTHN_ORIGIN: ${ETEBASE_WEBAUTHN_ORIGIN:-}
       # Experimental push server for faster Android calendar updates.
       ETEBASE_CALENDAR_WAKE_ORIGIN: ${ETEBASE_CALENDAR_WAKE_ORIGIN:-}
+      # "false" refuses every request to purge old versions of deleted items.
+      ETEBASE_ITEM_PURGE_ENABLED: ${ETEBASE_ITEM_PURGE_ENABLED:-true}
     volumes:
       - server_data:/data
       - ./success.html:/app/etebase_server/templates/success.html:ro

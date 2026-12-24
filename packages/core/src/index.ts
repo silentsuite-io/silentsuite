@@ -125,6 +125,7 @@ export {
   invitationStamp,
   invitationTimeForm,
   assertInvitable,
+  assertInvitationSendable,
   buildInvitationIcs,
   generateVTimezone,
   overrideRecurrenceId,

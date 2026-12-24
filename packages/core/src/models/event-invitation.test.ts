@@ -7,6 +7,7 @@ import {
   distinctMailboxes,
   generateVTimezone,
   applyGuestChanges,
+  assertInvitationSendable,
   InvitationUnsupportedError,
   invitationOverrides,
   invitationSequence,
@@ -14,6 +15,7 @@ import {
   isInvitedEvent,
   normalizeMailbox,
   occurrenceInvitation,
+  overridesMovedWith,
   plannedDeliveries,
   readInvitation,
   withInvitation,
@@ -58,8 +60,15 @@ describe('mailboxes', () => {
     'Ada <ada@example.com>', 'a@example.com, b@example.com', 'a@b', '@example.com', 'a@@example.com',
     'a b@example.com', 'a@example.com\r\nBcc: x@example.com', '"quoted"@example.com', 'a@[127.0.0.1]',
     'ä@example.com', `${'a'.repeat(65)}@example.com`, 'a;x@example.com', 'a:b@example.com',
+    // Refused by the hosted service as well, which would turn the whole batch down.
+    'a#b@example.com', 'a%b@example.com', 'a?b@example.com', 'a^b@example.com', 'a`b@example.com', 'a{b}@example.com', 'a|b@example.com',
+    'a@example.c', 'a@example.c0m', 'a@example.co-m', 'a@example.xn--', 'a@-example.com',
   ])('rejects %j', (value) => {
     expect(normalizeMailbox(value)).toBeNull();
+  });
+
+  it.each([`o'neil+cal@example.com`, 'a!$&*/=_~-b@example.com', 'a@xn--bcher-kva.example', 'a@example.xn--p1ai'])('accepts %j', (value) => {
+    expect(normalizeMailbox(value)).toBe(value);
   });
 
   it('deduplicates case-insensitively and leaves out the organizer', () => {
@@ -255,6 +264,16 @@ describe('one occurrence of a series', () => {
     expect(occurrenceInvitation(read, series.startDate).guests).toEqual(['a@example.com', 'b@example.com']);
   });
 
+  it('moves a RECURRENCE-ID with the series and keeps its other parameters', () => {
+    const { overrides, overridesForm } = withOccurrenceOverride(series, slot, moved);
+    const before = {
+      ...series, overridesForm,
+      overrides: overrides!.map((block) => block.map((line) => line.replace('RECURRENCE-ID;', 'RECURRENCE-ID;RANGE=THISANDFUTURE;'))),
+    };
+    const after = { ...before, startDate: new Date(Date.UTC(2027, 2, 15, 9, 0)), endDate: new Date(Date.UTC(2027, 2, 15, 10, 0)) };
+    expect(overridesMovedWith(before, after)!.overrides![0]).toContain('RECURRENCE-ID;RANGE=THISANDFUTURE;TZID=Europe/Berlin:20270329T100000');
+  });
+
   it('sends the occurrence with its original RECURRENCE-ID and no rule', () => {
     const lines = logicalLines(buildInvitationIcs({
       method: 'REQUEST', event: moved, series, recurrenceId: slot, organizer: ORGANIZER, guest: 'c@example.com', sequence: 2, stamp: STAMP, includeDescription: false,
@@ -285,6 +304,27 @@ describe('one occurrence of a series', () => {
     expect(forA).toContain('RECURRENCE-ID;TZID=Europe/Berlin:20270329T090000');
     expect(forA).toContain('DTSTART;TZID=Europe/Berlin:20270329T110000');
     expect(forA.some((line) => line.startsWith('EXDATE'))).toBe(false);
+  });
+});
+
+describe('more changed dates than one invitation carries', () => {
+  const START = Date.UTC(2027, 0, 4, 9, 0);
+  const DAY = 24 * 60 * 60 * 1000;
+  const series = event({ timezone: 'UTC', startDate: new Date(START), endDate: new Date(START + 3600_000), recurrenceRule: 'FREQ=DAILY' });
+  const request = (changed: number, left = 0) => ({
+    method: 'REQUEST' as const, event: series, organizer: ORGANIZER, guest: 'a@example.com', sequence: 1, stamp: STAMP, includeDescription: false,
+    overrides: Array.from({ length: changed + left }, (_, i) => {
+      const at = new Date(START + (i + 1) * DAY);
+      return { recurrenceId: at, event: { ...series, recurrenceRule: null, startDate: at, endDate: new Date(at.getTime() + 3600_000) }, cancelled: i >= changed };
+    }),
+  });
+
+  it('are refused, not cut short', () => {
+    const lines = logicalLines(buildInvitationIcs(request(50, 5)));
+    expect(lines.filter((line) => line === 'BEGIN:VEVENT')).toHaveLength(51);
+    expect(() => assertInvitationSendable(request(50, 5))).not.toThrow();
+    expect(() => assertInvitationSendable(request(51))).toThrow(InvitationUnsupportedError);
+    expect(() => buildInvitationIcs(request(51))).toThrow(InvitationUnsupportedError);
   });
 });
 

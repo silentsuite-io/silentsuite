@@ -830,6 +830,25 @@ const capsLockShift = Prec.high(
 )
 
 /**
+ * An Enter held since before the text had focus, as the one that left the title, adds no lines at the top of the
+ * note. Only the repeats of an Enter first pressed in the text do.
+ */
+function ignoreEnterHeldFromElsewhere(): Extension {
+  let pressedHere = false
+  return Prec.highest(EditorView.domEventHandlers({
+    keydown(event) {
+      if (event.key !== 'Enter') return false
+      if (!event.repeat) pressedHere = true
+      return !pressedHere
+    },
+    blur() {
+      pressedHere = false
+      return false
+    },
+  }))
+}
+
+/**
  * Chromium and WebKit keep one undo history for the whole page. When its
  * newest step is an edit of the text, Ctrl+Z pressed in another field, such as
  * the title, reaches the editor as a beforeinput event, and the history would
@@ -977,8 +996,8 @@ interface ChangedPart {
   from: number
   to: number
   insert: string
-  /** The added and the removed text. Text that was only added, or only removed, is given with all it can be read as. */
-  touched: string[]
+  /** Where the changed part begins, and where it ends in each text. For text that was only added, or only removed: all places it can be read at. */
+  touched: { from: number; oldTo: number; newTo: number }
 }
 
 /**
@@ -997,7 +1016,7 @@ function changedPart(before: string, after: string, selected: SelectionRange): C
   let tail = 0
   while (tail < shorter && before.charCodeAt(before.length - 1 - tail) === after.charCodeAt(after.length - 1 - tail)) tail += 1
   while (!atCharacterBreak(before, before.length - tail) || !atCharacterBreak(after, after.length - tail)) tail -= 1
-  let touched = [before.slice(start, before.length - tail), after.slice(start, after.length - tail)]
+  const touched = { from: start, oldTo: before.length - tail, newTo: after.length - tail }
   if (start + tail >= shorter) {
     // Only added or only removed: any place from `first` to `last` gives the same text.
     const longer = before.length > after.length ? before : after
@@ -1005,7 +1024,9 @@ function changedPart(before: string, after: string, selected: SelectionRange): C
     const removed = before.length - shorter
     const first = shorter - tail
     const last = start
-    touched = [longer.slice(first, last + size)]
+    touched.from = first
+    touched.oldTo = last + removed
+    touched.newTo = last + after.length - shorter
     const outside = (at: number) => at + removed <= selected.from || at >= selected.to
     let wholeLines = -1
     for (let at = first; at <= last && !(wholeLines >= 0 && outside(wholeLines)); at += 1) {
@@ -1054,9 +1075,9 @@ function selectedLineMayBeGone(before: string, after: string, selected: Selectio
  * and only a cursor is left in them too:
  * - The line of the selection can be a removed one, and an equal line is left. The cursor is then
  *   where the selection would begin.
- * - The added or removed text can hold the same text, and reaches into the line of the selection. It
- *   is then not known which of the two was selected, as when one "rice" is removed from
- *   "Buy rice, rice, rolls".
+ * - The same text is there once more, at least partly in the added or removed text, which reaches into
+ *   the line of the selection. It is then not known which of the two was selected, as when one "rice"
+ *   is removed from "Buy rice, rice, rolls". Partly, because "rice" replaced by "rye" changes only "ic".
  * - That line became two, or two became one, with other words. "Check rice" below "Buy milk" can be
  *   a new line, with "rice" replaced by "milk".
  * - The selected text began or ended a word on the side of the change and now continues a longer one
@@ -1083,6 +1104,12 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
     const sameLine =
       linesWithNumbersAsZero(before, range.from, range.to - 1).join('\n') === linesWithNumbersAsZero(after, start, range.to - 1 + shift).join('\n')
     const selected = before.slice(range.from, range.to)
+    // Whether the selected text is in a text once more than at its own place, with some of it in the changed part.
+    const repeated = (text: string, own: number, changeEnd: number) => {
+      let at = text.indexOf(selected, touched.from - selected.length + 1)
+      if (at === own) at = text.indexOf(selected, at + 1)
+      return at >= 0 && at < changeEnd
+    }
     // Whether the line of the selection lies whole beside the change: as it was, or as it is now if text was only removed.
     const wholeLine =
       atLineEdge(before, farSide) &&
@@ -1096,7 +1123,7 @@ function selectionAfter(before: string, after: string, range: SelectionRange, ch
     const end = Math.max(to, range.to)
     const lineParted =
       before.slice(from, to).split('\n').length !== insert.split('\n').length && !wholeLine && words(before, end) !== words(after, end + grown)
-    if (!sameLine && (lineParted || touched.some((text) => text.includes(selected)))) return cursor
+    if (!sameLine && (lineParted || repeated(before, range.from, touched.oldTo) || repeated(after, start, touched.newTo))) return cursor
     if (withinWord(after, side + shift) && !withinWord(before, side)) return cursor
   }
   return { anchor: range.anchor + shift, head: range.head + shift }
@@ -1173,6 +1200,7 @@ export function MarkdownEditor({
           search({ top: true }),
           quietFindFields,
           highlightSelectionMatches(),
+          ignoreEnterHeldFromElsewhere(),
           capsLockShift,
           historyOnlyWithFocus,
           refuseInputWithoutText((refused) => onRefusedInputRef.current?.(refused)),

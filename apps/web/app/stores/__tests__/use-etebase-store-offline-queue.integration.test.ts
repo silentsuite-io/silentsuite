@@ -52,7 +52,7 @@ import { useAuthStore } from '../use-auth-store'
 import { useNoteStore } from '../use-note-store'
 import { useNotebookStore } from '../use-notebook-store'
 import { projectBirthdayMarkers, useBirthdayMarkerStore } from '@/app/lib/birthday-calendar/markers'
-import { birthdayMarkerContent } from '@silentsuite/core'
+import { birthdayMarkerContent, readInvitation, withInvitation } from '@silentsuite/core'
 
 // These tests exercise real fake-IndexedDB transactions and remote-replay
 // reconciliation. Leave headroom for heavily loaded CI/review workers so a
@@ -2014,7 +2014,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
     let blockSourceRead = false
     let online = true
 
-    async function setupSeries() {
+    async function setupSeries(lines: string[] = []) {
       const core = await vi.importActual<typeof import('@silentsuite/core')>('@silentsuite/core')
       coreMock.createItem.mockImplementation(core.createItem)
       const { account } = await makeSavedNote('Fixture account', '')
@@ -2024,7 +2024,7 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       const manager = collections.getItemManager(source)
       const base = core.deserializeCalendarEvent([
         'BEGIN:VEVENT', 'UID:series', 'SUMMARY:Weekly meeting', 'DTSTART:20260601T090000Z',
-        'DTEND:20260601T100000Z', 'RRULE:FREQ=DAILY;COUNT=7', 'END:VEVENT',
+        'DTEND:20260601T100000Z', 'RRULE:FREQ=DAILY;COUNT=7', ...lines, 'END:VEVENT',
       ].join('\r\n'))
       const sourceItem = await manager.create({ name: 'series' }, core.serializeCalendarEvent(base))
       sourceItem.encryptedItem.__markSaved()
@@ -2217,6 +2217,98 @@ describe('useEtebaseStore real guarded offline queue integration', () => {
       expect(writes).toEqual([{ collection: source.uid, route: 'transaction' }])
       expect(await list(source)).toHaveLength(2)
       expect(useCalendarStore.getState().events.map((event) => event.title)).toEqual(['Weekly meeting', 'Edited'])
+    })
+
+    describe('an event with guests', () => {
+      type Opened = Awaited<ReturnType<typeof setupSeries>>['opened']
+      const invitation = (guests: string[], sequence = 1) => withInvitation(undefined, { organizer: 'host@example.com', guests, sequence, stamp: '20260501T090000Z' })!
+      const store = () => useCalendarStore.getState()
+      const mine = { title: 'Edited here', unknownProperties: invitation(['a@example.com', 'mine@example.com'], 2) }
+      const writesOf: Record<string, (opened: Opened) => Promise<unknown>> = {
+        'an edit of the event': (opened) => store().updateEvent(opened.id, mine, opened),
+        'an edit of all events': (opened) => store().updateRecurringEvent(opened.id, mine, 'all', slot, opened),
+        'an edit of one date': (opened) => store().updateRecurringEvent(opened.id, mine, 'this', slot, opened),
+        'removing one date': (opened) => store().deleteRecurringEvent(opened.id, 'this', slot, opened, { unknownProperties: mine.unknownProperties }),
+        'deleting the event': (opened) => store().deleteEvent(opened.id, opened),
+        'deleting all events': (opened) => store().deleteRecurringEvent(opened.id, 'all', slot, opened),
+      }
+
+      async function setupInvited() {
+        const setup = await setupSeries(invitation(['a@example.com']))
+        coreMock.updateItem.mockImplementation(setup.core.updateItem)
+        coreMock.deleteItem.mockImplementation(setup.core.deleteItem)
+        coreMock.listItems.mockImplementation(setup.core.listItems)
+        /** Another device invites theirs@example.com; `seen` puts that revision into this device's cache. */
+        const guestAddedElsewhere = async (seen: boolean) => {
+          const newer = setup.sourceItem._clone()
+          await newer.setContent(setup.core.serializeCalendarEvent({ ...setup.opened, unknownProperties: invitation(['a@example.com', 'theirs@example.com']) }))
+          await setup.manager.batch([newer])
+          if (seen) useEtebaseStore.setState({ itemCache: new Map([[setup.opened.id, newer]]) })
+          writes.length = 0
+          return newer
+        }
+        return { ...setup, guestAddedElsewhere }
+      }
+
+      it.each(Object.keys(writesOf))('%s is saved while nothing else changed', async (name) => {
+        const { opened } = await setupInvited()
+        await expect(writesOf[name]!(opened)).resolves.toBe('saved')
+        expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+      })
+
+      it.each(Object.keys(writesOf).flatMap((name) => [[name, false], [name, true]] as const))(
+        '%s never overwrites a guest another device added (already synced here: %s)', async (name, seen) => {
+          const { opened, source, list, guestAddedElsewhere } = await setupInvited()
+          const newer = await guestAddedElsewhere(seen)
+          await expect(writesOf[name]!(opened)).resolves.toBe(name.startsWith('deleting') ? 'failed' : 'conflict')
+          expect((await list(source)).map((item: any) => item.etag)).toEqual([newer.etag])
+          // The newer guest list is shown, ready for the event to be opened again.
+          expect(store().events).toMatchObject([{ id: opened.id, title: 'Weekly meeting', revision: newer.etag }])
+          expect(readInvitation(store().events[0]!).guests).toEqual(['a@example.com', 'theirs@example.com'])
+          expect(await getAll(queueGuard())).toEqual([])
+        })
+
+      it('is not moved over a guest another device added, and no copy is left', async () => {
+        const { opened, source, target, list, guestAddedElsewhere } = await setupInvited()
+        useEtebaseStore.setState({ moveItem: useEtebaseStore.getInitialState().moveItem })
+        const newer = await guestAddedElsewhere(false)
+        await expect(store().updateEvent(opened.id, { ...mine, calendarId: target.uid }, opened)).resolves.toBe('conflict')
+        expect((await list(source)).map((item: any) => item.etag)).toEqual([newer.etag])
+        expect(await list(target)).toEqual([])
+        expect(store().events).toMatchObject([{ id: opened.id, calendarId: source.uid, revision: newer.etag }])
+      })
+
+      it('is queued offline at the opened revision, but not over a newer one', async () => {
+        const { opened, guestAddedElsewhere } = await setupInvited()
+        const request = EtebaseRequest.default
+        const goOffline = () => { online = false; EtebaseRequest.default = async () => { throw offlineError() } }
+        goOffline()
+        await expect(store().updateEvent(opened.id, mine, opened)).resolves.toBe('queued')
+        expect(await getAll(queueGuard())).toMatchObject([{ type: 'update', itemUid: opened.id, expectedEtag: opened.revision }])
+        expect(store().events).toMatchObject([{ title: 'Edited here' }])
+
+        await resetRealOfflineQueue()
+        EtebaseRequest.default = request
+        online = true
+        useCalendarStore.setState({ events: [opened] })
+        await guestAddedElsewhere(true)
+        goOffline()
+        await expect(store().updateEvent(opened.id, mine, opened)).resolves.toBe('conflict')
+        expect(await getAll(queueGuard())).toEqual([])
+      })
+
+      it('puts the event back when the server refuses the write, so it can be tried again', async () => {
+        const { opened } = await setupInvited()
+        const request = EtebaseRequest.default
+        EtebaseRequest.default = async (url: string, options: any = {}) => (
+          String(options.method ?? 'get').toLowerCase() === 'post' ? { ok: false, status: 500, body: new Uint8Array() } as any : request(url, options))
+        await expect(store().updateEvent(opened.id, mine, opened)).resolves.toBe('failed')
+        expect(store().events).toEqual([opened])
+        // The editor says it; no second message.
+        expect(toastMock.showErrorToast).not.toHaveBeenCalled()
+        EtebaseRequest.default = request
+        await expect(store().updateEvent(opened.id, mine, opened)).resolves.toBe('saved')
+      })
     })
   })
 

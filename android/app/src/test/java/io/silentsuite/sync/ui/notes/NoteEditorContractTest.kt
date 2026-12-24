@@ -284,6 +284,8 @@ class NoteEditorContractTest {
         assertEquals(1, Regex("""store\.landedRead\(""").findAll(onIo).count())
         assertTrue(onIo.contains("landed = (record as? PendingNotesStore.LandedRead.Found)?.record"))
         assertTrue(onIo.contains("landedRevision = landed?.revision"))
+        // So is the entry the copy is built from: one that is gone by then may be a note deleted in another window.
+        assertTrue(onIo.contains("copyBase = (read as? PendingNotesStore.Read.Present)?.entry?.version"))
         // A record that does not decode answers as for a delete, before a base is chosen and the revision checked.
         val undecodable = "if (record == PendingNotesStore.LandedRead.Undecodable) return MoveAnswer.LANDED_UNREADABLE to null"
         assertTrue(onIo.indexOf("val record = store.landedRead(uid)") in 0 until onIo.indexOf(undecodable))

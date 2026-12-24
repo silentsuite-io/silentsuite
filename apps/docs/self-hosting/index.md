@@ -35,3 +35,7 @@ You provide your own reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) to
 - **No third-party dependencies** -- nothing phones home.
 - **All features unlocked** -- every feature, no subscription required.
 - **Minimal footprint** -- just 2 containers, ~200 MB RAM.
+
+## Support the Project
+
+Self-hosting is free, with every feature. If you'd like to help fund development, you can subscribe to yearly Premium and keep using your own server, or make a one-time donation in Bitcoin, Lightning or Monero. See [Support the project](https://silentsuite.io/support).

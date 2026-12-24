@@ -3,10 +3,12 @@ package io.silentsuite.sync.widgets
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteException
 import android.text.format.DateFormat
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SystemSyncPolicy
 import io.silentsuite.sync.utils.TaskProviderHandling
+import org.dmfs.tasks.contract.TaskContract.Instances
 import org.dmfs.tasks.contract.TaskContract.TaskLists
 import org.dmfs.tasks.contract.TaskContract.Tasks
 import java.time.Instant
@@ -44,6 +46,36 @@ internal object WidgetTasks {
         }
     }
 
+    data class Row(val id: String, val title: String, val due: Long?, val allDay: Boolean, val repeating: Boolean)
+
+    /**
+     * A repeating task's own row keeps the due date of its first occurrence, even after that one was
+     * completed. [current] has the due time of the current occurrence by task row ID. A repeating row
+     * missing there has none of its own: the series is done, or the occurrence has a separate task row.
+     * Null when the provider does not expose occurrences; the row's own date is then all there is.
+     */
+    fun currentRows(rows: List<Row>, current: Map<String, Long?>?): List<Row> = rows.mapNotNull { row ->
+        when {
+            !row.repeating || current == null -> row
+            row.id !in current -> null
+            else -> row.copy(due = current[row.id])
+        }
+    }
+
+    private fun currentOccurrences(context: Context, list: Source): Map<String, Long?>? = try {
+        context.contentResolver.query(Instances.getContentUri(list.authority),
+            arrayOf(Instances.TASK_ID, Instances.INSTANCE_DUE),
+            "${Instances.LIST_ID}=? AND ${Instances.DISTANCE_FROM_CURRENT}=0", arrayOf(list.id), null)?.use { cursor ->
+            buildMap<String, Long?> {
+                while (cursor.moveToNext()) put(cursor.getString(0), if (cursor.isNull(1)) null else cursor.getLong(1))
+            }
+        }
+    } catch (_: SQLiteException) { // Older providers have no DISTANCE_FROM_CURRENT column.
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
     private val open = "${Tasks._DELETED}=0 AND ${Tasks.IS_CLOSED}=0"
 
     fun rows(context: Context, options: WidgetOptions, todayOnly: Boolean): List<SuiteRow> {
@@ -53,22 +85,27 @@ internal object WidgetTasks {
         val rows = mutableListOf<SuiteRow>()
         val format = DateFormat.getDateFormat(context)
         for (list in selected) {
-            checkNotNull(context.contentResolver.query(Tasks.getContentUri(list.authority),
+            val stored = checkNotNull(context.contentResolver.query(Tasks.getContentUri(list.authority),
                 arrayOf(Tasks._ID, Tasks.TITLE, Tasks.DUE, Tasks.IS_ALLDAY, Tasks.RRULE, Tasks.RDATE),
                 "${Tasks.LIST_ID}=? AND $open", arrayOf(list.id), null)).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val zone = if (cursor.getInt(3) != 0) ZoneOffset.UTC else ZoneId.systemDefault()
-                    val due = if (cursor.isNull(2)) null else Instant.ofEpochMilli(cursor.getLong(2)).atZone(zone).toLocalDate()
-                    if (!WidgetDates.matches(due, today, if (todayOnly) DueFilter.THROUGH_TODAY else options.due)) continue
-                    val task = Task(list, cursor.getString(0), cursor.getString(1).orEmpty(), due,
-                        !cursor.getString(4).isNullOrEmpty() || !cursor.getString(5).isNullOrEmpty())
-                    val label = if (options.hidden || task.title.isBlank()) context.getString(R.string.widget_task) else task.title
-                    val detail = due?.let {
-                        val date = format.format(Date.from(it.atStartOfDay(ZoneId.systemDefault()).toInstant()))
-                        if (it < today) context.getString(R.string.widget_overdue, date) else date
-                    }.orEmpty()
-                    rows += SuiteRow("☐ $label", detail, due?.toEpochDay() ?: Long.MAX_VALUE, task = task)
+                buildList {
+                    while (cursor.moveToNext()) add(Row(cursor.getString(0), cursor.getString(1).orEmpty(),
+                        if (cursor.isNull(2)) null else cursor.getLong(2), cursor.getInt(3) != 0,
+                        !cursor.getString(4).isNullOrEmpty() || !cursor.getString(5).isNullOrEmpty()))
                 }
+            }
+            val current = if (stored.any { it.repeating }) currentOccurrences(context, list) else null
+            for (row in currentRows(stored, current)) {
+                val zone = if (row.allDay) ZoneOffset.UTC else ZoneId.systemDefault()
+                val due = row.due?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }
+                if (!WidgetDates.matches(due, today, if (todayOnly) DueFilter.THROUGH_TODAY else options.due)) continue
+                val task = Task(list, row.id, row.title, due, row.repeating)
+                val label = if (options.hidden || task.title.isBlank()) context.getString(R.string.widget_task) else task.title
+                val detail = due?.let {
+                    val date = format.format(Date.from(it.atStartOfDay(ZoneId.systemDefault()).toInstant()))
+                    if (it < today) context.getString(R.string.widget_overdue, date) else date
+                }.orEmpty()
+                rows += SuiteRow("☐ $label", detail, due?.toEpochDay() ?: Long.MAX_VALUE, task = task)
             }
         }
         check(lists(context, options).containsAll(selected))

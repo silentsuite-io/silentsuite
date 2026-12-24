@@ -1409,7 +1409,9 @@ internal class PendingNotesStore private constructor(
      * writes it, and [targetCopy] with the copy's. [landedRevision] is the revision of the note's landed record that the
      * screen read when it built the copy with no entry shown (the copy's base, or older than it), or null when it read
      * none; with no entry, any other record there answers [NoteMove.Changed], and one that does not decode
-     * [NoteMove.LandedUnreadable].
+     * [NoteMove.LandedUnreadable]. [copyBase] is the version of the entry the copy was built from, or null for none: with
+     * no entry now, a copy built from one answers [NoteMove.Changed], since that entry may be another window's save whose
+     * note was deleted since, and the move would bring it back.
      *
      * Decided under the store lock, against what is there now, with the same checks and refusals as [deleteNote] (no
      * discard question: no text is deleted). Then the copy is written first, and the original second:
@@ -1441,6 +1443,7 @@ internal class PendingNotesStore private constructor(
         notebookCopy: ByteArray? = null,
         targetCopy: ByteArray? = null,
         landedRevision: String? = null,
+        copyBase: Long? = null,
     ): NoteMove = nativeMutation<NoteMove>(NoteMove.RemovalPending) locked@{
         require(copy.noteUid != noteUid && copy.notebookUid != notebookUid) { "a move makes a new note in another notebook" }
         require(copy.state == PendingEntry.State.UPSERT && copy.isCreate && copy.sent.isEmpty() && copy.origin == null &&
@@ -1460,7 +1463,7 @@ internal class PendingNotesStore private constructor(
             // ([fromLanded]) and go over it on a 409, so the landed record has to be the one the screen read when it built
             // the copy.
             Read.Missing -> when {
-                shownVersion != null || shownDigest != null -> return@locked NoteMove.Changed(read)
+                shownVersion != null || shownDigest != null || copyBase != null -> return@locked NoteMove.Changed(read)
                 landedIs(noteUid, landedRevision) -> null
                 // A record that does not decode may be such an upload or may not: the answer says it cannot be read.
                 landedUnreadable(noteUid) -> return@locked NoteMove.LandedUnreadable

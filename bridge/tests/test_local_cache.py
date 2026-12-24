@@ -1,7 +1,9 @@
 """Tests for the local Etebase cache layer."""
 
+import contextlib
 import logging
 import os
+import sqlite3
 import stat
 import threading
 import time
@@ -1451,6 +1453,72 @@ def test_configured_legacy_cache_keeps_sync_state(
         assert synced.dav_href == "contacts-dav"
         assert synced.local_stoken == "next-item-cursor"
         assert models.DavSyncToken.get_by_id(dav_token.id).token == "retained-dav-token"
+
+
+def test_reader_recovers_once_a_writer_upgrades_a_cache_without_dav_columns(
+    tmp_path, monkeypatch, mock_col_mgr,
+):
+    path = tmp_path / "cache.sqlite"
+    username = "legacy@example.com"
+    envelope = mock_col_mgr.cache_save(_make_mock_collection("contacts", "etebase.vcard"))
+    legacy = sqlite3.connect(path)
+    legacy.executescript("""
+        CREATE TABLE config (id INTEGER PRIMARY KEY, db_version INTEGER NOT NULL);
+        INSERT INTO config VALUES (1, 1);
+        CREATE TABLE user (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, stoken TEXT);
+        CREATE TABLE collectionentity (
+            id INTEGER PRIMARY KEY,
+            local_user_id INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+            uid TEXT NOT NULL, eb_col BLOB NOT NULL, "new" INTEGER NOT NULL DEFAULT 0,
+            dirty INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+            stoken TEXT, local_stoken TEXT, UNIQUE(local_user_id, uid));
+        CREATE TABLE itementity (
+            id INTEGER PRIMARY KEY,
+            collection_id INTEGER NOT NULL REFERENCES collectionentity(id) ON DELETE CASCADE,
+            uid TEXT NOT NULL, eb_item BLOB NOT NULL, "new" INTEGER NOT NULL DEFAULT 0,
+            dirty INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+            UNIQUE(collection_id, uid));
+        CREATE TABLE hrefmapper (
+            content_id INTEGER PRIMARY KEY REFERENCES itementity(id) ON DELETE CASCADE,
+            href TEXT NOT NULL);
+    """)
+    legacy.execute("INSERT INTO user VALUES (1, ?, NULL)", (username,))
+    legacy.execute(
+        "INSERT INTO collectionentity (id, local_user_id, uid, eb_col, dirty, local_stoken)"
+        " VALUES (1, 1, 'contacts', ?, 1, 'saved-item-cursor')",
+        (envelope,),
+    )
+    legacy.commit()
+    legacy.close()
+
+    def collection_columns():
+        with contextlib.closing(sqlite3.connect(path)) as raw:
+            return {row[1] for row in raw.execute("PRAGMA table_info(collectionentity)")}
+
+    monkeypatch.setattr(config, "DATABASE_FILE", str(path))
+    monkeypatch.setattr(db.database_proxy, "obj", None)
+    account = MagicMock()
+    account.restore.return_value.get_collection_manager.return_value = mock_col_mgr
+    monkeypatch.setattr(local_cache_module, "Account", account)
+    monkeypatch.setattr(local_cache_module, "Client", MagicMock())
+
+    server = "https://sync.example"
+    reader = Etebase(username, "stored-session", server, read_only=True, adopt_legacy=True)
+    # A reader never upgrades the DAV columns itself: it fails and changes nothing.
+    with pytest.raises(pw.OperationalError):
+        reader.list()
+    assert "dav_href" not in collection_columns()
+
+    Etebase(username, "stored-session", server)
+
+    assert {"dav_href", "dav_revision"} <= collection_columns()
+    # The same open reader works from now on, and so does a new one.
+    later = Etebase(username, "stored-session", server, read_only=True)
+    for service in (reader, later):
+        (collection,) = service.list()
+        assert collection.uid == "contacts"
+        assert collection.cache_col.dirty
+        assert collection.stoken == "saved-item-cursor"
 
 
 def test_revision_ledger_activation_rolls_back_marker_when_token_deletion_fails(

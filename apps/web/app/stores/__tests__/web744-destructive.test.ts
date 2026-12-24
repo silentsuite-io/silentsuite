@@ -28,6 +28,7 @@ import { useAuthStore } from '../use-auth-store'
 import {
   Etebase,
   EtebaseRequest,
+  respond,
   FINGERPRINT,
   ReferenceServer,
   deleteDatabase,
@@ -173,6 +174,22 @@ describe('#744 destructive note and contact paths delete only what this context 
 
     expect(deleted).toBe(false)
     expect(useNoteStore.getState().notes.map((note) => note.id)).toEqual([item.uid])
+    expect(toastMock.showErrorToast.mock.calls).toEqual([['Note not deleted: it changed somewhere else.']])
+  })
+
+  it('says that a note was not deleted when the server fails or its revision cannot be proved', async () => {
+    const { account, collection, item } = await shownNotes()
+    // Every request is answered with a server error.
+    EtebaseRequest.default = async () => respond(500, { detail: 'Server error' })
+    expect(await useNoteStore.getState().deleteNote(item.uid)).toBe(false)
+    useNoteStore.setState((state) => ({ notes: state.notes.map((note) => ({ ...note, revision: null })) }))
+    expect(await useNoteStore.getState().deleteNote(item.uid)).toBe(false)
+    EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+
+    expect(await serverState(account, collection, item.uid)).toBe(BASE_BODY)
+    expect(useNoteStore.getState().notes.map((note) => note.id)).toEqual([item.uid])
+    const notDeleted = 'Note not deleted. It is still in your list.'
+    expect(toastMock.showErrorToast.mock.calls).toEqual([[notDeleted], [notDeleted]])
   })
 
   it('#744 deletes a clean shown note at its revision', async () => {

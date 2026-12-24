@@ -466,7 +466,20 @@ def _prepare_server_start(open_browser=True):
 
     resume_pending_cache_cleanups()
     _reconcile_client_certificate_password()
+    _migrate_session_storage()
     return check_credentials(open_browser=open_browser)
+
+
+def _migrate_session_storage():
+    """Apply the opt-in session storage key before any account is restored."""
+    from . import session_key
+    from .radicale.creds import Credentials, CredentialsConflictError
+
+    try:
+        session_key.migrate(Credentials())
+    except (CredentialsConflictError, OSError) as exc:
+        # credentials.json is unchanged; the next start retries.
+        logger.warning("Session storage migration deferred (%s)", type(exc).__name__)
 
 
 def _reconcile_client_certificate_password():

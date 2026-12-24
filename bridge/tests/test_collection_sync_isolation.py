@@ -242,6 +242,64 @@ def test_read_only_collection_with_pending_edit_does_not_stop_others(
     _assert_private(caplog)
 
 
+@pytest.mark.parametrize("detail", [
+    "You need write access to write to this collection",
+    "Write access required.",
+])
+def test_collection_that_became_read_only_still_receives_changes(tmp_path, detail):
+    world = _World(tmp_path)
+    pending = world.pending_edit(BROKEN)
+    refused = etebase_python.Error(detail)
+    world.item_mgrs[BROKEN].transaction.side_effect = refused
+
+    for cycle in (1, 2):
+        world.queue_remote_event(BROKEN, f"remote-new-{cycle}", f"s{cycle}")
+        with pytest.raises(etebase_python.Error) as raised:
+            world.service.sync()
+        assert raised.value is refused
+        assert f"remote-new-{cycle}" in {row.remote_uid for row in world.items(BROKEN)}
+        assert world.collection(BROKEN).local_stoken == f"s{cycle}"
+
+    # The refused edit is neither dropped nor taken as uploaded.
+    kept = models.ItemEntity.get_by_id(pending.id)
+    assert kept.dirty is True
+    assert kept.eb_item == pending.eb_item
+
+
+def test_pull_does_not_replace_a_refused_edit_of_the_same_item(tmp_path):
+    world = _World(tmp_path)
+    pending = world.pending_edit(BROKEN)
+    world.item_mgrs[BROKEN].transaction.side_effect = etebase_python.Error(
+        "You need write access to write to this collection"
+    )
+    world.queue_remote_event(BROKEN, "remote-pending", "s1")
+
+    with pytest.raises(etebase_python.Error):
+        world.service.sync()
+
+    assert world.collection(BROKEN).local_stoken == "s1"
+    (kept,) = world.items(BROKEN)
+    assert kept.id == pending.id
+    assert kept.dirty is True
+    assert kept.eb_item == pending.eb_item
+
+
+@pytest.mark.parametrize("detail", [
+    "Temporary server error",
+    "PermissionDenied",
+    "This action exceeds your hosted plan.",
+])
+def test_other_upload_failures_do_not_pull_past_the_pending_edit(tmp_path, detail):
+    world = _World(tmp_path)
+    world.pending_edit(BROKEN)
+    world.item_mgrs[BROKEN].transaction.side_effect = etebase_python.Error(detail)
+
+    with pytest.raises(etebase_python.Error):
+        world.service.sync()
+
+    world.item_mgrs[BROKEN].list.assert_not_called()
+
+
 def test_collection_failing_integrity_check_does_not_stop_others(tmp_path, caplog):
     caplog.set_level(logging.INFO)
     world = _World(tmp_path)

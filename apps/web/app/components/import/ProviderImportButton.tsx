@@ -46,6 +46,19 @@ export function providerImportEnabled(clientId: string | undefined): boolean {
   return (clientId ?? '').trim().length > 0
 }
 
+/** Null when the browser blocks popups. Closes the window and throws when its storage cannot be cleared. */
+function openBlankPopup(name: string, features: string): Window | null {
+  const popup = window.open('about:blank', name, features)
+  try {
+    // OAuth needs the opener, but the blank popup inherits a copy of this tab's session.
+    popup?.sessionStorage.clear()
+  } catch (err) {
+    try { popup?.close() } catch { /* already gone */ }
+    throw err
+  }
+  return popup
+}
+
 export default function ProviderImportButton({ provider, ...props }: ProviderImportButtonProps & { provider: ProviderDescriptor }) {
   const [busy, setBusy] = useState(false)
   const run = useRef<{ controller: AbortController; importer: ProviderImporter | null } | null>(null)
@@ -68,14 +81,17 @@ export default function ProviderImportButton({ provider, ...props }: ProviderImp
 
   const start = useCallback(async () => {
     if (run.current) return
-    const popup = window.open('about:blank', provider.popupName, provider.popupFeatures)
-    // OAuth needs the opener, but the blank popup inherits a copy of this tab's session.
+    let popup: Window | null
     try {
-      popup?.sessionStorage.clear()
+      popup = openBlankPopup(provider.popupName, provider.popupFeatures)
     } catch {
-      try { popup?.close() } catch { /* already gone */ }
-      props.onError(provider.failedMessage)
-      return
+      // A popup left open by an earlier run is still on the provider's site, so its storage is off limits.
+      try {
+        popup = openBlankPopup('_blank', provider.popupFeatures)
+      } catch {
+        props.onError(provider.failedMessage)
+        return
+      }
     }
     const controller = new AbortController()
     const current: { controller: AbortController; importer: ProviderImporter | null } = { controller, importer: null }

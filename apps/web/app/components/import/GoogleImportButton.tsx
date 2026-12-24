@@ -16,8 +16,9 @@ export default function GoogleImportButton(props: ProviderImportButtonProps) {
   const provider: ProviderDescriptor = {
     label: 'Google',
     clientId: GOOGLE_IMPORT_CLIENT_ID,
-    // Name and features shared with app/lib/google-import/oauth.ts, which navigates this popup.
-    popupName: 'silentsuite-google-import',
+    // One popup name per kind: a contacts run started during a calendar sign-in gets its own
+    // window rather than the one the superseded run closes. oauth.ts navigates the popup given.
+    popupName: `silentsuite-google-import-${props.kind}`,
     popupFeatures: 'popup,width=520,height=680',
     load: async () => {
       const importer = await import('@/app/lib/google-import/importer')

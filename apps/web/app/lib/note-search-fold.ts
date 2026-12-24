@@ -1,7 +1,7 @@
 /**
- * Folds text for Notes search so a query matches whatever accents and Unicode
- * normalization form the note or the query was typed in. The same fold runs on
- * the note and on the query:
+ * Folds text for search so a query matches whatever accents and Unicode
+ * normalization form the item or the query was typed in. The same fold runs on
+ * the item and on the query:
  *
  * 1. NFKD: composed and decomposed accents become the same base letter plus
  *    marks, and compatibility forms (ligatures, full-width letters) become
@@ -20,7 +20,7 @@
  *    syllables and Japanese voiced kana, so a query that ends on a bare base
  *    letter does not match the start of a different letter.
  *
- * The folded text is kept per note object, so a note is folded once after it
+ * For Notes, the folded text is kept per note object, so a note is folded once after it
  * changes and each keystroke in the search box costs only the substring scan.
  */
 

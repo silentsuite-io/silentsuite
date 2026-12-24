@@ -56,11 +56,15 @@ def test_notes_support_webdav_class_one_methods(mixed_wire, method):
 def test_read_only_blocks_mutations_even_when_stale(mixed_wire):
     client, store = mixed_wire
     assert put(client, MARKDOWN, **{"If-None-Match": "*"}).status_code == 201
+    writable = propfind(client, NOTES, "<d:current-user-privilege-set/>", account="full")
+    for name in ("read", "bind", "unbind", "write-content"):
+        assert rows(writable)[NOTES].find(f".//{D}{name}") is not None
     snapshot = store.snapshots[FULL_ID]
     snapshot["accessLevel"] = "read_only"
     privileges = propfind(client, NOTES, "<d:current-user-privilege-set/>", account="full")
     assert rows(privileges)[NOTES].find(f".//{D}read") is not None
     assert rows(privileges)[NOTES].find(f".//{D}bind") is None
+    assert rows(privileges)[NOTES].find(f".//{D}write-content") is None
     allowed = request(client, "OPTIONS", NOTE, account="full").headers["allow"]
     assert "PUT" not in allowed and "DELETE" not in allowed
     assert request(client, "GET", NOTE, account="full").status_code == 200

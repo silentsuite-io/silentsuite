@@ -12,6 +12,7 @@ import { contactSource } from '@/app/lib/contact-source'
 import { getSafeErrorDetails } from '@/app/lib/privacy-safe-errors'
 import { ImportIncompleteError, ImportReconcileFailedError, type ImportPositionOutcome } from '@/app/lib/import-outcome'
 import type { ImportFacts } from '@/app/lib/import-report'
+import { foldForSearch } from '@/app/lib/note-search-fold'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { useContactListStore } from '@/app/stores/use-contact-list-store'
 import { useLabelSuggestionsStore } from '@/app/stores/use-label-suggestions-store'
@@ -889,17 +890,18 @@ export const useContactStore = create<ContactState & ContactActions>()(
 /**
  * #744: this account's sealed favorite was replayed and its exact record acknowledged.
  * A ledger kept only for that queued acceptance retires; an unsettled generation or a
- * pending photo keeps it, and sealed custody is not touched here. A refused draft
- * stays shown and refused, but the queue no longer holds work for it, and when the
- * favorite was written over this context's last server record, a later save or
- * delete is proved against the record the favorite wrote.
+ * pending photo keeps it, and sealed custody is not touched here. A refused or unsettled
+ * draft stays shown in its own state, but the queue no longer holds work for it, and when
+ * the favorite was written over this context's last server record, a later save or
+ * delete is proved against the record the favorite wrote. An unsettled draft needs this
+ * now: it may still be refused, and no second acknowledgement follows.
  */
 export function contactSealedFavoriteAcknowledged(id: string, accepted?: { over: string; record: StoredContact }): void {
   const ledger = liveLedger(id)
-  if (!ledger || !ledger.queued || ledger.unsettled.size > 0) return
-  if (ledger.refused) {
+  if (!ledger || !ledger.queued) return
+  if (ledger.refused || ledger.unsettled.size > 0) {
     if (accepted && ledger.serverBase.revision === accepted.over) ledger.serverBase = accepted.record
-    // The shown save state stays 'refused'.
+    // The shown save state stays 'refused' or 'pending'.
     ledger.queued = false
     return
   }
@@ -917,13 +919,13 @@ export function contactSealedFavoriteAcknowledged(id: string, accepted?: { over:
 
 export function getFilteredContacts(contacts: Contact[], query: string): Contact[] {
   if (!query.trim()) return contacts
-  const q = query.toLowerCase()
+  const q = foldForSearch(query)
   return contacts.filter((c) => {
-    const searchable = [
+    const searchable = foldForSearch([
       c.displayName, c.name.given, c.name.family, c.organization,
       ...c.emails.map((e) => e.value), ...c.phones.map((p) => p.value),
       ...(c.categories ?? []),
-    ].join(' ').toLowerCase()
+    ].join(' '))
     return searchable.includes(q)
   })
 }

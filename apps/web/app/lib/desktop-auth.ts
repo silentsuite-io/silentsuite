@@ -5,6 +5,7 @@ import { checkWhoami } from '@/app/lib/sync-session-identity'
 import { getSessionScope, type SessionIdentity, type SessionScope } from '@/app/lib/session-scope'
 
 const ADMISSION_KEY = 'silentsuite-desktop-admission'
+const SIGN_OUT_ERASE_KEY = 'silentsuite-desktop-signout-erase-due'
 const REQUEST_TIMEOUT_MS = 15_000
 // The sync server issues at most one proof per principal per second.
 const FRESH_PROOF_DELAY_MS = 1_100
@@ -57,8 +58,26 @@ export function clearDesktopAdmission(): void {
   }
 }
 
+/**
+ * On disk from the start of a sign-out until its erase finished, so the next start can finish it.
+ * Not the web's pending sign-out (account-epoch.ts): that one refuses to store any new session
+ * while it is pending, so an erase that keeps failing would block signing in here.
+ */
+export function setDesktopSignOutEraseDue(due: boolean): void {
+  try {
+    if (due) localStorage.setItem(SIGN_OUT_ERASE_KEY, '1')
+    else localStorage.removeItem(SIGN_OUT_ERASE_KEY)
+  } catch { /* Best effort. */ }
+}
+
+export function isDesktopSignOutEraseDue(): boolean {
+  try { return localStorage.getItem(SIGN_OUT_ERASE_KEY) !== null } catch { return false }
+}
+
 export function markDesktopAdmission(marker: DesktopAdmission): void {
   clearDesktopAdmission()
+  // What is stored now belongs to this sign-in: an earlier sign-out must not erase it.
+  setDesktopSignOutEraseDue(false)
   try {
     const storage = marker.rememberDevice ? localStorage : sessionStorage
     storage.setItem(ADMISSION_KEY, JSON.stringify(marker))

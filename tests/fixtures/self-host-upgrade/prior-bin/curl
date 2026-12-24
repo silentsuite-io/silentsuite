@@ -4,17 +4,19 @@ set -euo pipefail
 # Replay only the published inputs fetched before checkout. The shipped
 # installer still checks the sidecar, manifest and actual tag comparison.
 tag=v0.5.23-beta
-repo=silent-suite/silentsuite
+repo=silentsuite-io/silentsuite
 archive="silentsuite-self-host-$tag.tar.gz"
 base="https://github.com/$repo/releases/download/$tag"
 commit=$(jq -er .sourceCommit "$PRIOR_RELEASE/server-image.json")
-case "$2" in
+# The shipped installer still asks for the old owner, which GitHub redirects.
+url="${2/\/silent-suite\/silentsuite//silentsuite-io/silentsuite}"
+case "$url" in
   "https://api.github.com/repos/$repo/releases/tags/$tag")
     cat "$PRIOR_RELEASE/prior-release.json" ;;
   "https://api.github.com/repos/$repo/compare/$commit...$tag")
     cat "$PRIOR_RELEASE/comparison.json" ;;
   "$base/$archive"|"$base/$archive.sha256"|"$base/server-image.json")
     [ "$3" = -o ]
-    cp -- "$PRIOR_RELEASE/${2##*/}" "$4" ;;
+    cp -- "$PRIOR_RELEASE/${url##*/}" "$4" ;;
   *) exit 22 ;;
 esac

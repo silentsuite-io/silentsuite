@@ -12,7 +12,7 @@ vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn(), clearT
 
 import { useAuthStore } from '../use-auth-store'
 import { useEtebaseStore } from '../use-etebase-store'
-import { secureClear, secureClearIfSession, secureRemove, secureRemoveIfEqual, secureGet, secureSet } from '@/app/lib/secure-storage'
+import { secureClear, secureRemove, secureRemoveIfEqual, secureGet, secureSet } from '@/app/lib/secure-storage'
 import { clearAll as clearCache, getMeta, putMeta } from '@/app/lib/data-cache'
 
 import { ETEBASE_SERVER_URL } from '@/app/lib/config'
@@ -401,7 +401,6 @@ describe('closed-tab reminders', () => {
     ['secureRemove', () => secureRemove('etebase_session')],
     ['conditional removal', () => secureRemoveIfEqual('etebase_session', saved)],
     ['secureClear', () => secureClear()],
-    ['conditional clear', () => secureClearIfSession(async session => session === saved)],
     ['new login generation', () => secureSet('etebase_session', 'replacement', { persist: true, owner, identity: { ...identity, loginVersion: 5 } })],
     ['account switch', () => secureSet('etebase_session', 'replacement', { persist: true, owner: 'other', identity })],
     ['invalidation', async () => {

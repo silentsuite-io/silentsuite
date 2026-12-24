@@ -28,6 +28,7 @@ writes the files out without installing, pulling an image, or starting a
 container:
 
 ```bash
+curl -fsSLO https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh
 bash install.sh --version vX.Y.Z --stage-only ./silentsuite-vX.Y.Z
 ```
 
