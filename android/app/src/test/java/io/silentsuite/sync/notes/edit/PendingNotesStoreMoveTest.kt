@@ -168,6 +168,25 @@ class PendingNotesStoreMoveTest {
         assertArrayEquals(blob("r2 text"), entry("copy1").blob)
     }
 
+    @Test fun `a copy built from another window's save whose note is then deleted and synced moves nothing`() {
+        // The picker showed no entry. The copy is built while another window's save is there, and before the move takes the
+        // store lock, that window deletes the note and the delete lands.
+        store.editorOpened("n1")
+        val second = store.editorOpened("n1")
+        saved(store.saveLocal(second, "n1", "b1", "r2", blob("typed in the second editor"), isCreate = false))
+        val built = entry("n1")
+        assertEquals(PendingNotesStore.NoteDelete.Recorded, store.deleteNote("n1", "b1", built.version, digest(built),
+            discardConfirmed = true, revision = "d2", deleted = blob("deleted r2")))
+        val delete = store.beginSend("n1")!!
+        assertEquals(SendOutcome.Done, store.completeSend("n1", delete.version, "d2", delete.blob, sentDelete = true))
+        assertEquals(Read.Missing, store.read("n1"))
+        assertNull(store.landed("n1"))
+        assertEquals(NoteMove.Changed(Read.Missing), store.moveNote("n1", "b1", null, null, "d2", blob("deleted r2"),
+            copyOf(text = "typed in the second editor"), landedRevision = null, copyBase = built.version))
+        assertEquals("the deleted note is not brought back", Read.Missing, store.read("copy1"))
+        assertEquals(Read.Missing, store.read("n1"))
+    }
+
     @Test fun `a move built on a fetched revision newer than this device's landed upload goes ahead while that record is unchanged`() {
         // The editor saved, its upload landed as s1, and a later run fetched s3 from another device, which the clean editor
         // shows: the copy is built from s3, with the landed record s1 there.
