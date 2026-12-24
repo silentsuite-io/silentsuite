@@ -203,8 +203,8 @@ describe('email-link seven-day no-card continuation', () => {
     expect(panel).toContainElement(screen.getByRole('button', { name: /^back$/i }))
     expect(panel).toHaveClass('flex', 'flex-col', 'items-center', 'justify-center')
     expect(screen.queryByText('Account setup')).not.toBeInTheDocument()
-    expect(screen.getByText(/Step 2 of 3.*Confirm email/i)).toBeInTheDocument()
-    expect(document.body).not.toHaveTextContent(/premium|payment|trial|\bplan\b/i)
+    expect(screen.getByText(/Step 2 of 4.*Confirm email/i)).toBeInTheDocument()
+    expect(document.body).not.toHaveTextContent(/premium|payment|trial/i)
     expect(screen.queryByLabelText(/^email$/i)).not.toBeInTheDocument()
     expect(localStorage.getItem('silentsuite-signup-email-proof')).not.toBeNull()
     fireEvent.click(screen.getByRole('button', { name: /^back$/i }))
@@ -319,7 +319,7 @@ describe('email-link seven-day no-card continuation', () => {
     render(<StrictMode><SignupPage /></StrictMode>)
     fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
     expect(document.body).not.toHaveTextContent(/premium|payment|trial|\bplan\b/i)
-    expect(screen.getAllByText('Confirm email').length).toBeGreaterThan(0)
+    expect(screen.getByTestId('signup-mobile-step-label')).toHaveTextContent('Step 3 of 3: Password')
     const complete = screen.getByRole('button', { name: 'Create account' })
     expect(complete).toBeDisabled()
     expect(authState.createEtebaseAccount).not.toHaveBeenCalled()
@@ -382,6 +382,8 @@ describe('email-link seven-day no-card continuation', () => {
 
   /** The password screen only sets the password; the plan is chosen on the next screen. */
   async function enterPasswordAndContinue() {
+    await screen.findByLabelText(/^password$/i)
+    expect(screen.getByTestId('signup-mobile-step-label')).toHaveTextContent('Step 3 of 4: Password')
     fireEvent.change(await screen.findByLabelText(/^password$/i), { target: { value: 'ValidPass1' } })
     expect(screen.queryByRole('button', { name: /get premium now|continue for free/i })).toBeNull()
     expect(screen.queryByRole('radio')).toBeNull()
