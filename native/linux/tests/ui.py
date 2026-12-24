@@ -659,17 +659,19 @@ class RealTests(AppTestCase):
         self.screenshot('session-not-stored')
         self.press('OK')
         self.see('First,', timeout=30)
-        # It cannot be deleted either, but the server ends it.
+        # What was stored before cannot be deleted, and the server cannot end a session it is not told of.
         self.sign_out()
-        self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+        self.see('You are still signed in', timeout=30)
+        self.press('OK')
+        self.see('First,')
 
-        # What was stored before is still there.
+        # It is still there.
         KEYRING.mend()
         self.start_again()
         self.see('First,', timeout=30)
         self.assertFalse(self.field('Email or Username'))
 
-        # Now the keyring stays locked, and the server cannot end the session.
+        # Now the keyring stays locked, and the server is not there to end this session.
         KEYRING.lock()
         self.stop_the_server()
         self.sign_out()

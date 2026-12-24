@@ -684,7 +684,7 @@ impl MainWindow {
         if result == Err(CoreError::SessionStillStored) {
             self.say(
                 "You are still signed in",
-                "The stored session could not be deleted, and the server cannot be reached.",
+                "The stored session could not be deleted. Try again.",
             )
             .await;
         }
