@@ -26,8 +26,8 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
 class FakeConnection:
-    def __init__(self, initialised: bool):
-        self.initialised = initialised
+    def __init__(self, tables):
+        self.tables = tables
         self.closed = False
 
     def cursor(self):
@@ -41,10 +41,11 @@ class FakeConnection:
                 return False
 
             def execute(self, query, params):
-                assert params == ("myauth_user",)
+                assert query == "SELECT to_regclass(%s) IS NOT NULL"
+                (self.table,) = params
 
             def fetchone(self):
-                return (connection.initialised,)
+                return (self.table in connection.tables,)
 
         return Cursor()
 
@@ -78,7 +79,8 @@ def _environ(data: Path, **extra) -> dict:
 
 def _run(data: Path, initialised: bool = False, **extra) -> list:
     lines = []
-    setup.run(_environ(data, **extra), connect=lambda database: FakeConnection(initialised), log=lines.append)
+    tables = {"myauth_user", "django_migrations"} if initialised else set()
+    setup.run(_environ(data, **extra), connect=lambda database: FakeConnection(tables), log=lines.append)
     return lines
 
 
@@ -128,6 +130,39 @@ def test_kept_files_are_made_private(data):
     assert stat.S_IMODE(owner.stat().st_mode) == 0o600
 
 
+def test_an_existing_credentials_folder_is_made_private_and_the_data_folder_is_not(data):
+    data.chmod(0o755)
+    (data / "credentials").mkdir()
+    (data / "credentials").chmod(0o775)
+
+    _run(data)
+
+    assert stat.S_IMODE((data / "credentials").stat().st_mode) == 0o700
+    assert stat.S_IMODE(data.stat().st_mode) == 0o755
+
+
+def test_a_credentials_folder_that_holds_other_data_keeps_its_mode(data):
+    data.chmod(0o755)
+
+    _run(data, ETEBASE_CREDENTIALS_DIR=str(data))
+
+    assert (data / "owner-password").exists()
+    assert stat.S_IMODE(data.stat().st_mode) == 0o755
+
+
+def test_a_credentials_folder_that_cannot_be_made_private_does_not_stop_the_start(data, monkeypatch):
+    _run(data)
+    (data / "credentials").chmod(0o755)
+
+    def refuse(descriptor, mode):
+        raise PermissionError("chmod is not supported here")
+
+    monkeypatch.setattr(setup.os, "fchmod", refuse)
+    lines = _run(data, initialised=True)
+
+    assert "[setup] ready" in lines[-1]
+
+
 @pytest.mark.parametrize("missing", ["secret", "owner", "signing"])
 def test_refuses_when_database_exists_and_a_credential_is_missing(data, missing):
     _run(data)
@@ -140,6 +175,13 @@ def test_refuses_when_database_exists_and_a_credential_is_missing(data, missing)
 
     assert not files[missing].exists()
     assert {name: path.read_bytes() for name, path in files.items() if path.exists()} == before
+
+
+def test_an_interrupted_first_migration_counts_as_an_existing_database(data):
+    with pytest.raises(SetupError, match="already holds SilentSuite data"):
+        setup.run(_environ(data), connect=lambda database: FakeConnection({"django_migrations"}), log=lambda line: None)
+
+    assert not any(path.exists() for path in _files(data).values())
 
 
 def test_refuses_an_invalid_credential_next_to_an_existing_database(data):
@@ -169,6 +211,27 @@ def test_refuses_equal_credentials(data):
 
     with pytest.raises(SetupError, match="must all differ"):
         _run(data, initialised=True)
+
+
+@pytest.mark.parametrize("name", ["secret", "owner", "signing"])
+def test_refuses_a_credential_equal_to_the_database_password_on_a_new_database(data, name):
+    _run(data)
+    value = _files(data)[name].read_text().strip()
+
+    with pytest.raises(SetupError, match="database password is also used") as raised:
+        _run(data, ETEBASE_DB_PASSWORD=value)
+
+    assert value not in str(raised.value)
+
+
+def test_an_existing_install_that_reuses_the_database_password_still_starts(data):
+    _run(data)
+    value = _files(data)["owner"].read_text().strip()
+
+    lines = _run(data, initialised=True, ETEBASE_DB_PASSWORD=value)
+
+    assert any("warning: The database password is also used" in line for line in lines)
+    assert value not in "\n".join(lines)
 
 
 def test_refuses_a_symbolic_link_instead_of_a_credential(data, tmp_path):
@@ -203,6 +266,36 @@ def test_refuses_a_symbolic_link_instead_of_a_folder(data, tmp_path, folder):
         _run(data)
 
     assert list(target.iterdir()) == []
+
+
+def test_refuses_a_linked_credentials_folder_with_a_trailing_slash_on_a_new_database(data, tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (data / "credentials").symlink_to(target)
+
+    with pytest.raises(SetupError, match="links are refused"):
+        _run(data, ETEBASE_CREDENTIALS_DIR=f"{data / 'credentials'}/")
+
+    assert list(target.iterdir()) == []
+    assert not (data / "secret.txt").exists()
+
+
+def test_an_existing_install_with_a_linked_credentials_folder_still_starts(data, tmp_path):
+    _run(data)
+    target = tmp_path / "elsewhere"
+    (data / "credentials").rename(target)
+    (data / "credentials").symlink_to(target)
+
+    lines = _run(data, initialised=True, ETEBASE_CREDENTIALS_DIR=f"{data / 'credentials'}/")
+
+    assert any("warning" in line and "is a link" in line for line in lines)
+
+
+def test_a_trailing_slash_on_a_plain_credentials_folder_is_accepted(data):
+    lines = _run(data, ETEBASE_CREDENTIALS_DIR=f"{data / 'credentials'}/")
+
+    assert _files(data)["owner"].exists()
+    assert not any("warning" in line for line in lines)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write anywhere")
