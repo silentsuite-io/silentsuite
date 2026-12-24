@@ -1,0 +1,51 @@
+name: Connected Calendar Provider Interop
+
+on:
+  push:
+    branches: [test/calendar-provider-interop]
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/hosted-caldav-interop.yml
+      - server/tests/hosted-caldav-interop/**
+      - server/etebase_server/hosted_caldav/provider.py
+      - server/etebase_server/hosted_caldav/transport.py
+      - server/etebase_server/hosted_caldav/parsing/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  interop:
+    name: Radicale and Nextcloud
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Synthetic accounts on two servers local to this runner, behind a test CA. See interop.py.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install server dependencies
+        working-directory: server
+        run: pip install --require-hashes --only-binary=:all: -r requirements.txt
+
+      - name: Start the calendar servers
+        run: server/tests/hosted-caldav-interop/servers.sh "$RUNNER_TEMP/interop"
+
+      - name: Run the provider client against both
+        working-directory: server
+        env:
+          SSL_CERT_FILE: ${{ runner.temp }}/interop/ca.pem
+        run: python tests/hosted-caldav-interop/interop.py
