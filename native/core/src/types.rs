@@ -198,16 +198,27 @@ pub enum SaveResult {
     Saved,
     /// The event changed since the editor read it. Nothing was saved.
     Conflict,
-    /// The server answered no. Nothing was saved.
+    /// The change cannot be made. Nothing was saved. `detail` is for a bug report.
     Refused {
+        reason: RefusalReason,
         detail: String,
     },
     /// The change was sent and no answer came, so it may be saved. Do not save again: that could
-    /// make a second event. Pass `save_id` to `retry_save`. The core keeps the change if the editor
-    /// is closed, see `CoreClient::unconfirmed_saves`.
+    /// make a second event. Pass `save_id` to `retry_save`. The core keeps the change, also if the
+    /// editor is closed, see `CoreClient::unconfirmed_saves`.
     Unconfirmed {
         save_id: String,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum RefusalReason {
+    /// The server answered no.
+    Server,
+    /// An occurrence was moved to another day with `AllOccurrences`, but the series repeats on
+    /// several weekdays, or in a way the editor cannot show, so its days would not move along.
+    /// The user can change the repeat days instead, or move only this occurrence.
+    RepeatDaysFixed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
@@ -215,6 +226,8 @@ pub struct UnconfirmedSave {
     pub save_id: String,
     /// Of the event that was changed or deleted.
     pub title: String,
+    /// What the user typed. `None` if the event or an occurrence was deleted.
+    pub draft: Option<EventDraft>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -263,6 +276,7 @@ pub enum CoreError {
     InvalidServer {
         detail: String,
     },
+    /// Also right after signing in, for an event or a calendar that was not read yet.
     ServerUnreachable {
         detail: String,
     },

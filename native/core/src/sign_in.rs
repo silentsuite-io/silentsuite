@@ -20,7 +20,7 @@ use crate::transport::{
     NoAnswer, Request, SdkClient, Session, Tokens,
 };
 use crate::types::{CoreError, SignInStep, TwoFactorMethod};
-use crate::Result;
+use crate::{contained, Result};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// The server's limits for one sign-in that waits for a code.
@@ -287,16 +287,19 @@ impl Exchange {
         username: &str,
         password: &str,
     ) -> Result<SignedIn> {
-        let account =
+        let account = contained(|| {
             Client::new_with_impl(server.url.as_str(), Box::new(LoginClient(self.clone())))
                 .and_then(|client| Account::login(client, username, password))
-                .and_then(|account| account.save(None));
+                .and_then(|account| account.save(None))
+        });
         let mut seen = self.seen.borrow_mut();
         if let Some(failure) = seen.failure.take() {
             return Err(failure);
         }
         // The SDK's error can hold text from the server.
-        let account = account.map_err(|_| internal("the sign-in answer cannot be used"))?;
+        let account = account
+            .and_then(std::result::Result::ok)
+            .ok_or_else(|| internal("the sign-in answer cannot be used"))?;
         let (tokens, username) = seen.login.take().ok_or_else(not_a_server)?;
         Ok(SignedIn {
             server: server.clone(),
@@ -427,7 +430,7 @@ impl ClientImplementation for LoginClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::hash_map::RandomState;
     use std::hash::{BuildHasher, Hasher};
     use std::sync::LazyLock;
@@ -438,17 +441,17 @@ mod tests {
     use crate::transport::script::{answer, Script};
 
     /// Not constants, which a code scan takes for real secrets.
-    static PASSWORD: LazyLock<String> = LazyLock::new(|| random().to_string());
-    static SALT: LazyLock<Vec<u8>> = LazyLock::new(|| random().to_le_bytes().repeat(4));
+    pub(crate) static PASSWORD: LazyLock<String> = LazyLock::new(|| random().to_string());
+    pub(crate) static SALT: LazyLock<Vec<u8>> = LazyLock::new(|| random().to_le_bytes().repeat(4));
     const GRANT: &str = "grant-aaaaaaaaaaaaaaaaaaaa";
 
-    type Reply = std::result::Result<Answer, NoAnswer>;
+    pub(crate) type Reply = std::result::Result<Answer, NoAnswer>;
 
     fn random() -> u64 {
         RandomState::new().build_hasher().finish()
     }
 
-    fn encoded(status: u16, body: &impl Serialize) -> Reply {
+    pub(crate) fn encoded(status: u16, body: &impl Serialize) -> Reply {
         Ok(Answer {
             status,
             body: rmp_serde::to_vec_named(body).unwrap(),
@@ -456,7 +459,7 @@ mod tests {
         })
     }
 
-    fn challenge(salt: &[u8]) -> Reply {
+    pub(crate) fn challenge(salt: &[u8]) -> Reply {
         #[derive(Serialize)]
         struct Body {
             challenge: ByteBuf,
@@ -474,7 +477,14 @@ mod tests {
     }
 
     /// The answer of a server that has an account with [`PASSWORD`].
-    fn login() -> Reply {
+    pub(crate) fn login() -> Reply {
+        etebase::init().unwrap();
+        let key: [u8; 32] = derive_key(&SALT, &PASSWORD).unwrap().try_into().unwrap();
+        let main = CryptoManager::new(&key, b"Main    ", 1).unwrap();
+        login_with(main.encrypt(&[3; 64], None).unwrap())
+    }
+
+    fn login_with(encrypted_content: Vec<u8>) -> Reply {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]
         struct Body {
@@ -490,9 +500,6 @@ mod tests {
             pubkey: ByteBuf,
             encrypted_content: ByteBuf,
         }
-        etebase::init().unwrap();
-        let key: [u8; 32] = derive_key(&SALT, &PASSWORD).unwrap().try_into().unwrap();
-        let main = CryptoManager::new(&key, b"Main    ", 1).unwrap();
         encoded(
             200,
             &Body {
@@ -502,7 +509,7 @@ mod tests {
                     username: "ada",
                     email: "ada@example.com",
                     pubkey: ByteBuf::from([2; 32]),
-                    encrypted_content: ByteBuf::from(main.encrypt(&[3; 64], None).unwrap()),
+                    encrypted_content: ByteBuf::from(encrypted_content),
                 },
             },
         )
@@ -600,6 +607,15 @@ mod tests {
         let (_, step) = start(&http);
         assert_eq!(step, Err(CoreError::WrongCredentials));
         assert_eq!(http.paths(), ["/api/v1/authentication/login_challenge/"]);
+    }
+
+    /// The SDK panics on it.
+    #[test]
+    fn keys_that_are_cut_short_are_an_error() {
+        let http = Script::new([challenge(&SALT), login_with(vec![1; 5])]);
+        let (mut sign_in, step) = start(&http);
+        assert!(matches!(step, Err(CoreError::Internal { .. })));
+        assert!(sign_in.take().is_none());
     }
 
     #[test]

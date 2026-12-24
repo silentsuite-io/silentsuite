@@ -22,6 +22,7 @@ const COLORS: [&str; 8] = [
 pub(crate) struct View {
     pub(crate) session: SessionState,
     pub(crate) sync: SyncStatus,
+    pub(crate) unconfirmed: Vec<UnconfirmedSave>,
     /// By their Etebase UID.
     pub(crate) calendars: BTreeMap<String, CalendarView>,
 }
@@ -51,6 +52,7 @@ impl Default for View {
                 last_synced: None,
                 waiting_changes: 0,
             },
+            unconfirmed: Vec::new(),
             calendars: BTreeMap::new(),
         }
     }
@@ -66,14 +68,29 @@ impl View {
     }
 
     fn can_write(&self, calendar: &CalendarView) -> bool {
-        let account = matches!(
-            self.session,
-            SessionState::SignedIn {
-                access: AccountAccess::ReadWrite,
-                ..
-            }
-        );
-        account && calendar.can_write
+        self.require_access().is_ok() && calendar.can_write
+    }
+
+    pub(crate) fn require_access(&self) -> Result<()> {
+        match self.session {
+            SessionState::SignedOut => Err(CoreError::NotSignedIn),
+            SessionState::Ended { .. } => Err(CoreError::SessionEnded),
+            SessionState::SignedIn { access, .. } => match access {
+                AccountAccess::ReadWrite => Ok(()),
+                AccountAccess::ReadOnly => Err(CoreError::ReadOnly),
+                AccountAccess::Unconfirmed => Err(CoreError::AccessUnconfirmed),
+            },
+        }
+    }
+
+    /// Every change of an event asks this first. What the buttons show is not relied on.
+    pub(crate) fn require_writable(&self, calendar_id: &str) -> Result<()> {
+        self.require_access()?;
+        match self.calendars.get(calendar_id) {
+            Some(calendar) if calendar.can_write => Ok(()),
+            Some(_) => Err(CoreError::ReadOnly),
+            None => Err(CoreError::NotFound),
+        }
     }
 
     /// By name.
@@ -185,7 +202,7 @@ fn occurrence_id(calendar: &str, item: &str, key: Option<i64>) -> String {
     }
 }
 
-fn read_id(id: &str) -> Option<(&str, &str, Option<i64>)> {
+pub(crate) fn read_id(id: &str) -> Option<(&str, &str, Option<i64>)> {
     let mut parts = id.split('/');
     let (calendar, item) = (parts.next()?, parts.next()?);
     let key = match parts.next() {
@@ -316,7 +333,17 @@ mod tests {
         assert!(!writable(&view(AccountAccess::Unconfirmed, home())));
         let mut shared = home();
         shared[0].can_write = false;
-        assert!(!writable(&view(AccountAccess::ReadWrite, shared)));
+        let shared = view(AccountAccess::ReadWrite, shared);
+        assert!(!writable(&shared));
+
+        // The core itself refuses, each time for its own reason.
+        let refusal = |view: &View| view.require_writable("calendar0");
+        assert_eq!(refusal(&view(AccountAccess::ReadWrite, home())), Ok(()));
+        assert_eq!(refusal(&shared), Err(CoreError::ReadOnly));
+        let read_only = view(AccountAccess::ReadOnly, home());
+        assert_eq!(refusal(&read_only), Err(CoreError::ReadOnly));
+        let unconfirmed = view(AccountAccess::Unconfirmed, home());
+        assert_eq!(refusal(&unconfirmed), Err(CoreError::AccessUnconfirmed));
 
         let mut ended = view(AccountAccess::ReadWrite, home());
         ended.session = SessionState::Ended {
@@ -325,6 +352,8 @@ mod tests {
             hosted: false,
         };
         assert!(!writable(&ended));
+        assert_eq!(refusal(&ended), Err(CoreError::SessionEnded));
+        assert_eq!(refusal(&View::default()), Err(CoreError::NotSignedIn));
         assert_eq!(View::default().calendars(), Err(CoreError::NotSignedIn));
     }
 }

@@ -1,5 +1,5 @@
-//! Reading iCalendar text. The rules follow `packages/core/src/utils/ical-parser.ts`, so that an
-//! item another client wrote is read the same way here as in the web app.
+//! Reading and writing iCalendar text. The rules follow `packages/core/src/utils/ical-parser.ts`,
+//! so that an item another client wrote is read the same way here as in the web app.
 
 pub(crate) struct Property<'a> {
     /// In capitals.
@@ -134,6 +134,230 @@ impl Component {
     pub(crate) fn property(&self, name: &str) -> Option<Property<'_>> {
         self.properties().find(|property| property.name == name)
     }
+
+    /// `kind` is a name such as `VALARM`.
+    pub(crate) fn new(kind: &str) -> Self {
+        Self(vec![format!("BEGIN:{kind}"), format!("END:{kind}")])
+    }
+
+    fn is_a(&self, kind: &str) -> bool {
+        is(&self.0[0], &format!("BEGIN:{kind}"))
+    }
+
+    /// Where its own properties of this name are.
+    fn lines_of(&self, name: &str) -> Vec<usize> {
+        let mut depth = 0;
+        let mut found = Vec::new();
+        for (at, line) in self.0.iter().enumerate() {
+            match marker(line) {
+                Marker::Begin => depth += 1,
+                Marker::End => depth -= 1,
+                Marker::None if depth == 1 && Property::read(line).name == name => found.push(at),
+                Marker::None => {}
+            }
+        }
+        found
+    }
+
+    pub(crate) fn remove(&mut self, name: &str) {
+        for at in self.lines_of(name).into_iter().rev() {
+            self.0.remove(at);
+        }
+    }
+
+    /// Adds a line after its properties, which come before the components in it.
+    pub(crate) fn add(&mut self, line: String) {
+        let inner = self.0[1..]
+            .iter()
+            .position(|line| marker(line) != Marker::None);
+        let at = inner.map_or(self.0.len(), |at| at + 1);
+        self.0.insert(at, line);
+    }
+
+    /// Puts one line in the place of all its properties of this name.
+    pub(crate) fn set(&mut self, name: &str, line: String) {
+        match self.lines_of(name).first() {
+            Some(at) => {
+                let at = *at;
+                self.remove(name);
+                self.0.insert(at, line);
+            }
+            None => self.add(line),
+        }
+    }
+
+    /// An empty text is no property.
+    pub(crate) fn set_text(&mut self, name: &str, text: &str) {
+        if text.is_empty() {
+            self.remove(name);
+        } else {
+            self.set(name, format!("{name}:{}", escape(text)));
+        }
+    }
+
+    /// Takes over the properties with these names and the components of one kind as they are.
+    pub(crate) fn copy_from(&mut self, from: &Self, names: &[&str], components: &str) {
+        for name in names {
+            for at in from.lines_of(name) {
+                self.add(from.0[at].clone());
+            }
+        }
+        let end = self.0.len() - 1;
+        let inner = blocks(&from.0[..from.0.len() - 1]).unwrap_or_default();
+        let wanted = inner.into_iter().filter(|block| block.is_a(components));
+        self.0.splice(end..end, wanted.flat_map(|block| block.0));
+    }
+}
+
+fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    for char in text.chars() {
+        match char {
+            '\n' => escaped.push_str("\\n"),
+            '\\' | ';' | ',' => escaped.extend(['\\', char]),
+            char if char.is_control() && char != '\t' => {}
+            char => escaped.push(char),
+        }
+    }
+    escaped
+}
+
+/// A whole stored item, for changing it. Everything in it is kept: each line comes out as it went
+/// in, unless a change is about it.
+pub(crate) struct Document {
+    /// VERSION and the like.
+    properties: Vec<String>,
+    components: Vec<Component>,
+    main: usize,
+}
+
+impl Document {
+    pub(crate) fn new(main: Component) -> Self {
+        Self {
+            properties: vec![
+                "VERSION:2.0".to_owned(),
+                "PRODID:-//SilentSuite//EN".to_owned(),
+            ],
+            components: vec![main],
+            main: 0,
+        }
+    }
+
+    /// `None` when something in the text could get lost.
+    pub(crate) fn read(text: &str, component: &str) -> Option<Self> {
+        let lines = unfold(text);
+        let (properties, components) = if is(lines.first()?, "BEGIN:VCALENDAR") {
+            let (last, inner) = lines[1..].split_last()?;
+            let mut depth = 0;
+            let mut properties = Vec::new();
+            for line in inner {
+                match marker(line) {
+                    Marker::Begin => depth += 1,
+                    Marker::End => depth -= 1,
+                    Marker::None if depth == 0 => properties.push(line.clone()),
+                    Marker::None => {}
+                }
+                if depth < 0 {
+                    return None;
+                }
+            }
+            if depth != 0 || !is(last, "END:VCALENDAR") {
+                return None;
+            }
+            (properties, blocks(&lines)?)
+        } else {
+            let header = Self::new(Component::new(component)).properties;
+            // A single component without anything around it.
+            let whole = is(lines.first()?, &format!("BEGIN:{component}"));
+            let end = lines
+                .iter()
+                .position(|line| is(line, &format!("END:{component}")))?;
+            if !whole || end + 1 != lines.len() {
+                return None;
+            }
+            (header, vec![Component(lines)])
+        };
+        let is_main =
+            |block: &Component| block.is_a(component) && block.property("RECURRENCE-ID").is_none();
+        // The same choice as when it is read.
+        let main = components
+            .iter()
+            .position(is_main)
+            .or_else(|| components.iter().position(|block| block.is_a(component)))?;
+        Some(Self {
+            properties,
+            components,
+            main,
+        })
+    }
+
+    pub(crate) fn main(&self) -> &Component {
+        &self.components[self.main]
+    }
+
+    pub(crate) fn main_mut(&mut self) -> &mut Component {
+        &mut self.components[self.main]
+    }
+
+    /// Goes through the changed occurrences. `keep` says whether one stays and may change it.
+    pub(crate) fn retain_overrides(&mut self, mut keep: impl FnMut(&mut Component) -> bool) {
+        let kind = self.main().0[0].clone();
+        let mut main = 0;
+        let components = std::mem::take(&mut self.components);
+        for (at, mut component) in components.into_iter().enumerate() {
+            if at == self.main {
+                main = self.components.len();
+            } else if is(&component.0[0], &kind)
+                && component.property("RECURRENCE-ID").is_some()
+                && !keep(&mut component)
+            {
+                continue;
+            }
+            self.components.push(component);
+        }
+        self.main = main;
+    }
+
+    /// Takes over the time zone definitions.
+    pub(crate) fn copy_time_zones(&mut self, from: &Self) {
+        let zones = from
+            .components
+            .iter()
+            .filter(|block| block.is_a("VTIMEZONE"));
+        let zones: Vec<Component> = zones.cloned().collect();
+        self.main += zones.len();
+        self.components.splice(0..0, zones);
+    }
+
+    pub(crate) fn write(&self) -> String {
+        let begin = std::iter::once("BEGIN:VCALENDAR");
+        let properties = self.properties.iter().map(String::as_str);
+        let components = self.components.iter().flat_map(|component| &component.0);
+        let mut text = String::new();
+        for line in begin
+            .chain(properties)
+            .chain(components.map(String::as_str))
+            .chain(["END:VCALENDAR"])
+        {
+            fold(line, &mut text);
+        }
+        text
+    }
+}
+
+/// Writes a line in pieces of at most 75 bytes.
+fn fold(line: &str, text: &mut String) {
+    let mut length = 0;
+    for char in line.chars() {
+        if length + char.len_utf8() > 75 {
+            text.push_str("\r\n ");
+            length = 1;
+        }
+        text.push(char);
+        length += char.len_utf8();
+    }
+    text.push_str("\r\n");
 }
 
 /// What one stored item holds.
@@ -316,6 +540,46 @@ mod tests {
                     END:VEVENT\r\nEND:VCALENDAR\r\n";
         let item = CalendarItem::read(item, "VEVENT").unwrap();
         assert_eq!(text(&item.main, "DESCRIPTION"), "A long one");
+    }
+
+    #[test]
+    fn what_is_not_changed_comes_out_as_it_went_in() {
+        let long = "X-LONG;X-A=\"b;c\":".to_owned() + &"日本語 text ".repeat(20);
+        let item = format!(
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-WR-CALNAME:Home\r\nBEGIN:VTIMEZONE\r\n\
+             TZID:Own\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY;LANGUAGE=en:Old\r\n\
+             {long}\r\nBEGIN:VALARM\r\nSUMMARY:Ring\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+        );
+        let mut document = Document::read(&item, "VEVENT").unwrap();
+        let written = document.write();
+        assert!(written.split("\r\n").all(|line| line.len() <= 75));
+        assert_eq!(unfold(&written), unfold(&item));
+
+        let main = document.main_mut();
+        main.set_text("SUMMARY", "a,b;c\\d\r\ne\u{7}");
+        main.set_text("LOCATION", "Here");
+        let written = document.write();
+        let expected = item
+            .replace("SUMMARY;LANGUAGE=en:Old", "SUMMARY:a\\,b\\;c\\\\d\\ne")
+            .replace("BEGIN:VALARM", "LOCATION:Here\r\nBEGIN:VALARM");
+        assert_eq!(unfold(&written), unfold(&expected));
+        let main = CalendarItem::read(&written, "VEVENT").unwrap().main;
+        assert_eq!(text(&main, "SUMMARY"), "a,b;c\\d\ne");
+    }
+
+    #[test]
+    fn text_that_could_get_lost_is_not_opened_for_changes() {
+        for item in [
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:1\nEND:VEVENT",
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:1\nEND:VCALENDAR",
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nEND:VEVENT\nEND:VCALENDAR\nBEGIN:VCALENDAR\nEND:VCALENDAR",
+            "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR",
+            "BEGIN:VEVENT\nEND:VEVENT\nBEGIN:VEVENT\nEND:VEVENT",
+            "",
+        ] {
+            assert!(Document::read(item, "VEVENT").is_none(), "{item}");
+        }
+        assert!(Document::read("BEGIN:VEVENT\nUID:1\nEND:VEVENT", "VEVENT").is_some());
     }
 
     #[test]

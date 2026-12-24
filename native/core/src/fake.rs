@@ -21,7 +21,7 @@ pub(crate) struct FakeAccount {
     signing_in: Option<SessionState>,
     calendars: Vec<Calendar>,
     events: BTreeMap<u32, FakeEvent>,
-    unconfirmed: BTreeMap<String, Pending>,
+    unconfirmed: BTreeMap<String, Unconfirmed>,
     next_id: u32,
 }
 
@@ -36,6 +36,12 @@ struct FakeEvent {
 
 /// The event as it will be once the write is confirmed; `None` deletes it.
 type Pending = (u32, Option<FakeEvent>);
+
+struct Unconfirmed {
+    pending: Pending,
+    /// `None` for a deletion.
+    draft: Option<EventDraft>,
+}
 
 impl FakeAccount {
     pub(crate) fn new(today: CivilDate) -> Result<Self> {
@@ -182,13 +188,12 @@ impl FakeAccount {
         }
         let id = self.next_id;
         self.next_id += 1;
-        let title = draft.title.clone();
         let event = FakeEvent {
             revision: 1,
-            draft,
+            draft: draft.clone(),
             changed: BTreeMap::new(),
         };
-        Ok(self.write(&title, (id, Some(event))))
+        Ok(self.write(Some(draft), (id, Some(event))))
     }
 
     pub(crate) fn update_event(
@@ -206,7 +211,7 @@ impl FakeAccount {
             return Ok(SaveResult::Conflict);
         }
         let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
-        let title = draft.title.clone();
+        let typed = draft.clone();
         let repeats = event.draft.repeat != RepeatRule::Never;
         if repeats && scope == EditScope::ThisOccurrence {
             if draft.repeat != opened.repeat || draft.calendar_id != opened.calendar_id {
@@ -218,10 +223,17 @@ impl FakeAccount {
         } else {
             // The draft has the opened occurrence's dates, so the series moves by the difference.
             let moved = days_between(start_day(&opened.span)?, start_day(&draft.span)?);
+            let Some(repeat) = move_rule(&opened.repeat, &draft.repeat, moved)? else {
+                return Ok(SaveResult::Refused {
+                    reason: RefusalReason::RepeatDaysFixed,
+                    detail: String::new(),
+                });
+            };
             let first = add_days(start_day(&event.draft.span)?, moved)?;
             let offset = days_between(start_day(&draft.span)?, first);
             event.draft = EventDraft {
                 span: move_span(&draft.span, offset)?,
+                repeat,
                 ..draft
             };
             event.changed = event
@@ -231,7 +243,7 @@ impl FakeAccount {
                 .collect::<Result<_>>()?;
         }
         event.revision += 1;
-        Ok(self.write(&title, (id, Some(event))))
+        Ok(self.write(Some(typed), (id, Some(event))))
     }
 
     pub(crate) fn delete_event(
@@ -253,18 +265,28 @@ impl FakeAccount {
         } else {
             None
         };
-        Ok(self.write("", (id, left)))
+        Ok(self.write(None, (id, left)))
     }
 
     pub(crate) fn retry_save(&mut self, save_id: &str) -> Result<SaveResult> {
         self.require_session()?;
-        let pending = self
-            .unconfirmed
+        let kept = self.unconfirmed.get(save_id).ok_or(CoreError::NotFound)?;
+        let typed = kept.draft.as_ref();
+        if typed.is_some_and(|draft| draft.title == "unconfirmed conflict") {
+            return Ok(SaveResult::Conflict);
+        }
+        let pending = kept.pending.clone();
+        self.dismiss_save(save_id)?;
+        self.store(pending);
+        Ok(SaveResult::Saved)
+    }
+
+    pub(crate) fn dismiss_save(&mut self, save_id: &str) -> Result<()> {
+        self.unconfirmed
             .remove(save_id)
             .ok_or(CoreError::NotFound)?;
         self.sync.waiting_changes -= 1;
-        self.store(pending);
-        Ok(SaveResult::Saved)
+        Ok(())
     }
 
     pub(crate) fn unconfirmed_saves(&self) -> Vec<UnconfirmedSave> {
@@ -274,9 +296,10 @@ impl FakeAccount {
         };
         self.unconfirmed
             .iter()
-            .map(|(save_id, pending)| UnconfirmedSave {
+            .map(|(save_id, kept)| UnconfirmedSave {
                 save_id: save_id.clone(),
-                title: title(pending),
+                title: title(&kept.pending),
+                draft: kept.draft.clone(),
             })
             .collect()
     }
@@ -286,16 +309,22 @@ impl FakeAccount {
         self.fill()
     }
 
-    fn write(&mut self, title: &str, pending: Pending) -> SaveResult {
-        match title {
+    /// `typed` is `None` for a deletion.
+    fn write(&mut self, typed: Option<EventDraft>, pending: Pending) -> SaveResult {
+        match typed.as_ref().map_or("", |draft| &draft.title) {
             "conflict" => SaveResult::Conflict,
             "refused" => SaveResult::Refused {
+                reason: RefusalReason::Server,
                 detail: "refused by the fake".to_owned(),
             },
-            "unconfirmed" => {
+            "unconfirmed" | "unconfirmed conflict" => {
                 let save_id = format!("save-{}", self.next_id);
                 self.next_id += 1;
-                self.unconfirmed.insert(save_id.clone(), pending);
+                let kept = Unconfirmed {
+                    pending,
+                    draft: typed,
+                };
+                self.unconfirmed.insert(save_id.clone(), kept);
                 self.sync.waiting_changes += 1;
                 SaveResult::Unconfirmed { save_id }
             }
@@ -631,43 +660,6 @@ fn all_day(first: Date, days: i64) -> Result<EventSpan> {
 
 fn occurrence_id(event: u32, day: Date) -> String {
     format!("{event}/{day}")
-}
-
-fn check(draft: &EventDraft) -> Result<()> {
-    match &draft.span {
-        EventSpan::AllDay {
-            first_day,
-            last_day,
-        } => {
-            if date(*last_day)? < date(*first_day)? {
-                return Err(invalid("the event ends before it starts"));
-            }
-        }
-        EventSpan::Timed { start, end, zone } => {
-            let (start, end) = (date_time(*start)?, date_time(*end)?);
-            if let Some(zone) = zone {
-                time_zone(zone)?;
-            }
-            if end < start {
-                return Err(invalid("the event ends before it starts"));
-            }
-        }
-    }
-    if let RepeatRule::Every { interval, ends, .. } = &draft.repeat {
-        if !(1..=999).contains(interval) {
-            return Err(invalid("the repeat interval must be 1 to 999"));
-        }
-        match ends {
-            RepeatEnd::AfterCount { count } if *count < 1 => {
-                return Err(invalid("the repeat count must be at least 1"));
-            }
-            RepeatEnd::OnDate { last_day } => {
-                date(*last_day)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 fn in_zone(span: &EventSpan, name: &str, display: &TimeZone) -> Result<EventSpan> {
