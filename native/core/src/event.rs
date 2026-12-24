@@ -246,6 +246,25 @@ impl Event {
         })
     }
 
+    /// Whether there is any occurrence. For the rules the editor can make: with weekdays the first one
+    /// can be 999 weeks away, without them the start is one.
+    fn takes_place(&self, host: &TimeZone) -> bool {
+        let Some(series) = self.series(host) else {
+            return true;
+        };
+        let replaced = self.replaced(host);
+        if replaced.iter().any(|(_, changed)| !changed.cancelled) {
+            return true;
+        }
+        let mut excluded = self.excluded(host);
+        excluded.extend(replaced.iter().map(|(instance, _)| *instance));
+        // Most are found in the first year.
+        [366, 7 * 1000].iter().any(|days| {
+            let end = series.start + days * DAY_MS;
+            !expand(&series, series.start, end, &excluded).is_empty()
+        })
+    }
+
     fn excluded(&self, host: &TimeZone) -> Vec<i64> {
         self.excluded
             .iter()

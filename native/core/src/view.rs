@@ -22,7 +22,8 @@ const COLORS: [&str; 8] = [
 pub(crate) struct View {
     pub(crate) session: SessionState,
     pub(crate) sync: SyncStatus,
-    pub(crate) unconfirmed: Vec<UnconfirmedSave>,
+    /// The drafts are as they were typed, see [`View::waiting_changes`].
+    pub(crate) waiting: Vec<WaitingChange>,
     /// By their Etebase UID.
     pub(crate) calendars: BTreeMap<String, CalendarView>,
     /// Calendars with changes that are not here yet. `None` before the first list of calendars.
@@ -53,8 +54,9 @@ impl Default for View {
                 phase: SyncPhase::Idle,
                 last_synced: None,
                 waiting_changes: 0,
+                copy_state: OfflineCopy::NotKept,
             },
-            unconfirmed: Vec::new(),
+            waiting: Vec::new(),
             calendars: BTreeMap::new(),
             behind: None,
         }
@@ -169,11 +171,31 @@ impl View {
                         location: occurrence.location().to_owned(),
                         span: occurrence.span(&zone, display_zone),
                         repeats: stored.event.repeats(),
+                        waiting: false,
                     });
                 }
             }
         }
         arrange(first, day_count, shown)
+    }
+
+    /// The apps offer to change only one occurrence if the draft has the series' rule. Another client
+    /// can have changed that since, and with the old one only the whole series could be saved.
+    pub(crate) fn waiting_changes(&self) -> Vec<WaitingChange> {
+        let mut waiting = self.waiting.clone();
+        for change in &mut waiting {
+            if let WaitingContent::ForEvent {
+                occurrence_id: Some(id),
+                scope: EditScope::ThisOccurrence,
+                draft: Some(draft),
+            } = &mut change.content
+            {
+                if let Ok(now) = self.event_details(id, &TimeZone::system()) {
+                    draft.repeat = now.draft.repeat;
+                }
+            }
+        }
+        waiting
     }
 
     /// `device` is only for reckoning; an all-day event has the same days in every zone.

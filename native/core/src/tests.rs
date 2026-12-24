@@ -8,6 +8,7 @@ use super::*;
 
 const MONTH: i32 = 42;
 const BERLIN: &str = "Europe/Berlin";
+const ALL: EditScope = EditScope::AllOccurrences;
 
 fn day(year: i32, month: i32, day: i32) -> CivilDate {
     CivilDate { year, month, day }
@@ -117,6 +118,7 @@ fn one_occurrence_or_all_can_be_changed() {
         details.revision.clone(),
         details.draft.clone(),
         EditScope::ThisOccurrence,
+        None,
     ));
     assert_eq!(saved, Ok(SaveResult::Saved));
     assert_eq!(days_of(&client, "Planning"), [(6, 9), (7, 7)]);
@@ -128,6 +130,7 @@ fn one_occurrence_or_all_can_be_changed() {
         details.revision,
         details.draft,
         EditScope::AllOccurrences,
+        None,
     ));
     assert_eq!(stale, Ok(SaveResult::Conflict));
 
@@ -144,17 +147,18 @@ fn one_occurrence_or_all_can_be_changed() {
         details.revision,
         details.draft,
         EditScope::AllOccurrences,
+        None,
     ));
     assert_eq!(saved, Ok(SaveResult::Saved));
     assert_eq!(days_of(&client, "Planning"), [(6, 10), (7, 8)]);
 
     let first = titled(&client, "Planning")[0].1.clone();
-    let deleted =
-        block_on(client.delete_event(first.id.clone(), first.revision, EditScope::ThisOccurrence));
+    let one = EditScope::ThisOccurrence;
+    let deleted = block_on(client.delete_event(first.id.clone(), first.revision, one, None));
     assert_eq!(deleted, Ok(SaveResult::Saved));
     assert_eq!(days_of(&client, "Planning"), [(7, 8)]);
     let last = titled(&client, "Planning")[0].1.clone();
-    let deleted = block_on(client.delete_event(last.id, last.revision, EditScope::AllOccurrences));
+    let deleted = block_on(client.delete_event(last.id, last.revision, ALL, None));
     assert_eq!(deleted, Ok(SaveResult::Saved));
     assert!(days_of(&client, "Planning").is_empty());
     assert_eq!(
@@ -176,6 +180,7 @@ fn a_series_on_several_weekdays_does_not_move_to_another_day() {
         details.revision,
         details.draft,
         EditScope::AllOccurrences,
+        None,
     ));
     let Ok(SaveResult::Refused { reason, .. }) = saved else {
         panic!("{saved:?}");
@@ -196,7 +201,7 @@ fn months_without_the_day_are_left_out() {
             last_day: day(2026, 7, 31),
         },
     };
-    assert_eq!(block_on(client.create_event(event)), Ok(SaveResult::Saved));
+    assert_eq!(block_on(client.create_event(event, None)), Ok(SaveResult::Saved));
     let days = block_on(client.days(day(2026, 1, 1), 365, BERLIN.to_owned())).unwrap();
     let rent: Vec<i32> = days
         .iter()
@@ -210,51 +215,58 @@ fn months_without_the_day_are_left_out() {
 fn a_save_reports_what_became_of_it() {
     let client = client();
     let date = day(2026, 6, 2);
-    let create = |title| block_on(client.create_event(draft(title, date))).unwrap();
+    let create = |title| block_on(client.create_event(draft(title, date), None)).unwrap();
     assert_eq!(create("conflict"), SaveResult::Conflict);
     assert!(matches!(create("refused"), SaveResult::Refused { .. }));
     assert!(days_of(&client, "conflict").is_empty());
 
-    let SaveResult::Unconfirmed { save_id } = create("unconfirmed") else {
-        panic!("expected an unconfirmed save");
+    let SaveResult::Waiting { change_id } = create("unconfirmed") else {
+        panic!("expected a waiting change");
     };
     assert_eq!(block_on(client.sync_status()).unwrap().waiting_changes, 1);
     assert_eq!(
         block_on(client.sign_out(false)),
         Err(CoreError::WaitingChanges { count: 1 })
     );
-    let waiting = UnconfirmedSave {
-        save_id: save_id.clone(),
+    let waiting = WaitingChange {
+        change_id: change_id.clone(),
+        state: WaitingState::Waiting,
+        stored: true,
         title: "unconfirmed".to_owned(),
-        draft: Some(draft("unconfirmed", date)),
-        occurrence_id: None,
-        scope: EditScope::AllOccurrences,
+        content: WaitingContent::ForEvent {
+            occurrence_id: None,
+            scope: EditScope::AllOccurrences,
+            draft: Some(draft("unconfirmed", date)),
+        },
     };
-    assert_eq!(block_on(client.unconfirmed_saves()), Ok(vec![waiting]));
-    let retried = block_on(client.retry_save(save_id.clone()));
+    assert_eq!(block_on(client.waiting_changes()), Ok(vec![waiting]));
+    let retried = block_on(client.retry_change(change_id.clone()));
     assert_eq!(retried, Ok(SaveResult::Saved));
-    assert_eq!(block_on(client.unconfirmed_saves()), Ok(Vec::new()));
+    assert_eq!(block_on(client.waiting_changes()), Ok(Vec::new()));
     assert_eq!(days_of(&client, "unconfirmed"), [(6, 2)]);
     assert_eq!(
-        block_on(client.retry_save(save_id)),
+        block_on(client.retry_change(change_id)),
         Err(CoreError::NotFound)
     );
 
     // What the user typed stays until the user no longer needs it.
-    let SaveResult::Unconfirmed { save_id } = create("unconfirmed conflict") else {
-        panic!("expected an unconfirmed save");
+    let SaveResult::Waiting { change_id } = create("unconfirmed conflict") else {
+        panic!("expected a waiting change");
     };
     for _ in 0..2 {
-        let retried = block_on(client.retry_save(save_id.clone()));
+        let retried = block_on(client.retry_change(change_id.clone()));
         assert_eq!(retried, Ok(SaveResult::Conflict));
-        let kept = block_on(client.unconfirmed_saves()).unwrap();
-        assert_eq!(kept[0].draft, Some(draft("unconfirmed conflict", date)));
+        let kept = block_on(client.waiting_changes()).unwrap();
+        let WaitingContent::ForEvent { draft: typed, .. } = &kept[0].content else {
+            panic!("{kept:?}");
+        };
+        assert_eq!(*typed, Some(draft("unconfirmed conflict", date)));
     }
-    assert_eq!(block_on(client.dismiss_save(save_id.clone())), Ok(()));
-    assert_eq!(block_on(client.unconfirmed_saves()), Ok(Vec::new()));
+    assert_eq!(block_on(client.discard_change(change_id.clone())), Ok(()));
+    assert_eq!(block_on(client.waiting_changes()), Ok(Vec::new()));
     assert_eq!(block_on(client.sync_status()).unwrap().waiting_changes, 0);
     assert_eq!(
-        block_on(client.dismiss_save(save_id)),
+        block_on(client.discard_change(change_id)),
         Err(CoreError::NotFound)
     );
 }
@@ -270,14 +282,15 @@ fn the_core_refuses_changes_to_a_read_only_calendar() {
         closed.revision.clone(),
         details.draft,
         EditScope::AllOccurrences,
+        None,
     );
     assert_eq!(block_on(edit), Err(CoreError::ReadOnly));
-    let delete = client.delete_event(closed.id, closed.revision, EditScope::AllOccurrences);
+    let delete = client.delete_event(closed.id, closed.revision, ALL, None);
     assert_eq!(block_on(delete), Err(CoreError::ReadOnly));
     let mut event = draft("New", day(2026, 6, 2));
     event.calendar_id = "holidays".to_owned();
     assert_eq!(
-        block_on(client.create_event(event)),
+        block_on(client.create_event(event, None)),
         Err(CoreError::ReadOnly)
     );
 }
@@ -361,7 +374,7 @@ fn a_hosted_account_can_be_without_access() {
         assert_eq!(sign_in(name), Ok(SignInStep::Done));
         let calendars = block_on(client.calendars()).unwrap();
         assert!(calendars.iter().all(|calendar| !calendar.can_write));
-        let saved = client.create_event(draft("New", day(2026, 6, 2)));
+        let saved = client.create_event(draft("New", day(2026, 6, 2)), None);
         assert_eq!(block_on(saved), Err(refusal));
         block_on(client.sign_out(false)).unwrap();
     }
@@ -385,7 +398,7 @@ fn a_listener_hears_a_sync_from_another_thread() {
     );
 
     client.clear_listener();
-    block_on(client.create_event(draft("Quiet", day(2026, 6, 2)))).unwrap();
+    block_on(client.create_event(draft("Quiet", day(2026, 6, 2)), None)).unwrap();
     assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
 }
 
@@ -403,19 +416,19 @@ fn a_sync_can_find_that_a_change_was_saved() {
     let (sender, heard) = mpsc::channel();
     client.set_listener(Arc::new(Recorder(sender, client.clone())));
     let title = "unconfirmed found";
-    let created = block_on(client.create_event(draft(title, day(2026, 6, 2))));
-    let Ok(SaveResult::Unconfirmed { save_id }) = created else {
-        panic!("expected an unconfirmed save");
+    let created = block_on(client.create_event(draft(title, day(2026, 6, 2)), None));
+    let Ok(SaveResult::Waiting { change_id }) = created else {
+        panic!("expected a waiting change");
     };
     hears(&heard, EVENT_CHANGES);
     assert!(days_of(&client, title).is_empty());
-    assert_eq!(block_on(client.unconfirmed_saves()).unwrap().len(), 1);
+    assert_eq!(block_on(client.waiting_changes()).unwrap().len(), 1);
 
     hears(&heard, EVENT_CHANGES);
     assert_eq!(days_of(&client, title), [(6, 2)]);
-    assert_eq!(block_on(client.unconfirmed_saves()), Ok(Vec::new()));
+    assert_eq!(block_on(client.waiting_changes()), Ok(Vec::new()));
     assert_eq!(block_on(client.sync_status()).unwrap().waiting_changes, 0);
-    let retried = block_on(client.retry_save(save_id));
+    let retried = block_on(client.retry_change(change_id));
     assert_eq!(retried, Err(CoreError::NotFound));
 }
 
@@ -430,7 +443,7 @@ fn after_a_conflict_the_other_version_arrives() {
         let mut draft = opened.draft.clone();
         draft.title = title.to_owned();
         let revision = opened.revision.clone();
-        let saved = client.update_event(id.clone(), revision, draft, EditScope::AllOccurrences);
+        let saved = client.update_event(id.clone(), revision, draft, ALL, None);
         block_on(saved)
     };
     let opened = read();
@@ -455,9 +468,9 @@ fn changes_without_an_answer_outlive_the_session() {
     let client = client();
     let (sender, heard) = mpsc::channel();
     client.set_listener(Arc::new(Recorder(sender, client.clone())));
-    let create = |title| block_on(client.create_event(draft(title, day(2026, 6, 2))));
-    let Ok(SaveResult::Unconfirmed { save_id }) = create("unconfirmed") else {
-        panic!("expected an unconfirmed save");
+    let create = |title| block_on(client.create_event(draft(title, day(2026, 6, 2)), None));
+    let Ok(SaveResult::Waiting { change_id }) = create("unconfirmed") else {
+        panic!("expected a waiting change");
     };
     hears(&heard, EVENT_CHANGES);
     assert_eq!(create("Kept"), Ok(SaveResult::Saved));
@@ -478,9 +491,9 @@ fn changes_without_an_answer_outlive_the_session() {
     let kept = titled(&client, "Kept")[0].1.id.clone();
     assert!(!block_on(client.event_details(kept)).unwrap().can_write);
     assert_eq!(create("New"), Err(CoreError::SessionEnded));
-    let waiting = block_on(client.unconfirmed_saves()).unwrap();
+    let waiting = block_on(client.waiting_changes()).unwrap();
     assert_eq!(waiting.len(), 1);
-    let retried = block_on(client.retry_save(save_id.clone()));
+    let retried = block_on(client.retry_change(change_id.clone()));
     assert_eq!(retried, Err(CoreError::SessionEnded));
 
     let sign_in = |name: &str| {
@@ -494,9 +507,9 @@ fn changes_without_an_answer_outlive_the_session() {
     assert_eq!(refused, Err(CoreError::WaitingChanges { count: 1 }));
     assert_eq!(block_on(client.session_state()), Ok(ended));
     assert_eq!(sign_in("demo@example.com"), Ok(SignInStep::Done));
-    assert_eq!(block_on(client.unconfirmed_saves()), Ok(waiting));
+    assert_eq!(block_on(client.waiting_changes()), Ok(waiting));
     assert_eq!(days_of(&client, "Kept"), [(6, 2)]);
-    let retried = block_on(client.retry_save(save_id));
+    let retried = block_on(client.retry_change(change_id));
     assert_eq!(retried, Ok(SaveResult::Saved));
 }
 
@@ -568,7 +581,7 @@ fn a_failing_listener_still_hears_the_next_change() {
     let client = client();
     let (sender, heard) = mpsc::channel();
     client.set_listener(Arc::new(Failing(sender)));
-    block_on(client.create_event(draft("New", day(2026, 6, 2)))).unwrap();
+    block_on(client.create_event(draft("New", day(2026, 6, 2)), None)).unwrap();
     for change in [CoreChange::Events, CoreChange::Sync] {
         assert_eq!(heard.recv_timeout(Duration::from_secs(10)), Ok(change));
     }
@@ -579,7 +592,7 @@ fn a_panic_ends_only_the_call_it_happened_in() {
     let client = client();
     let failed: Result<()> = block_on(client.run(|_| panic!("on purpose")));
     assert!(matches!(failed, Err(CoreError::Internal { .. })));
-    let saved = block_on(client.create_event(draft("New", day(2026, 6, 2))));
+    let saved = block_on(client.create_event(draft("New", day(2026, 6, 2)), None));
     assert_eq!(saved, Ok(SaveResult::Saved));
 }
 
@@ -600,7 +613,7 @@ fn impossible_input_is_an_error() {
         first_day: day(2026, 6, 2),
         last_day: day(2026, 6, 1),
     };
-    assert!(block_on(client.create_event(event)).is_err());
+    assert!(block_on(client.create_event(event, None)).is_err());
     let mut event = draft("Over", day(2026, 6, 2));
     event.repeat = RepeatRule::Every {
         frequency: RepeatFrequency::Daily,
@@ -610,6 +623,6 @@ fn impossible_input_is_an_error() {
             last_day: day(2026, 6, 1),
         },
     };
-    assert!(block_on(client.create_event(event)).is_err());
+    assert!(block_on(client.create_event(event, None)).is_err());
     assert!(!device_zone().is_empty());
 }

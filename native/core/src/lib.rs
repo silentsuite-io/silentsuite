@@ -48,9 +48,13 @@ const ACCOUNT_CHANGES: &[CoreChange] = &[
     CoreChange::Session,
     CoreChange::Calendars,
     CoreChange::Events,
+    CoreChange::Tasks,
+    CoreChange::Contacts,
     CoreChange::Sync,
 ];
 const EVENT_CHANGES: &[CoreChange] = &[CoreChange::Events, CoreChange::Sync];
+const TASK_CHANGES: &[CoreChange] = &[CoreChange::Tasks, CoreChange::Sync];
+const CONTACT_CHANGES: &[CoreChange] = &[CoreChange::Contacts, CoreChange::Sync];
 
 /// Called on a thread of the core, never on the caller's. It may call the core. What it throws is dropped.
 #[uniffi::export(rust, foreign)]
@@ -233,8 +237,23 @@ impl CoreClient {
         .await
     }
 
-    pub async fn create_event(&self, draft: EventDraft) -> Result<SaveResult> {
-        self.save(move |account| account.create_event(draft)).await
+    /// `replaces` is for saving a kept draft: the entry of `waiting_changes` it came from. That entry
+    /// goes together with the `Saved` or `Waiting` of this call and stays after any other answer.
+    /// `NotFound` if there is no such entry, and `InvalidInput` for one that is still `Waiting`; then
+    /// nothing is saved. All calls that change something take it like this.
+    ///
+    /// If the entry is about a whole event that still exists and can be changed, the answer is
+    /// `Conflict`. Read `waiting_changes` again.
+    pub async fn create_event(
+        &self,
+        draft: EventDraft,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save(EVENT_CHANGES, move |account| match account {
+            Account::Fake(account) => account.create_event(draft, replaces.as_deref()),
+            Account::Real(account) => account.create_event(&draft, replaces.as_deref()),
+        })
+        .await
     }
 
     /// Saves the draft over the revision the editor read. What the user did not change stays as it
@@ -248,7 +267,7 @@ impl CoreClient {
     /// always possible.
     ///
     /// With `ThisOccurrence`, the repeat rule cannot change, and the occurrence becomes an event of
-    /// its own. `Unsupported` for one occurrence of an event with guests, and for moving an event to
+    /// its own. With `replaces` as well, the rule in the draft is ignored. `Unsupported` for one occurrence of an event with guests, and for moving an event to
     /// another calendar.
     pub async fn update_event(
         &self,
@@ -256,9 +275,18 @@ impl CoreClient {
         revision: String,
         draft: EventDraft,
         scope: EditScope,
+        replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save(move |account| account.update_event(&occurrence_id, &revision, draft, scope))
-            .await
+        let id = occurrence_id;
+        self.save(EVENT_CHANGES, move |account| match account {
+            Account::Fake(account) => {
+                account.update_event(&id, &revision, draft, scope, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.update_event(&id, &revision, &draft, scope, replaces.as_deref())
+            }
+        })
+        .await
     }
 
     pub async fn delete_event(
@@ -266,38 +294,212 @@ impl CoreClient {
         occurrence_id: String,
         revision: String,
         scope: EditScope,
+        replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save(move |account| account.delete_event(&occurrence_id, &revision, scope))
+        let id = occurrence_id;
+        self.save(EVENT_CHANGES, move |account| match account {
+            Account::Fake(account) => {
+                account.delete_event(&id, &revision, scope, replaces.as_deref())
+            }
+            Account::Real(account) => {
+                account.delete_event(&id, &revision, scope, replaces.as_deref())
+            }
+        })
+        .await
+    }
+
+    /// By name. The real core answers `Unsupported` to everything about tasks and contacts for now.
+    pub async fn task_lists(&self) -> Result<Vec<ItemList>> {
+        self.read(|fake| fake.task_lists(), |_| Err(not_yet()))
             .await
     }
 
-    /// Finds out whether an `Unconfirmed` change reached the server and sends it again only if it
-    /// did not. After any answer but `Saved` the change stays in `unconfirmed_saves`.
-    pub async fn retry_save(&self, save_id: String) -> Result<SaveResult> {
-        self.save(move |account| account.retry_save(&save_id)).await
-    }
-
-    /// The changes that got no answer when they were saved. Each stays until it is found on the
-    /// server, by `retry_save` or a sync, or until `dismiss_save`. A sync never sends one again: the
-    /// event may have changed since, so that is for the user to decide. They are gone when the app is
-    /// closed.
-    pub async fn unconfirmed_saves(&self) -> Result<Vec<UnconfirmedSave>> {
+    /// By group, then by due date and priority. `today` and `display_zone` decide which group a task
+    /// is in.
+    pub async fn tasks(&self, today: CivilDate, display_zone: String) -> Result<Vec<TaskEntry>> {
         self.read(
-            |fake| Ok(fake.unconfirmed_saves()),
-            |view| Ok(view.unconfirmed.clone()),
+            move |fake| fake.tasks(today, &display_zone),
+            |_| Err(not_yet()),
         )
         .await
     }
 
-    /// Forgets one of the `unconfirmed_saves` and its draft, once the user no longer needs them. It
-    /// changes nothing on the server.
-    pub async fn dismiss_save(&self, save_id: String) -> Result<()> {
+    pub async fn task_details(&self, task_id: String) -> Result<TaskDetails> {
+        self.read(
+            move |fake| fake.task_details(&task_id),
+            |_| Err(not_yet()),
+        )
+        .await
+    }
+
+    pub async fn create_task(
+        &self,
+        draft: TaskDraft,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save_in_fake(TASK_CHANGES, move |fake| {
+            fake.create_task(draft, replaces.as_deref())
+        })
+        .await
+    }
+
+    /// A date the user did not change keeps its time and zone. `Unsupported` for moving a task to
+    /// another list.
+    pub async fn update_task(
+        &self,
+        task_id: String,
+        revision: String,
+        draft: TaskDraft,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save_in_fake(TASK_CHANGES, move |fake| {
+            fake.update_task(&task_id, &revision, draft, replaces.as_deref())
+        })
+        .await
+    }
+
+    /// The box in the list. Taking it back makes the task `NeedsAction` with 0 percent.
+    pub async fn set_task_done(
+        &self,
+        task_id: String,
+        revision: String,
+        done: bool,
+    ) -> Result<SaveResult> {
+        self.save_in_fake(TASK_CHANGES, move |fake| {
+            fake.set_task_done(&task_id, &revision, done)
+        })
+        .await
+    }
+
+    pub async fn delete_task(
+        &self,
+        task_id: String,
+        revision: String,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save_in_fake(TASK_CHANGES, move |fake| {
+            fake.delete_task(&task_id, &revision, replaces.as_deref())
+        })
+        .await
+    }
+
+    /// By name.
+    pub async fn address_books(&self) -> Result<Vec<ItemList>> {
+        self.read(|fake| fake.address_books(), |_| Err(not_yet()))
+            .await
+    }
+
+    /// By family name, then by given name. `search` looks in names, companies, phone numbers, email
+    /// addresses and labels; an empty one finds all.
+    pub async fn contacts(&self, search: String) -> Result<Vec<ContactEntry>> {
+        self.read(move |fake| fake.contacts(&search), |_| Err(not_yet()))
+            .await
+    }
+
+    pub async fn contact_details(&self, contact_id: String) -> Result<ContactDetails> {
+        self.read(
+            move |fake| fake.contact_details(&contact_id),
+            |_| Err(not_yet()),
+        )
+        .await
+    }
+
+    /// `None` without a photo, and for one that is only linked.
+    pub async fn contact_photo(&self, contact_id: String) -> Result<Option<Vec<u8>>> {
+        self.read(
+            move |fake| fake.contact_photo(&contact_id),
+            |_| Err(not_yet()),
+        )
+        .await
+    }
+
+    /// `InvalidInput` without any name and company.
+    pub async fn create_contact(
+        &self,
+        draft: ContactDraft,
+        photo: PhotoEdit,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save_in_fake(CONTACT_CHANGES, move |fake| {
+            fake.create_contact(draft, photo, replaces.as_deref())
+        })
+        .await
+    }
+
+    /// What the draft does not show stays in the card. `Unsupported` for moving a contact to another
+    /// address book.
+    pub async fn update_contact(
+        &self,
+        contact_id: String,
+        revision: String,
+        draft: ContactDraft,
+        photo: PhotoEdit,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save_in_fake(CONTACT_CHANGES, move |fake| {
+            fake.update_contact(&contact_id, &revision, draft, photo, replaces.as_deref())
+        })
+        .await
+    }
+
+    pub async fn set_contact_favorite(
+        &self,
+        contact_id: String,
+        revision: String,
+        favorite: bool,
+    ) -> Result<SaveResult> {
+        self.save_in_fake(CONTACT_CHANGES, move |fake| {
+            fake.set_contact_favorite(&contact_id, &revision, favorite)
+        })
+        .await
+    }
+
+    pub async fn delete_contact(
+        &self,
+        contact_id: String,
+        revision: String,
+        replaces: Option<String>,
+    ) -> Result<SaveResult> {
+        self.save_in_fake(CONTACT_CHANGES, move |fake| {
+            fake.delete_contact(&contact_id, &revision, replaces.as_deref())
+        })
+        .await
+    }
+
+    /// The changes that the server has not confirmed or not taken, oldest first. An entry stays until
+    /// nothing is left to do for it, see `WaitingChange::change_id`.
+    ///
+    /// For now the real core has only changes that got no answer, and forgets them when the app is
+    /// closed. A sync finds out whether one was saved, but only `retry_change` sends it again.
+    pub async fn waiting_changes(&self) -> Result<Vec<WaitingChange>> {
+        self.read(
+            |fake| fake.waiting_changes(),
+            |view| Ok(view.waiting_changes()),
+        )
+        .await
+    }
+
+    /// Finds out whether the server has the change and sends it, and what it is based on, if not.
+    /// Without a connection the answer is `Waiting`. A conflict stays a conflict: open the current
+    /// version and save with `replaces`. After any answer but `Saved` the entry stays.
+    pub async fn retry_change(&self, change_id: String) -> Result<SaveResult> {
+        self.save(EVENT_CHANGES, move |account| match account {
+            Account::Fake(account) => account.retry_change(&change_id),
+            Account::Real(account) => account.retry_change(&change_id),
+        })
+        .await
+    }
+
+    /// Forgets one of the `waiting_changes` and its draft, once the user no longer needs them. It
+    /// changes nothing on the server. `WaitingChanges` if other waiting changes are based on it; then
+    /// nothing is removed. Entries based on one that had failed become a `Conflict`.
+    pub async fn discard_change(&self, change_id: String) -> Result<()> {
         self.run(move |worker| {
             match &mut worker.account {
-                Account::Fake(account) => account.dismiss_save(&save_id)?,
-                Account::Real(account) => account.dismiss_save(&save_id)?,
+                Account::Fake(account) => account.discard_change(&change_id)?,
+                Account::Real(account) => account.discard_change(&change_id)?,
             }
-            worker.changed(&[CoreChange::Sync]);
+            worker.changed(EVENT_CHANGES);
             Ok(())
         })
         .await
@@ -461,62 +663,34 @@ impl CoreClient {
         answer.await.map_err(|_| stopped())?
     }
 
+    async fn save_in_fake(
+        &self,
+        changes: &'static [CoreChange],
+        change: impl FnOnce(&mut FakeAccount) -> Result<SaveResult> + Send + 'static,
+    ) -> Result<SaveResult> {
+        self.save(changes, move |account| match account {
+            Account::Fake(account) => change(account),
+            Account::Real(_) => Err(not_yet()),
+        })
+        .await
+    }
+
     async fn save(
         &self,
+        changes: &'static [CoreChange],
         change: impl FnOnce(&mut Account) -> Result<SaveResult> + Send + 'static,
     ) -> Result<SaveResult> {
         self.run(move |worker| {
             let result = change(&mut worker.account);
             let is_fake = matches!(worker.account, Account::Fake(_));
             if result.is_ok() {
-                worker.changed(EVENT_CHANGES);
+                worker.changed(changes);
             } else if is_fake && result == Err(CoreError::SessionEnded) {
                 worker.changed(ACCOUNT_CHANGES);
             }
             result
         })
         .await
-    }
-}
-
-impl Account {
-    fn create_event(&mut self, draft: EventDraft) -> Result<SaveResult> {
-        match self {
-            Self::Fake(account) => account.create_event(draft),
-            Self::Real(account) => account.create_event(&draft),
-        }
-    }
-
-    fn update_event(
-        &mut self,
-        occurrence_id: &str,
-        revision: &str,
-        draft: EventDraft,
-        scope: EditScope,
-    ) -> Result<SaveResult> {
-        match self {
-            Self::Fake(account) => account.update_event(occurrence_id, revision, draft, scope),
-            Self::Real(account) => account.update_event(occurrence_id, revision, &draft, scope),
-        }
-    }
-
-    fn delete_event(
-        &mut self,
-        occurrence_id: &str,
-        revision: &str,
-        scope: EditScope,
-    ) -> Result<SaveResult> {
-        match self {
-            Self::Fake(account) => account.delete_event(occurrence_id, revision, scope),
-            Self::Real(account) => account.delete_event(occurrence_id, revision, scope),
-        }
-    }
-
-    fn retry_save(&mut self, save_id: &str) -> Result<SaveResult> {
-        match self {
-            Self::Fake(account) => account.retry_save(save_id),
-            Self::Real(account) => account.retry_save(save_id),
-        }
     }
 }
 
@@ -599,6 +773,12 @@ fn tell(listener: &Listener, changes: &Receiver<CoreChange>) {
 /// the standard error output and has only lengths and places in the code.
 fn contained<T>(work: impl FnOnce() -> T) -> Option<T> {
     catch_unwind(AssertUnwindSafe(work)).ok()
+}
+
+fn not_yet() -> CoreError {
+    CoreError::Unsupported {
+        detail: "tasks and contacts are not there yet".to_owned(),
+    }
 }
 
 fn stopped() -> CoreError {

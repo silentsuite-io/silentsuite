@@ -24,7 +24,7 @@ pub(crate) struct FakeAccount {
     signing_in: Option<SessionState>,
     calendars: Vec<Calendar>,
     events: BTreeMap<u32, FakeEvent>,
-    unconfirmed: BTreeMap<String, (Pending, UnconfirmedSave)>,
+    unconfirmed: BTreeMap<String, (Pending, WaitingChange)>,
     later: Vec<(Instant, Later)>,
     next_id: u32,
 }
@@ -58,6 +58,7 @@ impl FakeAccount {
                 phase: SyncPhase::Idle,
                 last_synced: None,
                 waiting_changes: 0,
+                copy_state: OfflineCopy::Kept,
             },
             today: date(today)?,
             signing_in: None,
@@ -129,6 +130,7 @@ impl FakeAccount {
             phase: SyncPhase::Idle,
             last_synced: None,
             waiting_changes: 0,
+            copy_state: OfflineCopy::Kept,
         };
         Ok(())
     }
@@ -145,8 +147,8 @@ impl FakeAccount {
             return &[];
         };
         match self.later.swap_remove(index).1 {
-            Later::Found(save_id) => {
-                let Some((pending, _)) = self.unconfirmed.remove(&save_id) else {
+            Later::Found(change_id) => {
+                let Some((pending, _)) = self.unconfirmed.remove(&change_id) else {
                     return &[];
                 };
                 self.store(pending);
@@ -216,6 +218,7 @@ impl FakeAccount {
                     location: draft.location,
                     span,
                     repeats: event.draft.repeat != RepeatRule::Never,
+                    waiting: false,
                 });
             }
         }
@@ -236,27 +239,25 @@ impl FakeAccount {
         })
     }
 
-    pub(crate) fn create_event(&mut self, draft: EventDraft) -> Result<SaveResult> {
+    pub(crate) fn create_event(
+        &mut self,
+        draft: EventDraft,
+        _: Option<&str>,
+    ) -> Result<SaveResult> {
         self.check_writable(&draft.calendar_id)?;
         check(&draft)?;
         if draft.repeat == RepeatRule::Custom {
             return Err(invalid("a new event cannot have a custom repeat rule"));
         }
-        check_end(&draft.repeat, civil(start_day(&draft.span)?))?;
         let id = self.next_id;
         self.next_id += 1;
-        let change = UnconfirmedSave {
-            save_id: String::new(),
-            title: draft.title.clone(),
-            draft: Some(draft.clone()),
-            occurrence_id: None,
-            scope: EditScope::AllOccurrences,
-        };
+        let change = shown(None, EditScope::AllOccurrences, Some(draft.clone()), "");
         let event = FakeEvent {
             revision: 1,
             draft,
             changed: BTreeMap::new(),
         };
+        event.check_takes_place()?;
         self.write(change, (id, Some(event)))
     }
 
@@ -266,6 +267,7 @@ impl FakeAccount {
         revision: &str,
         draft: EventDraft,
         scope: EditScope,
+        _: Option<&str>,
     ) -> Result<SaveResult> {
         let (id, day) = self.find_writable(occurrence_id)?;
         self.check_writable(&draft.calendar_id)?;
@@ -275,13 +277,7 @@ impl FakeAccount {
             return Ok(SaveResult::Conflict);
         }
         let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
-        let change = UnconfirmedSave {
-            save_id: String::new(),
-            title: draft.title.clone(),
-            draft: Some(draft.clone()),
-            occurrence_id: Some(occurrence_id.to_owned()),
-            scope,
-        };
+        let change = shown(Some(occurrence_id), scope, Some(draft.clone()), "");
         let repeats = event.draft.repeat != RepeatRule::Never;
         if repeats && scope == EditScope::ThisOccurrence {
             if draft.repeat != opened.repeat || draft.calendar_id != opened.calendar_id {
@@ -300,7 +296,6 @@ impl FakeAccount {
                 });
             };
             let first = add_days(start_day(&event.draft.span)?, moved)?;
-            check_end(&repeat, civil(first))?;
             let offset = days_between(start_day(&draft.span)?, first);
             event.draft = EventDraft {
                 span: move_span(&draft.span, offset)?,
@@ -312,6 +307,7 @@ impl FakeAccount {
                 .into_iter()
                 .map(|(day, draft)| Ok((add_days(day, moved)?, draft)))
                 .collect::<Result<_>>()?;
+            event.check_takes_place()?;
         }
         event.revision += 1;
         self.write(change, (id, Some(event)))
@@ -322,19 +318,14 @@ impl FakeAccount {
         occurrence_id: &str,
         revision: &str,
         scope: EditScope,
+        _: Option<&str>,
     ) -> Result<SaveResult> {
         let (id, day) = self.find_writable(occurrence_id)?;
         let mut event = self.events[&id].clone();
         if event.revision.to_string() != revision {
             return Ok(SaveResult::Conflict);
         }
-        let change = UnconfirmedSave {
-            save_id: String::new(),
-            title: event.draft.title.clone(),
-            draft: None,
-            occurrence_id: Some(occurrence_id.to_owned()),
-            scope,
-        };
+        let change = shown(Some(occurrence_id), scope, None, &event.draft.title);
         let repeats = event.draft.repeat != RepeatRule::Never;
         let left = if repeats && scope == EditScope::ThisOccurrence {
             event.changed.insert(day, None);
@@ -346,32 +337,30 @@ impl FakeAccount {
         self.write(change, (id, left))
     }
 
-    pub(crate) fn retry_save(&mut self, save_id: &str) -> Result<SaveResult> {
+    pub(crate) fn retry_change(&mut self, change_id: &str) -> Result<SaveResult> {
         self.require_account()?;
-        let (pending, change) = self.unconfirmed.get(save_id).ok_or(CoreError::NotFound)?;
+        let (pending, change) = self.unconfirmed.get(change_id).ok_or(CoreError::NotFound)?;
         self.require_access()?;
         if change.title == "unconfirmed conflict" {
             return Ok(SaveResult::Conflict);
         }
         let pending = pending.clone();
-        self.dismiss_save(save_id)?;
+        self.discard_change(change_id)?;
         self.store(pending);
         Ok(SaveResult::Saved)
     }
 
-    pub(crate) fn dismiss_save(&mut self, save_id: &str) -> Result<()> {
+    pub(crate) fn discard_change(&mut self, change_id: &str) -> Result<()> {
         self.unconfirmed
-            .remove(save_id)
+            .remove(change_id)
             .ok_or(CoreError::NotFound)?;
         self.sync.waiting_changes -= 1;
         Ok(())
     }
 
-    pub(crate) fn unconfirmed_saves(&self) -> Vec<UnconfirmedSave> {
-        self.unconfirmed
-            .values()
-            .map(|(_, shown)| shown.clone())
-            .collect()
+    pub(crate) fn waiting_changes(&self) -> Result<Vec<WaitingChange>> {
+        let shown = self.unconfirmed.values().map(|(_, shown)| shown.clone());
+        Ok(shown.collect())
     }
 
     /// In the order of the real core. The state stays as it was if this fails.
@@ -424,9 +413,18 @@ impl FakeAccount {
         }
     }
 
-    fn write(&mut self, mut change: UnconfirmedSave, pending: Pending) -> Result<SaveResult> {
+    fn write(&mut self, mut change: WaitingChange, pending: Pending) -> Result<SaveResult> {
+        let WaitingContent::ForEvent {
+            occurrence_id,
+            draft,
+            ..
+        } = &change.content
+        else {
+            return Err(invalid("not an event"));
+        };
+        let is_known_event = occurrence_id.is_some();
         // Deleting always works.
-        let title = change.draft.as_ref().map(|draft| draft.title.clone());
+        let title = draft.as_ref().map(|draft| draft.title.clone());
         let title = title.unwrap_or_default();
         Ok(match title.as_str() {
             "ended" => {
@@ -436,7 +434,7 @@ impl FakeAccount {
             "conflict" => {
                 let changed = Later::Changed(pending.0);
                 let is_known = self.later.iter().any(|(_, later)| *later == changed);
-                if change.occurrence_id.is_some() && !is_known {
+                if is_known_event && !is_known {
                     self.later.push((Instant::now() + CHANGED_AFTER, changed));
                 }
                 SaveResult::Conflict
@@ -446,16 +444,17 @@ impl FakeAccount {
                 detail: "refused by the fake".to_owned(),
             },
             "unconfirmed" | "unconfirmed conflict" | "unconfirmed found" => {
-                let save_id = format!("save-{}", self.next_id);
+                let change_id = format!("change-{}", self.next_id);
                 self.next_id += 1;
-                change.save_id.clone_from(&save_id);
-                self.unconfirmed.insert(save_id.clone(), (pending, change));
+                change.change_id.clone_from(&change_id);
+                self.unconfirmed
+                    .insert(change_id.clone(), (pending, change));
                 self.sync.waiting_changes += 1;
                 if title == "unconfirmed found" {
-                    let found = Later::Found(save_id.clone());
+                    let found = Later::Found(change_id.clone());
                     self.later.push((Instant::now() + FOUND_AFTER, found));
                 }
-                SaveResult::Unconfirmed { save_id }
+                SaveResult::Waiting { change_id }
             }
             _ => {
                 self.store(pending);
@@ -639,6 +638,69 @@ impl FakeAccount {
     }
 }
 
+/// Tasks and contacts, for the names only.
+impl FakeAccount {
+    pub(crate) fn task_lists(&self) -> Result<Vec<ItemList>> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn tasks(&self, _: CivilDate, _: &str) -> Result<Vec<TaskEntry>> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn task_details(&self, _: &str) -> Result<TaskDetails> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn address_books(&self) -> Result<Vec<ItemList>> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn contacts(&self, _: &str) -> Result<Vec<ContactEntry>> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn contact_details(&self, _: &str) -> Result<ContactDetails> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn contact_photo(&self, _: &str) -> Result<Option<Vec<u8>>> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn create_task(&mut self, _: TaskDraft, _: Option<&str>) -> Result<SaveResult> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn update_task(&mut self, _: &str, _: &str, _: TaskDraft, _: Option<&str>) -> Result<SaveResult> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn set_task_done(&mut self, _: &str, _: &str, _: bool) -> Result<SaveResult> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn delete_task(&mut self, _: &str, _: &str, _: Option<&str>) -> Result<SaveResult> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn create_contact(&mut self, _: ContactDraft, _: PhotoEdit, _: Option<&str>) -> Result<SaveResult> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn update_contact(&mut self, _: &str, _: &str, _: ContactDraft, _: PhotoEdit, _: Option<&str>) -> Result<SaveResult> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn set_contact_favorite(&mut self, _: &str, _: &str, _: bool) -> Result<SaveResult> {
+        Err(crate::not_yet())
+    }
+
+    pub(crate) fn delete_contact(&mut self, _: &str, _: &str, _: Option<&str>) -> Result<SaveResult> {
+        Err(crate::not_yet())
+    }
+}
+
 impl FakeEvent {
     /// The occurrence the rule puts on `day`, with its own changes.
     fn occurrence(&self, day: Date) -> Result<Option<EventDraft>> {
@@ -679,6 +741,17 @@ impl FakeEvent {
             }
         }
         Ok(touching)
+    }
+
+    /// A series that never takes place could be neither seen nor deleted.
+    fn check_takes_place(&self) -> Result<()> {
+        // With weekdays the first one can be 999 weeks away.
+        let end = add_days(start_day(&self.draft.span)?, 7 * 1000)?;
+        let deleted = |day: &Date| matches!(self.changed.get(day), Some(None));
+        if self.rule_days(end)?.iter().all(deleted) {
+            return Err(invalid("the event never takes place"));
+        }
+        Ok(())
     }
 
     /// The days the rule puts an occurrence on, up to `until`.
@@ -753,6 +826,29 @@ impl FakeEvent {
             }
         }
         Ok(days)
+    }
+}
+
+/// Without a draft it is a deletion of `title`.
+fn shown(
+    occurrence_id: Option<&str>,
+    scope: EditScope,
+    draft: Option<EventDraft>,
+    title: &str,
+) -> WaitingChange {
+    WaitingChange {
+        change_id: String::new(),
+        state: WaitingState::Waiting,
+        stored: true,
+        title: draft
+            .as_ref()
+            .map_or(title, |draft| draft.title.as_str())
+            .to_owned(),
+        content: WaitingContent::ForEvent {
+            occurrence_id: occurrence_id.map(str::to_owned),
+            scope,
+            draft,
+        },
     }
 }
 
