@@ -20,6 +20,7 @@ process.env.ETEBASE_MFA_ENCRYPTION_KEY = randomBytes(32).toString('base64url')
 process.env.ETEBASE_MFA_ENROLLMENT_ENABLED = 'true'
 
 const fixtures = await startFixtures({ work, ca, python })
+process.once('SIGUSR2', () => fixtures.stop())
 try {
   const tests = spawn(command, commandArguments, {
     stdio: 'inherit',
@@ -30,6 +31,8 @@ try {
       SSL_CERT_FILE: authority,
       SS_FIXTURE_SERVER: SYNC_A,
       SS_FIXTURE_WORK: work,
+      // SIGUSR2 to this process stops the server.
+      SS_FIXTURE_RUNNER: String(process.pid),
       SS_FIXTURE_USER: 'linux-app@example.test',
       SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
     },

@@ -11,16 +11,20 @@ import datetime
 import json
 import os
 import pathlib
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
+import urllib.parse
 
 import gi
 
 gi.require_version('Atspi', '2.0')
-from gi.repository import Atspi, GLib  # noqa: E402
+from gi.repository import Atspi, Gio, GLib  # noqa: E402
 
 BINARY = os.path.abspath(sys.argv[1])
 SCREENSHOTS = pathlib.Path(sys.argv[2])
@@ -43,6 +47,44 @@ def walk(node):
         if child is not None and has(child, Atspi.StateType.SHOWING):
             yield child
             yield from walk(child)
+
+
+class Keyring:
+    """The Secret Service of the test's desktop session, which a test can lock or take away."""
+    NAME = 'org.freedesktop.secrets'
+
+    def __init__(self):
+        self.data = tempfile.mkdtemp()
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+    def start(self):
+        """Unlocks it with a password, as signing in to the computer does. It goes with the message bus."""
+        subprocess.run(['gnome-keyring-daemon', '--unlock', '--components=secrets'], input='made-up', text=True,
+                       env={**os.environ, 'XDG_DATA_HOME': self.data}, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def break_down(self):
+        """Leaves something in its place that answers every call with an error."""
+        subprocess.run(['pkill', '-f', '^gnome-keyring-daemon'], check=True)
+        do_not_queue, is_owner = 4, 1
+        for _ in range(100):
+            if self.ask_the_bus('RequestName', GLib.Variant('(su)', (self.NAME, do_not_queue))) == is_owner:
+                return
+            time.sleep(0.1)
+        raise TimeoutError('the keyring does not end')
+
+    def mend(self):
+        self.ask_the_bus('ReleaseName', GLib.Variant('(s)', (self.NAME,)))
+        self.start()
+
+    def lock(self):
+        login = '/org/freedesktop/secrets/collection/login'
+        self.bus.call_sync(self.NAME, '/org/freedesktop/secrets', 'org.freedesktop.Secret.Service', 'Lock',
+                           GLib.Variant('(ao)', ([login],)), None, Gio.DBusCallFlags.NONE, -1)
+
+    def ask_the_bus(self, method, arguments):
+        return self.bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus',
+                                  method, arguments, None, Gio.DBusCallFlags.NONE, -1).unpack()[0]
 
 
 class AppTestCase(unittest.TestCase):
@@ -538,12 +580,7 @@ class RealTests(AppTestCase):
         self.other_client('add', self.event('First', 10))
 
         self.launch()
-        self.wait(lambda: self.field('Email or Username'), 'no sign-in', 30)
-        self.press('Own Server')
-        self.type(os.environ['SS_FIXTURE_SERVER'], 'Address (https://)')
-        self.type(os.environ['SS_FIXTURE_USER'], 'Email or Username')
-        self.type('not-the-password', 'Password')
-        self.press('Sign In')
+        self.sign_in('not-the-password')
         self.see_text('Wrong email')
         self.type(password, 'Password')
         self.press('Sign In')
@@ -601,6 +638,75 @@ class RealTests(AppTestCase):
         self.start_again()
         self.wait(lambda: self.field('Email or Username'), 'still signed in', 30)
 
+    @unittest.skipUnless('SS_FIXTURE_SERVER' in os.environ, 'run.mjs starts the server')
+    def test_store_that_fails(self):
+        """The keyring is gone, or locked. This stops the server, so it has to be the last test."""
+        user = unittest.mock.patch.dict(os.environ, SS_FIXTURE_USER='linux-keyring@example.test')
+        user.start()
+        self.addCleanup(user.stop)
+        password = os.environ['SS_FIXTURE_PASSWORD']
+        self.other_client('signup')
+        self.other_client('add', self.event('First', 10))
+        self.launch()
+        self.sign_in(password)
+        self.see('First,', timeout=30)
+
+        # The stored session cannot be read, and a new one cannot be stored.
+        KEYRING.break_down()
+        self.start_again()
+        self.sign_in(password)
+        self.see('Your session could not be stored', timeout=30)
+        self.screenshot('session-not-stored')
+        self.press('OK')
+        self.see('First,', timeout=30)
+        # It cannot be deleted either, but the server ends it.
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out', 30)
+
+        # What was stored before is still there.
+        KEYRING.mend()
+        self.start_again()
+        self.see('First,', timeout=30)
+        self.assertFalse(self.field('Email or Username'))
+
+        # Now the keyring stays locked, and the server cannot end the session.
+        KEYRING.lock()
+        self.stop_the_server()
+        self.sign_out()
+        self.wait(self.keyring_question, 'nobody asks to unlock the keyring', 30)
+        self.screenshot('keyring-locked')
+        key('Escape')
+        self.see('You are still signed in', timeout=30)
+        self.screenshot('still-signed-in')
+        self.press('OK')
+        self.see('First,')
+
+    def sign_in(self, password):
+        self.wait(lambda: self.field('Email or Username'), 'no sign-in', 30)
+        self.press('Own Server')
+        self.type(os.environ['SS_FIXTURE_SERVER'], 'Address (https://)')
+        self.type(os.environ['SS_FIXTURE_USER'], 'Email or Username')
+        self.type(password, 'Password')
+        self.press('Sign In')
+
+    def stop_the_server(self):
+        server = urllib.parse.urlsplit(os.environ['SS_FIXTURE_SERVER'])
+
+        def is_down():
+            try:
+                socket.create_connection((server.hostname, server.port), 1).close()
+            except OSError:
+                return True
+            return False
+        os.kill(int(os.environ['SS_FIXTURE_RUNNER']), signal.SIGUSR2)
+        self.wait(is_down, 'the server does not stop', 30)
+
+    @staticmethod
+    def keyring_question():
+        """The desktop asks this, not the app."""
+        return subprocess.run(['xdotool', 'search', '--onlyvisible', '--class', 'gcr-prompter'],
+                              stdout=subprocess.PIPE, check=False).stdout
+
     @staticmethod
     def other_client(command, text=''):
         return subprocess.run(['node', SECOND_CLIENT, command], input=text, text=True, check=True,
@@ -617,11 +723,8 @@ class RealTests(AppTestCase):
 if __name__ == '__main__':
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     Atspi.init()
-    # An empty keyring, unlocked with a password as at the start of a desktop session. It goes with
-    # the message bus.
-    subprocess.run(['gnome-keyring-daemon', '--unlock', '--components=secrets'], input='made-up', text=True,
-                   env={**os.environ, 'XDG_DATA_HOME': tempfile.mkdtemp()}, check=True,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    KEYRING = Keyring()
+    KEYRING.start()
     window_manager = subprocess.Popen(['openbox'])
     try:
         unittest.main(argv=sys.argv[:1], verbosity=2)

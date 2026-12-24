@@ -7,8 +7,8 @@ use std::time::UNIX_EPOCH;
 use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
-    AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SessionState, SyncPhase,
-    SyncStatus, UnconfirmedSave,
+    AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SessionState, SyncPhase, SyncStatus,
+    UnconfirmedSave,
 };
 
 use crate::agenda::AgendaView;
