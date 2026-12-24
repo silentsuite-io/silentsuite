@@ -297,6 +297,27 @@ describe('EventDialog edit calendar selection', () => {
     expect(screen.getByLabelText('End date')).toHaveValue(allDay ? '2026/06/10' : '2026/06/11')
   })
 
+  it.each([
+    ['later the same day', '2026-06-01T10:00:00Z', '14:00', '2026/06/01', '15:00'],
+    ['across midnight', '2026-06-01T10:00:00Z', '23:30', '2026/06/02', '00:30'],
+    ['on an event that spans days', '2026-06-03T10:00:00Z', '08:00', '2026/06/03', '09:00'],
+  ])('keeps the length when the start time moves %s', (_, end, typed, endDate, endTime) => {
+    mocks.preferences.dateFormat = 'YYYY/MM/DD'
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent({ endDate: new Date(end) })} onClose={mocks.onClose} />)
+    const start = screen.getByLabelText('Start time')
+    // Every keystroke that already reads as a time moves the end too, so type the value one key at a time.
+    for (let i = 1; i <= typed.length; i += 1) fireEvent.change(start, { target: { value: typed.slice(0, i) } })
+    expect(screen.getByLabelText('End date')).toHaveValue(endDate)
+    expect(screen.getByLabelText('End time')).toHaveValue(endTime)
+  })
+
+  it('ends an event 30 minutes after a new start time when the typed end was not after the start', () => {
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByLabelText('End time'), { target: { value: '08:00' } })
+    fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '11:00' } })
+    expect(screen.getByLabelText('End time')).toHaveValue('11:30')
+  })
+
   it('normalizes typed preference-formatted dates on blur and saves ISO-backed dates', async () => {
     mocks.preferences.dateFormat = 'YYYY/MM/DD'
 

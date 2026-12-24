@@ -727,6 +727,34 @@ describe('CollectionListItem focus after a rename', () => {
     expect(fireEvent.keyDown(actions(), { key: 'Enter' })).toBe(true)
   })
 
+  it('ignores the auto-repeat of the Enter that opened the menu, in the menu and in the rename field', async () => {
+    const { onRename, field } = startRename()
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    expect(fireEvent.keyDown(field, { key: 'Enter', repeat: true })).toBe(false)
+    expect(field).toBeInTheDocument()
+    fireEvent.keyDown(field, { key: 'Escape' })
+
+    fireEvent.click(actions())
+    const rename = screen.getByRole('menuitem', { name: 'Rename' })
+    expect(fireEvent.keyDown(rename, { key: 'Enter', repeat: true })).toBe(false)
+    expect(fireEvent.keyDown(rename, { key: 'Enter' })).toBe(true)
+    expect(onRename).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['isComposing', { isComposing: true }],
+    ['keyCode 229, as Safari sends it', { keyCode: 229 }],
+  ])('leaves Enter and Escape to an input method that is composing (%s)', async (_name, composing) => {
+    const { onRename, field } = startRename()
+    await waitFor(() => expect(document.activeElement).toBe(field))
+    fireEvent.change(field, { target: { value: 'Wor' } })
+    expect(fireEvent.keyDown(field, { key: 'Enter', ...composing })).toBe(true)
+    expect(fireEvent.keyDown(field, { key: 'Escape', ...composing })).toBe(true)
+    expect(field).toBeInTheDocument()
+    expect(field).toHaveValue('Wor')
+    expect(onRename).not.toHaveBeenCalled()
+  })
+
   it('returns focus to the actions button after Enter with no change', async () => {
     const { onRename, field } = startRename()
     await waitFor(() => expect(document.activeElement).toBe(field))

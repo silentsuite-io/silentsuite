@@ -162,6 +162,31 @@ function isSameWrite(stored: unknown, seen: WrappedSession | string): boolean {
 }
 
 /**
+ * The stored write a later sign-in replaced but could neither overwrite nor delete, because IndexedDB
+ * failed for both. A self-hosted copy names no owner, so without this a reload could open the previous
+ * account. It names that one write only: a save made since, in any tab, is another write.
+ */
+const REPLACED_SESSION_KEY = 'silentsuite-replaced-session'
+
+/** A write by its IV. No save writes a plain copy any more, so one name serves for those. */
+function writeName(seen: WrappedSession | string): string {
+  return typeof seen === 'string' ? 'plain' : Array.from(seen.iv).join('.')
+}
+
+function markSessionReplaced(seen: WrappedSession | string): void {
+  try { localStorage.setItem(REPLACED_SESSION_KEY, writeName(seen)) } catch { /* the copy stays readable, as before */ }
+}
+
+function isReplacedSession(record: unknown): boolean {
+  if (typeof record !== 'string' && !isWrappedSession(record)) return false
+  try {
+    return localStorage.getItem(REPLACED_SESSION_KEY) === writeName(record)
+  } catch {
+    return false
+  }
+}
+
+/**
  * Changes to the durable session (writes, rewrites, removals, clear) run one
  * at a time in call order: wrapping is asynchronous, so without this a logout
  * could commit before a save issued earlier. Reads wait for the changes issued
@@ -471,9 +496,9 @@ function deleteStoredSession(store: IDBObjectStore): void {
 /**
  * Delete the durable session (with owner and key) only while it is still the
  * write `seen` and, when `generation` is given, no logout happened anywhere
- * since it was read (checked inside the transaction).
+ * since it was read (checked inside the transaction). False when storage failed.
  */
-async function removeStoredSessionIfSame(seen: WrappedSession | string, current?: () => boolean): Promise<void> {
+async function removeStoredSessionIfSame(seen: WrappedSession | string, current?: () => boolean): Promise<boolean> {
   try {
     await withCommittedStore((store) => {
       const req = store.get(SESSION_KEY)
@@ -481,8 +506,9 @@ async function removeStoredSessionIfSame(seen: WrappedSession | string, current?
         if ((!current || current()) && isSameWrite(req.result, seen)) deleteStoredSession(store)
       }
     })
+    return true
   } catch {
-    // Ignore errors on removal
+    return false
   }
 }
 
@@ -528,15 +554,17 @@ function rewrapLegacySession(legacy: string, current: () => boolean): Promise<vo
  * next save overwrites it, logout removes it). A plain copy from an older
  * version is still accepted, and wrapped on the first read with a device scope.
  */
-async function readOwnedStoredSession(owner: string | null, rewrapLegacy: boolean): Promise<string | null> {
+async function readOwnedStoredSession(owner: string | null, deviceRead: boolean): Promise<string | null> {
   const current = captureSessionBoundary()
   if (!current()) return null
   try {
     const snapshot = await readStoredSessionSnapshot()
     if (!current() || snapshot.record === undefined) return null
     if (owner !== null && snapshot.owner !== owner) return null
+    // A stored-only read still reports it, so that a session end can remove it.
+    if (deviceRead && isReplacedSession(snapshot.record)) return null
     const value = await storedPlaintext(snapshot.record, snapshot.key)
-    if (current() && rewrapLegacy && typeof snapshot.record === 'string') await rewrapLegacySession(snapshot.record, current)
+    if (current() && deviceRead && typeof snapshot.record === 'string') await rewrapLegacySession(snapshot.record, current)
     return current() ? value : null
   } catch {
     return null
@@ -577,6 +605,7 @@ export async function secureGetSessionWithIdentity(): Promise<{ session: string;
     if (!current() || snapshot.record === undefined) return null
     const owner = getDeviceOwner()
     if (owner !== null && snapshot.owner !== owner) return null
+    if (isReplacedSession(snapshot.record)) return null
     const session = await storedPlaintext(snapshot.record, snapshot.key)
     if (!current() || !session) return null
     return { session, identity: isSessionIdentity(snapshot.identity) ? snapshot.identity : null }
@@ -616,8 +645,8 @@ export interface SecureSetOptions {
  * the operation began: that check runs inside the transaction, so a newer
  * sign-in saved by another tab after its logout is never overwritten. Returns
  * the stored record, or null if nothing was stored. When the save fails, the
- * copy it was meant to replace is deleted as well (best effort, and only while
- * it is still that copy). Never stores plaintext.
+ * copy it was meant to replace is deleted as well (only while it is still that
+ * copy), or no longer read when that fails too. Never stores plaintext.
  */
 function writeWrappedSession(value: string, owner: string | null, identity: SessionIdentity | null, current: () => boolean): Promise<WrappedSession | null> {
   return serialized(async () => {
@@ -647,7 +676,8 @@ function writeWrappedSession(value: string, owner: string | null, identity: Sess
       // Only the copy this save meant to replace, and only while no logout
       // happened since the save was submitted: a save another tab made
       // meanwhile, or after its logout, is kept.
-      if (typeof replaced === 'string' || isWrappedSession(replaced)) await removeStoredSessionIfSame(replaced, current)
+      if ((typeof replaced === 'string' || isWrappedSession(replaced))
+        && !await removeStoredSessionIfSame(replaced, current) && current()) markSessionReplaced(replaced)
       return null
     }
   })
@@ -799,35 +829,6 @@ export async function secureClear(current?: () => boolean): Promise<void> {
   } catch (error) {
     if (current) throw error
   }
-}
-
-/**
- * Clears secure storage as `secureClear` does, but only while the durable session is one `accept`
- * takes (its text; null when none is stored), and only while it is still that write in the
- * transaction that clears it. Resolves false, clearing nothing stored, when it is another session
- * or a stored copy cannot be opened; rejects when storage fails or `accept` throws.
- */
-export async function secureClearIfSession(accept: (session: string | null) => Promise<boolean>, current?: () => boolean): Promise<boolean> {
-  if (current && !current()) return false
-  removeTabSession()
-  setSessionScope(null)
-  return serialized(async () => {
-    const { record, key } = await readStoredSnapshotNow()
-    const session = record === undefined ? null : await storedPlaintext(record, key)
-    if ((record !== undefined && session === null) || !await accept(session)) return false
-    if (current && !current()) return false
-    let cleared = false
-    await withCommittedStore(store => withAccountStorageGuard(store, current, () => {
-      const req = store.get(SESSION_KEY)
-      req.onsuccess = () => {
-        if (record === undefined ? req.result !== undefined : !isSameWrite(req.result, record as WrappedSession | string)) return
-        revokeDeviceKeys(store)
-        store.clear()
-        cleared = true
-      }
-    }))
-    return cleared
-  })
 }
 
 /** Confirm raw credential and wrapping material absence after the read commits. */

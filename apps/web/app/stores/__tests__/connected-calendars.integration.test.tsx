@@ -11,8 +11,8 @@ import { resolve } from 'node:path'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import { EXTERNAL_CALDAV_TYPE, readReplicaRecord, type ReplicaEvent } from '@silentsuite/core'
 import { encodeReplicaFrame } from '../../../../../packages/core/src/etebase/external-caldav-client'
-import { bumpAccountEpoch } from '@/app/lib/account-epoch'
-import { ensureEncryptedEnvelope, openQueuePayload } from '@/app/lib/data-cache'
+import { bumpAccountEpoch, getAccountEpoch } from '@/app/lib/account-epoch'
+import { ensureEncryptedEnvelope, ensureFingerprint, openQueuePayload } from '@/app/lib/data-cache'
 import { clearAll, getAll, enqueue } from '@/app/lib/offline-queue'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useAuthStore } from '../use-auth-store'
@@ -47,7 +47,9 @@ beforeEach(async () => {
   resetConnectedCalendars()
   await clearAll()
   setOnline(false)
-  expect(await ensureEncryptedEnvelope()).toBe(true)
+  // As a signed-in start does: the cache and its key are this account's.
+  await ensureFingerprint(FINGERPRINT, getAccountEpoch())
+  expect(await ensureEncryptedEnvelope(getAccountEpoch(), FINGERPRINT)).toBe(true)
   invited = false
   server = new ReferenceServer(1)
   EtebaseRequest.default = async (url: string, options: unknown) => {

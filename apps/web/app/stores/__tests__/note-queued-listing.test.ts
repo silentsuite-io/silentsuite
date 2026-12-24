@@ -909,6 +909,61 @@ describe('the note store and a listing of the note a queued save was typed on', 
       expect(storedNote(item.uid)).toBe(back)
     })
 
+    it.each(['before', 'after'])('with the revision unknown, shows a row another device wrote over the second of two saves, listed %s the first is accepted', async (listed) => {
+      const { collection, item } = await queueTitleEdit({ queue: false, revisionKnown: false })
+      const saves = scriptSaves()
+      const first = await saves.start(item, SAVING_TITLE, typedOnSaved(item, false))
+      const second = await saves.start(item, SECOND_TITLE, typedOn(SAVING_TITLE))
+      // Both saves landed, then another device put the first text back.
+      const back = rowOf(collection, item, { revision: 'other-device-revision' })
+      if (listed === 'before') useNoteStore.getState().syncFromRemote([back])
+      expect(await first.end(accepted('accepted-revision', item.etag))).toBe(true)
+      if (listed === 'after') useNoteStore.getState().syncFromRemote([back])
+
+      expect(await second.end(accepted('second-revision', 'accepted-revision'))).toBe(true)
+
+      expect(storedNote(item.uid)).toBe(back)
+    })
+
+    it('with the revision unknown, ends on a row another device wrote over the first of two saves, listed before the second starts, once that one is refused', async () => {
+      const { collection, item } = await queueTitleEdit({ queue: false, revisionKnown: false })
+      const saves = scriptSaves()
+      const first = await saves.start(item, SAVING_TITLE, typedOnSaved(item, false))
+      const back = rowOf(collection, item, { revision: 'other-device-revision' })
+      useNoteStore.getState().syncFromRemote([back])
+      const second = await saves.start(item, SECOND_TITLE, typedOn(SAVING_TITLE))
+      expect(await first.end(accepted('accepted-revision', item.etag))).toBe(true)
+
+      expect(await second.end(refused)).toBe(false)
+
+      expect(storedNote(item.uid)).toBe(back)
+    })
+
+    it('with the revision unknown, keeps the second of two saves over a row read before the first one landed', async () => {
+      const { collection, item } = await queueTitleEdit({ queue: false, revisionKnown: false })
+      const saves = scriptSaves()
+      const first = await saves.start(item, SAVING_TITLE, typedOnSaved(item, false))
+      const second = await saves.start(item, SECOND_TITLE, typedOn(SAVING_TITLE))
+      expect(await first.end(accepted('accepted-revision', item.etag))).toBe(true)
+      useNoteStore.getState().syncFromRemote([rowOf(collection, item)])
+      expect(storedNote(item.uid)).toBe(second.record)
+
+      expect(await second.end(accepted('second-revision', 'accepted-revision'))).toBe(true)
+
+      expect(storedNote(item.uid)).toMatchObject({ title: SECOND_TITLE, revision: 'second-revision' })
+    })
+
+    it('with the revision unknown, shows the saved text, not a row listed while the save ran, once the server is found to hold that text already', async () => {
+      const { collection, item } = await queueTitleEdit({ queue: false, revisionKnown: false })
+      const save = await scriptSaves().start(item, SAVING_TITLE, typedOnSaved(item, false))
+      useNoteStore.getState().syncFromRemote([rowOf(collection, item)])
+
+      // Nothing was written over, so the save reports no revision for the row it was typed on.
+      expect(await save.end(accepted('accepted-revision', null))).toBe(true)
+
+      expect(storedNote(item.uid)).toMatchObject({ title: SAVING_TITLE, revision: 'accepted-revision' })
+    })
+
     it('shows the saved text, not an older row kept while an edit waited, once a save typed on that edit is accepted over it', async () => {
       const { collection, item } = await queueTitleEdit()
       const save = await scriptSaves().start(item, SAVING_TITLE, typedOn(QUEUED_TITLE))

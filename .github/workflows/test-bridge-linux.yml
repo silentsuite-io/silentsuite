@@ -7,11 +7,13 @@ on:
     paths:
       - 'bridge/**'
       - 'tests/fixtures/external-caldav/**'
+      - '.github/workflows/test-bridge-linux.yml'
   pull_request:
     branches: [main]
     paths:
       - 'bridge/**'
       - 'tests/fixtures/external-caldav/**'
+      - '.github/workflows/test-bridge-linux.yml'
 
 permissions:
   contents: read

@@ -830,6 +830,25 @@ const capsLockShift = Prec.high(
 )
 
 /**
+ * An Enter held since before the text had focus, as the one that left the title, adds no lines at the top of the
+ * note. Only the repeats of an Enter first pressed in the text do.
+ */
+function ignoreEnterHeldFromElsewhere(): Extension {
+  let pressedHere = false
+  return Prec.highest(EditorView.domEventHandlers({
+    keydown(event) {
+      if (event.key !== 'Enter') return false
+      if (!event.repeat) pressedHere = true
+      return !pressedHere
+    },
+    blur() {
+      pressedHere = false
+      return false
+    },
+  }))
+}
+
+/**
  * Chromium and WebKit keep one undo history for the whole page. When its
  * newest step is an edit of the text, Ctrl+Z pressed in another field, such as
  * the title, reaches the editor as a beforeinput event, and the history would
@@ -1173,6 +1192,7 @@ export function MarkdownEditor({
           search({ top: true }),
           quietFindFields,
           highlightSelectionMatches(),
+          ignoreEnterHeldFromElsewhere(),
           capsLockShift,
           historyOnlyWithFocus,
           refuseInputWithoutText((refused) => onRefusedInputRef.current?.(refused)),

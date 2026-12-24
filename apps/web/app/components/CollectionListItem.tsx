@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useId } from 'react'
 import { Eye, EyeOff, ListMinus, ListPlus, MoreHorizontal, Palette, Pencil, Plus, Star, Trash2 } from 'lucide-react'
 import { useTranslations } from 'next-intl'
+import { isCompositionKey } from '@/app/lib/composition-key'
 
 interface CollectionListItemProps {
   name: string
@@ -182,6 +183,8 @@ export function CollectionListItem({
   }, [name])
 
   const handleMenuKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
+    // The Enter that opened the menu may still be held; its repeats must not pick the first item.
+    if (event.key === 'Enter' && event.repeat) event.preventDefault()
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
     const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])
@@ -250,10 +253,13 @@ export function CollectionListItem({
             onChange={(event) => setDraftName(event.target.value)}
             onBlur={finishRename}
             onKeyDown={(event) => {
+              if (isCompositionKey(event)) return
               if (event.key === 'Enter') {
                 // Chromium and Firefox send the Enter keypress to whatever holds focus once keydown is
                 // done, so without this it would press the actions button the focus just moved to.
                 event.preventDefault()
+                // Still held from the menu item that opened the field.
+                if (event.repeat) return
                 restoreFocusAfterRename.current = true
                 finishRename()
               }

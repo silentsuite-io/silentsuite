@@ -312,6 +312,13 @@ describe('held note text in two tabs of one browser (#1113 D1)', () => {
     return C.notes.getHeldNoteDraft(id)?.draft.content ?? null
   }
 
+  /** What the tab counts, and whether closing it now would ask. */
+  async function expectOnlyInPage(tab: Tab, id: string) {
+    for (let i = 0; i < 50 && tab.notes.countNoteTextOnlyInPage() === 0; i++) await tasks()
+    expect(await beliefOf(tab)).toEqual({ pageOnlyNoteIds: [id], logOutCount: 1 })
+    expect(harness.leaveAsks()).toBe(true)
+  }
+
   describe('a tab never replaces or deletes the text another tab stored in the record', () => {
     it('Save as a copy in A copies A\'s text and keeps the record holding B\'s text, which a new tab reopens', async () => {
       const { account, collection, peerItem, id, A, B, heldB } = await twoTabsHoldText()
@@ -441,13 +448,6 @@ describe('held note text in two tabs of one browser (#1113 D1)', () => {
       await queue.clearAll(undefined, true)
       ended!.release()
       expect(await records()).toEqual([])
-    }
-
-    /** What the tab counts, and whether closing it now would ask. */
-    async function expectOnlyInPage(tab: Tab, id: string) {
-      for (let i = 0; i < 50 && tab.notes.countNoteTextOnlyInPage() === 0; i++) await tasks()
-      expect(await beliefOf(tab)).toEqual({ pageOnlyNoteIds: [id], logOutCount: 1 })
-      expect(harness.leaveAsks()).toBe(true)
     }
 
     it.each([
@@ -834,6 +834,74 @@ describe('held note text in two tabs of one browser (#1113 D1)', () => {
       await B.notes.reopenHeldNoteText()
       expect(B.notes.getHeldNoteDraft(id)).toBeUndefined()
       expect(await transactionsDuring(several)).toBe(0)
+    })
+
+    /** Another tab's Discard whose message never comes. */
+    async function discardUnheard() {
+      const [record] = await getAll(queueGuard())
+      expect(await casStub(record!.id, record!.rev, 'delete', queueGuard())).toBe(true)
+    }
+
+    it('a Discard whose message never came is found when the user returns before the text has reopened', async () => {
+      const { account, collection, peerItem, id, A } = await tabAHoldsText()
+      await A.close()
+      const B = await openTab(account, collection, peerItem)
+      const decrypt = crypto.subtle.decrypt.bind(crypto.subtle)
+      let discarded = false
+      vi.spyOn(crypto.subtle, 'decrypt').mockImplementation(async (params: any, key, data) => {
+        if (!discarded && params?.additionalData && new TextDecoder().decode(params.additionalData) === `${FINGERPRINT}|notes|${id}`) {
+          discarded = true
+          await discardUnheard()
+          await comeBack()
+        }
+        return decrypt(params, key, data)
+      })
+
+      await B.notes.reopenHeldNoteText()
+      expect(discarded).toBe(true)
+      await tasks()
+
+      await expectOnlyInPage(B, id)
+    })
+
+    it('a Discard whose message never came is found when the user returns before the text\'s first write has ended', async () => {
+      const { id, A } = await tabAHoldsText()
+      const held = A.notes.getHeldNoteDraft(id)!
+      A.notes.releaseHeldNoteDraft(id)
+      await A.notes.settleNoteTextForCount()
+      const write = A.etebase.writeHeldNoteRecord
+      vi.spyOn(A.etebase, 'writeHeldNoteRecord').mockImplementationOnce(async (...args) => {
+        const ref = await write(...args)
+        await discardUnheard()
+        await comeBack()
+        return ref
+      })
+
+      A.notes.holdNoteDraft(id, held)
+      await A.notes.settleNoteTextForCount()
+      await tasks()
+
+      await expectOnlyInPage(A, id)
+    })
+
+    it('a second return while the check of the first still runs starts one more check', async () => {
+      const { id, A } = await tabAHoldsText()
+      let end = () => {}
+      const mayEnd = new Promise<void>((resolve) => { end = resolve })
+      const stillKept = A.etebase.heldNoteTextStillKept
+      vi.spyOn(A.etebase, 'heldNoteTextStillKept').mockImplementationOnce(async (...args) => {
+        const kept = await stillKept(...args)
+        await mayEnd
+        return kept
+      })
+      await comeBack()
+      await discardUnheard()
+      await comeBack()
+      end()
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      await tasks()
+
+      await expectOnlyInPage(A, id)
     })
 
     it('text another tab stored over this tab\'s unseen, then sent by a Retry here, does not pass for this tab\'s', async () => {

@@ -281,3 +281,31 @@ describe('MarkdownEditor with the on-screen keyboard open', () => {
     expect(viewport.removeEventListener).toHaveBeenCalledWith('resize', added)
   })
 })
+
+describe('MarkdownEditor and a held Enter', () => {
+  const enter = (view: EditorView, repeat = false) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, repeat, bubbles: true, cancelable: true })
+    view.contentDOM.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('adds no lines for an Enter held since before the text had focus, as the one that left the title', () => {
+    const { view, unmount } = mount({ keyboard: false })
+    // Refused, so the browser adds none of its own either.
+    expect(enter(view, true)).toBe(true)
+    expect(view.state.doc.toString()).toBe('Hello')
+    unmount()
+  })
+
+  it('repeats an Enter pressed in the text, until the text loses focus', () => {
+    const { view, unmount } = mount({ keyboard: false })
+    enter(view)
+    enter(view, true)
+    expect(view.state.doc.toString()).toBe('\n\nHello')
+    view.contentDOM.blur()
+    view.contentDOM.focus()
+    enter(view, true)
+    expect(view.state.doc.toString()).toBe('\n\nHello')
+    unmount()
+  })
+})

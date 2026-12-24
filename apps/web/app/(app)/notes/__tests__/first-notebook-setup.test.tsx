@@ -6,6 +6,7 @@ import { getMessagesForLocale } from '@/i18n/messages'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
 import { useSyncStore } from '@/app/stores/use-sync-store'
 import { SUPPORTED_LOCALES, type AppLocale } from '@/i18n/locale'
+import { ensureFirstNotebook } from '@/app/lib/first-notebook'
 import { FirstNotebookSetup } from '../first-notebook-setup'
 
 const calls = vi.hoisted(() => ({ create: vi.fn(), canWrite: vi.fn(() => true), reconcile: vi.fn() }))
@@ -73,7 +74,8 @@ describe('first notebook name', () => {
     useEtebaseStore.setState({ collections: { calendar: [], tasks: [], contacts: [], notes: [{ uid: 'existing' }], preferences: [] } })
     const fingerprint = useEtebaseStore.getState().accountFingerprint as string
     renderWithIntl(<FirstNotebookSetup fingerprint={fingerprint} />, { locale: 'de' })
-    await Promise.resolve()
+    // A second call shares an attempt that is still running, so this waits until setup is done.
+    await act(async () => expect(await ensureFirstNotebook(fingerprint, false, 'Personal Notes')).toBe('ready'))
     expect(calls.create).not.toHaveBeenCalled()
   })
 

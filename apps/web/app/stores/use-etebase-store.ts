@@ -1,6 +1,7 @@
 'use client'
 
 import { collectionPaused, currentUsage, FREE_NOTES, ownNotes, restoreFreeChoices } from '@/app/lib/hosted-plan'
+import { unnamedNotebookName } from '@/app/lib/unnamed-notebook'
 import { useAuthStore } from '@/app/stores/use-auth-store'
 import { getSessionScope, readTabSessionOwner } from '@/app/lib/session-scope'
 import { isConnectedId } from '@/app/lib/connected-calendar-id'
@@ -41,6 +42,7 @@ import {
   isLegacyEntry,
   isOfflineError,
   isQueueStorageFailure,
+  generateId as generateQueueRecordId,
   readOutstanding,
   queueTaskEdit,
   taskEditBinding,
@@ -53,6 +55,7 @@ import {
   type OfflineQueueAccountGuard,
   type QueueEntry,
   type ReplayCheckpoint,
+  OfflineQueueRefusedError,
   ReplayNotConfirmedError,
 } from '@/app/lib/offline-queue'
 import type { OfflineResume } from '@/app/lib/offline-resume'
@@ -941,6 +944,8 @@ export interface HeldNoteRecordRef {
    * later writes of text typed on that same queued text keep them too.
    */
   queued?: { digest: string } & Pick<SealedNotePayload, 'base' | 'prior'>
+  /** Set while this page inserted the record but could not read it back: it is there, unless discarded since. */
+  unread?: true
 }
 
 /** A refused note text reopened from its held record (#1113 D1). */
@@ -1056,7 +1061,10 @@ export async function writeHeldNoteRecord(
   if (known) {
     // A record held as 'target-missing' keeps that mark on every write, as in the fallback below.
     // The write applies only at the revision read here, so the mark read is the one it replaces.
-    const atKnown = (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id && entry.rev === known.rev)
+    // One this page inserted and could not read back still has the mark it was inserted with at that revision,
+    // so no read stands between it and the copy: a copy it lacks would be made again after a reload.
+    const atKnown = known.unread ? undefined
+      : (await readOutstanding({ collectionType: 'notes', itemUid }, guard)).find((entry) => entry.id === known.id && entry.rev === known.rev)
     assertGuard()
     const nextHeld = atKnown?.held === 'target-missing' ? 'target-missing' : held
     const updated = await casStub(known.id, known.rev, { sealed, held: nextHeld }, guard, { newNoteText: true })
@@ -1132,18 +1140,45 @@ export async function writeHeldNoteRecord(
       if (updated) return { id: record.id, rev: record.rev + 1, payload: holds, queued: { digest, ...kept } }
     }
   }
+  const id = generateQueueRecordId()
   const inserted = await insertIfNoOutstanding(
-    { type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held },
+    { id, type: 'sealed-update', collectionType: 'notes', collectionUid, itemUid, sealed, rev: 1, held },
     guard,
     undefined,
     afterSessionEnd,
   )
   assertGuard()
-  if (!inserted) return null
+  if (!inserted) {
+    // The note's one record may be a refused offline edit of exactly this text (held as note text already when
+    // its note or notebook was gone), with no copy in it. No other record can hold the
+    // text beside it, so a copy could never be noted and Save as a copy would stay unconfirmed. The edit
+    // becomes the note's held text, as a reload makes it (openHeldNoteRecords), with the copy in it; it keeps
+    // its own base and why it is held.
+    const outstanding = known ? [] : await readOutstanding({ collectionType: 'notes', itemUid }, guard)
+    assertGuard()
+    const record = outstanding[0]
+    if (outstanding.length === 1 && record?.type === 'sealed-update' && record.sealed && typeof record.rev === 'number'
+      && (record.held === 'base-changed' || record.held === 'target-missing')) {
+      const opened = await cacheOpenQueuePayload(record.sealed, `${guard.accountFingerprint}|notes|${itemUid}`, accountEpoch)
+      assertGuard()
+      const edit = opened.kind === 'opened' ? parseSealedNotePayload(opened.plaintext) : null
+      if (edit && (edit.v === 1 || record.held === 'target-missing') && !edit.copy && edit.body.meta.name === draft.title && edit.body.content === draft.content) {
+        const text = JSON.stringify({ ...payload, body: edit.body, base: edit.base, prior: edit.prior })
+        const resealed = await seal(text)
+        assertGuard()
+        const holds = await heldRecordPayloadDigest(text)
+        assertGuard()
+        const updated = resealed !== null && await casStub(record.id, record.rev, { sealed: resealed }, guard, { newNoteText: true })
+        assertGuard()
+        if (updated) return { id: record.id, rev: record.rev + 1, payload: holds, ...(record.held === 'base-changed' ? { unconfirmed } : {}) }
+      }
+    }
+    return null
+  }
   // The record just inserted is found by its own random IV. A read that fails or misses it is made once
-  // more: a page that never learns the record's ID cannot let go of its text when it is discarded. That
-  // read, made without failing, finds every record of the note in this account: when it misses the
-  // record, the record no longer holds this text ('gone'), so the page lets go of it as a Discard would.
+  // more. That read, made without failing, finds every record of the note in this account: when it misses
+  // the record, the record no longer holds this text ('gone'), so the page lets go of it as a Discard would.
+  // When it fails too, the record is known by the ID it was inserted with (`unread`).
   const findOurs = async () => {
     const outstanding = await readOutstanding({ collectionType: 'notes', itemUid }, guard)
     assertGuard()
@@ -1152,10 +1187,13 @@ export async function writeHeldNoteRecord(
       && entry.sealed.iv.length === sealed.iv.length && entry.sealed.iv.every((byte, i) => byte === sealed.iv[i])
     ))
   }
-  const ours = await findOurs().catch((err: unknown) => {
+  const unreadable = (err: unknown) => {
     if (err instanceof AccountBoundaryChangedError) throw err
-    return undefined
-  }) ?? await findOurs()
+    return 'unread' as const
+  }
+  let ours = await findOurs().catch(unreadable)
+  if (!ours || ours === 'unread') ours = await findOurs().catch(unreadable)
+  if (ours === 'unread') return { id, rev: 1, payload: written, ...mark, unread: true }
   return ours && typeof ours.rev === 'number' ? { id: ours.id, rev: ours.rev, payload: written, ...mark } : 'gone'
 }
 
@@ -3260,6 +3298,13 @@ async function queueOfflineUpdate(
     if (options?.persistEncryptedOfflineContent) {
       await cacheStep(cacheEnsureFingerprint(offlineQueueGuard.accountFingerprint, accountEpoch, undefined, { takeOver: false }))
       assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
+      // Another tab ended this account's session: the queue would refuse the edit, but only after its content
+      // and a key that opens it were stored, where no cleanup of an ended session looks. Asked after the
+      // account record above is written: an end from here on clears that record, and the writes below need it.
+      if (await hasSessionEnded(offlineQueueGuard.accountFingerprint)) {
+        throw new OfflineQueueRefusedError('The session of this account ended on this device: sign in again to save changes.')
+      }
+      assertOfflineQueueAccountGuard(offlineQueueGuard, getState())
       // The encrypted envelope commit validates the account fingerprint
       // meta record. Seed that record first so a cold, flag-disabled
       // cache can safely persist this content-free replay payload.
@@ -3503,7 +3548,7 @@ async function hydrateListStores(
   if (!only || only === 'notes') notebookStore.useNotebookStore.getState().replaceListsFromRemote(
     collections.notes.map((collection, index) => ({
       id: collection.uid,
-      name: getCollectionName(collection, index === 0 ? 'Personal Notes' : `Notebook ${index + 1}`),
+      name: getCollectionName(collection, unnamedNotebookName(index)),
       color: getCollectionColor(collection) || notebookStore.DEFAULT_NOTEBOOK_COLORS[index % notebookStore.DEFAULT_NOTEBOOK_COLORS.length],
       visible: true,
       accessLevel: getCollectionAccessLevel(collection),
@@ -3736,6 +3781,13 @@ function collectionDisplayName(type: CollectionTypeKey): string {
  * only), or the request or the queue failed another way ('failed').
  */
 export type CreateItemRefusal = 'queue-refused' | 'failed' | 'notebook-deleted'
+
+/**
+ * Why a move that returned null may have left two items: the answer to the copy's upload was lost
+ * and the original was not touched ('copy-unknown'), or the copy is saved and the original's delete
+ * was not confirmed ('kept-both').
+ */
+export type MoveUnconfirmed = 'copy-unknown' | 'kept-both'
 
 type PreparedItem = Awaited<ReturnType<typeof import('@silentsuite/core').prepareItem>>
 
@@ -4212,8 +4264,9 @@ interface EtebaseActions {
      * `keepBothOnNetworkError`: when that delete cannot be admitted after a network error,
      * keep both rather than take the copy back, since the answer to a delete that landed can
      * be lost that way too.
+     * `onUnconfirmed`: called before a null result when the item may now be in both collections.
      */
-    options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void },
+    options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void; onUnconfirmed?: (state: MoveUnconfirmed) => void },
   ) => Promise<string | null>
 
   /**
@@ -4232,6 +4285,8 @@ interface EtebaseActions {
       admit?: () => boolean
       /** False when the delete may never be admitted offline (an obligated note). */
       offlineAllowed?: boolean
+      /** Why a conditional delete was refused: the item changed on the server, or offline storage, already reported, did not take it. */
+      onRefused?: (reason: 'changed' | 'storage') => void
     },
   ) => Promise<'remote' | 'queued' | false>
 
@@ -7054,7 +7109,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     }
   },
 
-  moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void }) => {
+  moveItem: async (type: CollectionTypeKey, itemUid: string, content: string, targetCollectionUid: string, sourceCollectionUid?: string, meta?: ItemMeta, options?: { sourceRevision?: string; offlineAllowed?: boolean; keepBothOnNetworkError?: boolean; suppressErrorToast?: boolean; onSaved?: (etag: string) => void; onUnconfirmed?: (state: MoveUnconfirmed) => void }) => {
     if (paused(targetCollectionUid) || paused(get().itemCollectionMap.get(itemUid) ?? sourceCollectionUid)) return null
     const sourceRevision = options?.sourceRevision
     const accountEpoch = getAccountEpoch()
@@ -7070,6 +7125,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       return null
     }
 
+    let copyUnanswered = false
     try {
       if (sourceCollection.uid === targetCollection.uid) {
         await get().updateItem(type, itemUid, content)
@@ -7124,7 +7180,9 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
           }
         }
       } else {
-        created = await core.createItem(account, targetCollection, content, meta)
+        created = await core.createItem(account, targetCollection, content, meta,
+          ...(options?.onUnconfirmed ? [() => { copyUnanswered = true }] as const : []))
+        copyUnanswered = false
       }
       assertOfflineQueueAccountGuard(offlineQueueGuard, get())
       let keepSourceUntilQueuedDelete = false
@@ -7137,6 +7195,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
       // The source delete may have landed, but nothing confirmed it and it could not be queued:
       // the copy stays, since taking it back could leave the item in neither place.
       const keptBoth = (): null => {
+        options?.onUnconfirmed?.('kept-both')
         if (!options?.suppressErrorToast) {
           showErrorToast(`Move not confirmed: the ${collectionItemNoun(type).replace(/s$/, '')} may be in both ${collectionDisplayName(type)}s. Check after the next sync.`, { stay: true })
         }
@@ -7302,6 +7361,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
     } catch (err) {
       if (!isCurrentAccountEpoch(accountEpoch) || err instanceof AccountBoundaryChangedError) return null
       console.error(`[etebase-store] Failed to move ${type} item`, getSafeErrorDetails(err))
+      if (copyUnanswered && !isDefiniteRefusal(err)) options?.onUnconfirmed?.('copy-unknown')
       if (!options?.suppressErrorToast) showErrorToast(`Failed to move ${collectionItemNoun(type).replace(/s$/, '')}. Please try again.`)
       return null
     }
@@ -7333,6 +7393,7 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         } catch (queueErr) {
           if (!isCurrentAccountEpoch(accountEpoch) || queueErr instanceof AccountBoundaryChangedError) return false
           console.error('[etebase-store] Failed to admit a conditional delete', getSafeErrorDetails(queueErr))
+          options.onRefused?.('storage')
           // The queue did not take the delete (a full disk): the item stays, and that is said.
           showErrorToast(`Failed to delete ${itemSaveNoun(type)} for offline sync. Please try again.`)
           return false
@@ -7349,7 +7410,10 @@ export const useEtebaseStore = create<EtebaseState & EtebaseActions>((set, get) 
         })
         assertOfflineQueueAccountGuard(offlineQueueGuard, get())
         // A conflict refuses: the server holds something this context never authorized deleting.
-        if (result.kind === 'conflict') return false
+        if (result.kind === 'conflict') {
+          options.onRefused?.('changed')
+          return false
+        }
         const newCache = new Map(get().itemCache)
         const newTypeMap = new Map(get().itemTypeMap)
         const newCollectionMap = new Map(get().itemCollectionMap)

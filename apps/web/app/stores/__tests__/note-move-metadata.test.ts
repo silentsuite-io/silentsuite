@@ -24,8 +24,8 @@ const TITLE = 'Moved title'
 const BODY = 'MOVED BODY'
 const SHOWN_AT = new Date(5000)
 
-const UNREADABLE_TOAST = 'Note not moved: some of its details could not be read. It stays in its notebook, unchanged.'
-const NOT_A_NOTE_TOAST = 'Note not moved: another app changed it into an item that is not a note. It stays in its notebook, unchanged.'
+const UNREADABLE_TOAST = 'Note not moved: some of its details could not be read.'
+const NOT_A_NOTE_TOAST = 'Note not moved: another app changed it into an item that is not a note.'
 
 /** Fields another client wrote next to the title and mtime. */
 const PEER_FIELDS = {

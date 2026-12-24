@@ -1352,7 +1352,7 @@ describe('ExportPage Notes export', () => {
       await vi.waitFor(() => expect(showWarningToast).toHaveBeenCalledTimes(2))
       expect(realToasts.useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([
         'Second open warning',
-        expect.stringContaining("skipped because they couldn't be serialized"),
+        "1 item was skipped because it couldn't be serialized.",
         "1 note couldn't be read on this device and was left out of the export.",
       ])
     } finally {

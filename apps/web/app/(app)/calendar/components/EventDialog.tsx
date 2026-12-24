@@ -1277,16 +1277,20 @@ export function EventDialog({
       if (!parsedTime) return
 
       setStartTime(parsedTime)
-      // Auto-adjust end time to 30 min after start if on same day. Pure HH:MM
-      // arithmetic via a synthetic local Date; format back as browser-local
-      // since we only need the wall-clock string back.
-      if (startDate === endDate) {
-        const [h, m] = parsedTime.split(':').map(Number)
-        const newEnd = new Date(2000, 0, 1, h, m + 30)
-        setEndTime(formatTimeForInput(newEnd, undefined))
+      // Keep the event's length: move the end along with the start, past midnight if needed. An end
+      // that was not after the start has no length to keep, so it goes 30 minutes after the start.
+      const length = civilOf(endDate, endTime) - civilOf(startDate, startTime)
+      const [nextEndDate, nextEndTime] = civilInputs(
+        civilOf(startDate, parsedTime) + (length > 0 ? length : 30 * 60 * 1000),
+      )
+      setEndTime(nextEndTime)
+      if (nextEndDate !== endDate) {
+        setEndDate(nextEndDate)
+        setEndDateInput(formatEventDateInput(nextEndDate, dateFormat))
+        setEndDateError(null)
       }
     },
-    [startDate, endDate, timeFormat],
+    [startDate, startTime, endDate, endTime, timeFormat, dateFormat],
   )
 
   const handleEndDateChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {

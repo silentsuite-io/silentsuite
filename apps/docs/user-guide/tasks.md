@@ -28,6 +28,19 @@ Click the checkbox again to reopen the task.
 2. Make your changes.
 3. Save. The updated task is re-encrypted and synced.
 
+## Move a Task to Another List
+
+1. Open the task in the web app's task editor.
+2. Select another list.
+3. Save.
+
+The task keeps its details, including a repeat rule or a reminder set in another app. In a shared list, everyone with access to that list can then see it.
+
+- You need a connection. Read-only lists, and lists paused on the Free plan, are not offered.
+- The web app saves the task in the new list first and then deletes the original, so other devices see one task appear as another is deleted. If the original changed on another device, it stays where it is.
+- If a message says the move is not confirmed, the task may be in both lists. Check after the next sync before you move it again.
+- Subtasks and tasks with subtasks, made in an app such as Tasks.org, can't be moved, because that would separate them.
+
 ## Delete a Task
 
 1. Open the task.
@@ -85,4 +98,4 @@ Tasks use the VTODO standard (part of the iCalendar specification). SilentSuite 
 ## Limits
 
 - Start and due dates are shown and edited as calendar days. Times and time zones (`TZID`) set in other apps or imported from `.ics` files are kept when you rename, complete or otherwise edit a task, but picking a new date in SilentSuite saves it as a date without a time.
-- There are no subtasks or dependencies: each task list is flat.
+- You can't create or see subtasks or dependencies in SilentSuite: each task list is flat. Links between tasks made in other apps are kept.

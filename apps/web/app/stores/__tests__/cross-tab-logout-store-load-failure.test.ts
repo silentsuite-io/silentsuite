@@ -1,6 +1,7 @@
 // Log out, in this tab and in another tab, seen from a signed-in tab where one account store's module does
 // not load, as a chunk the page has not fetched yet fails to (offline, or after a new deploy). In its own file
-// because the module mock changes the module registry for the tests that would run after it. Secure storage,
+// because the module mock changes the module registry for the tests that would run after it. Also a sign-up in
+// this tab while such a module is still loading. Secure storage,
 // offline queue and data cache run on fake-indexeddb; the build-mode flag, the toast module and the sync
 // server's logout route are stubbed. All data is synthetic.
 import 'fake-indexeddb/auto'
@@ -13,6 +14,10 @@ vi.mock('@/app/lib/self-hosted', async importOriginal => ({
   ...await importOriginal<typeof import('@/app/lib/self-hosted')>(),
   isSelfHosted: true,
 }))
+vi.mock('@/app/lib/etebase-auth', async importOriginal => ({
+  ...await importOriginal<typeof import('@/app/lib/etebase-auth')>(),
+  etebaseSignUp: async () => ({ authToken: 'synthetic-token-B', savedSession: 'SYNTHETIC-ETEBASE-SESSION-B' }),
+}))
 const realFetch = globalThis.fetch
 vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input)
@@ -21,7 +26,7 @@ vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
 })
 vi.stubGlobal('BroadcastChannel', undefined)
 
-import { useAuthStore, watchSignedOutElsewhere } from '../use-auth-store'
+import { refusedSessionWasReplaced, useAuthStore, watchSignedOutElsewhere } from '../use-auth-store'
 import { useEtebaseStore } from '../use-etebase-store'
 import { useNoteStore } from '../use-note-store'
 import { useCalendarStore } from '../use-calendar-store'
@@ -29,8 +34,9 @@ import { useTaskStore } from '../use-task-store'
 import { useContactStore } from '../use-contact-store'
 import { useNotebookStore } from '../use-notebook-store'
 import { useSyncStore } from '../use-sync-store'
-import { establishLogoutGeneration, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
-import { secureClear, secureSet } from '@/app/lib/secure-storage'
+import { establishLogoutGeneration, getAccountEpoch, LOGOUT_GENERATION_KEY, releaseLogoutGeneration } from '@/app/lib/account-epoch'
+import { ensureFingerprint } from '@/app/lib/data-cache'
+import { secureClear, secureGet, secureSet } from '@/app/lib/secure-storage'
 
 const OLD_GENERATION = 'synthetic-generation-old'
 const NEW_GENERATION = 'synthetic-generation-new'
@@ -109,4 +115,38 @@ it('a Log out in another tab still empties every store that loads in this tab wh
   expect(useAuthStore.getState().user).toBeNull()
   expect(accountState()).toEqual(CLEARED)
   expect(toastMock.clearToasts).toHaveBeenCalledTimes(1)
+})
+
+it('a sign-up after a refused session starts with empty stores and keeps its own items, though a store module was still loading', async () => {
+  useEtebaseStore.setState({ account: { authToken: 'synthetic-token-A' } } as never)
+  // Another account signed in in another tab since: this tab's end clears its stores in memory only.
+  await ensureFingerprint('synthetic-fingerprint-C', getAccountEpoch())
+  let loads!: () => void
+  const loading = new Promise<void>((resolve) => { loads = resolve })
+  vi.doMock('@/app/stores/use-label-color-store', async (importOriginal) => { await loading; return importOriginal() })
+  try {
+    expect(await refusedSessionWasReplaced(getAccountEpoch())).toBe(true)
+    expect(useAuthStore.getState().user).toBeNull()
+
+    let atSignUp: unknown
+    const signUp = (async () => {
+      await useAuthStore.getState().createEtebaseAccount('b@synthetic.invalid', 'synthetic-password')
+      useAuthStore.setState((state) => ({ pendingSignup: { ...state.pendingSignup!, provisionedUser: { id: 'synthetic-user-B', planId: 'self-hosted', isAdmin: false } as never } }))
+      useAuthStore.getState().completeSignup()
+      atSignUp = { ...accountState(), toastsCleared: toastMock.clearToasts.mock.calls.length > 0 }
+      useNoteStore.setState({ notes: [{ content: 'Written after the sign-up' } as ReturnType<typeof useNoteStore.getState>['notes'][number]] })
+    })()
+    await Promise.race([signUp, new Promise((resolve) => setTimeout(resolve, 300))])
+    loads()
+    await signUp
+    await vi.waitFor(() => expect(toastMock.clearToasts).toHaveBeenCalled())
+
+    expect(atSignUp).toEqual({ ...CLEARED, toastsCleared: true })
+    expect(useAuthStore.getState().user?.id).toBe('synthetic-user-B')
+    expect(await secureGet('etebase_session')).toBe('SYNTHETIC-ETEBASE-SESSION-B')
+    expect(useNoteStore.getState().notes.map((note) => note.content)).toEqual(['Written after the sign-up'])
+  } finally {
+    loads()
+    vi.doUnmock('@/app/stores/use-label-color-store')
+  }
 })
