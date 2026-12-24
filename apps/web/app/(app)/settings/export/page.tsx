@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react'
 import { useTranslations } from 'next-intl'
 import { Button } from '@silentsuite/ui'
-import { resolveTimeZone, serializeCalendarEvent, toVTodo, toVCard, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
+import { resolveTimeZone, serializeCalendarEvent, toVTodo, toVCard, zoneOffsetMs, type CalendarEvent, type Task, type Contact } from '@silentsuite/core'
 import { splitCalendarItem, generateRetainedComponent, foldRetainedLine, topLevelProperty } from '@silentsuite/core/utils/ical-parser'
 import { useTaskStore } from '@/app/stores/use-task-store'
 import { useContactStore } from '@/app/stores/use-contact-store'
@@ -155,9 +155,22 @@ function serializeAll<T>(items: T[], serialize: (item: T) => string): { vcompone
   return { vcomponents, skipped }
 }
 
+/**
+ * Whether `text` should replace `existing` as the definition of the recognised `zone`: it has summer
+ * and standard time and `existing` does not, which puts events of half the year an hour off for
+ * readers that trust the file over the name. Not for a zone without summer time today, such as
+ * Europe/Moscow: there the definition with summer time is the outdated one.
+ */
+function isFullerDefinition(text: string, existing: string, zone: string): boolean {
+  const hasBoth = (definition: string) => /^BEGIN:STANDARD$/im.test(definition) && /^BEGIN:DAYLIGHT$/im.test(definition)
+  if (!hasBoth(text) || hasBoth(existing)) return false
+  const year = new Date().getUTCFullYear()
+  return zoneOffsetMs(zone, Date.UTC(year, 0, 1)) !== zoneOffsetMs(zone, Date.UTC(year, 6, 1))
+}
+
 function serializeEvents(events: CalendarEvent[]) {
   const definitions = new Map<string, string>()
-  return serializeAll(events, (event) => {
+  const { vcomponents, skipped } = serializeAll(events, (event) => {
     const parts = splitCalendarItem(serializeCalendarEvent(event))
     if (!parts) throw new Error('Invalid calendar item')
     const main = parts.main.split('\r\n').map(foldRetainedLine).join('\r\n')
@@ -168,14 +181,21 @@ function serializeEvents(events: CalendarEvent[]) {
       if (!id || text === null) throw new Error('Invalid time zone definition')
       const existing = pending.get(id) ?? definitions.get(id)
       // Apps word the same zone differently, and a file holds one definition per name. Readers
-      // know a recognised name's rules, so the first one serves. A custom name has only its definition.
-      if (existing !== undefined && existing !== text && !resolveTimeZone(id)) throw new Error('Conflicting time zone definitions')
-      if (existing === undefined) pending.set(id, text)
+      // know a recognised name's rules, so the first one serves unless a later one is fuller.
+      // A custom name has only its definition.
+      if (existing !== undefined && existing !== text) {
+        const zone = resolveTimeZone(id)
+        if (!zone) throw new Error('Conflicting time zone definitions')
+        if (!isFullerDefinition(text, existing, zone)) continue
+      }
+      pending.set(id, text)
     }
     // Register definitions only after the entire item passes the collision check.
     for (const [id, text] of pending) definitions.set(id, text)
-    return [...pending.values(), main, ...parts.overrides.map(block => generateRetainedComponent(block, 'VEVENT'))].join('\r\n')
+    return [main, ...parts.overrides.map(block => generateRetainedComponent(block, 'VEVENT'))].join('\r\n')
   })
+  // Definitions go first: a later event can still replace the one an earlier event brought.
+  return { vcomponents: [...definitions.values(), ...vcomponents], skipped }
 }
 
 function serializeTasks(tasks: Task[]) {
