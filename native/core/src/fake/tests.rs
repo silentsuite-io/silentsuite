@@ -681,34 +681,38 @@ fn contacts_are_found_and_changed() {
     assert_eq!(app.contacts("Zoë")[0].name, "Zoë Müller");
 }
 
-/// Two clients move a weekly series. The one with the kept draft had opened the occurrence on
-/// `opened`, and the series began on `base` then.
+/// Two clients move the same series. Whatever the other one did, it begins as many days after its
+/// old start as the user has moved the opened occurrence.
 #[test]
-fn an_occurrence_is_found_again_after_the_series_moved() {
-    let find = |base: i8, now: i8, opened: i8, daily: bool| {
+fn both_clients_move_a_series() {
+    let begins = |frequency, base: i8, now: i8, opened: i8, typed: i8| {
         let mut draft = weekly(now.into());
-        if let RepeatRule::Every { frequency, .. } = &mut draft.repeat {
-            if daily {
-                *frequency = RepeatFrequency::Daily;
-            }
-        }
+        draft.repeat = RepeatRule::Every {
+            frequency,
+            interval: 1,
+            weekdays: Vec::new(),
+            ends: RepeatEnd::Forever,
+        };
         let event = FakeEvent {
             draft,
             changed: std::collections::BTreeMap::new(),
         };
-        let day = |day| Date::constant(2026, 6, day);
         let since = i64::from(now) - i64::from(base);
-        let (found, step) = event.find_again(day(opened), since).unwrap().unwrap();
-        (found.day(), step)
+        let opened = Date::constant(2026, 6, opened);
+        let (found, step) = event.find_again(opened, since).unwrap().unwrap();
+        assert_eq!(step, 0);
+        assert!(event.occurrence(found).unwrap().is_some());
+        now + typed - found.day()
     };
+    let (daily, weekly) = (RepeatFrequency::Daily, RepeatFrequency::Weekly);
     // From Mondays to Fridays, opened at the first and at the second one.
-    assert_eq!(find(8, 12, 8, false), (12, 0));
-    assert_eq!(find(8, 12, 15, false), (19, 0));
+    assert_eq!(begins(weekly, 8, 12, 8, 9), 9);
+    assert_eq!(begins(weekly, 8, 12, 15, 16), 9);
     // From Fridays to Mondays.
-    assert_eq!(find(12, 8, 19, false), (15, 0));
-    // A daily series: the opened day still has one.
-    assert_eq!(find(8, 9, 9, true), (9, 0));
-    assert_eq!(find(8, 9, 8, true), (9, 0));
+    assert_eq!(begins(weekly, 12, 8, 19, 20), 13);
+    // The opened day still has an occurrence, but it is another one.
+    assert_eq!(begins(daily, 8, 9, 8, 9), 9);
+    assert_eq!(begins(daily, 8, 9, 9, 10), 9);
 }
 
 #[test]

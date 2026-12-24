@@ -250,13 +250,12 @@ impl FakeEvent {
     }
 
     /// The occurrence that a user once opened on `day`, after the series has moved by `since` days.
-    /// If it is gone it is the nearest one, with the days from its place to that one.
+    /// If it is gone it is the nearest one, with the days from its place to that one. A draft that
+    /// takes that step moves the series as far as the user did, wherever it begins now.
     pub(super) fn find_again(&self, day: Date, since: i64) -> Result<Option<(Date, i64)>> {
         let place = add_days(day, since)?;
-        for day in [day, place] {
-            if self.occurrence(day)?.is_some() {
-                return Ok(Some((day, 0)));
-            }
+        if self.occurrence(place)?.is_some() {
+            return Ok(Some((place, 0)));
         }
         let mut nearest: Option<(Date, i64)> = None;
         for day in self.rule_days(add_days(place, MOST_DAYS)?)? {
