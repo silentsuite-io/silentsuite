@@ -74,7 +74,8 @@ pub trait SecretStore: Send + Sync {
 
     /// Called when the user signs out, and after a sign-in without `remember`. Nothing stored is no
     /// error. If it throws at sign-out, the server is asked to end the session, which makes the
-    /// stored one useless; if that fails too, `sign_out` throws `SessionStillStored`.
+    /// stored one useless. If that fails too, or if an older session is stored that was never
+    /// replaced, `sign_out` throws `SessionStillStored`.
     fn delete(&self) -> std::result::Result<(), SecretStoreError>;
 }
 
@@ -532,6 +533,9 @@ impl Worker {
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return,
+            }
+            if let Account::Real(account) = &self.account {
+                account.show_remembered();
             }
         }
     }

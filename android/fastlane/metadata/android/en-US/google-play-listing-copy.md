@@ -1,4 +1,4 @@
-# Store listing paste copy for SilentSuite v0.5.27-beta.1
+# Store listing paste copy for SilentSuite v0.6.0-beta
 
 Use with the final 6 screenshots exported from Figma on 2026-08-06.
 

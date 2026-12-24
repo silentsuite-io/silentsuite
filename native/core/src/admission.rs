@@ -140,6 +140,8 @@ fn read_summary(body: &[u8], account_id: u64) -> Verdict {
         contract_version: u32,
         signup: String,
         status: Option<String>,
+        /// Can be null, but not missing.
+        #[serde(deserialize_with = "Option::deserialize")]
         hosted_access: Option<String>,
         read_only: Option<bool>,
     }
@@ -281,6 +283,10 @@ pub(crate) mod tests {
             (json(200, incomplete), Verdict::Refused),
             (changed("\"active\"", "\"new\""), Verdict::Refused),
             (changed("\"entitled\"", "\"new\""), Verdict::Refused),
+            (
+                changed("\"hostedAccess\":\"entitled\",", ""),
+                Verdict::Refused,
+            ),
             (changed(":2", ":3"), Verdict::Refused),
             (json(200, "<html>"), Verdict::Refused),
             (json(404, ""), Verdict::Refused),

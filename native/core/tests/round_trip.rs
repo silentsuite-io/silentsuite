@@ -455,7 +455,7 @@ fn changes_reach_the_other_client() {
 
     // Calendars that this user can only read: one of someone else, and one the web app fills.
     other_client(WRITER, &["share"], "");
-    other_client(WRITER, &["birthdays"], "");
+    other_client(WRITER, &["birthdays", "active"], "");
     let calendars = || block_on(app.client.calendars()).unwrap();
     app.sync_until("the other calendars", || calendars().len() == 3);
     for calendar in calendars() {
@@ -466,6 +466,12 @@ fn changes_reach_the_other_client() {
             assert_eq!(block_on(refused), Err(CoreError::ReadOnly));
         }
     }
+    let has_birthdays = || calendars().iter().any(|one| one.name == "Birthdays");
+    other_client(WRITER, &["birthdays", "retired"], "");
+    app.sync_until("the end of the birthdays", || !has_birthdays());
+    assert_eq!(calendars().len(), 2);
+    other_client(WRITER, &["birthdays", "active"], "");
+    app.sync_until("the birthdays again", has_birthdays);
     block_on(app.client.sign_out(false)).unwrap();
 }
 

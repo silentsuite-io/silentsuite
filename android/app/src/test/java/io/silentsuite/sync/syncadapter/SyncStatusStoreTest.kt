@@ -438,6 +438,42 @@ class SyncStatusStoreTest {
             store.recordContactsChild(first, current.attemptId, child, SyncStatusStore.ChildResult.SUCCESS, timestamp = 12))
     }
 
+    @Test fun `an automatic contacts run that replaces a requested one answers its request`() {
+        val child = child("setup-child")
+        val contacts = SyncStatusStore.Service.CONTACTS
+        listOf(SyncStatusStore.ChildResult.SUCCESS, SyncStatusStore.ChildResult.FAILURE).forEachIndexed { index, result ->
+            val at = 10L + index * 10
+            assertTrue(store.recordRequested(first, setOf(contacts), "setup-$index", at))
+            assertTrue(store.beginAttempt(first, contacts, "requested-$index", at + 1, "setup-$index"))
+            assertEquals(SyncStatusStore.ContactsStart.Started("requested-$index"),
+                store.attachContactsChildren(first, "requested-$index", setOf(child), at + 2, "setup-$index"))
+            // Android starts its own run before the child sync of the requested one has finished.
+            assertTrue(store.beginAttempt(first, contacts, "automatic-$index", at + 3, null))
+            assertEquals(SyncStatusStore.ContactsStart.Started("automatic-$index"),
+                store.attachContactsChildren(first, "automatic-$index", setOf(child), at + 4, null))
+            assertEquals(SyncStatusStore.ChildWrite.REJECTED,
+                store.recordContactsChild(first, "requested-$index", child, SyncStatusStore.ChildResult.SUCCESS, timestamp = at + 5))
+            assertEquals("setup-$index", store.status(first, contacts).activeRequestId)
+            assertEquals(SyncStatusStore.ChildWrite.RECORDED,
+                store.recordContactsChild(first, "automatic-$index", child, result, timestamp = at + 6))
+            assertNull(store.status(first, contacts).activeRequestId)
+            assertNull(store.status(first, contacts).activeAttemptId)
+        }
+        assertEquals(16L, store.status(first, contacts).lastSuccessAt)
+    }
+
+    @Test fun `an automatic contacts run leaves a request open that no run has started`() {
+        val child = child("waiting-child")
+        val contacts = SyncStatusStore.Service.CONTACTS
+        assertTrue(store.recordRequested(first, setOf(contacts), "waiting", 10))
+        assertTrue(store.beginAttempt(first, contacts, "automatic", 11, null))
+        assertEquals(SyncStatusStore.ContactsStart.Started("automatic"),
+            store.attachContactsChildren(first, "automatic", setOf(child), 12, null))
+        assertEquals(SyncStatusStore.ChildWrite.RECORDED,
+            store.recordContactsChild(first, "automatic", child, SyncStatusStore.ChildResult.SUCCESS, timestamp = 13))
+        assertEquals("waiting", store.status(first, contacts).activeRequestId)
+    }
+
     @Test fun `failed request is repaired by correlated adapter admission and terminal`() {
         storage.failNext = true
         assertFalse(store.recordRequested(first, setOf(SyncStatusStore.Service.CALENDAR), "repair-request", 10))
