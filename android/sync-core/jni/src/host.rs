@@ -85,12 +85,18 @@ enum Failure {
     Unavailable,
 }
 
-/// A listed item: UID, revision and deletion. For a local row: slot, file name (0 for none)
-/// and whether it is a contact group.
+// Row flags.
+const DELETED_ITEM: i32 = 1;
+const GROUP: i32 = 1;
+/// A listed contact or group that had a local change when its page arrived.
+const PENDING_ITEM: i32 = 2;
+
+/// A listed item: UID, revision and flags. For a local row: slot, file name (0 for none) and
+/// whether it is a contact group.
 struct Row {
     uid: String,
     etag: String,
-    deleted: bool,
+    flags: i32,
 }
 
 struct Answer {
@@ -113,7 +119,7 @@ impl Page for Rows {
             .map(|row| Item {
                 uid: &row.uid,
                 etag: &row.etag,
-                deleted: row.deleted,
+                deleted: row.flags & DELETED_ITEM != 0,
             })
             .collect()
     }
@@ -172,6 +178,7 @@ struct Host {
     contacts: bool,
     /// Whether the rules for this run depend on the local change of a listed item.
     asks_local: bool,
+    blocked: HashSet<String>,
     /// CHECK_FIRST for the next command, or 0.
     check: i64,
 }
@@ -204,7 +211,7 @@ impl Host {
             .map(|row| LocalRow {
                 slot: number(&row.uid),
                 file_name: optional(number(&row.etag)),
-                group: row.deleted,
+                group: row.flags & GROUP != 0,
             })
             .collect())
     }
@@ -216,8 +223,22 @@ impl Host {
             slot: answer.value,
             uid: row.uid,
             etag: row.etag,
-            deleted: row.deleted,
+            deleted: row.flags & DELETED_ITEM != 0,
         }))
+    }
+
+    /// Looking up a contact costs a phone about 30 ms, and a new address book is always listed from
+    /// the start. So the caller marks the changed ones on each page. The contacts sync checks
+    /// again when it writes and keeps an edit made since. It does not for a deletion or a failed
+    /// item, so those are always asked about.
+    fn needs_local(&self, item: &Item<'_>) -> bool {
+        let page = self.page.as_ref().expect("a fetched page");
+        let flags = page.rows[self.row(item) as usize].flags;
+        self.asks_local
+            && (!self.contacts
+                || flags & PENDING_ITEM != 0
+                || item.deleted
+                || self.blocked.contains(item.uid))
     }
 
     fn row(&self, item: &Item<'_>) -> i64 {
@@ -242,7 +263,7 @@ impl Destination for Host {
         };
         self.uploads = uploads;
         let pending_upload_etag = echo?;
-        let local = if self.asks_local {
+        let local = if self.needs_local(item) {
             self.ask(LOCAL, self.row(item))?.value
         } else {
             0
@@ -508,6 +529,7 @@ fn host(plan: Plan, commands: Sender<i64>, answers: Receiver<Answer>) {
         page: None,
         uploads: None,
         contacts,
+        blocked: plan.blocked.clone(),
         asks_local: plan.rebuild || !plan.blocked.is_empty() || (contacts && plan.writable),
         check: 0,
     };
@@ -612,12 +634,12 @@ pub fn block(handle: i64, uid: i64) {
 }
 
 /// Add one row to the next reply, in order.
-pub fn row(handle: i64, uid: i64, etag: i64, deleted: bool) {
+pub fn row(handle: i64, uid: i64, etag: i64, flags: i32) {
     if let Some(run) = find(handle) {
         locked(&run).rows.push(Row {
             uid: uid.to_string(),
             etag: etag.to_string(),
-            deleted,
+            flags,
         });
     }
 }
@@ -638,6 +660,10 @@ pub fn close(handle: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row(handle: i64, uid: i64, etag: i64, deleted: bool) {
+        super::row(handle, uid, etag, i32::from(deleted));
+    }
 
     fn advance(handle: i64, answer: i64) -> (i64, i64) {
         let command = next(handle, answer);
@@ -858,10 +884,10 @@ mod tests {
     fn a_contact_edited_at_the_listed_revision_is_kept_without_a_replay() {
         let run = start(Target::AddressBook, true, 7, 9, false);
         assert_eq!(listing(run), (FETCH, 7));
-        row(run, 21, 31, false);
-        row(run, 22, 32, false);
-        row(run, 23, 33, true);
-        row(run, 24, 34, false);
+        super::row(run, 21, 31, PENDING_ITEM);
+        super::row(run, 22, 32, PENDING_ITEM);
+        super::row(run, 23, 33, PENDING_ITEM | DELETED_ITEM);
+        super::row(run, 24, 34, PENDING_ITEM);
         assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
         assert_eq!(advance(run, 31 << 1 | YES), (KEEP_EDIT, 0));
         // A newer server revision wins, and so does a deletion.
@@ -880,11 +906,27 @@ mod tests {
     fn a_kept_contact_the_caller_cannot_read_is_marked() {
         let run = start(Target::AddressBook, true, 9, 9, true);
         assert_eq!(listing(run), (FETCH, 0));
-        row(run, 21, 31, false);
+        super::row(run, 21, 31, PENDING_ITEM);
         assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
         assert_eq!(advance(run, YES), (KEEP_EDIT, 0));
         assert_eq!(advance(run, APPLY_INVALID), (MARK_FAILED, 21));
         assert_eq!(advance(run, 0), (DONE, 1 << KIND_BITS | UNRESOLVED));
+        close(run);
+    }
+
+    #[test]
+    fn an_unchanged_contact_is_asked_about_only_if_it_failed_or_is_deleted() {
+        let run = start(Target::AddressBook, true, 9, 9, true);
+        block(run, 21);
+        assert_eq!(listing(run), (FETCH, 0));
+        row(run, 21, 31, false);
+        row(run, 22, 32, false);
+        row(run, 23, 33, true);
+        // Edited since the page arrived, so neither the edit nor the cached copy is touched.
+        assert_eq!(advance(run, 9 << 1 | 1), (LOCAL, 0));
+        assert_eq!(advance(run, YES), (APPLY, 1));
+        assert_eq!(advance(run, 0), (LOCAL, 2));
+        assert_eq!(advance(run, YES), (DONE, 1 << KIND_BITS | UNRESOLVED));
         close(run);
     }
 
