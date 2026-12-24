@@ -50,10 +50,10 @@ Completed · 2026-11-14 · [v0.5.19-beta.2](https://github.com/silentsuite-io/si
 
 An optional calendar that shows the birthdays saved in your contacts, off by default in the web app, the Android app and the Bridge.
 
-### Notes, experimental
+### Notes
 Completed · 2026-09-14 · [v0.5.7-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.5.7-beta) · [v0.5.11-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.5.11-beta)
 
-End-to-end encrypted Markdown notes in the web app and, since 2026-10-04, the Android app; they are still experimental and off by default.
+End-to-end encrypted Markdown notes in the web app and the new Android home, out of Experimental since v0.6.0-beta. The classic Android app keeps its own editor, still experimental and off by default.
 
 ### Encrypted sharing
 Completed · 2026-06-21 · [v0.3.0-beta](https://github.com/silentsuite-io/silentsuite/releases/tag/v0.3.0-beta)

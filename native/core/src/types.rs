@@ -164,7 +164,8 @@ pub enum SessionState {
         hosted: bool,
         access: AccountAccess,
         /// Whether the session is still there when the app starts again. If the user asked for
-        /// that and this is false, the `SecretStore` did not take it.
+        /// that and this is false, the `SecretStore` did not take it. This can change at any time,
+        /// because a renewed session is stored again.
         remembered: bool,
     },
     /// The server no longer accepts this session, or the hosted service no longer admits the
@@ -307,7 +308,8 @@ pub enum CoreError {
         count: i32,
     },
     /// The user is still signed in: the `SecretStore` did not delete the session, and the server
-    /// could not be asked to end it. One of the two is enough, so trying again can help.
+    /// could not be asked to end it, or cannot end what is stored because that is an older session.
+    /// Trying again can help.
     SessionStillStored,
     InvalidInput {
         detail: String,

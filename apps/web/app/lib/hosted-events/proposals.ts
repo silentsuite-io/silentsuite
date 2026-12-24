@@ -49,6 +49,9 @@ export async function restore(session: HostedSession, id: string, scope: HostedS
     if (!saved) continue
     const result = await openQueuePayload(JSON.parse(saved), aad(session, key), session.epoch)
     scope.assertCurrent()
+    // Its key ended with an earlier browser session. The calendar must stay usable without this draft.
+    // It is not deleted: another open tab may still hold the key.
+    if (result.kind === 'unreadable') continue
     if (result.kind !== 'opened') throw new HostedError(0)
     if (result.resealed && localStorage.getItem(key) === saved) localStorage.setItem(key, JSON.stringify(result.resealed))
     proposals.push(JSON.parse(result.plaintext))
