@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+import Observation
+
+/// What the core says about the account and the days on screen.
+///
+/// Nothing here is read again after a save, a sign-in or a sign-out by the code that asked for it.
+/// The core's `ChangeListener` is the only trigger, so a change made by a sync shows the same way.
+@MainActor @Observable
+final class AppModel {
+    /// Nothing until the core has answered for the first time.
+    private(set) var session: SessionState?
+    private(set) var calendars: [Calendar] = []
+    private(set) var occurrences: [CivilDate: [Occurrence]] = [:]
+    private(set) var sync: SyncStatus?
+    private(set) var failed = false
+
+    @ObservationIgnored let client: CoreClient
+    @ObservationIgnored private var shownDays: (first: CivilDate, count: Int32)?
+    @ObservationIgnored private var latestRequest = 0
+
+    init() throws {
+        client = try CoreClient.fake(today: CivilDate(.now))
+    }
+
+    var username: String? {
+        switch session {
+        case .signedIn(let username, _, _, _), .ended(let username, _): username
+        case .signedOut, nil: nil
+        }
+    }
+
+    var canCreate: Bool { calendars.contains(where: \.canWrite) }
+
+    /// Runs as long as the window does.
+    func listen() async {
+        let (changes, continuation) = AsyncStream.makeStream(of: CoreChange.self)
+        client.setListener(listener: Listener(continuation))
+        await readSession()
+        for await change in changes {
+            switch change {
+            case .session: await readSession()
+            case .calendars, .events: await readCalendar()
+            case .sync: await readSync()
+            }
+        }
+    }
+
+    func show(_ days: [Date]) async {
+        guard let first = days.first else { return }
+        shownDays = (CivilDate(first), Int32(days.count))
+        await readCalendar()
+    }
+
+    private func readSession() async {
+        do {
+            session = try await client.sessionState()
+        } catch {
+            failed = true
+        }
+        await readSync()
+        await readCalendar()
+    }
+
+    private func readSync() async {
+        sync = try? await client.syncStatus()
+    }
+
+    private func readCalendar() async {
+        latestRequest += 1
+        let request = latestRequest
+        guard username != nil else {
+            // Signed out: nothing of the account stays on screen.
+            calendars = []
+            occurrences = [:]
+            failed = false
+            return
+        }
+        guard let shownDays else { return }
+        do {
+            let calendars = try await client.calendars()
+            let days = try await client.days(
+                firstDay: shownDays.first, dayCount: shownDays.count, displayZone: deviceZone())
+            // The user may have moved on to other days meanwhile.
+            guard request == latestRequest else { return }
+            self.calendars = calendars
+            occurrences = Dictionary(uniqueKeysWithValues: days.map { ($0.date, $0.occurrences) })
+            failed = false
+        } catch {
+            if request == latestRequest { failed = true }
+        }
+    }
+}
+
+/// The core calls this on its own thread; the stream carries the change to the main one.
+private final class Listener: ChangeListener {
+    private let changes: AsyncStream<CoreChange>.Continuation
+
+    init(_ changes: AsyncStream<CoreChange>.Continuation) {
+        self.changes = changes
+    }
+
+    func changed(change: CoreChange) {
+        changes.yield(change)
+    }
+}
+
+/// What the user is told. The core's own `detail` is English text for a bug report.
+func message(for error: any Error) -> String {
+    guard let error = error as? CoreError else { return String(localized: "Something went wrong.") }
+    return switch error {
+    case .WrongCredentials: String(localized: "Wrong email, username or password.")
+    case .WrongTwoFactorCode: String(localized: "Wrong code.")
+    case .NoSignInWaiting: String(localized: "That took too long. Sign in again.")
+    case .InvalidServer: String(localized: "Enter a server address that starts with https://.")
+    case .ServerUnreachable: String(localized: "The server cannot be reached.")
+    case .NoHostedAccess: String(localized: "This account has no access to the app.")
+    case .NotSignedIn, .SessionEnded: String(localized: "Your session has ended. Sign in again.")
+    case .ReadOnly: String(localized: "This calendar is read-only.")
+    case .AccessUnconfirmed: String(localized: "This account is not confirmed yet.")
+    case .NotFound: String(localized: "This event no longer exists.")
+    default: String(localized: "Something went wrong.")
+    }
+}

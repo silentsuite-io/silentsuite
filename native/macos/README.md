@@ -1,7 +1,8 @@
 # SilentSuite for macOS
 
-A SwiftUI app on the shared core in `native/core`. The core still answers with made-up data, so
-the app does not sign in, sync or store anything yet.
+A SwiftUI app on the shared core in `native/core`. The core still answers with a made-up account,
+so the screens for signing in, saving and signing out work, but nothing reaches a server or is
+stored.
 
 - Minimum macOS: 15. It is the oldest version the app is tested on (GitHub's `macos-15`
   runner), and every Apple Silicon Mac can run it.

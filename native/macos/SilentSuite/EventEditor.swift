@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import SwiftUI
+
+/// Creates, changes or deletes an event. It closes only when the change is saved or the user
+/// closes it; until then the fields keep what was typed.
+struct EventEditor: View {
+    let model: AppModel
+    let target: EditorTarget
+
+    @Environment(\.dismiss) private var dismiss
+    /// Nothing for a new event.
+    @State private var details: EventDetails?
+    @State private var form: EventForm?
+    @State private var isBusy = false
+    @State private var problem: Problem?
+    @State private var isAskingToSave = false
+    @State private var isAskingToDelete = false
+    @FocusState private var isTitleFocused: Bool
+
+    private enum Problem: Equatable {
+        case conflict
+        case refused
+        /// The change may have been saved, so it must not be sent again as a new one.
+        case unconfirmed(saveID: String)
+        case other(String)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let form = Binding($form) {
+                EventFields(form: form, calendars: calendars, isTitleFocused: $isTitleFocused)
+                    .disabled(!canEdit)
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            if let problem {
+                problemBar(problem)
+            }
+            Divider()
+            buttons
+        }
+        .frame(width: 460, height: 540)
+        .task {
+            switch target {
+            case .new(let day):
+                guard let calendar = calendars.first else { return dismiss() }
+                form = EventForm(newOn: day, calendarID: calendar.id)
+                isTitleFocused = true
+            case .existing(let id):
+                await load(id)
+            }
+        }
+    }
+
+    /// Those the event can be in, and the one it is in.
+    private var calendars: [Calendar] {
+        model.calendars.filter { $0.canWrite || $0.id == details?.draft.calendarId }
+    }
+
+    private var canWrite: Bool { details?.canWrite ?? true }
+
+    private var isUnconfirmed: Bool {
+        if case .unconfirmed = problem { true } else { false }
+    }
+
+    private var canEdit: Bool { canWrite && !isBusy && !isUnconfirmed }
+
+    @ViewBuilder private var buttons: some View {
+        HStack {
+            if details != nil && canWrite {
+                Button("Delete", role: .destructive) { isAskingToDelete = true }
+                    .disabled(!canEdit)
+                    .confirmationDialog("Delete this event?", isPresented: $isAskingToDelete) {
+                        if details?.repeats == true {
+                            Button("Only This Event", role: .destructive) { delete(.thisOccurrence) }
+                            Button("All Events", role: .destructive) { delete(.allOccurrences) }
+                        } else {
+                            Button("Delete Event", role: .destructive) { delete(.allOccurrences) }
+                        }
+                    }
+            }
+            Spacer()
+            if isBusy { ProgressView().controlSize(.small) }
+            if canWrite {
+                Button(isUnconfirmed ? "Close" : "Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(isBusy)
+                Button("Save") { askOrSave() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(form == nil || !canEdit)
+                    .confirmationDialog("Change this event?", isPresented: $isAskingToSave) {
+                        if canChangeOnlyThis {
+                            Button("Only This Event") { save(.thisOccurrence) }
+                        }
+                        Button("All Events") { save(.allOccurrences) }
+                    }
+            } else {
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(12)
+    }
+
+    private func problemBar(_ problem: Problem) -> some View {
+        HStack {
+            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
+            Group {
+                switch problem {
+                case .conflict: Text("This event was changed elsewhere. Your change is not saved.")
+                case .refused: Text("The server refused this change. It is not saved.")
+                case .unconfirmed: Text("The server did not answer. This change may be saved.")
+                case .other(let text): Text(text)
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("problem")
+            Spacer()
+            switch problem {
+            case .conflict:
+                if let details {
+                    Button("Show Current") { Task { await load(details.occurrenceId) } }
+                }
+            case .unconfirmed(let saveID):
+                Button("Check Again") { checkAgain(saveID) }
+            case .refused, .other:
+                EmptyView()
+            }
+        }
+        .disabled(isBusy)
+        .padding(12)
+    }
+
+    private func load(_ occurrenceID: String) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let details = try await model.client.eventDetails(occurrenceId: occurrenceID)
+            self.details = details
+            form = EventForm(details.draft)
+            problem = nil
+        } catch {
+            problem = .other(message(for: error))
+        }
+    }
+
+    /// The core changes the calendar and the repeat rule only for the whole series.
+    private var canChangeOnlyThis: Bool {
+        guard let old = details?.draft, let new = form?.draft else { return false }
+        return old.repeat == new.repeat && old.calendarId == new.calendarId
+    }
+
+    private func askOrSave() {
+        if let details, details.draft == form?.draft {
+            dismiss()
+        } else if details?.repeats == true {
+            isAskingToSave = true
+        } else {
+            save(.allOccurrences)
+        }
+    }
+
+    private func save(_ scope: EditScope) {
+        guard let draft = form?.draft else { return }
+        run {
+            if let details {
+                try await model.client.updateEvent(
+                    occurrenceId: details.occurrenceId, revision: details.revision, draft: draft, scope: scope)
+            } else {
+                try await model.client.createEvent(draft: draft)
+            }
+        }
+    }
+
+    private func delete(_ scope: EditScope) {
+        guard let details else { return }
+        run {
+            try await model.client.deleteEvent(
+                occurrenceId: details.occurrenceId, revision: details.revision, scope: scope)
+        }
+    }
+
+    private func checkAgain(_ saveID: String) {
+        // If this cannot be answered either, the change is still unconfirmed.
+        run(ifThrown: .unconfirmed(saveID: saveID)) {
+            try await model.client.retrySave(saveId: saveID)
+        }
+    }
+
+    private func run(ifThrown: Problem? = nil, _ change: @escaping @MainActor () async throws -> SaveResult) {
+        isBusy = true
+        problem = ifThrown
+        Task {
+            defer { isBusy = false }
+            do {
+                switch try await change() {
+                case .saved: dismiss()
+                case .conflict: problem = .conflict
+                case .refused: problem = .refused
+                case .unconfirmed(let saveID): problem = .unconfirmed(saveID: saveID)
+                }
+            } catch {
+                problem = ifThrown ?? .other(message(for: error))
+            }
+        }
+    }
+}
+
+private struct EventFields: View {
+    @Binding var form: EventForm
+    let calendars: [Calendar]
+    @FocusState.Binding var isTitleFocused: Bool
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Title", text: $form.title)
+                    .focused($isTitleFocused)
+                    .accessibilityIdentifier("title")
+                TextField("Location", text: $form.location)
+                Picker("Calendar", selection: $form.calendarID) {
+                    ForEach(calendars, id: \.id) { Text($0.name).tag($0.id) }
+                }
+            }
+            Section {
+                Toggle("All day", isOn: $form.isAllDay)
+                DatePicker("Starts", selection: Binding(get: { form.start }, set: { form.moveStart(to: $0) }),
+                           displayedComponents: components)
+                DatePicker("Ends", selection: $form.end, in: form.start..., displayedComponents: components)
+                if !form.isAllDay && form.zone != deviceZone() {
+                    LabeledContent("Time zone", value: form.zone ?? String(localized: "Floating"))
+                }
+            }
+            Section { repeatFields }
+            Section {
+                TextField("Notes", text: $form.notes, axis: .vertical)
+                    .lineLimit(3...8)
+            }
+        }
+        .formStyle(.grouped)
+        // The fields hold clock times as dates in GMT.
+        .environment(\.timeZone, .gmt)
+        .environment(\.calendar, pickerCalendar)
+    }
+
+    private var components: DatePickerComponents {
+        form.isAllDay ? .date : [.date, .hourAndMinute]
+    }
+
+    private var pickerCalendar: SystemCalendar {
+        var calendar = SystemCalendar.current
+        calendar.timeZone = .gmt
+        return calendar
+    }
+
+    @ViewBuilder private var repeatFields: some View {
+        Picker("Repeat", selection: $form.repeats) {
+            Text("Never").tag(EventForm.Repeat.never)
+            Text("Daily").tag(EventForm.Repeat.every(.daily))
+            Text("Weekly").tag(EventForm.Repeat.every(.weekly))
+            Text("Monthly").tag(EventForm.Repeat.every(.monthly))
+            Text("Yearly").tag(EventForm.Repeat.every(.yearly))
+            if form.repeats == .custom {
+                Text("Custom").tag(EventForm.Repeat.custom)
+            }
+        }
+        if case .every(let frequency) = form.repeats {
+            Stepper(value: $form.interval, in: 1...999) {
+                switch frequency {
+                case .daily: Text("Every ^[\(Int(form.interval)) day](inflect: true)")
+                case .weekly: Text("Every ^[\(Int(form.interval)) week](inflect: true)")
+                case .monthly: Text("Every ^[\(Int(form.interval)) month](inflect: true)")
+                case .yearly: Text("Every ^[\(Int(form.interval)) year](inflect: true)")
+                }
+            }
+            if frequency == .weekly {
+                HStack {
+                    ForEach(Weekday.inRegionOrder, id: \.self) { weekday in
+                        Toggle(SystemCalendar.current.shortStandaloneWeekdaySymbols[weekday.number - 1],
+                               isOn: Binding(get: { form.isOn(weekday) }, set: { form.set(weekday, on: $0) }))
+                            .toggleStyle(.button)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+            }
+            Picker("Ends", selection: $form.ending) {
+                Text("Never").tag(EventForm.Ending.never)
+                Text("After").tag(EventForm.Ending.afterCount)
+                Text("On date").tag(EventForm.Ending.onDate)
+            }
+            switch form.ending {
+            case .never: EmptyView()
+            case .afterCount:
+                Stepper("^[\(Int(form.count)) time](inflect: true)", value: $form.count, in: 1...999)
+            case .onDate:
+                DatePicker("Last day", selection: $form.lastDay, displayedComponents: .date)
+            }
+        }
+    }
+}

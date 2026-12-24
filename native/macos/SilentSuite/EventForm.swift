@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import Foundation
+
+/// The editor's fields. A draft that goes in comes out unchanged unless the user changed it.
+struct EventForm {
+    enum Repeat: Hashable {
+        case never
+        case every(RepeatFrequency)
+        /// A rule the editor cannot show. It is kept as it is.
+        case custom
+    }
+
+    enum Ending: Hashable { case never, afterCount, onDate }
+
+    var title: String
+    var location: String
+    var notes: String
+    var calendarID: String
+    var isAllDay: Bool
+    /// Clock times in the event's own zone, as dates in GMT. See `SystemCalendar.gmt`.
+    var start: Date
+    var end: Date
+    var zone: String?
+
+    var repeats = Repeat.never
+    var interval: Int32 = 1
+    var weekdays: [Weekday] = []
+    var ending = Ending.never
+    var count: Int32 = 10
+    var lastDay: Date
+
+    init(newOn day: Date, calendarID: String) {
+        let calendar = SystemCalendar.current
+        // The next full hour today, nine o'clock on another day.
+        let hour = calendar.isDateInToday(day) ? min(calendar.component(.hour, from: .now) + 1, 23) : 9
+        title = ""
+        location = ""
+        notes = ""
+        self.calendarID = calendarID
+        isAllDay = false
+        start = CivilDate(day).gmtDate(hour: Int32(hour))
+        end = start.addingTimeInterval(3600)
+        zone = deviceZone()
+        lastDay = start
+    }
+
+    init(_ draft: EventDraft) {
+        title = draft.title
+        location = draft.location
+        notes = draft.description
+        calendarID = draft.calendarId
+        switch draft.span {
+        case .allDay(let firstDay, let lastDay):
+            isAllDay = true
+            // The hours the event gets if the user turns All Day off.
+            start = firstDay.gmtDate(hour: 9)
+            end = lastDay.gmtDate(hour: 10)
+            zone = deviceZone()
+        case .timed(let start, let end, let zone):
+            isAllDay = false
+            self.start = start.gmtDate
+            self.end = end.gmtDate
+            self.zone = zone
+        }
+        lastDay = start
+        switch draft.repeat {
+        case .never: break
+        case .custom: repeats = .custom
+        case .every(let frequency, let interval, let weekdays, let ends):
+            repeats = .every(frequency)
+            self.interval = interval
+            self.weekdays = weekdays
+            switch ends {
+            case .forever: break
+            case .afterCount(let count):
+                ending = .afterCount
+                self.count = count
+            case .onDate(let day):
+                ending = .onDate
+                lastDay = day.gmtDate()
+            }
+        }
+    }
+
+    var draft: EventDraft {
+        EventDraft(calendarId: calendarID, title: title, location: location, description: notes,
+                   span: span, repeat: rule)
+    }
+
+    private var span: EventSpan {
+        isAllDay
+            ? .allDay(firstDay: CivilDate(gmt: start), lastDay: CivilDate(gmt: end))
+            : .timed(start: CivilDateTime(gmt: start), end: CivilDateTime(gmt: end), zone: zone)
+    }
+
+    private var rule: RepeatRule {
+        switch repeats {
+        case .never: .never
+        case .custom: .custom
+        case .every(let frequency):
+            .every(frequency: frequency, interval: interval,
+                   weekdays: frequency == .weekly ? weekdays : [], ends: ends)
+        }
+    }
+
+    private var ends: RepeatEnd {
+        switch ending {
+        case .never: .forever
+        case .afterCount: .afterCount(count: count)
+        case .onDate: .onDate(lastDay: CivilDate(gmt: lastDay))
+        }
+    }
+
+    /// The length stays when the start moves.
+    mutating func moveStart(to date: Date) {
+        end = date.addingTimeInterval(end.timeIntervalSince(start))
+        start = date
+    }
+
+    /// Without any weekday the event repeats on the one it starts on.
+    func isOn(_ weekday: Weekday) -> Bool {
+        weekdays.isEmpty ? weekday == startWeekday : weekdays.contains(weekday)
+    }
+
+    mutating func set(_ weekday: Weekday, on: Bool) {
+        var chosen = weekdays.isEmpty ? [startWeekday] : weekdays
+        chosen.removeAll { $0 == weekday }
+        if on { chosen.append(weekday) }
+        weekdays = Weekday.all.filter(chosen.contains)
+    }
+
+    private var startWeekday: Weekday {
+        Weekday(number: SystemCalendar.gmt.component(.weekday, from: start))
+    }
+}
+
+extension Weekday {
+    static let all: [Weekday] = [.monday, .tuesday, .wednesday, .thursday, .friday, .saturday, .sunday]
+
+    /// `number` counts from 1 for Sunday, as Foundation does.
+    init(number: Int) { self = Self.all[(number + 5) % 7] }
+
+    var number: Int { (Self.all.firstIndex(of: self)! + 1) % 7 + 1 }
+
+    /// In the order of the user's region.
+    static var inRegionOrder: [Weekday] {
+        (0..<7).map { Weekday(number: (SystemCalendar.current.firstWeekday - 1 + $0) % 7 + 1) }
+    }
+}
