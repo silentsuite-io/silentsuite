@@ -174,19 +174,25 @@ public sealed partial class CalendarPage : UserControl
         editor.Closed += CloseEditor;
         editor.Reopened += current => Edit(current, current.Draft);
         EditorArea.Content = editor;
-        CalendarArea.Visibility = Visibility.Collapsed;
-        Pane.Visibility = Visibility.Collapsed;
+        ShowPane(false);
     }
 
     private void CloseEditor()
     {
         EditorArea.Content = null;
-        CalendarArea.Visibility = Visibility.Visible;
-        Pane.Visibility = Visibility.Visible;
+        ShowPane(true);
         UpdateLayout();
         // Back to where the user was, or to a place that is always there.
         NewButton.Focus(FocusState.Programmatic);
         ShowDays();
+    }
+
+    // The editor has the whole width. Signing out from the pane would lose what it holds.
+    private void ShowPane(bool show)
+    {
+        CalendarArea.Visibility = Pane.Visibility = VisibleIf(show);
+        Grid.SetColumn(Main, show ? 1 : 0);
+        Grid.SetColumnSpan(Main, show ? 1 : 2);
     }
 
     private void OnSignOut(object sender, RoutedEventArgs e) => Try(async () =>

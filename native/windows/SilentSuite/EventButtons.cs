@@ -34,6 +34,7 @@ internal sealed class EventButtons(
     {
         var calendar = shown[item.CalendarId];
         var grid = new Grid();
+        grid.Children.Add(new Rectangle { Fill = calendar.Brush, Opacity = 0.18 });
         grid.Children.Add(new Rectangle
         {
             Width = 3,

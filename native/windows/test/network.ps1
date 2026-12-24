@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $connections = '{0CCE9226-69AE-11D9-BED3-505054503030}' # Audit "Filtering Platform Connection".
 $names = 'Microsoft-Windows-DNS-Client/Operational'
+$telemetry = '{4F50731A-89CF-4782-B3E0-DCE8C90476BA}'
 $trace = "$env:RUNNER_TEMP/microsoft-telemetry.etl"
 
 if ($Start) {
@@ -15,7 +16,7 @@ if ($Start) {
     wevtutil sl $names /e:true /q:true
     # Every provider that Microsoft marks as telemetry is in this group (0x20: a group, not a provider).
     New-EtwTraceSession -Name ss-telemetry -LocalFilePath $trace | Out-Null
-    Add-EtwTraceProvider -SessionName ss-telemetry -Guid '{4F50731A-89CF-4782-B3E0-DCE8C90476BA}' -Level 5 -Property 0x20 | Out-Null
+    Add-EtwTraceProvider -SessionName ss-telemetry -Guid $telemetry -Level 5 -Property 0x20 | Out-Null
 }
 
 if ($Report) {
@@ -43,9 +44,18 @@ if ($Report) {
 
     # What Microsoft's libraries hand to Windows. Only names are printed. Windows decides by its own
     # privacy settings what it sends on, so this is information and not a failure.
+    # An event of our own in the same group shows that the recording works.
+    $source = [Diagnostics.Tracing.EventSource]::new(
+        'SilentSuite-Control', [Diagnostics.Tracing.EventSourceSettings]::EtwSelfDescribingEventFormat,
+        [string[]]('ETW_GROUP', $telemetry))
+    $source.Write('Control')
+    $source.Dispose()
     Stop-EtwTraceSession -Name ss-telemetry
     tracerpt $trace -o "$trace.xml" -of XML -y | Out-Null
-    $events = [IO.File]::ReadAllText("$trace.xml") -split '</Event>' | Where-Object {
+    $recorded = @([IO.File]::ReadAllText("$trace.xml") -split '</Event>')
+    $ownEvents = @($recorded | Where-Object { $_ -match 'SilentSuite-Control' })
+    "Recorded telemetry events: $($recorded.Count), of the control: $($ownEvents.Count)"
+    $events = $recorded | Where-Object {
         $_ -match 'ProcessID="(\d+)"' -and $ids.Contains([int]$Matches[1])
     }
     "Telemetry events of the app: $(@($events).Count)"
@@ -56,6 +66,6 @@ if ($Report) {
         "$provider | $task | $keywords"
     } | Group-Object | Sort-Object Count -Descending | Select-Object -First 60 Count, Name | Format-Table -Wrap
 
-    if (-not $control -or -not $curlLookups) { throw 'curl was not recorded, so this proves nothing' }
+    if (-not $control -or -not $curlLookups -or -not $ownEvents) { throw 'A control was not recorded, so this proves nothing' }
     if ($own -or $ownLookups) { throw 'The app used the network' }
 }

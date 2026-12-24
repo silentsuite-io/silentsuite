@@ -124,8 +124,8 @@ function Check([string] $Name, [scriptblock] $Test) {
 function Open-Agenda {
     (Wait-Id 'NewButton').SetFocus()
     Send '^3'
-    # Rows of the agenda are taller than events in the month.
-    Wait-For 'the agenda' { (Get-Events 'Lisbon' | Select-Object -First 1).Current.BoundingRectangle.Height -gt 30 } | Out-Null
+    # Rows of the agenda are taller than events in the month. A row that is scrolled away has no size.
+    Wait-For 'the agenda' { Get-Events 'Stand-up' | Where-Object { $_.Current.BoundingRectangle.Height -gt 30 } } | Out-Null
 }
 
 function Open-Event([string] $Title) {
