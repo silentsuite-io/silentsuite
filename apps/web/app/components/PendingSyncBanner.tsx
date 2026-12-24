@@ -361,6 +361,14 @@ export function PendingSyncBanner() {
         </div>
       )}
 
+      {/* Queue size limit warning, above the held rows: below several of them it starts out of view */}
+      {isQueueNearLimit && (
+        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-800 dark:text-red-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+          <span>{t('queueFull', { count: MAX_QUEUE_SIZE })}</span>
+        </div>
+      )}
+
       {unlisted && (
         <div role="status" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
           <div className={MESSAGE_ITEM}>
@@ -472,14 +480,6 @@ export function PendingSyncBanner() {
         <div className="flex items-center gap-2 rounded-lg border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-sm text-orange-800 dark:text-orange-200">
           <AlertTriangle className="h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400" />
           <span>{t('staleQueue')}</span>
-        </div>
-      )}
-
-      {/* Queue size limit warning */}
-      {isQueueNearLimit && (
-        <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-800 dark:text-red-200">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
-          <span>{t('queueFull', { count: MAX_QUEUE_SIZE })}</span>
         </div>
       )}
     </div>
