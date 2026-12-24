@@ -727,7 +727,7 @@
     "unknownAccess": "Unknown access",
     "missingKey": "Sender key unavailable",
     "cannotOpen": "This invitation cannot be opened.",
-    "unsupportedType": "This invitation is for a kind of collection the app does not use. You can decline it.",
+    "unsupportedType": "This invitation is for a kind of collection the app does not use.",
     "decline": "Decline",
     "review": "Review",
     "refresh": "Refresh",

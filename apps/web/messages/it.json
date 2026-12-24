@@ -727,7 +727,7 @@
     "unknownAccess": "Accesso sconosciuto",
     "missingKey": "Chiave del mittente non disponibile",
     "cannotOpen": "Impossibile aprire questo invito.",
-    "unsupportedType": "Questo invito riguarda un tipo di raccolta che l’app non usa. Puoi rifiutarlo.",
+    "unsupportedType": "Questo invito riguarda un tipo di raccolta che l’app non usa.",
     "decline": "Rifiuta",
     "review": "Verifica",
     "refresh": "Aggiorna",

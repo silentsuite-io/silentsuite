@@ -1464,7 +1464,7 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
   it('offers only Decline, after one line, for an invitation for a collection type the app does not use', async () => {
     const { invitationManager } = setupPage('calendar', [incomingInvitation({ collectionType: 'silentsuite.preferences' })])
 
-    const line = await screen.findByText('This invitation is for a kind of collection the app does not use. You can decline it.')
+    const line = await screen.findByText('This invitation is for a kind of collection the app does not use.')
     expect(screen.getByText('friend@example.com · Read/write')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Review' })).toBeNull()
     expect(screen.queryByText('Sender key unavailable')).toBeNull()
