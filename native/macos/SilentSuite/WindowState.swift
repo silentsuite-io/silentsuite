@@ -93,7 +93,10 @@ final class WindowState {
         defer { isChecking = false }
         for save in model.unconfirmed {
             do {
-                switch try await model.client.retrySave(saveId: save.saveId) {
+                let result = try await model.client.retrySave(saveId: save.saveId)
+                // Nothing may come over an editor that was opened meanwhile. The change stays in the list.
+                if result != .saved && editor != nil { return }
+                switch result {
                 case .saved: break
                 case .conflict:
                     if await isEdited(save, .conflict, model) { return }
@@ -105,7 +108,8 @@ final class WindowState {
             } catch CoreError.NotFound {
                 // A sync has found it on the server meanwhile.
             } catch {
-                return await NSAlert.say(message(for: error))
+                if editor == nil { await NSAlert.say(message(for: error)) }
+                return
             }
         }
     }
@@ -128,7 +132,7 @@ final class WindowState {
         if chosen == discard {
             // It fails only if a sync has found the change on the server meanwhile.
             try? await model.client.dismissSave(saveId: save.saveId)
-        } else if let edit, chosen == edit {
+        } else if let edit, chosen == edit, editor == nil {
             editor = .unsaved(save, problem)
             return true
         }

@@ -4,6 +4,10 @@ import SwiftUI
 
 /// Asks before quitting loses changes: the core keeps those without an answer only until the app
 /// ends. Closing the only window quits as well.
+///
+/// The Quit command comes to `quit()`. While a sheet such as the editor is open, macOS itself refuses
+/// to quit when the Dock or a logout asks for it, so nothing is lost then either. The editor must not
+/// allow that before the user has answered: it was closed even if the user chose Cancel.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var model: AppModel?
@@ -12,14 +16,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private weak var window: NSWindow?
     private var mayQuit = false
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !mayQuit, let model, let state, state.editorHasChanges || !model.unconfirmed.isEmpty else {
-            return .terminateNow
-        }
+    func quit() {
+        guard let model, let state, hasChanges else { return quitNow() }
         if !state.isAskingToQuit {
             Task { await askToQuit(waiting: model.unconfirmed.count, state) }
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if mayQuit || !hasChanges { return .terminateNow }
+        quit()
         return .terminateCancel
+    }
+
+    private var hasChanges: Bool {
+        state?.editorHasChanges == true || model?.unconfirmed.isEmpty == false
+    }
+
+    /// The window and what is open over it, from the bottom to the top.
+    private var windows: [NSWindow] {
+        guard let window else { return [] }
+        return Array(sequence(first: window) { $0.attachedSheet })
+    }
+
+    private func quitNow() {
+        for sheet in windows { sheet.preventsApplicationTerminationWhenModal = false }
+        mayQuit = true
+        NSApp.terminate(nil)
+        mayQuit = false
     }
 
     private func askToQuit(waiting: Int, _ state: WindowState) async {
@@ -33,16 +57,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quit.hasDestructiveAction = true
         quit.keyEquivalent = ""
         alert.addButton(withTitle: String(localized: "Cancel")).keyEquivalent = "\u{1b}"
-        // On top of the editor if that is open.
-        var top = window
-        while let sheet = top?.attachedSheet { top = sheet }
-        let chosen = await alert.ask(over: top)
+        let chosen = await alert.ask(over: windows.last)
         state.isAskingToQuit = false
-        if chosen == quit {
-            mayQuit = true
-            NSApp.terminate(nil)
-            mayQuit = false
-        }
+        if chosen == quit { quitNow() }
     }
 
     /// Has the window ask as well, while it is still there.
@@ -51,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // SwiftUI sets its own delegate when it has put the window together.
         DispatchQueue.main.async {
             guard !(window.delegate is CloseGuard) else { return }
-            let guardian = CloseGuard(instead: window.delegate)
+            let guardian = CloseGuard(instead: window.delegate) { [weak self] in self?.quit() }
             self.guardian = guardian
             window.delegate = guardian
         }
@@ -61,13 +78,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Stands before SwiftUI's delegate of the window, which gets everything else.
 private final class CloseGuard: NSObject, NSWindowDelegate {
     private nonisolated(unsafe) weak var original: (any NSWindowDelegate)?
+    private let close: @MainActor () -> Void
 
-    init(instead original: (any NSWindowDelegate)?) {
+    init(instead original: (any NSWindowDelegate)?, close: @escaping @MainActor () -> Void) {
         self.original = original
+        self.close = close
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        NSApp.terminate(nil)
+        close()
         return false
     }
 

@@ -281,8 +281,10 @@ final class CalendarTests: AppTestCase {
         create("Picnic", in: app)
         app.typeKey("q", modifierFlags: .command)
         XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(titleField(app).exists, "the question closes the editor")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertTrue(question.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(titleField(app).exists, "the answer closes the editor")
         XCTAssertEqual(titleField(app).value as? String, "Picnic")
 
         replaceTitle("unconfirmed", in: app)

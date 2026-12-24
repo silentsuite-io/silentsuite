@@ -26,7 +26,7 @@ struct SilentSuiteApp: App {
         .defaultSize(width: 1100, height: 720)
         .commands {
             if let model {
-                MenuCommands(model: model, state: state)
+                MenuCommands(model: model, state: state, delegate: delegate)
             }
         }
     }
@@ -60,11 +60,16 @@ private struct RootView: View {
 private struct MenuCommands: Commands {
     let model: AppModel
     @Bindable var state: WindowState
+    let delegate: AppDelegate
 
     var body: some Commands {
         // While the editor is open these stay off: Command-Left moves the cursor in its fields.
         let isOff = model.username == nil || state.editor != nil || state.isSigningInAgain
 
+        CommandGroup(replacing: .appTermination) {
+            Button("Quit SilentSuite") { delegate.quit() }
+                .keyboardShortcut("q")
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Event") { state.editor = .new(state.dayForNewEvent) }
                 .keyboardShortcut("n")

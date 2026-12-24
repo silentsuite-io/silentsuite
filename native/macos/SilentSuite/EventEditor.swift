@@ -52,8 +52,6 @@ struct EventEditor: View {
             buttons
         }
         .frame(width: 460, height: 540)
-        // Otherwise the app cannot be asked to quit while this is open.
-        .background(WindowReader { $0.preventsApplicationTerminationWhenModal = false })
         .sheet(isPresented: $isSigningIn) {
             SignInView(client: model.client, session: model.session) { isSigningIn = false }
         }
