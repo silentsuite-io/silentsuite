@@ -40,6 +40,7 @@ import { clearAll as clearQueue, _resetForTests as resetQueue } from '@/app/lib/
 import { clearAll as clearCache } from '@/app/lib/data-cache'
 import { useAuthStore } from '../use-auth-store'
 import { useEtebaseStore } from '../use-etebase-store'
+import { useSyncStore } from '../use-sync-store'
 import { showErrorToast, useToastStore } from '../use-toast-store'
 
 const SESSION_A = 'SYNTHETIC-ETEBASE-SESSION-A'
@@ -111,8 +112,9 @@ it('does not show the departing account\'s toast to the next account signed in i
   expect(shown()).not.toContain(TITLE_A)
 })
 
-it('empties the toasts at Log out even when an earlier reset in the list fails', async () => {
+it('empties the toasts and the sync status at Log out even when another reset in the list fails', async () => {
   renderWithIntl(<ProtectedRoute><ToastContainer /></ProtectedRoute>)
+  useSyncStore.setState({ lastSyncedAt: new Date(), pendingQueueCount: 2, failedQueueCount: 1, heldQueueCount: 1 })
   act(() => showErrorToast(CONFLICT_TOAST))
   expect(held()).toContain(CONFLICT_TOAST)
   // A full localStorage refuses the synced preferences write that Log out's reset makes before its toast clear.
@@ -134,6 +136,7 @@ it('empties the toasts at Log out even when an earlier reset in the list fails',
   // Precondition: Log out's reset ran into the refused write.
   expect(refused).not.toEqual([])
   expect(held()).toEqual([])
+  expect(useSyncStore.getState()).toMatchObject({ lastSyncedAt: null, pendingQueueCount: 0, failedQueueCount: 0, heldQueueCount: 0 })
 })
 
 it('clears a toast raised after sign-out before the next account is shown', async () => {

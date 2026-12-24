@@ -21,6 +21,7 @@ import { useEtebaseStore } from '../use-etebase-store'
 import {
   getHeldNoteDraft,
   holdNoteDraft,
+  reopenHeldNoteText,
   resetNoteLifecycle,
   settleNoteTextForCount,
   useNoteStore,
@@ -229,31 +230,44 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
   })
 
-  it('AC3: sends no copy when the first write made the record but its read-back failed, so the page never learned of it', async () => {
-    const { account, collection, item, base } = await savedNote()
+  /** Fails every read of the note's record while `failing`. */
+  async function failRecordReads(itemUid: string) {
     const queue = await import('@/app/lib/offline-queue')
     const realRead = queue.readOutstanding
-    const readBack = { armed: false, failed: 0 }
-    const onDisk: number[] = []
+    const reads = { failing: false, failed: 0 }
     vi.spyOn(queue, 'readOutstanding').mockImplementation(async (...args: Parameters<typeof realRead>) => {
-      if (readBack.armed && args[0].itemUid === item.uid) {
-        readBack.failed += 1
+      if (reads.failing && args[0].itemUid === itemUid) {
+        reads.failed += 1
         throw new DOMException('Read copy record', 'UnknownError')
       }
       return realRead(...args)
     })
+    return reads
+  }
+
+  it.each([
+    { copyWrite: 'lands', finalRead: 'works', copied: true },
+    { copyWrite: 'fails', finalRead: 'works', copied: false },
+    // Nothing shows the text can be read here again, so it is not kept from the server.
+    { copyWrite: 'fails', finalRead: 'fails', copied: true },
+  ])('AC3: the first write made the record but could not read it back, the copy-carrying write $copyWrite, the final read $finalRead (copied: $copied)', async ({ copyWrite, finalRead, copied }) => {
+    const { account, collection, item, base } = await savedNote()
+    const reads = await failRecordReads(item.uid)
+    const onDisk: number[] = []
     const { writes } = await watchRecordWrites({
       0: async (run) => {
-        // Fail both reads after the insert, then allow the separate check before upload.
-        readBack.armed = true
+        // Fail both reads after the insert.
+        reads.failing = true
         try {
           return await run()
         } finally {
-          readBack.armed = false
+          reads.failing = false
         }
       },
       1: async (run) => {
         onDisk.push((await heldRecords(item.uid)).length)
+        reads.failing = finalRead === 'fails'
+        if (copyWrite === 'fails') throw quota()
         return run()
       },
     })
@@ -262,35 +276,94 @@ describe('Save as a copy when the record write that carries the copy fails', () 
 
     const result = await saveCopy(item.uid, base)
 
-    // Preconditions: the first write's read-back threw after the insert, so the record is on disk while the
-    // page does not know it; the second write, finding that record, wrote nothing.
-    expect(readBack.failed).toBe(2)
-    expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended, write.result])).toEqual([[false, 'rejected', undefined], [true, 'resolved', null]])
+    // Preconditions: the first write left the record on disk without reading it back.
+    expect(reads.failed).toBe(finalRead === 'fails' ? 3 : 2)
+    expect(writes[0]).toMatchObject({ carriesCopy: false, ended: 'resolved', result: { rev: 1, unread: true } })
+    expect(writes[1]).toMatchObject({ carriesCopy: true, ended: copyWrite === 'fails' ? 'rejected' : 'resolved' })
     expect(onDisk).toEqual([1])
+    if (copied) await expectCopied(result, posts, account, collection)
+    else await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
+  })
+
+  it('sends no copy when the page knows the record, the copy-carrying write fails, and the final read fails', async () => {
+    const { account, collection, item, base } = await savedNote()
+    const reads = await failRecordReads(item.uid)
+    const { writes, state } = await watchRecordWrites({
+      1: async () => {
+        reads.failing = true
+        throw quota()
+      },
+    }, { holdFirstUntilCopyStored: true })
+    const posts = countItemPosts(collection)
+
+    const result = await saveCopy(item.uid, base)
+
+    // Preconditions: the page learned of the record while the copy was prepared.
+    expect(state.firstWhenCopyStored).toBe('running')
+    expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended])).toEqual([[false, 'resolved'], [true, 'rejected']])
     await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
   })
 
-  it('still copies when the copy-carrying write stored the record with this copy and only its read-back failed', async () => {
+  it('makes one copy when the record cannot be read back, the reply is lost, and the reopened text is copied again', async () => {
     const { account, collection, item, base } = await savedNote()
     const queue = await import('@/app/lib/offline-queue')
     const realRead = queue.readOutstanding
-    const readBack = { armed: false, failed: 0 }
+    const reads = { failing: true, failed: 0 }
     vi.spyOn(queue, 'readOutstanding').mockImplementation(async (...args: Parameters<typeof realRead>) => {
-      if (readBack.armed && args[0].itemUid === item.uid) {
-        readBack.failed += 1
+      if (reads.failing && args[0].itemUid === item.uid && (await heldRecords(item.uid)).length > 0) {
+        reads.failed += 1
         throw new DOMException('Read copy record', 'UnknownError')
       }
       return realRead(...args)
     })
+    // The server commits the copy; its reply never arrives.
+    const lost = { count: 0 }
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await server.handle(url, options)
+      if (String(options?.method ?? 'get').toLowerCase() === 'post' && url.includes(`/collection/${collection.uid}/item/`)) {
+        lost.count += 1
+        throw new TypeError('Reply lost copy record')
+      }
+      return response
+    }
+
+    expect(await saveCopy(item.uid, base)).toEqual({ kind: 'failed', reason: 'unconfirmed' })
+
+    // Preconditions: the text's record is on disk, its reads failed, and the copy is on the server.
+    expect(reads.failed).toBeGreaterThanOrEqual(2)
+    expect(await heldRecords(item.uid)).toHaveLength(1)
+    expect(lost.count).toBe(1)
+    expect((await liveTexts(account, collection)).sort()).toEqual([BASE_BODY, DRAFT_BODY].sort())
+
+    // Reload with storage and the connection back.
+    reads.failing = false
+    EtebaseRequest.default = (url: string, options: unknown) => server.handle(url, options)
+    resetNoteLifecycle()
+    await reopenHeldNoteText()
+    const reopened = getHeldNoteDraft(item.uid)
+    expect(reopened?.draft).toEqual({ title: DRAFT_TITLE, content: DRAFT_BODY })
+    const result = await useNoteStore.getState().saveNoteCopy(item.uid, reopened!)
+    await settleNoteTextForCount()
+
+    expect(result).toMatchObject({ kind: 'copied', notebookId: collection.uid })
+    expect((await liveTexts(account, collection)).sort()).toEqual([BASE_BODY, DRAFT_BODY].sort())
+    expect(await heldRecords(item.uid)).toEqual([])
+  })
+
+  it('still copies when the copy-carrying write stored the record with this copy and only its read-back failed', async () => {
+    const { account, collection, item, base } = await savedNote()
+    const reads = await failRecordReads(item.uid)
+    let records: Awaited<ReturnType<typeof heldRecords>> = []
     const { writes } = await watchRecordWrites({
       0: async () => { throw quota() },
       1: async (run) => {
         // Fail both reads after the insert, then allow the separate check before upload.
-        readBack.armed = true
+        reads.failing = true
         try {
           return await run()
         } finally {
-          readBack.armed = false
+          reads.failing = false
+          records = await heldRecords(item.uid)
         }
       },
     })
@@ -300,12 +373,11 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     const result = await saveCopy(item.uid, base)
 
     // Preconditions: the first write stored nothing; the second stored the text with the copy, and its
-    // read-back threw, so the page does not know the record.
-    expect(readBack.failed).toBe(2)
-    expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended])).toEqual([[false, 'rejected'], [true, 'rejected']])
+    // read-back failed.
+    expect(reads.failed).toBe(2)
+    expect(writes.slice(0, 2).map((write) => [write.carriesCopy, write.ended])).toEqual([[false, 'rejected'], [true, 'resolved']])
     await expectCopied(result, posts, account, collection)
-    // The record holds this text with the copy that went out, so a reload re-sends that same copy.
-    const records = await heldRecords(item.uid)
+    // The record held this text with the copy that went out, so a reload would have re-sent that same copy.
     expect(records).toHaveLength(1)
     const opened = await openQueuePayload(records[0]!.sealed!, `${FINGERPRINT}|notes|${item.uid}`)
     expect(opened.kind).toBe('opened')
@@ -314,6 +386,8 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     const copies = (await account.getCollectionManager().getItemManager(collection).list()).data
       .filter((candidate: any) => !candidate.isDeleted && candidate.uid !== item.uid)
     expect(copies.map((copy: any) => copy.uid)).toEqual([payload.copy?.uid])
+    // The copy is confirmed, so the record is gone.
+    expect(await heldRecords(item.uid)).toEqual([])
   })
 
   it('AC4: sends no copy when the copy-carrying write cannot seal and the page keeps the record on disk', async () => {
@@ -494,9 +568,37 @@ describe('Save as a copy when the record write that carries the copy fails', () 
     await holdRefusedOfflineEdit(item.uid, collection.uid, base.revision, text, 'target-missing')
     const posts = countItemPosts(collection)
     const result = await saveCopy(item.uid, base)
-    if (sameText) await expectRefusedAsUnconfirmed(result, posts, account, collection, item.uid)
-    else await expectCopied(result, posts, account, collection)
-    expect((await heldRecords(item.uid)).map((row) => row.held)).toEqual(['target-missing'])
+    await expectCopied(result, posts, account, collection)
+    // An edit that holds this text took the copy in, and goes once the copy is confirmed.
+    expect((await heldRecords(item.uid)).map((row) => row.held)).toEqual(sameText ? [] : ['target-missing'])
+  })
+
+  it.each(['base-changed', 'target-missing'] as const)('makes one copy of text a refused offline edit (%s) also holds, also when the reply is lost', async (held) => {
+    const { account, collection, item, base } = await savedNote()
+    const draft = { title: DRAFT_TITLE, content: DRAFT_BODY }
+    await holdRefusedOfflineEdit(item.uid, collection.uid, base.revision, draft, held)
+    let lose = true
+    EtebaseRequest.default = async (url: string, options: any) => {
+      const response = await server.handle(url, options)
+      if (lose && String(options?.method).toLowerCase() === 'post' && url.includes('item/transaction')) {
+        lose = false
+        throw new TypeError('Network request failed')
+      }
+      return response
+    }
+
+    expect(await saveCopy(item.uid, base)).toEqual({ kind: 'failed', reason: 'unconfirmed' })
+    // The edit became the note's held text, with the copy in it, and keeps why it is held.
+    expect((await heldRecords(item.uid)).map((record) => record.held)).toEqual([held])
+    resetNoteLifecycle()
+    await reopenHeldNoteText()
+    const reopened = getHeldNoteDraft(item.uid)!
+    expect(reopened).toMatchObject({ draft, failed: 'unproved', copy: 'unconfirmed', base: { revision: base.revision } })
+    expect(await useNoteStore.getState().saveNoteCopy(item.uid, reopened)).toMatchObject({ kind: 'copied' })
+    await settleNoteTextForCount()
+
+    expect((await liveTexts(account, collection)).sort()).toEqual([BASE_BODY, DRAFT_BODY].sort())
+    expect(await heldRecords(item.uid)).toEqual([])
   })
 
   it('counts a refused offline edit holding this text as keeping the copy back, and one holding other text as not', async () => {

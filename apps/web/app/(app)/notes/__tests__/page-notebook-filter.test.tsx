@@ -383,6 +383,18 @@ describe('announcements', () => {
     expect(announcement().textContent).toBe(said)
   })
 
+  it('says the new name of a selected notebook, and nothing when another one is renamed', async () => {
+    renderApp()
+    await select('Work')
+    const rename = (id: string, name: string) => act(() => useNotebookStore.getState().replaceListsFromRemote(
+      useNotebookStore.getState().lists.map((list) => (list.id === id ? { ...list, name } : list)),
+    ))
+    rename('cafe', 'Bar')
+    expect(announcement()).toHaveTextContent('Showing notes in Work')
+    rename('work', 'Projects')
+    expect(announcement()).toHaveTextContent('Showing notes in Projects')
+  })
+
   it('is said from outside the list column, which a narrow screen hides beside an open note', async () => {
     renderApp()
     fireEvent.click(screen.getByRole('button', { name: /p1/ }))

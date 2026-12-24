@@ -300,6 +300,11 @@ describe('useContactStore', () => {
       expect(result[0]!.displayName).toBe('Alice Johnson')
     })
 
+    it.each(['muller', 'Müller', 'strassenbau'])('ignores accents and sharp s: %s', (query) => {
+      const accented = { ...mockContacts[0]!, id: '3', displayName: 'Jörg Müller', organization: 'Straßenbau GmbH' }
+      expect(getFilteredContacts([...mockContacts, accented], query).map((c) => c.id)).toEqual(['3'])
+    })
+
     it('matches by categories/labels', () => {
       const tagged: Contact[] = [
         {

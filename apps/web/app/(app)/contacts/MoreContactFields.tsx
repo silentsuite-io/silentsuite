@@ -33,7 +33,7 @@ export function MoreContactFields({ values, onChange, immediate = false }: {
   const [adding, setAdding] = useState<Field | null>(null)
   const [addressIndex, setAddressIndex] = useState(0)
   const [newLabel, setNewLabel] = useState('')
-  const rows = fieldsOf(values, !!onChange)
+  const rows = fieldsOf(values, !!onChange).filter(row => onChange || row.value.trim())
   const lines = values.unknownProperties ?? []
 
   function update(field: Field, index: number, value: string) {
@@ -49,6 +49,8 @@ export function MoreContactFields({ values, onChange, immediate = false }: {
       addresses[index] = { ...address, [field]: escapeVCardText(value) }
       return onChange?.({ addresses })
     }
+    // The create form commits every keystroke and drops empty fields when it is saved.
+    if (!immediate && !value.trim()) return remove(field, index)
     const label = index === lines.length && newLabel ? newLabel : undefined
     onChange?.({ unknownProperties: changeProperty(lines, field, index, { value, label }) })
   }
@@ -104,8 +106,10 @@ export function MoreContactFields({ values, onChange, immediate = false }: {
           {availableAddresses.map(({ a, index }) => <option key={index} value={index}>{a.street || a.type} ({index + 1})</option>)}
         </select>}
         {labelInput(adding, newLabel, setNewLabel, true)}
-        <FieldInput key={adding + '-' + newIndex} label={t(adding)} value="" uriOnly={adding === 'social' && !newLabel} immediate={false} commit={value => {
-          if (!value) return
+        <FieldInput key={adding + '-' + newIndex} label={t(adding)} value="" uriOnly={adding === 'social' && !newLabel} immediate={false}
+          // A field with a label to type first keeps the cursor out of the value.
+          autoFocus={adding !== 'date' && adding !== 'social'} commit={value => {
+          if (!value.trim()) return
           update(adding, newIndex, value)
           setAdding(null)
         }} />
@@ -128,12 +132,12 @@ export function MoreContactFields({ values, onChange, immediate = false }: {
 }
 
 // Existing contacts save on blur. The create form owns its draft until submit.
-function FieldInput({ value, label, immediate, commit, uriOnly = false, required = false }: {
-  value: string; label: string; immediate: boolean; commit: (value: string) => void; uriOnly?: boolean; required?: boolean
+function FieldInput({ value, label, immediate, commit, uriOnly = false, required = false, autoFocus = false }: {
+  value: string; label: string; immediate: boolean; commit: (value: string) => void; uriOnly?: boolean; required?: boolean; autoFocus?: boolean
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const t = useTranslations('ContactFields')
-  return <input className={input} required={required} aria-label={label} placeholder={label} value={draft ?? value}
+  return <input className={input} required={required} autoFocus={autoFocus} aria-label={label} placeholder={label} value={draft ?? value}
     onChange={event => {
       const field = event.currentTarget
       field.setCustomValidity(uriOnly && field.value && !isAbsoluteUri(field.value) ? t('socialHint') : '')

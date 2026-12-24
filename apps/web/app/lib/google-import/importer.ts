@@ -6,9 +6,10 @@ import { GOOGLE_CALENDAR_SCOPE, GOOGLE_CONTACTS_SCOPE, clearGoogleAccessToken, s
 
 /*
  * Entry points of the Google import (#48), loaded with a dynamic import() only when the user
- * starts it. Each run signs in, reads everything it needs, maps it, and drops the token
- * before returning or failing. Writing happens afterwards through the existing import
- * components, which encrypt each item with the Etebase client before upload.
+ * starts it. Each run signs in, reads everything it needs, maps it, and drops its own token
+ * before returning or failing (a failed sign-in holds none). Writing happens afterwards
+ * through the existing import components, which encrypt each item with the Etebase client
+ * before upload.
  */
 
 export class GoogleImportError extends Error {
@@ -48,9 +49,12 @@ function throwIfAborted(signal: AbortSignal | undefined): void {
 }
 
 export async function loadGoogleCalendars({ clientId, win, popup, signal, fetcher }: GoogleImportOptions): Promise<GoogleCalendarImport> {
-  const request = { signal, fetcher }
+  const request: GoogleRequestOptions = { signal, fetcher }
+  let release: (() => void) | undefined
   try {
-    await signInWithGoogle({ clientId, scopes: [GOOGLE_CALENDAR_SCOPE], win, popup })
+    const signedIn = await signInWithGoogle({ clientId, scopes: [GOOGLE_CALENDAR_SCOPE], win, popup })
+    release = signedIn.release
+    request.token = signedIn.token
     throwIfAborted(signal)
     const listUrl = new URL(`${GOOGLE_CALENDAR_API}/users/me/calendarList`)
     listUrl.searchParams.set('maxResults', '250')
@@ -81,14 +85,18 @@ export async function loadGoogleCalendars({ clientId, win, popup, signal, fetche
     }
     return result
   } finally {
-    clearGoogleAccessToken()
+    // Only this run's token: a sign-in started meanwhile (the other import button) is left alone.
+    release?.()
   }
 }
 
 export async function loadGoogleContacts({ clientId, win, popup, signal, fetcher }: GoogleImportOptions): Promise<ProviderImportVCard[]> {
-  const request = { signal, fetcher }
+  const request: GoogleRequestOptions = { signal, fetcher }
+  let release: (() => void) | undefined
   try {
-    await signInWithGoogle({ clientId, scopes: [GOOGLE_CONTACTS_SCOPE], win, popup })
+    const signedIn = await signInWithGoogle({ clientId, scopes: [GOOGLE_CONTACTS_SCOPE], win, popup })
+    release = signedIn.release
+    request.token = signedIn.token
     throwIfAborted(signal)
     // people/me names the signed-in account: the account part of each source key.
     const meUrl = new URL(`${GOOGLE_PEOPLE_API}/people/me`)
@@ -108,6 +116,7 @@ export async function loadGoogleContacts({ clientId, win, popup, signal, fetcher
     const people = await googleGetAllPages<GooglePerson>(peopleUrl, 'connections', request)
     return mapGooglePeople(me.resourceName, people, groups)
   } finally {
-    clearGoogleAccessToken()
+    // Only this run's token: a sign-in started meanwhile (the other import button) is left alone.
+    release?.()
   }
 }

@@ -175,6 +175,21 @@ pub(crate) fn move_rule(
     Ok(Some(rule))
 }
 
+/// For the finished rule and the first day of its series. A series that ends before it starts has no
+/// occurrence, so nobody could see or delete it.
+pub(crate) fn check_end(rule: &RepeatRule, first_day: CivilDate) -> Result<()> {
+    if let RepeatRule::Every {
+        ends: RepeatEnd::OnDate { last_day },
+        ..
+    } = rule
+    {
+        if date(*last_day)? < date(first_day)? {
+            return Err(invalid("the repeat ends before it starts"));
+        }
+    }
+    Ok(())
+}
+
 fn move_weekday(weekday: Weekday, days: i64) -> Weekday {
     const ALL: [Weekday; 7] = [
         Weekday::Monday,

@@ -21,7 +21,7 @@ function comparePlanningTasks(a: Task, b: Task): number {
   const aDue = a.due_date ? new Date(a.due_date).getTime() : Infinity
   const bDue = b.due_date ? new Date(b.due_date).getTime() : Infinity
   if (aDue !== bDue) return aDue - bDue
-  const priority = (PRIORITY_ORDER[a.priority] ?? 2) - (PRIORITY_ORDER[b.priority] ?? 2)
+  const priority = PRIORITY_ORDER[a.priority ?? 'medium']! - PRIORITY_ORDER[b.priority ?? 'medium']!
   if (priority !== 0) return priority
   return a.title.localeCompare(b.title)
 }

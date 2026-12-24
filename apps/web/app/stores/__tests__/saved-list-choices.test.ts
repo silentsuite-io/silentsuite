@@ -355,6 +355,9 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     vi.doMock('../use-sync-store', () => { throw new Error('synthetic chunk load failure') })
     await expect(import('../use-sync-store')).rejects.toThrow()
     expect(await page.auth.getState().refreshSession()).toBe(false)
+    // Vitest drops an unmock requested while another import still resolves its mocks, and every later test
+    // would then load the store that throws.
+    await vi.dynamicImportSettled()
     vi.doUnmock('../use-sync-store')
     expect([page.auth.getState().user?.id, page.scope.getDeviceOwner()]).toEqual([USERS.A.id, USERS.B.id])
     expect(page[kind].names()).not.toContain('Account')
@@ -404,7 +407,7 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     expect(copy).not.toBe(saved)
   })
 
-  it('gives up a change of account when an older answer for the first one arrives meanwhile', async () => {
+  it.each(['refreshSession', 'restoreSession'] as const)('%s gives up a change of account when an older answer for the first one arrives meanwhile', async (action) => {
     const page = await signInAndChoose(kind, true)
     let answerSubscription = (_response: Response) => {}
     const subscription = new Promise<Response>((resolve) => { answerSubscription = resolve })
@@ -435,12 +438,12 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
       answerSubscription(json({ status: 'active' }))
       await movedBack
     })
-    const refresh = page.auth.getState().refreshSession()
-    const results = await Promise.all([retry, refresh])
+    const change = page.auth.getState()[action]()
+    const results = await Promise.all([retry, change])
     expect(scopes).toEqual([USERS.B.id, USERS.A.id])
     expect(mixed).toEqual([])
-    expect(results).toEqual([true, false])
-    expect(page.auth.getState().user?.id).toBe(USERS.A.id)
+    expect(results).toEqual([true, action === 'restoreSession' ? undefined : false])
+    expect(page.auth.getState()).toMatchObject({ user: { id: USERS.A.id }, isLoading: false })
     expect(page[kind].choices()).toEqual(CHOSEN)
   })
 
@@ -496,6 +499,43 @@ describe.each(['notebooks', 'taskLists', 'contactLists', 'calendars'] as const)(
     page[kind].fromServer('A')
     expect(page[kind].choices()).toEqual(CHOSEN)
     expect(JSON.parse(localStorage.getItem(KEYS[kind])!).owner).toBe(USERS.A.id)
+  })
+
+  it.each(DEVICE_AND_TAB)('saves the choices of a sign-up on %s after a restore whose reset failed, without a reload', async (_name, rememberDevice) => {
+    // Billing still knows a session, but this browser has none and a store does not load: the page stays signed out.
+    const page = await loadPage()
+    billingAnswers('A', true)
+    vi.doMock('../use-sync-store', () => { throw new Error('synthetic chunk load failure') })
+    await expect(import('../use-sync-store')).rejects.toThrow()
+    await page.auth.getState().restoreSession()
+    vi.doUnmock('../use-sync-store')
+    expect(page.auth.getState()).toMatchObject({ user: null, isLoading: false })
+
+    const { secureSet } = await import('@/app/lib/secure-storage')
+    await secureSet('etebase_session', 'SYNTHETIC-SESSION-SIGNUP', { persist: false })
+    page.auth.setState({
+      pendingSignup: {
+        email: USERS.B.email,
+        rememberDevice,
+        billingContractVersion: 2,
+        provisionedUser: { id: USERS.B.id, planId: null, isAdmin: false },
+        provisionedSubscriptionStatus: 'trialing_no_card',
+      },
+    })
+    billing.mockImplementation(async () => json({ ...USERS.B, emailVerified: true, rememberDevice }))
+    await page.auth.getState().provisionAnnualNoCard('synthetic-checkout-intent')
+    page.auth.getState().completeSignup()
+    expect(page.auth.getState().user?.id).toBe(USERS.B.id)
+    page[kind].fromServer('B')
+    page[kind].hide('B-1')
+    page[kind].makeDefault('B-2')
+
+    const reloaded = await loadPage()
+    billingAnswers('B', rememberDevice)
+    await reloaded.auth.getState().restoreSession()
+    expect(reloaded.auth.getState().user?.id).toBe(USERS.B.id)
+    reloaded[kind].fromServer('B')
+    expect(reloaded[kind].choices()).toEqual({ hidden: ['B-1'], default: 'B-2' })
   })
 
   it.each(DEVICE_AND_TAB)('keeps the choices on %s when Billing cannot be reached during a reload', async (_name, rememberDevice) => {

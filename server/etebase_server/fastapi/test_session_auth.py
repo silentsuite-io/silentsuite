@@ -27,7 +27,7 @@ from etebase_server.fastapi.conftest import (
     msgpack_post,
     perform_login,
 )
-from etebase_server.fastapi.dependencies import get_auth_data, get_authenticated_user
+from etebase_server.fastapi.dependencies import authenticate_token, get_auth_data, get_authenticated_user
 from etebase_server.fastapi.exceptions import CustomHttpException
 from etebase_server.fastapi.msgpack import MsgpackResponse
 
@@ -166,6 +166,33 @@ class TestSessionRefresh:
         )
         assert logout.status_code == 204
         assert not rows.exists()
+
+    @pytest.mark.parametrize("user_filter", [None, "includes", "excludes"])
+    def test_requests_extend_only_sessions_the_user_filter_includes(
+        self, session_client, user_factory, monkeypatch, django_assert_num_queries, user_filter,
+    ):
+        user = user_factory()
+        user_factory(username="test_user_other", email="other@example.com")
+        expiry = timezone.now() + timezone.timedelta(days=1)
+        token = AuthToken.objects.create(user=user, expiry=expiry)
+        if user_filter is not None:
+            name = user.username if user_filter == "includes" else "test_user_other"
+            monkeypatch.setattr(
+                app_settings, "GET_USER_QUERYSET_FUNC", lambda queryset, _context: queryset.filter(username=name)
+            )
+
+        # The session itself stays valid until it expires.
+        assert session_client.get("/whoami", headers={"Authorization": f"Token {token.key}"}).status_code == 200
+        token.refresh_from_db()
+        if user_filter == "excludes":
+            assert token.expiry == expiry
+        else:
+            assert token.expiry > expiry + timezone.timedelta(days=28)
+
+        # One read and one conditional write, with or without a filter.
+        AuthToken.objects.filter(pk=token.pk).update(expiry=expiry)
+        with django_assert_num_queries(2):
+            authenticate_token(f"Token {token.key}")
 
     @pytest.mark.parametrize("action", ["logout", "expired_logout", "administrative_revocation", "deactivation", "expiry"])
     def test_refresh_requires_an_active_session_within_the_grace_period(

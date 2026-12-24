@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import { useEtebaseStore } from '@/app/stores/use-etebase-store'
@@ -103,6 +103,48 @@ describe('MobileCollectionSheet notebook confirmation', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Notebooks' })).not.toBeInTheDocument())
+  })
+
+  it('leaves the notebook list where it is while focus moves inside the confirmation', async () => {
+    const { confirmation, sheet } = await openDelete()
+    const scrolled = vi.fn()
+    const buttons = [...within(confirmation).getAllByRole('button'), within(sheet).getByRole('button', { name: 'Open Work actions' })]
+    for (const button of buttons) {
+      button.scrollIntoView = scrolled
+      vi.spyOn(button, 'matches').mockReturnValue(true)
+    }
+    for (const button of buttons.slice(0, -1)) fireEvent.focusIn(button)
+    expect(scrolled).not.toHaveBeenCalled()
+    // A row of the list is still brought into view.
+    fireEvent.focusIn(buttons.at(-1)!)
+    expect(scrolled).toHaveBeenCalledTimes(1)
+  })
+
+  it('moves focus to Add notebook once a confirmed delete takes the row away', async () => {
+    deleteCollection.mockImplementation(async (_type: string, id: string) => {
+      useNotebookStore.getState().replaceListsFromRemote(useNotebookStore.getState().lists.filter((list) => list.id !== id))
+    })
+    await openDelete()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete notebook' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Open Personal actions' })).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Add notebook' })).toHaveFocus()
+  })
+
+  it('leaves focus the user has moved while the delete ran', async () => {
+    let finish = () => {}
+    deleteCollection.mockImplementation((_type: string, id: string) => new Promise<void>((resolve) => {
+      finish = () => {
+        useNotebookStore.getState().replaceListsFromRemote(useNotebookStore.getState().lists.filter((list) => list.id !== id))
+        resolve()
+      }
+    }))
+    await openDelete()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete notebook' }))
+    const other = screen.getByRole('button', { name: 'Open Work actions' })
+    other.focus()
+    await act(async () => finish())
+    expect(screen.queryByRole('button', { name: 'Open Personal actions' })).not.toBeInTheDocument()
+    expect(other).toHaveFocus()
   })
 
   it('wraps Tab past the last menu item when Delete is disabled, not into the hidden color input', () => {

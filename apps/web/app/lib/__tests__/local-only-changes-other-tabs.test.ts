@@ -35,11 +35,11 @@ async function openTab(fingerprint: string) {
 
 /** An open editor of `id` in `notes` with typing not yet saved, as the Notes page registers it. */
 function typeInEditor(notes: NoteStore, id: string, draft = PRIVATE) {
-  const state = { clean: false, unreadable: false }
+  const state = { clean: false, unreadable: false, saving: false }
   notes.registerNoteEditor(id, {
     periodGen: () => 0,
     isClean: () => state.clean,
-    chainIdle: () => true,
+    chainIdle: () => !state.saving,
     base: () => ({ title: '', content: '', revision: null }),
     flushAndWait: async () => {},
     draft: () => {
@@ -52,6 +52,17 @@ function typeInEditor(notes: NoteStore, id: string, draft = PRIVATE) {
     /** The typing was saved: the editor is clean again. */
     saved() {
       state.clean = true
+      notes.noteEditorStateChanged()
+    },
+    /** The typing was undone while its save still runs: clean, but the save would leave the server on the undone text. */
+    undoneWhileSaving() {
+      state.clean = true
+      state.saving = true
+      notes.noteEditorStateChanged()
+    },
+    /** The running save, and the save of the undo after it, ended. */
+    saveEnded() {
+      state.saving = false
       notes.noteEditorStateChanged()
     },
     /** Typing starts again after a save. */
@@ -139,6 +150,25 @@ describe('the Log out count with note text in other tabs', () => {
 
     expect(changes?.count).toBe(1)
     expect([...changes!.keys]).toEqual(['note:note-b'])
+  })
+
+  it('counts a note whose undo waits behind a running save, in another tab and in this one', async () => {
+    const fingerprint = newFingerprint()
+    const a = await openTab(fingerprint)
+    const b = await openTab(fingerprint)
+    const editor = typeInEditor(b.notes, 'note-b')
+    editor.undoneWhileSaving()
+    await tasks()
+
+    for (const tab of [a, b]) {
+      const changes = await tab.counts.readLocalOnlyChanges(tab.counts.captureSignOutAccount())
+      expect([...changes!.keys]).toEqual(['note:note-b'])
+    }
+
+    editor.saveEnded()
+    await tasks()
+    expect(locks.held()).toHaveLength(0)
+    expect((await a.counts.readLocalOnlyChanges(a.counts.captureSignOutAccount()))?.count).toBe(0)
   })
 
   it('counts a note once when two tabs have its text, and not at all when this account queued it', async () => {

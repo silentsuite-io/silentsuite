@@ -350,7 +350,7 @@ fn a_hosted_account_can_be_without_access() {
     let client = client();
     block_on(client.sign_out(false)).unwrap();
     let sign_in = |name: &str| {
-        let password = "password".to_owned();
+        let password = std::process::id().to_string();
         block_on(client.sign_in(ServerChoice::Hosted, name.to_owned(), password, false))
     };
     assert_eq!(sign_in("no-access"), Err(CoreError::NoHostedAccess));
@@ -387,6 +387,117 @@ fn a_listener_hears_a_sync_from_another_thread() {
     client.clear_listener();
     block_on(client.create_event(draft("Quiet", day(2026, 6, 2)))).unwrap();
     assert!(heard.recv_timeout(Duration::from_millis(200)).is_err());
+}
+
+/// Waits until the listener has heard exactly these.
+fn hears(heard: &mpsc::Receiver<(CoreChange, ThreadId)>, expected: &[CoreChange]) {
+    for change in expected {
+        let next = heard.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(next.0, *change);
+    }
+}
+
+#[test]
+fn a_sync_can_find_that_a_change_was_saved() {
+    let client = client();
+    let (sender, heard) = mpsc::channel();
+    client.set_listener(Arc::new(Recorder(sender, client.clone())));
+    let title = "unconfirmed found";
+    let created = block_on(client.create_event(draft(title, day(2026, 6, 2))));
+    let Ok(SaveResult::Unconfirmed { save_id }) = created else {
+        panic!("expected an unconfirmed save");
+    };
+    hears(&heard, EVENT_CHANGES);
+    assert!(days_of(&client, title).is_empty());
+    assert_eq!(block_on(client.unconfirmed_saves()).unwrap().len(), 1);
+
+    hears(&heard, EVENT_CHANGES);
+    assert_eq!(days_of(&client, title), [(6, 2)]);
+    assert_eq!(block_on(client.unconfirmed_saves()), Ok(Vec::new()));
+    assert_eq!(block_on(client.sync_status()).unwrap().waiting_changes, 0);
+    let retried = block_on(client.retry_save(save_id));
+    assert_eq!(retried, Err(CoreError::NotFound));
+}
+
+#[test]
+fn after_a_conflict_the_other_version_arrives() {
+    let client = client();
+    let (sender, heard) = mpsc::channel();
+    client.set_listener(Arc::new(Recorder(sender, client.clone())));
+    let id = titled(&client, "Planning")[1].1.id.clone();
+    let read = || block_on(client.event_details(id.clone())).unwrap();
+    let save = |title: &str, opened: &EventDetails| {
+        let mut draft = opened.draft.clone();
+        draft.title = title.to_owned();
+        let revision = opened.revision.clone();
+        let saved = client.update_event(id.clone(), revision, draft, EditScope::AllOccurrences);
+        block_on(saved)
+    };
+    let opened = read();
+    // The second time brings no second version.
+    for _ in 0..2 {
+        assert_eq!(save("conflict", &opened), Ok(SaveResult::Conflict));
+        hears(&heard, EVENT_CHANGES);
+    }
+    assert_eq!(read(), opened);
+
+    hears(&heard, &[CoreChange::Events]);
+    let other = read();
+    assert_ne!(other.revision, opened.revision);
+    assert_eq!(other.draft.title, "Planning");
+    assert_eq!(other.draft.location, "Changed elsewhere");
+    assert_eq!(save("Mine", &opened), Ok(SaveResult::Conflict));
+    assert_eq!(save("Mine", &other), Ok(SaveResult::Saved));
+}
+
+#[test]
+fn changes_without_an_answer_outlive_the_session() {
+    let client = client();
+    let (sender, heard) = mpsc::channel();
+    client.set_listener(Arc::new(Recorder(sender, client.clone())));
+    let create = |title| block_on(client.create_event(draft(title, day(2026, 6, 2))));
+    let Ok(SaveResult::Unconfirmed { save_id }) = create("unconfirmed") else {
+        panic!("expected an unconfirmed save");
+    };
+    hears(&heard, EVENT_CHANGES);
+    assert_eq!(create("Kept"), Ok(SaveResult::Saved));
+    hears(&heard, EVENT_CHANGES);
+    assert_eq!(create("ended"), Err(CoreError::SessionEnded));
+    hears(&heard, ACCOUNT_CHANGES);
+
+    let ended = SessionState::Ended {
+        username: "demo@example.com".to_owned(),
+        server_url: "https://sync.example.com".to_owned(),
+        hosted: false,
+    };
+    assert_eq!(block_on(client.session_state()), Ok(ended.clone()));
+    // Everything can still be read, and nothing changed.
+    let calendars = block_on(client.calendars()).unwrap();
+    assert!(calendars.iter().all(|calendar| !calendar.can_write));
+    assert!(days_of(&client, "ended").is_empty());
+    let kept = titled(&client, "Kept")[0].1.id.clone();
+    assert!(!block_on(client.event_details(kept)).unwrap().can_write);
+    assert_eq!(create("New"), Err(CoreError::SessionEnded));
+    let waiting = block_on(client.unconfirmed_saves()).unwrap();
+    assert_eq!(waiting.len(), 1);
+    let retried = block_on(client.retry_save(save_id.clone()));
+    assert_eq!(retried, Err(CoreError::SessionEnded));
+
+    let sign_in = |name: &str| {
+        let server = ServerChoice::SelfHosted {
+            url: "https://sync.example.com".to_owned(),
+        };
+        let password = std::process::id().to_string();
+        block_on(client.sign_in(server, name.to_owned(), password, false))
+    };
+    let refused = sign_in("someone-else");
+    assert_eq!(refused, Err(CoreError::WaitingChanges { count: 1 }));
+    assert_eq!(block_on(client.session_state()), Ok(ended));
+    assert_eq!(sign_in("demo@example.com"), Ok(SignInStep::Done));
+    assert_eq!(block_on(client.unconfirmed_saves()), Ok(waiting));
+    assert_eq!(days_of(&client, "Kept"), [(6, 2)]);
+    let retried = block_on(client.retry_save(save_id));
+    assert_eq!(retried, Ok(SaveResult::Saved));
 }
 
 /// Answers `load` when the test lets it.
@@ -488,6 +599,16 @@ fn impossible_input_is_an_error() {
     event.span = EventSpan::AllDay {
         first_day: day(2026, 6, 2),
         last_day: day(2026, 6, 1),
+    };
+    assert!(block_on(client.create_event(event)).is_err());
+    let mut event = draft("Over", day(2026, 6, 2));
+    event.repeat = RepeatRule::Every {
+        frequency: RepeatFrequency::Daily,
+        interval: 1,
+        weekdays: Vec::new(),
+        ends: RepeatEnd::OnDate {
+            last_day: day(2026, 6, 1),
+        },
     };
     assert!(block_on(client.create_event(event)).is_err());
     assert!(!device_zone().is_empty());

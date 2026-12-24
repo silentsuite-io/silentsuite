@@ -36,8 +36,16 @@ internal object NoteLinks {
         // Encoding never shortens an address, so a longer destination is over the cap without the work of encoding it:
         // a note can name one long target through a reference thousands of times.
         if (destination.length > MAX_ADDRESS) return null
-        return normalize(destination).takeIf { it.length <= MAX_ADDRESS }
+        // The brackets of an IPv6 host stay: encoded, no browser can open the address, and its site shows as "[".
+        val site = IPV6_SITE.find(destination)?.value.orEmpty()
+        return (site + normalize(destination.substring(site.length))).takeIf { it.length <= MAX_ADDRESS }
     }
+
+    /**
+     * A web address up to the end of its IPv6 host and port, as in `http://[::1]:8080/`. It matches only when that is
+     * the whole authority: with a user name or anything else around the brackets, they are encoded like any other.
+     */
+    private val IPV6_SITE = Regex("""^[Hh][Tt][Tt][Pp][Ss]?://\[[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:.]{1,40}\](?::[0-9]{0,5})?(?=[/?#]|\z)""")
 
     private fun startsWithAscii(text: String, prefix: String): Boolean {
         if (text.length < prefix.length) return false

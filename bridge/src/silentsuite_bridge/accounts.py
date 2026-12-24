@@ -14,7 +14,7 @@ from pathlib import Path
 
 from etebase import Account, Client
 
-from . import activity, config, etebase_transport, session_renewal
+from . import activity, config, etebase_transport, session_key, session_renewal
 from .local_cache import (
     CacheServerIdentityError,
     cache_server_identity,
@@ -333,6 +333,10 @@ def logout_account(
                 creds.save()
             if existed:
                 activity.forget(owner)
+                if creds_path:
+                    # Entry first, key second: a key without its entry is harmless. Inside the
+                    # renewal lock, so a new sign-in elsewhere never adopts a key about to go.
+                    session_key.forget(creds_path, normalized, stored)
             forget_etesync_user(normalized)
             # Rows are keyed by collection id, not account; the cache rebuilds cheaply.
             forget_rendered_uids()

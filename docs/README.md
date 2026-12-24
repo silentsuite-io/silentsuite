@@ -7,4 +7,4 @@ This folder keeps a few repository-only notes:
 - [`contributing/notes-markdown.md`](./contributing/notes-markdown.md): the Notes Markdown profile and its shared test vectors
 - [`contributing/authenticated-restore-smoke.md`](./contributing/authenticated-restore-smoke.md): the authenticated restore smoke probe
 - [`operator-billing-link-proof-rollout.md`](./operator-billing-link-proof-rollout.md): operator notes for billing link proofs
-- [`security/`](./security/): reviewed dependency advisory exceptions
+- [`security/`](./security/): reviewed dependency advisory exceptions and security design notes, such as [`bridge-session-storage-key.md`](./security/bridge-session-storage-key.md)

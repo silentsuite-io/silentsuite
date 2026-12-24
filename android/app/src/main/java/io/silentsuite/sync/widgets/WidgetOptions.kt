@@ -13,6 +13,7 @@ import android.widget.RemoteViews
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.R
 import io.silentsuite.sync.syncadapter.SyncStatusStore
+import java.time.LocalDate
 import java.util.UUID
 
 /** Store only selections. A missing selected generation must never fall back to another account. */
@@ -48,6 +49,13 @@ internal data class WidgetOptions(
         identity(context, it) == accountKey
     }
 
+    /** The first day and number of days whose events a tapped row in this placement may open, or null. */
+    fun eventWindow(kind: WidgetKind?, selected: LocalDate?, today: LocalDate): Pair<LocalDate, Int>? = when (kind) {
+        WidgetKind.AGENDA -> today to days
+        WidgetKind.MONTH -> if (beneath && selected != null) selected to 1 else null
+        else -> null
+    }
+
     fun save(context: Context, id: Int) {
         prefs(context, id).edit().clear().putString("accountKey", accountKey)
             .putStringSet("calendars", calendars).putStringSet("choices", choices)
@@ -68,6 +76,20 @@ internal data class WidgetOptions(
                 getBoolean("translucent", false), getBoolean("hidden", false), getBoolean("beneath", false),
                 DueFilter.entries.firstOrNull { it.name == getString("due", null) } ?: DueFilter.ALL,
                 getString("token", "").orEmpty())
+        }
+
+        /** Keeps the token: the same calendars stay selected, so placed rows and their taps stay valid. */
+        fun replaceCalendars(context: Context, id: Int, calendars: Set<String>) =
+            prefs(context, id).edit().putStringSet("calendars", calendars).apply()
+
+        /**
+         * A launcher restored on this device gives placements new IDs. All old settings are read first,
+         * because the two ID ranges can overlap. Never-saved placements keep following the defaults.
+         */
+        fun restore(context: Context, oldIds: IntArray, newIds: IntArray) {
+            val saved = oldIds.map { load(context, it) }
+            delete(context, oldIds)
+            for ((options, id) in saved.zip(newIds.toList())) if (options.token.isNotEmpty()) options.save(context, id)
         }
 
         fun delete(context: Context, ids: IntArray) {

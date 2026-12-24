@@ -6,7 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
@@ -73,8 +73,6 @@ struct Open {
     /// How far the list of calendars was read.
     stoken: Option<String>,
     calendars: BTreeMap<String, Synced>,
-    /// Calendars with changes that are not here yet.
-    behind: BTreeSet<String>,
     round: Option<Round>,
     /// Changes that got no answer at first, by save ID.
     unconfirmed: BTreeMap<String, Change>,
@@ -368,7 +366,6 @@ impl RealAccount {
             pins,
             stoken: None,
             calendars: BTreeMap::new(),
-            behind: BTreeSet::new(),
             round: None,
             unconfirmed: BTreeMap::new(),
             next_save: 1,
@@ -490,7 +487,7 @@ impl RealAccount {
 
     pub(crate) fn create_event(&mut self, draft: &EventDraft) -> Result<SaveResult> {
         check(draft)?;
-        self.require_writable(&draft.calendar_id)?;
+        lock(&self.view).require_writable(&draft.calendar_id)?;
         let content = with_stamp(|stamp| edit::create(draft, stamp))?;
         let item = self.opened()?.new_item(&draft.calendar_id, &content)?;
         self.save(Change {
@@ -516,14 +513,16 @@ impl RealAccount {
     ) -> Result<SaveResult> {
         check(draft)?;
         let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
-        self.require_writable(calendar)?;
+        lock(&self.view).require_writable(calendar)?;
         if draft.calendar_id != calendar {
-            self.require_writable(&draft.calendar_id)?;
+            lock(&self.view).require_writable(&draft.calendar_id)?;
             return Err(CoreError::Unsupported {
                 detail: "an event cannot move to another calendar yet".to_owned(),
             });
         }
-        let Some((mut item, content)) = self.opened()?.item_at(calendar, uid, revision)? else {
+        let open = self.opened()?;
+        let found = open.item_at(&self.view, calendar, uid, revision)?;
+        let Some((mut item, content)) = found else {
             return Ok(self.conflict());
         };
         let edited = with_stamp(|stamp| edit::update(&content, key, draft, scope, stamp))?;
@@ -564,11 +563,13 @@ impl RealAccount {
         scope: EditScope,
     ) -> Result<SaveResult> {
         let (calendar, uid, key) = read_id(occurrence_id).ok_or(CoreError::NotFound)?;
-        self.require_writable(calendar)?;
+        lock(&self.view).require_writable(calendar)?;
         let title = lock(&self.view)
             .event_details(occurrence_id, &TimeZone::system())
             .map(|details| details.draft.title);
-        let Some((mut item, content)) = self.opened()?.item_at(calendar, uid, revision)? else {
+        let open = self.opened()?;
+        let found = open.item_at(&self.view, calendar, uid, revision)?;
+        let Some((mut item, content)) = found else {
             return Ok(self.conflict());
         };
         match (key, scope) {
@@ -640,14 +641,6 @@ impl RealAccount {
             .ok_or(CoreError::NotFound)?;
         self.show_unconfirmed();
         Ok(())
-    }
-
-    fn require_writable(&self, calendar: &str) -> Result<()> {
-        let writable = lock(&self.view).require_writable(calendar);
-        match (writable, &self.open) {
-            (Err(CoreError::NotFound), Some(open)) => Err(open.absent(calendar)),
-            (writable, _) => writable,
-        }
     }
 
     fn opened(&self) -> Result<&Open> {
@@ -759,7 +752,8 @@ impl RealAccount {
             let listed = contained(|| open.list_calendars(&self.view));
             match listed.unwrap_or(Err(Failure::Other)) {
                 Ok(changed) => {
-                    let left: Vec<String> = open.behind.iter().cloned().collect();
+                    let behind = lock(&self.view).behind.clone();
+                    let left: Vec<String> = behind.into_iter().flatten().collect();
                     let quiet = left.is_empty();
                     open.round = Some(Round {
                         left,
@@ -787,7 +781,9 @@ impl RealAccount {
         match page {
             Ok(Page { done: false, .. }) => {}
             Ok(_) => {
-                open.behind.remove(uid);
+                if let Some(behind) = &mut lock(&self.view).behind {
+                    behind.remove(uid);
+                }
                 round.left.pop();
             }
             Err(Failure::Other) => {
@@ -963,6 +959,8 @@ impl Open {
         self.admit(&seen)?;
 
         let mut view = lock(view);
+        let view = &mut *view;
+        let behind = view.behind.get_or_insert_default();
         let mut changed = false;
         if complete {
             for uid in self.calendars.keys() {
@@ -978,14 +976,14 @@ impl Open {
                         .is_some_and(|kind| kind.is_ok_and(|kind| kind == CALENDAR))
             });
             let Some(collection) = live else {
-                self.behind.remove(&uid);
+                behind.remove(&uid);
                 changed |= self.calendars.remove(&uid).is_some();
                 view.calendars.remove(&uid);
                 continue;
             };
             let shown = view.calendars.entry(uid.clone()).or_default();
             changed |= describe(&collection, shown) || !self.calendars.contains_key(&uid);
-            self.behind.insert(uid.clone());
+            behind.insert(uid.clone());
             match self.calendars.entry(uid) {
                 Entry::Occupied(mut known) => known.get_mut().collection = collection,
                 Entry::Vacant(new) => {
@@ -1083,18 +1081,6 @@ impl Open {
         })
     }
 
-    /// The error for a calendar or an event that is not here. Right after signing in it may only
-    /// not have been read yet.
-    fn absent(&self, calendar: &str) -> CoreError {
-        if self.stoken.is_none() || self.behind.contains(calendar) {
-            CoreError::ServerUnreachable {
-                detail: "the calendars were not read yet".to_owned(),
-            }
-        } else {
-            CoreError::NotFound
-        }
-    }
-
     fn items_of(&self, calendar: &str) -> Result<ItemManager> {
         let synced = self.calendars.get(calendar).ok_or(CoreError::NotFound)?;
         self.account
@@ -1119,10 +1105,16 @@ impl Open {
 
     /// The item the editor read, with its content. `None` if it has changed since. The change is
     /// made to this one and never to a fresh copy from the server, which would hide a conflict.
-    fn item_at(&self, calendar: &str, uid: &str, revision: &str) -> Result<Option<(Item, String)>> {
+    fn item_at(
+        &self,
+        view: &SharedView,
+        calendar: &str,
+        uid: &str,
+        revision: &str,
+    ) -> Result<Option<(Item, String)>> {
         let synced = self.calendars.get(calendar);
         let item = synced.and_then(|synced| synced.items.get(uid));
-        let item = item.ok_or_else(|| self.absent(calendar))?;
+        let item = item.ok_or_else(|| lock(view).absent(calendar))?;
         if item.etag() != revision {
             return Ok(None);
         }
@@ -1602,12 +1594,18 @@ mod tests {
         let delete = |account: &mut RealAccount| {
             account.delete_event("calendar/event", "revision", EditScope::AllOccurrences)
         };
+        let details = |account: &RealAccount| {
+            lock(&account.view).event_details("calendar/event", &TimeZone::UTC)
+        };
         assert!(matches!(
             delete(&mut account),
             Err(CoreError::ServerUnreachable { .. })
         ));
+        let unread = details(&account).unwrap_err();
+        assert!(matches!(unread, CoreError::ServerUnreachable { .. }));
         account.step();
         assert_eq!(delete(&mut account), Err(CoreError::NotFound));
+        assert_eq!(details(&account), Err(CoreError::NotFound));
     }
 
     /// Signs in on the hosted service, whose last answers are `answers`.

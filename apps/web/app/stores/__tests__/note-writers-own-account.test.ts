@@ -49,7 +49,8 @@ import {
   putItem,
   sealQueuePayload,
 } from '@/app/lib/data-cache'
-import { _resetForTests as resetOfflineQueue, casStub, getAll, replay } from '@/app/lib/offline-queue'
+import { payloadBinding } from '@/app/lib/kept-changes'
+import { _resetForTests as resetOfflineQueue, casStub, getAll, replay, type QueueEntry } from '@/app/lib/offline-queue'
 import { _resetDeletedNotebooksForTests, openHeldNoteRecords, useEtebaseStore, writeHeldNoteRecord } from '../use-etebase-store'
 import {
   beginClosingNoteSave,
@@ -279,6 +280,22 @@ describe('the local cache and key of a note writer\'s own account', () => {
     expect(await openQueuePayload(sealed!, BINDING, epoch)).toEqual({ kind: 'opened', plaintext: 'own text', resealed: null })
 
     expect(encryptions).toEqual([])
+  })
+
+  it.each([
+    ['a new calendar event', { type: 'create', collectionType: 'calendar', tempId: 'pending-1' }],
+    ['a task edit', { type: 'sealed-update', collectionType: 'tasks' }],
+    ['a contact favorite', { type: 'sealed-update', collectionType: 'contacts' }],
+    ['a connected-calendar edit', { type: 'replica-intent', collectionType: 'calendar' }],
+  ])('seals %s with its own key only', async (_name, record) => {
+    const epoch = await signedIn()
+    const binding = payloadBinding({ collectionUid: 'list-1', itemUid: 'item-1', ...record } as QueueEntry, FINGERPRINT, 'https://sync.synthetic.invalid')!
+    expect(await sealQueuePayload('own text', binding, epoch)).not.toBeNull()
+    await otherAccountBinds()
+
+    expect(await sealQueuePayload('own text', binding, epoch)).toBeNull()
+
+    await expectOtherAccountUntouched()
   })
 
   it('still reseals text that only an older key of the same account opens', async () => {

@@ -4,7 +4,9 @@ import http.server
 import json
 import logging
 import os
+import shutil
 import socket
+import subprocess
 import threading
 import urllib.error
 import urllib.parse
@@ -23,6 +25,9 @@ from silentsuite_bridge.auth_browser import (
     BoundedAuthHTTPServer,
     browser_login,
 )
+from silentsuite_bridge.web import COPY_SCRIPT, DASHBOARD_HTML
+
+NODE = shutil.which("node")
 
 
 def _post_auth(server, fields):
@@ -398,6 +403,38 @@ def test_auth_post_does_not_distinguish_unknown_account_from_wrong_password():
     assert login.called
 
 
+def test_silent_connection_does_not_hold_up_sign_in_or_closing(monkeypatch):
+    # Uses the real limit: setting a shorter one here would hide a missing one.
+    reading_body = threading.Event()
+    do_post = AuthCallbackHandler.do_POST
+
+    def observed_post(handler):
+        reading_body.set()
+        do_post(handler)
+
+    monkeypatch.setattr(AuthCallbackHandler, "do_POST", observed_post)
+    server = BoundedAuthHTTPServer(("127.0.0.1", 0), AuthCallbackHandler)
+    server.csrf_token = "expected-token"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    closing = threading.Thread(target=server.shutdown, daemon=True)
+    port = server.server_address[1]
+    try:
+        with socket.create_connection(server.server_address, timeout=5):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=30) as response:
+                assert b"expected-token" in response.read()
+
+        with socket.create_connection(server.server_address, timeout=5) as client:
+            # The announced body never arrives.
+            client.sendall(f"POST /auth HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 10\r\n\r\n".encode())
+            assert reading_body.wait(30)
+            closing.start()
+            closing.join(30)
+            assert not closing.is_alive()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_auth_post_completes_without_another_browser_request():
     server, thread = _serve_one_auth_request()
     server.auth_complete = threading.Event()
@@ -428,6 +465,23 @@ def test_auth_post_completes_without_another_browser_request():
     assert "generated-dav-password" not in payload["setupPage"]
     assert server.auth_complete.is_set()
     store.assert_called_once_with("alice@example.com", "stored-session", "https://server.silentsuite.io")
+
+
+def test_sign_in_page_offers_the_dashboard_copy_button_for_the_dav_password():
+    button = """<button type="button" class="copy-btn" onclick="copy(event, 'davPassword')">Copy</button>"""
+    assert button in AUTH_PAGE_HTML
+    assert button in DASHBOARD_HTML
+    for page in (AUTH_PAGE_HTML, auth_browser.SUCCESS_PAGE_HTML, DASHBOARD_HTML):
+        assert page.count(COPY_SCRIPT) == 1
+
+
+@pytest.mark.skipif(NODE is None, reason="node is required to parse the sign-in page scripts")
+@pytest.mark.parametrize("page", [AUTH_PAGE_HTML, auth_browser.SUCCESS_PAGE_HTML], ids=["sign-in", "success"])
+def test_sign_in_page_script_parses(tmp_path, page):
+    script = tmp_path / "page.js"
+    script.write_text(page.split("<script>", 1)[1].split("</script>", 1)[0], encoding="utf-8")
+    check = subprocess.run([NODE, "--check", str(script)], capture_output=True, text=True, timeout=60)
+    assert check.returncode == 0, check.stderr
 
 
 def test_auth_persistence_failure_does_not_retain_exception_values(

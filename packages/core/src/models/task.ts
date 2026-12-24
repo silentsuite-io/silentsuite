@@ -30,7 +30,8 @@ export interface Task {
   start_ical?: TaskICalDate;
   /** Source DUE identity. Anything that changes due_date must update or clear it. */
   due_ical?: TaskICalDate;
-  priority: Priority;
+  /** Absent when the task has no priority (no PRIORITY, or 0). */
+  priority?: Priority;
   completed: boolean;
   /** RFC 5545 VTODO STATUS. `completed` remains for legacy callers and is kept in sync. */
   status?: TaskStatus;
@@ -86,8 +87,8 @@ const ICAL_TO_TASK_STATUS: Record<string, TaskStatus> = {
   CANCELLED: 'cancelled',
 };
 
-function icalPriorityToModel(value: number | undefined): Priority {
-  if (value === undefined || value === 0) return 'medium';
+function icalPriorityToModel(value: number | undefined): Priority | undefined {
+  if (!value) return undefined;
   if (value <= 1) return 'urgent';
   if (value <= 4) return 'high';
   if (value <= 6) return 'medium';
@@ -217,7 +218,7 @@ export function toVTodo(task: Task): string {
     uid: task.uid,
     summary: task.title || undefined,
     description: task.description || undefined,
-    priority: PRIORITY_TO_ICAL[task.priority],
+    priority: task.priority && PRIORITY_TO_ICAL[task.priority],
     status: statusToICal(task),
     percentComplete: normalizePercent(task.percent_complete, task.completed),
     location: task.location || undefined,

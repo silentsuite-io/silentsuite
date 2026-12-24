@@ -1,12 +1,13 @@
 import dataclasses
 
-from django.db.models import Prefetch, QuerySet
+from django.db.models import Exists, OuterRef, Prefetch, QuerySet
 from django.utils import timezone
 from fastapi import Depends, Path
 from fastapi.security import APIKeyHeader
 
-from etebase_server.django import models
+from etebase_server.django import app_settings, models
 from etebase_server.django.token_auth.models import REFRESH_GRACE_PERIOD, AuthToken, get_default_expiry
+from etebase_server.django.utils import CallbackContext, get_user_queryset
 from etebase_server.myauth.models import UserType, get_typed_user_model
 
 from . import hosted
@@ -33,10 +34,12 @@ def __renew_token(auth_token: AuthToken):
     delta = (new_expiry - current_expiry).total_seconds()
     if delta > MIN_REFRESH_INTERVAL:
         # Rotation or revocation may have changed the row since authentication.
-        updated = AuthToken.objects.filter(pk=auth_token.pk, key=auth_token.key, expiry=current_expiry).update(
-            expiry=new_expiry
-        )
-        if updated:
+        tokens = AuthToken.objects.filter(pk=auth_token.pk, key=auth_token.key, expiry=current_expiry)
+        if app_settings.GET_USER_QUERYSET_FUNC is not None:
+            # Same rule as /refresh_session/: a user the filter excludes keeps the current expiry.
+            users = get_user_queryset(User.objects.all(), CallbackContext({}))
+            tokens = tokens.filter(Exists(users.filter(pk=OuterRef("user_id"))))
+        if tokens.update(expiry=new_expiry):
             auth_token.expiry = new_expiry
 
 

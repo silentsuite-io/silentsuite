@@ -361,6 +361,7 @@ def test_dashboard_session_replaced_after_writing_publishes_nothing_into_the_cac
     assert calendar.content == RETIRED
     service.sync_collection_list.assert_not_called()
     service.sync_collection.assert_not_called()
+    service.list.assert_not_called()
 
 
 def test_hook_session_replaced_after_writing_publishes_nothing_into_the_cache(monkeypatch):

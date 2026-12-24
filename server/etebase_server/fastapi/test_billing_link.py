@@ -380,6 +380,20 @@ def test_status_proof_is_one_time_and_expired_or_malformed_proofs_fail_closed(us
     assert consume_status(client, "too-short").status_code == 422
 
 
+@pytest.mark.parametrize("issue,redeem", [(issue_proof, consume), (issue_status, consume_status)])
+def test_proofs_are_refused_once_the_account_is_disabled(user_factory, monkeypatch, issue, redeem):
+    monkeypatch.setenv("ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY", MACHINE_KEY)
+    user = user_factory(username="proof-user", email="proof@example.com")
+    _, client = make_client(user)
+    proof = issue(client)
+    type(user).objects.filter(pk=user.pk).update(is_active=False)
+
+    response = redeem(client, proof)
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Authentication failed"}
+
+
 def test_status_issue_does_not_disturb_an_outstanding_login_proof(user_factory, monkeypatch):
     monkeypatch.setenv("ETEBASE_BILLING_LINK_PROOF_MACHINE_KEY", MACHINE_KEY)
     user = user_factory(username="proof-user", email="proof@example.com")

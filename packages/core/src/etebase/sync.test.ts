@@ -1329,6 +1329,62 @@ describe('SyncEngine', () => {
 
       engine.stop();
     });
+
+    it.each(['synced', 'error'] as const)('reports a poll that ends %s while paused and leaves scheduling to resume()', async (outcome) => {
+      const { account, mockItemManager } = createMockAccount();
+      const engine = new SyncEngine(defaultOptions({ pollIntervalMs: 5_000 }));
+      engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'col-1');
+      // @ts-expect-error - mock
+      await engine.start(account);
+      const statuses: SyncStatus[] = [];
+      engine.onStatusChange((status) => { statuses.push(status); });
+      let finish!: () => void;
+      mockItemManager.list.mockImplementationOnce(() => new Promise((resolve, reject) => {
+        finish = () => outcome === 'synced' ? resolve(createMockListResponse([])) : reject(new Error('offline'));
+      }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(mockItemManager.list).toHaveBeenCalledTimes(2);
+
+      engine.pause();
+      finish();
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(mockItemManager.list).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(statuses).toEqual(['syncing', outcome]);
+
+      engine.resume();
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(mockItemManager.list).toHaveBeenCalledTimes(3);
+      expect(engine.getStatus()).toBe('synced');
+      engine.stop();
+    });
+
+    it.each([['succeeds', 5_000], ['fails', 1_000]] as const)('keeps one timer when a poll older than resume() %s late', async (outcome, nextPollMs) => {
+      const { account, mockItemManager } = createMockAccount();
+      const engine = new SyncEngine(defaultOptions({ pollIntervalMs: 5_000 }));
+      engine.trackCollection(COLLECTION_TYPE_CALENDAR, 'col-1');
+      // @ts-expect-error - mock
+      await engine.start(account);
+      let finish!: () => void;
+      mockItemManager.list.mockImplementationOnce(() => new Promise((resolve, reject) => {
+        finish = () => outcome === 'succeeds' ? resolve(createMockListResponse([])) : reject(new Error('offline'));
+      }));
+      await vi.advanceTimersByTimeAsync(5_000);
+      engine.pause();
+      engine.resume();
+      expect(vi.getTimerCount()).toBe(1);
+
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1);
+      await vi.advanceTimersByTimeAsync(nextPollMs - 1);
+      expect(mockItemManager.list).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mockItemManager.list).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(1);
+      engine.stop();
+    });
   });
 });
 

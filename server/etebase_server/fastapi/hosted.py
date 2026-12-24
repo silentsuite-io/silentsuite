@@ -18,7 +18,7 @@ from etebase_server.django import models
 
 from .exceptions import HttpError, PermissionDenied
 
-LIMIT = 25 * 1024 * 1024
+LIMIT = 50 * 1024 * 1024
 
 
 def enabled():

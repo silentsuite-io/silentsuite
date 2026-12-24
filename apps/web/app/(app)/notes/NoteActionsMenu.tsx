@@ -27,7 +27,7 @@ export interface NoteAction {
   separatorBefore?: boolean
 }
 
-const ITEM_CLASS = 'flex w-full items-center gap-2 px-3 py-2 text-left text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] max-md:min-h-[44px]'
+const ITEM_CLASS = 'flex w-full items-center gap-2 px-3 py-2 text-left text-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[rgb(var(--focus-ring))] max-md:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]'
 
 /**
  * The note's one menu of actions. The button is a touch target of its own and the menu is a short
@@ -121,7 +121,8 @@ export function NoteActionsMenu({ actions, label, disabled, buttonRef, className
     // and leave the menu open. It closes the menu and puts focus on the button. Tab goes on to the
     // next control, which closes the menu through onBlur.
     else if (event.key === 'Tab' && event.shiftKey) close()
-    else return
+    // The Enter that opened the menu may still be held; its repeats must not pick the first item.
+    else if (event.key !== 'Enter' || !event.repeat) return
     event.preventDefault()
   }
 

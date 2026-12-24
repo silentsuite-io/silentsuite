@@ -11,6 +11,7 @@ import { CollectionListItem } from '@/app/components/CollectionListItem'
 import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { showErrorToast } from '@/app/stores/use-toast-store'
 import { canDeleteCollection } from '@/app/lib/collection-access'
+import { isCompositionKey } from '@/app/lib/composition-key'
 import { sortNotebooksForDisplay } from '@/app/lib/notebook-order'
 
 /** The message for each reason a notebook delete was refused. */
@@ -53,6 +54,14 @@ export function NotebookListPanel() {
     addButtonRef.current?.focus()
   }, [isAdding])
 
+  // The dialog gives focus back to the row's actions button, which goes with a deleted notebook.
+  const deletedIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (deletedIdRef.current === null || lists.some((list) => list.id === deletedIdRef.current)) return
+    deletedIdRef.current = null
+    if (document.activeElement === null || document.activeElement === document.body) addButtonRef.current?.focus()
+  }, [lists])
+
   // fromKeyboard: Enter returns focus to "+" if the field still has it; a blur moves no focus.
   const handleAdd = useCallback(async (fromKeyboard = false) => {
     if (isCreatingRef.current) return
@@ -89,8 +98,12 @@ export function NotebookListPanel() {
     setPendingDelete(null)
     // A refused delete says why and that nothing was deleted (#1113 D1).
     if (target) {
+      deletedIdRef.current = target.id
       await deleteCollection('notes', target.id, {
-        onRefused: (reason) => showErrorToast(t(DELETE_REFUSAL_KEY[reason])),
+        onRefused: (reason) => {
+          deletedIdRef.current = null
+          showErrorToast(t(DELETE_REFUSAL_KEY[reason]))
+        },
       })
     }
   }, [deleteCollection, pendingDelete, t])
@@ -147,6 +160,10 @@ export function NotebookListPanel() {
         <button
           ref={addButtonRef}
           onClick={() => setIsAdding(true)}
+          onKeyDown={(event) => {
+            // The Enter that added a notebook gives focus back here and may still be held.
+            if (event.key === 'Enter' && event.repeat) event.preventDefault()
+          }}
           className="rounded p-0.5 max-md:min-h-[44px] max-md:min-w-[44px] max-md:flex max-md:items-center max-md:justify-center text-[rgb(var(--muted))] hover:text-[rgb(var(--foreground))] transition-colors"
           aria-label={t('addNotebook')}
         >
@@ -178,7 +195,8 @@ export function NotebookListPanel() {
           <CollectionListItem
             kind="notes"
             key={list.id}
-            name={list.name}
+            // The store's placeholder, shown before the notebooks are known, has an English name.
+            name={list.id === 'default' ? t('firstNotebookName') : list.name}
             color={list.color}
             visible={list.visible}
             isDefault={list.id === activeListId}
@@ -222,6 +240,7 @@ export function NotebookListPanel() {
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => {
+                if (isCompositionKey(e)) return
                 if (e.key === 'Enter') void handleAdd(true)
                 if (e.key === 'Escape') {
                   focusAddRef.current = true

@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   onClose: vi.fn(),
   billing: vi.fn(),
   warning: vi.fn(),
+  error: vi.fn(),
   auth: { hostedPlan: 'premium' as 'premium' | 'free' | null, user: { id: 'user-1', email: 'host@example.com' }, canWrite: () => true },
   calendars: [
     { id: 'own', name: 'Personal', color: '#10b981', visible: true, accessLevel: 1 },
@@ -58,7 +59,7 @@ vi.mock('@/app/stores/use-preferences-store', () => {
   return { usePreferencesStore }
 })
 vi.mock('@/app/providers/notification-provider', () => ({ useNotifications: () => ({ permission: 'granted', requestPermission: vi.fn() }) }))
-vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: vi.fn(), showWarningToast: mocks.warning }))
+vi.mock('@/app/stores/use-toast-store', () => ({ showErrorToast: mocks.error, showWarningToast: mocks.warning }))
 vi.mock('@/app/lib/use-focus-trap', () => ({ useFocusTrap: vi.fn() }))
 vi.mock('@/app/lib/authenticated-payment-fetch', () => ({ createAuthenticatedPaymentFetch: () => mocks.billing }))
 
@@ -111,7 +112,7 @@ function addGuest(address: string) {
 }
 
 beforeEach(() => {
-  for (const fn of [mocks.createEvent, mocks.updateEvent, mocks.deleteEvent, mocks.updateRecurringEvent, mocks.deleteRecurringEvent, mocks.onClose, mocks.billing, mocks.warning]) fn.mockReset()
+  for (const fn of [mocks.createEvent, mocks.updateEvent, mocks.deleteEvent, mocks.updateRecurringEvent, mocks.deleteRecurringEvent, mocks.onClose, mocks.billing, mocks.warning, mocks.error]) fn.mockReset()
   Object.assign(env, { android: false, hosted: true })
   mocks.auth.hostedPlan = 'premium'
   localStorage.clear()
@@ -180,7 +181,7 @@ describe('guards', () => {
 
   it('does not use a hosted sender that is not the signed-in account', async () => {
     fakeBilling(() => 'accepted', 'someone-else@example.com')
-    mocks.updateEvent.mockResolvedValue(true)
+    mocks.updateEvent.mockResolvedValue('saved')
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
     await waitFor(() => expect(mocks.billing).toHaveBeenCalledTimes(1))
     addGuest('guest@example.com')
@@ -200,7 +201,7 @@ describe('guards', () => {
 
   it('self-hosted: never asks the hosted service and offers only the email app', async () => {
     env.hosted = false
-    mocks.updateEvent.mockResolvedValue(true)
+    mocks.updateEvent.mockResolvedValue('saved')
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
     addGuest('guest@example.com')
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
@@ -216,7 +217,7 @@ describe('guards', () => {
 describe('send after an acknowledged save', () => {
   it('stores the guests, then offers "Send invitation" by default with the disclosure', async () => {
     fakeBilling(() => 'accepted')
-    mocks.updateEvent.mockResolvedValue(true)
+    mocks.updateEvent.mockResolvedValue('saved')
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
     await waitFor(() => expect(mocks.billing).toHaveBeenCalledTimes(1))
     addGuest('Guest@Example.com')
@@ -242,7 +243,7 @@ describe('send after an acknowledged save', () => {
 
   it('sends nothing when the save was only queued', async () => {
     fakeBilling(() => 'accepted')
-    mocks.updateEvent.mockResolvedValue(false)
+    mocks.updateEvent.mockResolvedValue('queued')
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
     addGuest('guest@example.com')
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
@@ -252,10 +253,41 @@ describe('send after an acknowledged save', () => {
     expect(posts()).toHaveLength(0)
   })
 
+  it.each([
+    ['failed', 'Event not saved. Please try again.'],
+    ['conflict', 'Event not saved. Copy your changes, then close and reopen the event before editing again.'],
+  ])('keeps the editor open and says so when the save %s, without the "once synced" message', async (outcome, message) => {
+    fakeBilling(() => 'accepted')
+    mocks.updateEvent.mockResolvedValue(outcome)
+    const event = makeEvent()
+    renderWithIntl(<EventDialog mode="edit" event={event} onClose={mocks.onClose} />)
+    addGuest('guest@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByText('guest@example.com')).toBeVisible()
+    expect(mocks.updateEvent.mock.calls[0]![2]).toBe(event)
+    expect(mocks.onClose).not.toHaveBeenCalled()
+    expect(mocks.warning).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('invitation-send')).toBeNull()
+  })
+
+  it('sends no cancellation when the delete did not happen, and says so', async () => {
+    fakeBilling(() => 'accepted')
+    mocks.deleteEvent.mockResolvedValue('failed')
+    const invited = makeEvent({ unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 0, stamp: STAMP }) })
+    renderWithIntl(<><EventDialog mode="edit" event={invited} onClose={mocks.onClose} /><InvitationFollowUpDialog /></>)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete event' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: /Delete/ })).getByRole('button', { name: 'Delete event' }))
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith('Deletion could not be saved. Reopen the event to check its current version.'))
+    expect(mocks.deleteEvent).toHaveBeenCalledWith('item-1', invited)
+    expect(screen.queryByTestId('invitation-send')).toBeNull()
+    expect(mocks.warning).not.toHaveBeenCalled()
+  })
+
   it('shows each outcome and retries with the same request ID', async () => {
     let first = true
     fakeBilling((address) => address.startsWith('b') && first ? (first = false, 'unknown') : 'accepted')
-    mocks.updateEvent.mockResolvedValue(true)
+    mocks.updateEvent.mockResolvedValue('saved')
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
     addGuest('a@example.com')
     addGuest('b@example.com')
@@ -273,7 +305,7 @@ describe('send after an acknowledged save', () => {
 
   it('cancels a removed guest and counts the revision up', async () => {
     fakeBilling(() => 'accepted')
-    mocks.updateEvent.mockResolvedValue(true)
+    mocks.updateEvent.mockResolvedValue('saved')
     const invited = makeEvent({ unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com', 'b@example.com'], sequence: 2, stamp: STAMP }) })
     renderWithIntl(<EventDialog mode="edit" event={invited} onClose={mocks.onClose} />)
     fireEvent.click(screen.getByRole('button', { name: 'Remove b@example.com' }))
@@ -291,7 +323,7 @@ describe('send after an acknowledged save', () => {
   it('in the Android app offers only "Send invitation"', async () => {
     env.android = true
     fakeBilling(() => 'accepted')
-    mocks.updateEvent.mockResolvedValue(true)
+    mocks.updateEvent.mockResolvedValue('saved')
     renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
     await waitFor(() => expect(mocks.billing).toHaveBeenCalled())
     addGuest('guest@example.com')
@@ -304,7 +336,7 @@ describe('send after an acknowledged save', () => {
 
   it('cancels every guest after an acknowledged delete', async () => {
     fakeBilling(() => 'accepted')
-    mocks.deleteEvent.mockResolvedValue(true)
+    mocks.deleteEvent.mockResolvedValue('saved')
     const invited = makeEvent({ unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 0, stamp: STAMP }) })
     renderWithIntl(<><EventDialog mode="edit" event={invited} onClose={mocks.onClose} /><InvitationFollowUpDialog /></>)
     await waitFor(() => expect(mocks.billing).toHaveBeenCalled())
@@ -317,7 +349,125 @@ describe('send after an acknowledged save', () => {
   })
 })
 
+describe('Premium ends while the send step is open', () => {
+  it('drops the controls and sends nothing more, also on a click that came first', async () => {
+    fakeBilling(() => 'accepted')
+    mocks.updateEvent.mockResolvedValue('saved')
+    const view = renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+    await waitFor(() => expect(mocks.billing).toHaveBeenCalledTimes(1))
+    addGuest('guest@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    const panel = await screen.findByTestId('invitation-send')
+    mocks.auth.hostedPlan = 'free'
+    // Before the panel shows it: the click itself is refused.
+    fireEvent.click(within(panel).getByRole('button', { name: /Send invitation \(1\)/ }))
+    fireEvent.click(within(panel).getByRole('radio', { name: 'Use my email app' }))
+    expect(posts()).toHaveLength(0)
+    view.rerender(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+    const ended = await screen.findByTestId('invitation-send')
+    expect(within(ended).getByText('Invitations can’t be sent right now.')).toBeVisible()
+    expect(within(ended).queryByRole('radio')).toBeNull()
+    expect(within(ended).queryByRole('button', { name: /Send|Download|Share/ })).toBeNull()
+  })
+
+  it('offers nothing while the plan is not known', async () => {
+    mocks.auth.hostedPlan = null
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent()} onClose={mocks.onClose} />)
+    await Promise.resolve()
+    expect(screen.queryByText('Invite people')).toBeNull()
+    expect(mocks.billing).not.toHaveBeenCalled()
+  })
+})
+
+describe('an event without a time zone', () => {
+  it('is not saved with guests until a zone is chosen, the shown one included', async () => {
+    env.hosted = false
+    mocks.updateEvent.mockResolvedValue('saved')
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent({ timezone: undefined, floating: true })} onClose={mocks.onClose} />)
+    const zone = screen.getByRole('combobox', { name: 'Event timezone' })
+    expect(zone).toHaveValue('UTC')
+    addGuest('guest@example.com')
+    expect(zone).toHaveValue('')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a time zone to invite people.')
+    expect(mocks.updateEvent).not.toHaveBeenCalled()
+
+    fireEvent.change(zone, { target: { value: 'UTC' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await screen.findByTestId('invitation-send')
+    const patch = mocks.updateEvent.mock.calls[0]![1]
+    expect(patch).toMatchObject({ timezone: 'UTC', floating: undefined })
+    expect('floating' in patch).toBe(true)
+  })
+
+  it('is saved as before without guests', async () => {
+    mocks.updateEvent.mockResolvedValue('saved')
+    renderWithIntl(<EventDialog mode="edit" event={makeEvent({ timezone: undefined, floating: true })} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByDisplayValue('Planning'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await waitFor(() => expect(mocks.updateEvent).toHaveBeenCalledWith('item-1', { title: 'Renamed' }))
+  })
+})
+
 describe('recurring events', () => {
+  it('cancels a series for more than ten guests in requests of at most ten', async () => {
+    fakeBilling(() => 'accepted')
+    mocks.deleteRecurringEvent.mockResolvedValue('saved')
+    const guests = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${i}@example.com`)
+    const series = makeEvent({
+      recurrenceRule: 'FREQ=WEEKLY',
+      unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: guests('a', 9), sequence: 1, stamp: STAMP }),
+    })
+    const slot = new Date('2027-01-19T09:00:00Z')
+    const own = {
+      ...series, recurrenceRule: null, startDate: slot, endDate: new Date('2027-01-19T10:00:00Z'),
+      unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: guests('b', 3), sequence: 2, stamp: STAMP }),
+    }
+    renderWithIntl(<><EventDialog mode="edit" event={{ ...series, ...withOccurrenceOverride(series, slot, own) }} instanceDate={slot} onClose={mocks.onClose} /><InvitationFollowUpDialog /></>)
+    await waitFor(() => expect(mocks.billing).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Delete event' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: /Delete recurring event/ })).getByRole('button', { name: /All events/ }))
+    const panel = await screen.findByTestId('invitation-send')
+    fireEvent.click(within(panel).getByRole('button', { name: /Send \(12\)/ }))
+    await waitFor(() => expect(within(panel).getAllByText('Sent')).toHaveLength(12))
+    expect(posts().map((body) => body.recipients.length)).toEqual([10, 2])
+    expect(new Set(posts().flatMap((body) => body.recipients.map((r: { email: string }) => r.email))).size).toBe(12)
+  })
+
+  it('offers no invitation for a series with more changed dates than one can carry', async () => {
+    env.hosted = false
+    mocks.updateRecurringEvent.mockResolvedValue('saved')
+    let series: CalendarEvent = makeEvent({
+      recurrenceRule: 'FREQ=DAILY',
+      unknownProperties: withInvitation([], { organizer: ORGANIZER, guests: ['a@example.com'], sequence: 1, stamp: STAMP }),
+    })
+    for (let day = 1; day <= 51; day++) {
+      const at = new Date(series.startDate.getTime() + day * 24 * 60 * 60 * 1000)
+      series = { ...series, ...withOccurrenceOverride(series, at, { ...series, title: `Day ${day}`, recurrenceRule: null, startDate: at, endDate: new Date(at.getTime() + 3600_000), overrides: undefined }) }
+    }
+    renderWithIntl(<EventDialog mode="edit" event={series} instanceDate={series.startDate} onClose={mocks.onClose} />)
+    fireEvent.change(screen.getByDisplayValue('Planning'), { target: { value: 'Renamed' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit recurring event' })).getByRole('button', { name: /All events/ }))
+    const panel = await screen.findByTestId('invitation-send')
+    expect(within(panel).getByText('Invitations can’t be sent right now.')).toBeVisible()
+    expect(within(panel).queryByRole('button', { name: /Download|Share/ })).toBeNull()
+  })
+
+  it.each([['queued', 'Saved. Open the event again once it has synced to send invitations.'], ['conflict', null]])('one date of a series: %s', async (outcome, warning) => {
+    fakeBilling(() => 'accepted')
+    mocks.updateRecurringEvent.mockResolvedValue(outcome)
+    const { series, slot } = seriesWithChangedDate()
+    renderWithIntl(<EventDialog mode="edit" event={series} instanceDate={slot} onClose={mocks.onClose} />)
+    addGuest('d@example.com')
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit recurring event' })).getByRole('button', { name: /This event/ }))
+    if (warning) await waitFor(() => expect(mocks.warning).toHaveBeenCalledWith(warning))
+    else expect(await screen.findByRole('alert')).toHaveTextContent('close and reopen the event')
+    expect(mocks.onClose).toHaveBeenCalledTimes(warning ? 1 : 0)
+    expect(screen.queryByTestId('invitation-send')).toBeNull()
+  })
+
   it('asks "This event" or "All events", never "this and following"', async () => {
     fakeBilling(() => 'accepted')
     renderWithIntl(<EventDialog mode="edit" event={makeEvent({ recurrenceRule: 'FREQ=WEEKLY' })} instanceDate={new Date('2027-01-19T09:00:00Z')} onClose={mocks.onClose} />)
@@ -349,7 +499,7 @@ describe('recurring events', () => {
 
   it('cancels a series at a SEQUENCE above every changed date', async () => {
     fakeBilling(() => 'accepted')
-    mocks.deleteRecurringEvent.mockResolvedValue(true)
+    mocks.deleteRecurringEvent.mockResolvedValue('saved')
     const { series, slot } = seriesWithChangedDate()
     renderWithIntl(<><EventDialog mode="edit" event={series} instanceDate={slot} onClose={mocks.onClose} /><InvitationFollowUpDialog /></>)
     await waitFor(() => expect(mocks.billing).toHaveBeenCalled())

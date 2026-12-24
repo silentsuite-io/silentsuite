@@ -1190,7 +1190,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       fireEvent.change(copyTargetPicker(), { target: { value: first.uid } })
       fireEvent.click(ui().getByRole('button', { name: 'Save as a copy' }))
       await settle()
-      expect(ui().getByTestId('note-notice')).toHaveTextContent('Not copied: the server did not confirm the copy.')
+      expect(ui().getByTestId('note-notice')).toHaveTextContent('Copy not confirmed.')
 
       // A reload: the page closes (a real reload runs no closing save, so the notebook stays
       // unreadable until then), and opens again with the note's own notebook listed and live.
@@ -1552,7 +1552,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       loseNextTransactionResponse()
       fireEvent.click(copyButton())
       await settle()
-      expect(ui().getByText(/^Not copied: the server did not confirm the copy/)).toBeTruthy()
+      expect(ui().getByText(/^Copy not confirmed/)).toBeTruthy()
       expect([titleBox().value, titleBox().readOnly]).toEqual([DRAFT_TITLE, false])
       expect(await serverCopies(account, collection)).toHaveLength(1)
 
@@ -1650,7 +1650,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       fireEvent.click(baseRow())
       await settle()
       expect(titleBox().value).toBe(DRAFT_TITLE)
-      expect(ui().getByText(/^Not copied: the server did not confirm the copy/)).toBeTruthy()
+      expect(ui().getByText(/^Copy not confirmed/)).toBeTruthy()
       fireEvent.click(copyButton())
       await settle()
 
@@ -1679,7 +1679,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       fireEvent.click(baseRow())
       await settle()
       expect(titleBox().value).toBe(DRAFT_TITLE)
-      expect(ui().getByText(/^Not copied: the server did not confirm the copy/)).toBeTruthy()
+      expect(ui().getByText(/^Copy not confirmed/)).toBeTruthy()
 
       const second = server.holdNext(isTransaction)
       fireEvent.click(copyButton())
@@ -1728,7 +1728,7 @@ describe('#744 the rendered note editor saves only through its captured base', (
       await first.arrived
       first.release(true)
       await settle()
-      expect(ui().getByText(/^Not copied: the server did not confirm the copy/)).toBeTruthy()
+      expect(ui().getByText(/^Copy not confirmed/)).toBeTruthy()
       fireEvent.change(bodyBox(), { target: { value: 'CURRENT TEXT 1113' } })
 
       fireEvent.click(copyButton())

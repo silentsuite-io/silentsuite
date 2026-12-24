@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import { Trash2, MapPin, Clock, AlignLeft, Repeat, Pencil, Bell, X, CalendarDays, Tag } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import { LabelEditor } from '@/app/components/LabelEditor'
-import { useCalendarStore, type CalendarSaveError, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
+import { useCalendarStore, type CalendarSaveError, type CalendarSaveOutcome, type StoredCalendarEvent } from '@/app/stores/use-calendar-store'
 import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { showErrorToast, showWarningToast } from '@/app/stores/use-toast-store'
 import { useAuthStore } from '@/app/stores/use-auth-store'
@@ -319,6 +319,11 @@ function shiftWallInputs(series: WallInputs, from: WallInputs, to: WallInputs): 
   return { startDate, startTime, endDate, endTime }
 }
 
+/** An edit of a series with guests is one write; nothing else can be left unproved. */
+function writeOutcome(result: string | void): CalendarSaveOutcome {
+  return result === 'saved' || result === 'queued' || result === 'conflict' ? result : 'failed'
+}
+
 /** The message (CalendarEditor key) shown beside a kept draft. Only a create that was never sent is called unsaved. */
 function createFailureMessage(err: unknown): 'unconfirmedSave' | 'notSaved' | null {
   if (!(err instanceof Error) || err.name !== 'CalendarSaveError') return null
@@ -486,8 +491,10 @@ export function EventDialog({
   )
   // Active TZ for form fields and subtitle: undefined for all-day (local-midnight)
   // semantics, otherwise the picker's value.
-  // A floating event keeps its wall clock until its zone is changed (which makes it zoned).
-  const inputZone = floatingZone && timezone === (formEvent?.timezone ?? defaultTimezone) ? floatingZone : timezone
+  // A floating event keeps its wall clock until its zone is changed (which makes it zoned), or
+  // chosen for its guests (see needsTimeZone), who could not tell which clock is meant.
+  const [zoneChosen, setZoneChosen] = useState(false)
+  const inputZone = floatingZone && !zoneChosen && timezone === (formEvent?.timezone ?? defaultTimezone) ? floatingZone : timezone
   const formTz: string | undefined = allDay ? undefined : inputZone
   const formatTime = makeFormatTime(timeFormat !== '24h', formTz ?? userTz, locale)
   const allTimezones = timezoneOptions(timezone)
@@ -600,13 +607,20 @@ export function EventDialog({
   // events" must still count up and tell the series' guests.
   const inviting = inviteEligible && inviteAccess.kind === 'on'
     && (openedInvitation.guests.length > 0 || guests.length > 0 || (isRecurring && readInvitation(event).guests.length > 0))
+  /** The guests could not tell the event's time: it is floating, or its zone is unknown here. */
+  const needsTimeZone = (() => {
+    if (!inviteEligible || inviteAccess.kind !== 'on' || guests.length === 0) return false
+    const floating = !allDay && !!floatingZone && !zoneChosen && timezone === defaultTimezone
+    try {
+      invitationTimeForm(floating ? { allDay, floating: true } : { allDay, timezone })
+      return false
+    } catch {
+      return true
+    }
+  })()
   const inviteNotice = (() => {
     if (!inviteEligible || inviteAccess.kind !== 'on' || guests.length === 0) return null
-    try {
-      invitationTimeForm({ allDay, timezone: allDay ? undefined : timezone, floating: formEvent?.floating && timezone === (formEvent.timezone ?? defaultTimezone) ? true : undefined })
-    } catch {
-      return ti('chooseTimeZone')
-    }
+    if (needsTimeZone) return ti('chooseTimeZone')
     if (openedInvitation.managed && hostedCapability && !hostedSend && !inviteDevice) return ti('organizerChanged')
     if (hostedCapability === null && !inviteDevice) return ti('unavailable')
     return null
@@ -729,17 +743,24 @@ export function EventDialog({
   )
 
   /**
-   * After an invitation change was saved: only a write the server acknowledged opens the send step.
-   * A queued (offline) save says so; the event is opened again to send once it has synced.
+   * After an invitation change: only a write the server acknowledged opens the send step. A queued
+   * (offline) save says so; the event is opened again to send once it has synced. A write that did
+   * not happen is said, and the editor stays open with what was typed.
    */
-  const finishInvitation = useCallback((acknowledged: boolean, spec: DeliverySpec, detached = false) => {
+  const finishInvitation = useCallback((outcome: CalendarSaveOutcome, spec: DeliverySpec, detached = false) => {
     if (!isCurrentAccountEpoch(openedEpoch)) return
+    if (outcome === 'conflict' || outcome === 'failed') {
+      // A refused delete shows the event again in a new editor, which a message here would miss.
+      if (detached) showErrorToast(te('deletionNotSaved'))
+      else setSaveError(te(outcome === 'conflict' ? 'reopenToEdit' : 'notSaved'))
+      return
+    }
     const plan = prepareDeliveries(spec)
     if (plan.deliveries.length === 0 || !canSendInvitations) {
       onClose()
       return
     }
-    if (!acknowledged) {
+    if (outcome === 'queued') {
       showWarningToast(ti('savedNotSent'))
       onClose()
       return
@@ -752,7 +773,7 @@ export function EventDialog({
       return
     }
     setSendPlan(plan)
-  }, [openedEpoch, canSendInvitations, onClose, ti, hostedSend, inviteDevice])
+  }, [openedEpoch, canSendInvitations, onClose, te, ti, hostedSend, inviteDevice])
 
   /** Send the saved invitation as it is again (after an offline save, or to a guest who lost it). */
   const sendAgain = () => {
@@ -760,7 +781,7 @@ export function EventDialog({
     // A date with its own invitation is sent as that date; otherwise the event or whole series.
     const block = isRecurring ? overrideBlockAt(event, effectiveInstanceDate) : undefined
     const occurrence = !!block && block.some((line) => /^X-SILENTSUITE-INVITE:1$/i.test(line))
-    finishInvitation(true, {
+    finishInvitation('saved', {
       organizer: openedInvitation.organizer, sequence: Math.max(openedInvitation.sequence, invitationSequence(event)), stamp: openedInvitation.stamp,
       current: occurrence ? { event: formEvent!, series: event, recurrenceId: effectiveInstanceDate } : { event },
       before: [], after: openedInvitation.guests, guestVisibleChange: false,
@@ -777,7 +798,7 @@ export function EventDialog({
     if (!canWrite || !title.trim() || saving) return
     if (startDateError || endDateError) return
 
-    const kindAndZoneUnchanged = isEdit && allDay === formEvent!.allDay && timezone === (formEvent!.timezone ?? defaultTimezone)
+    const kindAndZoneUnchanged = isEdit && !zoneChosen && allDay === formEvent!.allDay && timezone === (formEvent!.timezone ?? defaultTimezone)
     const typed: WallInputs = { startDate, startTime, endDate, endTime }
 
     /**
@@ -833,7 +854,7 @@ export function EventDialog({
         if (JSON.stringify(categories) !== JSON.stringify(shown.categories ?? [])) patch.categories = categories
         if (selectedCalendarId !== (event.calendarId ?? defaultCalendarId)) patch.calendarId = selectedCalendarId
         if (allDay !== shown.allDay) patch.allDay = allDay
-        if (timezone !== (shown.timezone ?? defaultTimezone)) patch.timezone = timezone
+        if (zoneChosen || timezone !== (shown.timezone ?? defaultTimezone)) patch.timezone = timezone
         // An all-day event without a zone that becomes timed is anchored in the dialog's zone,
         // rather than being saved as a UTC instant.
         if (shown.allDay && !allDay && !shown.timezone) patch.timezone = timezone
@@ -865,6 +886,10 @@ export function EventDialog({
         }
         if (inviting && !organizer) {
           setSaveError(ti('organizerNeeded'))
+          return
+        }
+        if (needsTimeZone) {
+          setSaveError(ti('chooseTimeZone'))
           return
         }
 
@@ -903,8 +928,8 @@ export function EventDialog({
           const visible = isGuestVisiblePatch(formPatch)
           const revision = nextRevision({ ...openedInvitation, sequence: invitationSequence(event) }, organizer!, guests, visible)
           const invitePatch = { ...formPatch, unknownProperties: withInvitation(event.unknownProperties, revision) }
-          const acknowledged = await updateEvent(event.id, invitePatch)
-          finishInvitation(acknowledged, {
+          const outcome = await updateEvent(event.id, invitePatch, event)
+          finishInvitation(outcome, {
             organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
             current: { event: { ...event, ...invitePatch } }, previous: { event },
             before: openedInvitation.guests, after: guests, guestVisibleChange: visible,
@@ -949,7 +974,7 @@ export function EventDialog({
         }
         if (revision) {
           // A create resolves with a revision only once the server acknowledged it.
-          finishInvitation(typeof created.revision === 'string' && created.revision.length > 0, {
+          finishInvitation(created.revision ? 'saved' : 'queued', {
             organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
             current: { event: created }, before: [], after: guests, guestVisibleChange: false,
           })
@@ -983,6 +1008,8 @@ export function EventDialog({
     saving,
     startDateError,
     endDateError,
+    zoneChosen,
+    needsTimeZone,
     isEdit,
     isRecurringNow,
     event,
@@ -1028,8 +1055,8 @@ export function EventDialog({
       const state = readInvitation(event)
       setSaving(true)
       try {
-        const acknowledged = await deleteEvent(event.id)
-        finishInvitation(acknowledged, {
+        const outcome = await deleteEvent(event.id, event)
+        finishInvitation(outcome, {
           organizer: state.organizer!, sequence: invitationSequence(event) + 1, stamp: invitationStamp(new Date()),
           current: { event }, before: state.guests, after: [], guestVisibleChange: true, deleted: true,
         }, true)
@@ -1057,7 +1084,8 @@ export function EventDialog({
     async (scope: RecurrenceScope) => {
       if (!scopeDialog || !isEdit || savingScope.current || !isCurrentAccountEpoch(openedEpoch)) return
       // The calendar may have turned read-only while the scope choice was open.
-      if (scopeDialog.mode === 'delete' ? !canDelete : !canWrite) {
+      // So may the right to invite: the choice was made for guests.
+      if ((scopeDialog.mode === 'delete' ? !canDelete : !canWrite) || (scopeDialog.invite && inviteAccess.kind !== 'on')) {
         setScopeDialog(null)
         return
       }
@@ -1070,8 +1098,8 @@ export function EventDialog({
           const series = readInvitation(event)
           const stamp = invitationStamp(new Date())
           if (scope === 'all') {
-            const acknowledged = await deleteRecurringEvent(event.id, 'all', effectiveInstanceDate)
-            finishInvitation(acknowledged, {
+            const outcome = await deleteRecurringEvent(event.id, 'all', effectiveInstanceDate, event)
+            finishInvitation(outcome, {
               organizer: series.organizer!, sequence: invitationSequence(event) + 1, stamp,
               current: { event }, before: allInvitedGuests(event), after: [], guestVisibleChange: true, deleted: true,
             }, true)
@@ -1082,8 +1110,8 @@ export function EventDialog({
             const masterPatch = {
               unknownProperties: withInvitation(event.unknownProperties, { organizer: series.organizer!, guests: series.guests, sequence, stamp }),
             }
-            const acknowledged = await deleteRecurringEvent(event.id, 'this', effectiveInstanceDate, undefined, masterPatch)
-            finishInvitation(acknowledged, {
+            const outcome = await deleteRecurringEvent(event.id, 'this', effectiveInstanceDate, event, masterPatch)
+            finishInvitation(outcome, {
               organizer: series.organizer!, sequence, stamp,
               current: { event: formEvent!, series: event, recurrenceId: effectiveInstanceDate },
               before: occurrence.guests, after: [], guestVisibleChange: true, deleted: true,
@@ -1119,10 +1147,10 @@ export function EventDialog({
             const visible = isGuestVisiblePatch(patch)
             const revision = nextRevision({ ...series, sequence: invitationSequence(event) }, organizer!, seriesGuests, visible)
             const invitePatch = { ...patch, unknownProperties: withInvitation(event.unknownProperties, revision) }
-            const result = await updateRecurringEvent(event.id, invitePatch, 'all', effectiveInstanceDate)
+            const result = await updateRecurringEvent(event.id, invitePatch, 'all', effectiveInstanceDate, event)
             // This item, not another calendar's copy with the same UID.
             const saved = useCalendarStore.getState().events.find((e) => e.id === event.id) ?? { ...event, ...invitePatch }
-            finishInvitation(result === 'saved', {
+            finishInvitation(writeOutcome(result), {
               organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
               current: { event: saved }, previous: { event }, before: series.guests, after: seriesGuests, guestVisibleChange: visible,
             })
@@ -1138,12 +1166,8 @@ export function EventDialog({
             const ownLines = (ownOverride ?? formEvent!).unknownProperties
             const invitePatch = { ...patch, unknownProperties: withInvitation(ownLines, { ...revision, keepEmpty: true }) }
             const result = await updateRecurringEvent(event.id, invitePatch, 'this', effectiveInstanceDate, event)
-            if (result !== 'saved' && result !== 'queued') {
-              if (isCurrentAccountEpoch(openedEpoch)) setSaveError(te(result === 'retry-online' ? 'connectBeforeSaving' : 'reopenToEdit'))
-              return
-            }
             const occurrence = { ...formEvent!, ...invitePatch, uid: event.uid, recurrenceRule: null, exceptions: [] }
-            finishInvitation(result === 'saved', {
+            finishInvitation(writeOutcome(result), {
               organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
               current: { event: occurrence, series: event, recurrenceId: effectiveInstanceDate },
               previous: { event: formEvent!, series: event, recurrenceId: effectiveInstanceDate },
@@ -1163,7 +1187,7 @@ export function EventDialog({
             }
             const saved = useCalendarStore.getState().events.find((e) => e.uid === uid)
               ?? { ...formEvent!, ...invitePatch, recurrenceRule: null, exceptions: [], overrides: undefined, overridesForm: undefined }
-            finishInvitation(true, {
+            finishInvitation('saved', {
               organizer: revision.organizer, sequence: revision.sequence, stamp: revision.stamp,
               current: { event: saved }, before: [], after: guests, guestVisibleChange: false,
             })
@@ -1199,7 +1223,8 @@ export function EventDialog({
             event.id, seriesUntouched ? scopeDialog.pendingPatch : patch, chosenScope, effectiveInstanceDate, event,
           )
           if (!isCurrentAccountEpoch(openedEpoch)) return
-          if (result === 'saved' || result === 'move-unconfirmed') {
+          // One date of an event with guests is saved offline too (see updateRecurringEvent).
+          if (result === 'saved' || result === 'move-unconfirmed' || result === 'queued') {
             if (result === 'move-unconfirmed') {
               showErrorToast(te('moveUnconfirmed'), { stay: true })
             }
@@ -1235,6 +1260,7 @@ export function EventDialog({
       organizer,
       openedInvitation,
       ownOverride,
+      inviteAccess.kind,
       finishInvitation,
     ],
   )
@@ -1277,16 +1303,20 @@ export function EventDialog({
       if (!parsedTime) return
 
       setStartTime(parsedTime)
-      // Auto-adjust end time to 30 min after start if on same day. Pure HH:MM
-      // arithmetic via a synthetic local Date; format back as browser-local
-      // since we only need the wall-clock string back.
-      if (startDate === endDate) {
-        const [h, m] = parsedTime.split(':').map(Number)
-        const newEnd = new Date(2000, 0, 1, h, m + 30)
-        setEndTime(formatTimeForInput(newEnd, undefined))
+      // Keep the event's length: move the end along with the start, past midnight if needed. An end
+      // that was not after the start has no length to keep, so it goes 30 minutes after the start.
+      const length = civilOf(endDate, endTime) - civilOf(startDate, startTime)
+      const [nextEndDate, nextEndTime] = civilInputs(
+        civilOf(startDate, parsedTime) + (length > 0 ? length : 30 * 60 * 1000),
+      )
+      setEndTime(nextEndTime)
+      if (nextEndDate !== endDate) {
+        setEndDate(nextEndDate)
+        setEndDateInput(formatEventDateInput(nextEndDate, dateFormat))
+        setEndDateError(null)
       }
     },
-    [startDate, endDate, timeFormat],
+    [startDate, startTime, endDate, endTime, timeFormat, dateFormat],
   )
 
   const handleEndDateChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1716,7 +1746,7 @@ export function EventDialog({
                       allDay={allDay}
                       // The zone the saved series expands in: the event's own (a floating or UTC
                       // anchor included) unless the zone is changed or an all-day event turns timed.
-                      timeZone={isEdit && !event.allDay && timezone === (event.timezone ?? defaultTimezone)
+                      timeZone={isEdit && !zoneChosen && !event.allDay && timezone === (event.timezone ?? defaultTimezone)
                         ? (event.timezone ?? (event.floating ? undefined : 'UTC'))
                         : timezone}
                     />
@@ -1728,12 +1758,17 @@ export function EventDialog({
                     <div className="flex items-center gap-3">
                       <Globe className={iconClass} />
                       <select
-                        value={timezone}
-                        onChange={(e) => setTimezone(e.target.value)}
+                        // Blank until one is chosen, so the zone shown before can be picked as well.
+                        value={needsTimeZone ? '' : timezone}
+                        onChange={(e) => {
+                          setTimezone(e.target.value)
+                          if (needsTimeZone) setZoneChosen(true)
+                        }}
                         disabled={!canWrite || isConnected}
                         aria-label={te('eventTimezone')}
                         className={`min-w-0 flex-1 ${compactFieldClass} ${disabledClass}`}
                       >
+                        {needsTimeZone && <option value="" disabled />}
                         {allTimezones.map((tz) => (
                           <option key={tz} value={tz}>{tz.replace(/_/g, ' ')}</option>
                         ))}

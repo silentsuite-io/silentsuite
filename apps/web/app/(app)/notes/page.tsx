@@ -701,6 +701,8 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       } else if (refusedWith && !clean) {
         setRefusal(refusedWith)
         setLetGo(false)
+        // Refused again after an edit: the notebook takes no writes after all.
+        setWaitsForEdit(false)
       }
       // After a save that was not accepted (refused or failed) the row may be newer than the
       // base; the adoption effect checks it again. Not after an accepted one: a row a sync read
@@ -853,9 +855,12 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
   // refused before any write, so a list that is behind never loops it.
   const retryReadOnlyRef = useRef(held?.failed === 'read-only')
   const listedReadOnlyRef = useRef(false)
+  // Text refused as read-only that is not sent on its own although the notebook can be edited again.
+  const [waitsForEdit, setWaitsForEdit] = useState(false)
   useEffect(() => {
     if (notebookReadOnly) {
       listedReadOnlyRef.current = true
+      setWaitsForEdit(false)
       return
     }
     if (!canWrite || !isOnline || refusal !== 'read-only' || copy === 'running') return
@@ -863,7 +868,10 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
     // A copy of this text may already be on the server: only an edit or a copy saves it then. A copy
     // that failed before anything of it could be sent (offline, the note limit, a notebook that takes
     // no copy) leaves nothing on the server, and the text saves.
-    if (noteCopyMayHaveLanded(note.id)) return
+    if (noteCopyMayHaveLanded(note.id)) {
+      setWaitsForEdit(true)
+      return
+    }
     retryReadOnlyRef.current = false
     listedReadOnlyRef.current = false
     copyLandedRef.current = false
@@ -1403,7 +1411,7 @@ function NoteEditor({ note, canWrite, readOnlyReason, canCopy, notebookGone, not
       {(refusal || letGo || copy !== 'idle' || unsavedInGoneNotebook || unsavedInReadOnlyNotebook || storageWarning) && (
         <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-[rgb(var(--foreground))]">
           <div className="space-y-1">
-            {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : refusal === 'read-only' ? readOnlyKey : REFUSAL_KEY[refusal])}</p>}
+            {refusal && <p>{t(refusal === 'notebook-deleted' ? unavailableKey : refusal === 'read-only' ? (waitsForEdit ? 'textWaitsForEdit' : readOnlyKey) : REFUSAL_KEY[refusal])}</p>}
             {letGo && <p>{t('textLetGo')}</p>}
             {unsavedInGoneNotebook && refusal !== 'notebook-deleted' && <p>{t(unavailableKey)}</p>}
             {unsavedInReadOnlyNotebook && refusal !== 'read-only' && <p>{t(readOnlyKey)}</p>}
@@ -1934,6 +1942,8 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   const handleListKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>) => {
     // Modified keys (Alt+Home, Ctrl+End) keep their browser meaning.
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    // The Enter that pressed Back gives focus to the row and may still be held; it must not open the note again.
+    if (event.key === 'Enter' && event.repeat) event.preventDefault()
     const rows = listedRows()
     const index = rows.findIndex((row) => row === document.activeElement)
     if (index === -1) return
@@ -2066,6 +2076,20 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
   // The heading is hidden while a note is open on a phone, so the New note in the note's row
   // hands focus to Back, which is in the bar on the same screen, when it cannot keep it.
   const focusBack = useCallback(() => backRef.current?.focus(), [])
+  // Back hides when the screen widens and the list comes back beside the note, so the open note's row takes its
+  // focus. Chromium can take the focus away before this effect runs; the blur then finds Back already hidden.
+  const backHidWithFocus = useRef(false)
+  useLayoutEffect(() => {
+    const hid = backHidWithFocus.current
+    backHidWithFocus.current = false
+    if (isOnePane || !selectedNote) return
+    const active = document.activeElement
+    if (active === backRef.current || (hid && (active === null || active === document.body))) {
+      setFocusRequest({ kind: 'row', id: selectedNote.id })
+    }
+    // Only when the layout changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnePane])
   const headingRowRef = useRef<HTMLDivElement>(null)
   // The heading row's buttons hide when a closing save ends and the editor takes over. A button
   // that had focus would drop it to the page, so Back, in the bar on the same screen, takes it. The
@@ -2130,6 +2154,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
       <button
         ref={backRef}
         type="button"
+        onBlur={(event) => { backHidWithFocus.current = event.currentTarget.getClientRects().length === 0 }}
         onClick={() => {
           // Back returns focus to the note's row, which this hides on a narrow layout.
           setFocusRequest({ kind: 'row', id: selectedNote.id })
@@ -2211,7 +2236,7 @@ function NotesPageBody({ fingerprint }: { fingerprint: string | null }) {
         </div>
       </div>
 
-      {atNoteLimit && <PremiumPrompt>Free includes up to 10 notes. Delete a note or upgrade to Premium to add another.</PremiumPrompt>}
+      {atNoteLimit && <PremiumPrompt>{t('noteLimitPrompt')}</PremiumPrompt>}
       <div className="flex min-h-0 flex-1 gap-4">
         <div className={`w-full shrink-0 ${layout.list} ${selectedNote ? layout.listWhileOpen : 'flex'} min-h-0 flex-col`}>
           {/* Above every loaded state while notebooks are selected, so there is always a way back. */}

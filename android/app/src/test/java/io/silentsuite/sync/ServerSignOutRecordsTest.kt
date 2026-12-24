@@ -58,6 +58,22 @@ class ServerSignOutRecordsTest {
         assertEquals(listOf("young", "unknown", "unconfirmed"), store.records.map { it.identity.name })
     }
 
+    @Test fun aRecordWrittenDuringThePresenceCheckSurvivesThePass() {
+        store.records = listOf(record("a", auth = "Token old"))
+        val fresh = record("a", created = now, auth = "Token new")
+        records.pass({ assertTrue(records.put(fresh)); Presence.PRESENT }, { error("never sent") })
+        assertEquals(listOf(fresh), store.records)
+    }
+
+    @Test fun aRecordWrittenDuringTheSendSurvivesTheAnswerToTheOldOne() {
+        store.records = listOf(record("a", auth = "Token old"))
+        val fresh = record("a", created = now, auth = "Token new")
+        val sent = mutableListOf<String>()
+        records.pass({ Presence.ABSENT }, { sent += it.authorization; records.put(fresh) })
+        assertEquals(listOf("Token old"), sent)
+        assertEquals(listOf(fresh), store.records)
+    }
+
     @Test fun aFailedLookupKeepsTheRecordUntilAnAbsentCheckSendsIt() {
         store.records = listOf(record("a"))
         var lookups = 0

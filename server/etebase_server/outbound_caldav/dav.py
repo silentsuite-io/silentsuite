@@ -45,7 +45,7 @@ from .dav_xml import (
     propfind_properties,
     resource_response,
 )
-from .kinds import VCARD_VERSIONS, ResourceKind, card_identity, collection_name, resource_kind
+from .kinds import VCARD_VERSIONS, ResourceKind, collection_name, resource_kind
 
 router = APIRouter()
 BASE = "/outbound-caldav/"
@@ -382,7 +382,8 @@ def _properties(
     names = [D + "read"]
     if target.kind == "collection" and target.writable:
         names.extend((D + "bind", D + "unbind"))
-    if target.is_object and target.writable:
+    if target.kind in ("collection", "resource") and target.writable:
+        # Clients such as DAVx5 treat a collection without write-content as read-only.
         names.append(D + "write-content")
     for name in names:
         ET.SubElement(ET.SubElement(privileges, D + "privilege"), name)
@@ -435,12 +436,9 @@ def _row(scope: Scope, target: Target, props: Properties, resource: Resource | N
     if report and props.names is not None:
         tag = C + "calendar-data" if target.representation.component else A + "address-data"
         if tag in props.names:
+            # Cards are served as saved, whatever version was asked for. Leaving out a card
+            # saved in the other version makes clients such as DAVx5 skip the contact.
             data_tag = tag
-            if tag == A + "address-data" and props.address_version is not None:
-                # Return the original card only when it matches the requested version.
-                identity = card_identity(resource.ics)
-                if identity is None or identity[0] != props.address_version:
-                    data_tag = None
     return resource_response(target.href, props, _properties(scope, target, resource, data_tag=data_tag))
 
 

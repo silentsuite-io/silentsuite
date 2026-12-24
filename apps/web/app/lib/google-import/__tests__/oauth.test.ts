@@ -10,6 +10,7 @@ import { useAuthStore } from '@/app/stores/use-auth-store'
 import {
   GOOGLE_CALENDAR_SCOPE,
   GOOGLE_CALLBACK_PATH,
+  GOOGLE_CONTACTS_SCOPE,
   OAUTH_MESSAGE_TYPE,
   OAUTH_STATE_KEY,
   OAUTH_TIMEOUT_MS,
@@ -17,6 +18,7 @@ import {
   getGoogleAccessToken,
   signInWithGoogle,
 } from '../oauth'
+import { loadGoogleCalendars, loadGoogleContacts } from '../importer'
 
 const ORIGIN = 'https://app.silentsuite.io'
 const TOKEN = 'ya29.secret-access-token'
@@ -213,6 +215,88 @@ describe('Google import sign-in', () => {
   it('drops an expired token', async () => {
     await signedIn()
     vi.advanceTimersByTime(3600 * 1000)
+    expect(getGoogleAccessToken()).toBeNull()
+  })
+})
+
+describe('Google import runs started from both buttons (#48)', () => {
+  const CLIENT_ID = 'client-1.apps.googleusercontent.com'
+  const CONTACTS_TOKEN = 'ya29.contacts-token'
+
+  beforeEach(() => {
+    window.localStorage.clear()
+    useAuthStore.setState({ user: { id: 'user-1' } })
+  })
+  afterEach(() => clearGoogleAccessToken())
+
+  /** A People API with one contact; records the Authorization header of every request. */
+  function peopleApi() {
+    const authorizations: string[] = []
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      authorizations.push((init!.headers as Record<string, string>).Authorization!)
+      const { pathname } = new URL(String(input))
+      if (pathname.endsWith('/people/me')) return Response.json({ resourceName: 'people/1234' })
+      if (pathname.endsWith('/contactGroups')) return Response.json({})
+      return Response.json({ connections: [{ resourceName: 'people/c1', names: [{ displayName: 'Ann' }] }] })
+    }) as typeof fetch
+    return { fetcher, authorizations }
+  }
+
+  it('a contacts import started while the calendar sign-in is pending is not cancelled by the first run ending', async () => {
+    const calendarWin = fakeWindow()
+    const first = loadGoogleCalendars({ clientId: CLIENT_ID, win: calendarWin.win })
+    const firstOutcome = first.then(() => 'loaded', (err: unknown) => (err as { reason?: string }).reason)
+
+    const contactsWin = fakeWindow()
+    const people = peopleApi()
+    const second = loadGoogleContacts({ clientId: CLIENT_ID, win: contactsWin.win, fetcher: people.fetcher })
+    const secondOutcome = second.then((cards) => cards.map((c) => c.fn), (err: Error) => err.message)
+    expect(await firstOutcome).toBe('cancelled')
+    contactsWin.grant({ accessToken: CONTACTS_TOKEN, scope: GOOGLE_CONTACTS_SCOPE })
+    expect(await secondOutcome).toEqual(['Ann'])
+    // The finished run released its own token.
+    expect(getGoogleAccessToken()).toBeNull()
+  })
+
+  it("a run replaced while reading stops without using or dropping the newer run's token", async () => {
+    const calendarWin = fakeWindow()
+    const calendarAuthorizations: string[] = []
+    let answerCalendarList!: (response: Response) => void
+    const first = loadGoogleCalendars({
+      clientId: CLIENT_ID,
+      win: calendarWin.win,
+      fetcher: ((_input: RequestInfo | URL, init?: RequestInit) => {
+        calendarAuthorizations.push((init!.headers as Record<string, string>).Authorization!)
+        if (calendarAuthorizations.length > 1) return Promise.resolve(Response.json({ items: [] }))
+        return new Promise<Response>((resolve) => { answerCalendarList = resolve })
+      }) as typeof fetch,
+    })
+    const firstOutcome = first.then(() => 'loaded', (err: unknown) => (err as { status?: number }).status)
+    calendarWin.grant()
+    await vi.waitFor(() => expect(calendarAuthorizations).toHaveLength(1))
+
+    const contactsWin = fakeWindow()
+    const people = peopleApi()
+    let continueContacts!: () => void
+    const held = new Promise<void>((resolve) => { continueContacts = resolve })
+    const second = loadGoogleContacts({
+      clientId: CLIENT_ID,
+      win: contactsWin.win,
+      fetcher: (async (input: RequestInfo | URL, init?: RequestInit) => { await held; return people.fetcher(input, init) }) as typeof fetch,
+    })
+    const secondOutcome = second.then((cards) => cards.map((c) => c.fn), (err: Error) => err.message)
+    contactsWin.grant({ accessToken: CONTACTS_TOKEN, scope: GOOGLE_CONTACTS_SCOPE })
+    expect(getGoogleAccessToken()).toBe(CONTACTS_TOKEN)
+
+    // The first run has another page to read, but its own token is gone.
+    answerCalendarList(Response.json({ items: [], nextPageToken: 'p2' }))
+    expect(await firstOutcome).toBe(401)
+    expect(calendarAuthorizations).toEqual([`Bearer ${TOKEN}`])
+    expect(getGoogleAccessToken()).toBe(CONTACTS_TOKEN)
+
+    continueContacts()
+    expect(await secondOutcome).toEqual(['Ann'])
+    expect(new Set(people.authorizations)).toEqual(new Set([`Bearer ${CONTACTS_TOKEN}`]))
     expect(getGoogleAccessToken()).toBeNull()
   })
 })
