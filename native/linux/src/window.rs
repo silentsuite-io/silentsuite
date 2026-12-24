@@ -8,7 +8,7 @@ use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
     AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SessionState, SyncPhase,
-    UnconfirmedSave,
+    SyncStatus, UnconfirmedSave,
 };
 
 use crate::agenda::AgendaView;
@@ -382,21 +382,7 @@ impl MainWindow {
             sign_in.focus();
         }
 
-        let (text, button) = match session {
-            Some(SessionState::SignedIn {
-                access: AccountAccess::ReadOnly,
-                ..
-            }) => ("This account is read-only.", None),
-            Some(SessionState::SignedIn {
-                access: AccountAccess::Unconfirmed,
-                ..
-            }) => ("This account is not confirmed yet. Changes are off.", None),
-            Some(SessionState::Ended { .. }) => ("Your session has ended.", Some("Sign In")),
-            _ => ("", None),
-        };
-        self.access.set_title(text);
-        self.access.set_button_label(button);
-        self.access.set_revealed(!text.is_empty());
+        self.draw_access();
 
         self.account_menu.remove_all();
         if let Some(username) = self.model.username() {
@@ -404,6 +390,30 @@ impl MainWindow {
             account.append(Some("Sign Out"), Some("win.sign-out"));
             self.account_menu.append_section(Some(&username), &account);
         }
+    }
+
+    /// Why the account cannot be changed, if it cannot.
+    fn draw_access(&self) {
+        let is_syncing = |sync: SyncStatus| sync.phase == SyncPhase::Syncing;
+        let (text, button) = match self.model.session() {
+            Some(SessionState::SignedIn {
+                access: AccountAccess::ReadOnly,
+                ..
+            }) => ("This account is read-only.", None),
+            // Every start begins like this. The core asks the hosted service before it syncs, so
+            // the answer is there when it is done.
+            Some(SessionState::SignedIn {
+                access: AccountAccess::Unconfirmed,
+                ..
+            }) if !self.model.sync().is_none_or(is_syncing) => {
+                ("This account is not confirmed yet. Changes are off.", None)
+            }
+            Some(SessionState::Ended { .. }) => ("Your session has ended.", Some("Sign In")),
+            _ => ("", None),
+        };
+        self.access.set_title(text);
+        self.access.set_button_label(button);
+        self.access.set_revealed(!text.is_empty());
     }
 
     fn show_sign_in(self: &Rc<Self>) -> Rc<SignIn> {
@@ -574,6 +584,7 @@ impl MainWindow {
             accessible::Property::Description(&text),
         ]);
 
+        self.draw_access();
         let saves = self.model.unconfirmed();
         let titles: Vec<_> = saves.iter().map(|save| save.title.as_str()).collect();
         let text = format!("Not confirmed by the server: {}", titles.join(", "));

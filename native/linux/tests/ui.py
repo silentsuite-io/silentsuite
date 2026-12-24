@@ -490,6 +490,27 @@ class DemoTests(AppTestCase):
         self.wait(lambda: self.field('Email or Username'), 'not signed out')
         self.assertEqual(self.value('Email or Username'), '')
 
+    def test_hosted_accounts(self):
+        """The made-up hosted service knows accounts by what is wrong with them."""
+        self.launch_demo()
+        self.sign_out()
+        self.wait(lambda: self.field('Email or Username'), 'not signed out')
+        self.type('no-access', 'Email or Username')
+        self.type('made-up', 'Password')
+        key('Return')
+        self.see_text('no access to the app')
+
+        for name, text in [('read-only', 'This account is read-only'), ('unconfirmed', 'not confirmed yet')]:
+            self.type(name, 'Email or Username')
+            self.type('made-up', 'Password')
+            key('Return')
+            self.see('Stand-up,')
+            self.see_text(text)
+            self.assertFalse(self.is_on(self.see('New Event')))
+            self.screenshot(f'account-{name}')
+            self.sign_out()
+            self.wait(lambda: self.field('Email or Username'), 'not signed out')
+
 
 class RealTests(AppTestCase):
     """On the real core."""

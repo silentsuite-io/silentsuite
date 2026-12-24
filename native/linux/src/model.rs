@@ -116,8 +116,9 @@ impl Model {
             return;
         };
         self.session.replace(Some(session));
-        self.tell(Changed::Session);
+        // First, because it says whether the account's access is still being asked for.
         self.read_sync().await;
+        self.tell(Changed::Session);
         self.read_calendar(true).await;
     }
 
