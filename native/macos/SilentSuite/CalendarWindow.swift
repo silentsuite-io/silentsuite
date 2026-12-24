@@ -159,7 +159,9 @@ private struct AccessBar: View {
         switch model.session {
         case .signedIn(_, _, _, .readOnly, _):
             bar { Text("This account is read-only.") }
-        case .signedIn(_, _, _, .unconfirmed, _):
+        // Every start begins like this. The core asks the hosted service before it syncs, so the
+        // answer is there when it is done.
+        case .signedIn(_, _, _, .unconfirmed, _) where model.sync.map({ $0.phase != .syncing }) ?? false:
             bar { Text("This account is not confirmed yet. Changes are off.") }
         case .ended:
             bar {

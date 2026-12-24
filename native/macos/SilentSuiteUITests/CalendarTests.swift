@@ -311,4 +311,29 @@ final class CalendarTests: AppTestCase {
         XCTAssertTrue(username.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(username.value as? String, "")
     }
+
+    /// The made-up hosted service knows accounts by what is wrong with them.
+    func testHostedAccounts() {
+        let app = launchDemo()
+        let username = app.textFields["username"]
+        signOut(app)
+        XCTAssertTrue(username.waitForExistence(timeout: 5), app.debugDescription)
+        type("no-access", into: username)
+        type("made-up", into: app.secureTextFields["password"])
+        app.typeKey(.return, modifierFlags: [])
+        waitForProblem(containing: "no access to the app", in: app)
+
+        for (name, text) in [("read-only", "This account is read-only"), ("unconfirmed", "not confirmed yet")] {
+            type(name, into: username)
+            type("made-up", into: app.secureTextFields["password"])
+            app.typeKey(.return, modifierFlags: [])
+            XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
+            let bar = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", text, text))
+            XCTAssertTrue(bar.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertFalse(app.toolbars.buttons["New Event"].firstMatch.isEnabled, app.debugDescription)
+            screenshot(app, "account-\(name)")
+            signOut(app)
+            XCTAssertTrue(username.waitForExistence(timeout: 5), app.debugDescription)
+        }
+    }
 }

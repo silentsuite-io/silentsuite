@@ -62,11 +62,13 @@ final class AppModel {
 
     private func readSession() async {
         do {
-            session = try await client.sessionState()
+            let session = try await client.sessionState()
+            // First, because it says whether the account's access is still being asked for.
+            await readSync()
+            self.session = session
         } catch {
             failed = true
         }
-        await readSync()
         await readCalendar()
     }
 
