@@ -57,7 +57,7 @@ UTF-8 bytes. The value is respectively `YYYYMMDD` for `date`,
 
 | Action | Body constraints |
 | --- | --- |
-| Create | Null base version and predecessor, master component key, no changes. `createVevent` has the standard padded base64 of one new VEVENT up to 64 KiB with the declared UID, DTSTART and DTSTAMP. |
+| Create | Null base version and predecessor, master component key, no changes. `createVevent` has the standard padded base64 of one new VEVENT up to 64 KiB with the declared UID, DTSTART and DTSTAMP. Its property names are ASCII in any letter case. |
 | Update | Non-null base version and at least one change. Each field can appear once. |
 | Delete | Non-null base version and no changes. An override key identifies an occurrence of the resource, subject to the consumer's fidelity and scheduling checks. |
 
