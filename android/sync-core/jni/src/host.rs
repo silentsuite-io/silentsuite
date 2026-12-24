@@ -12,8 +12,9 @@ use silentsuite_sync_core::{restore, upload, Action, Applied, Destination, Item,
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 // Commands are `argument << CODE_BITS | code`, plus CHECK_FIRST. Every command wakes the other
 // thread, which costs a phone about 2 ms, so the listing sends one command for most items.
@@ -62,6 +63,8 @@ const RESTORE: i64 = 33;
 const CLEAR_DIRTY: i64 = 34;
 const DISCARDED: i64 = 35;
 const RESTORED: i64 = 36;
+/// How long the caller's thread waits for the next command before it sleeps.
+const AWAKE: Duration = Duration::from_millis(5);
 /// The run ended without an outcome. Never a result to act on.
 const BROKEN: i64 = -1;
 
@@ -563,6 +566,20 @@ pub struct Run {
     rows: Vec<Row>,
 }
 
+/// The runner needs microseconds for its next command. A phone runs a thread slower for a while
+/// after it slept, which costs far more, so stay awake for the usual case.
+fn wait(commands: &Receiver<i64>) -> i64 {
+    let until = Instant::now() + AWAKE;
+    loop {
+        match commands.try_recv() {
+            Ok(command) => return command,
+            Err(TryRecvError::Disconnected) => return BROKEN,
+            Err(TryRecvError::Empty) if Instant::now() < until => std::hint::spin_loop(),
+            Err(TryRecvError::Empty) => return commands.recv().unwrap_or(BROKEN),
+        }
+    }
+}
+
 impl Run {
     fn next(&mut self, value: i64) -> i64 {
         self.state = match std::mem::replace(&mut self.state, State::Ended) {
@@ -584,7 +601,7 @@ impl Run {
         let State::Running(_, commands) = &self.state else {
             return BROKEN;
         };
-        let command = commands.recv().unwrap_or(BROKEN);
+        let command = wait(commands);
         if command == BROKEN || command & CODE == DONE {
             self.state = State::Ended;
         }
