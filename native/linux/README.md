@@ -1,11 +1,11 @@
 # SilentSuite for Linux
 
 A GTK 4 and libadwaita app on the [desktop core](../core/README.md). It signs in to a server, shows
-its calendars and changes events. The session ends with the app. It needs GTK 4.14 and libadwaita
-1.5 or newer.
+its calendars and changes events. The session is kept in the desktop's keyring, through the Secret
+Service. It needs GTK 4.14 and libadwaita 1.5 or newer.
 
 ```sh
-sudo apt install libgtk-4-dev libadwaita-1-dev
+sudo apt install libgtk-4-dev libadwaita-1-dev libsecret-1-dev
 ../core/scripts/prepare-etebase.sh
 cargo run --locked
 ```

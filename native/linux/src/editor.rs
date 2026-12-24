@@ -10,7 +10,7 @@ use adw::prelude::*;
 use gtk::{accessible, glib};
 use silentsuite_core::{
     device_zone, Calendar, CivilDate, CoreClient, CoreError, EditScope, EventDetails, EventDraft,
-    RefusalReason, RepeatFrequency, SaveResult,
+    RefusalReason, RepeatFrequency, RepeatRule, SaveResult, UnconfirmedSave,
 };
 
 use crate::dates::{add_days, first_weekday, text, today, weekday};
@@ -23,15 +23,12 @@ pub enum Target {
     New(CivilDate),
     /// The ID of an occurrence.
     Existing(String),
-    /// A new event from a change that was not saved.
-    Unsaved {
-        save_id: String,
-        draft: Box<EventDraft>,
-    },
+    /// A change that was not saved, and why.
+    Unsaved(Box<UnconfirmedSave>, Problem),
 }
 
 #[derive(Clone, PartialEq)]
-enum Problem {
+pub enum Problem {
     Conflict,
     Refused(RefusalReason),
     /// The change may have been saved, so it must not be sent again as a new one.
@@ -39,6 +36,18 @@ enum Problem {
         save_id: String,
     },
     Other(String),
+}
+
+impl Problem {
+    /// Nothing if the change is saved.
+    pub fn of(result: SaveResult) -> Option<Self> {
+        match result {
+            SaveResult::Saved => None,
+            SaveResult::Conflict => Some(Self::Conflict),
+            SaveResult::Refused { reason, .. } => Some(Self::Refused(reason)),
+            SaveResult::Unconfirmed { save_id } => Some(Self::Unconfirmed { save_id }),
+        }
+    }
 }
 
 const REPEATS: [(&str, Repeat); 5] = [
@@ -124,12 +133,8 @@ impl Editor {
                 editor.update();
                 editor.title.grab_focus();
             }
-            Target::Unsaved { save_id, mut draft } => {
-                draft.calendar_id = editor.writable(&draft.calendar_id);
-                editor.kept.replace(Some(save_id));
-                editor.fill(EventForm::from_draft(&draft, device_zone()));
-                editor.update();
-                editor.title.grab_focus();
+            Target::Unsaved(change, problem) => {
+                glib::spawn_future_local(editor.clone().reopen(*change, problem));
             }
             Target::Existing(id) => {
                 glib::spawn_future_local(editor.clone().load(id));
@@ -563,6 +568,51 @@ impl Editor {
         self.update();
     }
 
+    /// Shows what the user typed over the event as it is now.
+    async fn reopen(self: Rc<Self>, change: UnconfirmedSave, problem: Problem) {
+        let Some(mut draft) = change.draft else {
+            return;
+        };
+        self.kept.replace(Some(change.save_id));
+        self.busy.set(true);
+        self.update();
+        let details = match change.occurrence_id {
+            Some(id) => self.client.event_details(id).await,
+            None => Err(CoreError::NotFound),
+        };
+        self.busy.set(false);
+        match details {
+            Ok(details) => {
+                self.details.replace(Some(details));
+            }
+            Err(CoreError::NotFound) => {
+                // It becomes a new event. The draft of one occurrence has the rule of its series.
+                if change.scope == EditScope::ThisOccurrence {
+                    draft.repeat = RepeatRule::Never;
+                }
+                draft.calendar_id = self.writable(&draft.calendar_id);
+            }
+            Err(error) => {
+                self.problem.replace(Some(Problem::Other(message(&error))));
+                self.update();
+                return;
+            }
+        }
+        self.fill(EventForm::from_draft(&draft, device_zone()));
+        self.problem.replace(Some(problem));
+        self.update();
+        self.title.grab_focus();
+    }
+
+    /// Has the core forget the change it kept until now, if there was one.
+    async fn keep(&self, save_id: Option<String>) {
+        let old = self.kept.replace(save_id);
+        if let Some(old) = old.filter(|old| Some(old) != self.kept.borrow().as_ref()) {
+            // It fails if this was the change that is now saved: the core has forgotten that one.
+            let _ = self.client.dismiss_save(old).await;
+        }
+    }
+
     fn draft(&self) -> Option<EventDraft> {
         self.form.borrow().as_ref().map(EventForm::draft)
     }
@@ -576,6 +626,7 @@ impl Editor {
                 .await;
         };
         if details.draft == draft {
+            self.keep(None).await;
             self.dialog.close();
             return;
         }
@@ -659,7 +710,9 @@ impl Editor {
         choices: &[(&str, EditScope)],
         is_destructive: bool,
     ) -> Option<EditScope> {
-        let alert = adw::AlertDialog::new(Some(question), None);
+        // Only a series has a question before it is changed.
+        let note = (!is_destructive).then_some("Events changed on their own stay as they are.");
+        let alert = adw::AlertDialog::new(Some(question), note);
         alert.add_response("cancel", "Cancel");
         let appearance = if is_destructive {
             adw::ResponseAppearance::Destructive
@@ -685,24 +738,14 @@ impl Editor {
         self.busy.set(true);
         self.update();
         let result = change.await;
-        let kept = match &result {
-            Ok(SaveResult::Saved) => self.kept.take(),
-            Ok(SaveResult::Unconfirmed { save_id }) => self
-                .kept
-                .replace(Some(save_id.clone()))
-                .filter(|kept| kept != save_id),
-            _ => None,
-        };
-        if let Some(kept) = kept {
-            // It fails if this was the change that is now saved: the core has forgotten that one.
-            let _ = self.client.dismiss_save(kept).await;
+        match &result {
+            Ok(SaveResult::Saved) => self.keep(None).await,
+            Ok(SaveResult::Unconfirmed { save_id }) => self.keep(Some(save_id.clone())).await,
+            _ => {}
         }
         self.busy.set(false);
         let problem = match result {
-            Ok(SaveResult::Saved) => None,
-            Ok(SaveResult::Conflict) => Some(Problem::Conflict),
-            Ok(SaveResult::Refused { reason, .. }) => Some(Problem::Refused(reason)),
-            Ok(SaveResult::Unconfirmed { save_id }) => Some(Problem::Unconfirmed { save_id }),
+            Ok(result) => Problem::of(result),
             Err(error) => Some(if_failed.unwrap_or_else(|| Problem::Other(message(&error)))),
         };
         let is_saved = problem.is_none();

@@ -7,13 +7,13 @@ use std::time::UNIX_EPOCH;
 use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
-    AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SaveResult, SessionState, SyncPhase,
+    AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SessionState, SyncPhase,
     UnconfirmedSave,
 };
 
 use crate::agenda::AgendaView;
 use crate::dates::{first_weekday, time_text, today, Mode};
-use crate::editor::{Editor, Target};
+use crate::editor::{Editor, Problem, Target};
 use crate::event::{arrange, color_styles, dot};
 use crate::model::{Changed, Model};
 use crate::month::MonthView;
@@ -367,7 +367,7 @@ impl MainWindow {
         let session = self.model.session();
         let page = match &session {
             None if self.model.failed() => "problem",
-            None => "loading",
+            None | Some(SessionState::Opening) => "loading",
             Some(SessionState::SignedOut) => "sign-in",
             Some(SessionState::SignedIn { .. } | SessionState::Ended { .. }) => "calendar",
         };
@@ -406,9 +406,14 @@ impl MainWindow {
         }
     }
 
-    fn show_sign_in(&self) -> Rc<SignIn> {
-        // The core's listener shows the calendar, so nothing is left to do after signing in.
-        let sign_in = SignIn::new(self.model.client.clone(), None, || {});
+    fn show_sign_in(self: &Rc<Self>) -> Rc<SignIn> {
+        // The core's listener shows the calendar.
+        let done = glib::clone!(
+            #[weak(rename_to = main)]
+            self,
+            move |not_stored: bool| main.signed_in(not_stored)
+        );
+        let sign_in = SignIn::new(self.model.client.clone(), None, done);
         let page = self.pages.child_by_name("sign-in");
         if let Some(page) = page.and_downcast::<adw::Bin>() {
             page.set_child(Some(&with_header(&sign_in.root)));
@@ -416,7 +421,26 @@ impl MainWindow {
         sign_in
     }
 
-    fn sign_in_again(&self) {
+    fn signed_in(self: &Rc<Self>, not_stored: bool) {
+        if not_stored {
+            let main = self.clone();
+            glib::spawn_future_local(async move {
+                main.say(
+                    "Your session could not be stored",
+                    "Sign in again the next time you open the app.",
+                )
+                .await;
+            });
+        }
+    }
+
+    async fn say(&self, what: &str, text: &str) {
+        let alert = adw::AlertDialog::new(Some(what), Some(text));
+        alert.add_response("ok", "OK");
+        alert.choose_future(Some(&self.window)).await;
+    }
+
+    fn sign_in_again(self: &Rc<Self>) {
         let dialog = adw::Dialog::builder()
             .title("Sign In")
             .content_width(400)
@@ -424,8 +448,11 @@ impl MainWindow {
         let close = glib::clone!(
             #[weak]
             dialog,
-            move || {
+            #[weak(rename_to = main)]
+            self,
+            move |not_stored: bool| {
                 dialog.close();
+                main.signed_in(not_stored);
             }
         );
         let session = self.model.session();
@@ -558,8 +585,9 @@ impl MainWindow {
 
     fn edit(&self, target: Target) {
         let id = match &target {
-            Target::New(_) | Target::Unsaved { .. } => None,
+            Target::New(_) => None,
             Target::Existing(id) => Some(id.clone()),
+            Target::Unsaved(change, _) => change.occurrence_id.clone(),
         };
         let dialog = Editor::open(
             self.model.client.clone(),
@@ -583,8 +611,10 @@ impl MainWindow {
         for save in self.model.unconfirmed() {
             let result = self.model.client.retry_save(save.save_id.clone()).await;
             // Without an answer it stays in the list.
-            if let Ok(SaveResult::Conflict | SaveResult::Refused { .. }) = result {
-                if self.is_edited_instead(save).await {
+            if let Ok(Some(problem @ (Problem::Conflict | Problem::Refused(_)))) =
+                result.map(Problem::of)
+            {
+                if self.is_edited(save, problem).await {
                     break;
                 }
             }
@@ -592,9 +622,9 @@ impl MainWindow {
         self.checking.set(false);
     }
 
-    /// Asks what to do with a change that was not saved. Unless the user discards it, or saves it as
-    /// a new event, the core keeps it.
-    async fn is_edited_instead(&self, save: UnconfirmedSave) -> bool {
+    /// Asks what to do with a change that was not saved. Unless the user discards it, or edits and
+    /// then saves it, the core keeps it.
+    async fn is_edited(&self, save: UnconfirmedSave, problem: Problem) -> bool {
         let what = if save.draft.is_some() {
             "saved"
         } else {
@@ -607,22 +637,18 @@ impl MainWindow {
         alert.add_responses(&[("cancel", "Cancel"), ("discard", "Discard")]);
         alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
         let can_create = self.model.calendars().iter().any(|to| to.can_write);
-        let draft = save.draft.filter(|_| can_create);
-        if draft.is_some() {
-            alert.add_response("new", "Save as New Event");
+        if save.draft.is_some() && can_create {
+            alert.add_response("edit", "Edit");
         }
         let response = alert.choose_future(Some(&self.window)).await;
-        match (response.as_str(), draft) {
-            ("discard", _) => {
+        match response.as_str() {
+            "discard" => {
                 // It fails only if a sync has found the change on the server meanwhile.
                 let _ = self.model.client.dismiss_save(save.save_id).await;
                 false
             }
-            ("new", Some(draft)) => {
-                self.edit(Target::Unsaved {
-                    save_id: save.save_id,
-                    draft: Box::new(draft),
-                });
+            "edit" => {
+                self.edit(Target::Unsaved(Box::new(save), problem));
                 true
             }
             _ => false,
@@ -631,17 +657,25 @@ impl MainWindow {
 
     async fn sign_out(self: Rc<Self>) {
         let client = &self.model.client;
-        if let Err(CoreError::WaitingChanges { count }) = client.sign_out(false).await {
+        let mut result = client.sign_out(false).await;
+        if let Err(CoreError::WaitingChanges { count }) = result {
             let alert = adw::AlertDialog::new(
                 Some("Sign out and delete changes?"),
                 Some(&format!("Changes the server has not confirmed: {count}")),
             );
             alert.add_responses(&[("cancel", "Cancel"), ("sign-out", "Sign Out")]);
             alert.set_response_appearance("sign-out", adw::ResponseAppearance::Destructive);
-            if alert.choose_future(Some(&self.window)).await == "sign-out" {
-                // It fails only when the core has stopped.
-                let _ = client.sign_out(true).await;
+            if alert.choose_future(Some(&self.window)).await != "sign-out" {
+                return;
             }
+            result = client.sign_out(true).await;
+        }
+        if result == Err(CoreError::SessionStillStored) {
+            self.say(
+                "You are still signed in",
+                "The stored session could not be deleted, and the server cannot be reached.",
+            )
+            .await;
         }
     }
 }

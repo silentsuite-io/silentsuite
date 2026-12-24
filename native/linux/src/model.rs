@@ -60,7 +60,7 @@ impl Model {
             Some(
                 SessionState::SignedIn { username, .. } | SessionState::Ended { username, .. },
             ) => Some(username.clone()),
-            Some(SessionState::SignedOut) | None => None,
+            Some(SessionState::Opening | SessionState::SignedOut) | None => None,
         }
     }
 
@@ -207,6 +207,7 @@ pub fn message(error: &CoreError) -> String {
         }
         CoreError::TooManyAttempts { .. } => "Too many attempts. Try again later.",
         CoreError::WaitingChanges { .. }
+        | CoreError::SessionStillStored
         | CoreError::InvalidInput { .. }
         | CoreError::Internal { .. } => "Something went wrong.",
     };

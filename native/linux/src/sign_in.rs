@@ -18,6 +18,7 @@ pub struct SignIn {
     server: adw::EntryRow,
     username: adw::EntryRow,
     password: adw::PasswordEntryRow,
+    keep: adw::SwitchRow,
     recovery: adw::SwitchRow,
     code: adw::EntryRow,
     problem: gtk::Label,
@@ -25,15 +26,16 @@ pub struct SignIn {
     submit: gtk::Button,
     needs_code: Cell<bool>,
     busy: Cell<bool>,
-    done: RefCell<Option<Box<dyn FnOnce()>>>,
+    done: RefCell<Option<Box<dyn FnOnce(bool)>>>,
 }
 
 impl SignIn {
-    /// `session` is the one that ended, to sign in to again. `done` is called after that.
+    /// `session` is the one that ended, to sign in to again. `done` is called after that,
+    /// and hears whether the user wanted to stay signed in but the keyring did not take the session.
     pub fn new(
         client: Arc<CoreClient>,
         session: Option<&SessionState>,
-        done: impl FnOnce() + 'static,
+        done: impl FnOnce(bool) + 'static,
     ) -> Rc<Self> {
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -59,6 +61,10 @@ impl SignIn {
                 .build(),
             username: adw::EntryRow::builder().title("Email or Username").build(),
             password: adw::PasswordEntryRow::builder().title("Password").build(),
+            keep: adw::SwitchRow::builder()
+                .title("Keep Me Signed In")
+                .active(true)
+                .build(),
             recovery: adw::SwitchRow::builder().title("Recovery Code").build(),
             code: adw::EntryRow::builder().title("Code").build(),
             problem: problem_label(),
@@ -95,6 +101,7 @@ impl SignIn {
             account.add(row);
         }
         account.add(&sign_in.password);
+        account.add(&sign_in.keep);
         let second = adw::PreferencesGroup::new();
         second.add(&sign_in.recovery);
         second.add(&sign_in.code);
@@ -206,8 +213,16 @@ impl SignIn {
             Ok(SignInStep::Done) => {
                 self.code.set_text("");
                 self.password.set_text("");
+                let session = self.client.session_state().await;
+                let is_stored = !matches!(
+                    session,
+                    Ok(SessionState::SignedIn {
+                        remembered: false,
+                        ..
+                    })
+                );
                 if let Some(done) = self.done.take() {
-                    done();
+                    done(self.keep.is_active() && !is_stored);
                 }
             }
             Ok(SignInStep::TwoFactorNeeded) => {
@@ -234,9 +249,9 @@ impl SignIn {
             ServerChoice::Hosted
         };
         let (username, password) = (self.username.text(), self.password.text());
-        // The session ends with the app until it can be kept in the system's keyring.
+        let keep = self.keep.is_active();
         self.client
-            .sign_in(server, username.into(), password.into(), false)
+            .sign_in(server, username.into(), password.into(), keep)
             .await
     }
 

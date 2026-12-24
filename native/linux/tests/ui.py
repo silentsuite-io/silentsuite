@@ -63,9 +63,17 @@ class AppTestCase(unittest.TestCase):
             'LIBGL_ALWAYS_SOFTWARE': '1',
             **environment,
         }
-        self.app = subprocess.Popen([BINARY, *arguments], env=self.environment)
+        self.arguments = arguments
         self.addCleanup(self.quit)
+        self.start()
+
+    def start(self):
+        self.app = subprocess.Popen([BINARY, *self.arguments], env=self.environment)
         self.wait(self.root, 'the app on the accessibility bus', 30)
+
+    def start_again(self):
+        self.quit()
+        self.start()
 
     def launch_demo(self, **options):
         self.launch('--demo', **options)
@@ -362,25 +370,60 @@ class DemoTests(AppTestCase):
         self.press('Cancel')
         self.see_no('“unconfirmed conflict” was not saved')
         self.press('Check Again')
-        self.press('Save as New Event')
-        self.wait(lambda: self.field('Title'), 'the editor does not open')
-        self.assertEqual(self.value('Title'), 'unconfirmed conflict')
+        self.press('Discard')
+        self.see_no('Not confirmed by the server')
+        self.assertFalse(self.nodes('unconfirmed conflict,'))
+
+    def fail_to_save(self, title, scope=None):
+        """Changes an event and closes the editor before it is known that this is not saved."""
+        self.open(title)
+        self.type('unconfirmed conflict', 'Title')
+        self.press('Save')
+        if scope:
+            self.press(scope)
+        self.see_text('did not answer')
+        self.press('Close')
+        self.editor_closes()
+
+    def edit_again(self):
+        self.press('Check Again')
+        self.press('Edit')
+        self.wait(lambda: self.field('Title') and self.value('Title') == 'unconfirmed conflict',
+                  'the editor does not have what was typed')
+        self.see_text('changed elsewhere')
+
+    def test_unsaved_change_is_edited_again(self):
+        self.launch_demo()
+        self.fail_to_save('Zahnarzt Müller')
+        self.edit_again()
+        self.assertTrue(self.controls('Show Current'))
+        self.screenshot('edit-again')
         self.type('Rescued', 'Title')
         self.press('Save')
         self.editor_closes()
         self.see('Rescued,')
+        # It is the same event, not a second one.
+        self.see_no('Zahnarzt Müller,')
         self.see_no('Not confirmed by the server')
-        self.assertEqual(self.count('Rescued'), 1)
 
-        self.create('unconfirmed conflict')
-        self.press('Save')
-        self.see_text('did not answer')
-        self.press('Close')
+    def test_unsaved_change_of_an_event_that_is_gone(self):
+        self.launch_demo()
+        self.fail_to_save('Stand-up', 'Only This Event')
+        self.open('Stand-up')
+        self.press('Delete')
+        self.press('All Events')
+        self.see_no('Stand-up,')
         self.editor_closes()
-        self.press('Check Again')
-        self.press('Discard')
+
+        self.edit_again()
+        self.assertFalse(self.controls('Show Current'))
+        self.type('Rescued', 'Title')
+        self.press('Save')
+        self.editor_closes()
+        self.see('Rescued,')
+        # One occurrence was changed, so it does not become a series.
+        self.assertEqual(self.count('Rescued'), 1)
         self.see_no('Not confirmed by the server')
-        self.assertFalse(self.nodes('unconfirmed conflict,'))
 
     def test_conflict_shows_the_current_event(self):
         self.launch_demo()
@@ -508,6 +551,11 @@ class RealTests(AppTestCase):
         for title, is_there in [('Changed', True), ('Third', True), ('First', False), ('Second', False)]:
             self.assertEqual(f'SUMMARY:{title}\r\n' in contents, is_there, title)
 
+        # The keyring has the session.
+        self.start_again()
+        self.see('Third,', timeout=30)
+        self.assertFalse(self.field('Email or Username'))
+
         # Turning two-factor sign-in on ends this session.
         recovery_code = self.other_client('two-factor').split('\n')[0]
         self.wait(lambda: self.nodes('Your session has ended'), 'the session does not end', 90)
@@ -529,6 +577,8 @@ class RealTests(AppTestCase):
         self.sign_out()
         self.wait(lambda: self.field('Email or Username'), 'not signed out')
         self.assertFalse(self.nodes('Third,'))
+        self.start_again()
+        self.wait(lambda: self.field('Email or Username'), 'still signed in', 30)
 
     @staticmethod
     def other_client(command, text=''):
@@ -546,6 +596,11 @@ class RealTests(AppTestCase):
 if __name__ == '__main__':
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     Atspi.init()
+    # An empty keyring, unlocked with a password as at the start of a desktop session. It goes with
+    # the message bus.
+    subprocess.run(['gnome-keyring-daemon', '--unlock', '--components=secrets'], input='made-up', text=True,
+                   env={**os.environ, 'XDG_DATA_HOME': tempfile.mkdtemp()}, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     window_manager = subprocess.Popen(['openbox'])
     try:
         unittest.main(argv=sys.argv[:1], verbosity=2)

@@ -8,6 +8,7 @@ mod form;
 mod model;
 mod moment_row;
 mod month;
+mod secrets;
 mod sign_in;
 mod week;
 mod window;
@@ -74,7 +75,7 @@ fn open_core(is_demo: bool) -> Result<Arc<CoreClient>, &'static str> {
         Err(TryLockError::Error(_)) => return Err(FAILED),
     }
     let folder = folder.into_os_string().into_string().map_err(|_| FAILED)?;
-    CoreClient::open(folder).map_err(|_| FAILED)
+    CoreClient::open(folder, Arc::new(secrets::Keyring)).map_err(|_| FAILED)
 }
 
 fn load_style(style: &str) -> gtk::CssProvider {
