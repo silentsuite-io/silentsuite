@@ -46,13 +46,16 @@ internal class HostedPlan {
     val free = MutableStateFlow<FreePlan?>(null)
     val limited = MutableStateFlow(false)
     @Volatile private var nextRead = 0L
+    private var lastReadWith: String? = null
     @Volatile private var unavailable = false
 
     fun inventoryChanged() { nextRead = 0 }
 
     @Synchronized
     internal fun refresh(http: OkHttpClient, authorization: String, force: Boolean = false): Boolean {
-        if (!force && SystemClock.elapsedRealtime() < nextRead) return false
+        // A renewed session reads at once: the read just before it was refused with the expired token.
+        if (!force && authorization == lastReadWith && SystemClock.elapsedRealtime() < nextRead) return false
+        lastReadWith = authorization
         nextRead = SystemClock.elapsedRealtime() + 30_000
         return try {
             val status = read(http, request(authorization).build()) ?: return false
