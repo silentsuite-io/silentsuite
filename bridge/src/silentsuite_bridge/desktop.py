@@ -24,6 +24,7 @@ Lifecycle: see ``run_desktop`` (``--background``, close hides only while this
 app's start-at-login entry is registered, "Quit SilentSuite Bridge" stops).
 """
 
+import base64
 import logging
 import os
 import socket
@@ -278,6 +279,37 @@ CLOSE_HIDES_NOTICE = (
 _NOTICE_REFRESH_MS = 2000
 
 
+def _window_colours(dark: bool) -> tuple[str, str]:
+    """(page background, stylesheet) for the native parts around the dashboard.
+
+    The same colours as BRAND_CSS in web/__init__.py, so the menu, status bar
+    and dialogs do not look like a separate program.
+    """
+    if dark:
+        background, surface, border, text, muted = "#0a1018", "#111b27", "#253549", "#d9dfe8", "#a3b3c9"
+    else:
+        background, surface, border, text, muted = "#fcfdff", "#f3f5f9", "#c8d2de", "#111b27", "#475569"
+    return background, f"""
+        QMenuBar, QStatusBar {{ background: {surface}; color: {muted}; }}
+        QStatusBar {{ border-top: 1px solid {border}; }}
+        QStatusBar::item {{ border: 0; }}
+        QStatusBar QLabel {{ color: {muted}; padding: 3px 8px; }}
+        QMenuBar::item {{ background: transparent; padding: 5px 10px; }}
+        QMenuBar::item:selected {{ background: {border}; color: {text}; }}
+        QMenu {{ background: {surface}; color: {text}; border: 1px solid {border}; padding: 4px; }}
+        QMenu::item {{ padding: 6px 20px; border-radius: 4px; }}
+        QMenu::item:selected {{ background: #047857; color: #ffffff; }}
+        QMessageBox {{ background: {surface}; border: 1px solid {border}; }}
+        QDialogButtonBox {{ dialogbuttonbox-buttons-have-icons: 0; }}
+        QMessageBox QLabel {{ color: {text}; }}
+        QMessageBox QPushButton {{
+            background: {background}; color: {text}; border: 1px solid {border};
+            border-radius: 6px; padding: 6px 16px; min-width: 60px;
+        }}
+        QMessageBox QPushButton:default {{ background: #047857; color: #ffffff; border-color: #047857; }}
+    """
+
+
 def run_desktop(*, build_configuration, start_workers, serve, ipc=None, background=False) -> int:
     """Run the desktop window around this process's own Bridge server.
 
@@ -305,7 +337,7 @@ def run_desktop(*, build_configuration, start_workers, serve, ipc=None, backgrou
         return 1
     try:
         from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, QUrl
-        from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+        from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QKeySequence, QPixmap
         from PySide6.QtWebEngineCore import (
             QWebEnginePage,
             QWebEngineProfile,
@@ -313,7 +345,7 @@ def run_desktop(*, build_configuration, start_workers, serve, ipc=None, backgrou
             QWebEngineUrlRequestInterceptor,
         )
         from PySide6.QtWebEngineWidgets import QWebEngineView
-        from PySide6.QtWidgets import QLabel, QMainWindow
+        from PySide6.QtWidgets import QLabel, QMainWindow, QMessageBox
     except ImportError:
         print(QT_MISSING_MESSAGE, file=sys.stderr)
         return 1
@@ -399,6 +431,14 @@ def run_desktop(*, build_configuration, start_workers, serve, ipc=None, backgrou
         def createWindow(self, window_type):  # noqa: N802 - Qt override
             return None
 
+        def javaScriptConfirm(self, _origin, message):  # noqa: N802 - Qt override
+            # Qt's own dialog is titled "Javascript Confirm - http://127.0.0.1:...".
+            box = QMessageBox(QMessageBox.Icon.NoIcon, WINDOW_TITLE, "", parent=window)
+            box.setTextFormat(Qt.TextFormat.PlainText)
+            box.setText(message)
+            box.setStandardButtons(QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel)
+            return box.exec() == QMessageBox.StandardButton.Ok
+
     interceptor = _Interceptor(profile)
     profile.setUrlRequestInterceptor(interceptor)
     profile.downloadRequested.connect(lambda request: request.cancel())
@@ -410,6 +450,21 @@ def run_desktop(*, build_configuration, start_workers, serve, ipc=None, backgrou
     page = _DashboardPage(profile, view)
     view.setPage(page)
     window.setCentralWidget(view)  # the window owns the view (and the view its page)
+
+    from .desktop_icon import ICON_PNG_BASE64
+
+    icon = QPixmap()
+    icon.loadFromData(base64.b64decode(ICON_PNG_BASE64))
+    window.setWindowIcon(QIcon(icon))
+
+    def apply_colours(*_):
+        background, stylesheet = _window_colours(app.styleHints().colorScheme() == Qt.ColorScheme.Dark)
+        window.setStyleSheet(stylesheet)
+        page.setBackgroundColor(QColor(background))  # no white flash before the dashboard loads
+
+    # The dashboard follows the system's light or dark setting; so does its window.
+    apply_colours()
+    app.styleHints().colorSchemeChanged.connect(apply_colours)
 
     # Always reachable from the window's menu (on macOS: the application menu, Cmd+Q).
     quit_action = QAction(QUIT_ACTION_TEXT, window)

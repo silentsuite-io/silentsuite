@@ -945,7 +945,98 @@ def _account_fingerprint(creds, username):
         return None
 
 
-BOOKMARK_TIP = """<div style="background:#111;border:1px solid #2a2a2a;border-radius:8px;padding:10px 14px;margin-bottom:20px;font-size:13px;color:#888;">
+# Colours of the web app (apps/web/app/globals.css), light and dark, so the
+# Bridge looks like the rest of SilentSuite and follows the system setting.
+BRAND_CSS = """
+        :root {
+            color-scheme: light dark;
+            --bg: #fcfdff; --surface: #f3f5f9; --field: #ffffff; --border: #c8d2de;
+            --text: #111b27; --muted: #475569;
+            --accent: #047857; --accent-soft: #0478571a; --focus: #059669;
+            --primary: #047857; --primary-hover: #065f46;
+            --success: #10b981; --warning: #92400e; --danger: #b91c1c; --danger-soft: #b91c1c14;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0a1018; --surface: #111b27; --field: #0a1018; --border: #253549;
+                --text: #d9dfe8; --muted: #a3b3c9;
+                --accent: #34d399; --accent-soft: #34d3991a; --focus: #34d399;
+                --success: #34d399; --warning: #fbbf24; --danger: #f87171; --danger-soft: #f871711a;
+            }
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        [hidden], .hidden { display: none !important; }
+        body {
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 14px;
+            line-height: 1.5;
+            background: var(--bg);
+            color: var(--text);
+            padding: 32px 20px;
+        }
+        .container { max-width: 720px; margin: 0 auto; }
+        a { color: var(--accent); text-decoration: none; }
+        a:hover { text-decoration: underline; }
+        :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+        .brand { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
+        .brand svg { width: 44px; height: 44px; flex-shrink: 0; }
+        h1 { font-size: 20px; font-weight: 600; line-height: 1.3; }
+        .version { color: var(--muted); font-size: 13px; }
+        input[type=text], input[type=email], input[type=password], input[type=url], select, textarea {
+            background: var(--field);
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 9px 12px;
+            font: inherit;
+        }
+        ::placeholder { color: var(--muted); opacity: 0.8; }
+        input[type=checkbox], input[type=radio] { accent-color: var(--primary); }
+        button {
+            background: transparent;
+            color: var(--text);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 7px 14px;
+            font: inherit;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            white-space: nowrap;
+        }
+        button:hover { background: var(--accent-soft); }
+        button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+        button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+        button:disabled { opacity: 0.5; cursor: default; }
+"""
+
+# The official arrows mark on its near-black tile (apps/web/app/icon.svg).
+BRAND_MARK = """<svg viewBox="0 0 210 210" aria-hidden="true">
+  <defs>
+    <linearGradient id="emeraldArrow" x1="66" y1="64" x2="138" y2="135" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34d399" />
+      <stop offset="1" stop-color="#10b981" />
+    </linearGradient>
+    <clipPath id="roundedTile">
+      <rect width="210" height="210" rx="39" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#roundedTile)">
+    <rect width="210" height="210" fill="#0a1018" />
+    <g transform="translate(105 113.6) scale(1.42) translate(-105 -105)">
+      <g transform="translate(1.031319 -48.008124)">
+        <path d="m 103.37823,105.13893 c -10.756462,0.18251 -21.313309,4.49685 -29.191412,12.51367 -12.604964,12.8269 -15.609755,32.34552 -7.445312,48.36914 l 12.265625,-6.25 c -5.50107,-10.79646 -3.494974,-23.8301 4.998047,-32.47266 8.493021,-8.64256 21.490042,-10.87431 32.380862,-5.5625 l 6.0332,-12.37305 c -6.06137,-2.95633 -12.58714,-4.33412 -19.04101,-4.2246 z" fill="url(#emeraldArrow)" />
+        <path d="m 114.07261,128.59802 4.85725,-29.069129 17.36851,17.880829 z" fill="url(#emeraldArrow)" stroke="url(#emeraldArrow)" stroke-width="6.865" stroke-linejoin="round" />
+      </g>
+      <g transform="rotate(180 104.96788 98.943297) translate(1.031319 -48.008124)">
+        <path d="m 103.37823,105.13893 c -10.756462,0.18251 -21.313309,4.49685 -29.191412,12.51367 -12.604964,12.8269 -15.609755,32.34552 -7.445312,48.36914 l 12.265625,-6.25 c -5.50107,-10.79646 -3.494974,-23.8301 4.998047,-32.47266 8.493021,-8.64256 21.490042,-10.87431 32.380862,-5.5625 l 6.0332,-12.37305 c -6.06137,-2.95633 -12.58714,-4.33412 -19.04101,-4.2246 z" fill="#ffffff" />
+        <path d="m 114.07261,128.59802 4.85725,-29.069129 17.36851,17.880829 z" fill="#ffffff" stroke="#ffffff" stroke-width="6.865" stroke-linejoin="round" />
+      </g>
+    </g>
+  </g>
+</svg>"""
+
+BOOKMARK_TIP = """<div class="tip">
             Tip: Bookmark this page to easily find your connection details.
         </div>"""
 
@@ -955,288 +1046,142 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SilentSuite Bridge</title>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: #0a0a0a;
-            color: #e0e0e0;
-            padding: 40px 20px;
-        }
-        .container { max-width: 680px; margin: 0 auto; }
-        h1 { font-size: 28px; color: #fff; margin-bottom: 4px; }
-        .version { color: #888; font-size: 13px; margin-bottom: 32px; }
+    <style>""" + BRAND_CSS + """
+        h3 { font-size: 14px; font-weight: 600; }
+        h4 { font-size: 14px; font-weight: 600; }
+        code { font-size: 13px; overflow-wrap: anywhere; }
+        .tip { color: var(--muted); font-size: 13px; margin-bottom: 16px; }
+        .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        .hint { color: var(--muted); font-size: 13px; }
+        .hint.error { color: var(--danger); }
+        .setting-line .hint:empty { display: none; }
 
         .status-card {
-            background: #1a1a1a;
-            border: 1px solid #333;
+            background: var(--surface);
+            border: 1px solid var(--border);
             border-radius: 12px;
-            padding: 24px;
-            margin-bottom: 20px;
-        }
-        .status-header {
-            display: flex;
-            align-items: center;
-            gap: 12px;
+            padding: 20px;
             margin-bottom: 16px;
         }
-        .status-dot {
-            width: 12px; height: 12px;
-            border-radius: 50%;
-            flex-shrink: 0;
-        }
-        .status-dot.connected { background: #4ade80; box-shadow: 0 0 8px #4ade8066; }
-        .status-dot.error { background: #ef4444; box-shadow: 0 0 8px #ef444466; }
-        .status-dot.starting { background: #fbbf24; box-shadow: 0 0 8px #fbbf2466; }
-        .status-dot.disconnected { background: #666; }
-        .status-text { font-size: 16px; font-weight: 500; }
+        .status-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+        .status-actions { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+        .status-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+        .status-dot.connected { background: var(--success); box-shadow: 0 0 0 4px var(--accent-soft); }
+        .status-dot.error { background: var(--danger); box-shadow: 0 0 0 4px var(--danger-soft); }
+        .status-dot.starting { background: var(--warning); }
+        .status-dot.disconnected { background: var(--muted); }
+        .status-text { font-size: 16px; font-weight: 600; }
+        .log-section h3 { margin-bottom: 8px; }
 
-        .info-grid {
-            display: grid;
-            grid-template-columns: 120px 1fr;
-            gap: 8px 16px;
-            font-size: 14px;
-        }
-        .info-label { color: #888; }
-        .info-value { color: #ccc; }
-        .info-value code {
-            background: #111;
-            padding: 2px 8px;
-            border-radius: 4px;
-            font-size: 13px;
-        }
+        .info-grid { display: flex; flex-wrap: wrap; gap: 14px 36px; }
+        .info-label { display: block; color: var(--muted); font-size: 12px; }
 
-        .url-section { margin-top: 20px; }
-        .url-section h3 {
-            font-size: 14px;
-            color: #888;
-            margin-bottom: 12px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
+        .section-title-row {
+            display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px;
         }
-        .network-details summary {
-            color: #888;
-            cursor: pointer;
-            font-size: 13px;
-            margin-bottom: 10px;
-        }
-        .url-box {
-            background: #111;
-            border: 1px solid #2a2a2a;
+        .account-card + .account-card,
+        .login-panel:not(.hidden) + .account-card { border-top: 1px solid var(--border); margin-top: 18px; padding-top: 18px; }
+        .account-card h4 { font-size: 15px; overflow-wrap: anywhere; }
+        .account-meta { color: var(--muted); font-size: 13px; margin-bottom: 12px; overflow-wrap: anywhere; }
+        .url-box, .fingerprint-box {
+            background: var(--field);
+            border: 1px solid var(--border);
             border-radius: 8px;
             padding: 12px 14px;
             margin-bottom: 8px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
         }
-        .url-box label {
-            font-size: 12px;
-            color: #888;
-            display: block;
-            margin-bottom: 2px;
-        }
-        .url-box code { color: #fff; font-size: 13px; }
-        .copy-btn {
-            background: #333;
-            color: #fff;
-            border: none;
-            border-radius: 6px;
-            padding: 6px 12px;
-            cursor: pointer;
-            font-size: 11px;
-        }
-        .copy-btn:hover { background: #444; }
-        #syncNowBtn:disabled { opacity: 0.5; cursor: default; }
-        .account-card {
-            background: #111;
-            border: 1px solid #2a2a2a;
-            border-radius: 10px;
-            padding: 14px;
-            margin-bottom: 12px;
-        }
-        .account-card h4 {
-            font-size: 15px;
-            color: #fff;
-            margin-bottom: 8px;
-            overflow-wrap: anywhere;
-        }
-        .account-meta {
-            color: #888;
-            font-size: 12px;
-            margin-bottom: 10px;
-            overflow-wrap: anywhere;
-        }
-        .fingerprint-box {
-            background: #0b0b0b;
-            border: 1px solid #242424;
-            border-radius: 8px;
-            padding: 10px 12px;
-            margin-bottom: 8px;
-        }
-        .fingerprint-box label {
-            color: #888;
-            display: block;
-            font-size: 12px;
-            margin-bottom: 4px;
-        }
-        .fingerprint-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 12px;
-        }
-        .fingerprint-row code {
-            color: #fff;
-            display: block;
-            font-size: 12px;
-            white-space: pre-wrap;
-            word-break: break-word;
-        }
-        .fingerprint-row code.hidden { color: #888; font-family: inherit; }
-        .fingerprint-actions {
-            display: flex;
-            flex-shrink: 0;
-            gap: 6px;
-        }
-        .fingerprint-help {
-            color: #888;
-            font-size: 12px;
-            line-height: 1.4;
-            margin-top: 6px;
-        }
-        .section-title-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            margin-bottom: 12px;
-        }
-        .section-title-row h3 { margin-bottom: 0; }
-        .account-actions {
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-            margin-top: 10px;
-        }
-        .account-action-btn {
-            background: #242424;
-            color: #fff;
-            border: 1px solid #3a3a3a;
-            border-radius: 6px;
-            padding: 6px 10px;
-            cursor: pointer;
-            font-size: 12px;
-        }
-        .account-action-btn:hover { background: #333; }
-        .account-action-btn:disabled { opacity: 0.6; cursor: default; }
-        .account-action-btn.primary {
-            background: #1a7f37;
-            border-color: #238636;
-        }
-        .account-action-btn.primary:hover { background: #238636; }
-        .account-action-btn.danger {
-            border-color: #5a2020;
-            color: #ff8a8a;
-        }
-        .account-action-status {
-            min-height: 18px;
-            color: #888;
-            font-size: 12px;
-            margin-bottom: 10px;
-        }
-        .login-panel {
-            background: #0f1712;
-            border: 1px solid #1f3f2d;
-            border-radius: 10px;
-            padding: 16px;
-            margin-bottom: 14px;
-        }
-        .login-panel.hidden { display: none; }
-        .login-panel h4 {
-            color: #fff;
-            font-size: 16px;
-            margin-bottom: 6px;
-        }
-        .login-panel p {
-            color: #9ca3af;
-            font-size: 13px;
-            line-height: 1.5;
-            margin-bottom: 14px;
-        }
-        .login-panel label {
-            display: block;
-            color: #ccc;
-            font-size: 13px;
-            margin-bottom: 6px;
-        }
-        .login-panel input {
-            width: 100%;
-            background: #111;
-            border: 1px solid #333;
-            border-radius: 8px;
-            color: #fff;
-            font-size: 15px;
-            padding: 10px 12px;
-            margin-bottom: 12px;
-        }
-        .login-panel input:focus {
-            border-color: #34d399;
-            outline: none;
-        }
-        .login-panel details { margin-bottom: 12px; }
-        .client-cert-status { font-size: 13px; margin: -4px 0 4px; }
-        .client-cert-status a { color: #4ade80; text-decoration: none; }
-        .client-cert-status .when-configured { color: #4ade80; }
+        .url-box { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        .url-box label, .fingerprint-box label { display: block; color: var(--muted); font-size: 12px; }
+        .fingerprint-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+        .fingerprint-row code { display: block; white-space: pre-wrap; word-break: break-word; }
+        .fingerprint-row code.hidden { display: block !important; font-family: inherit; color: var(--muted); }
+        .fingerprint-actions { display: flex; flex-shrink: 0; gap: 8px; }
+        .fingerprint-help { color: var(--muted); font-size: 13px; }
+        .notice { color: var(--warning); font-size: 13px; margin-bottom: 8px; }
+        .account-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+        .account-action-btn.danger { color: var(--danger); }
+        .account-action-btn.danger:hover { background: var(--danger-soft); }
+        .account-action-status { color: var(--muted); font-size: 13px; }
+        .account-action-status:not(:empty) { margin-bottom: 12px; }
+
+        .login-panel { max-width: 440px; margin: 8px auto 12px; }
+        .login-panel h4 { font-size: 18px; text-align: center; }
+        .login-panel p { color: var(--muted); font-size: 13px; margin-bottom: 16px; text-align: center; }
+        .login-panel label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; }
+        .login-panel input { width: 100%; margin-bottom: 14px; }
+        .login-panel details { margin-bottom: 14px; }
+        .login-panel .client-cert-status { text-align: left; margin: -6px 0 0; }
+        .client-cert-status .when-configured { color: var(--accent); }
         .client-cert-status .when-configured,
         .client-cert-status.configured .when-missing { display: none; }
         .client-cert-status.configured .when-configured { display: inline; }
-        .login-panel summary {
-            color: #888;
-            cursor: pointer;
-            font-size: 13px;
-            margin-bottom: 10px;
-        }
-        .login-actions {
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
+        .login-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+        .login-actions .primary { flex: 1; padding: 10px 14px; font-size: 14px; }
+        #davPassword { font-size: 15px; }
+        summary { color: var(--muted); cursor: pointer; font-size: 13px; }
+        details[open] > summary { margin-bottom: 12px; }
 
-        .log-section { margin-top: 8px; }
-        .log-section h3 {
-            font-size: 14px;
-            color: #888;
-            margin-bottom: 12px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
+        /* One Settings card: each setting is a row, not a box of its own. */
+        .settings { padding: 4px 20px; }
+        .settings > .status-card {
+            background: none; border: 0; border-radius: 0; margin: 0; padding: 16px 0;
         }
-        .log-entry {
+        .settings > * + * { border-top: 1px solid var(--border) !important; }
+        .settings > details { padding: 16px 0; }
+        .setting-line { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; }
+        .setting-line > :first-child { margin-right: auto; }
+        .setting-line input[type=url] { flex: 1 1 260px; }
+        .switch { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+        .switch input { order: 1; margin-left: auto; }
+        .settings input[type=checkbox] {
+            appearance: none;
+            flex-shrink: 0;
+            width: 36px; height: 20px;
+            border-radius: 10px;
+            background: var(--border);
+            cursor: pointer;
+            transition: background 0.15s;
+        }
+        .settings input[type=checkbox]::before {
+            content: "";
+            display: block;
+            width: 16px; height: 16px;
+            margin: 2px;
+            border-radius: 50%;
+            background: #fff;
+            transition: transform 0.15s;
+        }
+        .settings input[type=checkbox]:checked { background: var(--primary); }
+        .settings input[type=checkbox]:checked::before { transform: translateX(16px); }
+        .settings input[type=checkbox]:disabled { opacity: 0.5; cursor: default; }
+        .badge {
+            color: var(--accent);
+            background: var(--accent-soft);
+            border-radius: 999px;
+            padding: 1px 9px;
             font-size: 12px;
-            font-family: monospace;
-            padding: 6px 12px;
-            border-bottom: 1px solid #1a1a1a;
-            color: #888;
+            font-weight: 500;
         }
-        .log-entry .time { color: #888; margin-right: 8px; }
-        .log-entry .type-sync { color: #4ade80; }
-        .log-entry .type-error { color: #ef4444; }
-        .log-entry .type-info { color: #60a5fa; }
-        .log-empty {
-            text-align: center;
-            padding: 20px;
-            color: #888;
-            font-size: 13px;
-        }
+        .setting-title { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 10px; }
+
+        .log-entry { font-size: 13px; padding: 5px 0; color: var(--muted); }
+        .log-entry .time { margin-right: 8px; font-variant-numeric: tabular-nums; }
+        .log-entry .type-sync { color: var(--accent); }
+        .log-entry .type-error { color: var(--danger); }
+        .log-entry .type-info { color: var(--text); }
+        .log-empty { color: var(--muted); font-size: 13px; }
+        .guides { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+        .guides a { border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+        .guides a:hover { background: var(--accent-soft); text-decoration: none; }
+        .links { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13px; }
 
         .error-banner {
-            background: #2a1010;
-            border: 1px solid #5a2020;
-            color: #ff6b6b;
-            padding: 14px;
+            background: var(--danger-soft);
+            border: 1px solid var(--danger);
+            color: var(--danger);
+            padding: 12px 14px;
             border-radius: 8px;
-            margin-bottom: 20px;
-            font-size: 14px;
+            margin-bottom: 16px;
         }
         .error-banner a { color: inherit; text-decoration: underline; }
     </style>
@@ -1244,8 +1189,13 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 <body>
     <script>window.SILENTSUITE_DASHBOARD_CSRF = {{CSRF_TOKEN}};</script>
     <div class="container">
-        <h1>SilentSuite Bridge</h1>
-        <div class="version">v{{VERSION}}</div>
+        <header class="brand">
+            """ + BRAND_MARK + """
+            <div>
+                <h1>SilentSuite Bridge</h1>
+                <div class="version">v{{VERSION}}</div>
+            </div>
+        </header>
         {{BOOKMARK_TIP}}
 
         {{ERROR_BANNER}}
@@ -1254,29 +1204,38 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <div class="status-header">
                 <div class="status-dot {{STATUS_STATE}}"></div>
                 <span class="status-text">{{STATUS_TEXT}}</span>
+                <span id="syncProgress" class="hint"></span>
+                <span class="status-actions">
+                    <span id="syncNowStatus" class="hint" role="status">{{SYNC_NOW_HINT}}</span>
+                    <button id="syncNowBtn" class="primary" onclick="triggerSync()"{{SYNC_NOW_DISABLED}}>Sync Now</button>
+                </span>
             </div>
             <div class="info-grid">
-                <span class="info-label">Last sync</span>
-                <span class="info-value" id="lastSync">{{LAST_SYNC}}</span>
-                <span class="info-label">{{COLLECTIONS_LABEL}}</span>
-                <span class="info-value" id="collectionCounts">{{COLLECTIONS}}</span>
-                <span class="info-label">Sync interval</span>
-                <span class="info-value" id="syncIntervalValue">{{SYNC_INTERVAL_DISPLAY}}</span>
+                <div><span class="info-label">Last sync</span>
+                <span class="info-value" id="lastSync">{{LAST_SYNC}}</span></div>
+                <div><span class="info-label">{{COLLECTIONS_LABEL}}</span>
+                <span class="info-value" id="collectionCounts">{{COLLECTIONS}}</span></div>
+                <div><span class="info-label">Sync interval</span>
+                <span class="info-value" id="syncIntervalValue">{{SYNC_INTERVAL_DISPLAY}}</span></div>
             </div>
+        </div>
 
+        <div class="status-card">
             <div class="url-section" id="accountManagement">
-                <div class="section-title-row">
-                    <h3>Configured Accounts</h3>
-                    <button id="addAccountBtn" class="account-action-btn primary">Add / Re-authenticate Account</button>
+                <div class="section-title-row"{{ADD_ACCOUNT_HIDDEN}}>
+                    <h3>Accounts</h3>
+                    <button id="addAccountBtn" class="account-action-btn">Add / Re-authenticate Account</button>
                 </div>
                 <div id="accountActionStatus" class="account-action-status" role="status"></div>
                 <div id="davPasswordResult" class="login-panel" hidden>
                     <h4>Save your DAV password</h4>
                     <p>Save this password now and use it in your calendar and contacts apps. The bridge only shows it when it is generated.</p>
-                    <div class="fingerprint-row">
+                    <div class="url-box">
                         <code id="davPassword"></code>
                         <button type="button" class="copy-btn" onclick="copy(event, 'davPassword')">Copy</button>
-                        <button type="button" class="account-action-btn" onclick="finishDavPassword()">Done</button>
+                    </div>
+                    <div class="login-actions">
+                        <button type="button" class="account-action-btn primary" onclick="finishDavPassword()">Done</button>
                     </div>
                 </div>
                 <div id="dashboardLoginPanel" class="login-panel {{LOGIN_PANEL_CLASS}}" data-required="{{LOGIN_REQUIRED}}">
@@ -1312,57 +1271,56 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 </div>
                 {{ACCOUNT_LIST}}
             </div>
-
-            <details class="url-section network-details">
-                <summary>Advanced: network</summary>
-                {{NETWORK_CARD}}
-            </details>
         </div>
 
-        <div class="status-card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
-            <button id="syncNowBtn" class="copy-btn" style="padding:8px 18px;font-size:13px;background:#1a7f37;color:#fff;" onclick="triggerSync()"{{SYNC_NOW_DISABLED}}>Sync Now</button>
-            <span id="syncNowStatus" role="status" style="font-size:12px;color:#888;">{{SYNC_NOW_HINT}}</span>
-            <label style="font-size:13px;color:#888;">Sync every</label>
-            <select id="syncInterval" onchange="updateInterval()" style="background:#111;color:#ccc;border:1px solid #333;border-radius:6px;padding:6px 10px;font-size:13px;">
-                <option value="60">1 min</option>
-                <option value="300">5 min</option>
-                <option value="900">15 min</option>
-                <option value="1800">30 min</option>
-                <option value="3600">1 hr</option>
-            </select>
-            <span id="syncIntervalStatus" style="font-size:12px;color:#888;"></span>
-            <span id="syncProgress" style="font-size:12px;color:#888;margin-left:auto;"></span>
+        <div class="status-card settings">
+        {{START_AT_LOGIN_SECTION}}
+        <div class="status-card">
+            <div class="setting-line">
+                <label for="syncInterval">Sync every</label>
+                <span id="syncIntervalStatus" class="hint" role="status"></span>
+                <select id="syncInterval" onchange="updateInterval()">
+                    <option value="60">1 min</option>
+                    <option value="300">5 min</option>
+                    <option value="900">15 min</option>
+                    <option value="1800">30 min</option>
+                    <option value="3600">1 hr</option>
+                </select>
+            </div>
         </div>
-
+        <div class="status-card">
+            <label class="switch"><input type="checkbox" id="e2eeLockPrefix" onchange="updateE2eeLockPrefix(this)"{{E2EE_LOCK_PREFIX_CHECKED}}> Show a lock (🔒) on events, tasks and contacts in your apps</label>
+            <div class="fingerprint-help">Apps update as items change or after a re-sync.</div>
+            <span id="e2eeLockPrefixStatus" class="hint" role="status"></span>
+        </div>
         <section id="defaultServerSection" class="status-card" aria-labelledby="defaultServerHeading">
-            <h3 id="defaultServerHeading" style="font-size:14px;color:#888;margin-bottom:8px;text-transform:uppercase;letter-spacing:0.5px;">Default server for new sign-ins</h3>
-            <p id="defaultServerHelp" style="font-size:13px;color:#9ca3af;margin-bottom:10px;">Used only for new sign-ins. Existing accounts keep their own server.</p>
+            <h3 id="defaultServerHeading">Default server for new sign-ins</h3>
+            <p id="defaultServerHelp" class="hint">Existing accounts keep their own server.</p>
             {{DEFAULT_SERVER_MANAGED_NOTE}}
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <label for="defaultServerUrl" style="font-size:13px;color:#888;">Default server URL</label>
-                <input type="url" id="defaultServerUrl" value="{{DEFAULT_SERVER_URL}}" data-saved="{{DEFAULT_SERVER_URL}}" data-editable="{{DEFAULT_SERVER_EDITABLE}}" aria-describedby="defaultServerHelp defaultServerManaged" {{DEFAULT_SERVER_INPUT_LOCK}}style="flex:1;min-width:220px;background:#111;color:#ccc;border:1px solid #333;border-radius:6px;padding:6px 10px;font-size:13px;">
-                <button id="defaultServerSave" class="account-action-btn primary" type="button" {{DEFAULT_SERVER_SAVE_LOCK}}>Save</button>
-                <span id="defaultServerStatus" role="status" aria-live="polite" style="font-size:12px;color:#555;"></span>
+            <div class="setting-line" style="margin-top:10px;">
+                <label for="defaultServerUrl" class="visually-hidden">Default server URL</label>
+                <input type="url" id="defaultServerUrl" value="{{DEFAULT_SERVER_URL}}" data-saved="{{DEFAULT_SERVER_URL}}" data-editable="{{DEFAULT_SERVER_EDITABLE}}" aria-describedby="defaultServerHelp defaultServerManaged" {{DEFAULT_SERVER_INPUT_LOCK}}>
+                <button id="defaultServerSave" class="account-action-btn" type="button" {{DEFAULT_SERVER_SAVE_LOCK}}>Save</button>
+                <span id="defaultServerStatus" class="hint" role="status" aria-live="polite"></span>
             </div>
         </section>
-        {{START_AT_LOGIN_SECTION}}
-
-        <div class="status-card">
-            <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="e2eeLockPrefix" onchange="updateE2eeLockPrefix(this)"{{E2EE_LOCK_PREFIX_CHECKED}}> Show a lock (🔒) on events, tasks and contacts in your apps</label>
-            <span id="e2eeLockPrefixStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
-            <div class="fingerprint-help">Apps update as items change or after a re-sync.</div>
-        </div>
-
         <div class="status-card" id="outboundSharingSettings">
-            <h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">Experimental</h3>
-            <h4 style="font-size:13px;color:#ccc;margin-bottom:8px;">External sharing</h4>
-            <label style="font-size:13px;color:#ccc;"><input type="checkbox" id="outboundSharingEnabled" onchange="updateOutboundSharing(this)"{{OUTBOUND_SHARING_CHECKED}}> Keep my shares up to date from this computer</label>
-            <span id="outboundSharingSaveStatus" style="font-size:12px;color:#888;margin-left:8px;"></span>
+            <div class="setting-title">
+                <h3 class="badge">Experimental</h3>
+                <h4>External sharing</h4>
+            </div>
+            <label class="switch"><input type="checkbox" id="outboundSharingEnabled" onchange="updateOutboundSharing(this)"{{OUTBOUND_SHARING_CHECKED}}> Keep my shares up to date from this computer</label>
             <div class="fingerprint-help">While the Bridge runs, it publishes the collections you've shared and saves changes from apps and agents, so no browser tab needs to stay open. It only affects collections you've already shared in the web app.</div>
-            <div id="outboundSharingStatus" role="status" style="font-size:12px;color:#888;margin-top:6px;"></div>
+            <span id="outboundSharingSaveStatus" class="hint"></span>
+            <div id="outboundSharingStatus" role="status" class="hint"></div>
         </div>
 
         {{BIRTHDAYS_SETTINGS}}
+        <details class="url-section network-details">
+            <summary>Advanced: network</summary>
+            {{NETWORK_CARD}}
+        </details>
+        </div>
         <script>
             (function() {
                 var sel = document.getElementById('syncInterval');
@@ -1377,7 +1335,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 var el = document.getElementById('accountActionStatus');
                 if (!el) return;
                 el.textContent = message || '';
-                el.style.color = isError ? '#ff8a8a' : '#888';
+                el.style.color = isError ? 'var(--danger)' : 'var(--muted)';
             }
             function handleJsonResponse(response) {
                 return response.json().then(function(data) {
@@ -1432,6 +1390,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 var panel = document.getElementById('davPasswordResult');
                 document.getElementById('davPassword').textContent = password;
                 panel.hidden = false;
+                // The page still has its signed-out markup: let pollProgress update the header.
+                document.getElementById('dashboardLoginPanel').setAttribute('data-required', 'false');
+                document.getElementById('syncNowStatus').textContent = '';
                 panel.scrollIntoView({block: 'nearest'});
             }
             function finishDavPassword() {
@@ -1731,7 +1692,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 var st = document.getElementById('syncNowStatus');
                 if (st) {
                     st.textContent = reason || "Couldn't reach the bridge. Check that it is still running.";
-                    st.style.color = '#f87171';
+                    st.style.color = 'var(--danger)';
                 }
             }
             function triggerSync() {
@@ -1773,7 +1734,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 }
                 select.disabled = true;
                 st.textContent = 'Saving...';
-                st.style.color = '#888';
+                st.style.color = 'var(--muted)';
                 // The promise is returned so the chain can be awaited in tests.
                 intervalSave.pending = fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({syncInterval: parseInt(val)})})
                     .then(handleJsonResponse)
@@ -1787,7 +1748,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         var n = data.syncInterval;
                         if (card) card.textContent = n >= 3600 ? Math.floor(n / 3600) + ' hr' : n >= 60 ? Math.floor(n / 60) + ' min' : n + ' sec';
                         st.textContent = 'Saved';
-                        st.style.color = '#888';
+                        st.style.color = 'var(--muted)';
                         intervalSave.clearTimer = setTimeout(function() {
                             intervalSave.clearTimer = null;
                             st.textContent = '';
@@ -1799,7 +1760,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         // the server's reason, and put the dropdown back.
                         if (previous) select.value = previous;
                         st.textContent = 'Not saved: ' + ((error && error.message) || 'request failed');
-                        st.style.color = '#ff8a8a';
+                        st.style.color = 'var(--danger)';
                     })
                     .then(function() {
                         intervalSave.pending = null;
@@ -1818,7 +1779,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 var wanted = box.checked;
                 box.disabled = true;
                 st.textContent = 'Saving...';
-                st.style.color = '#888';
+                st.style.color = 'var(--muted)';
                 return fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({e2eeLockPrefix: wanted})})
                     .then(handleJsonResponse)
                     .then(function(data) {
@@ -1828,7 +1789,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     .catch(function(error) {
                         box.checked = !wanted;
                         st.textContent = 'Not saved: ' + ((error && error.message) || 'request failed');
-                        st.style.color = '#ff8a8a';
+                        st.style.color = 'var(--danger)';
                     })
                     .then(function() { box.disabled = false; });
             }
@@ -1869,7 +1830,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 outboundSharingReads += 1;
                 box.disabled = true;
                 st.textContent = 'Saving...';
-                st.style.color = '#888';
+                st.style.color = 'var(--muted)';
                 return fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({outboundSharingEnabled: wanted})})
                     .then(handleJsonResponse)
                     .then(function(data) { box.checked = data.outboundSharingEnabled === true; })
@@ -1885,7 +1846,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         }
                         // A failed save can still have changed the file, for example when it was
                         // written but not confirmed on disk. Show what the Bridge reads back.
-                        st.style.color = '#ff8a8a';
+                        st.style.color = 'var(--danger)';
                         if (enabled === null) {
                             st.textContent = 'Not sure if saved: ' + failure + '. Reload the page to check.';
                         } else {
@@ -1909,10 +1870,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     if (p.is_syncing) {
                         var elapsed = p.sync_started_at ? Math.max(0, Math.round(Date.now() / 1000 - p.sync_started_at)) : null;
                         el.textContent = 'Syncing\u2026' + (elapsed != null ? ' (' + elapsed + 's)' : '');
-                        el.style.color = '#4ade80';
+                        el.style.color = 'var(--accent)';
                     } else if (p.last_sync_duration != null) {
                         el.textContent = 'Last sync took ' + p.last_sync_duration.toFixed(1) + ' s';
-                        el.style.color = '#888';
+                        el.style.color = 'var(--muted)';
                     } else {
                         el.textContent = '';
                     }
@@ -1956,7 +1917,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 button.disabled = true;
                 input.readOnly = true;
                 st.textContent = 'Saving...';
-                st.style.color = '#555';
+                st.style.color = 'var(--muted)';
                 defaultServerSave.pending = fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({serverUrl: input.value})})
                     .then(handleJsonResponse)
                     .then(function(data) {
@@ -1969,11 +1930,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         var login = document.getElementById('dashboardServerUrl');
                         if (login && login.value === previous) login.value = saved.value;
                         st.textContent = 'Saved';
-                        st.style.color = '#555';
+                        st.style.color = 'var(--muted)';
                     })
                     .catch(function(error) {
                         st.textContent = 'Not saved: ' + ((error && error.message) || 'request failed');
-                        st.style.color = '#ff8a8a';
+                        st.style.color = 'var(--danger)';
                     })
                     .then(function() {
                         defaultServerSave.pending = null;
@@ -2004,7 +1965,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 }
                 box.disabled = true;
                 st.textContent = 'Saving...';
-                st.style.color = '#555';
+                st.style.color = 'var(--muted)';
                 startAtLoginSave.pending = fetch('/.web/api/settings', {method:'POST', headers:{'Content-Type':'application/json','X-SilentSuite-CSRF': window.SILENTSUITE_DASHBOARD_CSRF}, body: JSON.stringify({startAtLogin: wanted})})
                     .then(handleJsonResponse)
                     .then(function(data) {
@@ -2016,11 +1977,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         box.setAttribute('data-editable', state.editable ? 'true' : 'false');
                         // States what was saved, from the acknowledged value, and stays until the next change.
                         st.textContent = state.value ? 'Saved: start at login is on.' : 'Saved: start at login is off.';
-                        st.style.color = '#555';
+                        st.style.color = 'var(--muted)';
                     })
                     .catch(function() {
                         st.textContent = 'Not saved: start at login could not be changed.';
-                        st.style.color = '#ff8a8a';
+                        st.style.color = 'var(--danger)';
                     })
                     .then(function() {
                         startAtLoginSave.pending = null;
@@ -2063,20 +2024,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         </div>
 
         <div class="status-card">
-            <h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;letter-spacing:0.5px;">Setup Guides</h3>
-            <div style="font-size:14px;line-height:2;color:#ccc;">
-                <a href="https://docs.silentsuite.io/user-guide/apps/windows" target="_blank" rel="noopener" style="color:#4ade80;text-decoration:none;">Outlook</a> &middot;
-                <a href="https://docs.silentsuite.io/user-guide/apps/thunderbird" target="_blank" rel="noopener" style="color:#4ade80;text-decoration:none;">Thunderbird</a> &middot;
-                <a href="https://docs.silentsuite.io/user-guide/apps/macos" target="_blank" rel="noopener" style="color:#4ade80;text-decoration:none;">Apple (macOS)</a> &middot;
-                <a href="https://docs.silentsuite.io/user-guide/apps/gnome" target="_blank" rel="noopener" style="color:#4ade80;text-decoration:none;">GNOME Calendar/Contacts</a> &middot;
-                <a href="https://docs.silentsuite.io/user-guide/apps/evolution" target="_blank" rel="noopener" style="color:#4ade80;text-decoration:none;">Evolution</a> &middot;
-                <a href="https://docs.silentsuite.io/user-guide/apps/kde" target="_blank" rel="noopener" style="color:#4ade80;text-decoration:none;">KDE</a>
+            <h3>Setup Guides</h3>
+            <div class="guides">
+                <a href="https://docs.silentsuite.io/user-guide/apps/windows" target="_blank" rel="noopener">Outlook</a>
+                <a href="https://docs.silentsuite.io/user-guide/apps/thunderbird" target="_blank" rel="noopener">Thunderbird</a>
+                <a href="https://docs.silentsuite.io/user-guide/apps/macos" target="_blank" rel="noopener">Apple (macOS)</a>
+                <a href="https://docs.silentsuite.io/user-guide/apps/gnome" target="_blank" rel="noopener">GNOME</a>
+                <a href="https://docs.silentsuite.io/user-guide/apps/evolution" target="_blank" rel="noopener">Evolution</a>
+                <a href="https://docs.silentsuite.io/user-guide/apps/kde" target="_blank" rel="noopener">KDE</a>
             </div>
-            <div style="margin-top:12px;font-size:13px;">
-                <a href="https://docs.silentsuite.io/user-guide/apps/dav-bridge" target="_blank" rel="noopener" style="color:#4ade80;text-decoration:none;">Full documentation at docs.silentsuite.io &rarr;</a>
-            </div>
-            <div style="margin-top:12px;font-size:13px;">
-                <a href="/.web/report" style="color:#4ade80;text-decoration:none;">Report a problem or request a feature</a>
+            <div class="links">
+                <a href="https://docs.silentsuite.io/user-guide/apps/dav-bridge" target="_blank" rel="noopener">Full documentation</a>
+                <a href="/.web/report">Report a problem or request a feature</a>
             </div>
         </div>
     </div>
@@ -2148,7 +2107,7 @@ def _render_network_card() -> str:
 
     # Requested listeners — always shown, even when some bound.
     if requested:
-        parts.append('<div style="margin-bottom:6px;color:#ccc;">Requested listeners:</div>')
+        parts.append('<div style="margin-bottom:6px;">Requested listeners:</div>')
         for r in requested:
             host = html.escape(str(r["host"]))
             port = r["port"]
@@ -2172,7 +2131,7 @@ def _render_network_card() -> str:
     # Bound listeners — shown separately, with a dialable scheme URL for
     # each non-wildcard literal.
     if bound:
-        parts.append('<div style="margin:6px 0;color:#ccc;">Bound listeners:</div>')
+        parts.append('<div style="margin:6px 0;">Bound listeners:</div>')
         for b in bound:
             host = html.escape(str(b["host"]))
             port = b["port"]
@@ -2212,21 +2171,21 @@ def _render_network_card() -> str:
                 )
     elif requested:
         parts.append(
-            '<div style="margin:6px 0;color:#888;">No listeners bound yet.</div>'
+            '<div class="hint">No listeners bound yet.</div>'
         )
     else:
-        parts.append('<div style="color:#888;">No listeners configured</div>')
+        parts.append('<div class="hint">No listeners configured</div>')
 
     failed = registry.failed_count()
     if failed:
         parts.append(
-            f'<div style="margin-top:6px;color:#ff8a8a;">'
+            f'<div class="hint error">'
             f'{failed} listener(s) failed to bind'
             f'</div>'
         )
 
     parts.append(
-        '<div style="margin-top:8px;font-size:12px;color:#888;">'
+        '<div class="hint" style="margin-top:8px;">'
         'Only this computer can open this page. It answers a request only when '
         'the bridge can show the request arrived on a bound loopback listener '
         '(never a wildcard or remote bind), was accepted on a loopback address on '
@@ -2235,7 +2194,7 @@ def _render_network_card() -> str:
         'port, and changes must carry the page\'s CSRF token. Anything else gets '
         'a plain 404 (not found).'
         '</div>'
-        '<div style="margin-top:8px;font-size:12px;color:#888;">'
+        '<div class="hint" style="margin-top:8px;">'
         'Your CalDAV/CardDAV address is a listener address above followed by '
         '/&lt;account email&gt;/.'
         '</div>'
@@ -2276,22 +2235,21 @@ def _render_start_at_login(start_at_login) -> str:
     state = start_at_login.state()
     value, editable = bool(state["value"]), bool(state["editable"])
     unavailable = "" if editable else (
-        '<p id="startAtLoginUnavailable" style="font-size:13px;color:#9ca3af;margin-top:8px;">'
+        '<p id="startAtLoginUnavailable" class="hint">'
         "Start at login is available only in the installed desktop app.</p>"
     )
     return (
         '<section id="startAtLoginSection" class="status-card" aria-labelledby="startAtLoginHeading">'
-        '<h3 id="startAtLoginHeading" style="font-size:14px;color:#888;margin-bottom:8px;'
-        'text-transform:uppercase;letter-spacing:0.5px;">Start at login</h3>'
-        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">'
+        '<h3 id="startAtLoginHeading" class="visually-hidden">Start at login</h3>'
+        '<div class="setting-line">'
+        '<label for="startAtLoginToggle">Start at login</label>'
+        '<span id="startAtLoginStatus" class="hint" role="status" aria-live="polite"></span>'
         f'<input type="checkbox" id="startAtLoginToggle" data-saved="{"true" if value else "false"}" '
         f'data-editable="{"true" if editable else "false"}" '
         'aria-describedby="startAtLoginHelp startAtLoginUnavailable"'
         f'{" checked" if value else ""}{"" if (editable or value) else " disabled"}>'
-        '<label for="startAtLoginToggle" style="font-size:13px;color:#ccc;">Start at login</label>'
-        '<span id="startAtLoginStatus" role="status" aria-live="polite" style="font-size:12px;color:#555;"></span>'
         "</div>"
-        '<p id="startAtLoginHelp" style="font-size:13px;color:#9ca3af;margin-top:8px;">'
+        '<p id="startAtLoginHelp" class="hint">'
         "Opens SilentSuite Bridge in the background when you sign in to this computer.</p>"
         f"{unavailable}"
         "</section>"
@@ -2373,7 +2331,7 @@ def _render_dashboard(start_at_login=None):
     if filtered_account_cols:
         cols = _aggregate_collections(filtered_account_cols)
     col_text = _collection_text(cols)
-    collections_label = f"Collections ({collections_scope})"
+    collections_label = f"Collections ({collections_scope})" if len(users) > 1 else "Collections"
 
     error_banner = ""
     if status_error:
@@ -2424,7 +2382,7 @@ def _render_dashboard(start_at_login=None):
                     '</div>'
                     f'<button class="copy-btn" onclick="copy(event, \'{url_id}\')">Copy</button>'
                     '</div>'
-                    '<div style="font-size:12px;color:#f59e0b;margin-top:6px;">For calendar/contact apps only. Copy it into your app &mdash; do not open it in a web browser, which can expose your password in the address bar.</div>'
+                    '<div class="notice">For calendar/contact apps only. Copy it into your app &mdash; do not open it in a web browser, which can expose your password in the address bar.</div>'
                 )
             else:
                 dav_url = ""
@@ -2432,7 +2390,7 @@ def _render_dashboard(start_at_login=None):
                     '<div class="url-box">'
                     '<div>'
                     '<label>CalDAV/CardDAV URL</label>'
-                    '<code>DAV URL unavailable: no usable listener is bound. Check the network card above.</code>'
+                    '<code>DAV URL unavailable: no usable listener is bound. See Advanced: network below.</code>'
                     '</div>'
                     '</div>'
                 )
@@ -2467,7 +2425,7 @@ def _render_dashboard(start_at_login=None):
                 )
             account_attr = esc(user)
             ssl_note = (
-                '<div style="font-size:12px;color:#60a5fa;margin-top:6px;">'
+                '<div class="hint">'
                 "On macOS, trust the localhost certificate. In Internet Accounts, choose Manual and paste "
                 "the full HTTPS DAV URL into Server Address. Add CardDAV first, then CalDAV."
                 "</div>"
@@ -2513,9 +2471,9 @@ def _render_dashboard(start_at_login=None):
                 f'<h4>{esc(user)}</h4>'
                 f'{error_html}'
                 f'<div class="account-meta">Server: <code>{esc(server_url)}</code></div>'
-                f'{fingerprint_html}'
                 f'{dav_url_html}'
                 f'{ssl_note}'
+                f'{fingerprint_html}'
                 # DAV password reset stays on the command line: the dashboard admits any
                 # loopback connection, which does not prove which OS user is calling.
                 # The text names no stored account, so nothing from it ends up in a pasted command.
@@ -2536,8 +2494,8 @@ def _render_dashboard(start_at_login=None):
         # Nothing to go back to without an account, so no Cancel.
         login_cancel = ""
         login_title = "Set up your bridge account"
-        login_copy = "Sign in here to store this account locally, start its sync thread, and reveal your CalDAV/CardDAV URL."
-        account_html = '<div class="log-empty">No accounts configured yet. Sign in above to get started.</div>'
+        login_copy = "Sign in to connect your calendar and contacts apps."
+        account_html = ""
 
     # Logout keeps the decrypted local copy; keep a row so it can still be removed.
     try:
@@ -2576,6 +2534,8 @@ def _render_dashboard(start_at_login=None):
     # JSON-encode the CSRF token so it is always a valid JS string literal
     # (defence-in-depth: no dependency on the token charset for JS-safety).
     page = page.replace("{{CSRF_TOKEN}}", json.dumps(_dashboard_csrf_token))
+    # Without an account the sign-in form is already open.
+    page = page.replace("{{ADD_ACCOUNT_HIDDEN}}", "" if users else " hidden")
     page = page.replace("{{LOGIN_PANEL_CLASS}}", login_panel_class)
     page = page.replace("{{LOGIN_REQUIRED}}", login_required)
     page = page.replace("{{LOGIN_CANCEL}}", login_cancel)
@@ -2594,7 +2554,7 @@ def _render_dashboard(start_at_login=None):
             else "the SILENTSUITE_SERVER_URL environment variable"
         )
         managed_note = (
-            '<p id="defaultServerManaged" style="font-size:13px;color:#9ca3af;margin-bottom:10px;">'
+            '<p id="defaultServerManaged" class="hint">'
             f"Set by {esc(managed_by)}, so it can't be changed here.</p>"
         )
     page = page.replace("{{START_AT_LOGIN_SECTION}}", _render_start_at_login(start_at_login))
@@ -2633,17 +2593,16 @@ def _render_birthdays_settings(users, esc):
         box_id = f"birthdaysCalendar{index}"
         status_id = f"birthdaysCalendarStatus{index}"
         rows += (
-            '<div style="margin:4px 0;">'
-            f'<label style="font-size:13px;color:#ccc;"><input type="checkbox" id="{box_id}" '
+            '<div>'
+            f'<label class="switch"><input type="checkbox" id="{box_id}" '
             f'data-birthdays-account="{esc(user)}" data-birthdays-status="{status_id}" '
             f'onchange="setBirthdaysCalendar(this)" disabled> {esc(user)}</label>'
-            f'<span id="{status_id}" role="status" style="font-size:12px;color:#ff8a8a;margin-left:8px;"></span>'
+            f'<span id="{status_id}" role="status" class="hint error"></span>'
             '</div>'
         )
     return (
         '<div class="status-card" id="birthdaysSettings">'
-        '<h3 style="font-size:14px;color:#888;margin-bottom:12px;text-transform:uppercase;'
-        'letter-spacing:0.5px;">Birthdays calendar</h3>'
+        '<h3>Birthdays calendar</h3>'
         f'{rows}'
         '</div>'
     )
@@ -2983,73 +2942,45 @@ REPORT_HTML = r"""<!DOCTYPE html>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Report a problem - SilentSuite Bridge</title>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: #0a0a0a;
-            color: #e0e0e0;
-            padding: 40px 20px;
-        }
-        .container { max-width: 680px; margin: 0 auto; }
-        h1 { font-size: 28px; color: #fff; margin-bottom: 4px; }
-        .version { color: #888; font-size: 13px; margin-bottom: 24px; }
+    <style>""" + BRAND_CSS + r"""
         .card {
-            background: #1a1a1a;
-            border: 1px solid #333;
+            background: var(--surface);
+            border: 1px solid var(--border);
             border-radius: 12px;
-            padding: 24px;
-            margin-bottom: 20px;
+            padding: 20px;
+            margin-bottom: 16px;
         }
-        a { color: #4ade80; text-decoration: none; }
-        label { display: block; font-size: 13px; color: #aaa; margin: 14px 0 6px; }
-        .kind label { display: inline; margin-right: 16px; color: #ccc; font-size: 14px; }
-        .check label { display: inline; color: #ccc; font-size: 14px; }
-        input[type=text], input[type=email], textarea {
-            width: 100%;
-            background: #111;
-            color: #fff;
-            border: 1px solid #333;
-            border-radius: 8px;
-            padding: 10px 12px;
-            font-size: 14px;
-            font-family: inherit;
-        }
+        label { display: block; font-size: 13px; font-weight: 500; margin: 14px 0 6px; }
+        .kind label, .check label { display: inline; font-weight: 400; font-size: 14px; }
+        .kind label { margin-right: 16px; }
+        input[type=text], input[type=email], textarea { width: 100%; }
         textarea { min-height: 160px; resize: vertical; }
-        .note { color: #888; font-size: 12px; margin-top: 4px; }
+        .note { color: var(--muted); font-size: 12px; margin-top: 4px; }
         pre {
-            background: #111;
-            border: 1px solid #2a2a2a;
+            background: var(--field);
+            border: 1px solid var(--border);
             border-radius: 8px;
             padding: 12px;
             font-size: 12px;
-            color: #ccc;
             white-space: pre-wrap;
             overflow-wrap: anywhere;
             margin-top: 8px;
         }
-        .disclosure { font-size: 13px; color: #bbb; line-height: 1.5; margin: 18px 0; }
+        .disclosure { font-size: 13px; color: var(--muted); margin: 18px 0; }
         .actions { display: flex; gap: 10px; flex-wrap: wrap; }
-        button {
-            background: #333;
-            color: #fff;
-            border: none;
-            border-radius: 8px;
-            padding: 10px 16px;
-            cursor: pointer;
-            font-size: 14px;
-        }
-        button.primary { background: #059669; }
-        button:disabled { opacity: 0.5; cursor: default; }
-        .message { margin-top: 14px; font-size: 14px; }
-        .message.error { color: #ff6b6b; }
-        .hidden { display: none; }
+        .message { margin-top: 14px; }
+        .message.error { color: var(--danger); }
     </style>
 </head>
 <body>
     <div class="container">
-        <h1>Report a problem</h1>
-        <div class="version">SilentSuite Bridge v{{VERSION}} &middot; <a href="/.web/">Back to dashboard</a></div>
+        <header class="brand">
+            """ + BRAND_MARK + r"""
+            <div>
+                <h1>Report a problem</h1>
+                <div class="version">SilentSuite Bridge v{{VERSION}} &middot; <a href="/.web/">Back to dashboard</a></div>
+            </div>
+        </header>
 
         <div class="card hidden" id="reportThanks">Thanks, your report was sent.</div>
 

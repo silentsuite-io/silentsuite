@@ -321,7 +321,6 @@ def test_render_dashboard_handles_no_accounts(tmp_path, monkeypatch):
 
     html = _render_dashboard()
 
-    assert "No accounts configured" in html
     assert "Set up your bridge account" in html
     assert 'data-required="true"' in html
     # The panel can't be hidden without an account, so first run has no Cancel.
@@ -631,7 +630,7 @@ def test_dashboard_disables_sync_now_until_an_account_is_configured(tmp_path, mo
 
     html = _render_dashboard()
     assert 'onclick="triggerSync()" disabled>Sync Now</button>' in html
-    assert 'color:#888;">Sign in to an account first.</span>' in html
+    assert 'role="status">Sign in to an account first.</span>' in html
 
     creds = Credentials()
     creds.set_etebase("alice@example.com", "alice-session", "https://server-a.test")
@@ -2186,7 +2185,7 @@ def test_dashboard_update_interval_never_shows_saved_on_http_failure(tmp_path, m
         failed = results[scenario["id"]]
         assert failed["status"] != "Saved", scenario["id"]
         assert failed["status"].startswith("Not saved: "), scenario["id"]
-        assert failed["color"] == "#ff8a8a", scenario["id"]
+        assert failed["color"] == "var(--danger)", scenario["id"]
         # The dropdown goes back to the last confirmed value and the error stays visible.
         assert failed["selected"] == "900", scenario["id"]
         assert failed["saved"] == "900", scenario["id"]
@@ -2915,20 +2914,59 @@ def test_render_dashboard_survives_signed_out_listing_failure(tmp_path, monkeypa
 
     html = _render_dashboard()
 
-    assert "No accounts configured yet" in html
+    assert "Set up your bridge account" in html
     assert "Signed out, local copy kept" not in html
 
 
 @pytest.mark.parametrize(
     "page",
-    [web_module.REPORT_HTML, auth_browser.AUTH_PAGE_HTML, auth_browser.SUCCESS_PAGE_HTML],
+    [auth_browser.AUTH_PAGE_HTML, auth_browser.SUCCESS_PAGE_HTML],
 )
-def test_report_and_sign_in_pages_use_the_dashboard_secondary_grey(page):
+def test_sign_in_pages_use_a_readable_secondary_grey(page):
     import re
 
     text_colours = re.findall(r"(?<![-\w])color:\s*(#[0-9a-fA-F]{3,6})", page)
     assert "#888" in text_colours
     assert not {"#555", "#666", "#777"} & set(text_colours)
+
+
+@pytest.mark.parametrize("page", [web_module.DASHBOARD_HTML, web_module.REPORT_HTML])
+def test_dashboard_and_report_pages_share_the_brand(page):
+    import re
+
+    assert web_module.BRAND_CSS in page
+    assert web_module.BRAND_MARK in page
+    # Colours come from BRAND_CSS, so light and dark both work.
+    rest = page.replace(web_module.BRAND_CSS, "").replace(web_module.BRAND_MARK, "")
+    assert set(re.findall(r"#[0-9a-fA-F]{3,8}(?=[;\"' ])", rest)) <= {"#fff"}
+
+
+def test_brand_colours_are_readable_in_light_and_dark():
+    import re
+
+    def luminance(colour):
+        channels = [int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    def contrast(a, b):
+        high, low = sorted((luminance(a), luminance(b)), reverse=True)
+        return (high + 0.05) / (low + 0.05)
+
+    light, dark = web_module.BRAND_CSS.split("@media (prefers-color-scheme: dark)")
+    light = dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", light))
+    dark = {**light, **dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", dark))}
+    for theme in (light, dark):
+        for background in ("bg", "surface", "field"):
+            for text in ("text", "muted", "accent", "warning", "danger"):
+                assert contrast(theme[text], theme[background]) >= 4.5, (text, background)
+        assert contrast("#ffffff", theme["primary"]) >= 4.5
+
+
+def test_dav_password_step_lets_the_header_update():
+    page = web_module.DASHBOARD_HTML
+    start = page.index("function showDavPassword(")
+    assert "setAttribute('data-required', 'false')" in page[start:page.index("function finishDavPassword(")]
 
 
 @pytest.mark.parametrize(("length", "status"), [("-1", 400), ("invalid", 400), ("65537", 413), ("9", 400)])
