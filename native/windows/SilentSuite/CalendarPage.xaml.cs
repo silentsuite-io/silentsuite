@@ -121,7 +121,8 @@ public sealed partial class CalendarPage : UserControl
             : unconfirmed!.Draft is null ? $"{Quoted(unconfirmed)} was not deleted."
             : $"{Quoted(unconfirmed)} was not saved.";
         UnconfirmedNote.IsClosable = failed;
-        CheckButton.Visibility = VisibleIf(!failed);
+        UnconfirmedButton.Content = failed ? "Open" : "Check again";
+        UnconfirmedButton.Visibility = VisibleIf(!failed || unconfirmed!.Draft is not null);
         UnconfirmedNote.IsOpen = unconfirmed is not null;
     }
 
@@ -186,10 +187,10 @@ public sealed partial class CalendarPage : UserControl
             Repeat: new RepeatRule.Never()));
     }
 
-    private void Edit(EventDetails? details, EventDraft draft)
+    private void Edit(EventDetails? details, EventDraft draft, string? replaces = null)
     {
         Problem.IsOpen = false;
-        var editor = new EventEditor(core, calendars, details, draft);
+        var editor = new EventEditor(core, calendars, details, draft, replaces);
         editor.Closed += CloseEditor;
         editor.Reopened += current => Edit(current, current.Draft);
         editor.SignInRequested += signInAgain;
@@ -258,10 +259,34 @@ public sealed partial class CalendarPage : UserControl
 
     private void OnToday(object sender, RoutedEventArgs e) => Unless(IsEditing, () => GoTo(Dates.Today));
 
-    private void OnCheckSave(object sender, RoutedEventArgs e) => Try(async () =>
+    private void OnUnconfirmed(object sender, RoutedEventArgs e)
     {
         if (unconfirmed is not { } save) return;
-        CheckButton.IsEnabled = false;
+        if (notSaved.Contains(save.SaveId)) OpenNotSaved(save);
+        else CheckSave(save);
+    }
+
+    // Shows what was typed on top of what is stored now.
+    private void OpenNotSaved(UnconfirmedSave save) => Try(async () =>
+    {
+        if (save.Draft is not { } draft) return;
+        EventDetails? details = null;
+        try
+        {
+            if (save.OccurrenceId is { } id) details = await core.EventDetails(id);
+        }
+        catch (CoreException.NotFound)
+        {
+            // It was deleted, so this becomes a new event. The draft of a single occurrence has the
+            // rule of its series, which must not start again.
+            if (save.Scope == EditScope.ThisOccurrence) draft = draft with { Repeat = new RepeatRule.Never() };
+        }
+        if (!IsEditing) Edit(details, draft, save.SaveId);
+    });
+
+    private void CheckSave(UnconfirmedSave save) => Try(async () =>
+    {
+        UnconfirmedButton.IsEnabled = false;
         try
         {
             Problem.IsOpen = false;
@@ -279,7 +304,7 @@ public sealed partial class CalendarPage : UserControl
         }
         finally
         {
-            CheckButton.IsEnabled = true;
+            UnconfirmedButton.IsEnabled = true;
         }
     });
 

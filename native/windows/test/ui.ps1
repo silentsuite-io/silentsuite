@@ -188,9 +188,9 @@ Check 'an unconfirmed save can be checked after its editor is closed' {
     Wait-Name "$([char]0x201C)unconfirmed$([char]0x201D) is not confirmed by the server." | Out-Null
     Assert (-not (Get-Events 'unconfirmed')) 'no event yet'
     Save-Screenshot 'agenda-unconfirmed'
-    Invoke-Element (Wait-Id 'CheckButton')
+    Invoke-Element (Wait-Id 'UnconfirmedButton')
     Wait-Event 'unconfirmed' | Out-Null
-    Wait-For 'the note to go' { -not (Find-Id 'CheckButton') } | Out-Null
+    Wait-For 'the note to go' { -not (Find-Id 'UnconfirmedButton') } | Out-Null
 }
 
 Check 'an unconfirmed save that turns out as not saved' {
@@ -203,12 +203,39 @@ Check 'an unconfirmed save that turns out as not saved' {
     Wait-Name 'Check again' $types::Button | Out-Null
     Invoke-Element (Wait-Id 'CloseButton')
     Wait-Closed
-    Invoke-Element (Wait-Id 'CheckButton')
+    Invoke-Element (Wait-Id 'UnconfirmedButton')
     $note = "$([char]0x201C)unconfirmed conflict$([char]0x201D) was not saved."
     Wait-Name $note | Out-Null
     Save-Screenshot 'agenda-not-saved'
+    Invoke-Element (Wait-Name 'Open' $types::Button)
+    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title in a new editor'
+    Send '{ESC}'
+    Wait-Closed
+    Wait-Name $note | Out-Null
     Invoke-Element (Wait-Id 'CloseButton')
-    Wait-For 'no other note' { -not (Find-Name $note) -and -not (Find-Id 'CheckButton') } | Out-Null
+    Wait-For 'no other note' { -not (Find-Name $note) -and -not (Find-Id 'UnconfirmedButton') } | Out-Null
+}
+
+Check 'a change that was not saved goes back to its own event' {
+    Open-Agenda
+    Open-Event 'Zahnarzt Müller'
+    Set-Text 'TitleBox' 'unconfirmed conflict'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+    Invoke-Element (Wait-Id 'UnconfirmedButton')
+    Invoke-Element (Wait-Name 'Open' $types::Button)
+    Wait-Name 'Your changes are not saved.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title'
+    Save-Screenshot 'editor-not-saved'
+    Set-Text 'TitleBox' 'Dentist'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-Event 'Dentist' | Out-Null
+    Assert (@(Get-Events 'Dentist').Count -eq 1) 'one event'
+    Assert (-not (Get-Events 'Zahnarzt Müller')) 'no second event'
+    Wait-For 'the note to go' { -not (Find-Id 'UnconfirmedButton') } | Out-Null
 }
 
 Check 'a read-only calendar cannot be changed' {

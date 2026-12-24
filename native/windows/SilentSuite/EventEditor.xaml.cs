@@ -17,7 +17,8 @@ public sealed partial class EventEditor : UserControl
 
     private readonly CoreClient core;
     private readonly EventDetails? opened; // Null for a new event.
-    private readonly EventDraft original;
+    private readonly EventDraft original; // What is stored. For a new event, what it started with.
+    private readonly EventDraft shown; // What the fields started with.
     private readonly bool canWrite;
     private readonly TextField title;
     private readonly TextField location;
@@ -28,6 +29,7 @@ public sealed partial class EventEditor : UserControl
     private DateTimeOffset? untilShown;
     private DateTime lastStart;
     private string? unconfirmedSave;
+    private string? replaces;
     private bool sessionEnded;
     private bool isBusy;
     private bool isAsking;
@@ -41,11 +43,16 @@ public sealed partial class EventEditor : UserControl
     // The session ended. The editor stays as it is meanwhile.
     internal event Action? SignInRequested;
 
-    internal EventEditor(CoreClient core, CalendarItem[] calendars, EventDetails? opened, EventDraft draft)
+    // `replaces` is the change that was not saved, if `draft` comes from one. The core keeps it until
+    // this editor has saved or the user discards it.
+    internal EventEditor(
+        CoreClient core, CalendarItem[] calendars, EventDetails? opened, EventDraft draft, string? replaces = null)
     {
         this.core = core;
         this.opened = opened;
-        original = draft;
+        this.replaces = replaces;
+        original = opened?.Draft ?? draft;
+        shown = draft;
         canWrite = opened?.CanWrite ?? true;
         InitializeComponent();
 
@@ -53,9 +60,9 @@ public sealed partial class EventEditor : UserControl
         location = new TextField(LocationBox, draft.Location);
         description = new TextField(DescriptionBox, draft.Description);
 
-        var choices = calendars.Where(c => c.CanWrite || c.Id == draft.CalendarId).ToArray();
+        var choices = calendars.Where(c => opened is null ? c.CanWrite : c.Id == draft.CalendarId).ToArray();
         CalendarBox.ItemsSource = choices;
-        CalendarBox.SelectedItem = choices.FirstOrDefault(c => c.Id == draft.CalendarId);
+        CalendarBox.SelectedItem = choices.FirstOrDefault(c => c.Id == draft.CalendarId) ?? choices.FirstOrDefault();
         CalendarBox.IsEnabled = opened is null; // The core cannot move an event to another calendar yet.
 
         string? zone = null;
@@ -92,6 +99,10 @@ public sealed partial class EventEditor : UserControl
         StartDate.DateChanged += (_, _) => OnStartChanged();
         StartTime.SelectedTimeChanged += (_, _) => OnStartChanged();
         ShowFields();
+        if (replaces is not null && opened is not null)
+        {
+            Tell(InfoBarSeverity.Warning, "Your changes are not saved.", "Discard and reload", ShowStored);
+        }
 
         FrameworkElement first = canWrite ? TitleBox : CloseButton;
         first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
@@ -101,14 +112,12 @@ public sealed partial class EventEditor : UserControl
     private Weekday StartWeekday => start.Value.Date.ToDate().DayOfWeek.ToWeekday();
     private string CalendarId => (CalendarBox.SelectedItem as CalendarItem)?.Id ?? original.CalendarId;
 
-    private Weekday OriginalWeekday
+    private Weekday OriginalWeekday => WeekdayOf(original.Span);
+
+    private static Weekday WeekdayOf(EventSpan span)
     {
-        get
-        {
-            var day = original.Span is EventSpan.Timed timed
-                ? timed.Start.Date : ((EventSpan.AllDay)original.Span).FirstDay;
-            return day.ToDate().DayOfWeek.ToWeekday();
-        }
+        var day = span is EventSpan.Timed timed ? timed.Start.Date : ((EventSpan.AllDay)span).FirstDay;
+        return day.ToDate().DayOfWeek.ToWeekday();
     }
 
     private void FillRepeat(RepeatRule rule)
@@ -132,7 +141,7 @@ public sealed partial class EventEditor : UserControl
         RepeatBox.SelectedIndex = rule is RepeatRule.Custom ? Custom
             : every is null ? Never : 1 + (int)every.Frequency;
         IntervalBox.Value = every?.Interval ?? 1;
-        foreach (var day in every is { Weekdays.Length: > 0 } ? every.Weekdays : [OriginalWeekday])
+        foreach (var day in every is { Weekdays.Length: > 0 } ? every.Weekdays : [WeekdayOf(shown.Span)])
         {
             weekdays[day].IsChecked = true;
         }
@@ -202,7 +211,7 @@ public sealed partial class EventEditor : UserControl
     {
         if (IsAllDay) return new EventSpan.AllDay(start.Value.Date, end.Value.Date);
         // A new event and one that was all-day get the zone of this device. No zone is a choice too.
-        var zone = original.Span is EventSpan.Timed timed ? timed.Zone : SilentsuiteCoreMethods.DeviceZone();
+        var zone = shown.Span is EventSpan.Timed timed ? timed.Zone : SilentsuiteCoreMethods.DeviceZone();
         return new EventSpan.Timed(start.Value, end.Value, zone);
     }
 
@@ -218,7 +227,7 @@ public sealed partial class EventEditor : UserControl
         RepeatEnd ends = EndsBox.SelectedIndex switch
         {
             1 => new RepeatEnd.AfterCount(Number(CountBox)),
-            2 when UntilDate.Date == untilShown && original.Repeat is RepeatRule.Every { Ends: RepeatEnd.OnDate stored } => stored,
+            2 when UntilDate.Date == untilShown && shown.Repeat is RepeatRule.Every { Ends: RepeatEnd.OnDate same } => same,
             2 when UntilDate.Date is { } until => new RepeatEnd.OnDate(MomentField.FromPicker(until).ToCivil()),
             _ => new RepeatEnd.Forever(),
         };
@@ -337,6 +346,8 @@ public sealed partial class EventEditor : UserControl
         {
             var result = await call();
             unconfirmedSave = (result as SaveResult.Unconfirmed)?.SaveId;
+            // An unconfirmed change is kept by the core as well, so the older one is not needed.
+            if (result is SaveResult.Saved or SaveResult.Unconfirmed) await DropReplaced();
             switch (result)
             {
                 case SaveResult.Saved:
@@ -406,6 +417,7 @@ public sealed partial class EventEditor : UserControl
                 await Task.Delay(100);
                 stored = await core.EventDetails(opened.OccurrenceId);
             }
+            await DropReplaced();
             Reopened?.Invoke(stored);
             return;
         }
@@ -415,6 +427,26 @@ public sealed partial class EventEditor : UserControl
         }
         isBusy = false;
         UpdateEnabled();
+    }
+
+    private async void ShowStored()
+    {
+        await DropReplaced();
+        Reopened?.Invoke(opened!);
+    }
+
+    private async Task DropReplaced()
+    {
+        if (replaces is not { } saveId) return;
+        replaces = null;
+        try
+        {
+            await core.DismissSave(saveId);
+        }
+        catch (CoreException)
+        {
+            // It is gone already, for example with a sign-out.
+        }
     }
 
     private void Tell(InfoBarSeverity severity, string text, string? action = null, Action? run = null)

@@ -156,7 +156,7 @@
           </InfoBar>
           <InfoBar x:Name="UnconfirmedNote" CloseButtonClick="OnDismissSave" IsClosable="False" Severity="Warning">
             <InfoBar.ActionButton>
-              <Button x:Name="CheckButton" Click="OnCheckSave" Content="Check again" />
+              <Button x:Name="UnconfirmedButton" Click="OnUnconfirmed" />
             </InfoBar.ActionButton>
           </InfoBar>
           <InfoBar x:Name="Problem" Severity="Error" />
