@@ -253,7 +253,7 @@ struct EventEditor: View {
                 await keep(nil)
                 dismiss()
             }
-        } else if form?.repeatsNever == true && !canChangeOnlyThis {
+        } else if form?.endsTooEarly(old: details?.draft.repeat) == true {
             problem = .other(String(localized: "The last day is before the start."))
         } else if details?.repeats == true {
             isAskingToSave = true

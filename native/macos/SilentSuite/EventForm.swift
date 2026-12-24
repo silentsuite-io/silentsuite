@@ -129,9 +129,12 @@ struct EventForm {
         isAllDay = allDay
     }
 
-    /// Whether the last day it repeats on is before the day it starts on.
-    var repeatsNever: Bool {
-        guard case .every = repeats, ending == .onDate else { return false }
+    /// Whether the user chose a last day before the day it starts on. `old` is the rule it had. One
+    /// that the user left alone is fine: it moves with the series, and an event that was moved on
+    /// its own can be after it.
+    func endsTooEarly(old: RepeatRule?) -> Bool {
+        guard case .every(_, _, _, let ends) = rule, case .onDate = ends else { return false }
+        if case .every(_, _, _, let oldEnds) = old, oldEnds == ends { return false }
         return SystemCalendar.gmt.startOfDay(for: lastDay) < SystemCalendar.gmt.startOfDay(for: start)
     }
 
