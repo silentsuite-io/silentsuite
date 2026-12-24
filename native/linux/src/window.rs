@@ -8,6 +8,7 @@ use adw::prelude::*;
 use gtk::{accessible, gio, glib, pango};
 use silentsuite_core::{
     AccountAccess, Calendar, CivilDate, CoreClient, CoreError, SaveResult, SessionState, SyncPhase,
+    UnconfirmedSave,
 };
 
 use crate::agenda::AgendaView;
@@ -60,6 +61,8 @@ pub struct MainWindow {
     hidden: RefCell<HashSet<String>>,
     /// Those the sidebar shows.
     calendars: RefCell<Vec<Calendar>>,
+    /// While changes without an answer are looked for on the server.
+    checking: Cell<bool>,
 }
 
 impl MainWindow {
@@ -102,6 +105,7 @@ impl MainWindow {
             today: Cell::new(today),
             hidden: RefCell::default(),
             calendars: RefCell::default(),
+            checking: Cell::default(),
         });
         main.add_actions();
         main.add_pages();
@@ -554,7 +558,7 @@ impl MainWindow {
 
     fn edit(&self, target: Target) {
         let id = match &target {
-            Target::New(_) => None,
+            Target::New(_) | Target::Unsaved { .. } => None,
             Target::Existing(id) => Some(id.clone()),
         };
         let dialog = Editor::open(
@@ -573,17 +577,55 @@ impl MainWindow {
     }
 
     async fn check_again(self: Rc<Self>) {
+        if self.checking.replace(true) {
+            return;
+        }
         for save in self.model.unconfirmed() {
-            let result = self.model.client.retry_save(save.save_id).await;
+            let result = self.model.client.retry_save(save.save_id.clone()).await;
             // Without an answer it stays in the list.
             if let Ok(SaveResult::Conflict | SaveResult::Refused { .. }) = result {
-                let alert = adw::AlertDialog::new(
-                    Some(&format!("“{}” was not saved", save.title)),
-                    Some("The server refused the change, or the event was changed elsewhere."),
-                );
-                alert.add_response("ok", "OK");
-                alert.choose_future(Some(&self.window)).await;
+                if self.is_edited_instead(save).await {
+                    break;
+                }
             }
+        }
+        self.checking.set(false);
+    }
+
+    /// Asks what to do with a change that was not saved. Unless the user discards it, or saves it as
+    /// a new event, the core keeps it.
+    async fn is_edited_instead(&self, save: UnconfirmedSave) -> bool {
+        let what = if save.draft.is_some() {
+            "saved"
+        } else {
+            "deleted"
+        };
+        let alert = adw::AlertDialog::new(
+            Some(&format!("“{}” was not {what}", save.title)),
+            Some("The server refused the change, or the event was changed elsewhere."),
+        );
+        alert.add_responses(&[("cancel", "Cancel"), ("discard", "Discard")]);
+        alert.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        let can_create = self.model.calendars().iter().any(|to| to.can_write);
+        let draft = save.draft.filter(|_| can_create);
+        if draft.is_some() {
+            alert.add_response("new", "Save as New Event");
+        }
+        let response = alert.choose_future(Some(&self.window)).await;
+        match (response.as_str(), draft) {
+            ("discard", _) => {
+                // It fails only if a sync has found the change on the server meanwhile.
+                let _ = self.model.client.dismiss_save(save.save_id).await;
+                false
+            }
+            ("new", Some(draft)) => {
+                self.edit(Target::Unsaved {
+                    save_id: save.save_id,
+                    draft: Box::new(draft),
+                });
+                true
+            }
+            _ => false,
         }
     }
 

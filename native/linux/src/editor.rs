@@ -23,6 +23,11 @@ pub enum Target {
     New(CivilDate),
     /// The ID of an occurrence.
     Existing(String),
+    /// A new event from a change that was not saved.
+    Unsaved {
+        save_id: String,
+        draft: Box<EventDraft>,
+    },
 }
 
 #[derive(Clone, PartialEq)]
@@ -59,6 +64,9 @@ pub struct Editor {
     details: RefCell<Option<EventDetails>>,
     form: RefCell<Option<EventForm>>,
     problem: RefCell<Option<Problem>>,
+    /// The change the core keeps for this editor. It is kept until the user has saved something
+    /// else instead, so closing the editor loses nothing.
+    kept: RefCell<Option<String>>,
     busy: Cell<bool>,
     /// While the fields are filled their signals are not the user's.
     filling: Cell<bool>,
@@ -111,9 +119,15 @@ impl Editor {
                 } else {
                     9
                 };
-                let calendar = editor.calendars.iter().find(|calendar| calendar.can_write);
-                let calendar = calendar.map_or_else(String::new, |calendar| calendar.id.clone());
+                let calendar = editor.writable("");
                 editor.fill(EventForm::new(day, hour, calendar, device_zone()));
+                editor.update();
+                editor.title.grab_focus();
+            }
+            Target::Unsaved { save_id, mut draft } => {
+                draft.calendar_id = editor.writable(&draft.calendar_id);
+                editor.kept.replace(Some(save_id));
+                editor.fill(EventForm::from_draft(&draft, device_zone()));
                 editor.update();
                 editor.title.grab_focus();
             }
@@ -125,6 +139,14 @@ impl Editor {
         let kept = Cell::new(Some(editor));
         dialog.connect_closed(move |_| drop(kept.take()));
         dialog
+    }
+
+    /// The calendar with that ID if it can be changed, otherwise the first one that can.
+    fn writable(&self, id: &str) -> String {
+        let mut writable = self.calendars.iter().filter(|calendar| calendar.can_write);
+        let first = writable.clone().next();
+        let calendar = writable.find(|calendar| calendar.id == id).or(first);
+        calendar.map_or_else(String::new, |calendar| calendar.id.clone())
     }
 
     fn new(client: Arc<CoreClient>, calendars: Vec<Calendar>) -> Self {
@@ -144,6 +166,7 @@ impl Editor {
             details: RefCell::default(),
             form: RefCell::default(),
             problem: RefCell::default(),
+            kept: RefCell::default(),
             busy: Cell::default(),
             filling: Cell::default(),
             dialog: adw::Dialog::builder()
@@ -662,6 +685,18 @@ impl Editor {
         self.busy.set(true);
         self.update();
         let result = change.await;
+        let kept = match &result {
+            Ok(SaveResult::Saved) => self.kept.take(),
+            Ok(SaveResult::Unconfirmed { save_id }) => self
+                .kept
+                .replace(Some(save_id.clone()))
+                .filter(|kept| kept != save_id),
+            _ => None,
+        };
+        if let Some(kept) = kept {
+            // It fails if this was the change that is now saved: the core has forgotten that one.
+            let _ = self.client.dismiss_save(kept).await;
+        }
         self.busy.set(false);
         let problem = match result {
             Ok(SaveResult::Saved) => None,
