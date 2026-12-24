@@ -69,7 +69,8 @@ await Check("each save result arrives", async () =>
 await Check("a callback runs on another thread and can call the core", async () =>
 {
     using var core = CoreClient.Fake(today);
-    var heard = new TaskCompletionSource<(int Thread, int Calendars)>();
+    var caller = Environment.CurrentManagedThreadId;
+    var heard = Signal<(int Thread, int Calendars)>();
     core.SetListener(new Listener(change =>
     {
         if (change != CoreChange.Events) return;
@@ -78,16 +79,16 @@ await Check("a callback runs on another thread and can call the core", async () 
     }));
     await core.CreateEvent(Draft("heard"));
     var (thread, calendars) = await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
-    True(thread != Environment.CurrentManagedThreadId, "another thread");
+    True(thread != caller, "another thread");
     Equal(4, calendars);
 
     var phases = new List<SyncPhase>();
-    var idle = new TaskCompletionSource();
+    var idle = Signal<bool>();
     core.SetListener(new Listener(change =>
     {
         if (change != CoreChange.Sync) return;
         phases.Add(core.SyncStatus().Result.Phase);
-        if (phases[^1] == SyncPhase.Idle) idle.TrySetResult();
+        if (phases[^1] == SyncPhase.Idle) idle.TrySetResult(true);
     }));
     await core.SyncNow();
     await idle.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -97,16 +98,16 @@ await Check("a callback runs on another thread and can call the core", async () 
 await Check("a listener that throws does not end the callbacks", async () =>
 {
     using var core = CoreClient.Fake(today);
-    var threw = new TaskCompletionSource();
+    var threw = Signal<bool>();
     core.SetListener(new Listener(_ =>
     {
-        threw.TrySetResult();
+        threw.TrySetResult(true);
         throw new InvalidOperationException("synthetic");
     }));
     await core.CreateEvent(Draft("throws"));
     await threw.Task.WaitAsync(TimeSpan.FromSeconds(10));
-    var heard = new TaskCompletionSource();
-    core.SetListener(new Listener(_ => heard.TrySetResult()));
+    var heard = Signal<bool>();
+    core.SetListener(new Listener(_ => heard.TrySetResult(true)));
     await core.CreateEvent(Draft("heard"));
     await heard.Task.WaitAsync(TimeSpan.FromSeconds(10));
 });
@@ -177,6 +178,9 @@ async Task<string> SaveAndRead(CoreClient core, string title)
     var after = (await core.Days(today, 1, "Europe/Berlin"))[0].Occurrences;
     return after.Single(o => !before.Contains(o.Id)).Title;
 }
+
+// Set from a callback. The waiting test must not go on inside that callback, on the core's thread.
+static TaskCompletionSource<T> Signal<T>() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
 // In methods of their own, so that no local variable keeps the object alive.
 [MethodImpl(MethodImplOptions.NoInlining)]

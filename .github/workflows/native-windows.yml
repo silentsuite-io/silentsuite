@@ -63,8 +63,8 @@ jobs:
           ./make-core.ps1
       - name: Restore pinned packages
         run: |
-          dotnet restore SilentSuite
-          dotnet restore Core.Tests
+          dotnet restore SilentSuite --locked-mode
+          dotnet restore Core.Tests --locked-mode
       - name: Test the boundary between C# and the core
         run: dotnet run --project Core.Tests -c Release --no-restore
       - name: Build
@@ -80,8 +80,6 @@ jobs:
         if: always()
         with:
           name: native-windows-screenshots
-          path: |
-            ${{ runner.temp }}/screenshots/*.png
-            native/windows/**/packages.lock.json
+          path: ${{ runner.temp }}/screenshots/*.png
           if-no-files-found: warn
           retention-days: 14
