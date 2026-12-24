@@ -169,7 +169,6 @@
     <string name="dashboard_detail_network">SilentSuite will retry when a connection is available.</string>
     <string name="dashboard_detail_authentication">Open account settings and choose Sign in again.</string>
     <string name="sign_in_again">Sign in again</string>
-    <string name="web_sign_in">Sign in with the web app</string>
     <string name="shared_session_sign_in_again">Sign out, then sign in again.</string>
     <string name="shared_session_password_in_web">Change your password in Settings › Security.</string>
     <string name="sign_in_again_summary">Keep your local changes while you reconnect this account.</string>
@@ -348,6 +347,7 @@
     <string name="account_choice_title">Sync privately with Android apps</string>
     <string name="account_choice_privacy">Sync is end-to-end encrypted, and your keys stay on this device.</string>
     <string name="account_choice_sign_in">Sign in</string>
+    <string name="account_choice_native">Own server or classic app</string>
     <string name="account_choice_calendar">Synced events appear in compatible calendar apps on this device.</string>
     <string name="account_choice_contacts">Synced contacts appear in compatible contacts apps on this device.</string>
     <string name="account_choice_tasks">Synced tasks appear in Tasks.org or OpenTasks when installed.</string>
@@ -693,6 +693,7 @@
     <string name="post_login_skip_for_now">Skip for now</string>
     <string name="post_login_setup_remove_incomplete">Remove and sign in again</string>
     <string name="post_login_setup_done">Open sync overview</string>
+    <string name="post_login_open_home">Open SilentSuite</string>
     <string name="post_login_setup_limit_master_sync">Android master sync is off.</string>
     <string name="post_login_setup_limit_calendar">Calendar permission is not granted.</string>
     <string name="post_login_setup_limit_contacts">Contacts permission is not granted.</string>
@@ -749,7 +750,7 @@
     <string name="overview_upgrade_message">Tap the menu at the top left to open the drawer and switch between your apps.</string>
     <string name="overview_upgrade_next">Next</string>
     <string name="overview_upgrade_sync_title">Your Android sync settings are unchanged</string>
-    <string name="overview_upgrade_sync">Check sync in the drawer. To return to the classic overview, open Settings › Android settings and turn off “Use web app as Android home”.</string>
+    <string name="overview_upgrade_sync">Check sync in the drawer. To return to the classic overview, open Settings › Experimental and turn off “Use web app as Android home”.</string>
     <string name="web_home_preference">Use web home (experimental)</string>
     <string name="web_home_preference_summary">Open this account’s web home from the launcher. Android sync and the sync overview remain available.</string>
     <string name="web_home_reset_sync_modes">Reset unreadable sync choices</string>

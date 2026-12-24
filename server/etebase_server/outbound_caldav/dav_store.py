@@ -4,7 +4,7 @@ import hmac
 import json
 from datetime import datetime
 
-from django.db import DatabaseError, transaction
+from django.db import DatabaseError
 from django.db.models import Count, F, Sum
 from django.utils import timezone
 
@@ -36,7 +36,11 @@ from .service import (
     native_revision,
     password_verifier,
     pending_usage,
+    principals,
     purge_bookings,
+    purge_on_read,
+    read_source_and_grant,
+    read_transaction,
     served_busy,
     source_specs,
     stage_transaction,
@@ -67,19 +71,19 @@ def authenticate(username, password, *, version=1):
         return None
     grant = (
         Grant.objects.filter(contract_version=version, username=username, pairing__isnull=True)
-        .only("salt", "verifier", "owner_id", "source_id").first()
+        .select_related("source").defer("busy").first()
     )
     # Do the same digest and comparison even for a missing principal.
     salt = bytes(grant.salt) if grant else bytes(32)
     verifier = bytes(grant.verifier) if grant else bytes(32)
     if not hmac.compare_digest(password_verifier(salt, password), verifier) or grant is None:
         return None
-    if hosted.plan(grant.owner_id) == "free":
+    if any(hosted.plan(pk) == "free" for pk in principals(grant)):
         return None
     if version == 2:
         try:
-            with transaction.atomic():
-                _, active = lock_source_and_grant(grant.pk, version=2)
+            with read_transaction():
+                _, active = read_source_and_grant(grant.pk, version=2)
                 return str(grant.pk) if active else None
         except ShareError as error:
             if retryable_access(error):
@@ -96,20 +100,20 @@ def snapshot(grantId):
         return None
     grant_id = grant_uuid(grantId)
     grant = Grant.objects.select_related("source").filter(pk=grant_id, contract_version=1).first()
-    if grant is None or hosted.plan(grant.owner_id) == "free":
+    if grant is None or any(hosted.plan(pk) == "free" for pk in principals(grant)):
         return None
     if grant.mode == "full":
         return full_snapshot(grant)
 
-    with transaction.atomic():
+    now = timezone.now()
+    purge_on_read(grant_id, now)
+    with read_transaction():
         try:
-            source, grant = lock_source_and_grant(grant_id)
+            source, grant = read_source_and_grant(grant_id)
         except ShareError:
             return None
         if source is None:
             return None
-        now = timezone.now()
-        purge_bookings(grant, now)
         tokens, token = grant_tokens(grant)
         is_fresh = fresh(grant, token, now)
         resources = []
@@ -356,14 +360,15 @@ def _stage(grant_id, collection, href, method, object_uid, ics, if_match, if_non
     href_digest = digest(href)
     fingerprint = digest(str(grant_id), method, href, object_uid, ics, if_match, if_none_match)
     size = len(json.dumps(ics, ensure_ascii=False).encode("utf-8")) if ics is not None else 0
-    owner_id = Grant.objects.filter(pk=grant_id).values_list("owner_id", flat=True).first()
-    if owner_id is None:
+    grant = Grant.objects.select_related("source").defer("busy").filter(pk=grant_id).first()
+    if grant is None:
         return {"status": 404}
-    access = hosted.plan(owner_id)
-    if access == "free":
+    plans = {pk: hosted.plan(pk) for pk in principals(grant)}
+    if "free" in plans.values():
         return {"status": 403}
     with stage_transaction():
-        hosted.locked(owner_id, access)
+        for pk, access in plans.items():
+            hosted.locked(pk, access)
         source, grant = lock_source_and_grant(grant_id)
         if not source:
             return {"status": 404}

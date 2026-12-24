@@ -133,7 +133,12 @@ sign_in() {
     $UI dump "$x"; ids="$($UI ids "$x")"
     if grep -qx sync_now <<<"$ids"; then log "$phase: dashboard reached"; shot "$phase-dashboard"; return 0; fi
     if grep -qx permission_allow_button <<<"$ids"; then $UI tap "$x" id:permission_allow_button; sleep 2; continue; fi
-    if grep -qx account_choice_sign_in <<<"$ids"; then $UI tap "$x" id:account_choice_sign_in; sleep 3; continue; fi
+    if grep -qx account_choice_sign_in <<<"$ids"; then
+      # The form with the server field is a separate button, below the fold here, where Sign in opens the web app.
+      adb shell input swipe 160 420 160 120 300; sleep 1; $UI dump "$x"
+      $UI tap "$x" id:account_choice_native >/dev/null 2>&1 || $UI tap "$x" id:account_choice_sign_in
+      sleep 3; continue
+    fi
     if grep -qx user_name <<<"$ids" && [ "$typed" = 0 ]; then
       $UI tap "$x" id:user_name; adb shell input text "$REPRO_USER"
       $UI tap "$x" id:login_password; adb shell input text "$REPRO_PASS"

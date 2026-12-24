@@ -11,7 +11,7 @@ export function AndroidLocaleProvider({ children }: { children: ReactNode }) {
   const [locale, setLocale] = useState(DEFAULT_LOCALE)
 
   useEffect(() => {
-    // WebAppActivity prepends this comment to local HTML, including restored pages.
+    // The Android web screens prepend this comment to local HTML, including restored pages.
     const marker = Array.from(document.childNodes).find(
       node => node.nodeType === Node.COMMENT_NODE && node.nodeValue?.startsWith(languageMarker),
     )

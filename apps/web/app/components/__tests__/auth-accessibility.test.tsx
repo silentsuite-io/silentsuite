@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, screen, waitFor } from '@testing-library/react'
+import { renderWithIntl } from '@/src/__tests__/render-with-intl'
 import AuthLayout from '../../(auth)/layout'
 import { Button } from '../../../../../packages/ui/src/components/button'
 
@@ -40,7 +41,7 @@ it.each(['light', 'dark'] as const)(
   'renders one main around the auth form in %s mode',
   async (theme) => {
     themeState.resolvedTheme = theme
-    const { container } = render(<AuthFixture />)
+    const { container } = renderWithIntl(<AuthFixture />)
     const main = screen.getByRole('main')
     expect(container.querySelectorAll('main')).toHaveLength(1)
     expect(main).toContainElement(screen.getByRole('form', { name: 'auth form' }))
@@ -52,7 +53,7 @@ it.each(['light', 'dark'] as const)(
 
 it('uses accessible default button colors and leaves other variants unchanged', () => {
   themeState.resolvedTheme = 'light'
-  render(<AuthFixture />)
+  renderWithIntl(<AuthFixture />)
   const submit = screen.getByRole('button', { name: 'Submit' })
   expect(submit).toHaveClass('bg-teal-700', 'hover:bg-teal-800')
   expect(submit.className).not.toMatch(/bg-teal-500|hover:bg-teal-600/)

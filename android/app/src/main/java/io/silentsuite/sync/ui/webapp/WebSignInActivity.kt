@@ -6,8 +6,10 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.MenuItem
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
 import android.webkit.WebChromeClient
@@ -16,6 +18,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.ProfileStore
@@ -24,6 +28,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import io.silentsuite.sync.BuildConfig
 import io.silentsuite.sync.ui.BaseActivity
+import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
 import io.silentsuite.sync.ui.setup.SessionHandoff
 import io.silentsuite.sync.ui.setup.WebSessionAdmission
 import kotlinx.coroutines.Dispatchers
@@ -51,17 +56,35 @@ class WebSignInActivity : BaseActivity() {
     @Volatile private var servedMarker: Pair<Long, String>? = null
     private var verifiedLoad = -1L
     private var resumed = false
+    // Leaving while the account is being created would strand it without its setup screen.
+    private val stayWhileAdmitting = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = Unit
+    }
     private var admitting = false
+        set(value) {
+            field = value
+            stayWhileAdmitting.isEnabled = value
+        }
+    private var pageLost = false
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         EngineHost.webActivityCreated()
+        // A recreated page has lost its sign-in. After process death the login screen may also restart
+        // without taking this result (Android's Add account), so the sign-in starts again from there.
+        if (savedInstanceState != null) return finish()
+        onBackPressedDispatcher.addCallback(this, stayWhileAdmitting)
         val bundle = WebCalendar.get().bundle()
         if (!entryAllowed() || bundle == null) return finish()
         deleteStaleProfiles()
         val name = PROFILE_PREFIX + UUID.randomUUID().toString().replace("-", "")
-        val view = WebView(this)
+        val view = try {
+            WebView(this)
+        } catch (_: RuntimeException) {
+            // The provider can go missing or fail between the check above and this call.
+            return failed()
+        }
         try {
             WebViewCompat.setProfile(view, name)
             WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(object : ServiceWorkerClient() {
@@ -76,7 +99,7 @@ class WebSignInActivity : BaseActivity() {
             }
         } catch (_: RuntimeException) {
             view.destroy()
-            return finish()
+            return failed()
         }
         profileName = name
         webView = view
@@ -92,6 +115,7 @@ class WebSignInActivity : BaseActivity() {
             saveFormData = false
         }
         val policy = WebAppRequestPolicy(bundle.origin, bundle.connectOrigins, EngineHost.visiblePaths(bundle))
+        val languageMarker = WebBundleResponses.languageMarker(this)
         view.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val load = if (request.isForMainFrame) loads.incrementAndGet() else null
@@ -102,7 +126,7 @@ class WebSignInActivity : BaseActivity() {
                         // A leading comment keeps the doctype and the hashed scripts unchanged.
                         val marker = "android-setup-${UUID.randomUUID()}"
                         servedMarker = load to marker
-                        SequenceInputStream("<!--$marker-->".byteInputStream(), stream)
+                        SequenceInputStream("$languageMarker<!--$marker-->".byteInputStream(), stream)
                     }
                     WebAppRequestPolicy.Request.NotFound -> WebBundleResponses.bundled(bundle, bundle.notFoundPath, 404, "Not Found")
                     WebAppRequestPolicy.Request.MethodNotAllowed -> WebBundleResponses.empty(405, "Method Not Allowed")
@@ -146,14 +170,24 @@ class WebSignInActivity : BaseActivity() {
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 handoff.cancel()
-                finish()
+                // An account being created still finishes and reports itself.
+                pageLost = true
+                // Behind another app, Android may only have reclaimed the page's memory.
+                if (!admitting) if (resumed) failed() else finish()
                 return true
             }
         }
         view.webChromeClient = WebChromeClient()
-        setContentView(view)
+        // The keyboard must not cover the password field; BaseActivity only pads for the system bars.
+        setContentView(FrameLayout(this).apply {
+            addView(view)
+            applySystemBarInsetsAsPadding(includeIme = true)
+        })
         view.loadUrl(bundle.originUrl + bundle.startPath)
     }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
+        (admitting && item.itemId == android.R.id.home) || super.onOptionsItemSelected(item)
 
     override fun onResume() {
         super.onResume()
@@ -206,9 +240,11 @@ class WebSignInActivity : BaseActivity() {
                             finish()
                         }
                         is WebSessionAdmission.Outcome.Rejected ->
-                            send(reply, JSONObject().put("outcome", "rejected").put("reason", outcome.reason))
+                            if (pageLost) failed()
+                            else send(reply, JSONObject().put("outcome", "rejected").put("reason", outcome.reason))
                         WebSessionAdmission.Outcome.Unknown -> {
                             send(reply, JSONObject().put("outcome", "unknown"))
+                            setResult(RESULT_UNKNOWN)
                             finish()
                         }
                     }
@@ -232,6 +268,11 @@ class WebSignInActivity : BaseActivity() {
         }
     }
 
+    private fun failed() {
+        setResult(RESULT_FAILED)
+        finish()
+    }
+
     override fun finish() {
         super.finish()
         val name = profileName ?: return
@@ -246,14 +287,27 @@ class WebSignInActivity : BaseActivity() {
     companion object {
         const val EXTRA_ACCOUNT = "account"
         const val EXTRA_CREATION_ID = "creationId"
+        /** The page cannot run on this device; the native form still can. */
+        const val RESULT_FAILED = android.app.Activity.RESULT_FIRST_USER
+        /** An account may exist; app start finishes or recovers it. */
+        const val RESULT_UNKNOWN = android.app.Activity.RESULT_FIRST_USER + 1
         private const val BRIDGE = "silentSuiteAndroidSetup"
         private const val PROFILE_PREFIX = "websignin-"
 
-        /** Debug builds only, until sign-out ends the shared session everywhere. */
-        fun entryAllowed(): Boolean =
-            BuildConfig.DEBUG && WebHomeBuildFlag.allowsEntry() &&
-                WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) &&
+        /** Tests choose the entry without depending on the device's WebView or the packaged bundle. */
+        @Volatile
+        internal var entryAllowedForTesting: Boolean? = null
+            set(value) {
+                check(BuildConfig.DEBUG)
+                field = value
+            }
+
+        /** False without the bundle or with a missing, broken or outdated WebView: the native form signs in then. */
+        fun entryAllowed(): Boolean = entryAllowedForTesting ?: runCatching {
+            // Password sign-in needs 256 MiB in the page, more than a 32-bit WebView can reliably allocate.
+            Build.SUPPORTED_64_BIT_ABIS.isNotEmpty() && WebHomeBuildFlag.allowsEntry() && WebCalendar.get().bundle() != null && WebCalendar.supportsProfiles() &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+        }.getOrDefault(false)
 
         fun newIntent(context: Context) = Intent(context, WebSignInActivity::class.java)
     }

@@ -277,14 +277,24 @@ def _hosted_saved(sender, instance, created, raw, **kwargs):
         hosted_saved(instance)
 
 
+def access_lost(member):
+    """The account lost admin rights: remove its shares and their readable copies."""
+    grants = Grant.objects.filter(owner_id=member.user_id)
+    if not grants.exists():
+        return
+    grants.filter(contract_version=2, grantsource__native_source_id=member.collection_id).delete()
+    if member.collection.owner_id != member.user_id:
+        from .control import access_lost as end_shares
+
+        end_shares(member.user_id, member.collection)
+
+
 def _membership_changed(sender, instance, signal, **kwargs):
     from etebase_server.django.models import AccessLevels
 
     if signal is models.signals.post_save and (kwargs.get("created") or instance.accessLevel == AccessLevels.ADMIN):
         return
-    Grant.objects.filter(
-        contract_version=2, owner_id=instance.user_id, grantsource__native_source_id=instance.collection_id
-    ).delete()
+    access_lost(instance)
 
 
 def _revision_saved(sender, instance, raw, **kwargs):

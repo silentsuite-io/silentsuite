@@ -2396,11 +2396,11 @@ async function readSubscription(
   return 'not-published'
 }
 
-type DesktopAuthIssue = 'notesKept' | 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'accountMismatch' | 'unlockRequired'
+type DesktopAuthIssue = 'notesKept' | 'unfinished' | 'billingUnavailable' | 'serverUnreachable' | 'offline' | 'accountMismatch' | 'unlockRequired'
 type AuthGet = () => AuthState
 type AuthSet = (partial: Partial<AuthState>) => void
 const OFFLINE_RECHECK_MS = 60_000
-type DesktopAttempt = { offline?: boolean; principal: DesktopPrincipal; rememberDevice: boolean; previous: DesktopAdmission | null }
+type DesktopAttempt = { offline?: boolean; restored?: boolean; principal: DesktopPrincipal; rememberDevice: boolean; previous: DesktopAdmission | null }
 type DesktopOperation = { signal: AbortSignal; owner: AccountBoundaryOwner; current: () => boolean }
 
 let desktopPending: DesktopAttempt | null = null
@@ -2536,9 +2536,11 @@ async function admitDesktopAttempt(
     }
     set({
       isLoading: false,
-      desktopAuthIssue: status.kind === 'unfinished' || status.kind === 'serverUnreachable'
-        ? status.kind
-        : 'billingUnavailable',
+      desktopAuthIssue: status.kind === 'serverUnreachable' && previous && attempt.restored && !isIOSStore
+        ? 'offline'
+        : status.kind === 'unfinished' || status.kind === 'serverUnreachable'
+          ? status.kind
+          : 'billingUnavailable',
     })
     return false
   }
@@ -2660,7 +2662,8 @@ function restoreDesktopSession(set: AuthSet) {
       rememberDevice: pending.rememberDevice,
     } : marker
     if (!expected) return false
-    set({ isLoading: true, error: null, desktopAuthIssue: null })
+    // A retry keeps the offline screen up, so the sign-in form does not flash.
+    set({ isLoading: true, error: null, desktopAuthIssue: useAuthStore.getState().desktopAuthIssue === 'offline' ? 'offline' : null })
     try {
       const restoreStored = !pending
       const savedSession = pending?.principal.savedSession ?? (marker?.rememberDevice
@@ -2697,11 +2700,14 @@ function restoreDesktopSession(set: AuthSet) {
           await clearIOSOfflineAccess(op.current)
           if (!op.current()) return false
         }
-        set({ isLoading: false, desktopAuthIssue: mismatch ? 'accountMismatch' : 'serverUnreachable' })
+        // No answer for a session admitted here before is not a sign-out.
+        const unanswered = principal === null && marker && !isIOSStore
+        set({ isLoading: false, desktopAuthIssue: mismatch ? 'accountMismatch' : unanswered ? 'offline' : 'serverUnreachable' })
         return false
       }
       return await admitDesktopAttempt({
         principal, rememberDevice: expected.rememberDevice, previous: marker, offline,
+        restored: restoreStored || pending?.restored,
       }, op, set, restoreStored)
     } catch {
       if (op.current()) set({ isLoading: false, desktopAuthIssue: 'serverUnreachable' })
@@ -3503,6 +3509,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         isLoading: false,
         ...tupleForIdentity(get().user, data.id),
       })
+      // The exchange answers without the subscription, and the startup read ran before this account signed in.
+      void get().fetchSubscription()
     } catch (err) {
       if (!stillAttempting()) return
       // The page may still show another account, which must not open this session or lend it its names.

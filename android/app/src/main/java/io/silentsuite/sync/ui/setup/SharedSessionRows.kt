@@ -3,7 +3,7 @@
 package io.silentsuite.sync.ui.setup
 
 /**
- * Rules for accounts created by the experimental web sign-in.
+ * Rules for accounts created by the web sign-in.
  *
  * Such a row holds the bundled web app's own server session: one token for web and Android.
  * The server renews it by extending its expiry without changing the key, so both copies stay

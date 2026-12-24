@@ -15,7 +15,11 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.silentsuite.sync.App
 import io.silentsuite.sync.R
+import io.silentsuite.sync.ui.webapp.WebCalendar
+import io.silentsuite.sync.ui.webapp.WebHomeGateOverride
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -46,6 +50,7 @@ class FirstRunSignInRuntimeTest {
                         activity,
                         activity.findViewById(requiredId(activity, "account_choice_scroll")),
                     )
+                    assertEquals(View.GONE, activity.findViewById<View>(R.id.account_choice_native).visibility)
                     LoginActivity.browserLauncherForTest = { _, _ -> throw ActivityNotFoundException() }
                     activity.findViewById<View>(requiredId(activity, "account_choice_create_account")).performClick()
                     activity.supportFragmentManager.executePendingTransactions()
@@ -730,6 +735,179 @@ class FirstRunSignInRuntimeTest {
         }
     }
 
+    @Test
+    fun allowedWebSignInIsTheDefaultAndKeepsTheNativeFormReachable() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val login = Intent(instrumentation.targetContext, LoginActivity::class.java)
+        val account = android.accounts.Account("web-sign-in@example.invalid", App.accountType)
+        val monitors = mutableListOf<android.app.Instrumentation.ActivityMonitor>()
+        // Blocking: a launch is counted and answered with [result], and nothing is shown.
+        fun block(name: String, result: android.app.Instrumentation.ActivityResult) =
+            instrumentation.addMonitor(name, result, true).also(monitors::add)
+        startScenario()
+        try {
+            // Whatever this device's WebView can do, each of these alone keeps the native form.
+            WebSignInActivity.entryAllowedForTesting = null
+            WebHomeGateOverride.forceOff = true
+            assertFalse("Build switch", WebSignInActivity.entryAllowed())
+            WebHomeGateOverride.forceOff = false
+            WebCalendar.webViewProviderOverride = false
+            assertFalse("Missing WebView", WebSignInActivity.entryAllowed())
+            WebCalendar.webViewProviderOverride = null
+
+            WebSignInActivity.entryAllowedForTesting = true
+            val results = mutableListOf<Bundle>()
+            var errors = 0
+            LoginActivity.controllerFactory = { _, _ ->
+                AuthenticatorResponseController(object : AuthenticatorResponseController.Delivery {
+                    override fun continued() = Unit
+                    override fun result(result: Bundle) { results += result }
+                    override fun error(code: Int, message: String) { errors++ }
+                }, null)
+            }
+            val cancelled = block(
+                WebSignInActivity::class.java.name,
+                android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null),
+            )
+            ActivityScenario.launch<LoginActivity>(login).use { scenario ->
+                scenario.recreate()
+                waitForViewLayout(scenario, "account_choice_native")
+                scenario.onActivity { activity ->
+                    val signIn = activity.findViewById<View>(R.id.account_choice_sign_in)
+                    signIn.performClick()
+                    signIn.performClick()
+                    assertEquals("A double tap opens one sign-in", 1, cancelled.hits)
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    assertVisibleDestination(activity, "AccountChoiceFragment")
+                    activity.findViewById<View>(R.id.account_choice_sign_in).performClick()
+                    assertEquals("A cancelled sign-in can be opened again", 2, cancelled.hits)
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    activity.findViewById<View>(R.id.account_choice_native).performClick()
+                    activity.supportFragmentManager.executePendingTransactions()
+                    assertVisibleDestination(activity, "LoginCredentialsFragment")
+                    assertEquals(2, cancelled.hits)
+                    assertEquals(0, errors)
+                }
+            }
+            assertTrue("Nothing was signed in", results.isEmpty())
+            instrumentation.removeMonitor(cancelled)
+
+            val failed = block(
+                WebSignInActivity::class.java.name,
+                android.app.Instrumentation.ActivityResult(WebSignInActivity.RESULT_FAILED, null),
+            )
+            ActivityScenario.launch<LoginActivity>(login).use { scenario ->
+                scenario.onActivity { it.findViewById<View>(R.id.account_choice_sign_in).performClick() }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    activity.supportFragmentManager.executePendingTransactions()
+                    assertVisibleDestination(activity, "LoginCredentialsFragment")
+                    assertEquals(1, failed.hits)
+                }
+            }
+            instrumentation.removeMonitor(failed)
+
+            errors = 0
+            val signedIn = block(
+                WebSignInActivity::class.java.name,
+                android.app.Instrumentation.ActivityResult(
+                    android.app.Activity.RESULT_OK,
+                    Intent().putExtra(WebSignInActivity.EXTRA_ACCOUNT, account.name)
+                        .putExtra(WebSignInActivity.EXTRA_CREATION_ID, UUID.randomUUID().toString()),
+                ),
+            )
+            val setup = block(
+                PostLoginSetupActivity::class.java.name,
+                android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null),
+            )
+            ActivityScenario.launch<LoginActivity>(login).use { scenario ->
+                var activity: LoginActivity? = null
+                scenario.onActivity {
+                    activity = it
+                    it.findViewById<View>(R.id.account_choice_sign_in).performClick()
+                }
+                instrumentation.waitForIdleSync()
+                finishAndAwaitDestroyed(instrumentation, requireNotNull(activity), "The signed-in login did not finish")
+            }
+            assertEquals(1, signedIn.hits)
+            assertEquals("The new account continues with setup", 1, setup.hits)
+            assertEquals(listOf(account.name), results.map { it.getString(AccountManager.KEY_ACCOUNT_NAME) })
+            assertEquals(0, errors)
+        } finally {
+            monitors.forEach(instrumentation::removeMonitor)
+            WebHomeGateOverride.forceOff = false
+            WebCalendar.webViewProviderOverride = null
+            finishScenario(null, passed = false)
+        }
+    }
+
+    @Test
+    fun signupReturnOpensTheWebSignInOnceWhereAllowed() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        startScenario()
+        WebSignInActivity.entryAllowedForTesting = true
+        installNoOpAuthenticatorDelivery()
+        val webSignIn = instrumentation.addMonitor(
+            WebSignInActivity::class.java.name,
+            android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null),
+            true,
+        )
+        fun deliver(activity: LoginActivity, token: String) = deliverNewIntent(
+            activity,
+            Intent(activity, LoginActivity::class.java).putExtra(LoginActivity.EXTRA_SIGNUP_CONTINUATION_TOKEN, token),
+        )
+        fun issue(activity: LoginActivity) =
+            requireNotNull(activity.issueSignupCallbackUri().getQueryParameter("continuation"))
+        fun assertHandled(activity: LoginActivity, token: String) {
+            assertFalse(activity.intent.hasExtra(LoginActivity.EXTRA_SIGNUP_CONTINUATION_TOKEN))
+            assertEquals(
+                SignupContinuationRegistry.ClaimResult.SAME_FLOW_HANDLED,
+                SignupContinuationRegistry.claim(token, callbackOwnerFlow(activity)),
+            )
+        }
+        try {
+            ActivityScenario.launch<LoginActivity>(
+                Intent(instrumentation.targetContext, LoginActivity::class.java),
+            ).use { scenario ->
+                lateinit var token: String
+                scenario.onActivity { activity ->
+                    val otherToken = SignupContinuationRegistry.issue("other-flow")
+                    deliver(activity, otherToken)
+                    assertEquals("Another flow's token opens nothing", 0, webSignIn.hits)
+                    assertTrue(SignupContinuationRegistry.isValid(otherToken))
+
+                    token = issue(activity)
+                    deliver(activity, token)
+                    assertEquals(1, webSignIn.hits)
+                    assertHandled(activity, token)
+                    assertVisibleDestination(activity, "AccountChoiceFragment")
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    deliver(activity, token)
+                    assertEquals("A replayed return opens nothing more", 1, webSignIn.hits)
+                    assertHandled(activity, token)
+                    assertVisibleDestination(activity, "AccountChoiceFragment")
+
+                    activity.findViewById<View>(R.id.account_choice_native).performClick()
+                    activity.supportFragmentManager.executePendingTransactions()
+                    val second = issue(activity)
+                    deliver(activity, second)
+                    assertHandled(activity, second)
+                    assertVisibleDestination(activity, "LoginCredentialsFragment")
+                    assertEquals("The open native form keeps the return", 1, webSignIn.hits)
+                }
+            }
+        } finally {
+            instrumentation.removeMonitor(webSignIn)
+            finishScenario(null, passed = false)
+        }
+    }
+
     private fun finishAndAwaitDestroyed(
         instrumentation: android.app.Instrumentation,
         activity: android.app.Activity,
@@ -745,9 +923,12 @@ class FirstRunSignInRuntimeTest {
 
     private fun startScenario() {
         assertTestStateEmpty()
+        // The device's WebView and the packaged bundle must not decide which sign-in a test gets.
+        WebSignInActivity.entryAllowedForTesting = false
     }
 
-    private fun finishScenario(helper: String, passed: Boolean) {
+    private fun finishScenario(helper: String?, passed: Boolean) {
+        WebSignInActivity.entryAllowedForTesting = null
         LoginActivity.controllerFactory = null
         LoginActivity.browserLauncherForTest = null
         SignupReturnActivity.foregroundExecutorForTest = null
@@ -756,7 +937,7 @@ class FirstRunSignInRuntimeTest {
         SignupContinuationRegistry.resetForTests()
         SetupSecretHolder.resetForTests()
         assertTestStateEmpty()
-        if (passed) recordScenario(helper)
+        if (passed && helper != null) recordScenario(helper)
     }
 
     private fun assertTestStateEmpty() {

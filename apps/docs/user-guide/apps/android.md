@@ -103,10 +103,9 @@ The SilentSuite Android app is a fork of the [EteSync Android app](https://githu
 ## Set Up
 
 1. Open the **SilentSuite** app.
-2. Tap the **+** button to add an account.
-3. The server URL is pre-configured to `https://server.silentsuite.io`. For self-hosted instances, tap **Advanced Settings** and enter your server URL (e.g. `https://sync.your-domain.com`).
-4. Enter your **username** (email) and **password**.
-5. Tap **Log in**.
+2. Tap **Sign in**, then enter your email and password.
+
+For a self-hosted server, tap **Own server or classic app** instead. Then tap **Use a custom server** and enter your server URL (e.g. `https://sync.your-domain.com`). If you don't see that button, tap **Sign in**.
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
@@ -136,13 +135,14 @@ web app in your browser.
 
 ### Web home
 
-New accounts created through the bundled web sign-in open the new overview.
+Hosted accounts you add with **Sign in** open the new overview. Accounts you add with
+**Own server or classic app** open the classic overview.
 After an update, if you already enabled the in-app screens and the app can
 restore your hosted account, you’ll see a short tour the first time you open
 the new overview. You can skip it. Your sync settings stay the same.
 
 If you already chose a home screen, the app keeps your choice. To return to
-the classic overview, open **Settings → Android settings** and turn off
+the classic overview, open **Settings → Experimental** and turn off
 **Use web app as Android home**. This also turns off web home reminders.
 To switch back from the classic overview, use **Settings → Experimental →
 Web home**. You may need to sign in separately.

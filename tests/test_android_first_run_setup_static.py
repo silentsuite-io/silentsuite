@@ -93,7 +93,7 @@ def test_login_flow_uses_choice_root_and_focused_credentials_destination():
     for view_id in (
         "account_choice_scroll", "account_choice_heading", "account_choice_privacy",
         "account_choice_calendar", "account_choice_contacts", "account_choice_tasks",
-        "account_choice_sign_in", "account_choice_create_account",
+        "account_choice_sign_in", "account_choice_create_account", "account_choice_native",
     ):
         assert f'android:id="@+id/{view_id}"' in choice
 
@@ -131,6 +131,7 @@ def test_approved_split_account_entry_copy_typography_and_secret_boundaries():
     approved = {
         "account_choice_title": "Sync privately with Android apps",
         "account_choice_sign_in": "Sign in",
+        "account_choice_native": "Own server or classic app",
         "account_choice_calendar": "Synced events appear in compatible calendar apps on this device.",
         "account_choice_contacts": "Synced contacts appear in compatible contacts apps on this device.",
         "account_choice_tasks": "Synced tasks appear in Tasks.org or OpenTasks when installed.",
@@ -148,7 +149,7 @@ def test_approved_split_account_entry_copy_typography_and_secret_boundaries():
     assert '<style name="TextAppearance.AppTheme.FirstRun.Body"' in styles
     assert '<item name="android:textSize">16sp</item>' in styles
     assert "Widget.Material3.TextInputLayout.OutlinedBox" in styles
-    assert choice.count("<com.google.android.material.button.MaterialButton") == 2
+    assert choice.count("<com.google.android.material.button.MaterialButton") == 3
     for view_id in ("account_choice_calendar", "account_choice_contacts", "account_choice_tasks"):
         outcome = choice.split(f'android:id="@+id/{view_id}"', 1)[1].split("/>", 1)[0]
         assert 'android:layout_height="wrap_content"' in outcome
@@ -162,6 +163,7 @@ def test_approved_split_account_entry_copy_typography_and_secret_boundaries():
     assert 'android:id="@+id/create_account"' not in credentials
     assert 'android:fontFamily="monospace"' not in credentials
     assert "requestSignIn" in choice_fragment
+    assert "requestNativeSignIn" in choice_fragment
     assert "requestHostedSignup" in choice_fragment
     assert "issueSignupCallbackUri" not in credentials_fragment
     assert "Intent(Intent.ACTION_VIEW, signupUri)" not in credentials_fragment

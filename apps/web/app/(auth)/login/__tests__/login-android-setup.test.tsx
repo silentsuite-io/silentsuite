@@ -60,6 +60,15 @@ describe('Android sign-in screen', () => {
     expect(screen.queryByRole('checkbox', { name: 'Keep me signed in on this device' })).not.toBeInTheDocument()
   })
 
+  it('offers neither another server nor a sign-up link: Android accepts hosted sessions only', async () => {
+    bridge.present = true
+    renderWithIntl(<LoginPage />)
+    await screen.findByText('This device stays signed in.')
+    expect(screen.queryByText('Advanced Settings')).not.toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('https://sync.example.com')).not.toBeInTheDocument()
+    expect(screen.queryByText('Sign up')).not.toBeInTheDocument()
+  })
+
   it('keeps the remember choice in the ordinary bundle login', () => {
     renderWithIntl(<LoginPage />)
     expect(screen.getByRole('checkbox', { name: 'Keep me signed in on this device' })).toBeInTheDocument()

@@ -24,6 +24,8 @@ sudo dnf install evolution-etesync
 
 ### Debian / Ubuntu
 
+Packages are built for Ubuntu 24.04 and earlier. On newer releases, such as 26.04, use the [DAV bridge](#alternative-via-dav-bridge).
+
 Add the OBS repository for `home:fawz:libetebase` and install:
 
 ```bash

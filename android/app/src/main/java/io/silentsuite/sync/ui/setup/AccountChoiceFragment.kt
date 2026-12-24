@@ -13,13 +13,16 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.applySystemBarInsetsAsPadding
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 
 /** Presentation-only first destination for account entry. */
 class AccountChoiceFragment : Fragment() {
     private var signupButton: View? = null
+    private var nativeButton: View? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -33,6 +36,10 @@ class AccountChoiceFragment : Fragment() {
         view.findViewById<View>(R.id.account_choice_sign_in).setOnClickListener {
             (activity as? LoginActivity)?.takeIf { it.isAccountEntryAdmissionPublished() }?.requestSignIn()
         }
+        nativeButton = view.findViewById(R.id.account_choice_native)
+        nativeButton?.setOnClickListener {
+            (activity as? LoginActivity)?.takeIf { it.isAccountEntryAdmissionPublished() }?.requestNativeSignIn()
+        }
         signupButton = view.findViewById(R.id.account_choice_create_account)
         signupButton?.setOnClickListener { button ->
             val host = (activity as? LoginActivity)?.takeIf { it.isAccountEntryAdmissionPublished() }
@@ -43,6 +50,8 @@ class AccountChoiceFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        // Where the web sign-in cannot run, Sign in itself opens the native form.
+        nativeButton?.isVisible = WebSignInActivity.entryAllowed()
         refreshHostedSignupAdmission()
     }
 
@@ -54,6 +63,7 @@ class AccountChoiceFragment : Fragment() {
 
     override fun onDestroyView() {
         signupButton = null
+        nativeButton = null
         super.onDestroyView()
     }
 

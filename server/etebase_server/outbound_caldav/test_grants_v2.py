@@ -16,9 +16,9 @@ from etebase_server.hosted_caldav import config as hosted_config, keys
 from etebase_server.hosted_caldav.models import Source
 from etebase_server.hosted_caldav.test_races import race
 
-from . import config, dav_store, grants_v2, service, test_persistence as legacy
+from . import config, control, dav_store, dav_v2_store, grants_v2, service, test_persistence as legacy
 from .models import DavMapping, DavReceipt, Grant, GrantSource, Journal, Reservation
-from .test_persistence import BASE, User, owner as owner, sharing as sharing
+from .test_persistence import BASE, User, admin as admin, owner as owner, sharing as sharing
 
 pytestmark = pytest.mark.django_db(transaction=True)
 ROOT = BASE + "/grants-v2"
@@ -271,6 +271,48 @@ def test_masked_reservations_in_both_directions(sharing, owner, hosted):
     hold.refresh_from_db()
     assert hold.grant_id is None and hold.provider_id is None and hold.uncertain
     assert second in service.held_bookings(user.pk, [source.uid], now)
+
+
+def test_other_admins_v2_share_affects_only_the_calendar_it_changes(sharing, owner, admin, hosted):
+    user, source, headers = owner
+    now = timezone.now().replace(microsecond=0)
+    old = legacy.publish(sharing, legacy.add_scheduler(sharing, owner), headers, busy=[], **legacy.year_window(now))
+    private = _add_collection(admin[0])
+    booking = activate(sharing, admin[2], create(sharing, admin[2], selection(private, source, destination=0))["grant"])
+    scope = service.resolve_scope(booking)
+    span = legacy.slot(now, 1)
+    hold = Reservation.objects.create(owner=admin[0], grant=booking, scope=list(scope.keys), start=span[0], end=span[1])
+    # A booking in the admin's private calendar neither shows nor blocks here.
+    assert legacy.served(old["id"]) == []
+    control.stale_covering(booking)
+    assert dav_store.snapshot(old["id"])["fresh"]
+    assert service.held_bookings(admin[0].pk, [source.uid], now) == [span]
+    # One that lands in the shared calendar does.
+    Reservation.objects.filter(pk=hold.pk).update(scope=[["native", source.uid]])
+    assert legacy.served(old["id"]) == [legacy.as_wire(span)]
+
+    Reservation.objects.all().delete()
+
+    full = activate(sharing, admin[2], create(sharing, admin[2], selection(private, source))["grant"])
+    scope = service.resolve_scope(full)
+    grants_v2.stamp(full, scope, now)
+    names = {key[1]: dav_v2_store.collection_name("events", i, 2) for i, key in enumerate(scope.keys)}
+
+    def write(calendar, name):
+        body = legacy.ics(*(value.strftime(legacy.DATE) for value in span), uid=name)
+        result = dav_v2_store.stage(str(full.pk), names[calendar.uid], f"{name}.ics", "PUT", name, body, None, "*")
+        assert result["status"] == 201
+
+    # A recipient's change in the private calendar, and its confirmation, leave this share alone.
+    write(private, "private")
+    control.stale_covering(full)
+    assert dav_store.snapshot(old["id"])["fresh"]
+    Grant.objects.filter(pk=full.pk).update(expected_count=3)  # A scope that no longer resolves.
+    assert dav_store.snapshot(old["id"])["fresh"]
+    Grant.objects.filter(pk=full.pk).update(expected_count=2)
+    # A change in the shared calendar stops it until it is settled.
+    write(source, "shared")
+    assert not dav_store.snapshot(old["id"])["fresh"]
 
 
 def test_pending_mapping_survives_token_change_and_blocks_scheduler(sharing, owner, hosted):

@@ -10,6 +10,7 @@ import io.silentsuite.sync.App
 import io.silentsuite.sync.AccountSettings
 import io.silentsuite.sync.R
 import io.silentsuite.sync.ui.ActiveAccountManager
+import io.silentsuite.sync.ui.webapp.WebSignInActivity
 import io.silentsuite.sync.utils.AndroidCompat
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -53,6 +54,8 @@ class AuthenticatorLifecycleRuntimeTest {
         }
         val delivery = Fake()
         LoginActivity.controllerFactory = { _, _ -> AuthenticatorResponseController(delivery, null) }
+        // Sign in opens the native form here, also where this device could run the web sign-in.
+        WebSignInActivity.entryAllowedForTesting = false
         try {
             val instrumentation = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
             val targetContext = instrumentation.targetContext
@@ -166,7 +169,7 @@ class AuthenticatorLifecycleRuntimeTest {
             existingGenerationRoutesToSettingsResolution(injectUnexpectedFailure = false)
             existingGenerationRoutesToSettingsResolution(injectUnexpectedFailure = true)
             assertEquals(0, delivery.results)
-        } finally { LoginActivity.controllerFactory = null }
+        } finally { LoginActivity.controllerFactory = null; WebSignInActivity.entryAllowedForTesting = null }
     }
 
     private fun creatorGenerationReplacementRoutesToSettingsResolution() {

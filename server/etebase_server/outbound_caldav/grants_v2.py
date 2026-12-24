@@ -420,13 +420,16 @@ def confirm(owner_id, grant_id, work_id, request):
         return result
 
 
-def purge_ended(grant, now):
+def ended_mappings(grant, now):
     if grant.mode != "scheduler":
-        return
-    expired = DavMapping.objects.filter(grant=grant, booking_end__lte=now - timedelta(days=1)).exclude(
+        return DavMapping.objects.none()
+    return DavMapping.objects.filter(grant=grant, booking_end__lte=now - timedelta(days=1)).exclude(
         href_digest__in=Journal.objects.filter(grant=grant).values("href_digest")
     ).exclude(reservation__uncertain=True)
-    ids = list(expired.values_list("pk", flat=True))
+
+
+def purge_ended(grant, now):
+    ids = list(ended_mappings(grant, now).values_list("pk", flat=True))
     if ids:
         Reservation.objects.filter(mapping_id__in=ids).delete()
         DavMapping.objects.filter(pk__in=ids).delete()

@@ -59,8 +59,11 @@ class SystemSyncPolicyRuntimeTest {
         val choices = mapOf(Type.CALENDAR to Mode.WEB_ONLY, Type.CONTACTS to Mode.ANDROID_ONLY, Type.TASKS to Mode.BOTH)
         assertEquals(Result.APPLIED, policy.saveSetupModes(account, generation, choices))
         assertEquals(Result.APPLIED, policy.saveSetupModes(account, generation, choices))
-        awaitSystemSync("the three setup choices to finish configuring Android") {
-            PostLoginSyncConfigurator.configure(context, account)
+        assertTrue("setup does not wait for Android to finish the change", PostLoginSyncConfigurator.configure(context, account))
+        // Tasks keeps waiting on a device without a tasks app.
+        awaitSystemSync("the calendar and contacts choices to finish configuring Android") {
+            policy.reconcile(account, generation, Type.CALENDAR) == Result.APPLIED &&
+                policy.reconcile(account, generation, Type.CONTACTS) == Result.APPLIED
         }
         val snapshot = requireNotNull(SystemSyncPolicy(context).read(account, generation))
         assertEquals(3600L, snapshot.interval)
@@ -95,6 +98,46 @@ class SystemSyncPolicyRuntimeTest {
         assertEquals(0, ContentResolver.getIsSyncable(account, CalendarContract.AUTHORITY))
         assertFalse(ContentResolver.getSyncAutomatically(account, CalendarContract.AUTHORITY))
         assertTrue(ContentResolver.getPeriodicSyncs(account, CalendarContract.AUTHORITY).isEmpty())
+
+        assertTrue(AccountSettings.writeVerified(manager, account, SystemSyncPolicy.KEY, "invalid-mode-record"))
+        assertFalse("an unreadable choice is a setup failure", PostLoginSyncConfigurator.configure(context, account))
+    }
+
+    @Test fun setupGoesOnWhileAndroidStillRegistersSchedulesAndDropsTasksWork() = withAccount { account ->
+        val calendar = CalendarContract.AUTHORITY
+        val tasks = TaskProvider.TASK_PROVIDERS.map { it.authority }
+        assertTrue(AccountSettings.writeSetupState(manager, account, PostLoginSetupState.ACCOUNT_CREATED))
+        ContentResolver.setMasterSyncAutomatically(true)
+        // Android registers a periodic sync after addPeriodicSync returned, and it can still report
+        // work for a Tasks authority that was just turned off.
+        val busy = SystemSyncPolicy(context,
+            isSyncPending = { row, authority -> authority in tasks || ContentResolver.isSyncPending(row, authority) },
+            periodicSyncs = { _, _ -> emptyList() },
+        )
+        assertEquals(Result.APPLIED, busy.saveSetupModes(account, generation, mapOf(
+            Type.CALENDAR to Mode.ANDROID_ONLY, Type.CONTACTS to Mode.ANDROID_ONLY, Type.TASKS to Mode.WEB_ONLY)))
+
+        assertEquals(true, busy.configureSetup(account))
+
+        val types = requireNotNull(busy.read(account, generation)).types
+        for (type in listOf(Type.CALENDAR, Type.CONTACTS)) {
+            assertFalse("$type", types.getValue(type).waiting)
+            assertTrue("$type", types.getValue(type).automatic)
+        }
+        // Setup requests the first sync right after this step; an unfinished enable would refuse it.
+        assertTrue(busy.allowsRequest(account, calendar, userInitiated = false))
+        assertTrue(types.getValue(Type.TASKS).waiting)
+        for (authority in tasks) {
+            assertEquals(0, ContentResolver.getIsSyncable(account, authority))
+            assertFalse(ContentResolver.getSyncAutomatically(account, authority))
+            assertFalse(busy.allowsRequest(account, authority, userInitiated = true))
+        }
+
+        awaitSystemSync("the schedules and the Tasks pause to settle") {
+            policy.reconcile(account, generation) == Result.APPLIED &&
+                requireNotNull(policy.read(account, generation)).types.values.none { it.waiting } &&
+                ContentResolver.getPeriodicSyncs(account, calendar).any { it.period == 3600L }
+        }
     }
 
     @Test fun widgetSelectionsNeverFallBackToAnotherOptedInAccount() {

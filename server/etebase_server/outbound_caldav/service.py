@@ -8,7 +8,7 @@ from datetime import timedelta
 from functools import wraps
 from uuid import UUID
 
-from django.db import connections, transaction
+from django.db import DatabaseError, connections, transaction
 from django.db.models import Count, Exists, F, Max, OuterRef, Q, Subquery, Sum, Value
 from django.db.models.functions import Coalesce, Greatest
 from django.utils import timezone
@@ -112,16 +112,63 @@ def stage_transaction():
         yield
 
 
+@contextmanager
+def read_transaction():
+    """One consistent view of the database without row locks.
+
+    Recipients may read many times at once. Taking the owner's lock for each read
+    made parallel reads, and reads during a publish, fail on lock_timeout.
+    """
+    with transaction.atomic():
+        db = connections["default"]
+        if db.vendor == "postgresql":
+            with db.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        yield
+
+
 def live_sources(owner_id):
+    """Collections this account may share: its own, and any it administers."""
     membership = native.CollectionMember.objects.filter(
+        Q(accessLevel=native.AccessLevels.ADMIN)
+        | Q(accessLevel=native.AccessLevels.READ_WRITE, collection__owner_id=owner_id),
         collection_id=OuterRef("pk"),
         user_id=owner_id,
-        accessLevel__in=(native.AccessLevels.ADMIN, native.AccessLevels.READ_WRITE),
+        user__is_active=True,
     )
     root = native.CollectionItemRevision.objects.filter(item_id=OuterRef("main_item_id"), current=True, deleted=False)
     return native.Collection.objects.filter(
-        Exists(membership), Exists(root), owner_id=owner_id, owner__is_active=True, main_item__collection_id=F("pk")
+        Exists(membership), Exists(root), owner__is_active=True, main_item__collection_id=F("pk")
     )
+
+
+def collection_owners(owner_id, uids):
+    """Other accounts owning these collections. Like native access, a share depends on their plan too."""
+    return set(
+        live_sources(owner_id).filter(uid__in=uids).exclude(owner_id=owner_id).values_list("owner_id", flat=True)
+    )
+
+
+def principals(grant):
+    """Every account whose plan the share depends on, in lock order."""
+    if grant.contract_version == 1:
+        uids = [value for value, _ in source_specs(grant)]
+    else:
+        uids = GrantSource.objects.filter(grant=grant, native_source__isnull=False).values("native_source__uid")
+    return sorted({grant.owner_id} | collection_owners(grant.owner_id, uids))
+
+
+def sharers(owner_id, keys):
+    """Accounts whose shares can cover these calendars: the share's owner and every calendar admin.
+
+    Rows of another account's covering share need no owner lock: lock_grants takes
+    every covered collection first, so holding the collection already excludes it.
+    """
+    admins = native.CollectionMember.objects.filter(
+        collection__uid__in=[value for origin, value in keys or () if origin == "native"],
+        accessLevel=native.AccessLevels.ADMIN,
+    )
+    return Q(owner_id=owner_id) | Q(owner_id__in=admins.values("user_id"))
 
 
 def grant_reference(grant_id, *, owner_id=None, version=1):
@@ -162,8 +209,10 @@ def lock_grants(owner_id, *, native_uids=(), hosted_ids=()):
         uids.update(busy)
         uids.update(row["uid"] for row in extra)
     list(Source.objects.select_for_update().filter(owner_id=owner_id, pk__in=hosted).order_by("pk"))
+    # Only the account's own collections, so a guessed uid can never lock another one.
+    member = native.CollectionMember.objects.filter(collection_id=OuterRef("pk"), user_id=owner_id)
     list(native.Collection.objects.select_for_update().filter(
-        Q(pk__in=native_ids) | Q(uid__in=uids), owner_id=owner_id
+        Q(pk__in=native_ids) | Q(uid__in=uids), Q(owner_id=owner_id) | Exists(member)
     ).order_by("pk"))
     locked = list(grants.select_for_update().order_by("pk"))
     list(bindings.select_for_update(of=("self",)).order_by("pk"))
@@ -182,11 +231,23 @@ def lock_source_and_grant(grant_id, *, owner_id=None, version=1):
     grant = next((g for g in grants if g.pk == uid(grant_id) and g.contract_version == version), None)
     if grant is None:
         raise missing()
-    if version == 2:
+    return _open(owner, grant), grant
+
+
+def read_source_and_grant(grant_id, *, version=1):
+    """The same as lock_source_and_grant for a reader inside read_transaction."""
+    grant = Grant.objects.select_related("owner", "source").filter(pk=grant_id, contract_version=version).first()
+    if grant is None:
+        raise missing()
+    return _open(grant.owner, grant), grant
+
+
+def _open(owner, grant):
+    if grant.contract_version == 2:
         if not owner.is_active or not grant.active or not config.v2_enabled():
             raise missing()
-        return resolve_scope(grant).sources[0], grant
-    return live_sources(owner.pk).filter(pk=grant.source_id).first(), grant
+        return resolve_scope(grant).sources[0]
+    return live_sources(owner.pk).filter(pk=grant.source_id).first()
 
 
 @dataclass(frozen=True)
@@ -214,11 +275,20 @@ def blocked_by_journal(grant):
         return False
     # A full proposal may change an event time even though the encrypted
     # collection has not advanced yet. No scheduler may republish over it.
-    pending = Journal.objects.filter(grant__owner_id=grant.owner_id, grant__mode="full")
+    pending = Journal.objects.filter(grant__mode="full")
     if not pending.exists():
         return False
     selected = set(resolve_scope(grant).keys)
+    pending = pending.filter(grant__in=Grant.objects.filter(sharers(grant.owner_id, selected)))
     for entry in pending.select_related("grant"):
+        if entry.grant.owner_id != grant.owner_id:
+            # Another admin's broken share must not stop this one, so read only the changed calendar.
+            if entry.grant.grantsource_set.filter(
+                ordinal=entry.source_index,
+                native_source__uid__in=[value for origin, value in selected if origin == "native"],
+            ).exists():
+                return True
+            continue
         try:
             scope = resolve_scope(entry.grant)
             if scope.keys[entry.source_index] in selected:
@@ -515,12 +585,11 @@ def copy_changes(rows):
 
 
 def held_bookings(owner_id, source_uids, now, exclude=None):
-    """Live server-held bookings of any of the owner's scheduler shares landing in these calendars."""
+    """Live server-held bookings of any admin's scheduler share landing in these calendars."""
     keys = {("native", value) if isinstance(value, str) else tuple(value) for value in source_uids}
     native_uids = [value for origin, value in keys if origin == "native"]
     rows = list(
         Resource.objects.filter(
-            grant__owner_id=owner_id,
             grant__contract_version=1,
             grant__mode="scheduler",
             grant__access_level="read_write",
@@ -537,7 +606,7 @@ def held_bookings(owner_id, source_uids, now, exclude=None):
     # then the source of busy time. Any other booking stays busy, even if its copy
     # was refused, so a refused copy cannot reopen an accepted slot.
     intervals = [(start, end) for pk, _, _, _, _, start, end in rows if pk not in changed]
-    holds = Reservation.objects.filter(owner_id=owner_id, end__gt=now)
+    holds = Reservation.objects.filter(sharers(owner_id, keys), end__gt=now)
     if exclude is not None:
         holds = holds.exclude(mapping_id=exclude)
     for hold in holds:
@@ -546,7 +615,9 @@ def held_bookings(owner_id, source_uids, now, exclude=None):
             or not isinstance(key[1], str) for key in hold.scope
         ):
             raise ShareError(503, "unavailable", retry=1)
-        if keys.intersection(map(tuple, hold.scope)):
+        # A booking lands in the first calendar. Another admin's other calendars stay private to them.
+        scope = hold.scope if hold.owner_id == owner_id else hold.scope[:1]
+        if keys.intersection(map(tuple, scope)):
             intervals.append((hold.start, hold.end))
     return intervals
 
@@ -562,14 +633,49 @@ def served_busy(grant, source_uids, now):
     return merge_busy(grant, published, held_bookings(grant.owner_id, source_uids, now), now)
 
 
+def purge_on_read(grant_id, now, *, version=1):
+    """Purge before a read, locking only when there is something to purge."""
+    grant = Grant.objects.select_related("source").filter(pk=grant_id, contract_version=version).first()
+    if grant is None or not purgeable(grant, now):
+        return
+    try:
+        with transaction.atomic():
+            _, grant = lock_source_and_grant(grant_id, version=version)
+            purge_bookings(grant, now)
+    except (ShareError, DatabaseError):
+        # Only retention: a busy or unavailable share is purged by a later read.
+        pass
+
+
+def purgeable(grant, now):
+    if grant.contract_version == 2:
+        from .grants_v2 import ended_mappings
+
+        return ended_mappings(grant, now).exists()
+    return any(purgeable_bookings(grant, now))
+
+
 def purge_bookings(grant, now):
     """Lazily drop readable booking copies that are no longer needed. Caller holds the grant lock."""
     if grant.contract_version == 2:
         from .grants_v2 import purge_ended
 
         return purge_ended(grant, now)
+    gone, edited = purgeable_bookings(grant, now)
+    rows = Resource.objects.filter(grant=grant)
+    # Write only when there is something to change: DAV reads call this, and on
+    # SQLite even a DELETE that matches nothing takes the database write lock,
+    # which would refuse a recipient's concurrent booking write.
+    if gone:
+        rows.filter(pk__in=gone).delete()
+    if edited:
+        rows.filter(pk__in=edited).update(detached=True)
+
+
+def purgeable_bookings(grant, now):
+    """(copies to delete, copies the owner edited) of a v1 share."""
     if grant.mode != "scheduler" or grant.access_level == "read_only":
-        return
+        return [], []
     rows = Resource.objects.filter(grant=grant)
     ended = Q(version=F("copied_version"), booking_end__lt=now - timedelta(days=1)) | Q(
         Q(booking_end__lte=now) | Q(cancelled=True), detached=True
@@ -581,14 +687,7 @@ def purge_bookings(grant, now):
         )
     )
     gone += [pk for pk, change in changed.items() if change == "deleted"]
-    edited = [pk for pk, change in changed.items() if change == "edited"]
-    # Write only when there is something to change: DAV reads call this, and on
-    # SQLite even a DELETE that matches nothing takes the database write lock,
-    # which would refuse a recipient's concurrent booking write.
-    if gone:
-        rows.filter(pk__in=gone).delete()
-    if edited:
-        rows.filter(pk__in=edited).update(detached=True)
+    return gone, [pk for pk, change in changed.items() if change == "edited"]
 
 
 def booking_allowed(grant, proposed, previous: Resource | None, occupied):

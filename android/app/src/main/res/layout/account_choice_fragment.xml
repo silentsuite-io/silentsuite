@@ -105,5 +105,15 @@
             android:layout_marginTop="@dimen/spacing_12"
             android:minHeight="48dp"
             android:text="@string/login_signup_action" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/account_choice_native"
+            style="@style/Widget.AppTheme.Material3.Button.Text"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/spacing_4"
+            android:minHeight="48dp"
+            android:text="@string/account_choice_native"
+            android:visibility="gone" />
     </LinearLayout>
 </ScrollView>
