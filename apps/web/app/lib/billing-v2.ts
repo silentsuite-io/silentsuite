@@ -221,13 +221,6 @@ function requireAbsoluteHttpUrl(value: string): string {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Billing return URL must be an absolute HTTP(S) URL')
   return url.toString()
 }
-export function buildSameOriginReturnUrl(path: string, origin: string): string {
-  if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Billing return URL must be a root-relative same-origin path')
-  const base = requireAbsoluteHttpUrl(origin)
-  const url = new URL(path, base)
-  if (url.origin !== new URL(base).origin) throw new Error('Billing return URL must be same-origin')
-  return url.toString()
-}
 function sameProviders(value: unknown, expected: AnnualProvider[]): value is AnnualProvider[] {
   return Array.isArray(value) && value.length === expected.length && value.every((provider, index) => provider === expected[index])
 }
