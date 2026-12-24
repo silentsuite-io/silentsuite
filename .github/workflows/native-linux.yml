@@ -5,12 +5,16 @@ on:
     paths:
       - native/linux/**
       - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-linux.yml
   push:
     branches: [main]
     paths:
       - native/linux/**
       - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
       - .github/workflows/native-linux.yml
 
 permissions:
@@ -44,6 +48,8 @@ jobs:
             libgtk-4-dev libadwaita-1-dev adwaita-icon-theme \
             xvfb xauth dbus xdotool imagemagick \
             fonts-cantarell fonts-noto-cjk fonts-noto-color-emoji
+      - name: Check out and patch etebase-rs
+        run: ../core/scripts/prepare-etebase.sh
       - name: Build
         run: cargo build --locked
       - name: Take a screenshot

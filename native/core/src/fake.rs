@@ -286,6 +286,20 @@ impl FakeAccount {
         Ok(SaveResult::Saved)
     }
 
+    pub(crate) fn unconfirmed_saves(&self) -> Vec<UnconfirmedSave> {
+        let title = |(id, event): &Pending| {
+            let event = event.as_ref().or_else(|| self.events.get(id));
+            event.map_or_else(String::new, |event| event.draft.title.clone())
+        };
+        self.unconfirmed
+            .iter()
+            .map(|(save_id, pending)| UnconfirmedSave {
+                save_id: save_id.clone(),
+                title: title(pending),
+            })
+            .collect()
+    }
+
     fn open(&mut self, session: SessionState) -> Result<()> {
         self.session = session;
         self.fill()

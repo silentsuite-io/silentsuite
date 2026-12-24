@@ -166,6 +166,7 @@ pub enum SessionState {
     Ended {
         username: String,
         server_url: String,
+        hosted: bool,
     },
 }
 
@@ -202,10 +203,18 @@ pub enum SaveResult {
         detail: String,
     },
     /// The change was sent and no answer came, so it may be saved. Do not save again: that could
-    /// make a second event. Pass `save_id` to `retry_save`.
+    /// make a second event. Pass `save_id` to `retry_save`. The core keeps the change if the editor
+    /// is closed, see `CoreClient::unconfirmed_saves`.
     Unconfirmed {
         save_id: String,
     },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct UnconfirmedSave {
+    pub save_id: String,
+    /// Of the event that was changed or deleted.
+    pub title: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -221,7 +230,8 @@ pub enum SyncPhase {
 pub struct SyncStatus {
     pub phase: SyncPhase,
     pub last_synced: Option<SystemTime>,
-    /// Changes made on this device that the server has not confirmed.
+    /// Changes made on this device that the server has not confirmed, as many as
+    /// `unconfirmed_saves` returns.
     pub waiting_changes: i32,
 }
 
@@ -245,6 +255,10 @@ pub enum CoreError {
     WrongTwoFactorCode,
     /// There is no sign-in waiting for a code, or it waited too long. Start again with `sign_in`.
     NoSignInWaiting,
+    /// The server takes no more attempts for now. It does not always say for how long.
+    TooManyAttempts {
+        retry_after_seconds: Option<u32>,
+    },
     /// Not an address the app may connect to. Only HTTPS servers are accepted.
     InvalidServer {
         detail: String,

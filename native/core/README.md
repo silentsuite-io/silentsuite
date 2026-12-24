@@ -45,4 +45,4 @@ The namespace is `SilentSuite.Core` and the class is `CoreClient`.
 ## Etebase
 
 `scripts/prepare-etebase.sh` puts etebase-rs in `vendor/`, at the revision and with the patches the
-Android app uses. etebase-rs is LGPL-2.1-only; its notices stay in that copy.
+Android app uses. Run it once before the first `cargo` command. etebase-rs is LGPL-2.1-only; its notices stay in that copy.
