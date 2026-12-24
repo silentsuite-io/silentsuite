@@ -737,11 +737,10 @@ impl Editor {
         self.form.borrow().as_ref().map(EventForm::draft)
     }
 
-    /// Says so if the rule has no day to repeat on.
-    fn is_refused(&self) -> bool {
-        let form = self.form.borrow();
-        let is_refused = form.as_ref().is_some_and(EventForm::repeats_never);
-        drop(form);
+    /// Says so if the user chose a last day before the start. `old` is the rule the event has.
+    fn is_refused(&self, old: Option<&RepeatRule>) -> bool {
+        let form = self.form.borrow().clone();
+        let is_refused = form.is_some_and(|form| form.ends_too_early(old));
         if is_refused {
             let text = "The last day is before the start.".to_owned();
             self.problem.replace(Some(Problem::Other(text)));
@@ -754,7 +753,7 @@ impl Editor {
         let Some(draft) = self.draft() else { return };
         let client = self.client.clone();
         let Some(details) = self.details.borrow().clone() else {
-            if self.is_refused() {
+            if self.is_refused(None) {
                 return;
             }
             return self
@@ -766,7 +765,7 @@ impl Editor {
             self.close();
             return;
         }
-        if details.draft.repeat != draft.repeat && self.is_refused() {
+        if self.is_refused(Some(&details.draft.repeat)) {
             return;
         }
         let mut scope = EditScope::AllOccurrences;

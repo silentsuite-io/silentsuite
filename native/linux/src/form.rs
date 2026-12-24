@@ -195,11 +195,16 @@ impl EventForm {
         self.all_day = all_day;
     }
 
-    /// Whether the last day it repeats on is before the day it starts on.
-    pub fn repeats_never(&self) -> bool {
-        matches!(self.repeat, Repeat::Every(_))
-            && self.ending == Ending::OnDate
-            && self.last_day.div_euclid(DAY) < self.start.div_euclid(DAY)
+    /// Whether the user chose a last day before the day it starts on. `old` is the rule it had. One
+    /// that the user left alone is fine: it moves with the series, and an event that was moved on
+    /// its own can be after it.
+    pub fn ends_too_early(&self, old: Option<&RepeatRule>) -> bool {
+        let RepeatRule::Every { ends, .. } = self.draft().repeat else {
+            return false;
+        };
+        let is_old = matches!(old, Some(RepeatRule::Every { ends: old, .. }) if *old == ends);
+        let is_early = self.last_day.div_euclid(DAY) < self.start.div_euclid(DAY);
+        matches!(ends, RepeatEnd::OnDate { .. }) && is_early && !is_old
     }
 
     /// Without any weekday the event repeats on the one it starts on.
@@ -328,11 +333,17 @@ mod tests {
         form.repeat = Repeat::Every(RepeatFrequency::Daily);
         form.ending = Ending::OnDate;
         form.last_day = midnight(DAY_ONE);
-        assert!(!form.repeats_never());
+        assert!(!form.ends_too_early(None));
+        let old = form.draft().repeat;
         form.move_start(form.start + DAY);
-        assert!(form.repeats_never());
+        assert!(form.ends_too_early(None));
+        // Only the start and the interval are different, and the last day moves with the series.
+        form.interval = 2;
+        assert!(!form.ends_too_early(Some(&old)));
+        form.last_day -= DAY;
+        assert!(form.ends_too_early(Some(&old)));
         form.ending = Ending::Never;
-        assert!(!form.repeats_never());
+        assert!(!form.ends_too_early(Some(&old)));
     }
 
     #[test]
