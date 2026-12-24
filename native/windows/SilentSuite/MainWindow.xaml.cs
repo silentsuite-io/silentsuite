@@ -11,7 +11,9 @@ public sealed partial class MainWindow : Window
     private readonly CoreClient core;
     private readonly SessionFile? stored; // Null for the made-up account.
     private CalendarPage? calendar;
+    private (string Name, string Server) account; // The one `calendar` shows.
     private SessionState? session;
+    private bool mayClose;
     private bool isClosed;
 
     internal MainWindow(CoreClient core, SessionFile? stored = null)
@@ -24,6 +26,7 @@ public sealed partial class MainWindow : Window
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "SilentSuite.ico"));
 
         core.SetListener(new UiListener(DispatcherQueue, OnCoreChanged));
+        AppWindow.Closing += OnClosing;
         Closed += (_, _) =>
         {
             isClosed = true;
@@ -62,13 +65,32 @@ public sealed partial class MainWindow : Window
             Body.Content = new SignInView(core, isUnreadable: stored?.IsUnreadable == true);
             return;
         }
-        calendar ??= new CalendarPage(core, SignInAgain);
+        var now = session switch
+        {
+            SessionState.SignedIn s => (s.Username, s.ServerUrl),
+            SessionState.Ended s => (s.Username, s.ServerUrl),
+            _ => default,
+        };
+        // After a session ended, someone else may sign in.
+        if (calendar is null || now != account) calendar = new CalendarPage(core, SignInAgain);
+        account = now;
         calendar.SetSession(session, isStored: stored?.IsNotStored != true);
         Body.Content = calendar;
     }
 
-    private void SignInAgain() => Body.Content =
-        new SignInView(core, session as SessionState.Ended, () => Body.Content = calendar);
+    private void SignInAgain() => Body.Content = new SignInView(
+        core, session as SessionState.Ended, () => Body.Content = calendar, () => calendar?.HasUnsavedText == true);
+
+    // The core forgets changes without an answer when it ends, and an editor what was typed.
+    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs e)
+    {
+        if (mayClose || calendar?.WhatIsLost() is not { } lost) return;
+        e.Cancel = true;
+        BringForward();
+        if (!await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Close anyway")) return;
+        mayClose = true;
+        Close();
+    }
 }
 
 // The core calls this on a thread of its own.

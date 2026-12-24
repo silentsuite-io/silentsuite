@@ -95,7 +95,7 @@ function Check([string] $Name, [scriptblock] $Test) {
         $frame.SetWindowVisualState([Windows.Automation.WindowVisualState]::Maximized)
         & $script:ready
         & $Test
-        $frame.Close()
+        if (-not $script:process.HasExited) { $frame.Close() }
         Assert $script:process.WaitForExit(15000) 'the app exits after its window closed'
         Assert ($script:process.ExitCode -eq 0) "exit code 0, not $($script:process.ExitCode)"
         "ok - $Name"
@@ -116,6 +116,33 @@ function Check([string] $Name, [scriptblock] $Test) {
     finally {
         if (-not $script:process.HasExited) { $script:process.Kill(); $script:process.WaitForExit() }
     }
+}
+
+# As the user closes the window. The app asks if something would be lost.
+function Close-Losing([string] $What) {
+    Send '%{F4}'
+    Wait-Name 'Lose unsaved changes?' | Out-Null
+    Wait-Name $What | Out-Null
+    Invoke-Element (Wait-Name 'Close anyway' $types::Button)
+    Wait-For 'the app to end' { $script:process.HasExited } | Out-Null
+}
+
+function Select-Item([string] $Box, [string] $Item) {
+    $pattern = Get-Pattern (Wait-Id $Box) ([Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $pattern.Expand()
+    (Get-Pattern (Wait-Name $Item $types::ListItem) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    $pattern.Collapse()
+}
+
+# Into the text of a number box, which stays focused.
+function Send-Number([string] $Box, [string] $Number) {
+    $isText = [Windows.Automation.PropertyCondition]::new($auto::ControlTypeProperty, $types::Edit)
+    (Wait-For "the text of $Box" { (Find-Id $Box).FindFirst($scope::Descendants, $isText) }).SetFocus()
+    Send "^a$Number"
+}
+
+function Get-Number([string] $Box) {
+    (Get-Pattern (Wait-Id $Box) ([Windows.Automation.RangeValuePattern]::Pattern)).Current.Value
 }
 
 function Open-Event([string] $Title) {

@@ -19,6 +19,7 @@ public sealed partial class CalendarPage : UserControl
     private DateOnly shownFrom; // The first of `days`.
     private DateOnly day = Dates.Today; // The day the period on screen is around.
     private UnconfirmedSave? unconfirmed; // The one the note is about.
+    private int unconfirmedCount;
     private readonly HashSet<string> notSaved = []; // Of those, what was checked and is not saved.
     // Each start is without access until the hosted service has answered. Only a long wait is shown.
     private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
@@ -45,7 +46,27 @@ public sealed partial class CalendarPage : UserControl
         GoTo(day);
     }
 
-    private bool IsEditing => EditorArea.Content is not null;
+    private EventEditor? Editor => EditorArea.Content as EventEditor;
+    private bool IsEditing => Editor is not null;
+
+    internal bool HasUnsavedText => Editor?.HasUnsavedText == true;
+
+    // What would be lost if the app ended now. Null if nothing.
+    internal string? WhatIsLost()
+    {
+        // The core's word on the editor's own change may still be on its way.
+        var count = Math.Max(unconfirmedCount, Editor?.IsUnconfirmed == true ? 1 : 0);
+        var lost = new[]
+        {
+            Editor?.IsBusy == true ? "A change is still being saved."
+                : HasUnsavedText ? "The open event is not saved." : null,
+            count > 0 ? NotConfirmed(count) : null,
+        };
+        return lost.Any(text => text is not null) ? string.Join(' ', lost.OfType<string>()) : null;
+    }
+
+    private static string NotConfirmed(int count) =>
+        $"{(count == 1 ? "1 change is" : $"{count} changes are")} not confirmed by the server.";
 
     internal void SetSession(SessionState session, bool isStored)
     {
@@ -77,18 +98,20 @@ public sealed partial class CalendarPage : UserControl
         }
         AccountNote.IsOpen = note is not null && (!isWaiting || isAccessLate);
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
-        if (session is SessionState.SignedIn) (EditorArea.Content as EventEditor)?.OnSignedIn();
+        if (session is SessionState.SignedIn) Editor?.OnSignedIn();
     }
 
     internal void OnCoreChanged(CoreChange change)
     {
-        if (change == CoreChange.Calendars)
-        {
-            LoadCalendars();
-            (EditorArea.Content as EventEditor)?.OnAccessChanged();
-        }
+        if (change == CoreChange.Calendars) LoadCalendars();
         if (change == CoreChange.Events) LoadDays();
-        if (change == CoreChange.Sync) LoadSync();
+        // After signing in again, an open event is only there again once it was read.
+        if (change is CoreChange.Calendars or CoreChange.Events) Editor?.OnAccessChanged();
+        if (change == CoreChange.Sync)
+        {
+            LoadSync();
+            Editor?.OnSync();
+        }
     }
 
     private void LoadCalendars() => Try(async () =>
@@ -135,7 +158,8 @@ public sealed partial class CalendarPage : UserControl
         ToolTipService.SetToolTip(SyncButton, $"{text} (F5)");
 
         // One at a time. The next one shows when this one is settled.
-        unconfirmed = (await core.UnconfirmedSaves()).FirstOrDefault();
+        var waiting = await core.UnconfirmedSaves();
+        (unconfirmed, unconfirmedCount) = (waiting.FirstOrDefault(), waiting.Length);
         ShowUnconfirmed();
     });
 
@@ -250,9 +274,8 @@ public sealed partial class CalendarPage : UserControl
         }
         catch (CoreException.WaitingChanges waiting)
         {
-            var changes = waiting.count == 1 ? "1 change is" : $"{waiting.count} changes are";
             if (await Messages.Confirm(
-                XamlRoot, "Lose unsaved changes?", $"{changes} not confirmed by the server.", "Sign out anyway"))
+                XamlRoot, "Lose unsaved changes?", NotConfirmed(waiting.count), "Sign out anyway"))
             {
                 await core.SignOut(discardWaitingChanges: true);
             }
@@ -333,10 +356,25 @@ public sealed partial class CalendarPage : UserControl
         }
     });
 
-    private void OnDismissSave(InfoBar sender, object e) => Try(async () =>
+    private void OnDismissSave(InfoBar sender, InfoBarClosingEventArgs e)
     {
-        if (unconfirmed is { } save) await core.DismissSave(save.SaveId);
-    });
+        if (e.Reason != InfoBarCloseReason.CloseButton || unconfirmed is not { } save) return;
+        e.Cancel = true; // The note goes when the core has forgotten the change.
+        Try(async () =>
+        {
+            // This is the only place that still has what was typed.
+            if (save.Draft is not null
+                && !await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard")) return;
+            try
+            {
+                await core.DismissSave(save.SaveId);
+            }
+            catch (CoreException.NotFound)
+            {
+                // A sync has found it on the server meanwhile.
+            }
+        });
+    }
 
     private static string Quoted(UnconfirmedSave? save) =>
         string.IsNullOrWhiteSpace(save?.Title) ? "A change" : $"“{save.Title}”";

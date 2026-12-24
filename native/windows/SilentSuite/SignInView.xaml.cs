@@ -11,15 +11,21 @@ namespace SilentSuite;
 public sealed partial class SignInView : UserControl
 {
     private readonly CoreClient core;
+    private readonly SessionState.Ended? ended;
     private readonly Action? cancel;
+    private readonly Func<bool>? hasUnsavedText;
     private TwoFactorMethod method = TwoFactorMethod.AuthenticatorCode;
 
-    // With `ended`, signs in again to a session that ended. `cancel` goes back to its calendar.
+    // With `ended`, signs in again to a session that ended. `cancel` goes back to its calendar, where
+    // an editor may still have text.
     internal SignInView(
-        CoreClient core, SessionState.Ended? ended = null, Action? cancel = null, bool isUnreadable = false)
+        CoreClient core, SessionState.Ended? ended = null, Action? cancel = null, Func<bool>? hasUnsavedText = null,
+        bool isUnreadable = false)
     {
         this.core = core;
+        this.ended = ended;
         this.cancel = cancel;
+        this.hasUnsavedText = hasUnsavedText;
         InitializeComponent();
         CancelButton.Visibility = VisibleIf(cancel is not null);
         Problem.Message = "Your session could not be read. Sign in again.";
@@ -35,6 +41,12 @@ public sealed partial class SignInView : UserControl
 
     private void OnSignIn(object sender, RoutedEventArgs e) => Run(async () =>
     {
+        // The core only knows of changes that were sent.
+        if (IsOtherAccount && hasUnsavedText?.Invoke() == true)
+        {
+            Tell(Messages.OtherAccount);
+            return;
+        }
         ServerChoice server = OwnServer.IsChecked == true
             ? new ServerChoice.SelfHosted(ServerField.Text.Trim())
             : new ServerChoice.Hosted();
@@ -68,11 +80,23 @@ public sealed partial class SignInView : UserControl
         }
         catch (CoreException error)
         {
-            Problem.Message = Messages.For(error);
-            Problem.IsOpen = true;
+            Tell(Messages.For(error));
         }
         SetBusy(false);
     }
+
+    private void Tell(string problem)
+    {
+        Problem.Message = problem;
+        Problem.IsOpen = true;
+    }
+
+    private bool IsOtherAccount => ended is not null
+        && (!IsSame(NameField.Text, ended.Username)
+            || (OwnServer.IsChecked == true ? ended.Hosted || !IsSame(ServerField.Text, ended.ServerUrl) : !ended.Hosted));
+
+    private static bool IsSame(string typed, string known) =>
+        string.Equals(typed.Trim().TrimEnd('/'), known.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
 
     private void SetBusy(bool busy)
     {

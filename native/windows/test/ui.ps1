@@ -92,13 +92,71 @@ Check 'changing one and all of a repeating event' {
 Check 'a new repeat rule is for all events only' {
     Open-Agenda
     Open-Event 'Stand-up'
-    $box = Wait-Id 'RepeatBox'
-    (Get-Pattern $box ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
-    (Get-Pattern (Wait-Name 'Monthly' $types::ListItem) ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
-    (Get-Pattern $box ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Collapse()
+    Assert (-not (Wait-Id 'CalendarBox').Current.IsEnabled) 'no other calendar for an existing event'
+    Select-Item 'RepeatBox' 'Monthly'
     Invoke-Element (Wait-Id 'SaveButton')
     Assert (-not (Wait-Name 'This event' $types::MenuItem).Current.IsEnabled) '"This event" is off'
     Assert (Wait-Name 'All events' $types::MenuItem).Current.IsEnabled '"All events" is on'
+    Send '{ESC}'
+    Wait-For 'the menu to close' { -not (Find-Name 'All events') } | Out-Null
+    Close-Losing 'The open event is not saved.'
+}
+
+# The box itself takes the number over only when it loses the focus.
+Check 'a number that was just typed counts' {
+    Open-Agenda
+    Send '^n'
+    Set-Text 'TitleBox' 'Typed number'
+    Select-Item 'RepeatBox' 'Weekly'
+    Send-Number 'IntervalBox' '2'
+    Send '^s'
+    Wait-Closed
+    Open-Event 'Typed number'
+    Assert ((Get-Number 'IntervalBox') -eq 2) 'every two weeks'
+    Send-Number 'IntervalBox' '3'
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
+}
+
+Check 'a series cannot end before it starts' {
+    Open-Agenda
+    Send '^n'
+    Set-Text 'TitleBox' 'No day left'
+    Select-Item 'RepeatBox' 'Daily'
+    Select-Item 'EndsBox' 'On'
+    $day = { param($Id) [DateTime]::Parse(((Get-Text $Id) -replace '\u200e')) }
+    $last = & $day 'UntilDate'
+    # The last day is a month after the start. Move the start past it.
+    Invoke-Element (Wait-Id 'StartDate')
+    foreach ($i in 1..3) { Invoke-Element (Wait-Id 'NextButton'); Start-Sleep -Milliseconds 800 }
+    $item = Search ([Windows.Automation.PropertyCondition]::new($auto::NameProperty, '15')) |
+        Where-Object { $_.GetCurrentPropertyValue($auto::IsSelectionItemPatternAvailableProperty) } | Select-Object -Last 1
+    (Get-Pattern $item ([Windows.Automation.SelectionItemPattern]::Pattern)).Select()
+    Wait-For 'a start after the last day' { (& $day 'StartDate') -gt $last } | Out-Null
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'The last day is before the start.' | Out-Null
+    Save-Screenshot 'editor-last-day'
+    Close-Losing 'The open event is not saved.'
+}
+
+Check 'closing the window asks before something is lost' {
+    Open-Agenda
+    Send '^n'
+    Set-Text 'TitleBox' 'Half written'
+    Send '%{F4}'
+    Wait-Name 'The open event is not saved.' | Out-Null
+    Save-Screenshot 'close-with-text'
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'the question to go' { -not (Find-Name 'Lose unsaved changes?') } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Half written') 'the typed title'
+    Set-Text 'TitleBox' 'unconfirmed'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+    Wait-Id 'UnconfirmedButton' | Out-Null
+    Close-Losing '1 change is not confirmed by the server.'
 }
 
 Check 'a series on several weekdays does not move to another day' {
@@ -163,8 +221,27 @@ Check 'a conflict offers the stored event' {
     $reload = Wait-Name 'Discard and reload' $types::Button
     Assert ((Get-Text 'TitleBox') -eq 'conflict') 'the typed title'
     Save-Screenshot 'editor-conflict'
+    # The other version comes two seconds after the conflict.
     Invoke-Element $reload
-    Wait-For 'the stored title' { (Get-Text 'TitleBox') -eq 'Zahnarzt Müller' } | Out-Null
+    Wait-For 'the other version' { (Get-Text 'LocationBox') -eq 'Changed elsewhere' } | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'Zahnarzt Müller') 'the stored title'
+    Set-Text 'TitleBox' 'Dentist'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Wait-Closed
+    Wait-Event 'Dentist' | Out-Null
+}
+
+Check 'without the other version the typed text stays' {
+    Open-Agenda
+    Open-Event 'Zahnarzt Müller'
+    Set-Text 'TitleBox' 'unconfirmed conflict'
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    # Here no other version ever comes. The one the editor has would conflict again.
+    Invoke-Element (Wait-Name 'Discard and reload' $types::Button)
+    Wait-Name 'The other version is not here yet. Try again.' | Out-Null
+    Assert ((Get-Text 'TitleBox') -eq 'unconfirmed conflict') 'the typed title'
+    Close-Losing 'The open event is not saved.'
 }
 
 Check 'an unconfirmed save is checked, not repeated' {
@@ -212,8 +289,33 @@ Check 'an unconfirmed save that turns out as not saved' {
     Send '{ESC}'
     Wait-Closed
     Wait-Name $note | Out-Null
+
+    # Dismissing the note deletes what was typed, so it asks.
     Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Cancel' $types::Button)
+    Wait-For 'the question to go' { -not (Find-Name 'Discard changes?') } | Out-Null
+    Assert ([bool](Find-Name $note)) 'the note after Cancel'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-For 'no other note' { -not (Find-Name $note) -and -not (Find-Id 'UnconfirmedButton') } | Out-Null
+}
+
+Check 'a kept text that fails again is still not dropped silently' {
+    Open-Agenda
+    New-Event 'unconfirmed conflict'
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+    Invoke-Element (Wait-Id 'UnconfirmedButton')
+    Invoke-Element (Wait-Name 'Open' $types::Button)
+    Wait-Id 'TitleBox' | Out-Null
+    Invoke-Element (Wait-Id 'SaveButton')
+    Invoke-Element (Wait-Name 'Check again' $types::Button)
+    Wait-Name 'The change was not saved.' | Out-Null
+    # Only the editor has it now.
+    Send '{ESC}'
+    Invoke-Element (Wait-Name 'Discard' $types::Button)
+    Wait-Closed
 }
 
 Check 'a change that was not saved goes back to its own event' {

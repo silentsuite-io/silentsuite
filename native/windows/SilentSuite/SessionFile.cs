@@ -42,15 +42,22 @@ internal sealed class SessionFile(string folder) : SecretStore
     public void Save(byte[] secret)
     {
         isUnreadable = false;
-        isNotStored = true;
-        Directory.CreateDirectory(folder);
-        using (var stream = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None))
+        try
         {
-            stream.Write(Convert(secret, CryptProtectData));
-            stream.Flush(flushToDisk: true);
+            Directory.CreateDirectory(folder);
+            using (var stream = new FileStream(next, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(Convert(secret, CryptProtectData));
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(next, file, overwrite: true);
+            isNotStored = false;
         }
-        File.Move(next, file, overwrite: true);
-        isNotStored = false;
+        catch
+        {
+            isNotStored = true;
+            throw;
+        }
     }
 
     public void Delete()

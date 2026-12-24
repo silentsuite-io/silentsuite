@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -20,6 +21,7 @@ public sealed partial class EventEditor : UserControl
     private readonly EventDraft original; // What is stored. For a new event, what it started with.
     private readonly EventDraft shown; // What the fields started with.
     private readonly bool canWrite;
+    private readonly bool isKeptDraft;
     private readonly TextField title;
     private readonly TextField location;
     private readonly TextField description;
@@ -32,7 +34,7 @@ public sealed partial class EventEditor : UserControl
     private string? replaces;
     private bool sessionEnded;
     private bool isBusy;
-    private bool isAsking;
+    private bool isLookingAgain;
 
     // After a save, or when the user leaves.
     internal event Action? Closed;
@@ -51,6 +53,7 @@ public sealed partial class EventEditor : UserControl
         this.core = core;
         this.opened = opened;
         this.replaces = replaces;
+        isKeptDraft = replaces is not null;
         original = opened?.Draft ?? draft;
         shown = draft;
         canWrite = opened?.CanWrite ?? true;
@@ -244,11 +247,33 @@ public sealed partial class EventEditor : UserControl
             ? stored : days;
     }
 
-    // An emptied box has no number.
-    private static int Number(NumberBox box) =>
-        double.IsNaN(box.Value) ? 1 : (int)Math.Clamp(box.Value, 1, int.MaxValue);
+    // `Value` is what was typed only after the box has lost the focus, and Ctrl+S and Escape do not
+    // move it. An emptied box has no number.
+    private static int Number(NumberBox box)
+    {
+        var value = TypedText(box) is not { } typed ? box.Value
+            : string.IsNullOrWhiteSpace(typed) ? box.Minimum
+            : double.TryParse(typed, NumberStyles.Number, CultureInfo.CurrentCulture, out var number) ? number
+            : box.Value;
+        return double.IsNaN(value) ? 1 : (int)Math.Clamp(value, box.Minimum, Math.Min(box.Maximum, int.MaxValue));
+    }
 
-    private bool RepeatChanged => !Same(original.Repeat, OriginalWeekday, ReadRepeat(), StartWeekday);
+    // Null as long as the box was never on screen.
+    private static string? TypedText(DependencyObject parent)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            var text = child is TextBox box ? box.Text : TypedText(child);
+            if (text is not null) return text;
+        }
+        return null;
+    }
+
+    private bool RepeatChanged => !HasRepeatOf(original);
+
+    private bool HasRepeatOf(EventDraft draft) =>
+        Same(draft.Repeat, WeekdayOf(draft.Span), ReadRepeat(), StartWeekday);
 
     // Generated records compare their lists by reference. A weekly rule on the start's own weekday
     // is the same as one without weekdays.
@@ -275,8 +300,30 @@ public sealed partial class EventEditor : UserControl
             Repeat: keepRule ? original.Repeat : ReadRepeat());
     }
 
-    private bool HasChanges => canWrite
-        && (RepeatChanged || Read(EditScope.AllOccurrences) with { Repeat = original.Repeat } != original);
+    private bool HasChanges
+    {
+        get
+        {
+            if (!canWrite) return false;
+            // The core has the kept draft until it is replaced. After that only this editor has it.
+            if (isKeptDraft && replaces is null && opened is null) return true;
+            var safe = replaces is null ? original : shown;
+            return !HasRepeatOf(safe) || Read(EditScope.AllOccurrences) with { Repeat = safe.Repeat } != safe;
+        }
+    }
+
+    internal bool IsBusy => isBusy;
+    internal bool IsUnconfirmed => unconfirmedSave is not null;
+
+    // The core keeps an unconfirmed change, and the calendar shows it.
+    internal bool HasUnsavedText => !IsUnconfirmed && HasChanges;
+
+    // Such a series has no event at all, and the core would save it. A last day that the user left as
+    // it was moves along with the series, and one occurrence may go past it.
+    private bool LastDayBeforeStart =>
+        ReadRepeat() is RepeatRule.Every { Ends: RepeatEnd.OnDate until }
+        && (opened is null || (original.Repeat as RepeatRule.Every)?.Ends != until)
+        && until.LastDay.ToDate() < start.Value.Date.ToDate();
 
     private void OnSave(object sender, RoutedEventArgs e)
     {
@@ -284,6 +331,11 @@ public sealed partial class EventEditor : UserControl
         if (EndsBeforeStart)
         {
             Tell(InfoBarSeverity.Error, "The end is before the start.");
+            return;
+        }
+        if (LastDayBeforeStart)
+        {
+            Tell(InfoBarSeverity.Error, "The last day is before the start.");
             return;
         }
         if (opened is null)
@@ -354,8 +406,7 @@ public sealed partial class EventEditor : UserControl
                     Closed?.Invoke();
                     return;
                 case SaveResult.Conflict when opened is not null:
-                    Tell(InfoBarSeverity.Warning, "This event was changed elsewhere. Your changes are not saved.",
-                        "Discard and reload", Reload);
+                    TellConflict("This event was changed elsewhere. Your changes are not saved.");
                     break;
                 case SaveResult.Unconfirmed:
                     TellUnconfirmed("The server did not answer. The change may already be saved.");
@@ -395,10 +446,30 @@ public sealed partial class EventEditor : UserControl
         return result;
     }
 
-    // An event opened before the hosted service has answered is read-only, so nothing was typed yet.
+    // A sync can find the change that got no answer. This asks anew, because a list the page has read
+    // before that save does not have it either.
+    internal async void OnSync()
+    {
+        if (isBusy || unconfirmedSave is not { } saveId) return;
+        try
+        {
+            var waiting = await core.UnconfirmedSaves();
+            if (isBusy || unconfirmedSave != saveId || waiting.Any(save => save.SaveId == saveId)) return;
+            unconfirmedSave = null;
+            Closed?.Invoke();
+        }
+        catch (CoreException)
+        {
+            // The user can still check.
+        }
+    }
+
+    // An event opened before the hosted service has answered, or after the session ended, is
+    // read-only, so nothing was typed yet.
     internal async void OnAccessChanged()
     {
-        if (canWrite || replaces is not null) return;
+        if (canWrite || replaces is not null || isLookingAgain) return;
+        isLookingAgain = true;
         try
         {
             var current = await core.EventDetails(opened!.OccurrenceId);
@@ -408,6 +479,7 @@ public sealed partial class EventEditor : UserControl
         {
             // It stays as it is.
         }
+        isLookingAgain = false;
     }
 
     internal void OnSignedIn()
@@ -426,23 +498,35 @@ public sealed partial class EventEditor : UserControl
         try
         {
             var stored = await core.EventDetails(opened!.OccurrenceId);
-            // The core fetches the other version only after it has reported the conflict.
-            for (var wait = 0; stored.Revision == opened.Revision && wait < 30; wait++)
+            // The core fetches the other version only after it has reported the conflict. With the old
+            // one the next save would conflict again.
+            for (var wait = 0; stored.Revision == opened.Revision && wait < 100; wait++)
             {
                 await Task.Delay(100);
                 stored = await core.EventDetails(opened.OccurrenceId);
             }
-            await DropReplaced();
-            Reopened?.Invoke(stored);
-            return;
+            if (stored.Revision != opened.Revision)
+            {
+                await DropReplaced();
+                Reopened?.Invoke(stored);
+                return;
+            }
+            TellConflict("The other version is not here yet. Try again.");
+        }
+        catch (CoreException.NotFound error)
+        {
+            Tell(InfoBarSeverity.Error, Messages.For(error));
         }
         catch (CoreException error)
         {
-            Tell(InfoBarSeverity.Error, Messages.For(error));
+            TellConflict(Messages.For(error));
         }
         isBusy = false;
         UpdateEnabled();
     }
+
+    private void TellConflict(string text) =>
+        Tell(InfoBarSeverity.Warning, text, "Discard and reload", Reload);
 
     private async void ShowStored()
     {
@@ -497,14 +581,11 @@ public sealed partial class EventEditor : UserControl
 
     private async void Close()
     {
-        // The window shows one dialog at a time.
-        if (isBusy || isAsking) return;
-        isAsking = true;
-        // The core keeps an unconfirmed change, and the calendar shows it.
-        var leave = unconfirmedSave is not null || !HasChanges
-            || await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard", "Keep editing");
-        isAsking = false;
-        if (leave) Closed?.Invoke();
+        if (isBusy) return;
+        if (!HasUnsavedText || await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard", "Keep editing"))
+        {
+            Closed?.Invoke();
+        }
     }
 
     private static Visibility VisibleIf(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
