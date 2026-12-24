@@ -154,6 +154,11 @@
               <Button x:Name="SignInButton" Click="OnSignInAgain" Content="Sign in" />
             </InfoBar.ActionButton>
           </InfoBar>
+          <InfoBar x:Name="UnconfirmedNote" IsClosable="False" Severity="Warning">
+            <InfoBar.ActionButton>
+              <Button x:Name="CheckButton" Click="OnCheckSave" Content="Check again" />
+            </InfoBar.ActionButton>
+          </InfoBar>
           <InfoBar x:Name="Problem" Severity="Error" />
         </StackPanel>
 

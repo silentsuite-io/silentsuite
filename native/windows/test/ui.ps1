@@ -279,6 +279,20 @@ Check 'an unconfirmed save is checked, not repeated' {
     Assert (@(Get-Events 'unconfirmed').Count -eq 1) 'one event'
 }
 
+Check 'an unconfirmed save can be checked after its editor is closed' {
+    Open-Agenda
+    New-Event 'unconfirmed'
+    Wait-Name 'Check again' $types::Button | Out-Null
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+    Wait-Name "$([char]0x201C)unconfirmed$([char]0x201D) is not confirmed by the server." | Out-Null
+    Assert (-not (Get-Events 'unconfirmed')) 'no event yet'
+    Save-Screenshot 'agenda-unconfirmed'
+    Invoke-Element (Wait-Id 'CheckButton')
+    Wait-Event 'unconfirmed' | Out-Null
+    Wait-For 'the note to go' { -not (Find-Id 'CheckButton') } | Out-Null
+}
+
 Check 'a read-only calendar cannot be changed' {
     Open-Agenda
     Open-Event 'Office closed'
@@ -313,8 +327,6 @@ Check 'signing out and in again' {
     New-Event 'unconfirmed'
     Wait-Name 'Check again' | Out-Null
     Invoke-Element (Wait-Id 'CloseButton')
-    Wait-Name 'Close without checking?' | Out-Null
-    Invoke-Element (Search ([Windows.Automation.PropertyCondition]::new($auto::AutomationIdProperty, 'PrimaryButton')) | Select-Object -First 1)
     Wait-Closed
 
     $account = Wait-Id 'AccountButton'

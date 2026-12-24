@@ -64,6 +64,7 @@ await Check("each save result arrives", async () =>
     True(await core.CreateEvent(Draft("refused")) is SaveResult.Refused { Detail.Length: > 0 }, "refused");
     var result = await core.CreateEvent(Draft("unconfirmed"));
     True(result is SaveResult.Unconfirmed, "unconfirmed");
+    Equal("unconfirmed", (await core.UnconfirmedSaves()).Single().Title);
     True(await core.RetrySave(((SaveResult.Unconfirmed)result).SaveId) is SaveResult.Saved, "retried");
 });
 

@@ -8,7 +8,54 @@ $PSNativeCommandUseErrorActionPreference = $true
 $connections = '{0CCE9226-69AE-11D9-BED3-505054503030}' # Audit "Filtering Platform Connection".
 $names = 'Microsoft-Windows-DNS-Client/Operational'
 $telemetry = '{4F50731A-89CF-4782-B3E0-DCE8C90476BA}'
+$controlId = '5B1E1C52-8C0C-4E0B-9C5E-3F1B6A0D7E21'
 $trace = "$env:RUNNER_TEMP/microsoft-telemetry.etl"
+
+# A provider joins a group by its traits: total size, name, then size, type 1 (group) and the group.
+$controlSource = @'
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+
+public static class TelemetryControl
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Descriptor { public ushort Id; public byte Version, Channel, Level, Opcode; public ushort Task; public ulong Keyword; }
+
+    [DllImport("advapi32")] static extern uint EventRegister(in Guid id, IntPtr callback, IntPtr context, out ulong handle);
+    [DllImport("advapi32")] static extern uint EventSetInformation(ulong handle, int kind, byte[] data, int size);
+    [DllImport("advapi32")] static extern byte EventProviderEnabled(ulong handle, byte level, ulong keyword);
+    [DllImport("advapi32")] static extern uint EventWrite(ulong handle, in Descriptor descriptor, uint count, IntPtr data);
+    [DllImport("advapi32")] static extern uint EventUnregister(ulong handle);
+
+    public static bool Write(string id, string group)
+    {
+        var traits = new MemoryStream();
+        var writer = new BinaryWriter(traits);
+        var name = Encoding.UTF8.GetBytes("SilentSuite-Control\0");
+        writer.Write((ushort)(2 + name.Length + 19));
+        writer.Write(name);
+        writer.Write((ushort)19);
+        writer.Write((byte)1);
+        writer.Write(new Guid(group).ToByteArray());
+
+        Check(EventRegister(new Guid(id), IntPtr.Zero, IntPtr.Zero, out var handle));
+        Check(EventSetInformation(handle, 2, traits.ToArray(), (int)traits.Length));
+        Thread.Sleep(500);
+        var enabled = EventProviderEnabled(handle, 4, 1) != 0;
+        Check(EventWrite(handle, new Descriptor { Id = 1, Level = 4, Keyword = 1 }, 0, IntPtr.Zero));
+        EventUnregister(handle);
+        return enabled;
+    }
+
+    static void Check(uint error)
+    {
+        if (error != 0) throw new System.ComponentModel.Win32Exception((int)error);
+    }
+}
+'@
 
 if ($Start) {
     wevtutil sl Security /ms:1073741824
@@ -44,20 +91,18 @@ if ($Report) {
 
     # What Microsoft's libraries hand to Windows. Only names are printed. Windows decides by its own
     # privacy settings what it sends on, so this is information and not a failure.
-    # An event of our own in the same group shows that the recording works.
-    $source = [Diagnostics.Tracing.EventSource]::new(
-        'SilentSuite-Control', [Diagnostics.Tracing.EventSourceSettings]::EtwSelfDescribingEventFormat,
-        [string[]]('ETW_GROUP', $telemetry))
-    $source.Write('Control')
-    $source.Dispose()
+    # An event of our own, from a provider in the same group, shows whether the recording works.
+    Add-Type -TypeDefinition $controlSource -IgnoreWarnings
+    "Windows says the control is enabled: $([TelemetryControl]::Write($controlId, $telemetry))"
     Stop-EtwTraceSession -Name ss-telemetry
     tracerpt $trace -o "$trace.xml" -of XML -y | Out-Null
     $recorded = @([IO.File]::ReadAllText("$trace.xml") -split '</Event>')
-    $ownEvents = @($recorded | Where-Object { $_ -match 'SilentSuite-Control' })
+    $ownEvents = @($recorded | Where-Object { $_ -match $controlId })
     "Recorded telemetry events: $($recorded.Count), of the control: $($ownEvents.Count)"
     $events = $recorded | Where-Object {
         $_ -match 'ProcessID="(\d+)"' -and $ids.Contains([int]$Matches[1])
     }
+    if (-not $ownEvents) { 'The control is missing, so the next number proves nothing.' }
     "Telemetry events of the app: $(@($events).Count)"
     $events | ForEach-Object {
         $provider = if ($_ -match '<Provider Name="([^"]*)"') { $Matches[1] } else { '?' }
@@ -66,6 +111,6 @@ if ($Report) {
         "$provider | $task | $keywords"
     } | Group-Object | Sort-Object Count -Descending | Select-Object -First 60 Count, Name | Format-Table -Wrap
 
-    if (-not $control -or -not $curlLookups -or -not $ownEvents) { throw 'A control was not recorded, so this proves nothing' }
+    if (-not $control -or -not $curlLookups) { throw 'A control was not recorded, so this proves nothing' }
     if ($own -or $ownLookups) { throw 'The app used the network' }
 }

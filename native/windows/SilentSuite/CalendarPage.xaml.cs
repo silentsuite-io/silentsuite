@@ -18,6 +18,7 @@ public sealed partial class CalendarPage : UserControl
     private DayEvents[] days = [];
     private DateOnly shownFrom; // The first of `days`.
     private DateOnly day = Dates.Today; // The day the period on screen is around.
+    private UnconfirmedSave? unconfirmed; // The one the note is about.
     private object? lastOpened; // The button the editor was opened from.
     private int latestRequest;
 
@@ -104,6 +105,11 @@ public sealed partial class CalendarPage : UserControl
         if (status.WaitingChanges > 0) text += $", {status.WaitingChanges} not confirmed";
         AutomationProperties.SetName(SyncButton, text);
         ToolTipService.SetToolTip(SyncButton, $"{text} (F5)");
+
+        // One at a time. The next one shows when this one is settled.
+        unconfirmed = (await core.UnconfirmedSaves()).FirstOrDefault();
+        UnconfirmedNote.Message = $"{Quoted(unconfirmed)} is not confirmed by the server.";
+        UnconfirmedNote.IsOpen = unconfirmed is not null;
     });
 
     private void GoTo(DateOnly newDay)
@@ -237,6 +243,31 @@ public sealed partial class CalendarPage : UserControl
     private void OnNext(object sender, RoutedEventArgs e) => Unless(IsEditing, () => Step(1));
 
     private void OnToday(object sender, RoutedEventArgs e) => Unless(IsEditing, () => GoTo(Dates.Today));
+
+    private void OnCheckSave(object sender, RoutedEventArgs e) => Try(async () =>
+    {
+        if (unconfirmed is not { } save) return;
+        CheckButton.IsEnabled = false;
+        try
+        {
+            Problem.IsOpen = false;
+            var problem = await core.CheckSave(save.SaveId) switch
+            {
+                SaveResult.Saved => null,
+                SaveResult.Unconfirmed => "The server did not answer.",
+                _ => $"{Quoted(save)} was not saved.",
+            };
+            Problem.Message = problem;
+            Problem.IsOpen = problem is not null;
+        }
+        finally
+        {
+            CheckButton.IsEnabled = true;
+        }
+    });
+
+    private static string Quoted(UnconfirmedSave? save) =>
+        string.IsNullOrWhiteSpace(save?.Title) ? "A change" : $"“{save.Title}”";
 
     private void OnSync(object sender, RoutedEventArgs e) => Try(core.SyncNow);
 

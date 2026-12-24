@@ -57,6 +57,9 @@ jobs:
       - name: Build the C# bindings generator
         if: steps.bindgen.outputs.cache-hit != 'true'
         run: cargo install uniffi-bindgen-cs --locked --git https://github.com/NordSecurity/uniffi-bindgen-cs --rev $env:BINDGEN_REVISION --root "$env:RUNNER_TEMP/bindgen"
+      - name: Prepare the patched etebase-rs
+        shell: bash
+        run: ../core/scripts/prepare-etebase.sh
       - name: Build the shared core and its bindings
         run: |
           $env:PATH = "$env:RUNNER_TEMP/bindgen/bin;$env:PATH"

@@ -350,7 +350,7 @@ public sealed partial class EventEditor : UserControl
     }
 
     private void TellUnconfirmed(string text) =>
-        Tell(InfoBarSeverity.Warning, text, "Check again", () => Submit(() => core.RetrySave(unconfirmedSave!)));
+        Tell(InfoBarSeverity.Warning, text, "Check again", () => Submit(() => core.CheckSave(unconfirmedSave!)));
 
     private async void Reload()
     {
@@ -400,9 +400,9 @@ public sealed partial class EventEditor : UserControl
         // The window shows one dialog at a time.
         if (isBusy || isAsking) return;
         isAsking = true;
-        var leave = unconfirmedSave is not null
-            ? await Messages.Confirm(XamlRoot, "Close without checking?", "The change may already be saved.", "Close")
-            : !HasChanges || await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard", "Keep editing");
+        // The core keeps an unconfirmed change, and the calendar shows it.
+        var leave = unconfirmedSave is not null || !HasChanges
+            || await Messages.Confirm(XamlRoot, "Discard changes?", null, "Discard", "Keep editing");
         isAsking = false;
         if (leave) Closed?.Invoke();
     }

@@ -14,14 +14,20 @@ public sealed partial class SignInView : UserControl
     private readonly Action? cancel;
     private TwoFactorMethod method = TwoFactorMethod.AuthenticatorCode;
 
-    // `cancel` goes back to the calendar of a session that ended.
-    internal SignInView(CoreClient core, Action? cancel = null)
+    // With `ended`, signs in again to a session that ended. `cancel` goes back to its calendar.
+    internal SignInView(CoreClient core, SessionState.Ended? ended = null, Action? cancel = null)
     {
         this.core = core;
         this.cancel = cancel;
         InitializeComponent();
         CancelButton.Visibility = VisibleIf(cancel is not null);
-        NameField.Loaded += (_, _) => NameField.Focus(FocusState.Programmatic);
+        if (ended is not null)
+        {
+            NameField.Text = ended.Username;
+            if (!ended.Hosted) (OwnServer.IsChecked, ServerField.Text) = (true, ended.ServerUrl);
+        }
+        Control first = ended is null ? NameField : PasswordField;
+        first.Loaded += (_, _) => first.Focus(FocusState.Programmatic);
     }
 
     private void OnSignIn(object sender, RoutedEventArgs e) => Run(async () =>

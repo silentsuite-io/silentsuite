@@ -14,6 +14,9 @@ internal static class Messages
         CoreException.SessionEnded => "Your session ended. Sign in again.",
         CoreException.WrongCredentials => "Wrong name or password.",
         CoreException.WrongTwoFactorCode => "Wrong code.",
+        CoreException.TooManyAttempts { retryAfterSeconds: { } seconds } =>
+            $"Too many attempts. Try again in {Math.Max(1, (seconds + 59) / 60)} min.",
+        CoreException.TooManyAttempts => "Too many attempts. Try again later.",
         CoreException.NoSignInWaiting => "That took too long. Sign in again.",
         CoreException.InvalidServer => "Enter an address that starts with https://.",
         CoreException.ServerUnreachable => "The server cannot be reached.",

@@ -10,6 +10,7 @@ public sealed partial class MainWindow : Window
     // The made-up account. It uses no network and keeps nothing.
     private readonly CoreClient core = CoreClient.Fake(Dates.Today.ToCivil());
     private CalendarPage? calendar;
+    private SessionState? session;
     private bool isClosed;
 
     public MainWindow()
@@ -38,7 +39,7 @@ public sealed partial class MainWindow : Window
 
     private async void ShowSession()
     {
-        var session = await core.SessionState();
+        session = await core.SessionState();
         if (isClosed) return;
         if (session is SessionState.SignedOut)
         {
@@ -51,7 +52,8 @@ public sealed partial class MainWindow : Window
         Body.Content = calendar;
     }
 
-    private void SignInAgain() => Body.Content = new SignInView(core, () => Body.Content = calendar);
+    private void SignInAgain() => Body.Content =
+        new SignInView(core, session as SessionState.Ended, () => Body.Content = calendar);
 }
 
 // The core calls this on a thread of its own.
