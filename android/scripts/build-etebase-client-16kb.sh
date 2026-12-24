@@ -458,8 +458,20 @@ out = pathlib.Path(sys.argv[2])
 expected = sys.argv[3]
 out.parent.mkdir(parents=True, exist_ok=True)
 if not out.exists():
-    print(f'Downloading {url}')
-    urllib.request.urlretrieve(url, out)
+    # Maven Central refuses shared CI addresses at times (HTTP 429). Google's mirror has the same file,
+    # and the checksum below decides either way.
+    mirror = url.replace(
+        'https://repo1.maven.org/maven2/',
+        'https://maven-central.storage-download.googleapis.com/maven2/',
+    )
+    try:
+        print(f'Downloading {url}')
+        urllib.request.urlretrieve(url, out)
+    except OSError as error:
+        if mirror == url:
+            raise
+        print(f'{error}. Downloading {mirror}')
+        urllib.request.urlretrieve(mirror, out)
 actual = hashlib.sha256(out.read_bytes()).hexdigest()
 if actual != expected:
     raise SystemExit(f'error: {out} sha256 {actual} did not match expected {expected}')
