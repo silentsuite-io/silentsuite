@@ -10,6 +10,8 @@ use silentsuite_core::{
 
 use crate::model::message;
 
+type Done = Box<dyn FnOnce(bool)>;
+
 pub struct SignIn {
     pub root: adw::Clamp,
     client: Arc<CoreClient>,
@@ -26,7 +28,7 @@ pub struct SignIn {
     submit: gtk::Button,
     needs_code: Cell<bool>,
     busy: Cell<bool>,
-    done: RefCell<Option<Box<dyn FnOnce(bool)>>>,
+    done: RefCell<Option<Done>>,
 }
 
 impl SignIn {
