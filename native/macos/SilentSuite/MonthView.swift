@@ -119,11 +119,18 @@ private struct DayCell: View {
         let time = occurrence.isAllDay ? nil : occurrence.start.formatted(date: .omitted, time: .shortened)
         return HStack(spacing: 4) {
             Circle().fill(color).frame(width: 7, height: 7)
-            Text(occurrence.title).lineLimit(1)
-            Spacer(minLength: 2)
-            if let time {
-                Text(time).foregroundStyle(.secondary).lineLimit(1).layoutPriority(-1)
+            // The time shows only where the whole title fits beside it.
+            ViewThatFits(in: .horizontal) {
+                if let time {
+                    HStack(spacing: 4) {
+                        Text(occurrence.title)
+                        Spacer(minLength: 0)
+                        Text(time).foregroundStyle(.secondary)
+                    }
+                }
+                Text(occurrence.title).frame(maxWidth: .infinity, alignment: .leading)
             }
+            .lineLimit(1)
         }
         .font(.caption)
         .padding(.horizontal, 4)

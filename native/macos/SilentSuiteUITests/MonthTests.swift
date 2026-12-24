@@ -28,12 +28,13 @@ final class MonthTests: XCTestCase {
     }
 
     func testDark() {
-        screenshot(launch("-AppleInterfaceStyle", "Dark"), "month-dark")
+        XCUIDevice.shared.appearance = .dark
+        defer { XCUIDevice.shared.appearance = .light }
+        screenshot(launch(), "month-dark")
     }
 
-    private func launch(_ arguments: String...) -> XCUIApplication {
+    private func launch() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = arguments
         app.launch()
         XCTAssertTrue(event("Team meeting", in: app).waitForExistence(timeout: 30), app.debugDescription)
         return app
