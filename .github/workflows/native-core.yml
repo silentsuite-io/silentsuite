@@ -1,0 +1,95 @@
+name: Desktop core
+
+on:
+  pull_request:
+    paths:
+      - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
+      - .github/workflows/native-core.yml
+  push:
+    branches: [main]
+    paths:
+      - native/core/**
+      - android/scripts/build-etebase-client-16kb.sh
+      - android/scripts/etebase-rs-*.patch
+      - .github/workflows/native-core.yml
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request cancels its superseded run. Every other
+# event gets a group of its own run, so main pushes are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  core:
+    name: Core (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux x64, macOS arm64 and Windows x64.
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: native/core
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+          components: clippy, rustfmt
+      - name: Test
+        run: cargo test --locked
+      - name: Build and generate the Swift bindings
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked
+          cargo run --locked --features bindgen --bin uniffi-bindgen-swift -- \
+            target/debug/libsilentsuite_core.a "$RUNNER_TEMP/bindings" --swift-sources --headers \
+            --modulemap --module-name SilentSuiteCoreFFI --modulemap-filename module.modulemap
+          cd "$RUNNER_TEMP/bindings"
+          # The generated code must compile, not only be written.
+          xcrun swiftc -typecheck -parse-as-library -I . SilentSuiteCore.swift
+      - name: Lint
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+  etebase:
+    name: Patched etebase-rs (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master
+        with:
+          toolchain: '1.98.0'
+      - name: Check out and patch etebase-rs
+        run: native/core/scripts/prepare-etebase.sh
+      - name: Run the tests the patches add
+        working-directory: native/core/vendor/etebase-rs
+        run: |
+          # Without its own network client, as the apps build it. A filter that
+          # matches nothing still passes, so the number of tests is checked too.
+          for tests in chunk_index_tests:4 collection_mac_tests:2; do
+            cargo test --locked --no-default-features --lib "${tests%%:*}" 2>&1 | tee "$RUNNER_TEMP/tests.log"
+            grep -q "^test result: ok\. ${tests##*:} passed; 0 failed" "$RUNNER_TEMP/tests.log"
+          done

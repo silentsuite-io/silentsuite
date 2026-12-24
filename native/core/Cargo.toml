@@ -1,0 +1,32 @@
+[package]
+name = "silentsuite-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+
+# Generates the Swift bindings. See README.md.
+[[bin]]
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+[dependencies]
+futures-channel = "=0.3.34"
+jiff = "=1.1.1"
+# The C# generator supports exactly one UniFFI version per release: this is the
+# one uniffi-bindgen-cs v0.12.1+v0.32.2 targets. Change both together.
+uniffi = { version = "=0.32.2", default-features = false }
+
+[dev-dependencies]
+futures-executor = "=0.3.34"
+
+[profile.release]
+strip = "debuginfo"
