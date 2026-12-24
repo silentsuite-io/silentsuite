@@ -202,8 +202,14 @@ fn a_save_reports_what_became_of_it() {
         block_on(client.sign_out(false)),
         Err(CoreError::WaitingChanges { count: 1 })
     );
+    let waiting = UnconfirmedSave {
+        save_id: save_id.clone(),
+        title: "unconfirmed".to_owned(),
+    };
+    assert_eq!(block_on(client.unconfirmed_saves()), Ok(vec![waiting]));
     let retried = block_on(client.retry_save(save_id.clone()));
     assert_eq!(retried, Ok(SaveResult::Saved));
+    assert_eq!(block_on(client.unconfirmed_saves()), Ok(Vec::new()));
     assert_eq!(days_of(&client, "unconfirmed"), [(6, 2)]);
     assert_eq!(
         block_on(client.retry_save(save_id)),
