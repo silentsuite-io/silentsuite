@@ -871,7 +871,7 @@ class EditCollectionFragment : Fragment() {
                 else e.localizedMessage ?: applicationContext.getString(R.string.collection_save_error))
             } catch (e: java.io.IOException) {
                 Logger.log.warning("Collection storage failed: ${e.javaClass.name}")
-                showCollectionSaveError("Could not verify the collection key on this device. Try saving again.")
+                showCollectionSaveError(applicationContext.getString(R.string.collection_save_error))
             } catch (e: CollectionMetadataWriteException) {
                 Logger.log.warning("Collection metadata save refused: ${e.message}")
                 showCollectionSaveError(e.message ?: applicationContext.getString(R.string.collection_metadata_save_error))
