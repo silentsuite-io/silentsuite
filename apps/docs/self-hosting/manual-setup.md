@@ -29,6 +29,7 @@ an image or contact the registry — the live image-identity check happens only
 during a real install:
 
 ```bash
+curl -fsSLO https://raw.githubusercontent.com/silentsuite-io/silentsuite/main/self-host/install.sh
 bash install.sh --version vX.Y.Z --stage-only ./silentsuite-vX.Y.Z
 ```
 

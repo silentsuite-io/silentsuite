@@ -1062,6 +1062,15 @@ describe('useCalendarStore.getFilteredEvents', () => {
     useCalendarStore.getState().setSearchQuery('')
     expect(useCalendarStore.getState().getFilteredEvents()).toHaveLength(2)
   })
+
+  it.each(['muller', 'Müller', 'hauptstrasse', 'Hauptstraße'])('ignores accents and sharp s: %s', (query) => {
+    const visit = makeRecurringEvent({ id: 'visit', title: 'Lunch with Müller', location: 'Hauptstraße 5', recurrenceRule: null })
+    const other = makeRecurringEvent({ id: 'other', title: 'Yoga class', recurrenceRule: null })
+    useCalendarStore.setState({ events: [visit, other] })
+
+    useCalendarStore.getState().setSearchQuery(query)
+    expect(useCalendarStore.getState().getFilteredEvents().map((e) => e.id)).toEqual(['visit'])
+  })
 })
 
 describe('useCalendarStore guarded offline queue integration', () => {

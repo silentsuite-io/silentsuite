@@ -681,7 +681,7 @@ describe('TasksPage search and mobile editor', () => {
     useEtebaseStore.setState({ accountFingerprint: 'search-test' })
     visibleLists()
     storeMock.taskState.tasks = [
-      taskFixture({ id: 'one', title: 'Book train tickets' }),
+      taskFixture({ id: 'one', title: 'Book train tickets', location: 'Köln' }),
       taskFixture({ id: 'two', title: 'Book hotel', listId: 'secret' }),
     ]
     window.history.pushState({}, '', '/tasks/')
@@ -697,6 +697,8 @@ describe('TasksPage search and mobile editor', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Search all/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     const search = within(screen.getByRole('dialog', { name: 'Search' }))
+    fireEvent.change(search.getByRole('searchbox'), { target: { value: 'koln' } })
+    expect(search.getByText('Book train tickets')).toBeVisible()
     fireEvent.change(search.getByRole('searchbox'), { target: { value: 'book' } })
     expect(search.queryByText('Book hotel')).toBeNull()
     expect(search.queryByText('Book club')).toBeNull()
@@ -724,7 +726,7 @@ describe('TasksPage search and mobile editor', () => {
     storeMock.taskState.tasks = [
       taskFixture({ id: 'title', title: 'Alpha task' }),
       taskFixture({ id: 'notes', title: 'Bring paper', description: 'meeting notes' }),
-      taskFixture({ id: 'place', title: 'Errand', location: 'Office lobby' }),
+      taskFixture({ id: 'place', title: 'Errand', location: 'Office lobby, Hauptstraße 5' }),
       taskFixture({ id: 'label', title: 'Review', categories: ['Standup'] }),
       taskFixture({ id: 'hidden', title: 'Secret standup', listId: 'secret' }),
     ]
@@ -745,6 +747,10 @@ describe('TasksPage search and mobile editor', () => {
 
     fireEvent.change(search, { target: { value: 'office' } })
     expect(screen.getByText('Errand')).toBeInTheDocument()
+
+    fireEvent.change(search, { target: { value: 'hauptstrasse' } })
+    expect(screen.getByText('Errand')).toBeInTheDocument()
+    expect(screen.queryByText('Alpha task')).not.toBeInTheDocument()
 
     fireEvent.change(search, { target: { value: 'standup' } })
     expect(screen.getByText('Review')).toBeInTheDocument()

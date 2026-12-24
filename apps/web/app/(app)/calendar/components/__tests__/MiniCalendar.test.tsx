@@ -384,6 +384,31 @@ it('moves by day and week without selecting until activation', () => {
   expect(calendarState.setCurrentDate).toHaveBeenCalledWith(new Date(2026, 4, 26))
 })
 
+it('keeps focus on the chosen date when it opens another month', () => {
+  const { calendarState } = storeMock
+  calendarState.currentDate = new Date(2026, 4, 25)
+  const view = render(<MiniCalendar />)
+  const day = screen.getByRole('button', { name: 'Monday, June 1, 2026' })
+  day.focus()
+  fireEvent.click(day)
+  calendarState.currentDate = new Date(2026, 5, 1)
+  view.rerender(<MiniCalendar />)
+  const selected = screen.getByRole('button', { name: 'Monday, June 1, 2026' })
+  expect(selected).toHaveFocus()
+  expect(screen.getAllByRole('button').slice(2).filter(button => button.tabIndex === 0)).toEqual([selected])
+})
+
+it('leaves focus on the month button when it changes the month', () => {
+  const { calendarState } = storeMock
+  calendarState.currentDate = new Date(2026, 4, 25)
+  const view = render(<MiniCalendar />)
+  const next = screen.getByRole('button', { name: 'Next month' })
+  next.focus()
+  calendarState.currentDate = new Date(2026, 5, 1)
+  view.rerender(<MiniCalendar />)
+  expect(next).toHaveFocus()
+})
+
 it.each([
   { dark: false },
   { dark: true },

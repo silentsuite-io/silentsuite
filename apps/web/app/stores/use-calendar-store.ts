@@ -22,6 +22,7 @@ import { selectManagedBirthdayCalendarIds, useBirthdayMarkerStore } from '@/app/
 import { hiddenCalendarIds } from '@/app/lib/birthday-calendar/shown'
 import { canWriteCollection } from '@/app/lib/collection-access'
 import { assertOfflineQueueAccountGuard, captureOfflineQueueAccountGuard, isOfflineQueueBoundaryCancellation } from '@/app/lib/offline-queue-account'
+import { foldForSearch } from '@/app/lib/note-search-fold'
 
 type CalendarView = 'week' | 'month'
 
@@ -1167,13 +1168,13 @@ export const useCalendarStore = create<CalendarState & CalendarActions>()((set, 
 
   getFilteredEvents: () => {
     const { events, searchQuery } = get()
-    const q = searchQuery.trim().toLowerCase()
+    const q = foldForSearch(searchQuery.trim())
     if (!q) return events
     return events.filter((e) => {
-      const title = (e.title ?? '').toLowerCase()
-      const desc = (e.description ?? '').toLowerCase()
-      const loc = (e.location ?? '').toLowerCase()
-      const cats = (e.categories ?? []).join(' ').toLowerCase()
+      const title = foldForSearch(e.title ?? '')
+      const desc = foldForSearch(e.description ?? '')
+      const loc = foldForSearch(e.location ?? '')
+      const cats = foldForSearch((e.categories ?? []).join(' '))
       return title.includes(q) || desc.includes(q) || loc.includes(q) || cats.includes(q)
     })
   },

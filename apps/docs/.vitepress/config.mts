@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { defineConfig } from 'vitepress'
 
 const hostedAnalytics = process.env.SILENTSUITE_HOSTED_DOCS_ANALYTICS === '1'
@@ -26,6 +28,25 @@ export default defineConfig({
   ],
 
   cleanUrls: true,
+
+  // Each page's first paragraph is its meta description, so pages don't all share the
+  // site-wide one. `description` in a page's frontmatter still wins.
+  transformPageData(pageData, { siteConfig }) {
+    if (pageData.description || pageData.frontmatter.layout) return
+    const intro = readFileSync(join(siteConfig.srcDir, pageData.filePath), 'utf8')
+      .replace(/^---\n[\s\S]*?\n---\n/, '')
+      .split(/\n\s*\n/)
+      .map((block) => block.trim())
+      .find((block) => block && !block.startsWith('#'))
+    if (!intro) return
+    return {
+      description: intro
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        // VitePress writes this into the content attribute unescaped, so drop double quotes too.
+        .replace(/[*`"]/g, '')
+        .replace(/\s+/g, ' '),
+    }
+  },
 
   themeConfig: {
     logo: '/logo.svg',

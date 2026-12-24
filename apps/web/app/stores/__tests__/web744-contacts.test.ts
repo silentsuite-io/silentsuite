@@ -602,6 +602,70 @@ describe('#744 the contact store saves through the captured record base', () => 
     expect([stored(item.uid), saveStateOf(item.uid)]).toEqual([undefined, undefined])
   })
 
+  /** A field save begun just before the replayed favorite is acknowledged, then refused. */
+  async function favoriteAcknowledgedDuringRefusedSave() {
+    const shown = await shownSavedContact()
+    const uid = shown.item.uid
+    server.offline = true
+    await useContactStore.getState().setContactFavorite(uid, true)
+    server.offline = false
+    let edit: Promise<boolean> | undefined
+    const guard = queueGuard()
+    await replay(async (queued, checkpoint) => {
+      const result = await useEtebaseStore.getState().replayQueuedMutation(queued, guard, checkpoint)
+      if (!result?.onAcknowledged) return result
+      return {
+        ...result,
+        onAcknowledged: () => {
+          server.offline = true
+          edit = useContactStore.getState().updateContact(uid, { organization: 'Refused org' })
+          expect(saveStateOf(uid)).toBe('pending')
+          result.onAcknowledged!()
+          // The unsettled draft stays shown over the acknowledged favorite.
+          expect([stored(uid).organization, saveStateOf(uid)]).toEqual(['Refused org', 'pending'])
+        },
+      }
+    }, guard)
+    expect(await edit).toBe(false)
+    server.offline = false
+    expect(await serverFavorite(shown.account, shown.collection, uid)).toBe(true)
+    expect(await readAllRecords('silentsuite-offline-queue', 'mutations')).toEqual([])
+    expect([stored(uid).organization, stored(uid).favorite, saveStateOf(uid)]).toEqual(['Refused org', true, 'refused'])
+    return shown
+  }
+
+  it('saves a later edit when a queued favorite was acknowledged during a save that was then refused', async () => {
+    const { account, collection, item } = await favoriteAcknowledgedDuringRefusedSave()
+
+    expect(await useContactStore.getState().updateContact(item.uid, { notes: 'Later note' })).toBe(true)
+
+    const onServer = deserializeContact((await serverText(account, collection, item.uid))!)
+    expect([onServer.favorite, onServer.organization, onServer.notes]).toEqual([true, 'Refused org', 'Later note'])
+    expect(saveStateOf(item.uid)).toBeUndefined()
+  })
+
+  it('deletes a contact when a queued favorite was acknowledged during a save that was then refused', async () => {
+    const { account, collection, item } = await favoriteAcknowledgedDuringRefusedSave()
+
+    expect(await useContactStore.getState().deleteContact(item.uid)).toBe(true)
+
+    expect((await account.getCollectionManager().getItemManager(collection).fetch(item.uid)).isDeleted).toBe(true)
+    expect([stored(item.uid), saveStateOf(item.uid)]).toEqual([undefined, undefined])
+  })
+
+  it('still refuses a save and delete after that refusal when another device changed the contact', async () => {
+    const { account, collection, item } = await favoriteAcknowledgedDuringRefusedSave()
+    const current = await account.getCollectionManager().getItemManager(collection).fetch(item.uid)
+    await peerWrites(account, collection, current, PEER_GIVEN)
+    const peerText = await serverText(account, collection, item.uid)
+
+    expect(await useContactStore.getState().updateContact(item.uid, { notes: 'Later note' })).toBe(false)
+    expect(await useContactStore.getState().deleteContact(item.uid)).toBe(false)
+
+    expect(await serverText(account, collection, item.uid)).toBe(peerText)
+    expect([stored(item.uid).organization, stored(item.uid).notes, saveStateOf(item.uid)]).toEqual(['Refused org', 'Later note', 'refused'])
+  })
+
   it('#744 holds an offline favorite as base-changed and sends nothing when an unseen peer replaced its base', async () => {
     const { account, collection, item } = await shownSavedContact()
     server.offline = true

@@ -40,3 +40,12 @@ test('built desktop search accessible name includes its visible label and shortc
   assert.ok(visible.includes('search') && visible.includes('k'), 'fixture must exercise visible search and shortcut')
   assert.ok(normalize(label[1]).includes(visible), 'accessible name must include the complete visible label')
 })
+
+test('built pages describe themselves, and the homepage keeps the site description', () => {
+  const description = (html) => html.match(/<meta name="description" content="([^"]*)">/)?.[1]
+  const page = (path) => description(readFileSync(resolve(dist, path), 'utf8'))
+  assert.equal(description(home), 'Documentation for SilentSuite — end-to-end encrypted calendar, contacts, tasks & notes.')
+  assert.equal(description(guide), 'Set up SilentSuite and start syncing your calendar, contacts, tasks, and notes with end-to-end encryption.')
+  // Links and emphasis in the first paragraph become plain text.
+  assert.equal(page('user-guide/apps/windows.html'), 'Sync SilentSuite with Microsoft Outlook through the SilentSuite Bridge.')
+})

@@ -75,6 +75,41 @@ describe('Import from Google button', () => {
     expect(importer.loadGoogleCalendars).toHaveBeenCalledWith(expect.objectContaining({ clientId: 'client-1.apps.googleusercontent.com', popup }))
   })
 
+  it('replaces a popup left on the sign-in page by an earlier run, in the same click', async () => {
+    const stale = {
+      get sessionStorage(): Storage { throw new DOMException('Blocked a cross-origin frame', 'SecurityError') },
+      close: vi.fn(),
+    }
+    vi.mocked(window.open).mockReturnValueOnce(stale as unknown as Window)
+    const onLoaded = vi.fn()
+    const onError = vi.fn()
+    importer.loadGoogleCalendars.mockResolvedValue({ calendars: [], unreadable: 0 })
+    popup.sessionStorage.clear.mockClear()
+    render(<GoogleImportButton kind="calendar" onLoaded={onLoaded} onError={onError} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
+    expect(stale.close).toHaveBeenCalledTimes(1)
+    expect(popup.sessionStorage.clear).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(onLoaded).toHaveBeenCalled())
+    expect(importer.loadGoogleCalendars).toHaveBeenCalledWith(expect.objectContaining({ popup }))
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('opens no sign-in when the new popup cannot be cleared either', () => {
+    const blocked = {
+      get sessionStorage(): Storage { throw new DOMException('Denied', 'SecurityError') },
+      close: vi.fn(),
+    }
+    vi.mocked(window.open).mockReturnValue(blocked as unknown as Window)
+    const onError = vi.fn()
+    render(<GoogleImportButton kind="calendar" onLoaded={vi.fn()} onError={onError} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Import from Google' }))
+    expect(window.open).toHaveBeenCalledTimes(2)
+    expect(blocked.close).toHaveBeenCalledTimes(2)
+    expect(onError).toHaveBeenCalledExactlyOnceWith('The Google import failed. Please try again.')
+    expect(importer.loadGoogleCalendars).not.toHaveBeenCalled()
+  })
+
   it('cancel and leaving the page end the run and drop the token', async () => {
     importer.loadGoogleCalendars.mockReturnValue(new Promise(() => undefined))
     const onError = vi.fn()

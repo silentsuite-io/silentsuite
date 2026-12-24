@@ -40,6 +40,7 @@ import { getAccountEpoch, isCurrentAccountEpoch } from '@/app/lib/account-epoch'
 import { planTask, planTaskMessage, plannableCalendars, resultHidesTask, TASK_DRAG_TYPE } from './lib/plan-task'
 import { floatingFromDisplay } from './lib/calendar-grid-events'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
+import { foldForSearch } from '@/app/lib/note-search-fold'
 import { useLinkedItemSelection } from '@/app/hooks/use-linked-item-selection'
 import { toSearchResults } from './lib/search-results'
 
@@ -428,9 +429,9 @@ function CalendarPageBody() {
   // selected snapshot stable while its events are unchanged, so typing a search cannot loop.
   const nativeResults = useCalendarStore(useShallow((s) => s.getFilteredEvents()))
   const filteredEvents = useShownEventsOf(useMemo(() => {
-    const query = searchQuery.trim().toLowerCase()
+    const query = foldForSearch(searchQuery.trim())
     return [...nativeResults, ...connected.events.filter(event => [event.title, event.location, event.description, ...(event.categories ?? [])]
-      .some(text => text?.toLowerCase().includes(query)))]
+      .some(text => text != null && foldForSearch(text).includes(query)))]
   }, [nativeResults, connected.events, searchQuery]))
   const calendarColors = useMemo(() => {
     const colors = new Map<string, string>()

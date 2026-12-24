@@ -27,6 +27,7 @@ import { ConfirmDialog } from '@/app/components/confirm-dialog'
 import { useFocusTrap } from '@/app/lib/use-focus-trap'
 import { isAndroidBundle } from '@/app/lib/android-bundle'
 import { useAndroidOverlayBack } from '@/app/lib/use-android-overlay-back'
+import { foldForSearch } from '@/app/lib/note-search-fold'
 import { ReportFailureLink } from '@/app/components/report-failure-link'
 import { TaskDateInput } from './components/TaskDateInput'
 import type { Task, TaskStatus, Priority } from '@silentsuite/core'
@@ -1399,13 +1400,13 @@ export default function TasksPage() {
     clearLinkedTask(null)
   }, [linkedTask, visibleTasks, clearLinkedTask])
   const searchedTasks = useMemo(() => {
-    const query = taskQuery.trim().toLowerCase()
+    const query = foldForSearch(taskQuery.trim())
     if (!query) return visibleTasks
     return visibleTasks.filter((task) => {
-      const title = (task.title ?? '').toLowerCase()
-      const description = (task.description ?? '').toLowerCase()
-      const location = (task.location ?? '').toLowerCase()
-      const categories = (task.categories ?? []).join(' ').toLowerCase()
+      const title = foldForSearch(task.title ?? '')
+      const description = foldForSearch(task.description ?? '')
+      const location = foldForSearch(task.location ?? '')
+      const categories = foldForSearch((task.categories ?? []).join(' '))
       return title.includes(query) || description.includes(query) || location.includes(query) || categories.includes(query)
     })
   }, [visibleTasks, taskQuery])
