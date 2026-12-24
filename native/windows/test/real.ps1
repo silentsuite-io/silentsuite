@@ -236,7 +236,9 @@ Check 'a save whose answer was lost settles by itself' {
 $other = "friend-$env:SS_FIXTURE_USER"
 Check 'a change that was not saved survives signing in again and makes no second event' {
     node $otherClient share
-    $uid = New-Text 'Overtaken' | node $otherClient add
+    # A day without other events, because the month shows only a few of each. The 10th or the 11th.
+    $day = [DateTime]::new([DateTime]::Today.Year, [DateTime]::Today.Month, 11 - [DateTime]::Today.Day % 2)
+    $uid = New-Text 'Overtaken' $day | node $otherClient add
     Invoke-Element (Wait-Id 'SyncButton')
     Open-Event 'Overtaken'
     Set-Content $lose 'changes'
@@ -244,7 +246,7 @@ Check 'a change that was not saved survives signing in again and makes no second
     Wait-Name 'Check again' $types::Button | Out-Null
     Invoke-Element (Wait-Id 'CloseButton')
     Wait-Closed
-    New-Text 'Theirs again' | node $otherClient edit $uid | Out-Null
+    New-Text 'Theirs again' $day | node $otherClient edit $uid | Out-Null
     Remove-Item $lose
     Invoke-Element (Wait-Id 'UnconfirmedButton')
     $note = "$([char]0x201C)Typed$([char]0x201D) was not saved."
