@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use url::Url;
 
-use crate::server::Server;
+use crate::admission::Admission;
+use crate::server::{Hosted, Server};
 use crate::transport::{
     api_path, api_root, decode, sdk_answer, sdk_failure, sdk_refusal, Answer, Http, Method,
     NoAnswer, Request, SdkClient, Session, Tokens,
@@ -32,7 +33,6 @@ const LOGIN: &str = "authentication/login/";
 const VERIFY: &str = "authentication/mfa/verify/";
 
 /// Everything needed to open the account again. All of it is secret.
-#[derive(Clone)]
 pub(crate) struct SignedIn {
     pub(crate) server: Server,
     /// As the server spells it, which can differ from what the user typed.
@@ -40,6 +40,8 @@ pub(crate) struct SignedIn {
     /// The SDK's account, with its keys.
     pub(crate) account: String,
     pub(crate) tokens: Tokens,
+    /// `None` for a self-hosted server, and until Billing has admitted the account.
+    pub(crate) admission: Option<Admission>,
 }
 
 /// A [`SignedIn`] in the app's secret store.
@@ -51,6 +53,7 @@ struct Secret {
     account: String,
     access: String,
     grant: Option<String>,
+    admission: Option<Admission>,
 }
 
 const SECRET_VERSION: u8 = 1;
@@ -64,23 +67,25 @@ impl SignedIn {
             account: self.account.clone(),
             access: self.tokens.access.clone(),
             grant: self.tokens.grant.clone(),
+            admission: self.admission,
         })
         .expect("strings can be encoded")
     }
 
-    pub(crate) fn from_secret(secret: &[u8]) -> Option<Self> {
+    pub(crate) fn from_secret(secret: &[u8], hosted: &Hosted) -> Option<Self> {
         let secret: Secret = decode(secret)?;
         if secret.version != SECRET_VERSION {
             return None;
         }
         Some(Self {
-            server: Server::parse(&secret.server, false).ok()?,
+            server: Server::parse(&secret.server, false, hosted).ok()?,
             username: secret.username,
             account: secret.account,
             tokens: Tokens {
                 access: secret.access,
                 grant: secret.grant,
             },
+            admission: secret.admission,
         })
     }
 
@@ -235,6 +240,7 @@ impl SignIn {
             url: api.join(VERIFY).expect("a relative path"),
             authorization: None,
             body: &body,
+            json: false,
             timeout: TIMEOUT,
         })
     }
@@ -348,6 +354,7 @@ impl Exchange {
             username,
             account,
             tokens,
+            admission: None,
         })
     }
 
@@ -432,6 +439,7 @@ impl Exchange {
             url: self.api.join(path).expect("a relative path"),
             authorization: None,
             body,
+            json: false,
             timeout: TIMEOUT,
         })
     }
@@ -566,7 +574,7 @@ pub(crate) mod tests {
     }
 
     fn start(http: &Rc<Script>) -> (SignIn, Result<SignInStep>) {
-        let server = Server::parse("https://sync.example.com", false).unwrap();
+        let server = Server::parse("https://sync.example.com", false, &Hosted::default()).unwrap();
         let mut sign_in = SignIn::new(http.clone());
         let step = sign_in.start(server, "Ada".to_owned(), PASSWORD.clone());
         (sign_in, step)
