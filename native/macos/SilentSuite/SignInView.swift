@@ -49,6 +49,7 @@ struct SignInView: View {
             }
 
             HStack {
+                if isBusy { ProgressView().controlSize(.small) }
                 if needsCode {
                     Button("Back") { startOver() }
                         .keyboardShortcut(.cancelAction)

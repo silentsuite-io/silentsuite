@@ -22,7 +22,12 @@ final class AppModel {
     @ObservationIgnored private var latestRequest = 0
 
     init() throws {
-        client = try CoreClient.fake(today: CivilDate(.now))
+        // A made-up account in memory, for the UI tests.
+        if CommandLine.arguments.contains("--demo") {
+            client = try CoreClient.fake(today: CivilDate(.now))
+        } else {
+            client = try CoreClient.open(dataFolder: DataFolder.claim().path(percentEncoded: false))
+        }
     }
 
     var username: String? {
@@ -121,6 +126,7 @@ func message(for error: any Error) -> String {
     case .NotSignedIn, .SessionEnded: String(localized: "Your session has ended. Sign in again.")
     case .ReadOnly: String(localized: "This calendar is read-only.")
     case .AccessUnconfirmed: String(localized: "This account is not confirmed yet.")
+    case .Unsupported: String(localized: "This is not possible yet.")
     case .NotFound: String(localized: "This event no longer exists.")
     case .TooManyAttempts(let seconds?):
         String(localized: "Too many attempts. Try again in \(Duration.seconds(seconds).formatted(.units(width: .wide))).")

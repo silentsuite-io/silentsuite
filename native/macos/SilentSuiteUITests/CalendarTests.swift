@@ -3,16 +3,9 @@ import XCTest
 
 /// Runs the app on the core's made-up account. The app reads again only when the core's listener
 /// tells it to, so every check for a changed event, calendar or session also covers the listener.
-@MainActor
-final class CalendarTests: XCTestCase {
-    override func tearDown() async throws {
-        if let testRun, testRun.totalFailureCount > 0 {
-            screenshot(XCUIApplication(), "failed-" + name.filter(\.isLetter))
-        }
-    }
-
+final class CalendarTests: AppTestCase {
     func testMonth() {
-        let app = launch()
+        let app = launchDemo()
         let title = app.windows.firstMatch.title
         for name in ["Personal", "Work", "Familie", "Team holidays"] {
             XCTAssertTrue(app.checkBoxes[name].exists, app.debugDescription)
@@ -34,7 +27,7 @@ final class CalendarTests: XCTestCase {
     func testDark() {
         XCUIDevice.shared.appearance = .dark
         defer { XCUIDevice.shared.appearance = .light }
-        let app = launch()
+        let app = launchDemo()
         screenshot(app, "month-dark")
         app.typeKey("2", modifierFlags: .command)
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5))
@@ -42,7 +35,7 @@ final class CalendarTests: XCTestCase {
     }
 
     func testWeekAndAgendaByKeyboard() {
-        let app = launch()
+        let app = launchDemo()
         app.typeKey("2", modifierFlags: .command)
         XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5))
         screenshot(app, "week-light")
@@ -63,7 +56,7 @@ final class CalendarTests: XCTestCase {
 
     /// An hour ahead of the made-up events' zone all year.
     func testOtherTimeZone() {
-        let app = launch(zone: "Europe/Helsinki")
+        let app = launchDemo(zone: "Europe/Helsinki")
         let planning = event("Planning", in: app)
         XCTAssertTrue(planning.label.contains("3:00"), planning.label)
         planning.click()
@@ -79,7 +72,7 @@ final class CalendarTests: XCTestCase {
     }
 
     func testCreateAndDelete() {
-        let app = launch()
+        let app = launchDemo()
         create("Picnic", in: app)
         screenshot(app, "editor-new")
         app.buttons["Save"].click()
@@ -93,7 +86,7 @@ final class CalendarTests: XCTestCase {
     }
 
     func testRepeatingEvent() {
-        let app = launch()
+        let app = launchDemo()
         let count = buttons("Stand-up", in: app).count
 
         event("Stand-up", in: app).click()
@@ -124,7 +117,7 @@ final class CalendarTests: XCTestCase {
 
     /// The made-up account answers with the result an event is named after.
     func testFailedSavesKeepTheFields() {
-        let app = launch()
+        let app = launchDemo()
         create("refused", in: app)
         app.buttons["Save"].click()
         XCTAssertTrue(problem(app).waitForExistence(timeout: 5), app.debugDescription)
@@ -164,7 +157,7 @@ final class CalendarTests: XCTestCase {
     }
 
     func testConflictShowsCurrentEvent() {
-        let app = launch()
+        let app = launchDemo()
         event("Zahnarzt Müller", in: app).click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
         replaceTitle("conflict", in: app)
@@ -177,7 +170,7 @@ final class CalendarTests: XCTestCase {
     }
 
     func testReadOnlyCalendar() {
-        let app = launch()
+        let app = launchDemo()
         event("Office closed", in: app).click()
         XCTAssertTrue(titleField(app).waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 5), app.debugDescription)
@@ -188,7 +181,7 @@ final class CalendarTests: XCTestCase {
     }
 
     func testSignOutAndIn() {
-        let app = launch()
+        let app = launchDemo()
         create("unconfirmed", in: app)
         app.buttons["Save"].click()
         waitForProblem(containing: "did not answer", in: app)
@@ -234,72 +227,5 @@ final class CalendarTests: XCTestCase {
         signOut(app)
         XCTAssertTrue(username.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(username.value as? String, "")
-    }
-
-    // MARK: -
-
-    private func launch(zone: String = "Etc/UTC") -> XCUIApplication {
-        continueAfterFailure = false
-        let app = XCUIApplication()
-        app.launchEnvironment["TZ"] = zone
-        app.launch()
-        XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 30), app.debugDescription)
-        return app
-    }
-
-    private func event(_ title: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
-    }
-
-    /// Every day of the month grid that shows the event.
-    private func buttons(_ title: String, in app: XCUIApplication) -> XCUIElementQuery {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title + ","))
-    }
-
-    private func titleField(_ app: XCUIApplication) -> XCUIElement { app.textFields["title"] }
-
-    private func problem(_ app: XCUIApplication) -> XCUIElement { app.staticTexts["problem"] }
-
-    private func waitForProblem(containing text: String, in app: XCUIApplication) {
-        let shown = app.staticTexts.matching(
-            NSPredicate(format: "identifier == 'problem' AND (value CONTAINS %@ OR label CONTAINS %@)", text, text))
-        XCTAssertTrue(shown.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
-    }
-
-    private func create(_ title: String, in app: XCUIApplication) {
-        app.typeKey("n", modifierFlags: .command)
-        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
-        replaceTitle(title, in: app)
-    }
-
-    private func replaceTitle(_ title: String, in app: XCUIApplication) {
-        type(title, into: titleField(app))
-    }
-
-    private func type(_ text: String, into field: XCUIElement) {
-        field.click()
-        field.typeKey("a", modifierFlags: .command)
-        field.typeText(text)
-    }
-
-    private func choose(_ button: String, in app: XCUIApplication) {
-        // Dialog buttons are in the Touch Bar as well, so a click needs one of them.
-        let shown = app.windows.buttons[button].firstMatch
-        XCTAssertTrue(shown.waitForExistence(timeout: 5), app.debugDescription)
-        shown.click()
-        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
-    }
-
-    private func signOut(_ app: XCUIApplication) {
-        app.menuBars.menuBarItems["Account"].click()
-        app.menuBars.menuItems["Sign Out"].click()
-    }
-
-    private func screenshot(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
     }
 }
