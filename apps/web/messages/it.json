@@ -726,6 +726,7 @@
     "readWrite": "Lettura e scrittura",
     "unknownAccess": "Accesso sconosciuto",
     "missingKey": "Chiave del mittente non disponibile",
+    "cannotOpen": "Impossibile aprire questo invito.",
     "unsupportedType": "Questo invito riguarda un tipo di raccolta che l’app non usa. Puoi rifiutarlo.",
     "decline": "Rifiuta",
     "review": "Verifica",

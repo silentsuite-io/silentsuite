@@ -726,6 +726,7 @@
     "readWrite": "Lesen und schreiben",
     "unknownAccess": "Zugriff unbekannt",
     "missingKey": "Schlüssel des Absenders nicht verfügbar",
+    "cannotOpen": "Diese Einladung kann nicht geöffnet werden.",
     "unsupportedType": "Diese Einladung gilt für eine Art von Sammlung, die die App nicht verwendet. Du kannst sie ablehnen.",
     "decline": "Ablehnen",
     "review": "Prüfen",

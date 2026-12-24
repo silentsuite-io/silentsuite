@@ -1452,7 +1452,8 @@ describe('SharingSettingsPage incoming invitation confirmation', () => {
   it('disables Review for an invitation that cannot be opened but still allows Decline', async () => {
     const { invitationManager } = setupPage('calendar', [incomingInvitation({ signedEncryptionKey: new Uint8Array([1]) })])
 
-    expect(await screen.findByText('Sender key unavailable')).toBeInTheDocument()
+    expect(await screen.findByText('This invitation cannot be opened.')).toBeInTheDocument()
+    expect(screen.queryByText('Sender key unavailable')).toBeNull()
     expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
     await screen.findByText('Declined the invitation from friend@example.com.')
