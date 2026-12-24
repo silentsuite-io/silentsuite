@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.MenuItem
 import android.webkit.RenderProcessGoneDetail
-import android.webkit.ServiceWorkerClient
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -87,9 +86,7 @@ class WebSignInActivity : BaseActivity() {
         }
         try {
             WebViewCompat.setProfile(view, name)
-            WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(object : ServiceWorkerClient() {
-                override fun shouldInterceptRequest(request: WebResourceRequest) = WebBundleResponses.blocked()
-            })
+            WebViewCompat.getProfile(view).serviceWorkerController.setServiceWorkerClient(BlockedServiceWorkers)
             WebSystemBars.listen(view, bundle) { dark ->
                 if (webView === view) webDarkTheme = dark
             }

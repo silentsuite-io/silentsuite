@@ -238,7 +238,7 @@ export type { VCard, VCardName, VCardPhone, VCardEmail, VCardAddress } from './u
 
 // Todoist CSV parser
 export { parseTodoistCsv, parseTodoistDate } from './utils/csv-parser.js';
-export { isKnownTimeZone, resolveTimeZone, decodeTimeZone } from './utils/zoned-time.js';
+export { isKnownTimeZone, resolveTimeZone, decodeTimeZone, zoneOffsetMs } from './utils/zoned-time.js';
 export { parseICalDurationSeconds } from './utils/ical-duration.js';
 
 // Recurrence expansion
