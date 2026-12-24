@@ -276,14 +276,13 @@ final class CalendarTests: AppTestCase {
 
     func testQuittingAsksFirst() {
         let app = launchDemo()
-        let question = app.staticTexts.matching(
-            NSPredicate(format: "value == %@ OR label == %@", "Quit and delete changes?", "Quit and delete changes?"))
+        let question = quitQuestion(app)
         create("Picnic", in: app)
         app.typeKey("q", modifierFlags: .command)
-        XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(question.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(titleField(app).exists, "the question closes the editor")
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(question.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(titleField(app).exists, "the answer closes the editor")
         XCTAssertEqual(titleField(app).value as? String, "Picnic")
 
@@ -293,16 +292,49 @@ final class CalendarTests: AppTestCase {
         app.buttons["Close"].click()
         XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
         app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(question.waitForExistence(timeout: 5), app.debugDescription)
         app.typeKey(.escape, modifierFlags: [])
-        XCTAssertTrue(question.firstMatch.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(question.waitForNonExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["Check Again"].exists, app.debugDescription)
 
         app.typeKey("q", modifierFlags: .command)
-        XCTAssertTrue(question.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(question.waitForExistence(timeout: 5), app.debugDescription)
         screenshot(app, "quit-warning")
         app.windows.buttons["Quit"].firstMatch.click()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+    }
+
+    /// A sync finds the change on the server while the question is on top of the editor.
+    func testChangeSettledUnderTheQuitQuestion() {
+        let app = launchDemo()
+        create("unconfirmed found", in: app)
+        app.buttons["Save"].click()
+        waitForProblem(containing: "did not answer", in: app)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(quitQuestion(app).waitForExistence(timeout: 5), app.debugDescription)
+        // The sync comes five seconds after the save.
+        _ = quitQuestion(app).waitForNonExistence(timeout: 8)
+        screenshot(app, "settled-under-question")
+        if quitQuestion(app).exists { app.typeKey(.escape, modifierFlags: []) }
+        XCTAssertTrue(quitQuestion(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(buttons("unconfirmed found", in: app).count, 1)
+
+        // The next editor can be left, and quitting asks again.
+        event("Zahnarzt Müller", in: app).click()
+        XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+        replaceTitle("Later", in: app)
+        app.typeKey("q", modifierFlags: .command)
+        XCTAssertTrue(quitQuestion(app).waitForExistence(timeout: 5), app.debugDescription)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(quitQuestion(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        app.sheets.buttons["Cancel"].firstMatch.click()
+        XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    private func quitQuestion(_ app: XCUIApplication) -> XCUIElement {
+        let text = "Quit and delete changes?"
+        return app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", text, text)).firstMatch
     }
 
     /// With nothing to lose there is no question.
