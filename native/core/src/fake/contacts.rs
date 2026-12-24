@@ -284,7 +284,11 @@ fn check_rows<R: Row>(rows: &mut Vec<R>, before: &[R], kinds: &[&str]) -> Result
     rows.retain(|row| !row.is_empty());
     for row in rows {
         let stored = match row.place() {
-            Some(place) => Some(before.get(place).ok_or_else(|| invalid("no such stored row"))?),
+            Some(place) => Some(
+                before
+                    .get(place)
+                    .ok_or_else(|| invalid("no such stored row"))?,
+            ),
             None => None,
         };
         let is_kept = stored.is_some_and(|stored| stored.kind() == row.kind());

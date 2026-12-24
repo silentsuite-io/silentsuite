@@ -119,9 +119,8 @@ mod tests {
     #[test]
     fn a_task_is_under_the_heading_of_its_day() {
         let today = date(TODAY).unwrap();
-        let group = |progress, due: Option<TaskDate>| {
-            task_group(progress, due.as_ref(), today).unwrap()
-        };
+        let group =
+            |progress, due: Option<TaskDate>| task_group(progress, due.as_ref(), today).unwrap();
         let open = |due| group(TaskProgress::InProgress, Some(due));
         assert_eq!(open(at(16, 23)), TaskGroup::Overdue);
         assert_eq!(open(on(17)), TaskGroup::Today);
@@ -132,14 +131,8 @@ mod tests {
         assert_eq!(group(TaskProgress::NeedsAction, None), TaskGroup::NoDate);
         // A closed task is never overdue.
         let past = || Some(on(1));
-        assert_eq!(
-            group(TaskProgress::Completed, past()),
-            TaskGroup::Completed
-        );
-        assert_eq!(
-            group(TaskProgress::Cancelled, past()),
-            TaskGroup::Cancelled
-        );
+        assert_eq!(group(TaskProgress::Completed, past()), TaskGroup::Completed);
+        assert_eq!(group(TaskProgress::Cancelled, past()), TaskGroup::Cancelled);
     }
 
     #[test]
@@ -161,16 +154,34 @@ mod tests {
         let mut tasks = [
             task("done", TaskGroup::Completed, None, None),
             task("done on a day", TaskGroup::Completed, Some(on(3)), None),
-            task("low", TaskGroup::Today, Some(on(17)), Some(TaskPriority::Low)),
+            task(
+                "low",
+                TaskGroup::Today,
+                Some(on(17)),
+                Some(TaskPriority::Low),
+            ),
             task("at eight", TaskGroup::Today, Some(at(17, 8)), None),
             task("none", TaskGroup::Today, Some(on(17)), None),
-            task("urgent", TaskGroup::Today, Some(on(17)), Some(TaskPriority::Urgent)),
+            task(
+                "urgent",
+                TaskGroup::Today,
+                Some(on(17)),
+                Some(TaskPriority::Urgent),
+            ),
             task("missed", TaskGroup::Overdue, Some(on(2)), None),
         ];
         sort_tasks(&mut tasks);
         assert_eq!(
             tasks.map(|task| task.title),
-            ["missed", "urgent", "none", "low", "at eight", "done on a day", "done"]
+            [
+                "missed",
+                "urgent",
+                "none",
+                "low",
+                "at eight",
+                "done on a day",
+                "done"
+            ]
         );
     }
 }

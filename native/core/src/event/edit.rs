@@ -833,7 +833,8 @@ mod tests {
         assert!(move_to_fifth(5).is_ok());
         // The first occurrence was deleted, so the second has to stay.
         let content = weekly("FREQ=DAILY\nEXDATE;TZID=Europe/Berlin:20260601T100000");
-        let end_on = |last_day: i32| change(&content, 2, all, |draft| draft.repeat = until(last_day));
+        let end_on =
+            |last_day: i32| change(&content, 2, all, |draft| draft.repeat = until(last_day));
         assert_eq!(end_on(1), Err(invalid("the event never takes place")));
         assert!(end_on(2).is_ok());
         let content = weekly("FREQ=DAILY;UNTIL=20260603T080000Z");

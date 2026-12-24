@@ -61,10 +61,7 @@ impl FakeAccount {
     /// The first day of the month's grid.
     fn monday(&self) -> Result<Date> {
         let month = self.today.first_of_month();
-        add_days(
-            month,
-            -i64::from(month.weekday().to_monday_zero_offset()),
-        )
+        add_days(month, -i64::from(month.weekday().to_monday_zero_offset()))
     }
 
     fn add(&mut self, content: Content) {
@@ -152,7 +149,10 @@ impl FakeAccount {
         {
             *before = revision;
             contact.draft.phones.reverse();
-            contact.draft.phones.insert(0, row("home", "+49 30 23125 107"));
+            contact
+                .draft
+                .phones
+                .insert(0, row("home", "+49 30 23125 107"));
             contact.draft = numbered(&contact.draft);
         }
 

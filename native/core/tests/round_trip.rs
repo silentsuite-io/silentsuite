@@ -561,9 +561,57 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     assert_eq!(block_on(gone), Err(CoreError::NotFound));
     stored_with("SUMMARY:Theirs");
 
+    one_occurrence_is_kept_while_the_rule_changes(app);
     for title in ["Second", "Theirs"] {
         let event = app.occurrence(title, 2);
         let deleted = app.client.delete_event(event.id, event.revision, ALL, None);
+        assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
+    }
+}
+
+fn one_occurrence_is_kept_while_the_rule_changes(app: &Writer) {
+    const ONE: EditScope = EditScope::ThisOccurrence;
+    let has_daily = |on: i32| week(&app.client).contains(&(on, "Daily".to_owned()));
+    let series = |days: i32| event("Daily", &format!("RRULE:FREQ=DAILY;COUNT={days}\r\n"));
+
+    let uid = other_client(WRITER, &["add"], &series(3));
+    app.sync_until("the series", || has_daily(4));
+    let lost = Lost::requests();
+    let save = change_id(app.rename(&app.open("Daily", 3), "Once", ONE));
+    drop(lost);
+    other_client(WRITER, &["edit", &uid], &series(4));
+    assert_eq!(app.retry(&save), SaveResult::Conflict);
+    app.sync_until("the longer series", || has_daily(5));
+
+    let kept = block_on(app.client.waiting_changes()).unwrap();
+    let WaitingContent::ForEvent {
+        occurrence_id: Some(id),
+        scope: ONE,
+        draft: Some(typed),
+    } = kept[0].content.clone()
+    else {
+        panic!("{kept:?}");
+    };
+    // The app offers to change only this one if the rule is the one the series has now.
+    let now = block_on(app.client.event_details(id.clone())).unwrap();
+    assert_eq!(typed.repeat, now.draft.repeat);
+    // If it changes between the two calls, it does not count.
+    let typed = EventDraft {
+        repeat: RepeatRule::Never,
+        ..typed
+    };
+    let saved = app
+        .client
+        .update_event(id, now.revision, typed, ONE, Some(save));
+    assert_eq!(block_on(saved), Ok(SaveResult::Saved));
+    assert!(app.waiting().is_empty());
+    stored_with("SUMMARY:Once");
+    assert!([2, 4, 5].into_iter().all(has_daily) && !has_daily(3));
+    for (title, on) in [("Once", 3), ("Daily", 2)] {
+        let event = app.occurrence(title, on);
+        let deleted = app
+            .client
+            .delete_event(event.id, event.revision, EditScope::AllOccurrences, None);
         assert_eq!(block_on(deleted), Ok(SaveResult::Saved));
     }
 }

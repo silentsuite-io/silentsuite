@@ -345,10 +345,8 @@ impl CoreClient {
         draft: TaskDraft,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| {
-            fake.create_task(draft, replaces.as_deref())
-        })
-        .await
+        self.save_in_fake(move |fake| fake.create_task(draft, replaces.as_deref()))
+            .await
     }
 
     /// A date the user did not change keeps its time and zone. `Unsupported` for moving a task to
@@ -373,10 +371,8 @@ impl CoreClient {
         revision: String,
         done: bool,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| {
-            fake.set_task_done(&task_id, &revision, done)
-        })
-        .await
+        self.save_in_fake(move |fake| fake.set_task_done(&task_id, &revision, done))
+            .await
     }
 
     pub async fn delete_task(
@@ -385,10 +381,8 @@ impl CoreClient {
         revision: String,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| {
-            fake.delete_task(&task_id, &revision, replaces.as_deref())
-        })
-        .await
+        self.save_in_fake(move |fake| fake.delete_task(&task_id, &revision, replaces.as_deref()))
+            .await
     }
 
     /// By name.
@@ -428,10 +422,8 @@ impl CoreClient {
         photo: PhotoEdit,
         replaces: Option<String>,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| {
-            fake.create_contact(draft, photo, replaces.as_deref())
-        })
-        .await
+        self.save_in_fake(move |fake| fake.create_contact(draft, photo, replaces.as_deref()))
+            .await
     }
 
     /// What the draft does not show stays in the card. `Unsupported` for moving a contact to another
@@ -456,10 +448,8 @@ impl CoreClient {
         revision: String,
         favorite: bool,
     ) -> Result<SaveResult> {
-        self.save_in_fake(move |fake| {
-            fake.set_contact_favorite(&contact_id, &revision, favorite)
-        })
-        .await
+        self.save_in_fake(move |fake| fake.set_contact_favorite(&contact_id, &revision, favorite))
+            .await
     }
 
     pub async fn delete_contact(
@@ -478,7 +468,8 @@ impl CoreClient {
     /// nothing is left to do for it, see `WaitingChange::change_id`.
     ///
     /// For now the real core has only changes that got no answer, and forgets them when the app is
-    /// closed. A sync finds out whether one was saved, but only `retry_change` sends it again.
+    /// closed. A sync finds out whether one was saved, but only `retry_change` sends it again. A kept
+    /// draft of a whole event does not yet follow one that another client has moved.
     pub async fn waiting_changes(&self) -> Result<Vec<WaitingChange>> {
         self.read(
             |fake| fake.waiting_changes(),
@@ -531,11 +522,8 @@ impl CoreClient {
     }
 
     pub async fn sync_status(&self) -> Result<SyncStatus> {
-        self.read(
-            |fake| Ok(fake.sync_status()),
-            |view| Ok(view.sync.clone()),
-        )
-        .await
+        self.read(|fake| Ok(fake.sync_status()), |view| Ok(view.sync.clone()))
+            .await
     }
 
     /// Starts a sync and returns before it is done. The listener hears how it goes. A hosted account

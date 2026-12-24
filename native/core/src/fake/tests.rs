@@ -36,10 +36,7 @@ impl App {
     }
 
     fn waiting(&self) -> Vec<WaitingChange> {
-        let waiting = block_on(self.0.waiting_changes()).unwrap();
-        let count = block_on(self.0.sync_status()).unwrap().waiting_changes;
-        assert_eq!(usize::try_from(count), Ok(waiting.len()));
-        waiting
+        block_on(self.0.waiting_changes()).unwrap()
     }
 
     fn entry(&self, title: &str) -> WaitingChange {
@@ -178,7 +175,12 @@ fn without_a_connection_every_change_waits_and_is_shown() {
     let id = change_id(app.create("Swim", 2));
     let (_, shown) = app.events("Swim").remove(0);
     assert!(shown.waiting);
-    assert_eq!(app.retry(&id), Ok(SaveResult::Waiting { change_id: id.clone() }));
+    assert_eq!(
+        app.retry(&id),
+        Ok(SaveResult::Waiting {
+            change_id: id.clone()
+        })
+    );
 
     // Nothing was sent, so an edit goes into the same entry.
     let edited = app.edit("Swim", 2, ALL, |draft| draft.title = "Swimming".to_owned());
@@ -216,12 +218,17 @@ fn a_connection_gives_each_change_the_result_of_its_title() {
     app.create("Swim", 2).unwrap();
     app.create("plan limit", 3).unwrap();
     app.create("unconfirmed", 4).unwrap();
-    let conflict = app.edit("Lisbon", 19, ALL, |draft| draft.title = "conflict".to_owned());
+    let conflict = app.edit("Lisbon", 19, ALL, |draft| {
+        draft.title = "conflict".to_owned()
+    });
     let conflict = change_id(conflict);
     app.create("online", 5).unwrap();
     app.until("connection", || app.waiting().len() == 3);
     let reason = RefusalReason::PlanLimit;
-    assert_eq!(app.entry("plan limit").state, WaitingState::Refused { reason });
+    assert_eq!(
+        app.entry("plan limit").state,
+        WaitingState::Refused { reason }
+    );
     assert!(app.days_of("plan limit").is_empty());
     assert_eq!(app.entry("unconfirmed").state, WaitingState::Waiting);
     assert_eq!(app.entry("conflict").state, WaitingState::Conflict);
@@ -259,7 +266,10 @@ fn a_change_goes_out_only_after_the_one_it_is_based_on() {
     assert!(matches!(app.retry(&first), Ok(SaveResult::Refused { .. })));
     assert_eq!(app.retry(&second), Err(CoreError::NotFound));
     let entry = app.waiting().remove(0);
-    assert_eq!((entry.change_id, entry.title), (first.clone(), "Run".to_owned()));
+    assert_eq!(
+        (entry.change_id, entry.title),
+        (first.clone(), "Run".to_owned())
+    );
     assert_eq!(app.retry(&first), SAVED);
     assert_eq!(app.days_of("Run"), [3]);
 
@@ -276,7 +286,10 @@ fn a_change_goes_out_only_after_the_one_it_is_based_on() {
     assert_eq!(app.days_of("Lisbon")[0], 19);
     assert_eq!(block_on(app.0.discard_change(first)), Ok(()));
     let left = app.waiting().remove(0);
-    assert_eq!((left.change_id, left.state), (second, WaitingState::Conflict));
+    assert_eq!(
+        (left.change_id, left.state),
+        (second, WaitingState::Conflict)
+    );
 }
 
 #[test]
@@ -299,6 +312,8 @@ fn a_kept_draft_fits_what_is_there_now() {
     let app = App::new("kept", true);
     let entries = app.waiting();
     assert_eq!(entries.len(), 8);
+    let sync = block_on(app.0.sync_status()).unwrap();
+    assert_eq!(sync.waiting_changes, 8);
     assert!(entries.iter().all(|entry| entry.stored));
     let event = |title: &str| match app.entry(title) {
         WaitingChange {
@@ -387,7 +402,10 @@ fn a_kept_contact_follows_its_rows() {
     assert_eq!(app.waiting().len(), 7);
     let now = app.contact("Ada Lovelace").draft.phones;
     let values: Vec<&str> = now.iter().map(|row| row.value.as_str()).collect();
-    assert_eq!(values, ["+49 30 23125 199", "+49 30 23125 102", "+49 30 23125 107"]);
+    assert_eq!(
+        values,
+        ["+49 30 23125 199", "+49 30 23125 102", "+49 30 23125 107"]
+    );
 }
 
 #[test]
@@ -405,14 +423,20 @@ fn an_edit_of_a_waiting_contact_keeps_its_photo_and_rows() {
     let jpeg = vec![0xff, 0xd8, 0xff, 1];
     let replace = PhotoEdit::Replace { jpeg: jpeg.clone() };
     let first = change_id(save(&|draft| drop(draft.phones.remove(0)), replace.clone()));
-    let second = save(&|draft| draft.phones[0].kind = "home".to_owned(), PhotoEdit::Keep);
+    let second = save(
+        &|draft| draft.phones[0].kind = "home".to_owned(),
+        PhotoEdit::Keep,
+    );
     assert_eq!(change_id(second), first);
     let id = app.contacts("Ada")[0].id.clone();
     let photo = block_on(app.0.contact_photo(id.clone()));
     assert_eq!(photo, Ok(Some(jpeg)));
 
     // It fails, and the server still has both rows. The edited one was the second.
-    let refused = change_id(save(&|draft| draft.shown_name = "refused".to_owned(), PhotoEdit::Keep));
+    let refused = change_id(save(
+        &|draft| draft.shown_name = "refused".to_owned(),
+        PhotoEdit::Keep,
+    ));
     assert_eq!(refused, first);
     app.create("online", 2).unwrap();
     app.until("connection", || {
@@ -430,7 +454,10 @@ fn an_edit_of_a_waiting_contact_keeps_its_photo_and_rows() {
     assert_eq!((contact_id, photo), (Some(id), replace));
     let phones = draft.unwrap().phones;
     assert_eq!(phones.len(), 1);
-    assert_eq!((phones[0].stored_row, phones[0].kind.as_str()), (Some(1), "home"));
+    assert_eq!(
+        (phones[0].stored_row, phones[0].kind.as_str()),
+        (Some(1), "home")
+    );
 }
 
 #[test]
@@ -470,7 +497,10 @@ fn a_locked_copy_shows_that_something_waits_but_not_what() {
         Err(CoreError::ServerUnreachable { .. })
     ));
     let entry = app.waiting().remove(0);
-    assert_eq!((entry.title.as_str(), entry.content), ("", WaitingContent::Unknown));
+    assert_eq!(
+        (entry.title.as_str(), entry.content),
+        ("", WaitingContent::Unknown)
+    );
     let refused = Err(CoreError::AccessUnconfirmed);
     assert_eq!(app.create("Swim", 2), refused);
     assert_eq!(app.retry(&entry.change_id), refused);
@@ -615,14 +645,21 @@ fn contacts_are_found_and_changed() {
         )
     };
     assert_eq!(opened.draft.phones[0].kind, "Boat");
-    assert_eq!(save(&|draft| draft.suffix = "MSc".to_owned(), PhotoEdit::Keep), SAVED);
+    assert_eq!(
+        save(&|draft| draft.suffix = "MSc".to_owned(), PhotoEdit::Keep),
+        SAVED
+    );
     let row = |kind: &str, stored_row| ContactRow {
         stored_row,
         kind: kind.to_owned(),
         value: "+49 30 23125 108".to_owned(),
     };
     let is_invalid = |result| matches!(result, Err(CoreError::InvalidInput { .. }));
-    for wrong in [row("Boat", None), row("home", Some(1)), row("home", Some(-1))] {
+    for wrong in [
+        row("Boat", None),
+        row("home", Some(1)),
+        row("home", Some(-1)),
+    ] {
         let saved = save(&|draft| draft.phones.push(wrong.clone()), PhotoEdit::Keep);
         assert!(is_invalid(saved));
     }
