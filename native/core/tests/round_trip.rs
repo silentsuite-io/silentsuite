@@ -5,7 +5,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,7 @@ const BERLIN: &str = "Europe/Berlin";
 const READER: &str = "reader@example.test";
 const WRITER: &str = "writer@example.test";
 const UNLUCKY: &str = "unlucky@example.test";
+const RETURNER: &str = "returner@example.test";
 
 fn setting(name: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| panic!("run round-trip.mjs, which sets {name}"))
@@ -79,14 +81,58 @@ fn phase(client: &CoreClient) -> SyncPhase {
 }
 
 fn sign_in(client: &CoreClient, user: &str, password: String) -> Result<SignInStep, CoreError> {
+    sign_in_with(client, user, password, false)
+}
+
+fn sign_in_with(
+    client: &CoreClient,
+    user: &str,
+    password: String,
+    remember: bool,
+) -> Result<SignInStep, CoreError> {
     let server = ServerChoice::SelfHosted {
         url: setting("SS_FIXTURE_SERVER"),
     };
-    block_on(client.sign_in(server, user.to_owned(), password, false))
+    block_on(client.sign_in(server, user.to_owned(), password, remember))
 }
 
-fn open(folder: &Path) -> Arc<CoreClient> {
-    CoreClient::open(folder.to_str().unwrap().to_owned()).unwrap()
+fn open(folder: &Path, store: &Arc<Store>) -> Arc<CoreClient> {
+    CoreClient::open(folder.to_str().unwrap().to_owned(), store.clone()).unwrap()
+}
+
+/// Outlives the app like the system's store does.
+#[derive(Default)]
+struct Store {
+    secret: Mutex<Option<Vec<u8>>>,
+    fails: AtomicBool,
+}
+
+impl Store {
+    fn content(&self) -> Option<Vec<u8>> {
+        self.secret.lock().unwrap().clone()
+    }
+
+    fn put(&self, secret: Option<Vec<u8>>) -> Result<(), SecretStoreError> {
+        if self.fails.load(Ordering::Relaxed) {
+            return Err(SecretStoreError::Failed);
+        }
+        *self.secret.lock().unwrap() = secret;
+        Ok(())
+    }
+}
+
+impl SecretStore for Store {
+    fn load(&self) -> Result<Option<Vec<u8>>, SecretStoreError> {
+        Ok(self.content())
+    }
+
+    fn save(&self, secret: Vec<u8>) -> Result<(), SecretStoreError> {
+        self.put(Some(secret))
+    }
+
+    fn delete(&self) -> Result<(), SecretStoreError> {
+        self.put(None)
+    }
 }
 
 fn data_folder(user: &str) -> PathBuf {
@@ -112,7 +158,7 @@ fn only_file(folder: &Path) -> PathBuf {
 fn an_event_from_another_client_is_shown() {
     let password = setting("SS_FIXTURE_PASSWORD");
     let folder = data_folder(READER);
-    let client = open(&folder);
+    let client = open(&folder, &Arc::default());
 
     // Before the account exists. Signing in must not create it, or signing up would fail.
     assert_eq!(
@@ -160,7 +206,7 @@ fn an_event_from_another_client_is_shown() {
     let known = fs::read_to_string(&pins).unwrap();
     let (uid, _) = known.split_once(' ').unwrap();
     fs::write(&pins, format!("{uid} another-key\n")).unwrap();
-    let client = open(&folder);
+    let client = open(&folder, &Arc::default());
     assert_eq!(sign_in(&client, READER, password), Ok(SignInStep::Done));
     wait_until("the refusal", || phase(&client) == SyncPhase::Failed);
     assert_eq!(block_on(client.calendars()), Ok(Vec::new()));
@@ -296,6 +342,10 @@ impl Lost {
         Self::losing("request")
     }
 
+    fn everything() -> Self {
+        Self::losing("everything")
+    }
+
     fn losing(what: &str) -> Self {
         let file = Path::new(&setting("SS_FIXTURE_WORK")).join("lose");
         fs::write(&file, what).unwrap();
@@ -315,7 +365,7 @@ fn changes_reach_the_other_client() {
     const ONE: EditScope = EditScope::ThisOccurrence;
     const ALL: EditScope = EditScope::AllOccurrences;
     let password = setting("SS_FIXTURE_PASSWORD");
-    let client = open(&data_folder(WRITER));
+    let client = open(&data_folder(WRITER), &Arc::default());
     other_client(WRITER, &["signup"], "");
     assert_eq!(
         sign_in(&client, WRITER, password.clone()),
@@ -457,7 +507,8 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
 
     // Not saved, and then someone else changed the event.
     let lost = Lost::requests();
-    let save = save_id(app.rename(&app.open("Three", 3), "Third", ALL));
+    let opened = app.open("Three", 3);
+    let save = save_id(app.rename(&opened, "Third", ALL));
     drop(lost);
     let uid = stored_with("SUMMARY:Three")["uid"]
         .as_str()
@@ -468,6 +519,8 @@ fn unanswered_changes_are_sorted_out(app: &Writer) {
     // What the user typed stays until the user no longer needs it.
     let kept = block_on(app.client.unconfirmed_saves()).unwrap();
     assert_eq!(kept[0].draft.as_ref().unwrap().title, "Third");
+    assert_eq!(kept[0].occurrence_id, Some(opened.occurrence_id));
+    assert_eq!(kept[0].scope, ALL);
     assert_eq!(block_on(app.client.dismiss_save(save)), Ok(()));
     assert!(app.unconfirmed().is_empty());
     stored_with("SUMMARY:Theirs");
@@ -520,7 +573,7 @@ fn a_damaged_event_does_not_hide_the_others() {
     let damaged = other_client(UNLUCKY, &["add"], &event("Damaged", ""));
     other_client(UNLUCKY, &["add"], &event("Whole", ""));
     other_client(UNLUCKY, &["damage", &damaged], "");
-    let client = open(&data_folder(UNLUCKY));
+    let client = open(&data_folder(UNLUCKY), &Arc::default());
     let signed_in = sign_in(&client, UNLUCKY, setting("SS_FIXTURE_PASSWORD"));
     assert_eq!(signed_in, Ok(SignInStep::Done));
     let whole = [(2, "Whole".to_owned())];
@@ -530,4 +583,92 @@ fn a_damaged_event_does_not_hide_the_others() {
     let saved = block_on(client.create_event(draft(&calendar, "New", 1)));
     assert_eq!(saved, Ok(SaveResult::Saved));
     block_on(client.sign_out(false)).unwrap();
+}
+
+/// `None` when signed out, else whether the session is stored.
+fn remembered(client: &CoreClient) -> Option<bool> {
+    match block_on(client.session_state()).unwrap() {
+        SessionState::SignedIn { remembered, .. } => Some(remembered),
+        SessionState::SignedOut => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Starts the app again.
+fn reopen(store: &Arc<Store>) -> Arc<CoreClient> {
+    let client = open(&data_folder(RETURNER), store);
+    let is_opening = || block_on(client.session_state()) == Ok(SessionState::Opening);
+    wait_until("the stored session", || !is_opening());
+    client
+}
+
+#[test]
+#[ignore = "needs the server that round-trip.mjs starts"]
+fn a_session_outlives_the_app_if_the_user_wants() {
+    let password = || setting("SS_FIXTURE_PASSWORD");
+    let store = Arc::<Store>::default();
+    other_client(RETURNER, &["signup"], "");
+    other_client(RETURNER, &["add"], &event("Here", ""));
+    let here = [(2, "Here".to_owned())];
+
+    let client = reopen(&store);
+    assert_eq!(remembered(&client), None);
+    let signed_in = sign_in_with(&client, RETURNER, password(), true);
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    assert_eq!(remembered(&client), Some(true));
+    // Two clients must not use the folder at the same time, and this one goes on with its step.
+    let shows_it = |client: &CoreClient| {
+        let phase = phase(client);
+        let failed = matches!(phase, SyncPhase::Offline | SyncPhase::Failed);
+        assert!(!failed, "the sync ended with {phase:?}");
+        week(client) == here && phase == SyncPhase::Idle
+    };
+    wait_until("the first sync", || shows_it(&client));
+    drop(client);
+
+    // After the first time the access token is too old, so each start needs what the one before
+    // stored when it renewed the session.
+    for _ in 0..3 {
+        let client = reopen(&store);
+        assert_eq!(remembered(&client), Some(true));
+        wait_until("the event", || shows_it(&client));
+        drop(client);
+        other_client(RETURNER, &["expire"], "");
+    }
+
+    // Neither is the session deleted, nor can the server be asked to end it.
+    let client = reopen(&store);
+    wait_until("the event", || shows_it(&client));
+    store.fails.store(true, Ordering::Relaxed);
+    let lost = Lost::everything();
+    let refused = block_on(client.sign_out(false));
+    assert_eq!(refused, Err(CoreError::SessionStillStored));
+    assert_eq!(remembered(&client), Some(true));
+    drop(lost);
+    // One of the two is enough. What is left does not work any more.
+    block_on(client.sign_out(false)).unwrap();
+    assert_eq!(remembered(&client), None);
+    drop(client);
+    assert!(store.content().is_some());
+    let client = reopen(&store);
+    wait_until("the end of the session", || {
+        let state = block_on(client.session_state());
+        matches!(state, Ok(SessionState::Ended { .. }))
+    });
+
+    // The store does not take the new session.
+    let signed_in = sign_in_with(&client, RETURNER, password(), true);
+    assert_eq!(signed_in, Ok(SignInStep::Done));
+    assert_eq!(remembered(&client), Some(false));
+    store.fails.store(false, Ordering::Relaxed);
+    block_on(client.sign_out(false)).unwrap();
+    assert_eq!(store.content(), None);
+
+    // Without the wish to stay, nothing is stored.
+    assert_eq!(sign_in(&client, RETURNER, password()), Ok(SignInStep::Done));
+    assert_eq!(remembered(&client), Some(false));
+    assert_eq!(store.content(), None);
+    block_on(client.sign_out(false)).unwrap();
+    drop(client);
+    assert_eq!(remembered(&reopen(&store)), None);
 }

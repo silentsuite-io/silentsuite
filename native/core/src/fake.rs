@@ -21,7 +21,7 @@ pub(crate) struct FakeAccount {
     signing_in: Option<SessionState>,
     calendars: Vec<Calendar>,
     events: BTreeMap<u32, FakeEvent>,
-    unconfirmed: BTreeMap<String, Unconfirmed>,
+    unconfirmed: BTreeMap<String, (Pending, UnconfirmedSave)>,
     next_id: u32,
 }
 
@@ -36,12 +36,6 @@ struct FakeEvent {
 
 /// The event as it will be once the write is confirmed; `None` deletes it.
 type Pending = (u32, Option<FakeEvent>);
-
-struct Unconfirmed {
-    pending: Pending,
-    /// `None` for a deletion.
-    draft: Option<EventDraft>,
-}
 
 impl FakeAccount {
     pub(crate) fn new(today: CivilDate) -> Result<Self> {
@@ -128,7 +122,7 @@ impl FakeAccount {
         match self.session {
             SessionState::SignedIn { .. } => Ok(()),
             SessionState::Ended { .. } => Err(CoreError::SessionEnded),
-            SessionState::SignedOut => Err(CoreError::NotSignedIn),
+            _ => Err(CoreError::NotSignedIn),
         }
     }
 
@@ -188,12 +182,19 @@ impl FakeAccount {
         }
         let id = self.next_id;
         self.next_id += 1;
+        let change = UnconfirmedSave {
+            save_id: String::new(),
+            title: draft.title.clone(),
+            draft: Some(draft.clone()),
+            occurrence_id: None,
+            scope: EditScope::AllOccurrences,
+        };
         let event = FakeEvent {
             revision: 1,
-            draft: draft.clone(),
+            draft,
             changed: BTreeMap::new(),
         };
-        Ok(self.write(Some(draft), (id, Some(event))))
+        Ok(self.write(change, (id, Some(event))))
     }
 
     pub(crate) fn update_event(
@@ -211,7 +212,13 @@ impl FakeAccount {
             return Ok(SaveResult::Conflict);
         }
         let opened = event.occurrence(day)?.ok_or(CoreError::NotFound)?;
-        let typed = draft.clone();
+        let change = UnconfirmedSave {
+            save_id: String::new(),
+            title: draft.title.clone(),
+            draft: Some(draft.clone()),
+            occurrence_id: Some(occurrence_id.to_owned()),
+            scope,
+        };
         let repeats = event.draft.repeat != RepeatRule::Never;
         if repeats && scope == EditScope::ThisOccurrence {
             if draft.repeat != opened.repeat || draft.calendar_id != opened.calendar_id {
@@ -243,7 +250,7 @@ impl FakeAccount {
                 .collect::<Result<_>>()?;
         }
         event.revision += 1;
-        Ok(self.write(Some(typed), (id, Some(event))))
+        Ok(self.write(change, (id, Some(event))))
     }
 
     pub(crate) fn delete_event(
@@ -257,6 +264,13 @@ impl FakeAccount {
         if event.revision.to_string() != revision {
             return Ok(SaveResult::Conflict);
         }
+        let change = UnconfirmedSave {
+            save_id: String::new(),
+            title: event.draft.title.clone(),
+            draft: None,
+            occurrence_id: Some(occurrence_id.to_owned()),
+            scope,
+        };
         let repeats = event.draft.repeat != RepeatRule::Never;
         let left = if repeats && scope == EditScope::ThisOccurrence {
             event.changed.insert(day, None);
@@ -265,17 +279,16 @@ impl FakeAccount {
         } else {
             None
         };
-        Ok(self.write(None, (id, left)))
+        Ok(self.write(change, (id, left)))
     }
 
     pub(crate) fn retry_save(&mut self, save_id: &str) -> Result<SaveResult> {
         self.require_session()?;
-        let kept = self.unconfirmed.get(save_id).ok_or(CoreError::NotFound)?;
-        let typed = kept.draft.as_ref();
-        if typed.is_some_and(|draft| draft.title == "unconfirmed conflict") {
+        let (pending, change) = self.unconfirmed.get(save_id).ok_or(CoreError::NotFound)?;
+        if change.title == "unconfirmed conflict" {
             return Ok(SaveResult::Conflict);
         }
-        let pending = kept.pending.clone();
+        let pending = pending.clone();
         self.dismiss_save(save_id)?;
         self.store(pending);
         Ok(SaveResult::Saved)
@@ -290,17 +303,9 @@ impl FakeAccount {
     }
 
     pub(crate) fn unconfirmed_saves(&self) -> Vec<UnconfirmedSave> {
-        let title = |(id, event): &Pending| {
-            let event = event.as_ref().or_else(|| self.events.get(id));
-            event.map_or_else(String::new, |event| event.draft.title.clone())
-        };
         self.unconfirmed
-            .iter()
-            .map(|(save_id, kept)| UnconfirmedSave {
-                save_id: save_id.clone(),
-                title: title(&kept.pending),
-                draft: kept.draft.clone(),
-            })
+            .values()
+            .map(|(_, shown)| shown.clone())
             .collect()
     }
 
@@ -309,9 +314,9 @@ impl FakeAccount {
         self.fill()
     }
 
-    /// `typed` is `None` for a deletion.
-    fn write(&mut self, typed: Option<EventDraft>, pending: Pending) -> SaveResult {
-        match typed.as_ref().map_or("", |draft| &draft.title) {
+    fn write(&mut self, mut change: UnconfirmedSave, pending: Pending) -> SaveResult {
+        // Deleting always works.
+        match change.draft.as_ref().map_or("", |draft| &draft.title) {
             "conflict" => SaveResult::Conflict,
             "refused" => SaveResult::Refused {
                 reason: RefusalReason::Server,
@@ -320,11 +325,8 @@ impl FakeAccount {
             "unconfirmed" | "unconfirmed conflict" => {
                 let save_id = format!("save-{}", self.next_id);
                 self.next_id += 1;
-                let kept = Unconfirmed {
-                    pending,
-                    draft: typed,
-                };
-                self.unconfirmed.insert(save_id.clone(), kept);
+                change.save_id.clone_from(&save_id);
+                self.unconfirmed.insert(save_id.clone(), (pending, change));
                 self.sync.waiting_changes += 1;
                 SaveResult::Unconfirmed { save_id }
             }
@@ -614,6 +616,7 @@ fn signed_in(username: &str, server_url: &str, hosted: bool) -> SessionState {
         server_url: server_url.to_owned(),
         hosted,
         access: AccountAccess::ReadWrite,
+        remembered: true,
     }
 }
 

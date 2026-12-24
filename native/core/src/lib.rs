@@ -55,6 +55,26 @@ pub trait ChangeListener: Send + Sync {
     fn changed(&self, change: CoreChange);
 }
 
+/// Where the app keeps the session, in the system's protected store and never in a plain file. It is
+/// one secret, whose content only the core understands. The core calls it on its own thread, where a
+/// call may wait for the user.
+#[uniffi::export(rust, foreign)]
+pub trait SecretStore: Send + Sync {
+    /// Nothing if nothing is stored. If it throws, the app starts signed out, and what is stored
+    /// stays until the next sign-in replaces it.
+    fn load(&self) -> std::result::Result<Option<Vec<u8>>, SecretStoreError>;
+
+    /// Replaces what is stored. Called after a sign-in with `remember`, and each time the session is
+    /// renewed, which makes the stored one useless. If it throws, the session goes on until the app
+    /// ends, and the user has to sign in at the next start.
+    fn save(&self, secret: Vec<u8>) -> std::result::Result<(), SecretStoreError>;
+
+    /// Called when the user signs out, and after a sign-in without `remember`. Nothing stored is no
+    /// error. If it throws at sign-out, the server is asked to end the session, which makes the
+    /// stored one useless; if that fails too, `sign_out` throws `SessionStillStored`.
+    fn delete(&self) -> std::result::Result<(), SecretStoreError>;
+}
+
 /// Work that was started goes on when the app stops waiting for it.
 #[derive(uniffi::Object)]
 pub struct CoreClient {
@@ -94,13 +114,15 @@ impl CoreClient {
         })
     }
 
-    /// The real core, signed out. For now a session ends with the app.
+    /// The real core. It returns before the stored session is read, with the state `Opening`. Calls
+    /// that need the core's thread, such as `sign_in`, wait until then.
     ///
     /// `data_folder` is this app's own folder for data of this user on this device. Only one
     /// client may use it at a time, so the app must not run twice.
     #[uniffi::constructor]
-    pub fn open(data_folder: String) -> Result<Arc<Self>> {
+    pub fn open(data_folder: String, secrets: Arc<dyn SecretStore>) -> Result<Arc<Self>> {
         let view = SharedView::default();
+        lock(&view).session = SessionState::Opening;
         let shown = view.clone();
         let (reads, waiting_reads) = mpsc::channel::<Read>();
         start("core-reads", move || {
@@ -111,7 +133,7 @@ impl CoreClient {
         Self::start(Some(reads), move |changes| {
             let http = HttpClient::new(false).map_err(|detail| CoreError::Internal { detail })?;
             let folder = PathBuf::from(data_folder);
-            RealAccount::new(Rc::new(http), folder, view, changes.clone())
+            RealAccount::new(Rc::new(http), folder, secrets, view, changes.clone())
                 .map(|account| Account::Real(Box::new(account)))
         })
     }
@@ -124,8 +146,8 @@ impl CoreClient {
         .await
     }
 
-    /// Never creates an account. With `remember` false the session ends with the app. A sign-in
-    /// that waits for a code is dropped by the next `sign_in` or `sign_out`.
+    /// Never creates an account. With `remember` false the session is not stored and ends with the
+    /// app. A sign-in that waits for a code is dropped by the next `sign_in` or `sign_out`.
     ///
     /// The password is an argument, not a record field, because generated C# records print
     /// their fields.
@@ -137,10 +159,11 @@ impl CoreClient {
         remember: bool,
     ) -> Result<SignInStep> {
         self.run(move |worker| {
-            let _ = remember; // No session is stored yet.
             let account = match &mut worker.account {
                 Account::Fake(account) => account,
-                Account::Real(account) => return account.sign_in(&server, &username, password),
+                Account::Real(account) => {
+                    return account.sign_in(&server, &username, password, remember)
+                }
             };
             let step = account.sign_in(server, username, &password)?;
             if step == SignInStep::Done {
@@ -217,8 +240,9 @@ impl CoreClient {
     /// Saves the draft over the revision the editor read. What the user did not change stays as it
     /// is stored.
     ///
-    /// With `AllOccurrences`, moving the opened occurrence moves every occurrence by the same
-    /// amount. A series on one weekday then takes place on the new one. If the series is on several
+    /// With `AllOccurrences`, moving the opened occurrence moves the series by the same amount.
+    /// Occurrences that were changed on their own earlier keep their own time and texts, even the
+    /// opened one. A series on one weekday then takes place on the new one. If the series is on several
     /// weekdays, or repeats in a way the editor cannot show, a move to another day is refused with
     /// `RepeatDaysFixed`, unless the user has changed the weekdays as well. A new time of day is
     /// always possible.
@@ -444,6 +468,9 @@ impl Account {
 impl Worker {
     /// Does what the apps ask for, and in between what the account has to do.
     fn work(&mut self, jobs: &Receiver<Job>) {
+        if let Account::Real(account) = &mut self.account {
+            account.load();
+        }
         loop {
             let due = match &self.account {
                 Account::Fake(_) => None,
