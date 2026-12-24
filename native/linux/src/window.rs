@@ -143,7 +143,11 @@ impl MainWindow {
             let (mode, today) = (main.mode.get(), main.today.get());
             let first = |date| mode.step(date, 0, first_weekday());
             let shown = first(main.date.get());
-            main.edit(Target::New(if first(today) == shown { today } else { shown }));
+            main.edit(Target::New(if first(today) == shown {
+                today
+            } else {
+                shown
+            }));
         });
         self.on(&action("new-on", Some(&day)), |main, value| {
             if let Some(day) = value.and_then(day_from) {
@@ -167,7 +171,9 @@ impl MainWindow {
         self.on(&action("sign-out", None), |main, _| {
             glib::spawn_future_local(main.clone().sign_out());
         });
-        self.on(&action("about", None), |main, _| about().present(Some(&main.window)));
+        self.on(&action("about", None), |main, _| {
+            about().present(Some(&main.window))
+        });
     }
 
     /// Actions do nothing while a dialog is open or nobody is signed in, though their keys arrive.
@@ -194,14 +200,15 @@ impl MainWindow {
             .halign(gtk::Align::Center)
             .valign(gtk::Align::Center)
             .build();
-        self.pages.add_named(&with_header(&spinner), Some("loading"));
+        self.pages
+            .add_named(&with_header(&spinner), Some("loading"));
         self.pages.add_named(
             &with_header(&problem_page("SilentSuite Could Not Start")),
             Some("problem"),
         );
+        self.pages.add_named(&adw::Bin::new(), Some("sign-in"));
         self.pages
-            .add_named(&adw::Bin::new(), Some("sign-in"));
-        self.pages.add_named(&self.calendar_page(), Some("calendar"));
+            .add_named(&self.calendar_page(), Some("calendar"));
         self.window.set_content(Some(&self.pages));
 
         let help = gtk::Builder::from_string(include_str!("shortcuts.ui"));
@@ -264,8 +271,11 @@ impl MainWindow {
             .min_sidebar_width(180.0)
             .max_sidebar_width(220.0)
             .build();
-        self.window
-            .add_action(&gio::PropertyAction::new("show-sidebar", &split, "show-sidebar"));
+        self.window.add_action(&gio::PropertyAction::new(
+            "show-sidebar",
+            &split,
+            "show-sidebar",
+        ));
         let narrow = adw::BreakpointCondition::parse("max-width: 860sp").expect("it is valid");
         let narrow = adw::Breakpoint::new(narrow);
         narrow.add_setters(&[(&split, "collapsed", true)]);
@@ -281,7 +291,11 @@ impl MainWindow {
             .action_name("win.show-sidebar")
             .build();
         header.pack_start(&sidebar);
-        header.pack_start(&icon_button("go-previous-symbolic", "Previous", "win.previous"));
+        header.pack_start(&icon_button(
+            "go-previous-symbolic",
+            "Previous",
+            "win.previous",
+        ));
         let today = gtk::Button::builder()
             .label("Today")
             .action_name("win.today")
@@ -372,10 +386,7 @@ impl MainWindow {
             Some(SessionState::SignedIn {
                 access: AccountAccess::Unconfirmed,
                 ..
-            }) => (
-                "This account is not confirmed yet. Changes are off.",
-                None,
-            ),
+            }) => ("This account is not confirmed yet. Changes are off.", None),
             Some(SessionState::Ended { .. }) => ("Your session has ended.", Some("Sign In")),
             _ => ("", None),
         };
@@ -387,8 +398,7 @@ impl MainWindow {
         if let Some(username) = self.model.username() {
             let account = gio::Menu::new();
             account.append(Some("Sign Out"), Some("win.sign-out"));
-            self.account_menu
-                .append_section(Some(&username), &account);
+            self.account_menu.append_section(Some(&username), &account);
         }
     }
 
@@ -449,7 +459,8 @@ impl MainWindow {
             let is_hidden = |id: &str| hidden.contains(id);
             arrange(&self.dates(), &self.model.days(), &calendars, is_hidden)
         };
-        let focused = gtk::prelude::GtkWindowExt::focus(&self.window).map(|focus| focus.widget_name());
+        let focused =
+            gtk::prelude::GtkWindowExt::focus(&self.window).map(|focus| focus.widget_name());
         match mode {
             Mode::Month => self.month.draw(days, self.date.get(), self.today.get()),
             Mode::Week => self.week.draw(&days, self.today.get()),
@@ -534,8 +545,10 @@ impl MainWindow {
 
         let saves = self.model.unconfirmed();
         let titles: Vec<_> = saves.iter().map(|save| save.title.as_str()).collect();
-        self.unconfirmed
-            .set_title(&format!("Not confirmed by the server: {}", titles.join(", ")));
+        self.unconfirmed.set_title(&format!(
+            "Not confirmed by the server: {}",
+            titles.join(", ")
+        ));
         self.unconfirmed.set_revealed(!saves.is_empty());
     }
 

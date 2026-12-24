@@ -80,6 +80,9 @@ class AppTestCase(unittest.TestCase):
         for index in range(desktop.get_child_count()):
             app = desktop.get_child_at_index(index)
             if app is not None and app.get_process_id() == self.app.pid:
+                # Otherwise what was drawn anew keeps looking the way it was first seen.
+                app.set_cache_mask(Atspi.Cache.NONE)
+                app.clear_cache()
                 return app
         return None
 
@@ -136,15 +139,20 @@ class AppTestCase(unittest.TestCase):
     # Doing
 
     def focus(self, find, what):
-        def grab():
+        """Goes there with the Tab key."""
+        def usable():
             node = find()
-            if not node or not has(node, Atspi.StateType.SENSITIVE):
-                return None
-            if has(node, Atspi.StateType.FOCUSED):
-                return node
-            Atspi.Component.grab_focus(node)
-            return None
-        return self.wait(grab, f'{what} does not get the focus')
+            return node if node and has(node, Atspi.StateType.SENSITIVE) else None
+        node = self.wait(usable, f'{what} cannot be used')
+        for _ in range(150):
+            try:
+                if has(node, Atspi.StateType.FOCUSED):
+                    return
+            except GLib.Error:
+                node = self.wait(usable, f'{what} cannot be used')
+            key('Tab')
+            time.sleep(0.03)
+        self.wait(lambda: False, f'{what} cannot be reached with the keyboard', 0)
 
     def press(self, name, *, with_key='space'):
         """Presses the first event of that name, or the button in front."""
@@ -224,7 +232,11 @@ class DemoTests(AppTestCase):
         key('ctrl+3', 'alt+Right')
         self.wait(lambda: self.count('Stand-up') > 3, 'no agenda')
         self.screenshot('agenda-light')
-        self.press('Stand-up,', with_key='Return')
+        rows = self.controls('Stand-up,')
+        self.focus(lambda: rows[0], 'the list')
+        key('Down')
+        self.wait(lambda: has(rows[1], Atspi.StateType.FOCUSED), 'the arrow keys do not move')
+        key('Return')
         self.wait(lambda: self.field('Title'), 'the editor does not open')
         self.assertEqual(self.value('Title'), 'Stand-up')
         key('Escape')
@@ -399,7 +411,8 @@ class RealTests(AppTestCase):
         again = subprocess.run([BINARY], env=self.environment, timeout=20, check=False)
         self.assertEqual(again.returncode, 0)
         # In another session of the same user it says why it does not start.
-        other = subprocess.Popen(['dbus-run-session', '--', BINARY], env=self.environment)
+        # Its own accessibility bus would take the place of the one the tests use.
+        other = subprocess.Popen(['dbus-run-session', '--', BINARY], env={**self.environment, 'GTK_A11Y': 'none'})
         self.addCleanup(other.wait, 10)
         self.addCleanup(other.terminate)
         time.sleep(5)
@@ -486,8 +499,6 @@ class RealTests(AppTestCase):
 if __name__ == '__main__':
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     Atspi.init()
-    # Without this the names of what is drawn anew stay the old ones.
-    Atspi.get_desktop(0).set_cache_mask(Atspi.Cache.NONE)
     window_manager = subprocess.Popen(['openbox'])
     try:
         unittest.main(argv=sys.argv[:1], verbosity=2)

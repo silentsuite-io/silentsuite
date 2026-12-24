@@ -195,7 +195,13 @@ impl EventForm {
     pub fn set_on(&mut self, day: Weekday, on: bool) {
         let chosen: Vec<_> = WEEKDAYS
             .into_iter()
-            .filter(|other| if *other == day { on } else { self.is_on(*other) })
+            .filter(|other| {
+                if *other == day {
+                    on
+                } else {
+                    self.is_on(*other)
+                }
+            })
             .collect();
         self.weekdays = chosen;
     }

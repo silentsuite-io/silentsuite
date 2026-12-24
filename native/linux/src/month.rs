@@ -31,7 +31,10 @@ impl MonthView {
         let view = Rc::new(Self {
             root: gtk::Box::new(gtk::Orientation::Vertical, 0),
             weekdays: gtk::Box::builder().homogeneous(true).build(),
-            space: gtk::DrawingArea::builder().hexpand(true).vexpand(true).build(),
+            space: gtk::DrawingArea::builder()
+                .hexpand(true)
+                .vexpand(true)
+                .build(),
             weeks: adw::Bin::new(),
             shown: RefCell::default(),
             height: Cell::default(),

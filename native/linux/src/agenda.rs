@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{accessible, glib, graphene};
+use gtk::{accessible, glib};
 use silentsuite_core::CivilDate;
 
 use crate::dates::text;
@@ -53,7 +53,8 @@ impl AgendaView {
     pub fn draw(&self, days: &[Day], today: CivilDate) {
         let events = || days.iter().flat_map(|day| &day.events);
         // The list asks for the headers while it is filled.
-        self.dates.replace(events().map(|event| event.day).collect());
+        self.dates
+            .replace(events().map(|event| event.day).collect());
         self.list.remove_all();
         for event in events() {
             self.list.append(&row(event));
@@ -96,10 +97,8 @@ impl AgendaView {
                 return glib::ControlFlow::Continue;
             }
             let header = list.row_at_index(index).and_then(|row| row.header());
-            let top = header
-                .and_then(|header| header.compute_point(list, &graphene::Point::new(0.0, 0.0)));
-            if let Some(top) = top {
-                scroll.set_value(f64::from(top.y()));
+            if let Some(place) = header.and_then(|header| header.compute_bounds(list)) {
+                scroll.set_value(f64::from(place.y()));
             }
             glib::ControlFlow::Break
         });

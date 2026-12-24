@@ -57,9 +57,9 @@ impl Model {
 
     pub fn username(&self) -> Option<String> {
         match &*self.session.borrow() {
-            Some(SessionState::SignedIn { username, .. } | SessionState::Ended { username, .. }) => {
-                Some(username.clone())
-            }
+            Some(
+                SessionState::SignedIn { username, .. } | SessionState::Ended { username, .. },
+            ) => Some(username.clone()),
             Some(SessionState::SignedOut) | None => None,
         }
     }

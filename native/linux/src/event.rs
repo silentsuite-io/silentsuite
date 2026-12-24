@@ -39,7 +39,9 @@ pub fn arrange(
                 DayEvent {
                     occurrence: occurrence.clone(),
                     calendar: calendar.map_or_else(String::new, |calendar| calendar.name.clone()),
-                    color: calendar.map_or("#808080", |calendar| calendar.color.as_str()).to_owned(),
+                    color: calendar
+                        .map_or("#808080", |calendar| calendar.color.as_str())
+                        .to_owned(),
                     day: date,
                 }
             })
@@ -87,7 +89,10 @@ impl DayEvent {
     }
 
     /// Makes `widget`, a button or a row, open this event and say what it is.
-    pub fn connect(&self, widget: &(impl IsA<gtk::Widget> + IsA<gtk::Actionable> + IsA<gtk::Accessible>)) {
+    pub fn connect(
+        &self,
+        widget: &(impl IsA<gtk::Widget> + IsA<gtk::Actionable> + IsA<gtk::Accessible>),
+    ) {
         widget.set_action_target_value(Some(&self.occurrence.id.to_variant()));
         widget.set_action_name(Some("win.open"));
         // To find it again after the view is drawn anew. An event over several days has one a day.

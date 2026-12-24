@@ -410,15 +410,17 @@ impl Editor {
         if form.repeat == Repeat::Custom {
             repeats.push("Custom");
         }
-        self.repeat
-            .set_model(Some(&gtk::StringList::new(&repeats)));
-        let selected = REPEATS.iter().position(|(_, repeat)| *repeat == form.repeat);
+        self.repeat.set_model(Some(&gtk::StringList::new(&repeats)));
+        let selected = REPEATS
+            .iter()
+            .position(|(_, repeat)| *repeat == form.repeat);
         self.repeat
             .set_selected(selected.unwrap_or(REPEATS.len()) as u32);
         let endings: Vec<_> = ENDINGS.iter().map(|(name, _)| *name).collect();
-        self.ending
-            .set_model(Some(&gtk::StringList::new(&endings)));
-        let selected = ENDINGS.iter().position(|(_, ending)| *ending == form.ending);
+        self.ending.set_model(Some(&gtk::StringList::new(&endings)));
+        let selected = ENDINGS
+            .iter()
+            .position(|(_, ending)| *ending == form.ending);
         self.ending.set_selected(selected.unwrap_or(0) as u32);
 
         self.all_day.set_active(form.all_day);
@@ -484,7 +486,8 @@ impl Editor {
         for group in &self.groups {
             group.set_sensitive(can_edit);
         }
-        self.cancel.set_label(if is_unconfirmed { "Close" } else { "Cancel" });
+        self.cancel
+            .set_label(if is_unconfirmed { "Close" } else { "Cancel" });
         self.cancel.set_visible(can_write);
         self.cancel.set_sensitive(!busy);
         self.save.set_visible(can_write);
@@ -546,7 +549,9 @@ impl Editor {
         let Some(draft) = self.draft() else { return };
         let client = self.client.clone();
         let Some(details) = self.details.borrow().clone() else {
-            return self.run(None, async move { client.create_event(draft).await }).await;
+            return self
+                .run(None, async move { client.create_event(draft).await })
+                .await;
         };
         if details.draft == draft {
             self.dialog.close();
@@ -557,7 +562,11 @@ impl Editor {
             // The core changes the calendar and the repeat rule only for the whole series.
             let can_change_one = details.draft.repeat == draft.repeat
                 && details.draft.calendar_id == draft.calendar_id;
-            let choices = if can_change_one { ONE_OR_ALL } else { &ONE_OR_ALL[1..] };
+            let choices = if can_change_one {
+                ONE_OR_ALL
+            } else {
+                &ONE_OR_ALL[1..]
+            };
             let Some(chosen) = self.ask("Change this event?", choices, false).await else {
                 return;
             };
@@ -597,7 +606,11 @@ impl Editor {
         let problem = self.problem.borrow().clone();
         match problem {
             Some(Problem::Conflict) => {
-                let id = self.details.borrow().as_ref().map(|details| details.occurrence_id.clone());
+                let id = self
+                    .details
+                    .borrow()
+                    .as_ref()
+                    .map(|details| details.occurrence_id.clone());
                 if let Some(id) = id {
                     self.load(id).await;
                 }
@@ -608,8 +621,11 @@ impl Editor {
                 let problem = Problem::Unconfirmed {
                     save_id: save_id.clone(),
                 };
-                self.run(Some(problem), async move { client.retry_save(save_id).await })
-                    .await;
+                self.run(
+                    Some(problem),
+                    async move { client.retry_save(save_id).await },
+                )
+                .await;
             }
             Some(Problem::Refused(_) | Problem::Other(_)) | None => {}
         }
