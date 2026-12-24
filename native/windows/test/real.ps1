@@ -294,7 +294,10 @@ Check 'another account gets nothing of the one before' {
     Invoke-Element (Wait-Name 'Sign in' $types::Button)
     Set-Text 'NameField' $other
     Send-Password $env:SS_FIXTURE_PASSWORD
-    Wait-Name 'The other account still has unsaved changes. Sign out of it first.' | Out-Null
+    Wait-Name 'If this is another account, the open event is lost.' | Out-Null
+    Save-Screenshot 'sign-in-lose-text'
+    Send '{ESC}'
+    Wait-For 'the question to go' { -not (Find-Name 'Lose unsaved changes?') } | Out-Null
     Invoke-Element (Wait-Id 'CancelButton')
     Assert ((Get-Text 'TitleBox') -eq 'Half written') 'the typed title'
     Send '{ESC}'

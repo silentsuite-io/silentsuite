@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <Compile Include="..\SilentSuite\DayLayout.cs" />
+    <Compile Include="..\SilentSuite\Numbers.cs" />
     <Compile Include="..\SilentSuite\SessionFile.cs" />
     <ProjectReference Include="..\Core\SilentSuite.Core.csproj" />
   </ItemGroup>

@@ -25,6 +25,7 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="local:CalendarItem">
               <CheckBox
+                  AutomationProperties.HelpText="{x:Bind Hint}"
                   AutomationProperties.Name="{x:Bind Name}"
                   Checked="OnCalendarToggled"
                   IsChecked="{x:Bind IsShown}"
@@ -32,6 +33,12 @@
                 <StackPanel Orientation="Horizontal" Spacing="8">
                   <Ellipse Width="10" Height="10" Fill="{x:Bind Brush}" />
                   <TextBlock Text="{x:Bind Name}" TextTrimming="CharacterEllipsis" />
+                  <FontIcon
+                      FontSize="12"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                      Glyph="&#xE72E;"
+                      ToolTipService.ToolTip="Read-only"
+                      Visibility="{x:Bind IsLocked}" />
                 </StackPanel>
               </CheckBox>
             </DataTemplate>

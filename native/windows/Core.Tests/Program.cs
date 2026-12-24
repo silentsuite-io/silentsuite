@@ -3,6 +3,7 @@
 // errors, callbacks and object lifetimes. What the core itself does is tested in native/core.
 // Also the pieces of the app that are not screen.
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using SilentSuite.Core;
 
@@ -159,6 +160,14 @@ await Check("overlapping events share the width of the day", () =>
         [(540, 600), (570, 720), (600, 660), (780, 840), (900, 930), (930, 960)]);
     Equal("0/2 1/2 0/2 0/1 0/1 0/1", string.Join(' ', places.Select(p => $"{p.Lane}/{p.Lanes}")));
     Equal(0, SilentSuite.DayLayout.Arrange([]).Length);
+    return Task.CompletedTask;
+});
+
+await Check("a number typed in the digits of the region counts", () =>
+{
+    var invariant = CultureInfo.InvariantCulture;
+    foreach (var typed in new[] { "12", " 12 ", "١٢", "۱۲" }) Equal<double?>(12, SilentSuite.Numbers.Parse(typed, invariant));
+    foreach (var typed in new[] { "", "two", "1-2" }) Equal<double?>(null, SilentSuite.Numbers.Parse(typed, invariant));
     return Task.CompletedTask;
 });
 

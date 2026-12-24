@@ -28,6 +28,8 @@ Set-Theme $true
 Check 'the month shows the core''s events' {
     foreach ($name in 'Personal', 'Work', 'Familie', 'Team holidays') { Wait-Name $name | Out-Null }
     Wait-Event 'Lisbon' | Out-Null
+    Assert ((Wait-Name 'Team holidays' $types::CheckBox).Current.HelpText -eq 'Read-only') 'the sign for a read-only calendar'
+    Assert ((Wait-Name 'Work' $types::CheckBox).Current.HelpText -eq '') 'no sign for others'
     Save-Screenshot 'month-light'
 }
 
@@ -117,6 +119,16 @@ Check 'a number that was just typed counts' {
     Send '{ESC}'
     Invoke-Element (Wait-Name 'Discard' $types::Button)
     Wait-Closed
+
+    Send '^n'
+    Set-Text 'TitleBox' 'Counted'
+    Select-Item 'RepeatBox' 'Daily'
+    Select-Item 'EndsBox' 'After'
+    Send-Number 'CountBox' '2'
+    Send '^s'
+    Wait-Closed
+    Open-Event 'Counted'
+    Assert ((Get-Number 'CountBox') -eq 2) 'two times'
 }
 
 Check 'a series cannot end before it starts' {
@@ -150,6 +162,14 @@ Check 'closing the window asks before something is lost' {
     Invoke-Element (Wait-Name 'Cancel' $types::Button)
     Wait-For 'the question to go' { -not (Find-Name 'Lose unsaved changes?') } | Out-Null
     Assert ((Get-Text 'TitleBox') -eq 'Half written') 'the typed title'
+    # Escape is for the question, not for the editor behind it.
+    Send '%{F4}'
+    Wait-Name 'The open event is not saved.' | Out-Null
+    Send '{ESC}'
+    Wait-For 'the question to go' { -not (Find-Name 'Lose unsaved changes?') } | Out-Null
+    Start-Sleep -Milliseconds 500
+    Assert (-not (Find-Name 'Discard changes?')) 'no second question'
+    Assert ((Get-Text 'TitleBox') -eq 'Half written') 'the typed title after Escape'
     Set-Text 'TitleBox' 'unconfirmed'
     Invoke-Element (Wait-Id 'SaveButton')
     Wait-Name 'Check again' $types::Button | Out-Null

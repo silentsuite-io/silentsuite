@@ -41,12 +41,11 @@ public sealed partial class SignInView : UserControl
 
     private void OnSignIn(object sender, RoutedEventArgs e) => Run(async () =>
     {
-        // The core only knows of changes that were sent.
-        if (IsOtherAccount && hasUnsavedText?.Invoke() == true)
-        {
-            Tell(Messages.OtherAccount);
-            return;
-        }
+        // Not refused, because the same account can have a name and an email address. Then the page
+        // stays, and nothing is lost. Only the core knows, and only once it is signed in.
+        if (IsOtherAccount && hasUnsavedText?.Invoke() == true
+            && !await Messages.Confirm(
+                XamlRoot, "Lose unsaved changes?", "If this is another account, the open event is lost.", "Sign in")) return;
         ServerChoice server = OwnServer.IsChecked == true
             ? new ServerChoice.SelfHosted(ServerField.Text.Trim())
             : new ServerChoice.Hosted();

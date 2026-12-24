@@ -34,6 +34,7 @@ public sealed partial class EventEditor : UserControl
     private string? replaces;
     private bool sessionEnded;
     private bool isBusy;
+    private bool isReloading;
     private bool isLookingAgain;
 
     // After a save, or when the user leaves.
@@ -253,8 +254,7 @@ public sealed partial class EventEditor : UserControl
     {
         var value = TypedText(box) is not { } typed ? box.Value
             : string.IsNullOrWhiteSpace(typed) ? box.Minimum
-            : double.TryParse(typed, NumberStyles.Number, CultureInfo.CurrentCulture, out var number) ? number
-            : box.Value;
+            : Numbers.Parse(typed, CultureInfo.CurrentCulture) ?? box.Value;
         return double.IsNaN(value) ? 1 : (int)Math.Clamp(value, box.Minimum, Math.Min(box.Maximum, int.MaxValue));
     }
 
@@ -312,7 +312,7 @@ public sealed partial class EventEditor : UserControl
         }
     }
 
-    internal bool IsBusy => isBusy;
+    internal bool IsSaving => isBusy && !isReloading;
     internal bool IsUnconfirmed => unconfirmedSave is not null;
 
     // The core keeps an unconfirmed change, and the calendar shows it.
@@ -493,7 +493,7 @@ public sealed partial class EventEditor : UserControl
     private async void Reload()
     {
         if (isBusy) return;
-        isBusy = true;
+        isBusy = isReloading = true;
         UpdateEnabled();
         try
         {
@@ -521,7 +521,7 @@ public sealed partial class EventEditor : UserControl
         {
             TellConflict(Messages.For(error));
         }
-        isBusy = false;
+        isBusy = isReloading = false;
         UpdateEnabled();
     }
 

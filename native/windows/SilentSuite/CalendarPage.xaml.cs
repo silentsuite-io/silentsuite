@@ -58,7 +58,7 @@ public sealed partial class CalendarPage : UserControl
         var count = Math.Max(unconfirmedCount, Editor?.IsUnconfirmed == true ? 1 : 0);
         var lost = new[]
         {
-            Editor?.IsBusy == true ? "A change is still being saved."
+            Editor?.IsSaving == true ? "A change is still being saved."
                 : HasUnsavedText ? "The open event is not saved." : null,
             count > 0 ? NotConfirmed(count) : null,
         };
@@ -118,7 +118,9 @@ public sealed partial class CalendarPage : UserControl
     {
         var answer = await core.Calendars();
         var hidden = calendars.Where(c => !c.IsShown).Select(c => c.Id).ToHashSet();
-        calendars = [.. answer.Select(c => new CalendarItem(c, !hidden.Contains(c.Id)))];
+        // If nothing can be changed at all, that is about the account, and a note says it.
+        var canWrite = answer.Any(c => c.CanWrite);
+        calendars = [.. answer.Select(c => new CalendarItem(c, !hidden.Contains(c.Id), canWrite && !c.CanWrite))];
         CalendarList.ItemsSource = calendars;
         NewButton.IsEnabled = calendars.Any(c => c.CanWrite);
         ShowDays();
