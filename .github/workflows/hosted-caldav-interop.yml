@@ -39,7 +39,8 @@ jobs:
 
       - name: Install server dependencies
         working-directory: server
-        run: pip install --require-hashes --only-binary=:all: -r requirements.txt
+        run: |
+          pip install --require-hashes --only-binary=:all: -r requirements.txt
 
       - name: Start the calendar servers
         run: server/tests/hosted-caldav-interop/servers.sh "$RUNNER_TEMP/interop"
