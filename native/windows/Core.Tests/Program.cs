@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Checks the boundary between C# and the Rust core with the core's made-up account: text, typed
 // errors, callbacks and object lifetimes. What the core itself does is tested in native/core.
+// Also the one piece of the app that is arithmetic and not screen.
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using SilentSuite.Core;
@@ -148,6 +149,16 @@ await Check("closed objects are refused and freed", async () =>
         process.Refresh();
         return process.Threads.Count < before + 40;
     });
+});
+
+await Check("overlapping events share the width of the day", () =>
+{
+    // Two that overlap, a third that fits below the first, one alone, then two that only touch.
+    var places = SilentSuite.DayLayout.Arrange(
+        [(540, 600), (570, 720), (600, 660), (780, 840), (900, 930), (930, 960)]);
+    Equal("0/2 1/2 0/2 0/1 0/1 0/1", string.Join(' ', places.Select(p => $"{p.Lane}/{p.Lanes}")));
+    Equal(0, SilentSuite.DayLayout.Arrange([]).Length);
+    return Task.CompletedTask;
 });
 
 return failed == 0 ? 0 : 1;

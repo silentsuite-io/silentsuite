@@ -3,7 +3,6 @@ using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
 
 namespace SilentSuite;
@@ -19,8 +18,11 @@ public sealed partial class MonthView : UserControl
 
     private DateOnly month;
     private DayEvents[] days = [];
-    private Dictionary<string, SolidColorBrush> brushes = [];
+    private EventButtons? buttons;
     private int linesPerDay;
+
+    // Asks for a new event on this day.
+    internal event Action<DateOnly>? NewRequested;
 
     public MonthView()
     {
@@ -36,18 +38,12 @@ public sealed partial class MonthView : UserControl
         }
     }
 
-    public static DateOnly FirstDay(DateOnly month)
-    {
-        var firstOfWeek = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
-        return month.AddDays(-(((int)month.DayOfWeek - (int)firstOfWeek + 7) % 7));
-    }
-
-    // `newDays` starts on FirstDay(newMonth). Only events of the calendars in `newBrushes` show.
-    internal void Show(DateOnly newMonth, DayEvents[] newDays, Dictionary<string, SolidColorBrush> newBrushes)
+    // `newDays` starts with the week that holds the first of `newMonth`.
+    internal void Show(DateOnly newMonth, DayEvents[] newDays, EventButtons newButtons)
     {
         month = newMonth;
         days = newDays;
-        brushes = newBrushes;
+        buttons = newButtons;
         Render();
     }
 
@@ -63,9 +59,8 @@ public sealed partial class MonthView : UserControl
     private void Render()
     {
         Days.Children.Clear();
-        if (days.Length == 0) return;
+        if (buttons is null) return;
         var format = CultureInfo.CurrentCulture.DateTimeFormat;
-        var today = DateOnly.FromDateTime(DateTime.Today);
 
         for (var i = 0; i < 7; i++)
         {
@@ -74,14 +69,14 @@ public sealed partial class MonthView : UserControl
         }
         for (var i = 0; i < days.Length; i++)
         {
-            Place(Day(days[i], today), 1 + i / 7, i % 7);
+            Place(Day(days[i], buttons), 1 + i / 7, i % 7);
         }
     }
 
-    private Border Day(DayEvents events, DateOnly today)
+    private Border Day(DayEvents events, EventButtons buttons)
     {
         var day = events.Date.ToDate();
-        var numberStyle = day == today ? "TodayNumberStyle"
+        var numberStyle = day == Dates.Today ? "TodayNumberStyle"
             : day.Month == month.Month ? "DayNumberStyle" : "OtherMonthStyle";
         var number = Text(day.Day.ToString(CultureInfo.CurrentCulture), numberStyle);
         AutomationProperties.SetName(number, day.ToString("D", CultureInfo.CurrentCulture));
@@ -89,33 +84,63 @@ public sealed partial class MonthView : UserControl
         var lines = new StackPanel { Spacing = 2 };
         lines.Children.Add(new Border
         {
-            Style = StyleFor(day == today ? "TodayStyle" : "NumberStyle"),
+            Style = StyleFor(day == Dates.Today ? "TodayStyle" : "NumberStyle"),
             Child = number,
         });
 
-        var onDay = events.Occurrences.Where(o => brushes.ContainsKey(o.CalendarId)).ToArray();
+        var onDay = buttons.On(events);
         // Keep the last line for the count when they do not all fit.
         var visible = onDay.Length <= linesPerDay ? onDay.Length : Math.Max(0, linesPerDay - 1);
-        foreach (var item in onDay.Take(visible))
-        {
-            // The time is that of the start, so later days of the same event leave it out.
-            var label = item.Span is EventSpan.Timed timed && timed.Start.Date == events.Date
-                ? $"{timed.Start.ToTime().ToString("t", CultureInfo.CurrentCulture)} {item.Title}"
-                : item.Title;
-            var text = Text(label, "EventTextStyle");
-            ToolTipService.SetToolTip(text, label);
-            lines.Children.Add(new Border
-            {
-                Style = StyleFor("EventStyle"),
-                BorderBrush = brushes[item.CalendarId],
-                Child = text,
-            });
-        }
+        foreach (var item in onDay.Take(visible)) lines.Children.Add(Line(item, events.Date, buttons));
         if (visible < onDay.Length && linesPerDay > 0)
         {
-            lines.Children.Add(Text($"+{onDay.Length - visible}", "EventTextStyle"));
+            lines.Children.Add(More([.. onDay.Skip(visible)], events.Date, buttons));
         }
-        return new Border { Style = StyleFor("DayStyle"), Child = lines };
+
+        var cell = new Border { Style = StyleFor("DayStyle"), Child = lines };
+        cell.DoubleTapped += (_, e) =>
+        {
+            if (e.OriginalSource is Border source && source == cell) NewRequested?.Invoke(day);
+        };
+        return cell;
+    }
+
+    private Button Line(Occurrence item, CivilDate day, EventButtons buttons)
+    {
+        var start = EventButtons.StartOn(item, day);
+        var title = EventButtons.TitleOf(item);
+        var button = buttons.Create(
+            item, day, Text(start is null ? title : $"{start} {title}", "EventTextStyle"));
+        button.Height = EventHeight - 2;
+        return button;
+    }
+
+    private Button More(Occurrence[] hidden, CivilDate day, EventButtons buttons)
+    {
+        var list = new StackPanel { Spacing = 2, Width = 240 };
+        var flyout = new Flyout { Content = list };
+        // Filled when it opens: most days are never opened.
+        flyout.Opening += (_, _) =>
+        {
+            list.Children.Clear();
+            foreach (var item in hidden)
+            {
+                var line = Line(item, day, buttons);
+                line.Height = 32;
+                line.Click += (_, _) => flyout.Hide();
+                list.Children.Add(line);
+            }
+        };
+        var more = new Button
+        {
+            Content = Text($"+{hidden.Length}", "EventTextStyle"),
+            Flyout = flyout,
+            Height = EventHeight - 2,
+            Padding = new Thickness(6, 0, 6, 0),
+            Style = (Style)Application.Current.Resources["SubtleButtonStyle"],
+        };
+        AutomationProperties.SetName(more, $"{hidden.Length} more");
+        return more;
     }
 
     private void Place(FrameworkElement element, int row, int column)

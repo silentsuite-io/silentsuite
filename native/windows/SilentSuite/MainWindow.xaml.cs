@@ -1,23 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-using System.Globalization;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using SilentSuite.Core;
 
 namespace SilentSuite;
 
 public sealed partial class MainWindow : Window
 {
-    private static DateOnly Today => DateOnly.FromDateTime(DateTime.Today);
-
     // The made-up account. It uses no network and keeps nothing.
-    private readonly CoreClient core = CoreClient.Fake(Today.ToCivil());
-    private CalendarItem[] calendars = [];
-    private DayEvents[] days = [];
-    private DateOnly month;
-    private int latestRequest;
+    private readonly CoreClient core = CoreClient.Fake(Dates.Today.ToCivil());
+    private CalendarPage? calendar;
+    private bool isClosed;
 
     public MainWindow()
     {
@@ -29,76 +22,36 @@ public sealed partial class MainWindow : Window
         core.SetListener(new UiListener(DispatcherQueue, OnCoreChanged));
         Closed += (_, _) =>
         {
+            isClosed = true;
             core.ClearListener();
             core.Dispose();
         };
-        LoadCalendars();
-        GoTo(Today);
+        ShowSession();
     }
 
     private void OnCoreChanged(CoreChange change)
     {
-        if (change == CoreChange.Calendars) LoadCalendars();
-        if (change == CoreChange.Events) LoadDays();
+        if (isClosed) return;
+        if (change == CoreChange.Session) ShowSession();
+        else calendar?.OnCoreChanged(change);
     }
 
-    private async void LoadCalendars()
+    private async void ShowSession()
     {
-        var hidden = calendars.Where(c => !c.IsShown).Select(c => c.Id).ToHashSet();
-        calendars = [.. (await core.Calendars()).Select(
-            c => new CalendarItem(c.Id, c.Name, CalendarColor.Brush(c.Color), !hidden.Contains(c.Id)))];
-        CalendarList.ItemsSource = calendars;
-        ShowMonth();
-    }
-
-    private async void LoadDays()
-    {
-        var request = ++latestRequest;
-        var answer = await core.Days(
-            MonthView.FirstDay(month).ToCivil(), MonthView.DayCount, SilentsuiteCoreMethods.DeviceZone());
-        // The user may have gone on to another month meanwhile.
-        if (request != latestRequest) return;
-        days = answer;
-        ShowMonth();
-    }
-
-    private void GoTo(DateOnly day)
-    {
-        month = new DateOnly(day.Year, day.Month, 1);
-        MonthTitle.Text = month.ToString("Y", CultureInfo.CurrentCulture);
-        LoadDays();
-    }
-
-    private void ShowMonth()
-    {
-        if (days.Length > 0)
+        var session = await core.SessionState();
+        if (isClosed) return;
+        if (session is SessionState.SignedOut)
         {
-            Month.Show(month, days, calendars.Where(c => c.IsShown).ToDictionary(c => c.Id, c => c.Brush));
+            calendar = null;
+            Body.Content = new SignInView(core);
+            return;
         }
+        calendar ??= new CalendarPage(core, SignInAgain);
+        calendar.SetSession(session);
+        Body.Content = calendar;
     }
 
-    private void OnPrevious(object sender, RoutedEventArgs e) => GoTo(month.AddMonths(-1));
-
-    private void OnNext(object sender, RoutedEventArgs e) => GoTo(month.AddMonths(1));
-
-    private void OnToday(object sender, RoutedEventArgs e) => GoTo(Today);
-
-    private void OnCalendarToggled(object sender, RoutedEventArgs e)
-    {
-        var box = (CheckBox)sender;
-        // The first Checked event comes from the binding, not from the user.
-        if (box.DataContext is not CalendarItem item || item.IsShown == (box.IsChecked == true)) return;
-        item.IsShown = box.IsChecked == true;
-        ShowMonth();
-    }
-}
-
-internal sealed partial class CalendarItem(string id, string name, SolidColorBrush brush, bool isShown)
-{
-    public string Id => id;
-    public string Name => name;
-    public SolidColorBrush Brush => brush;
-    public bool IsShown { get; set; } = isShown;
+    private void SignInAgain() => Body.Content = new SignInView(core, () => Body.Content = calendar);
 }
 
 // The core calls this on a thread of its own.

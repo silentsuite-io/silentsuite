@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using SilentSuite.Core;
+using Windows.System;
+
+namespace SilentSuite;
+
+// The window leaves this view when the core says that the session changed.
+public sealed partial class SignInView : UserControl
+{
+    private readonly CoreClient core;
+    private readonly Action? cancel;
+    private TwoFactorMethod method = TwoFactorMethod.AuthenticatorCode;
+
+    // `cancel` goes back to the calendar of a session that ended.
+    internal SignInView(CoreClient core, Action? cancel = null)
+    {
+        this.core = core;
+        this.cancel = cancel;
+        InitializeComponent();
+        CancelButton.Visibility = VisibleIf(cancel is not null);
+        NameField.Loaded += (_, _) => NameField.Focus(FocusState.Programmatic);
+    }
+
+    private void OnSignIn(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        ServerChoice server = OwnServer.IsChecked == true
+            ? new ServerChoice.SelfHosted(ServerField.Text.Trim())
+            : new ServerChoice.Hosted();
+        // The session ends with the app until the core can store it safely.
+        var step = await core.SignIn(server, NameField.Text.Trim(), PasswordField.Password, remember: false);
+        PasswordField.Password = "";
+        if (step == SignInStep.TwoFactorNeeded) ShowCodeStep(true);
+    });
+
+    private void OnConfirm(object sender, RoutedEventArgs e) => Run(async () =>
+    {
+        try
+        {
+            await core.ConfirmTwoFactor(method, CodeField.Text.Trim());
+        }
+        catch (CoreException.NoSignInWaiting)
+        {
+            ShowCodeStep(false);
+            throw;
+        }
+    });
+
+    private async void Run(Func<Task> work)
+    {
+        if (!SignInButton.IsEnabled) return;
+        SetBusy(true);
+        Problem.IsOpen = false;
+        try
+        {
+            await work();
+        }
+        catch (CoreException error)
+        {
+            Problem.Message = Messages.For(error);
+            Problem.IsOpen = true;
+        }
+        SetBusy(false);
+    }
+
+    private void SetBusy(bool busy)
+    {
+        foreach (var button in new[] { SignInButton, ConfirmButton, BackButton, CancelButton })
+        {
+            button.IsEnabled = !busy;
+        }
+    }
+
+    private void ShowCodeStep(bool show)
+    {
+        PasswordStep.Visibility = VisibleIf(!show);
+        CodeStep.Visibility = VisibleIf(show);
+        CodeField.Text = "";
+        // A collapsed control takes no focus until it has been laid out.
+        UpdateLayout();
+        if (show) CodeField.Focus(FocusState.Programmatic);
+        else PasswordField.Focus(FocusState.Programmatic);
+    }
+
+    private void OnMethodChanged(object sender, RoutedEventArgs e)
+    {
+        var recovery = method == TwoFactorMethod.AuthenticatorCode;
+        method = recovery ? TwoFactorMethod.RecoveryCode : TwoFactorMethod.AuthenticatorCode;
+        CodeField.Header = recovery ? "Recovery code" : "Code from your authenticator app";
+        MethodButton.Content = recovery ? "Use an authenticator app" : "Use a recovery code";
+        CodeField.Focus(FocusState.Programmatic);
+    }
+
+    private void OnBack(object sender, RoutedEventArgs e)
+    {
+        Problem.IsOpen = false;
+        ShowCodeStep(false);
+    }
+
+    private void OnCancel(object sender, RoutedEventArgs e) => cancel?.Invoke();
+
+    private void OnOwnServerChanged(object sender, RoutedEventArgs e) =>
+        ServerField.Visibility = VisibleIf(OwnServer.IsChecked == true);
+
+    private void OnPasswordStepKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter) OnSignIn(sender, e);
+    }
+
+    private void OnCodeStepKey(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Enter) OnConfirm(sender, e);
+    }
+
+    private static Visibility VisibleIf(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+}

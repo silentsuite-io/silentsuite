@@ -8,6 +8,7 @@
       <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
     </Style>
     <Style x:Key="DayStyle" TargetType="Border">
+      <Setter Property="Background" Value="Transparent" />
       <Setter Property="BorderBrush" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
       <Setter Property="BorderThickness" Value="0,1,0,0" />
       <Setter Property="Padding" Value="4" />
@@ -30,13 +31,6 @@
     </Style>
     <Style x:Key="TodayStyle" BasedOn="{StaticResource NumberStyle}" TargetType="Border">
       <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
-    </Style>
-    <Style x:Key="EventStyle" TargetType="Border">
-      <Setter Property="Height" Value="20" />
-      <Setter Property="Background" Value="{ThemeResource ControlFillColorSecondaryBrush}" />
-      <Setter Property="BorderThickness" Value="3,0,0,0" />
-      <Setter Property="CornerRadius" Value="3" />
-      <Setter Property="Padding" Value="5,0,4,0" />
     </Style>
     <Style x:Key="EventTextStyle" BasedOn="{StaticResource CaptionTextBlockStyle}" TargetType="TextBlock">
       <Setter Property="VerticalAlignment" Value="Center" />

@@ -5,10 +5,16 @@ using Windows.UI;
 
 namespace SilentSuite;
 
-internal static class CalendarColor
+internal sealed partial class CalendarItem(Core.Calendar calendar, bool isShown)
 {
+    public string Id => calendar.Id;
+    public string Name => calendar.Name;
+    public bool CanWrite => calendar.CanWrite;
+    public SolidColorBrush Brush { get; } = BrushFor(calendar.Color);
+    public bool IsShown { get; set; } = isShown;
+
     // The core always gives #RRGGBB.
-    public static SolidColorBrush Brush(string hex)
+    private static SolidColorBrush BrushFor(string hex)
     {
         var rgb = uint.Parse(hex.AsSpan(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
         return new SolidColorBrush(

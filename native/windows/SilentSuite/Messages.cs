@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using SilentSuite.Core;
+
+namespace SilentSuite;
+
+internal static class Messages
+{
+    // The `detail` some errors carry is for bug reports and is not shown.
+    public static string For(CoreException error) => error switch
+    {
+        CoreException.NotSignedIn => "You are signed out.",
+        CoreException.SessionEnded => "Your session ended. Sign in again.",
+        CoreException.WrongCredentials => "Wrong name or password.",
+        CoreException.WrongTwoFactorCode => "Wrong code.",
+        CoreException.NoSignInWaiting => "That took too long. Sign in again.",
+        CoreException.InvalidServer => "Enter an address that starts with https://.",
+        CoreException.ServerUnreachable => "The server cannot be reached.",
+        CoreException.NoHostedAccess => "This account has no access.",
+        CoreException.ReadOnly => "This calendar is read-only.",
+        CoreException.AccessUnconfirmed => "Access is not confirmed yet. Try again later.",
+        CoreException.NotFound => "This event no longer exists.",
+        CoreException.Unsupported => "This is not supported yet.",
+        _ => "Something went wrong.",
+    };
+
+    // True if the user chose `action`. Enter and Escape both choose the safe answer.
+    public static async Task<bool> Confirm(
+        XamlRoot root, string title, string? text, string action, string cancel = "Cancel")
+    {
+        var dialog = new ContentDialog
+        {
+            XamlRoot = root,
+            Style = (Style)Application.Current.Resources["DefaultContentDialogStyle"],
+            Title = title,
+            Content = text,
+            PrimaryButtonText = action,
+            CloseButtonText = cancel,
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+}

@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="..\SilentSuite\DayLayout.cs" />
     <ProjectReference Include="..\Core\SilentSuite.Core.csproj" />
   </ItemGroup>
 

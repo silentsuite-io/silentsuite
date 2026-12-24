@@ -68,14 +68,19 @@ jobs:
       - name: Test the boundary between C# and the core
         run: dotnet run --project Core.Tests -c Release --no-restore
       - name: Build
+        id: app
         run: dotnet publish SilentSuite -c Release --no-restore -o "$env:RUNNER_TEMP/app"
-      - name: Open the app and take screenshots
-        run: ./test/smoke.ps1 -App "$env:RUNNER_TEMP/app/SilentSuite.exe" -Out "$env:RUNNER_TEMP/screenshots"
+      - name: Record network use
+        run: ./test/network.ps1 -Start
+      - name: Use the app and take screenshots
+        run: ./test/ui.ps1 -App "$env:RUNNER_TEMP/app/SilentSuite.exe" -Out "$env:RUNNER_TEMP/screenshots" -ProcessList "$env:RUNNER_TEMP/processes.txt"
+      - name: Check that the app used no network
+        if: ${{ !cancelled() && steps.app.outcome == 'success' }}
+        run: ./test/network.ps1 -Report -ProcessList "$env:RUNNER_TEMP/processes.txt"
       - name: Show crash records
         if: failure()
         run: |
           Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = '.NET Runtime', 'Application Error' } -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, Message
-          if (Test-Path "$env:RUNNER_TEMP/app") { Get-ChildItem "$env:RUNNER_TEMP/app" | Select-Object Name, Length }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
         with:
