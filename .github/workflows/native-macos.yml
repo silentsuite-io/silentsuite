@@ -1,0 +1,63 @@
+name: Native macOS
+
+on:
+  pull_request:
+    paths:
+      - native/macos/**
+      - native/core/**
+      - apps/web/public/icon-512.png
+      - .github/workflows/native-macos.yml
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - native/macos/**
+      - native/core/**
+      - apps/web/public/icon-512.png
+      - .github/workflows/native-macos.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+      - name: Check the app bundle
+        run: |
+          app="$RUNNER_TEMP/build/Build/Products/Release/SilentSuite.app"
+          codesign --verify --strict --verbose=2 "$app"
+          test "$(lipo -archs "$app/Contents/MacOS/SilentSuite")" = arm64
+          test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 15.0
+          test -s "$app/Contents/Resources/$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist").icns"
+      - name: Collect screenshots
+        if: always()
+        run: |
+          raw="$RUNNER_TEMP/attachments"
+          mkdir "$RUNNER_TEMP/screenshots"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/tests.xcresult" --output-path "$raw"
+          jq -r '.[].attachments[] | select(.exportedFileName | endswith(".png")) | [.exportedFileName, .suggestedHumanReadableName] | @tsv' "$raw/manifest.json" |
+            while IFS=$'\t' read -r file name; do cp "$raw/$file" "$RUNNER_TEMP/screenshots/${name%%_*}.png"; done
+          ls -l "$RUNNER_TEMP/screenshots"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: macos-screenshots
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: error
+          retention-days: 7

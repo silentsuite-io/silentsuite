@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import XCTest
+
+@MainActor
+final class MonthTests: XCTestCase {
+    func testMonth() {
+        continueAfterFailure = false
+        let app = launch()
+        let title = app.windows.firstMatch.title
+
+        for name in ["Personal", "Work", "Family"] {
+            XCTAssertTrue(app.checkBoxes[name].exists, app.debugDescription)
+        }
+        XCTAssertTrue(event("Dentist", in: app).exists, app.debugDescription)
+        XCTAssertTrue(event("Weekend away", in: app).exists, app.debugDescription)
+        screenshot(app, "month-light")
+
+        app.checkBoxes["Personal"].click()
+        XCTAssertTrue(event("Dentist", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(event("Weekend away", in: app).exists)
+        app.checkBoxes["Personal"].click()
+        XCTAssertTrue(event("Dentist", in: app).waitForExistence(timeout: 5))
+
+        app.typeKey(.rightArrow, modifierFlags: .command)
+        XCTAssertNotEqual(app.windows.firstMatch.title, title)
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertEqual(app.windows.firstMatch.title, title)
+    }
+
+    func testDark() {
+        screenshot(launch("-AppleInterfaceStyle", "Dark"), "month-dark")
+    }
+
+    private func launch(_ arguments: String...) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = arguments
+        app.launch()
+        XCTAssertTrue(event("Team meeting", in: app).waitForExistence(timeout: 30), app.debugDescription)
+        return app
+    }
+
+    private func event(_ title: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+    }
+
+    private func screenshot(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
