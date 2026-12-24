@@ -545,10 +545,10 @@ impl MainWindow {
 
         let saves = self.model.unconfirmed();
         let titles: Vec<_> = saves.iter().map(|save| save.title.as_str()).collect();
-        self.unconfirmed.set_title(&format!(
-            "Not confirmed by the server: {}",
-            titles.join(", ")
-        ));
+        let text = format!("Not confirmed by the server: {}", titles.join(", "));
+        // Screen readers find the text of a banner that is not shown.
+        self.unconfirmed
+            .set_title(if saves.is_empty() { "" } else { &text });
         self.unconfirmed.set_revealed(!saves.is_empty());
     }
 

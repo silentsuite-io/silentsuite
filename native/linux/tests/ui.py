@@ -116,7 +116,6 @@ class AppTestCase(unittest.TestCase):
         return [node for node in walk(self.root()) if fits(node.get_name() or '')]
 
     def controls(self, name):
-        """The later ones are in front: a dialog comes after the window behind it."""
         return [node for node in self.nodes(name) if has(node, Atspi.StateType.FOCUSABLE)
                 and (node.get_name() == name or name.endswith(','))]
 
@@ -139,31 +138,37 @@ class AppTestCase(unittest.TestCase):
     # Doing
 
     def focus(self, find, what):
-        """Goes there with the Tab key."""
+        """Goes with the Tab key to one of the controls that `find` returns."""
         def usable():
-            node = find()
-            return node if node and has(node, Atspi.StateType.SENSITIVE) else None
-        node = self.wait(usable, f'{what} cannot be used')
+            return [node for node in find() if node and self.is_on(node)]
+        nodes = self.wait(usable, f'{what} cannot be used')
         for _ in range(150):
             try:
-                if has(node, Atspi.StateType.FOCUSED):
+                if any(has(node, Atspi.StateType.FOCUSED) for node in nodes):
                     return
             except GLib.Error:
-                node = self.wait(usable, f'{what} cannot be used')
+                nodes = self.wait(usable, f'{what} cannot be used')
             key('Tab')
             time.sleep(0.03)
         self.wait(lambda: False, f'{what} cannot be reached with the keyboard', 0)
 
+    @staticmethod
+    def is_on(node):
+        """GTK says it only of the control that was turned off, not of those inside."""
+        while node is not None and node.get_role() != Atspi.Role.APPLICATION:
+            if not has(node, Atspi.StateType.SENSITIVE):
+                return False
+            node = node.get_parent()
+        return True
+
     def press(self, name, *, with_key='space'):
-        """Presses the first event of that name, or the button in front."""
-        def find():
-            found = self.controls(name)
-            return found and found[0 if name.endswith(',') else -1]
-        self.focus(find, f'“{name}”')
+        """Presses a control of that name, or an event if the name ends with a comma. The focus
+        stays in a dialog that is open, so a control behind it is not reached."""
+        self.focus(lambda: self.controls(name), f'“{name}”')
         key(with_key)
 
     def type(self, text, name):
-        self.focus(lambda: self.field(name), f'the field “{name}”')
+        self.focus(lambda: [self.field(name)], f'the field “{name}”')
         key('ctrl+a', 'Delete')
         subprocess.run(['xdotool', 'type', '--delay', '15', text], check=True)
         if name != 'Password':
@@ -185,8 +190,12 @@ class AppTestCase(unittest.TestCase):
         self.wait(lambda: self.field('Title') is None, 'the editor does not close')
 
     def sign_out(self):
+        def items():
+            return [node for node in walk(self.root()) if node.get_role() == Atspi.Role.MENU_ITEM]
         key('F10')
-        self.press('Sign Out')
+        # GTK 4.14 has no names for the items of a menu. This is the first.
+        self.focus(lambda: items()[:1], 'the main menu')
+        key('Return')
 
     def screenshot(self, name):
         time.sleep(0.5)
@@ -233,7 +242,7 @@ class DemoTests(AppTestCase):
         self.wait(lambda: self.count('Stand-up') > 3, 'no agenda')
         self.screenshot('agenda-light')
         rows = self.controls('Stand-up,')
-        self.focus(lambda: rows[0], 'the list')
+        self.focus(lambda: rows[:1], 'the list')
         key('Down')
         self.wait(lambda: has(rows[1], Atspi.StateType.FOCUSED), 'the arrow keys do not move')
         key('Return')
@@ -316,7 +325,7 @@ class DemoTests(AppTestCase):
         self.assertEqual(self.value('Title'), 'unconfirmed')
         # Saving again could make a second event.
         for control in [self.controls('Save')[-1], self.field('Title')]:
-            self.assertFalse(has(control, Atspi.StateType.SENSITIVE))
+            self.assertFalse(self.is_on(control))
         self.screenshot('save-unconfirmed')
         self.press('Check Again')
         self.editor_closes()
@@ -349,7 +358,7 @@ class DemoTests(AppTestCase):
         self.launch_demo()
         self.open('Office closed')
         self.wait(lambda: self.value('Title') == 'Office closed', 'the event is not read')
-        self.assertFalse(has(self.field('Title'), Atspi.StateType.SENSITIVE))
+        self.assertFalse(self.is_on(self.field('Title')))
         self.assertFalse(self.controls('Save'))
         self.assertFalse(self.controls('Delete'))
         self.screenshot('editor-read-only')

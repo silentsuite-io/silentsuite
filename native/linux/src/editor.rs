@@ -517,10 +517,9 @@ impl Editor {
             ),
             Some(Problem::Other(text)) => (text.as_str(), None),
         };
-        if problem.is_some() {
-            self.banner.set_title(text);
-            self.banner.set_button_label(button);
-        }
+        // Also without a problem: screen readers find the text of a banner that is not shown.
+        self.banner.set_title(text);
+        self.banner.set_button_label(button);
         self.banner.set_revealed(problem.is_some() && !busy);
     }
 
