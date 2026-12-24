@@ -395,6 +395,21 @@ public sealed partial class EventEditor : UserControl
         return result;
     }
 
+    // An event opened before the hosted service has answered is read-only, so nothing was typed yet.
+    internal async void OnAccessChanged()
+    {
+        if (canWrite || replaces is not null) return;
+        try
+        {
+            var current = await core.EventDetails(opened!.OccurrenceId);
+            if (current.CanWrite && IsLoaded) Reopened?.Invoke(current);
+        }
+        catch (CoreException)
+        {
+            // It stays as it is.
+        }
+    }
+
     internal void OnSignedIn()
     {
         if (!sessionEnded) return;

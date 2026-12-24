@@ -20,6 +20,9 @@ public sealed partial class CalendarPage : UserControl
     private DateOnly day = Dates.Today; // The day the period on screen is around.
     private UnconfirmedSave? unconfirmed; // The one the note is about.
     private readonly HashSet<string> notSaved = []; // Of those, what was checked and is not saved.
+    // Each start is without access until the hosted service has answered. Only a long wait is shown.
+    private readonly DispatcherTimer accessWait = new() { Interval = TimeSpan.FromSeconds(5) };
+    private bool isAccessLate;
     private object? lastOpened; // The button the editor was opened from.
     private int latestRequest;
 
@@ -32,6 +35,11 @@ public sealed partial class CalendarPage : UserControl
         Week.NewRequested += NewEvent;
         Views.SelectedItem = MonthItem;
         Views.SelectionChanged += (_, _) => GoTo(day);
+        accessWait.Tick += (_, _) =>
+        {
+            accessWait.Stop();
+            isAccessLate = AccountNote.IsOpen = true;
+        };
         LoadCalendars();
         LoadSync();
         GoTo(day);
@@ -54,14 +62,28 @@ public sealed partial class CalendarPage : UserControl
         AutomationProperties.SetName(AccountButton, name);
         ToolTipService.SetToolTip(AccountButton, name);
         AccountNote.Message = note;
-        AccountNote.IsOpen = note is not null;
+        var isWaiting = session is SessionState.SignedIn { Access: AccountAccess.Unconfirmed };
+        if (!isWaiting)
+        {
+            accessWait.Stop();
+            isAccessLate = false;
+        }
+        else if (!isAccessLate && !accessWait.IsEnabled)
+        {
+            accessWait.Start();
+        }
+        AccountNote.IsOpen = note is not null && (!isWaiting || isAccessLate);
         SignInButton.Visibility = VisibleIf(session is SessionState.Ended);
         if (session is SessionState.SignedIn) (EditorArea.Content as EventEditor)?.OnSignedIn();
     }
 
     internal void OnCoreChanged(CoreChange change)
     {
-        if (change == CoreChange.Calendars) LoadCalendars();
+        if (change == CoreChange.Calendars)
+        {
+            LoadCalendars();
+            (EditorArea.Content as EventEditor)?.OnAccessChanged();
+        }
         if (change == CoreChange.Events) LoadDays();
         if (change == CoreChange.Sync) LoadSync();
     }

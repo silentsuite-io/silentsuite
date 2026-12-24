@@ -327,6 +327,42 @@ function Assert-Reachable([string[]] $Ids) {
     Assert (-not $missing) "Tab reaches $($missing -join ', '). It reached: $($seen -join ', ')"
 }
 
+Check 'hosted accounts that may not do everything' {
+    function Switch-Account([string] $Name) {
+        (Get-Pattern (Wait-Id 'AccountButton') ([Windows.Automation.ExpandCollapsePattern]::Pattern)).Expand()
+        Invoke-Element (Wait-Name 'Sign out' $types::MenuItem)
+        Invoke-Element (Wait-Name 'Sign out' $types::Button)
+        Send-Name $Name
+    }
+    function Send-Name([string] $Name) {
+        Set-Text 'NameField' $Name
+        (Wait-Id 'PasswordField').SetFocus()
+        Send '^asynthetic{ENTER}'
+    }
+
+    Switch-Account 'no-access'
+    Wait-Name 'This account has no access.' | Out-Null
+    Assert (-not (Find-Id 'NewButton')) 'no calendar'
+
+    Send-Name 'read-only'
+    Wait-Event 'Stand-up' | Out-Null
+    Wait-Name 'This account is read-only.' | Out-Null
+    Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no new events in a read-only account'
+    Save-Screenshot 'account-read-only'
+
+    Switch-Account 'unconfirmed'
+    Wait-Event 'Stand-up' | Out-Null
+    $note = 'Access is not confirmed yet. Changes are off.'
+    Assert (-not (Find-Name $note)) 'no note at once'
+    Wait-Name $note | Out-Null
+    Assert (-not (Wait-Id 'NewButton').Current.IsEnabled) 'no new events without confirmed access'
+    Open-Event 'Stand-up'
+    Wait-Name 'Event (read-only)' | Out-Null
+    Assert (-not (Find-Id 'SaveButton')) 'nothing to save with'
+    Invoke-Element (Wait-Id 'CloseButton')
+    Wait-Closed
+}
+
 Check 'the keyboard reaches everything' {
     (Wait-Id 'NewButton').SetFocus()
     Assert-Reachable 'PreviousButton', 'NextButton', 'Today', 'MonthItem', 'SyncButton', 'NewButton', 'Lisbon',

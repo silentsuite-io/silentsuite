@@ -47,7 +47,7 @@ public sealed partial class SignInView : UserControl
         {
             await core.ConfirmTwoFactor(method, CodeField.Text.Trim());
         }
-        catch (CoreException.NoSignInWaiting)
+        catch (CoreException error) when (error is CoreException.NoSignInWaiting or CoreException.NoHostedAccess)
         {
             ShowCodeStep(false);
             throw;
