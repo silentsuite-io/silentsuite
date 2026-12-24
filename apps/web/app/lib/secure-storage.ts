@@ -866,15 +866,19 @@ export async function migrateFromLocalStorage(): Promise<void> {
  * still exactly `expected` and `current()` holds; the check and the write share one transaction for
  * the durable copy. Owner and identity stay as they are and no purpose key is revoked: a renewed
  * session is the same server session with rotated credentials, so keys bound to it stay valid.
- * Resolves false when nothing was written.
+ * With `confirmed`, that owner and identity are stored too, and purpose keys bound to another
+ * identity are revoked. Resolves false when nothing was written.
  */
-export async function replaceSessionIfEqual(expected: string, next: string, current: () => boolean, scope = getSessionScope()): Promise<boolean> {
+export async function replaceSessionIfEqual(
+  expected: string, next: string, current: () => boolean, scope = getSessionScope(),
+  confirmed?: { owner: string; identity: SessionIdentity },
+): Promise<boolean> {
   if (scope === 'tab') {
     if (!current()) return false
     const record = readTabSessionWithIdentity()
     if (!record || record.session !== expected) return false
     try {
-      writeTabSession(next, readTabSessionOwner(), record.identity, readLogoutGeneration())
+      writeTabSession(next, confirmed?.owner ?? readTabSessionOwner(), confirmed?.identity ?? record.identity, readLogoutGeneration())
     } catch {
       return false
     }
@@ -896,6 +900,11 @@ export async function replaceSessionIfEqual(expected: string, next: string, curr
         const req = store.get(SESSION_KEY)
         req.onsuccess = () => {
           if (!current() || !isSameWrite(req.result, seen)) return
+          if (confirmed) {
+            revokeDeviceKeys(store, entry => samePrincipal(entry, confirmed.owner, confirmed.identity))
+            store.put(confirmed.owner, SESSION_OWNER_KEY)
+            store.put(confirmed.identity, SESSION_IDENTITY_KEY)
+          }
           store.put(record, SESSION_KEY)
           store.put(key, SESSION_WRAP_KEY)
           written = true

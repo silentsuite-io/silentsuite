@@ -1,3 +1,4 @@
+import { IDBFactory } from 'fake-indexeddb'
 import { createElement } from 'react'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -4166,6 +4167,97 @@ describe('desktop account admission', () => {
     expectNoAdmission()
     expect(readDesktopAdmission()).toBeNull()
     expect(storedOnlyStore.etebase_session).toBeUndefined()
+  })
+
+  describe('sign-out erase left unfinished', () => {
+    // The erase also covers the reminder and kept-change databases, which are not mocked here.
+    beforeEach(() => { vi.stubGlobal('indexedDB', new IDBFactory()) })
+    afterEach(() => { vi.stubGlobal('indexedDB', undefined) })
+
+    /** A new app start: memory and window storage are gone, what is on disk stays. */
+    function relaunch() {
+      sessionStorage.clear()
+      releaseLogoutGeneration()
+      resetStore()
+      setSessionScope(null)
+      calls = []
+      dataCacheClearAll.mockClear()
+      offlineQueueClearAll.mockClear()
+    }
+
+    async function logoutWithFailedErase() {
+      await auth().login(email, 'test password', undefined, true)
+      vi.mocked(secureClear).mockRejectedValueOnce(new Error('storage busy'))
+      await auth().logout()
+      expect(storedOnlyStore.etebase_session).toBe(session)
+      relaunch()
+    }
+
+    it('finishes a sign-out the app did not survive at the next start, once', async () => {
+      await auth().login(email, 'test password', undefined, true)
+      const erase = deferredValue<void>()
+      vi.mocked(secureClear).mockReturnValueOnce(erase.promise)
+      const logout = auth().logout()
+      // The app is killed here: only what is on disk at this moment reaches the next start.
+      const onDisk = Object.entries({ ...localStorage })
+      erase.resolve()
+      await logout
+      localStorage.clear()
+      for (const [key, value] of onDisk) localStorage.setItem(key, value)
+      storedOnlyStore = { etebase_session: session }
+      relaunch()
+
+      await auth().restoreSession()
+      expectNoAdmission()
+      expect(auth().isLoading).toBe(false)
+      expect(calls).toEqual([])
+      expect(storedOnlyStore.etebase_session).toBeUndefined()
+      expect(dataCacheClearAll).toHaveBeenCalledOnce()
+      expect(offlineQueueClearAll).toHaveBeenCalledOnce()
+
+      relaunch()
+      await auth().restoreSession()
+      expect(dataCacheClearAll).not.toHaveBeenCalled()
+    })
+
+    it('erases nothing at the next start after a finished sign-out', async () => {
+      await auth().login(email, 'test password', undefined, true)
+      await auth().logout()
+      relaunch()
+      await auth().restoreSession()
+      expect(dataCacheClearAll).not.toHaveBeenCalled()
+      expect(offlineQueueClearAll).not.toHaveBeenCalled()
+    })
+
+    it('still starts when the erase fails again, and tries at each later start', async () => {
+      await logoutWithFailedErase()
+      vi.mocked(secureClear).mockRejectedValueOnce(new Error('storage busy'))
+      await auth().restoreSession()
+      expectNoAdmission()
+      expect(auth().isLoading).toBe(false)
+      expect(storedOnlyStore.etebase_session).toBe(session)
+
+      relaunch()
+      await auth().restoreSession()
+      expectNoAdmission()
+      expect(storedOnlyStore.etebase_session).toBeUndefined()
+    })
+
+    it.each([true, false])('never erases a sign-in made after a failed erase (remembered %s)', async remembered => {
+      await logoutWithFailedErase()
+      // Its access check fails at first: Check again must continue this sign-in, not the old erase.
+      summaryResponse = () => new Response(null, { status: 503 })
+      await auth().login(email, 'test password', undefined, remembered)
+      summaryResponse = () => complete()
+      expect(await auth().checkDesktopAccount()).toBe(true)
+      expect(offlineQueueClearAll).not.toHaveBeenCalled()
+
+      relaunch()
+      await auth().restoreSession()
+      expect(auth().isAuthenticated).toBe(remembered)
+      expect(dataCacheClearAll).not.toHaveBeenCalled()
+      expect(offlineQueueClearAll).not.toHaveBeenCalled()
+    })
   })
 
   it('does not publish an in-flight sign-in after logout', async () => {

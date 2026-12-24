@@ -29,7 +29,7 @@ import { iosOfflinePrefix, offlineGeneration } from '@/app/lib/offline-generatio
 import { isDesktopBundle } from '@/app/lib/desktop-bundle'
 import {
   checkDesktopIdentity, clearDesktopAdmission, DESKTOP_CHECK_INTERVAL_MS, desktopServerBase, markDesktopAdmission,
-  readDesktopAdmission, readDesktopSubscription, verifyDesktopPrincipal,
+  isDesktopSignOutEraseDue, readDesktopAdmission, readDesktopSubscription, setDesktopSignOutEraseDue, verifyDesktopPrincipal,
   type DesktopAdmission, type DesktopPrincipal, type DesktopSubscription,
 } from '@/app/lib/desktop-auth'
 import { connectAndroidSettings } from '@/app/lib/android-settings-channel'
@@ -2640,6 +2640,14 @@ function desktopLogin(set: AuthSet, email: string, password: string, serverUrl?:
 function restoreDesktopSession(set: AuthSet) {
   return runDesktopOperation(async op => {
     if (getAdmittedDesktopSession()) return true
+    // A sign-out whose erase did not finish is finished before anything is restored. A sign-in
+    // still waiting for its access check came after that sign-out, and continues below.
+    if (!desktopPending && isDesktopSignOutEraseDue()) {
+      set({ isLoading: true, error: null, desktopAuthIssue: null })
+      await eraseAfterDesktopSignOut(op.current, op.owner)
+      if (op.current()) set({ isLoading: false })
+      return false
+    }
     if (isIOSStore) {
       const prefix = iosOfflinePrefix()
       const generation = offlineGeneration()?.replace(/^(rebuild|deleting):/, '')
@@ -2803,11 +2811,18 @@ function cancelDesktopOperations() {
   desktopActive = null
 }
 
+/** The erase stays due, for the next start, unless all of it succeeded. */
+async function eraseAfterDesktopSignOut(current: (epoch: number) => boolean, owner?: AccountBoundaryOwner) {
+  clearDesktopAdmission()
+  if (await clearLocalAuthMaterial('logout', current, { owner })) setDesktopSignOutEraseDue(false)
+}
+
 async function desktopLogout(set: AuthSet) {
   if (desktopLogoutInProgress) return
   desktopLogoutInProgress = true
   const departing = desktopActive?.principal ?? desktopPending?.principal
   cancelDesktopOperations()
+  setDesktopSignOutEraseDue(true)
   clearDesktopAdmission()
   const generation = writeLogoutGeneration()
   establishLogoutGeneration(generation)
@@ -2822,7 +2837,7 @@ async function desktopLogout(set: AuthSet) {
     await Promise.all([
       // The principal follows this app's renewals, so its saved session holds the current grant.
       endExplicitServerSessions(departing ? principalDepartingSession(departing) : null),
-      clearLocalAuthMaterial('logout', epoch => isCurrentAccountEpoch(epoch) && readLogoutGeneration() === generation),
+      eraseAfterDesktopSignOut(epoch => isCurrentAccountEpoch(epoch) && readLogoutGeneration() === generation),
     ])
   } finally {
     desktopLogoutInProgress = false

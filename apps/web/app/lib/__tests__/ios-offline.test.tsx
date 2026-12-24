@@ -14,7 +14,7 @@ import { useEtebaseStore } from '../../stores/use-etebase-store'
 import { establishLogoutGeneration, getAccountEpoch } from '../account-epoch'
 import { ETEBASE_SERVER_URL } from '../config'
 import { ensureFingerprint } from '../data-cache'
-import { markDesktopAdmission, readDesktopAdmission } from '../desktop-auth'
+import { isDesktopSignOutEraseDue, markDesktopAdmission, readDesktopAdmission, setDesktopSignOutEraseDue } from '../desktop-auth'
 import { admitOfflineCopy, canOfferOfflineCopy } from '../offline-admission'
 import { enqueue, getAll } from '../offline-queue'
 import { endSessionOnSyncRefusal } from '../sync-session-refusal'
@@ -210,6 +210,20 @@ it('ends an expired session on sign-out with its renewal grant after the token i
   await auth().logout()
   expect(sent).toEqual(['Token synthetic', 'Refresh grant-synthetic-0123456789'])
   expect(auth().isAuthenticated).toBe(false)
+})
+
+it.each(['ios', 'desktop'])('finishes an unfinished sign-out from real storage at the next start (%s)', async value => {
+  platform.value = value
+  await auth().logout()
+  expect(isDesktopSignOutEraseDue()).toBe(false)
+  // As if the app had been closed before that erase reached the saved session.
+  await secureSet('etebase_session', 'saved', { persist: true, owner, identity })
+  setDesktopSignOutEraseDue(true)
+  await coldStart()
+  expect(auth().isAuthenticated).toBe(false)
+  expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining('whoami'), expect.anything())
+  expect(await secureGet('etebase_session', { storedOnly: true })).toBeNull()
+  expect(isDesktopSignOutEraseDue()).toBe(false)
 })
 
 it('does not open a cached session after logout cancels a pending whoami', async () => {

@@ -71,4 +71,20 @@ describe('replaceSessionIfEqual (session renewal commit)', () => {
     expect(await replaceSessionIfEqual('tab-a', 'tab-b', () => true)).toBe(true)
     expect(await secureGet('etebase_session')).toBe('tab-b')
   })
+
+  it('with a confirmed account, stores its identity and keeps only purpose keys bound to it', async () => {
+    const { replaceSessionIfEqual, secureGetSessionWithIdentity } = await import('../secure-storage')
+    const before = { id: 7, loginVersion: 0, username: 'old@example.test' }
+    const after = { id: 7, loginVersion: 1, username: 'new@example.test' }
+    const reminder = { v: 1, generation: 'g', owner: 'billing-1', identity: before }
+    await secureClear()
+    await secureSet('etebase_session', 'session-a', { persist: true, owner: 'billing-1' })
+    await inAnotherTab((store) => store.put(reminder, 'reminder-key-v1'))
+    expect(await replaceSessionIfEqual('session-a', 'session-b', () => true, 'device', { owner: 'billing-1', identity: before })).toBe(true)
+    expect(await secureGetSessionWithIdentity()).toEqual({ session: 'session-b', identity: before })
+    expect(await inAnotherTab((store) => store.get('reminder-key-v1'))).toEqual(reminder)
+    expect(await replaceSessionIfEqual('session-b', 'session-c', () => true, 'device', { owner: 'billing-1', identity: after })).toBe(true)
+    expect(await secureGetSessionWithIdentity()).toEqual({ session: 'session-c', identity: after })
+    expect(await inAnotherTab((store) => store.get('reminder-key-v1'))).toBeUndefined()
+  })
 })
