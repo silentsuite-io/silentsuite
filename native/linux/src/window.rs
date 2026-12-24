@@ -670,6 +670,10 @@ impl MainWindow {
     }
 
     fn edit(self: &Rc<Self>, target: Target) {
+        // A second one would take the place of the first, which then could not be saved.
+        if self.editor.borrow().is_some() {
+            return;
+        }
         let id = match &target {
             Target::New(_) => None,
             Target::Existing(id) => Some(id.clone()),
@@ -712,10 +716,12 @@ impl MainWindow {
         }
         for save in self.model.unconfirmed() {
             let result = self.model.client.retry_save(save.save_id.clone()).await;
-            // In both of the last cases it stays in the list.
+            // In all other cases it stays in the list.
             match result.map(Problem::of) {
                 // A sync has found it on the server meanwhile.
                 Ok(None) | Err(CoreError::NotFound) => {}
+                // Nothing may come over an editor that was opened meanwhile.
+                _ if self.editor.borrow().is_some() => break,
                 Ok(Some(problem @ (Problem::Conflict | Problem::Refused(_)))) => {
                     if self.is_edited(save, problem).await {
                         break;
