@@ -391,6 +391,28 @@ it('clears an unknown outcome once the server settles it, without another write'
   expect(writes()).toHaveLength(1)
 })
 
+it('keeps the calendar usable when a draft was sealed with a key that is gone', async () => {
+  await open()
+  const original = send.getMockImplementation()!
+  send.mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/operations')) return respond({ opId: writes()[0].opId, phase: 'conflict', result: null }, 202)
+    return original(url, init)
+  })
+  const event = view().events[0]!
+  await useCalendarStore.getState().deleteEvent(event.id, event)
+  await waitFor(() => expect(view().calendars[0]?.proposals[0]?.phase).toBe('conflict'))
+  const key = draftKeys()[0]!
+  const sealed = JSON.parse(localStorage.getItem(key)!)
+  localStorage.setItem(key, JSON.stringify({ ...sealed, ct: sealed.ct.map((byte: number) => byte ^ 1) }))
+  hostedEvents()!.clear()
+  await hostedEvents()!.refresh()
+  expect(view().unavailable).toBe(false)
+  expect(view().calendars[0]).toMatchObject({ stale: false, accessLevel: 2, proposals: [] })
+  expect(view().events).toHaveLength(1)
+  expect(draftKeys()).toEqual([key])
+  expect(writes()).toHaveLength(1)
+})
+
 it('accepts an uncertain read-only source and preserves a 1 MiB fallback on the second page', async () => {
   const { snapshot } = await import('@/app/lib/hosted-events/events')
   setHostedEnabled(session, true)
