@@ -54,10 +54,13 @@ _TIMEOUT = 120
 _SDK_TIMEOUT = 30
 _HEADERS = ("Accept", "Authorization", "Content-Type", "User-Agent")
 _HTTP_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
-# Quoted parameters can contain commas, semicolons and escaped quotes.
-_QUOTED_VALUE = r'"(?:[^"\\\x00-\x1f\x7f]|\\[^\x00-\x1f\x7f])*"'
+# Quoted parameters can contain commas, semicolons, tabs and escaped quotes.
+_QUOTED_VALUE = r'"(?:[^"\\\x00-\x08\x0a-\x1f\x7f]|\\[^\x00-\x08\x0a-\x1f\x7f])*"'
+# RFC 9110 sections 5.6.3 and 5.6.6: spaces or tabs may surround each semicolon,
+# and the parameter after it may be missing. Optional whitespace belongs to the
+# parameter so that a run of semicolons can match in only one way.
 _CONTENT_TYPE = re.compile(
-    rf"{_HTTP_TOKEN}/{_HTTP_TOKEN}(?: *; *{_HTTP_TOKEN}=(?:{_HTTP_TOKEN}|{_QUOTED_VALUE}))* *"
+    rf"{_HTTP_TOKEN}/{_HTTP_TOKEN}(?:[ \t]*;(?:[ \t]*{_HTTP_TOKEN}=(?:{_HTTP_TOKEN}|{_QUOTED_VALUE}))?)*[ \t]*"
 )
 _SESSION_PREFIX = "bridge-mtls-v1:"
 
