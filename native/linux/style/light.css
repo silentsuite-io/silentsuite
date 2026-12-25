@@ -1073,14 +1073,14 @@ popover.sync-hint label {
   border: 1px solid #c8d2de;
   border-radius: 6px;
   box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -2px rgba(0,0,0,0.1);
-  padding: 5px 9px;
+  padding: 6px 10px;
 }
 
 .hint-arrow {
-  background: linear-gradient(to bottom right, transparent 50%, #c8d2de 50%) 0 0 / 4px 4px no-repeat,
-    linear-gradient(to bottom left, transparent 50%, #c8d2de 50%) 4px 0 / 4px 4px no-repeat;
-  min-height: 4px;
-  min-width: 8px;
+  background: linear-gradient(to bottom right, transparent 50%, #c8d2de 50%) 0 0 / 3px 3px no-repeat,
+    linear-gradient(to bottom left, transparent 50%, #c8d2de 50%) 3px 0 / 3px 3px no-repeat;
+  min-height: 3px;
+  min-width: 6px;
 }
 
 

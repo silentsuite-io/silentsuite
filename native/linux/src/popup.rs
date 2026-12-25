@@ -189,7 +189,7 @@ pub fn add_hint(
         content.append(&arrow);
         content.append(&label);
         popover.set_child(Some(&content));
-        popover.set_offset(-7, 4);
+        popover.set_offset(-7, 5);
     }
     popover.set_parent(widget);
     widget.connect_destroy(glib::clone!(
