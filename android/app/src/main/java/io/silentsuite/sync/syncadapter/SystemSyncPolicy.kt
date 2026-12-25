@@ -64,6 +64,11 @@ internal class SystemSyncPolicy(
         fun visible(type: Type): Boolean = types.getValue(type).let {
             it.mode.visible || (type == Type.TASKS && !it.permissionGranted)
         }
+
+        /** Without any task app, Tasks work in SilentSuite alone, so Android's missing copy is not a problem. */
+        fun onlyInApp(type: Type): Boolean = types.getValue(type).let {
+            !it.mode.allowsAndroid || (type == Type.TASKS && !it.providerAvailable)
+        }
     }
 
     private enum class Change { PAUSE, ENABLE, SCHEDULE }
