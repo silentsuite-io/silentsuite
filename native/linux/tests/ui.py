@@ -1127,6 +1127,9 @@ class TaskTests(AppTestCase):
     def pick(self, field, *keys):
         self.press(field)
         time.sleep(0.5)
+        # The first key can get lost while the list opens.
+        key('Home')
+        time.sleep(0.2)
         key(*keys, 'Return')
         time.sleep(0.5)
 
