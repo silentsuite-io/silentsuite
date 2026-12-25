@@ -41,7 +41,7 @@ function Wait-Synced {
 function Set-Server {
     Set-Text 'NameField' $env:SS_FIXTURE_USER
     (Get-Pattern (Wait-Id 'OwnServer') ([Windows.Automation.TogglePattern]::Pattern)).Toggle()
-    Set-Text 'ServerField' $env:SS_FIXTURE_APP_SERVER
+    Set-Text 'ServerField' $env:SS_FIXTURE_SERVER
 }
 
 # Typed, because a password box takes no text from UI Automation.
@@ -87,8 +87,8 @@ function Assert-Disk([string[]] $More) {
         } | Sort-Object -Unique)
     $expected = @(@('lock') + $More | Where-Object { $_ } | Sort-Object)
     Assert (($names -join ' ') -eq ($expected -join ' ')) "$expected on the disk, not $names"
-    $secrets = 'Kept', 'Fixture calendar', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_SERVER,
-        $env:SS_FIXTURE_APP_SERVER
+    $secrets = 'Kept', 'Fixture calendar', $env:SS_FIXTURE_USER, $env:SS_FIXTURE_PASSWORD, $env:SS_FIXTURE_DIRECT,
+        $env:SS_FIXTURE_SERVER
     foreach ($file in $files) {
         if ($file.Name -eq 'lock') { Assert ($file.Length -eq 0) 'an empty lock file'; continue }
         $text = "$(Get-Content $file.FullName -Raw -Encoding latin1)"
@@ -182,7 +182,7 @@ Check 'a real account from sign-in to sign-out' {
     Invoke-Element (Wait-Name 'Sign in' $types::Button)
     Wait-Id 'PasswordField' | Out-Null
     Assert ((Get-Text 'NameField') -eq $env:SS_FIXTURE_USER) 'the name filled in'
-    Assert ((Get-Text 'ServerField') -eq $env:SS_FIXTURE_APP_SERVER) 'the server filled in'
+    Assert ((Get-Text 'ServerField') -eq $env:SS_FIXTURE_SERVER) 'the server filled in'
     Send-Password $env:SS_FIXTURE_PASSWORD
     Send-RecoveryCode '0000-0000-0000-0000'
     Wait-Name 'Wrong code.' | Out-Null

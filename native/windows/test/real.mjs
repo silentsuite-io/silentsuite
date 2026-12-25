@@ -68,8 +68,8 @@ try {
     env: {
       ...process.env,
       NODE_EXTRA_CA_CERTS: authority,
-      SS_FIXTURE_SERVER: SYNC_A, // For the other client, which loses nothing.
-      SS_FIXTURE_APP_SERVER: proxied.origin,
+      SS_FIXTURE_DIRECT: SYNC_A, // For the other client, which loses nothing.
+      SS_FIXTURE_SERVER: proxied.origin,
       SS_FIXTURE_USER: 'windows-app@example.test',
       SS_FIXTURE_PASSWORD: randomBytes(16).toString('hex'),
       SS_FIXTURE_WORK: work,
