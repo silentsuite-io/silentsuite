@@ -374,3 +374,24 @@ it.each(['QuotaExceededError', 'AbortError'])('says the encrypted draft was not 
   expect(read().proposals.filter(p => p.local)).toEqual([])
   expect(await getAll(queueGuard())).toEqual([])
 })
+
+it('notices a share approved on another device in the listing it already makes', async () => {
+  const { account } = await discover()
+  expect(read().sharingApprovals).toBe('')
+  const { saveApprovalV2 } = await import('@/app/lib/outbound-caldav/approval')
+  await saveApprovalV2('share', '{}', { account, assertCurrent: () => undefined }, 'create')
+  const listings: string[] = []
+  const handle = server.handle.bind(server)
+  server.handle = async (url, options) => {
+    if (url.includes('/list_multi')) listings.push(url)
+    return handle(url, options)
+  }
+  await refreshConnectedCalendars()
+  expect(listings).toHaveLength(1)
+  expect(read().sharingApprovals).not.toBe('')
+  expect(read().calendars).toHaveLength(1)
+  const before = read().sharingApprovals
+  await saveApprovalV2('another', '{}', { account, assertCurrent: () => undefined }, 'create')
+  await refreshConnectedCalendars()
+  expect(read().sharingApprovals).not.toBe(before)
+})

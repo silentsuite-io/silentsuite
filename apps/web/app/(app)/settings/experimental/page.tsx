@@ -19,7 +19,6 @@ import { OfflineCopySetting } from './offline-copy-setting'
 import { AppearanceSetting } from './appearance-setting'
 import { CalendarViewsSetting } from './calendar-views-setting'
 import { ConnectedCalendarsSetting } from '@/app/lib/hosted-caldav/settings'
-import { ExternalSharingSetting } from '@/app/lib/outbound-caldav/settings-entry'
 import { GoogleImportSetting } from './google-import-setting'
 import { ReferralSetting } from './referral-setting'
 import { EventInvitationsSetting } from './event-invitations-setting'
@@ -32,6 +31,7 @@ export default function ExperimentalSettingsPage() {
 // Settings that left this page, by the anchor older links use.
 const MOVED: Record<string, string> = {
   '#caldav-connections': '/settings/import#caldav-connections',
+  '#external-calendar-sharing': '/settings/external-sharing?mode=dav',
 }
 
 function ExperimentalSettings() {
@@ -68,7 +68,6 @@ function ExperimentalSettings() {
         <>
           <AppearanceSetting />
           {!isIOSStore && <GoogleImportSetting />}
-          {!isIOSStore && <ExternalSharingSetting />}
           {/* Subscription, where the invitation card is, is not part of the iOS or Android app. */}
           {!isIOSStore && <ReferralSetting />}
         </>

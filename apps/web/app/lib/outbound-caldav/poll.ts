@@ -8,6 +8,9 @@ const POLL_INTERVAL_MS = 1_500
 const RENEW_AFTER_MS = 45_000
 const SCHEDULER_RENEW_BEFORE_MS = 30 * 86_400_000
 const REFRESH_RETRY_MS = 15_000
+// With no share to keep current: how often an open sharing page looks, and the longest wait after failures.
+const EMPTY_INTERVAL_MS = 10_000
+const MAX_RETRY_MS = 15 * 60_000
 const MAX_SNAPSHOT_READS = 2
 // A passive session wakes after calendar writes and settles within this time even if a share cannot be renewed.
 const PASSIVE_WAKE_MS = 60_000
@@ -33,16 +36,29 @@ export interface Poller {
   stop: () => void
   /** Republish the shares covering these sources now, bypassing the retry delay. */
   wake: (sourceUids?: readonly string[]) => void
+  /** Check for shares now, also when there were none before. */
+  look: () => void
+}
+
+/** What tells a publisher with nothing to publish that it should look again, without a request of its own. */
+export interface ShareHints {
+  /** A sharing page is open and shows the server's status. */
+  viewed: () => boolean
+  /** The account has saved a share approval, which happens for every share it creates on any device. */
+  approved: () => boolean
 }
 
 /**
  * Poll intents independently of slower snapshot builds, with one active state read per grant.
- * `passive` sessions (no per-browser opt-in) keep only scheduler shares current: they run at
+ * This runs for every account, and most share nothing: one list request at the start finds that out,
+ * then there is no timer until `look`.
+ * `passive` sessions (without `hints`) keep only scheduler shares current: they run at
  * start and after `wake`, and stop polling once every share is fresh with no copies pending.
  */
 export function startPolling(
-  context: PublisherContext, signal: AbortSignal, update: (status: PublisherStatus) => void, passive = false,
+  context: PublisherContext, signal: AbortSignal, update: (status: PublisherStatus) => void, hints?: ShareHints,
 ): Poller {
+  const passive = !hints
   const { control, assertCurrent } = context
   const inspecting = new Set<string>()
   const refreshing = new Set<string>()
@@ -63,10 +79,12 @@ export function startPolling(
   async function calendars() {
     if (publishingCalendars || Date.now() < nextCalendarRead) return
     publishingCalendars = true
+    const asked = looks
     try {
       const listed = await control.calendars.list()
       assertCurrent()
       calendarGrants = listed
+      calendarLook = asked
       if (!grantsV2) return
       for (const grant of listed) {
         if (stopped || signal.aborted) return
@@ -78,13 +96,22 @@ export function startPolling(
     } catch {
       calendarGrants = undefined
     } finally {
-      nextCalendarRead = Date.now() + 10_000
+      nextCalendarRead = asked === looks ? Date.now() + EMPTY_INTERVAL_MS : 0
+      if (hints && !grants?.length) nextList = nextCalendarRead
       publishingCalendars = false
+      restIfEmpty()
     }
   }
+  let timer: ReturnType<typeof setInterval> | undefined
   let listing = false
-  let enabled = passive
+  let capable = false
   let stopped = false
+  // A list requested before the latest `look` does not answer it.
+  let looks = 0
+  let grantLook = 0
+  let calendarLook = 0
+  let nextList = 0
+  let retry = REFRESH_RETRY_MS
   let awakeUntil = Date.now() + PASSIVE_WAKE_MS
   let grants: Grant[] | undefined
 
@@ -147,25 +174,43 @@ export function startPolling(
       && current.every((g) => g.pendingCopies === 0 && (g.phase === 'fresh' || g.phase === 'conflict') && checked.get(g.id) === approvalKey(g))
   }
 
+  async function readCapability() {
+    if (!hints || capable || !(hints.viewed() || grants?.length || hints.approved())) return
+    const capability = await control.capability()
+    assertCurrent()
+    kinds = capability.kinds
+    agentPairing = capability.agentPairing
+    availabilityOnly = capability.availabilityOnly
+    grantsV2 = !!capability.grantsV2
+    manageGrantsV2 = !!capability.manageGrantsV2
+    capable = true
+  }
+
+  function restIfEmpty() {
+    if (!hints || hints.viewed() || grantLook !== looks || grants?.length !== 0) return
+    if (grantsV2 && (calendarLook !== looks || calendarGrants?.length !== 0)) return
+    clearInterval(timer)
+    timer = undefined
+  }
+
   async function tick() {
-    if (stopped || signal.aborted || listing || (passive && Date.now() > awakeUntil)) return
+    if (stopped || signal.aborted || listing || Date.now() < nextList || (passive && Date.now() > awakeUntil)) return
     listing = true
+    const asked = looks
     try {
       assertCurrent()
-      if (!enabled) {
-        const capability = await control.capability()
-        kinds = capability.kinds
-        agentPairing = capability.agentPairing
-        availabilityOnly = capability.availabilityOnly
-        grantsV2 = !!capability.grantsV2
-        manageGrantsV2 = !!capability.manageGrantsV2
-        enabled = true
-      }
+      await readCapability()
       const listed = await control.list()
       assertCurrent()
       grants = listed
+      grantLook = asked
+      await readCapability()
+      retry = REFRESH_RETRY_MS
+      if (hints && !listed.length) nextList = asked === looks ? Date.now() + EMPTY_INTERVAL_MS : 0
       if (grantsV2 || manageGrantsV2) void calendars()
-      update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants })
+      // Without the capabilities a sharing page would offer the wrong form.
+      if (capable) update({ availability: 'ready', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants })
+      restIfEmpty()
       const current = new Set(grants.map((grant) => grant.id))
       for (const known of [latestAttempt, checked, latestCheck]) for (const id of known.keys()) if (!current.has(id)) known.delete(id)
       const kept = passive ? grants.filter((grant) => grant.mode === 'scheduler') : grants
@@ -182,6 +227,11 @@ export function startPolling(
         update({ availability: 'disabled' })
         stop()
       } else {
+        // Without a share to keep current, wait longer after each failure.
+        if (hints && !grants?.length) {
+          nextList = asked === looks ? Date.now() + (hints.viewed() ? EMPTY_INTERVAL_MS : retry) : 0
+          retry = Math.min(retry * 2, MAX_RETRY_MS)
+        }
         // Keep known refusals with the cached grants, so a refused share never reads as published.
         update({ availability: 'unavailable', grants, refused: refusedGrants(control), kinds, agentPairing, availabilityOnly, grantsV2, manageGrantsV2, calendarGrants })
       }
@@ -196,7 +246,7 @@ export function startPolling(
   }
 
   function wake(sourceUids?: readonly string[]) {
-    if (stopped) return
+    if (stopped || !timer) return
     for (const grant of grants ?? []) {
       if (!sourceUids || grant.sources.some(({ uid }) => sourceUids.includes(uid))) {
         latestAttempt.delete(grant.id)
@@ -207,7 +257,15 @@ export function startPolling(
     void tick()
   }
 
-  const timer = setInterval(() => { void tick() }, POLL_INTERVAL_MS)
-  void tick()
-  return { stop, wake }
+  function look() {
+    if (stopped) return
+    looks += 1
+    nextList = 0
+    nextCalendarRead = 0
+    timer ??= setInterval(() => { void tick() }, POLL_INTERVAL_MS)
+    void tick()
+  }
+
+  look()
+  return { stop, wake, look }
 }

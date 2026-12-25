@@ -264,11 +264,8 @@ afterEach(() => {
 })
 
 describe('SharingSettingsPage destinations', () => {
-  const preference = 'silentsuite-external-calendar-sharing-v1:account-1-fp'
-
   function setupDestinations() {
     vi.stubGlobal('isSecureContext', true)
-    localStorage.setItem(preference, 'on')
     useAuthStore.setState({ isAuthenticated: true, user: { id: 'me', email: 'me@example.com', planId: 'free', isAdmin: false, onboardedAt: null } })
     const { account } = setupCollections({ calendar: [adminCollection('calendar')] }, {
       before: ({ account }) => {
@@ -287,7 +284,6 @@ describe('SharingSettingsPage destinations', () => {
   afterEach(() => {
     build.android = build.ios = false
     vi.unstubAllGlobals()
-    localStorage.removeItem(preference)
     useOutboundStatusStore.setState({ current: null })
     useAuthStore.setState({ isAuthenticated: false, user: null, hostedPlan: null })
     useEtebaseStore.setState({ isInitialized: false })
@@ -300,30 +296,27 @@ describe('SharingSettingsPage destinations', () => {
     expect(screen.getByRole('button', { name: 'Share' })).toBeVisible()
     act(() => useAuthStore.setState({ hostedPlan: 'free' }))
     expect(screen.queryByRole('button', { name: 'Share' })).toBeNull()
-    expect(screen.getByRole('link', { name: 'Manage existing shares' })).toHaveAttribute('href', '/settings/external-sharing')
+    expect(screen.getByRole('link', { name: 'Manage existing shares' })).toHaveAttribute('href', '/settings/external-sharing?mode=dav')
   })
 
-  const appsTab = () => screen.queryByRole('link', { name: 'Apps and AI agents' })
+  const appsTab = () => screen.queryByRole('link', { name: 'Apps and people' })
 
-  it('shows both kinds of sharing as tabs and opens the native form from Share', async () => {
+  it('shows every kind of sharing as tabs and opens the native form from Share', async () => {
     setupDestinations()()
     await screen.findByText('Nothing shared yet.')
     expect(appsTab()).toHaveAttribute('href', '/settings/external-sharing?mode=dav')
+    expect(screen.getByRole('link', { name: 'AI agents' })).toHaveAttribute('href', '/settings/external-sharing')
     expect(screen.getByRole('link', { name: 'SilentSuite users' })).toHaveAttribute('aria-current', 'page')
     fireEvent.click(screen.getByRole('button', { name: 'Share' }))
     expect(screen.getByLabelText('Share with')).toHaveValue('')
   })
 
-  it('removes the tabs on opt-out and on Free', async () => {
+  it('keeps the tabs on Free, next to its prompt', async () => {
     setupDestinations()()
     await screen.findByText('Nothing shared yet.')
     act(() => useAuthStore.setState({ hostedPlan: 'free' }))
-    expect(appsTab()).toBeNull()
-    act(() => useAuthStore.setState({ hostedPlan: null }))
     expect(appsTab()).toBeVisible()
-    localStorage.removeItem(preference)
-    fireEvent(window, new StorageEvent('storage', { key: preference }))
-    expect(appsTab()).toBeNull()
+    expect(screen.getByText(/With Premium, you can also invite others/)).toBeVisible()
   })
 
   it.each(['android', 'ios', 'disabled'] as const)('shows no tabs for %s', async (surface) => {
@@ -1481,8 +1474,8 @@ describe('SharingSettingsPage copy', () => {
   it('states the encryption claim once and points to the existing Security fingerprint', async () => {
     setupPage()
 
-    expect(await screen.findByText('Sharing with another SilentSuite account is end-to-end encrypted.')).toBeInTheDocument()
-    expect(screen.queryByText('End-to-end encrypted sharing')).toBeNull()
+    expect(await screen.findAllByText(/end-to-end encrypted/i)).toHaveLength(1)
+    expect(screen.getByText('End-to-end encrypted')).toBeVisible()
     expect(screen.queryByText('Zero-knowledge sharing')).toBeNull()
     expect(screen.getByRole('link', { name: 'Settings → Security' })).toHaveAttribute('href', '/settings/security')
   })

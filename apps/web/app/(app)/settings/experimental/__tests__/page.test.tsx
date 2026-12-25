@@ -15,6 +15,7 @@ import type { AppLocale } from '@/i18n/locale'
 
 const calls = vi.hoisted(() => ({
   ios: false,
+  router: { refresh: vi.fn(), replace: vi.fn() },
   create: vi.fn(), canWrite: vi.fn(() => true), reconcile: vi.fn(), refreshNotebooks: vi.fn(),
 }))
 vi.mock('@/app/lib/ios-store', async (original) => ({
@@ -22,7 +23,7 @@ vi.mock('@/app/lib/ios-store', async (original) => ({
   get isIOSStore() { return calls.ios },
 }))
 vi.mock('@/app/lib/birthday-calendar/trigger', () => ({ requestBirthdayReconcile: calls.reconcile }))
-vi.mock('next/navigation', () => ({ usePathname: () => '/settings/experimental', useRouter: () => ({ refresh: vi.fn() }) }))
+vi.mock('next/navigation', () => ({ usePathname: () => '/settings/experimental', useRouter: () => calls.router }))
 vi.mock('@/app/stores/use-auth-store', async () => {
   const { create } = await import('zustand')
   return { useAuthStore: create(() => ({ canWrite: calls.canWrite })) }
@@ -60,6 +61,24 @@ it('keeps the language preference off the Experimental page', () => {
   renderSettings()
   expect(screen.getByRole('heading', { name: 'Experimental' })).toBeVisible()
   expect(screen.queryByText('Language')).toBeNull()
+})
+
+it.each([
+  ['#caldav-connections', '/settings/import#caldav-connections'],
+  ['#external-calendar-sharing', '/settings/external-sharing?mode=dav'],
+  ['#enable-planning', null],
+])('forwards the older link %s to %s', (hash, target) => {
+  calls.router.replace.mockReset()
+  window.location.hash = hash
+  try {
+    renderSettings()
+    if (target) expect(calls.router.replace).toHaveBeenCalledExactlyOnceWith(target)
+    else expect(calls.router.replace).not.toHaveBeenCalled()
+    expect(screen.queryByText('Connected calendars')).toBeNull()
+    expect(screen.queryByText('External sharing')).toBeNull()
+  } finally {
+    window.location.hash = ''
+  }
 })
 
 it.each([false, true])('offers native app lock only on iOS (iOS = %s)', (ios) => {
