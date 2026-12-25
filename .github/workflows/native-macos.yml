@@ -13,7 +13,7 @@ on:
       - .github/workflows/native-macos.yml
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'feature/native-**']
     paths:
       - native/macos/**
       - native/core/**
@@ -27,9 +27,11 @@ on:
 permissions:
   contents: read
 
+# One run for each branch and for each pull request from it: a newer push cancels the older run, and a
+# push to a branch with an open pull request does not run twice. Pushes to main are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.event.pull_request.head.label || format('{0}:{1}', github.repository_owner, github.ref_name) }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   app:
