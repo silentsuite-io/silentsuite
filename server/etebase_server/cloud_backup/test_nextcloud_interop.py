@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import tempfile
+import time
 import urllib.parse
 import urllib.request
 from types import SimpleNamespace
@@ -132,16 +133,23 @@ def test_server_address_makes_its_own_folder(page, login):
     assert files.size(name) is None
 
 
-@pytest.mark.parametrize("made_as", ["user name", "e-mail"])
-@pytest.mark.parametrize("used_as", ["user name", "e-mail"])
-def test_probe_login_names(nextcloud, made_as, used_as):
-    names = {"user name": nextcloud.user[0], "e-mail": nextcloud.email}
-    folder = nextcloud.by_app_password(nextcloud.url, names[used_as], nextcloud.app_password(names[made_as]))
-    try:
-        folder.make_folder()
-        print("PROBE app password made as", made_as, "used as", used_as, "works")
-    except CloudError as error:
-        print("PROBE app password made as", made_as, "used as", used_as, error.code)
+def test_probe_login_names():
+    account = Nextcloud()
+    names = {"user name": account.user[0], "e-mail": account.email}
+    passwords = {f"app password made by {name}": account.app_password(login) for name, login in names.items()}
+    passwords["account password"] = account.user[1]
+    account.by_app_password(account.url).make_folder()
+    urls = {"webdav": account.url, "dav/files": f"{account.url}/remote.php/dav/files/{names['user name']}/SilentSuite-Backups"}
+    for kind, password in passwords.items():
+        for used_as, login in names.items():
+            for endpoint, url in urls.items():
+                began = time.monotonic()
+                try:
+                    account.by_app_password(url, login, password).put(new_name(), spool(MIB)[0])
+                    result = "works"
+                except CloudError as error:
+                    result = error.code
+                print("PROBE", kind, "| used as", used_as, "|", endpoint, "|", result, round(time.monotonic() - began, 1))
 
 
 def test_full_account(nextcloud, folder):
