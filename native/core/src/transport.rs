@@ -286,15 +286,15 @@ impl Session {
     }
 
     /// With 401, 404 and 409 the session, the data or a revision is no more. Only the server knows
-    /// that. A proxy in front of it can answer the same, for example while the server starts again,
-    /// and then nobody knows what the server says.
+    /// that. A proxy in front of it can answer the same, for example while the server starts again.
+    /// Then nobody knows what the server says, as with a 500.
     ///
     /// Nothing is ended or removed after a 403. One from a proxy that will not pass on a certain
     /// change is a no to that change and does not hold up the others.
     fn send_to_server(&self, request: &Request) -> Result<Answer, NoAnswer> {
-        let answer = self.http.send(request)?;
+        let mut answer = self.http.send(request)?;
         if matches!(answer.status, 401 | 404 | 409) && code_of(&answer).is_none() {
-            return Err(NoAnswer::Unanswered);
+            answer.status = 500;
         }
         Ok(answer)
     }
@@ -659,7 +659,10 @@ mod tests {
             let http = Script::new([answer(status, &[])]);
             let (session, stored) = session(&http, Some(GRANT));
             let answer = SdkClient(session.clone()).put(ITEMS, Some("first"), vec![]);
-            assert!(matches!(answer.as_result(), Err(SdkError::Connection(_))));
+            assert!(matches!(
+                answer.error_for_status(),
+                Err(SdkError::ServerError(_))
+            ));
             assert!(session.last_was_unanswered() && !session.has_ended());
             // The session is not renewed either.
             assert_eq!(http.asked.borrow().len(), 1);
@@ -668,7 +671,10 @@ mod tests {
         let http = Script::new([refused(), renewed(), answer(401, &[])]);
         let (session, _) = session(&http, Some(GRANT));
         let answer = SdkClient(session.clone()).get(ITEMS, Some("first"));
-        assert!(matches!(answer.as_result(), Err(SdkError::Connection(_))));
+        assert!(matches!(
+            answer.error_for_status(),
+            Err(SdkError::ServerError(_))
+        ));
         assert!(!session.has_ended());
     }
 

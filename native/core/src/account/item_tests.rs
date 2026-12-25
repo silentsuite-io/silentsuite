@@ -1,0 +1,655 @@
+//! Tasks and contacts, from the server to the apps and back.
+
+use rusqlite::Connection;
+
+use super::offline_tests::*;
+use super::queue_tests::*;
+use super::*;
+use crate::contact::Contact;
+use crate::task::Task;
+use crate::test_server::Loses;
+
+const TODAY: CivilDate = CivilDate {
+    year: 2026,
+    month: 6,
+    day: 2,
+};
+const KEEP: PhotoEdit = PhotoEdit::Keep;
+const CONFLICT: Result<SaveResult> = Ok(SaveResult::Conflict);
+/// The shortest thing that is taken for a JPEG, and in base64.
+const JPEG: [u8; 6] = [0xff, 0xd8, 0xff, 0xe0, 1, 2];
+const JPEG_TEXT: &str = "/9j/4AEC";
+
+/// A device with a task list and an address book, and what is in them.
+struct Lists {
+    device: Device,
+    list: String,
+    book: String,
+    task: String,
+    contact: String,
+}
+
+fn task(lines: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:1\r\n{lines}\r\nX-KEPT:yes\r\n\
+         END:VTODO\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+fn contact(lines: &[&str]) -> String {
+    let lines: String = lines.iter().map(|line| format!("{line}\r\n")).collect();
+    format!("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:1\r\n{lines}X-KEPT:yes\r\nEND:VCARD\r\n")
+}
+
+/// With two numbers that have something that is not shown.
+fn ada(first: &str, second: &str) -> String {
+    contact(&["N:Lovelace;Ada;;;", "FN:Ada Lovelace", first, second])
+}
+
+const HOME: &str = "TEL;TYPE=HOME;X-A=1:111";
+const WORK: &str = "TEL;TYPE=WORK;X-B=2:222";
+
+fn lists() -> Lists {
+    let device = Device::new(false);
+    let list = device.other.add_collection(Kind::Task, "Errands");
+    let book = device.other.add_collection(Kind::Contact, "Friends");
+    let milk = task("SUMMARY:Milk\r\nLOCATION:Market");
+    let task = device.other.add(&list, &milk);
+    let contact = device.other.add(&book, &ada(HOME, WORK));
+    Lists {
+        device,
+        list,
+        book,
+        task,
+        contact,
+    }
+}
+
+impl Lists {
+    fn task_id(&self) -> String {
+        format!("{}/{}", self.list, self.task)
+    }
+
+    fn contact_id(&self) -> String {
+        format!("{}/{}", self.book, self.contact)
+    }
+
+    fn task_text(&self) -> String {
+        self.device.other.contents(&self.list)[&self.task].clone()
+    }
+
+    fn contact_text(&self) -> String {
+        self.device.other.contents(&self.book)[&self.contact].clone()
+    }
+
+    /// Changes the contact while there is no connection.
+    fn change(&self, account: &mut RealAccount, edit: impl FnOnce(&mut ContactDraft)) -> String {
+        let opened = contact_now(account, &self.contact_id()).unwrap();
+        let mut draft = opened.draft;
+        edit(&mut draft);
+        let id = &opened.contact_id;
+        waits(account.update_contact(id, &opened.revision, draft, &KEEP, None))
+    }
+
+    /// Another client was faster, and the core finds out.
+    fn overtake(&self, account: &mut RealAccount, content: &str) {
+        self.device.other.edit(&self.book, &self.contact, content);
+        self.device.line.loses.set(Loses::Nothing);
+        assert_eq!(sync(account), SyncPhase::Idle);
+    }
+
+    /// As an app does it: with what is kept and nothing changed.
+    fn save_kept(&self, account: &mut RealAccount, kept: KeptContact) {
+        let revision = kept.revision.unwrap();
+        let (draft, photo) = (kept.draft.unwrap(), kept.photo);
+        let id = self.contact_id();
+        let replaces = Some(kept.change.as_str());
+        let saved = account.update_contact(&id, &revision, draft, &photo, replaces);
+        assert_eq!(saved, SAVED);
+        assert!(entries(account)
+            .iter()
+            .all(|one| one.change_id != kept.change));
+    }
+}
+
+fn tasks(account: &RealAccount, search: &str) -> Vec<TaskEntry> {
+    let view = lock(&account.view);
+    view.tasks(search, TODAY, "Europe/Berlin").unwrap()
+}
+
+fn contacts(account: &RealAccount, search: &str) -> Vec<ContactEntry> {
+    lock(&account.view).contacts(search).unwrap()
+}
+
+fn task_now(account: &RealAccount, id: &str) -> Result<TaskDetails> {
+    lock(&account.view).task_details(id)
+}
+
+fn contact_now(account: &RealAccount, id: &str) -> Result<ContactDetails> {
+    lock(&account.view).contact_details(id)
+}
+
+fn new_task(list: &str, title: &str) -> TaskDraft {
+    TaskDraft {
+        title: title.to_owned(),
+        ..Task::read(&task("SUMMARY:x")).unwrap().draft(list)
+    }
+}
+
+fn new_contact(book: &str, name: &str) -> ContactDraft {
+    let content = contact(&[&format!("FN:{name}")]);
+    Contact::read(&content).unwrap().draft(book)
+}
+
+struct KeptContact {
+    change: String,
+    contact_id: Option<String>,
+    revision: Option<String>,
+    draft: Option<ContactDraft>,
+    photo: PhotoEdit,
+}
+
+fn kept_contacts(account: &RealAccount) -> Vec<KeptContact> {
+    let kept = |entry: WaitingChange| {
+        let WaitingContent::ForContact {
+            contact_id,
+            revision,
+            draft,
+            photo,
+        } = entry.content
+        else {
+            panic!("not a contact");
+        };
+        KeptContact {
+            change: entry.change_id,
+            contact_id,
+            revision,
+            draft,
+            photo,
+        }
+    };
+    entries(account).into_iter().map(kept).collect()
+}
+
+/// Place, kind and number.
+fn numbers(draft: &ContactDraft) -> Vec<(Option<i32>, &str, &str)> {
+    let rows = draft.phones.iter();
+    rows.map(|row| (row.stored_row, row.kind.as_str(), row.value.as_str()))
+        .collect()
+}
+
+fn add_number(draft: &mut ContactDraft, value: &str) {
+    draft.phones.push(ContactRow {
+        stored_row: None,
+        kind: "cell".to_owned(),
+        value: value.to_owned(),
+    });
+}
+
+#[test]
+fn tasks_and_contacts_are_read_beside_the_events() {
+    let lists = lists();
+    lists
+        .device
+        .other
+        .add(&lists.device.calendar, &event("Lunch"));
+    // Something that is not for this list.
+    lists.device.other.add(&lists.list, &event("Lunch"));
+    let is_shown = |account: &RealAccount| {
+        let view = lock(&account.view);
+        assert_eq!(view.lists(Kind::Task, "").unwrap()[0].id, lists.list);
+        assert_eq!(view.lists(Kind::Contact, "").unwrap()[0].name, "Friends");
+        drop(view);
+        assert_eq!(calendars(account), ["Home"]);
+        assert_eq!(titles(account), ["Lunch"]);
+        let shown = tasks(account, "");
+        assert_eq!(shown.len(), 1);
+        let entry = &shown[0];
+        assert_eq!((entry.id.clone(), entry.can_write), (lists.task_id(), true));
+        assert_eq!(tasks(account, "milky").len(), 0);
+        assert_eq!(tasks(account, " MARKÉT").len(), 1);
+        let shown = contacts(account, "lovelace");
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].id, lists.contact_id());
+        assert_eq!((shown[0].phone.as_str(), shown[0].can_write), ("111", true));
+        assert_eq!(contacts(account, "333").len(), 0);
+    };
+    is_shown(&started(&lists.device));
+    is_shown(&lists.device.start_offline());
+}
+
+#[test]
+fn changes_of_tasks_reach_the_server() {
+    let lists = lists();
+    let mut account = started(&lists.device);
+    let id = lists.task_id();
+    let opened = task_now(&account, &id).unwrap();
+    assert_eq!(account.set_task_done(&id, &opened.revision, true), SAVED);
+    let text = lists.task_text();
+    assert!(text.contains("STATUS:COMPLETED\r\n") && text.contains("X-KEPT:yes\r\n"));
+    // That was the version before.
+    let late = account.set_task_done(&id, &opened.revision, false);
+    assert_eq!(late, CONFLICT);
+
+    // Without a connection all of it becomes one change.
+    lists.device.line.loses.set(Loses::Everything);
+    let done = task_now(&account, &id).unwrap();
+    assert_eq!(done.draft.percent, 100);
+    let first = waits(account.set_task_done(&id, &done.revision, false));
+    let opened = task_now(&account, &id).unwrap();
+    let draft = TaskDraft {
+        title: "Bread".to_owned(),
+        ..opened.draft
+    };
+    let second = account.update_task(&id, &opened.revision, draft.clone(), None);
+    assert_eq!(waits(second), first);
+    let new = waits(account.create_task(new_task(&lists.list, "Tea"), None));
+    drop(account);
+    let account = lists.device.start_offline();
+    let shown = tasks(&account, "");
+    let shown: Vec<_> = shown
+        .iter()
+        .map(|one| (one.title.as_str(), one.waiting))
+        .collect();
+    assert_eq!(shown, [("Bread", true), ("Tea", true)]);
+    let waiting = entries(&account);
+    let ids = [&waiting[0].change_id, &waiting[1].change_id];
+    assert_eq!(ids, [&first, &new]);
+    let expected = WaitingContent::ForTask {
+        task_id: Some(id.clone()),
+        revision: Some(task_now(&account, &id).unwrap().revision),
+        draft: Some(draft),
+    };
+    assert_eq!(waiting[0].content, expected);
+    drop(account);
+
+    let mut account = started(&lists.device);
+    assert!(entries(&account).is_empty());
+    let text = lists.task_text();
+    assert!(text.contains("SUMMARY:Bread\r\n") && text.contains("STATUS:NEEDS-ACTION\r\n"));
+    assert_eq!(lists.device.other.contents(&lists.list).len(), 2);
+    let opened = task_now(&account, &id).unwrap();
+    assert_eq!(account.delete_task(&id, &opened.revision, None), SAVED);
+    assert_eq!(task_now(&account, &id), Err(CoreError::NotFound));
+    assert_eq!(lists.device.other.contents(&lists.list).len(), 1);
+}
+
+#[test]
+fn changes_of_contacts_reach_the_server() {
+    let lists = lists();
+    let mut account = started(&lists.device);
+    let id = lists.contact_id();
+    let opened = contact_now(&account, &id).unwrap();
+    let saved = account.set_contact_favorite(&id, &opened.revision, true);
+    assert_eq!(saved, SAVED);
+    let mut opened = contact_now(&account, &id).unwrap();
+    assert!(opened.draft.favorite);
+    opened.draft.phones[1].value = "333".to_owned();
+    let photo = PhotoEdit::Replace {
+        jpeg: JPEG.to_vec(),
+    };
+    let saved = account.update_contact(&id, &opened.revision, opened.draft, &photo, None);
+    assert_eq!(saved, SAVED);
+    let text = lists.contact_text();
+    for line in [HOME, "TEL;TYPE=WORK;X-B=2:333", "X-KEPT:yes"] {
+        assert!(text.contains(&format!("{line}\r\n")), "{text}");
+    }
+    let shown = lock(&account.view).contact_photo(&id);
+    assert_eq!(shown, Ok(Some(JPEG.to_vec())));
+
+    lists.device.line.loses.set(Loses::Everything);
+    let new = new_contact(&lists.book, "Grace");
+    waits(account.create_contact(new, &KEEP, None));
+    let opened = contact_now(&account, &id).unwrap();
+    waits(account.delete_contact(&id, &opened.revision, None));
+    assert_eq!(contacts(&account, "")[0].name, "Grace");
+    drop(account);
+    let account = started(&lists.device);
+    assert!(entries(&account).is_empty());
+    assert_eq!(contacts(&account, "").len(), 1);
+    assert_eq!(lists.device.other.contents(&lists.book).len(), 1);
+}
+
+#[test]
+fn what_cannot_be_changed_is_refused() {
+    let lists = lists();
+    let (list, book) = (&lists.list, &lists.book);
+    let group = contact(&["FN:Team", "X-ADDRESSBOOKSERVER-KIND:group"]);
+    let group = lists.device.other.add(book, &group);
+    let work = lists.device.other.add_collection(Kind::Task, "Work");
+    let mut account = started(&lists.device);
+    let is_unsupported =
+        |result: Result<SaveResult>| matches!(result, Err(CoreError::Unsupported { .. }));
+
+    let id = format!("{book}/{group}");
+    let opened = contact_now(&account, &id).unwrap();
+    assert!(!opened.can_write && contacts(&account, "team")[0].is_group);
+    let revision = opened.revision.as_str();
+    assert!(is_unsupported(
+        account.set_contact_favorite(&id, revision, true)
+    ));
+    assert!(is_unsupported(account.delete_contact(&id, revision, None)));
+    let id = lists.task_id();
+    let opened = task_now(&account, &id).unwrap();
+    let moved = new_task(&work, "Milk");
+    assert!(is_unsupported(account.update_task(
+        &id,
+        &opened.revision,
+        moved,
+        None
+    )));
+
+    // An ID or a list of another kind.
+    let gone = Err(CoreError::NotFound);
+    let contact = lists.contact_id();
+    assert_eq!(task_now(&account, &contact), Err(CoreError::NotFound));
+    assert_eq!(account.delete_task(&contact, "1", None), gone);
+    assert_eq!(account.delete_contact(&id, &opened.revision, None), gone);
+    assert_eq!(account.create_task(new_task(book, "A"), None), gone);
+    assert_eq!(
+        account.create_contact(new_contact(list, "A"), &KEEP, None),
+        gone
+    );
+    let calendar = &lists.device.calendar;
+    assert_eq!(account.create_task(new_task(calendar, "A"), None), gone);
+    assert!(entries(&account).is_empty());
+}
+
+#[test]
+fn a_kept_task_takes_over_what_the_other_client_did() {
+    let lists = lists();
+    lists.device.sync_once();
+    let mut account = lists.device.start_offline();
+    let id = lists.task_id();
+    let opened = task_now(&account, &id).unwrap();
+    let draft = TaskDraft {
+        title: "Mine".to_owned(),
+        ..opened.draft
+    };
+    waits(account.update_task(&id, &opened.revision, draft, None));
+    let theirs = task("SUMMARY:Milk\r\nLOCATION:Mill\r\nPRIORITY:1");
+    lists.device.other.edit(&lists.list, &lists.task, &theirs);
+    drop(account);
+    let mut account = started(&lists.device);
+    let entry = entries(&account).remove(0);
+    assert_eq!(entry.state, WaitingState::Conflict);
+    let WaitingContent::ForTask {
+        revision: Some(revision),
+        draft: Some(draft),
+        ..
+    } = entry.content
+    else {
+        panic!("{:?}", entry.content);
+    };
+    assert_eq!(
+        (draft.title.as_str(), draft.place.as_str()),
+        ("Mine", "Mill")
+    );
+    assert_eq!(draft.priority, Some(TaskPriority::Urgent));
+    // It is still there, so it cannot become a second one.
+    let kept = Some(entry.change_id.as_str());
+    assert_eq!(account.create_task(draft.clone(), kept), CONFLICT);
+    assert_eq!(account.update_task(&id, &revision, draft, kept), SAVED);
+    assert!(entries(&account).is_empty());
+    assert!(lists.task_text().contains("PRIORITY:1\r\n"));
+}
+
+#[test]
+fn a_kept_task_that_was_deleted_can_be_made_anew() {
+    let lists = lists();
+    lists.device.sync_once();
+    let mut account = lists.device.start_offline();
+    let id = lists.task_id();
+    let opened = task_now(&account, &id).unwrap();
+    waits(account.set_task_done(&id, &opened.revision, true));
+    lists.device.other.delete(&lists.list, &lists.task);
+    drop(account);
+    let mut account = started(&lists.device);
+    assert_eq!(tasks(&account, "").len(), 0);
+    let entry = entries(&account).remove(0);
+    let WaitingContent::ForTask {
+        task_id,
+        revision: None,
+        draft: Some(draft),
+    } = entry.content
+    else {
+        panic!("{:?}", entry.content);
+    };
+    assert_eq!(task_id, Some(id));
+    let kept = Some(entry.change_id.as_str());
+    assert_eq!(account.create_task(draft, kept), SAVED);
+    assert!(entries(&account).is_empty());
+    assert_eq!(tasks(&account, "")[0].progress, TaskProgress::Completed);
+}
+
+#[test]
+fn a_kept_contact_finds_its_rows_again() {
+    let lists = lists();
+    lists.device.sync_once();
+    let mut account = lists.device.start_offline();
+    // One entry of two edits. Its rows are other ones after the first.
+    let first = lists.change(&mut account, |draft| {
+        draft.phones.remove(0);
+        add_number(draft, "444");
+    });
+    let second = lists.change(&mut account, |draft| {
+        assert_eq!(
+            numbers(draft),
+            [(Some(0), "work", "222"), (Some(1), "cell", "444")]
+        );
+        draft.phones[0].value = "223".to_owned();
+        draft.phones[1].value = "445".to_owned();
+    });
+    assert_eq!(first, second);
+    // The other client has changed the order and added one.
+    let more = format!("{WORK}\r\nTEL;TYPE=CELL:555");
+    lists.overtake(&mut account, &ada(&more, HOME));
+    let kept = kept_contacts(&account).remove(0);
+    assert_eq!(
+        numbers(kept.draft.as_ref().unwrap()),
+        [
+            (Some(0), "work", "223"),
+            (None, "cell", "445"),
+            (Some(1), "cell", "555")
+        ]
+    );
+    lists.save_kept(&mut account, kept);
+    let text = lists.contact_text();
+    for line in ["TEL;TYPE=WORK;X-B=2:223", "TEL;TYPE=CELL:555"] {
+        assert!(text.contains(&format!("{line}\r\n")), "{text}");
+    }
+    // The user had deleted it.
+    assert!(text.contains(":445\r\n") && !text.contains(":111\r\n"));
+}
+
+#[test]
+fn a_kept_contact_does_not_bring_back_what_the_other_client_deleted() {
+    let lists = lists();
+    lists.device.sync_once();
+    let mut account = lists.device.start_offline();
+    lists.change(&mut account, |draft| draft.job_title = "Poet".to_owned());
+    lists.overtake(&mut account, &ada(WORK, "NOTE:Theirs"));
+    let kept = kept_contacts(&account).remove(0);
+    let draft = kept.draft.as_ref().unwrap();
+    assert_eq!(numbers(draft), [(Some(0), "work", "222")]);
+    assert_eq!(draft.notes, "Theirs");
+    lists.save_kept(&mut account, kept);
+    let text = lists.contact_text();
+    assert!(text.contains("TITLE:Poet\r\n") && !text.contains("111"));
+}
+
+/// Two entries, because the first may have reached the server.
+#[test]
+fn the_rows_of_a_chain_are_found_again_after_each_failure() {
+    let lists = lists();
+    let mut account = started(&lists.device);
+    lists.device.line.loses.set(Loses::Requests);
+    lists.change(&mut account, |draft| {
+        draft.phones.remove(0);
+    });
+    lists.change(&mut account, |draft| {
+        draft.phones[0].value = "223".to_owned();
+        add_number(draft, "444");
+    });
+    assert_eq!(states(&account), [WaitingState::Waiting; 2]);
+    let refuses = &lists.device.server.refuses;
+    refuses.set(Some((403, "hosted_limit")));
+    let expected = [(Some(1), "work", "223"), (None, "cell", "444")];
+    let is_kept = |account: &RealAccount| {
+        let kept = kept_contacts(account);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(numbers(kept[0].draft.as_ref().unwrap())[0].0, Some(1));
+        assert_eq!(numbers(kept[1].draft.as_ref().unwrap()), expected);
+        kept
+    };
+    lists.device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    let kept = is_kept(&account);
+    // The same again.
+    let retried = account.retry_change(&kept[1].change);
+    assert!(matches!(retried, Ok(SaveResult::Refused { .. })));
+    is_kept(&account);
+    // Also after a restart, and without the first one.
+    drop(account);
+    let mut account = started(&lists.device);
+    let kept = is_kept(&account);
+    refuses.set(None);
+    account.discard_change(&kept[0].change).unwrap();
+    let kept = kept_contacts(&account).remove(0);
+    assert_eq!(numbers(kept.draft.as_ref().unwrap()), expected);
+    lists.save_kept(&mut account, kept);
+    let text = lists.contact_text();
+    assert!(text.contains("TEL;TYPE=WORK;X-B=2:223\r\n") && !text.contains("111"));
+}
+
+/// After the first one was saved, the second goes on from that.
+#[test]
+fn the_rows_of_a_chain_are_found_again_after_the_first_was_saved() {
+    let lists = lists();
+    let mut account = started(&lists.device);
+    lists.device.line.loses.set(Loses::Requests);
+    lists.change(&mut account, |draft| {
+        draft.phones.remove(0);
+    });
+    lists.change(&mut account, |draft| {
+        draft.phones[0].value = "223".to_owned();
+    });
+    let refuses = &lists.device.server.refuses;
+    refuses.set(Some((403, "hosted_limit")));
+    lists.device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    refuses.set(None);
+    let kept = kept_contacts(&account);
+    assert_eq!(account.retry_change(&kept[0].change), SAVED);
+    let kept = kept_contacts(&account).remove(0);
+    let expected = [(Some(0), "work", "223")];
+    assert_eq!(numbers(kept.draft.as_ref().unwrap()), expected);
+    assert_eq!(account.retry_change(&kept.change), SAVED);
+    assert!(entries(&account).is_empty());
+    assert!(lists.contact_text().contains("TEL;TYPE=WORK;X-B=2:223\r\n"));
+}
+
+#[test]
+fn a_kept_contact_that_was_deleted_can_be_made_anew() {
+    let lists = lists();
+    let custom = "item1.TEL:333\r\nitem1.X-ABLabel:Boat";
+    let content = ada(custom, HOME);
+    lists
+        .device
+        .other
+        .edit(&lists.book, &lists.contact, &content);
+    lists.device.sync_once();
+    let mut account = lists.device.start_offline();
+    lists.change(&mut account, |draft| draft.job_title = "Poet".to_owned());
+    lists.device.other.delete(&lists.book, &lists.contact);
+    drop(account);
+    let mut account = started(&lists.device);
+    let kept = kept_contacts(&account).remove(0);
+    assert_eq!(
+        (kept.contact_id, kept.revision),
+        (Some(lists.contact_id()), None)
+    );
+    let draft = kept.draft.unwrap();
+    // No new row can have this label by itself.
+    assert_eq!(
+        numbers(&draft),
+        [(None, "Boat", "333"), (None, "home", "111")]
+    );
+    let invalid = account.create_contact(draft.clone(), &kept.photo, None);
+    assert!(matches!(invalid, Err(CoreError::InvalidInput { .. })));
+    let saved = account.create_contact(draft, &kept.photo, Some(&kept.change));
+    assert_eq!(saved, SAVED);
+    assert!(entries(&account).is_empty());
+    assert_eq!(contacts(&account, "lovelace").len(), 1);
+}
+
+#[test]
+fn a_new_photo_is_kept_and_an_old_one_is_not_brought_back() {
+    let photo = format!("PHOTO;ENCODING=b;TYPE=JPEG:{JPEG_TEXT}");
+    let new = PhotoEdit::Replace {
+        jpeg: [&JPEG[..], &[3, 4, 5]].concat(),
+    };
+    for (before, edit, theirs) in [
+        // The photo of the other client stays, or that there is none.
+        (photo.as_str(), PhotoEdit::Keep, HOME),
+        (HOME, PhotoEdit::Keep, photo.as_str()),
+        (photo.as_str(), PhotoEdit::Remove, photo.as_str()),
+        (HOME, new, photo.as_str()),
+    ] {
+        let lists = lists();
+        let (book, contact) = (&lists.book, &lists.contact);
+        lists.device.other.edit(book, contact, &ada(before, WORK));
+        lists.device.sync_once();
+        let mut account = lists.device.start_offline();
+        let opened = contact_now(&account, &lists.contact_id()).unwrap();
+        let draft = ContactDraft {
+            job_title: "Poet".to_owned(),
+            ..opened.draft
+        };
+        let id = &opened.contact_id;
+        waits(account.update_contact(id, &opened.revision, draft, &edit, None));
+        assert_eq!(kept_contacts(&account)[0].photo, edit);
+        lists.overtake(&mut account, &ada(theirs, WORK));
+        let kept = kept_contacts(&account).remove(0);
+        assert_eq!(kept.photo, edit);
+        lists.save_kept(&mut account, kept);
+        let expected = match edit {
+            PhotoEdit::Keep if theirs == HOME => None,
+            PhotoEdit::Keep => Some(JPEG.to_vec()),
+            PhotoEdit::Remove => None,
+            PhotoEdit::Replace { jpeg } => Some(jpeg),
+        };
+        let shown = lock(&account.view).contact_photo(&lists.contact_id());
+        assert_eq!(shown, Ok(expected));
+    }
+}
+
+/// The app before this one knew only calendars. Its file has all it needs but the other lists.
+#[test]
+fn a_file_of_the_first_version_gets_the_other_lists() {
+    let lists = lists();
+    let device = &lists.device;
+    device.other.add(&device.calendar, &event("Lunch"));
+    device.sync_once();
+    let mut account = device.start_offline();
+    waits(create(&mut account, &device.calendar, "Swim"));
+    drop(account);
+    let db = Connection::open(device.store_file()).unwrap();
+    for id in [&lists.list, &lists.book] {
+        db.execute("DELETE FROM collections WHERE uid = ?1", [id])
+            .unwrap();
+        db.execute("DELETE FROM items WHERE collection = ?1", [id])
+            .unwrap();
+    }
+    db.pragma_update(None, "user_version", 1).unwrap();
+    drop(db);
+
+    let mut account = device.start_offline();
+    assert_eq!(titles(&account), ["Lunch", "Swim"]);
+    assert_eq!(tasks(&account, "").len(), 0);
+    device.line.loses.set(Loses::Nothing);
+    assert_eq!(sync(&mut account), SyncPhase::Idle);
+    assert_eq!(titles(&account), ["Lunch", "Swim"]);
+    let shown = (tasks(&account, "").len(), contacts(&account, "").len());
+    assert_eq!((shown, states(&account)), ((1, 1), Vec::new()));
+}

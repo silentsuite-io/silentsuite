@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 
+use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use jiff::civil::Date;
 
 use crate::days::{date, days_between};
@@ -53,10 +54,78 @@ fn time_of(date: &TaskDate) -> CivilDateTime {
     }
 }
 
+/// Text for the search and the order of names, without accents and capitals. The rules are those of
+/// `apps/web/app/lib/note-search-fold.ts`.
+pub(crate) fn folded(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let split = DecomposingNormalizerBorrowed::new_nfkd().normalize(text);
+    let mut plain = String::with_capacity(split.len());
+    for char in split.to_lowercase().chars() {
+        match char {
+            // The accents of Latin, Greek and Cyrillic.
+            '\u{300}'..='\u{36f}' => {}
+            'ß' => plain.push_str("ss"),
+            'æ' => plain.push_str("ae"),
+            'œ' => plain.push_str("oe"),
+            'ø' => plain.push('o'),
+            'ł' => plain.push('l'),
+            'đ' => plain.push('d'),
+            'ı' => plain.push('i'),
+            'ς' => plain.push('σ'),
+            char => plain.push(char),
+        }
+    }
+    // Puts letters of other scripts together again.
+    ComposingNormalizerBorrowed::new_nfc()
+        .normalize(&plain)
+        .into_owned()
+}
+
+/// What the user typed in a search field.
+pub(crate) struct Search(String);
+
+impl Search {
+    /// An empty one finds everything.
+    pub(crate) fn new(typed: &str) -> Self {
+        Self(folded(typed.trim()))
+    }
+
+    fn finds<'a>(&self, parts: impl IntoIterator<Item = &'a String>) -> bool {
+        if self.0.is_empty() {
+            return true;
+        }
+        let mut text = String::new();
+        for part in parts {
+            text.push_str(part);
+            text.push(' ');
+        }
+        folded(&text).contains(&self.0)
+    }
+
+    pub(crate) fn finds_task(&self, task: &TaskDraft) -> bool {
+        let parts = [&task.title, &task.notes, &task.place];
+        self.finds(parts.into_iter().chain(&task.labels))
+    }
+
+    pub(crate) fn finds_contact(&self, contact: &ContactDraft) -> bool {
+        let names = [
+            &contact.shown_name,
+            &contact.given,
+            &contact.family,
+            &contact.company,
+        ];
+        let rows = contact.emails.iter().chain(&contact.phones);
+        let rows = rows.map(|row| &row.value);
+        self.finds(names.into_iter().chain(rows).chain(&contact.labels))
+    }
+}
+
 /// Family name, given name, shown name. A contact without a family name is found under its given
 /// name, or else under its shown name.
 pub(crate) fn contact_key(contact: &ContactDraft) -> [String; 3] {
-    let folded = |text: &str| text.trim().to_lowercase();
+    let folded = |text: &str| folded(text.trim());
     let (family, given) = (folded(&contact.family), folded(&contact.given));
     let name = folded(&contact.shown_name);
     if !family.is_empty() {
@@ -68,24 +137,12 @@ pub(crate) fn contact_key(contact: &ContactDraft) -> [String; 3] {
     }
 }
 
-pub(crate) fn is_found(contact: &ContactDraft, search: &str) -> bool {
-    let names = [
-        &contact.shown_name,
-        &contact.given,
-        &contact.family,
-        &contact.company,
-    ];
-    let rows = contact.emails.iter().chain(&contact.phones);
-    let mut text = String::new();
-    for part in names
-        .into_iter()
-        .chain(rows.map(|row| &row.value))
-        .chain(&contact.labels)
-    {
-        text.push_str(part);
-        text.push(' ');
+/// A kept draft is saved on top of what is there now, so what the user did not change is taken from
+/// there.
+pub(crate) fn keep_change<T: Clone + PartialEq>(typed: &mut T, base: &T, now: &T) {
+    if typed == base {
+        typed.clone_from(now);
     }
-    text.to_lowercase().contains(&search.trim().to_lowercase())
 }
 
 #[cfg(test)]
@@ -114,6 +171,28 @@ mod tests {
             },
             zone: None,
         }
+    }
+
+    /// The cases of `note-search-fold.test.ts`.
+    #[test]
+    fn accents_and_capitals_do_not_matter() {
+        for (text, plain) in [
+            ("Jörg Müller", "jorg muller"),
+            ("Ångström", "angstrom"),
+            ("Straße", "strasse"),
+            ("Æsop Œuvre", "aesop oeuvre"),
+            ("Łódź Đorđe Søren", "lodz dorde soren"),
+            ("ﬁnal ＡＢＣ", "final abc"),
+            ("ΣΊΣΥΦΟΣ", "σισυφοσ"),
+            ("Йод", "иод"),
+            // Marks that make another letter stay.
+            ("ガ", "ガ"),
+            ("한글", "한글"),
+        ] {
+            assert_eq!(folded(text), plain);
+        }
+        // Typed or stored in pieces.
+        assert_eq!(folded("Mu\u{308}ller"), folded("Müller"));
     }
 
     #[test]

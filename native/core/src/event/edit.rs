@@ -39,7 +39,7 @@ pub(crate) struct Stamp<'a> {
 
 /// How an event's times are written.
 #[derive(Clone, PartialEq, Eq)]
-enum Form {
+pub(crate) enum Form {
     Date,
     Utc,
     /// The same wall clock time everywhere.
@@ -51,12 +51,17 @@ enum Form {
 impl Form {
     fn of(event: &Event) -> Self {
         if event.all_day {
-            return Self::Date;
+            Self::Date
+        } else {
+            Self::of_time(&event.start)
         }
-        if event.start.is_utc() {
+    }
+
+    pub(crate) fn of_time(time: &When) -> Self {
+        if time.is_utc() {
             return Self::Utc;
         }
-        match &event.start.zone {
+        match &time.zone {
             None => Self::Floating,
             // A name nobody knows counts as UTC when it is read.
             Some(name) => Self::named(name).unwrap_or(Self::Utc),
@@ -79,7 +84,7 @@ impl Form {
         }
     }
 
-    fn for_zone(zone: Option<&str>) -> Result<Self> {
+    pub(crate) fn for_zone(zone: Option<&str>) -> Result<Self> {
         match zone {
             None => Ok(Self::Floating),
             Some("UTC") => Ok(Self::Utc),
@@ -96,7 +101,7 @@ impl Form {
     }
 
     /// `values` are wall clock times in this form's zone.
-    fn line(&self, name: &str, values: &[i64]) -> String {
+    pub(crate) fn line(&self, name: &str, values: &[i64]) -> String {
         let values: Vec<String> = values.iter().map(|civil| self.value(*civil)).collect();
         let values = values.join(",");
         match self {
@@ -141,17 +146,18 @@ fn time_text(civil: i64) -> String {
     format!("{}T{hour:02}{minute:02}{second:02}", date_text(civil))
 }
 
-fn midnight(day: CivilDate) -> Result<i64> {
+pub(crate) fn midnight(day: CivilDate) -> Result<i64> {
     civil_at(day.year.into(), i64::from(day.month) - 1, day.day.into())
         .ok_or_else(|| invalid("the date is out of range"))
 }
 
+pub(crate) fn clock(time: &CivilDateTime) -> Result<i64> {
+    let seconds = (time.hour * 60 + time.minute) * 60 + time.second;
+    Ok(midnight(time.date)? + i64::from(seconds) * 1000)
+}
+
 /// The wall clock times of the start and the end. The end of all-day events is the next midnight.
 fn times(span: &EventSpan) -> Result<(i64, i64)> {
-    let clock = |time: &CivilDateTime| -> Result<i64> {
-        let seconds = (time.hour * 60 + time.minute) * 60 + time.second;
-        Ok(midnight(time.date)? + i64::from(seconds) * 1000)
-    };
     match span {
         EventSpan::AllDay {
             first_day,
@@ -228,7 +234,7 @@ fn rule_line(rule: &RepeatRule, form: &Form) -> Result<Option<String>> {
     Ok(Some(line))
 }
 
-fn set_stamp(component: &mut Component, name: &str, now: i64) {
+pub(crate) fn set_stamp(component: &mut Component, name: &str, now: i64) {
     component.set(name, Form::Utc.line(name, &[now]));
 }
 
@@ -331,7 +337,7 @@ fn open(content: &str) -> Result<(Event, Document)> {
         .ok_or_else(|| unsupported("the stored event is damaged and cannot be changed safely"))
 }
 
-fn unsupported(detail: &str) -> CoreError {
+pub(crate) fn unsupported(detail: &str) -> CoreError {
     CoreError::Unsupported {
         detail: detail.to_owned(),
     }
