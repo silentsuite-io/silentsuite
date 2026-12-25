@@ -170,7 +170,7 @@ pub fn add_hint(
     let label = gtk::Label::new(None);
     let popover = gtk::Popover::builder()
         .autohide(false)
-        .has_arrow(position == gtk::PositionType::Bottom)
+        .has_arrow(false)
         .position(position)
         .css_classes(["hint", class])
         .child(&label)
@@ -178,6 +178,18 @@ pub fn add_hint(
     popover.set_can_target(false);
     if position == gtk::PositionType::Right {
         popover.set_offset(8, 0);
+    } else {
+        // The arrow of GTK is three times as large. In the web app the dot to the left counts as well.
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let arrow = gtk::Box::builder()
+            .halign(gtk::Align::Center)
+            .css_classes(["hint-arrow"])
+            .build();
+        popover.set_child(gtk::Widget::NONE);
+        content.append(&arrow);
+        content.append(&label);
+        popover.set_child(Some(&content));
+        popover.set_offset(-7, 4);
     }
     popover.set_parent(widget);
     widget.connect_destroy(glib::clone!(

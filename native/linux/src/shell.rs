@@ -430,7 +430,11 @@ impl Shell {
         head.append(&add);
         self.lists.append(&head);
         let rows = gtk::Box::new(gtk::Orientation::Vertical, 2);
-        let default = lists.iter().find(|list| list.can_write);
+        // The core does not know which one the user chose. New events go to this one. For the other
+        // lists the web app marks none until one was chosen.
+        let default = lists
+            .iter()
+            .find(|list| list.can_write && words.one == "calendar");
         for list in lists {
             let is_default = default.is_some_and(|default| default.id == list.id);
             let row = Row::new(list, words, is_default, lists.len());

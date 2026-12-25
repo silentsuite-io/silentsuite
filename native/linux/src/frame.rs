@@ -14,7 +14,7 @@ use silentsuite_core::{
     CoreClient, CoreError, EventSpan, RefusalReason, SaveResult, WaitingChange,
 };
 
-use crate::look::at_once;
+use crate::look::{at_once, use_icons};
 use crate::model::{discard_problem, message, refusal};
 use crate::question;
 
@@ -181,6 +181,7 @@ impl Frame {
         self.connect(content.upcast_ref());
         self.update();
         at_once(|| self.dialog.present(Some(window)));
+        use_icons(&self.dialog);
     }
 
     fn connect(self: &Rc<Self>, content: &gtk::Widget) {

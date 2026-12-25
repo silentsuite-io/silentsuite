@@ -167,6 +167,10 @@ class AppTestCase(unittest.TestCase):
         settings = pathlib.Path(home, 'gtk-4.0/settings.ini')
         settings.parent.mkdir()
         settings.write_text('[Settings]\ngtk-enable-animations=false\n')
+        # Otherwise it depends on how much of the screen the borders of the window take.
+        self.choices = self.home / self.app_id / 'window.ini'
+        self.choices.parent.mkdir()
+        self.choices.write_text('[Window]\nSidebarCollapsed=false\n')
         self.environment = {
             **os.environ,
             'TZ': zone,
@@ -485,6 +489,41 @@ class DemoTests(AppTestCase):
         self.see(f'{next_month:%B %Y}')
         key('ctrl+t')
         self.see(f'{today:%B %Y}')
+
+    def test_sidebar_and_theme(self):
+        self.launch_demo()
+        self.press('Tasks')
+        self.see('Hide Shared')
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+        self.press(f'{today:%A, %B} {today.day}, {today.year}')
+        self.see('Hide Familie')
+        self.press('Settings')
+        self.see('Not available yet')
+        self.press('Reminders')
+        self.see('Start at Login')
+        key('Escape')
+        self.see_no('Start at Login')
+        self.press('Calendar')
+        self.press('Add calendar')
+        self.see('Not available yet')
+        self.press('OK')
+        self.see_no('Not available yet')
+
+        self.press('Open Personal actions')
+        self.see('Rename')
+        key('Escape')
+        self.see_no('Rename')
+        self.press('Toggle theme')
+        self.see('Light')
+        key('Down')
+        key('Return')
+        self.see_no('Light')
+        key('F9')
+        self.see('Expand sidebar')
+        self.see_no('Hide Personal')
+        self.assertEqual(set(self.choices.read_text().split()), {'[Window]', 'Theme=dark', 'SidebarCollapsed=true'})
+        self.start_again()
+        self.see('Expand sidebar')
 
     def test_dark(self):
         self.launch_demo(ADW_DEBUG_COLOR_SCHEME='prefer-dark')
@@ -1743,7 +1782,7 @@ class RealTests(AppTestCase):
         self.type(password, 'Password')
         self.press('Sign In')
         self.see('First,', timeout=30)
-        self.assertTrue(self.controls('Fixture calendar'))
+        self.assertTrue(self.controls('Hide Fixture calendar'))
 
         # Nobody asks for this sync. The core looks for changes every 30 seconds.
         self.other_client('add', text=self.event('Second', 12))
@@ -1813,7 +1852,7 @@ class RealTests(AppTestCase):
 
         key('alt+2')
         self.see('Water the plants,', timeout=30)
-        self.assertTrue(self.controls('Fixture tasks'))
+        self.assertTrue(self.controls('Hide Fixture tasks'))
         self.open_task('Water the plants')
         self.type('Water the garden', 'Title')
         self.save_item()
@@ -1837,7 +1876,7 @@ class RealTests(AppTestCase):
 
         key('alt+3')
         self.see('New Contact')
-        self.assertTrue(self.controls('Fixture contacts'))
+        self.assertTrue(self.controls('Hide Fixture contacts'))
         self.edit_contact('Ada Lovelace', 'Call +49 30 23125 102', 'Ada')
         self.type('Augusta', 'Given Name')
         self.press('Save')
