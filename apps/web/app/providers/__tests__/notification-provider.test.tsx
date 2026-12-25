@@ -1,7 +1,7 @@
 import { act, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { deserializeCalendarEvent } from '@silentsuite/core'
-import type { CalendarEvent } from '@silentsuite/core'
+import { deserializeCalendarEvent, deserializeTask } from '@silentsuite/core'
+import type { CalendarEvent, Task } from '@silentsuite/core'
 import { NOTIFICATION_LOOKAHEAD_MS, NOTIFICATION_MAX_FUTURE_MS } from '@/app/lib/constants'
 import { NotificationProvider } from '../notification-provider'
 
@@ -12,11 +12,16 @@ import { NotificationProvider } from '../notification-provider'
 
 const state = vi.hoisted(() => ({
   events: [] as CalendarEvent[],
+  tasks: [] as Task[],
   notificationSound: false,
 }))
 
 vi.mock('@/app/stores/use-calendar-store', () => ({
   useCalendarStore: (selector: (s: { events: CalendarEvent[] }) => unknown) => selector({ events: state.events }),
+}))
+
+vi.mock('@/app/stores/use-task-store', () => ({
+  useTaskStore: (selector: (s: { tasks: Task[] }) => unknown) => selector({ tasks: state.tasks }),
 }))
 
 vi.mock('@/app/stores/use-preferences-store', () => ({
@@ -100,6 +105,7 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     if (originalServiceWorker) Object.defineProperty(navigator, 'serviceWorker', originalServiceWorker)
     else delete (navigator as { serviceWorker?: unknown }).serviceWorker
     state.events = []
+    state.tasks = []
   })
 
   it('setup: fixture and real scheduler constants match the amendment', () => {
@@ -110,6 +116,44 @@ describe('NotificationProvider schedules zone-correct alarms for a UTC-anchored 
     expect(event!.startDate.toISOString()).toBe('2026-02-23T18:00:00.000Z')
     expect(event!.exceptions.map((d) => d.toISOString())).toEqual(['2026-03-16T18:00:00.000Z'])
     expect(event!.alarms.map((a) => a.trigger)).toEqual(['-PT15M'])
+  })
+
+  it('shows a task reminder with its due time, and none after the task is done', async () => {
+    vi.setSystemTime(new Date('2026-03-09T12:00:00.000Z'))
+    const task = deserializeTask(['BEGIN:VTODO', 'UID:T', 'SUMMARY:Call the dentist', 'DUE:20260309T150000Z',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:-PT1H', 'END:VALARM', 'END:VTODO'].join('\r\n'))
+    state.events = []
+    state.tasks = [task, { ...task, id: 'done', completed: true, status: 'completed' },
+      // A task without a time does not notify at midnight.
+      { ...task, id: 'day', due_date: new Date(2026, 2, 11), due_ical: { kind: 'date', value: '20260311' } }]
+    let view!: ReturnType<typeof render>
+    await act(async () => { view = render(<NotificationProvider>{null}</NotificationProvider>) })
+    expect(scheduleMessages().at(-1)!.map((alarm) => alarm.triggerAt)).toEqual([ms('2026-03-09T14:00:00.000Z')])
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * 60 * 60 * 1000) })
+    await flushAsync()
+    const body = task.due_date!.toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+    expect(showNotification.mock.calls.map(([title, options]) => [title, (options as { body: string }).body])).toEqual([['Call the dentist', body]])
+
+    // Moving the due time replaces the reminder.
+    state.tasks = [{ ...task, due_date: new Date('2026-03-09T17:00:00.000Z'), due_ical: { kind: 'utc', value: '20260309T170000Z' } }]
+    await act(async () => { view.rerender(<NotificationProvider>{null}</NotificationProvider>) })
+    expect(scheduleMessages().at(-1)!.map((alarm) => alarm.triggerAt)).toEqual([ms('2026-03-09T16:00:00.000Z')])
+    view.unmount()
+  })
+
+  it('names the day of an all-day event instead of the hours until midnight', async () => {
+    vi.setSystemTime(new Date(2026, 2, 9, 12))
+    state.events = [deserializeCalendarEvent(['BEGIN:VEVENT', 'UID:D', 'SUMMARY:Birthday', 'DTSTART;VALUE=DATE:20260310', 'DTEND;VALUE=DATE:20260311',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT6H', 'END:VALARM', 'END:VEVENT'].join('\r\n'))]
+    let view!: ReturnType<typeof render>
+    await act(async () => { view = render(<NotificationProvider>{null}</NotificationProvider>) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(6 * 60 * 60 * 1000) })
+    await flushAsync()
+    expect(showNotification).toHaveBeenCalledWith('Birthday', expect.objectContaining({
+      body: new Date(2026, 2, 10).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short' }),
+    }))
+    view.unmount()
   })
 
   it('case A (clock 2026-03-09T12:00Z): one alarm for 03-09 18:00Z, 03-16 excluded, 03-23 outside the window', async () => {

@@ -33,6 +33,8 @@ interface NewTask {
   url?: string
   categories?: string[]
   listId?: string
+  /** Subcomponents such as the reminder (VALARM), as unfolded lines. */
+  unknownComponents?: string[][]
 }
 
 export type TaskSyncOutcome = 'remote' | 'queued' | false
@@ -238,6 +240,7 @@ export const useTaskStore = create<TaskState & TaskActions>()(
           url: newTask.url ?? '',
           categories: newTask.categories ?? [],
           listId: newTask.listId ?? defaultTaskListId(),
+          ...(newTask.unknownComponents?.length ? { unknownComponents: newTask.unknownComponents } : {}),
           created_at: now,
           updated_at: now,
         }

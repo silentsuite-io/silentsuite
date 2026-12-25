@@ -635,10 +635,12 @@ export function splitRetainedRecurrenceDates(
 
 /**
  * Build a VALARM trigger string from a number of minutes before the event.
- * E.g. 15 → '-PT15M', 60 → '-PT1H', 1440 → '-P1D'
+ * E.g. 15 → '-PT15M', 60 → '-PT1H', 1440 → '-P1D'. A negative number means after the start:
+ * -540 → 'PT9H', 09:00 on the day of an all-day event.
  */
 export function buildAlarmTrigger(minutes: number): string {
   if (minutes === 0) return 'PT0S';
+  if (minutes < 0) return buildAlarmTrigger(-minutes).slice(1);
   if (minutes >= 1440 && minutes % 1440 === 0) return `-P${minutes / 1440}D`;
   if (minutes >= 60 && minutes % 60 === 0) return `-PT${minutes / 60}H`;
   return `-PT${minutes}M`;
