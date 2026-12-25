@@ -80,6 +80,7 @@ final class AppModel {
             case .sync: await readSync()
             case .tasks: await readTasks()
             case .contacts: await readContacts()
+            case .reminders: break
             }
         }
     }

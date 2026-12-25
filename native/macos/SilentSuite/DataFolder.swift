@@ -4,6 +4,9 @@ import AppKit
 enum DataFolder {
     /// This user's folder for the core. Two cores in one folder could spend the same session, so a
     /// second copy of the app brings the first one to the front and ends.
+    ///
+    /// The folder and the item in the keychain are named after the bundle identifier. Until the first
+    /// release that ends in ".test", so that a release never opens the data of a test build.
     static func claim() throws -> URL {
         let folder = URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier!)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

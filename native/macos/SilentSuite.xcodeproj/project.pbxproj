@@ -99,7 +99,7 @@
 				// The shared core, from build-core.sh.
 				LIBRARY_SEARCH_PATHS = "$(SRCROOT)/Core";
 				OTHER_LDFLAGS = "-lsilentsuite_core -framework CoreFoundation -framework Security -framework SystemConfiguration";
-				PRODUCT_BUNDLE_IDENTIFIER = io.silentsuite.macos;
+				PRODUCT_BUNDLE_IDENTIFIER = io.silentsuite.macos.test;
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Core/include";
 			};
 		};

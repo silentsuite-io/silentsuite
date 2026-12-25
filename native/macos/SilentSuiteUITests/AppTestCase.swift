@@ -24,9 +24,12 @@ class AppTestCase: XCTestCase {
         return app
     }
 
+    /// A button, or a row of the agenda. A text has its name as the value.
     func event(_ title: String, in app: XCUIApplication) -> XCUIElement {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label BEGINSWITH %@", title + ",")).firstMatch
+        let text = XCUIElement.ElementType.staticText.rawValue
+        return app.descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@ OR (elementType == %lu AND value BEGINSWITH %@)",
+            title + ",", text, title + ",")).firstMatch
     }
 
     /// Every day of the month grid that shows the event.

@@ -21,6 +21,8 @@ struct ContactEditor: View {
     @State private var isAskingToDelete = false
     @State private var isChoosingPhoto = false
     @State private var isPhotoUnusable = false
+    /// The contact has to become a new one, which cannot get the photo it had.
+    @State private var isPhotoLost = false
     @FocusState private var isNameFocused: Bool
 
     init(model: AppModel, state: WindowState, target: EditorTarget) {
@@ -84,6 +86,9 @@ struct ContactEditor: View {
                     if shownPhoto != nil {
                         Button("Remove Photo") { photo = storedPhoto == nil ? .keep : .remove }
                     }
+                }
+                if isPhotoLost && photo == .keep {
+                    Text("The old photo cannot be kept.").foregroundStyle(.secondary)
                 }
             }
             Section {
@@ -200,7 +205,7 @@ struct ContactEditor: View {
 
     /// Shows what the user typed over the contact as it is now. See `EventEditor.reopen`.
     private func reopen(_ change: WaitingChange, _ problem: SaveProblem) async throws {
-        guard case .forContact(let contactID, let revision, var draft?, let photo) = change.content else {
+        guard case .forContact(let contactID, let revision, var draft?, let photo, let photoLost) = change.content else {
             return editor.close()
         }
         editor.keptID = change.changeId
@@ -218,6 +223,7 @@ struct ContactEditor: View {
             draft.makeNew()
         }
         self.photo = photo
+        isPhotoLost = photoLost
         fill(ContactForm(draft))
         editor.problem = problem
         isNameFocused = true

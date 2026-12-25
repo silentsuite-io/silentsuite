@@ -317,7 +317,7 @@ final class CalendarTests: AppTestCase {
         let discard = app.windows.buttons["Discard"].firstMatch
         let unreadable = text("Changes on this Mac could not be read", in: app)
         // Cancel goes on to the next one, and this is the last.
-        for _ in 0..<8 where !unreadable.exists {
+        for _ in 0..<10 where !unreadable.exists {
             XCTAssertTrue(discard.waitForExistence(timeout: 5), app.debugDescription)
             if !unreadable.waitForExistence(timeout: 1) { app.typeKey(.escape, modifierFlags: []) }
         }
