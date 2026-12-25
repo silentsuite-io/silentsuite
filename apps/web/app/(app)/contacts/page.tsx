@@ -247,6 +247,9 @@ function ContactListItem({
   const primaryEmail = contact.emails[0]?.value ?? ''
   const primaryPhone = contact.phones[0]?.value ?? ''
   const favoriteLabel = useFavoriteLabel()
+  const ct = useTranslations('ContactsPage')
+  // A refused edit is still shown here, so it is marked as in the open contact.
+  const notSaved = useContactStore((s) => s.contactSaveStates[contact.id] === 'refused')
 
   return (
     <div
@@ -262,9 +265,13 @@ function ContactListItem({
         <div className="line-clamp-2 break-words text-sm font-medium text-[rgb(var(--foreground))]">
           {contact.displayName}
         </div>
-        <div className="truncate text-xs text-[rgb(var(--muted))]">
-          {primaryEmail || primaryPhone || ''}
-        </div>
+        {notSaved ? (
+          <div className="text-xs text-red-700 dark:text-red-400">{ct('notSaved')}</div>
+        ) : (
+          <div className="truncate text-xs text-[rgb(var(--muted))]">
+            {primaryEmail || primaryPhone || ''}
+          </div>
+        )}
         </div>
       </button>
       <button
