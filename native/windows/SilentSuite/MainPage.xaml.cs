@@ -236,6 +236,11 @@ public sealed partial class MainPage : UserControl
         Problem.IsOpen = true;
     }
 
+    internal void TakeBack(string problem)
+    {
+        if (Problem.Message == problem) Problem.IsOpen = false;
+    }
+
     internal void OnTimeChanged()
     {
         foreach (var section in sections) section.OnTimeChanged();

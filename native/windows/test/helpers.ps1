@@ -269,7 +269,7 @@ function Wait-Icon {
     else { '  (the icon is not checked: Explorer runs as administrator here, and the app does not)' }
 }
 
-function Wait-Shown { Wait-For 'the window to come back' { Test-Shown } 70 | Out-Null }
+function Wait-Shown([int] $Seconds = 70) { Wait-For 'the window to come back' { Test-Shown } $Seconds | Out-Null }
 
 # What the icon tells the app when the user clicks on it. It can be in a part of the taskbar that is closed.
 function Send-IconClick { [Native]::ClickIcon($script:handle, 0x400) }
@@ -295,6 +295,27 @@ function Get-Notifications([string] $AppId) {
         try { [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id) | ForEach-Object { $_.Content.GetXml() } }
         catch { if ($_.Exception.Message -notmatch 'Element not found') { "error: $($_.Exception.Message)" } } # It never had one.
     } -args $AppId
+}
+
+# As the switch for all apps in the settings of Windows, which this service reads.
+function Set-Notifications([bool] $On) {
+    $settings = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/PushNotifications'
+    if (-not (Test-Path $settings)) { New-Item $settings -Force | Out-Null }
+    Set-ItemProperty $settings ToastEnabled ([int]$On) -Type DWord
+    "  Windows about the app before its service starts again: $(Get-Setting)"
+    Get-Service 'WpnUserService_*' | Restart-Service -Force
+    # This one shows the notifications and would go on with the service that is gone. Windows starts it when needed.
+    Stop-Process -Name ShellExperienceHost -Force -ErrorAction Ignore
+    Start-Sleep -Seconds 2
+}
+
+# What Windows answers to another program that asks for this app.
+function Get-Setting {
+    powershell.exe -NoProfile -Command {
+        param($id)
+        [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+        try { "$([Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Setting)" } catch { "no answer: $($_.Exception.Message)" }
+    } -args $id
 }
 
 function Get-RunValue([string] $AppId) {

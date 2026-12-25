@@ -35,27 +35,6 @@ function Reset-Reminders {
     Remove-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Run' $id -ErrorAction Ignore
 }
 
-# As the switch for all apps in the settings of Windows, which this service reads.
-function Set-Notifications([bool] $On) {
-    $settings = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/PushNotifications'
-    if (-not (Test-Path $settings)) { New-Item $settings -Force | Out-Null }
-    Set-ItemProperty $settings ToastEnabled ([int]$On) -Type DWord
-    "  Windows about the app before its service starts again: $(Get-Setting)"
-    Get-Service 'WpnUserService_*' | Restart-Service -Force
-    # This one shows the notifications and would go on with the service that is gone. Windows starts it when needed.
-    Stop-Process -Name ShellExperienceHost -Force -ErrorAction Ignore
-    Start-Sleep -Seconds 2
-}
-
-# What Windows answers to another program that asks for this app.
-function Get-Setting {
-    powershell.exe -NoProfile -Command {
-        param($id)
-        [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-        try { "$([Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Setting)" } catch { "no answer: $($_.Exception.Message)" }
-    } -args $id
-}
-
 # This has to be the first one: Windows has not seen a notification of the app yet.
 "  Windows about the app before its first notification: $(Get-Setting)"
 $noNotifications = 'Notifications are off for this app in Windows.'
@@ -67,6 +46,7 @@ try {
         "  Windows about the app now: $(Get-Setting)"
         Save-Screenshot 'settings-off'
         Close-Settings
+        Wait-Name $noNotifications | Out-Null # In the window, too.
         # Longer than the core needs after it was asked for the first time.
         Start-Sleep -Seconds 6
         Assert ("$(Get-Notifications $id)" -notmatch '<text>') 'no notification'
@@ -75,8 +55,9 @@ try {
         Send '{F5}' # The app looks again with every sync.
         $shown = Wait-Reminders
         Assert ($shown.Contains('<text>Stand-up</text>')) 'the reminder that was not taken before'
-        Open-Settings
         Assert (-not (Find-Name $noNotifications)) 'no warning any more'
+        Open-Settings
+        Assert (-not (Find-Name $noNotifications)) 'no warning in the settings any more'
         Close-Settings
         Set-Notifications $false
         Send-Quit
@@ -277,6 +258,46 @@ foreach ($title in $ends.Keys) {
         Send-Quit
         Wait-Exit
     }
+}
+
+# Eight seconds after the copy has locked, the session ends, too.
+Reset-Reminders
+Check 'the hidden window comes back for each new reason' {
+    Turn-On
+    Close-Settings
+    New-Event 'locked and ended later'
+    Wait-Closed
+    Close-Window
+    Wait-Hidden
+    Wait-Shown
+    Wait-Name $ends['locked later'] | Out-Null
+    Assert (-not (Find-Name $ends['ended later'])) 'only locked for now'
+    Close-Window
+    Wait-Hidden
+    Wait-Shown
+    Wait-Name $ends['ended later'] | Out-Null
+    # It is no news any more.
+    Close-Window
+    Wait-Hidden
+    Start-Sleep -Seconds 3
+    Assert (-not (Test-Shown)) 'no window without news'
+    Send-Quit
+    Wait-Exit
+}
+
+Reset-Reminders
+Check 'the same if reminders were turned on only then' {
+    New-Event 'locked and ended later'
+    Wait-Closed
+    Wait-Name $ends['locked later'] | Out-Null
+    Turn-On
+    Close-Settings
+    Close-Window
+    Wait-Hidden
+    Wait-Shown
+    Wait-Name $ends['ended later'] | Out-Null
+    Send-Quit
+    Wait-Exit
 }
 
 Reset-Reminders

@@ -774,7 +774,18 @@ Check 'a reminder of a real event, and the window comes back when the session en
     Wait-Hidden
     Assert (@(Get-Stored 'LOCATION:Room 7').Count -eq 1) 'the change on the server'
     Assert (-not (Get-Notifications $id)) 'nothing before its time'
-    # The core looks at every full minute.
+
+    # Turned off while the window is hidden. The core looks at every full minute.
+    Set-Notifications $false
+    try {
+        Wait-Shown 150
+        Wait-Name 'Notifications are off for this app in Windows.' | Out-Null
+        Assert ("$(Get-Notifications $id)" -notmatch 'Rings soon') 'no notification while they are off'
+        Save-Screenshot 'real-blocked-hidden'
+    }
+    finally { Set-Notifications $true }
+    (Get-Frame).Close()
+    Wait-Hidden
     Wait-For 'the notification' { "$(Get-Notifications $id)".Contains('<text>Rings soon</text>') } 150 | Out-Null
     Assert (-not (Test-Shown)) 'no window'
 

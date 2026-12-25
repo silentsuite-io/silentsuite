@@ -21,6 +21,7 @@ public sealed partial class MainWindow : Window
     private MainPage? main;
     private (string Name, string Server) account; // The one `main` shows.
     private SessionState? session;
+    private bool isBlockTold; // The user knows that Windows does not show the notifications.
     private bool mayClose;
     private bool isClosing;
     private bool isClosed;
@@ -40,7 +41,11 @@ public sealed partial class MainWindow : Window
         icon = new TrayIcon(handle, BringForward, () => DispatcherQueue.TryEnqueue(Quit));
         procedure = OnMessage;
         nextProcedure = SetWindowLongPtrW(handle, -4, Marshal.GetFunctionPointerForDelegate(procedure)); // GWLP_WNDPROC
-        reminders.Changed += () => icon.Show(reminders.IsOn);
+        reminders.Changed += async () =>
+        {
+            icon.Show(reminders.IsOn);
+            await TellIfBlocked();
+        };
         reminders.Opened += OpenReminder;
         reminders.Resume();
         icon.Show(reminders.IsOn);
@@ -85,9 +90,28 @@ public sealed partial class MainWindow : Window
         if (change == CoreChange.Session) ShowSession();
         else if (change == CoreChange.Reminders) await reminders.ShowDue();
         else main?.OnCoreChanged(change);
-        if (change != CoreChange.Sync || main is null) return;
-        icon.Show(reminders.IsOn);
-        await reminders.Look();
+        if (change == CoreChange.Sync && main is not null)
+        {
+            icon.Show(reminders.IsOn);
+            await reminders.Look();
+        }
+        if (change is CoreChange.Sync or CoreChange.Reminders) await TellIfBlocked();
+    }
+
+    // Once each time they are turned off in Windows. True if it was news.
+    private async Task<bool> TellIfBlocked()
+    {
+        var isBlocked = reminders.IsOn && await reminders.FindOutIfBlocked();
+        if (isClosed || main is null || isBlocked == isBlockTold) return false;
+        isBlockTold = isBlocked;
+        if (!isBlocked)
+        {
+            main.TakeBack(Messages.NoNotifications);
+            return false;
+        }
+        main.Tell(Messages.NoNotifications);
+        ShowIfHidden();
+        return true;
     }
 
     private async void ShowSession()
@@ -112,8 +136,7 @@ public sealed partial class MainWindow : Window
             _ => default,
         };
         // After a session ended, someone else may sign in.
-        var isNew = main is null || now != account;
-        if (main is null || isNew)
+        if (main is null || now != account)
         {
             if (main is not null && reminders.IsOn) await reminders.Turn(false);
             main = new MainPage(core, reminders, SignInAgain);
@@ -124,11 +147,7 @@ public sealed partial class MainWindow : Window
         main.SetSession(session, isNowStored: stored?.IsNotStored != true);
         Body.Content = main;
         if (session is SessionState.Ended && before is not SessionState.Ended) ShowIfHidden();
-        if (isNew && reminders.IsOn && await reminders.FindOutIfBlocked())
-        {
-            main?.Tell(Messages.NoNotifications);
-            ShowIfHidden();
-        }
+        await TellIfBlocked();
         await reminders.Look();
     }
 
@@ -156,21 +175,24 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private bool CanRemind => session is SessionState.SignedIn && main?.IsLocked != true;
+    // Why there can be no reminders, as the window shows it.
+    private (bool HasEnded, bool IsLocked) Reasons => (session is SessionState.Ended, main?.IsLocked == true);
 
     // Everything but the text in an open editor is as safe as with the window open.
     private async void HideWindow()
     {
         if (isClosing) return;
         isClosing = true;
-        var (wasSaving, couldRemind) = (main?.IsSaving == true, CanRemind);
+        var (wasSaving, before) = (main?.IsSaving == true, Reasons);
         while (main?.IsSaving == true) await Task.Delay(100);
         // An editor that is still open says what went wrong, and that must be seen.
         var isFree = !(wasSaving && main?.IsEditing == true) && (main?.TextIsLost() is not { } lost
             || await Messages.Confirm(Content.XamlRoot, "Lose unsaved changes?", lost, "Discard"));
+        var isNews = await TellIfBlocked();
         isClosing = false;
-        // The same for a session that has ended meanwhile.
-        if (!isFree || isClosed || (couldRemind && !CanRemind)) return;
+        // The same for what has happened meanwhile. Signing out has turned reminders off.
+        isNews |= (Reasons.HasEnded && !before.HasEnded) || (Reasons.IsLocked && !before.IsLocked);
+        if (!isFree || isNews || isClosed || !reminders.IsOn) return;
         main?.CloseEditor();
         AppWindow.Hide();
     }
