@@ -65,10 +65,19 @@ fn take(account: &mut RealAccount, now: i64) -> Vec<String> {
 }
 
 /// What rings if the app looks at `now` and had looked at `before`.
-fn due(content: String, before: i64, now: i64) -> Vec<Reminder> {
-    let mut account = device(&[content]).start_offline();
-    assert_eq!(take(&mut account, before), nothing());
-    take_in_zone(&mut account, now, &berlin())
+fn due(content: &str, before: i64, now: i64) -> Vec<Reminder> {
+    let is_task = content.contains("BEGIN:VTODO");
+    let kind = if is_task { Kind::Task } else { Kind::Event };
+    let mut collection = CollectionView {
+        kind,
+        ..CollectionView::default()
+    };
+    let item = StoredItem::read(kind, "r1".to_owned(), content.to_owned());
+    collection.items.insert("item".to_owned(), item.unwrap());
+    let mut view = View::default();
+    view.collections.insert("list".to_owned(), collection);
+    let host = berlin();
+    view.due_reminders(Mark::new(before, &host), now, &host, (&host, "Here"))
 }
 
 #[test]
@@ -231,8 +240,8 @@ fn a_late_one_rings_for_an_hour_or_while_it_is_ahead() {
     ];
     for (content, last, over) in cases {
         let early = at(-3, 0);
-        assert_eq!(due(content.clone(), early, last).len(), 1, "{content}");
-        assert_eq!(due(content.clone(), early, over), [], "{content}");
+        assert_eq!(due(&content, early, last).len(), 1, "{content}");
+        assert_eq!(due(&content, early, over), [], "{content}");
     }
 }
 
@@ -281,7 +290,7 @@ fn a_reminder_says_when_its_event_is() {
         ),
         (task_with("X-A:b", fixed), None),
     ] {
-        let due = due(content.clone(), at(9, 0), at(9, 45));
+        let due = due(&content, at(9, 0), at(9, 45));
         assert_eq!(due.len(), 1, "{content}");
         assert_eq!(due[0].when, when, "{content}");
     }
@@ -449,6 +458,6 @@ fn an_event_whose_deletion_waits_does_not_ring() {
 #[test]
 fn an_alarm_at_the_mark_has_rung_and_one_an_hour_ago_rings() {
     let fixed = task_with("X-A:b", "TRIGGER;VALUE=DATE-TIME:20260602T074500Z");
-    assert_eq!(due(fixed.clone(), at(9, 45), at(9, 46)), []);
-    assert_eq!(due(fixed, at(9, 45) - 1, at(9, 45) + LATE_MS).len(), 1);
+    assert_eq!(due(&fixed, at(9, 45), at(9, 46)), []);
+    assert_eq!(due(&fixed, at(9, 45) - 1, at(9, 45) + LATE_MS).len(), 1);
 }

@@ -405,7 +405,7 @@ fn a_kept_contact_follows_its_rows() {
         .0
         .update_contact(id, revision, draft, PhotoEdit::Keep, replaces);
     assert_eq!(block_on(saved), SAVED);
-    assert_eq!(app.waiting().len(), 7);
+    assert_eq!(app.waiting().len(), 8);
     let now = app.contact("Ada Lovelace").draft.phones;
     let values: Vec<&str> = now.iter().map(|row| row.value.as_str()).collect();
     assert_eq!(

@@ -670,7 +670,11 @@ fn a_new_contact_says_that_its_picture_is_lost() {
         lists.device.line.loses.set(Loses::Nothing);
         sync(&mut account);
         let kept = kept_contacts(&account).remove(0);
-        assert_eq!((kept.revision, kept.photo_lost), (None, is_lost), "{before}");
+        assert_eq!(
+            (kept.revision, kept.photo_lost),
+            (None, is_lost),
+            "{before}"
+        );
         assert_eq!(kept.photo != KEEP, before == good);
     }
 }
