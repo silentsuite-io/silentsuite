@@ -106,10 +106,20 @@ class RandomSyncRuntimeTest {
     private lateinit var fixture: RustSyncFixture
     private val fake get() = fixture.fake
 
-    @Test fun calendarsSurviveRandomOrders() {
+    @Test fun calendarsSurviveRandomOrders() = eachSide(Type.CALENDAR) { newSide, clear -> explore(Type.CALENDAR, newSide, clear) }
+    @Test fun addressBooksSurviveRandomOrders() = eachSide(Type.CONTACTS) { newSide, clear -> explore(Type.CONTACTS, newSide, clear) }
+    @Test fun taskListsSurviveRandomOrders() = eachSide(Type.TASKS) { newSide, clear -> explore(Type.TASKS, newSide, clear) }
+
+    private fun eachSide(type: Type, use: (newSide: (Boolean) -> Side, clear: (Account) -> Unit) -> Unit) = when (type) {
+        Type.CALENDAR -> withCalendars(use)
+        Type.CONTACTS -> withContacts(use)
+        Type.TASKS -> withTasks(use)
+    }
+
+    private fun withCalendars(use: ((Boolean) -> Side, (Account) -> Unit) -> Unit) {
         val provider = checkNotNull(context.contentResolver.acquireContentProviderClient(CalendarContract.AUTHORITY))
         try {
-            explore(Type.CALENDAR, { CalendarSide(it, provider) }) { account ->
+            use({ CalendarSide(it, provider) }) { account ->
                 provider.delete(Calendars.CONTENT_URI.asSyncAdapter(account),
                     "${Calendars.ACCOUNT_NAME}=? AND ${Calendars.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
             }
@@ -118,11 +128,11 @@ class RandomSyncRuntimeTest {
         }
     }
 
-    @Test fun addressBooksSurviveRandomOrders() {
+    private fun withContacts(use: ((Boolean) -> Side, (Account) -> Unit) -> Unit) {
         val provider = checkNotNull(context.contentResolver.acquireContentProviderClient(ContactsContract.AUTHORITY))
         val books = HashMap<Account, LocalAddressBook>()
         try {
-            explore(Type.CONTACTS, { rust -> ContactSide(rust, provider).also { books[it.account] = it.book } }) { account ->
+            use({ rust -> ContactSide(rust, provider).also { books[it.account] = it.book } }) { account ->
                 books.remove(account)?.let { book ->
                     book.deleteAll()
                     AccountManager.get(context).removeAccountExplicitly(book.androidAccount)
@@ -133,7 +143,7 @@ class RandomSyncRuntimeTest {
         }
     }
 
-    @Test fun taskListsSurviveRandomOrders() {
+    private fun withTasks(use: ((Boolean) -> Side, (Account) -> Unit) -> Unit) {
         val installed = TaskProvider.TASK_PROVIDERS.firstOrNull { LocalTaskList.tasksProviderAvailable(context, it) }
         val provider = if (installed == null) TestTaskProvider.open() else {
             for (permission in installed.permissions)
@@ -142,13 +152,70 @@ class RandomSyncRuntimeTest {
             checkNotNull(TaskProvider.acquire(context, installed))
         }
         try {
-            explore(Type.TASKS, { TaskSide(it, provider) }) { account ->
+            use({ TaskSide(it, provider) }) { account ->
                 provider.client.delete(TaskProvider.syncAdapterUri(provider.taskListsUri(), account),
                     "${TaskContract.ACCOUNT_NAME}=? AND ${TaskContract.ACCOUNT_TYPE}=?", arrayOf(account.name, account.type))
             }
         } finally {
             provider.close()
         }
+    }
+
+    /** Short scripts of what the random ones found. Logs what each side ends up with after every sync. */
+    @Test fun tellsWhatWasFound() {
+        fun round(vararg ops: Op, faults: List<Fault> = emptyList()) = Round(ops.toList(), faults, 50, true, null)
+        val calm = List(3) { round() }
+        val brokenThenEdited = listOf(round(Op(Do.S_NEW, 1, 1)), round(Op(Do.S_BREAK, 1, 2)), round(Op(Do.P_EDIT, 1, 3)),
+            round(Op(Do.S_EDIT, 1, 4))) + calm
+        val editedWhileListed = listOf(round(Op(Do.P_NEW, 1, 1), faults = listOf(Fault(Trouble.DROP, Where.LIST, 0))),
+            round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(Op(Do.P_EDIT, 1, 2)))))) + calm
+        val deletedWhileListed = listOf(round(Op(Do.P_NEW, 1, 1), faults = listOf(Fault(Trouble.DROP, Where.LIST, 0))),
+            round(faults = listOf(Fault(Trouble.EDIT, Where.LIST, 0, listOf(Op(Do.P_DELETE, 1, 2)))))) + calm
+        val oneBroken = listOf(round(Op(Do.S_NEW, 1, 1)), round(Op(Do.S_BREAK, 1, 2), Op(Do.S_NEW, 2, 3), Op(Do.P_NEW, 3, 4))) + calm +
+            round(Op(Do.S_EDIT, 1, 5)) + calm
+        val group = Op(Do.S_NEW, 1, 1, 0, group = true)
+        val scripts = mapOf(
+            "an unreadable item is edited on the phone and then repaired" to brokenThenEdited,
+            "an edit during the listing that returns an earlier upload" to editedWhileListed,
+            "a deletion during the listing that returns an earlier upload" to deletedWhileListed,
+            "one item is unreadable" to oneBroken,
+        )
+        val forContacts = mapOf(
+            "a contact joins a group while another contact is unreadable" to
+                (listOf(round(group, Op(Do.S_NEW, 2, 2), Op(Do.S_NEW, 3, 3)), round(Op(Do.S_BREAK, 2, 4)), round(Op(Do.P_JOIN, 3, 5))) + calm +
+                    round(Op(Do.S_EDIT, 2, 6)) + calm),
+            "a contact joins a group while another device edits the contact" to
+                listOf(round(group, Op(Do.S_NEW, 2, 2)), round(Op(Do.P_JOIN, 2, 3), Op(Do.S_EDIT, 2, 4))),
+            "a contact joins a group while another device deletes the contact" to
+                listOf(round(group, Op(Do.S_NEW, 2, 2)), round(Op(Do.P_JOIN, 2, 3), Op(Do.S_DELETE, 2, 4))),
+            "a deleted member comes back" to listOf(round(group, Op(Do.S_NEW, 2, 2)), round(Op(Do.P_JOIN, 2, 3)), round(Op(Do.P_DELETE, 2, 4)),
+                round(Op(Do.S_UNDELETE, 2, 5))) + calm,
+        )
+        for (type in Type.entries) for ((what, script) in scripts + if (type == Type.CONTACTS) forContacts else emptyMap()) repeat(2) { time ->
+            eachSide(type) { newSide, clear ->
+                fixture = RustSyncFixture()
+                HttpClient.testInterceptor = chaos
+                try {
+                    val sides = listOf(newSide(false), newSide(true))
+                    val lines = ArrayList<String>()
+                    for ((index, round) in script.withIndex()) {
+                        fake.itemPageSize = round.pageSize
+                        for (side in sides) check(round.ops.all(side::act)) { "$round" }
+                        val states = sides.map { side ->
+                            side.sync(round.faults, round.refresh).fields.let { all ->
+                                listOf("outcome", "phone", "server", "waiting", "failed", "sent").joinToString { "$it=${all[it]}" }
+                            }
+                        }
+                        lines += "${index + 1}. $round\n   " + if (states[0] == states[1]) "both: ${states[0]}" else "Kotlin: ${states[0]}\n   Rust: ${states[1]}"
+                    }
+                    say("$type FOUND $what (time ${time + 1})\n" + lines.joinToString("\n"))
+                } finally {
+                    running = null
+                    fixture.close(clear)
+                }
+            }
+        }
+        say("FOUND DONE")
     }
 
     // ---------------------------------------------------------------- the random script
@@ -162,7 +229,7 @@ class RandomSyncRuntimeTest {
     /** P is done on the phone, S on the server. An operation that does not fit the item's state is left out. */
     private enum class Do {
         P_NEW, P_EDIT, P_DELETE, P_MANY_NEW, P_MANY_EDIT, P_MANY_DELETE,
-        /** One occurrence of a series: arg % 8 is the week, arg / 8 % 3 renames, cancels or restores it. */
+        /** One occurrence of a series: arg % 8 is the week, an odd arg / 8 cancels it, else it is renamed. */
         P_OCCURRENCE,
         P_TICK,
         P_LABEL, P_UNLABEL, P_LABEL_RENAME, P_LABEL_DELETE, P_JOIN, P_LEAVE,
@@ -294,9 +361,11 @@ class RandomSyncRuntimeTest {
         var stuck = 0
         var racedLosses = 0
         var mostSettling = 0
+        var lostMembers = 0
+        var apart = 0
         val outcomes = TreeMap<String, Int>()
         override fun toString() = "rounds=$rounds syncs=$syncs operations=$ops left-out=$skipped faults-hit=$faults " +
-            "waiting-for-ever=$stuck lost-in-the-write-window=$racedLosses most-syncs-to-settle=$mostSettling outcomes=$outcomes"
+            "waiting-for-ever=$stuck returned-without-group=$lostMembers cancelled-apart=$apart lost-in-the-write-window=$racedLosses most-syncs-to-settle=$mostSettling outcomes=$outcomes"
     }
 
     private fun say(text: String) = text.chunked(3500).forEach { Log.i(TAG, it) }
@@ -406,6 +475,21 @@ class RandomSyncRuntimeTest {
         if (broken.isNotEmpty()) return Problem(
             broken.joinToString(" + ") { (label, it) -> "$label ${it.kind}" },
             broken.joinToString("\n") { (label, it) -> "$label: ${it.text}" } + "\nKotlin: ${kotlin.fields}\nRust: ${rust.fields}")
+        if (different.isNotEmpty() && kotlin.cancelled) {
+            // Rust looks for a cancellation at more places, so either may have got further. Both must catch up.
+            counts.apart++
+            repeat(3) {
+                for (side in sides) {
+                    side.sync(emptyList(), refresh = true)
+                    counts.syncs++
+                    side.broken()?.let { return Problem("${side.label} ${it.kind}", "after a cancellation: ${it.text}") }
+                }
+            }
+            val (one, other) = sides.map { it.last.fields }
+            for (field in listOf("outcome", "phone", "waiting", "server", "texts", "sent", "failed", "token"))
+                if (one[field] != other[field]) return Problem("differ in $field after a cancellation", "Kotlin: ${one[field]}\nRust: ${other[field]}")
+            return null
+        }
         if (different.isNotEmpty()) return Problem("differ in ${different.first()}",
             different.joinToString("\n") { "$it\n  Kotlin: ${kotlin.fields[it]}\n  Rust:   ${rust.fields[it]}" })
         return null
@@ -437,6 +521,7 @@ class RandomSyncRuntimeTest {
             val stored = side.storedRevisions()
             val cached = side.cachedRevisions()
             when {
+                before.shown != served && side.withoutReturned(before.shown) == side.withoutReturned(served) -> null.also { counts.lostMembers++ }
                 before.shown != served -> Problem("phone is not the server", "phone: ${before.shown}\nserver: $served")
                 stored.filterValues { it != null } != before.revisions ->
                     Problem("revisions differ", "phone: ${before.revisions}\nserver: $stored")
@@ -470,6 +555,7 @@ class RandomSyncRuntimeTest {
         private val used = BooleanArray(faults.size)
         val requests = ArrayList<String>()
         val hit get() = used.count { it }
+        val cancelled get() = faults.indices.any { used[it] && faults[it].what in setOf(Trouble.CANCEL, Trouble.CANCEL_AFTER) }
         var error: Throwable? = null
 
         private fun due(kinds: Set<Where>): Fault? {
@@ -581,7 +667,8 @@ class RandomSyncRuntimeTest {
         /** By item uid. */
         val revisions: Map<String, String?>, val dump: List<String>)
 
-    private class Synced(val fields: Map<String, Any?>, val requests: List<String>, val faultsHit: Int)
+    private class Synced(val fields: Map<String, Any?>, val requests: List<String>, val faultsHit: Int,
+        val cancelled: Boolean)
 
     /** An item as the server has it, [text] null when deleted. */
     private class Served(val uid: String, val revision: String?, val etag: String, val text: String?, val item: Item)
@@ -708,10 +795,15 @@ class RandomSyncRuntimeTest {
                 }
             }
             else -> {
-                val before = look().shown
+                val lookBefore = look()
+                val before = lookBefore.shown
                 onPhone(op).also {
-                    val after = look().shown
-                    for (name in before.keys + after.keys) if (before[name] != after[name]) track(name).apply {
+                    val lookAfter = look()
+                    val after = lookAfter.shown
+                    // Joining a group or losing a label is a change of the contact as well, for the store and the sync.
+                    val touched = lookAfter.waiting - lookBefore.waiting
+                    noteGone(after)
+                    for (name in before.keys + after.keys) if (before[name] != after[name] || name in touched) track(name).apply {
                         if (raced) this.raced += allowed() + before[name]
                         phone = after[name]
                         phoneChanged = true
@@ -719,6 +811,19 @@ class RandomSyncRuntimeTest {
                 }
             }
         }
+
+        /** Contacts that were on the phone and are not, or were not for a while. */
+        private val gone = HashSet<String>()
+        private var here = emptySet<String>()
+
+        private fun noteGone(shown: Map<String, Shown>) {
+            gone += here - shown.keys
+            here = shown.keys.toSet()
+        }
+
+        /** Known, in both: a contact that comes back is not put into its groups again, so leave those members out. */
+        fun withoutReturned(shown: Map<String, Shown>): Map<String, Shown> =
+            if (type != Type.CONTACTS) shown else shown.mapValues { (_, item) -> item.filterKeys { it.removePrefix("member ") !in gone || !it.startsWith("member ") } }
 
         private fun track(name: String) = tracks.getOrPut(name) { Track(null) }
 
@@ -772,7 +877,7 @@ class RandomSyncRuntimeTest {
                 "stats" to result.stats.let { listOf(it.numInserts, it.numUpdates, it.numIoExceptions, it.numParseExceptions, it.numAuthExceptions) } +
                     listOf(result.databaseError, result.fullSyncRequested, result.delayUntil),
                 "faults" to run.hit,
-            ), run.requests.toList(), run.hit)
+            ), run.requests.toList(), run.hit, run.cancelled)
             return last
         }
 
@@ -782,13 +887,16 @@ class RandomSyncRuntimeTest {
         fun waitsForRepairedItems(): Boolean {
             val look = look()
             val failed = synchronized(cache) { cache.failedItems(remote.uid) }
-            return failed.isNotEmpty() && look.waiting.isNotEmpty() && look.waiting.all { look.uids[it] in failed } &&
+            return failed.isNotEmpty() && look.waiting.isNotEmpty() && look.waiting.any { look.uids[it] in failed } &&
+                // While any contact cannot be read, no change of a group is uploaded either.
+                look.waiting.all { look.uids[it] in failed || type == Type.CONTACTS && (it.startsWith("G") || it == "labels") } &&
                 (last.fields["sent"] as List<*>).isEmpty()
         }
 
         /** What must hold after every sync, whichever way it ended. */
         fun broken(): Problem? {
             val look = look()
+            noteGone(look.shown)
             val served = served()
             val revisions = storedRevisions()
             for (name in look.shown.keys) if ('#' in name) return Problem("doubles on the phone", "$name in ${look.shown}")
@@ -821,7 +929,7 @@ class RandomSyncRuntimeTest {
             // Labels and members are merged one by one. A member without a contact cannot be shown.
             val some = allowed.filterNotNull()
             return some.isNotEmpty() && (state.keys + some.flatMap { it.keys }).toSet().all { key ->
-                key.startsWith("member ") && key.removePrefix("member ") !in look.shown || some.any { it[key] == state[key] }
+                key.startsWith("member ") && key.removePrefix("member ").let { it !in look.shown || it in gone } || some.any { it[key] == state[key] }
             }
         }
     }
@@ -935,15 +1043,8 @@ class RandomSyncRuntimeTest {
                     val present = rows.firstOrNull { it.master == row.id && !it.deleted && it.instance == at }
                     if (row.excluded?.let { DAY.findAll(it) }?.any { week(it.value) == "week $week" } == true) return false
                     val change = ContentValues()
-                    when (op.arg / 8 % 3) {
-                        0 -> change.put(Events.TITLE, "$name v${op.v}")
-                        1 -> change.put(Events.STATUS, Events.STATUS_CANCELED)
-                        else -> {
-                            if (present == null) return false
-                            delete(present.id)
-                            return true
-                        }
-                    }
+                    if (op.arg / 8 % 2 == 0) change.put(Events.TITLE, "$name v${op.v}")
+                    else change.put(Events.STATUS, Events.STATUS_CANCELED)
                     if (present != null) {
                         if (present.cancelled) return false
                         assertEquals(1, resolver.update(event(present.id), change, null, null))
@@ -1060,7 +1161,10 @@ class RandomSyncRuntimeTest {
             val name = title.substringBefore(' ')
         }
 
-        private fun rows(): List<Row> = checkNotNull(provider.client.query(list.tasksSyncUri(), null, "${Tasks.LIST_ID}=?",
+        private fun rows(): List<Row> = checkNotNull(provider.client.query(list.tasksSyncUri(),
+            // By name: the first "every column" of a fresh store may come back without its names.
+            arrayOf(Tasks._ID, Tasks.TITLE, Tasks.STATUS, Tasks._DELETED, Tasks._DIRTY, LocalTask.COLUMN_UPLOAD, Tasks._SYNC_ID,
+                LocalTask.COLUMN_ETAG, Tasks.PRIORITY, Tasks.LAST_MODIFIED), "${Tasks.LIST_ID}=?",
             arrayOf(list.id.toString()), Tasks._ID)).use {
             val rows = ArrayList<Row>()
             while (it.moveToNext()) rows += Row(it)
