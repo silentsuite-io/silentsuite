@@ -221,6 +221,8 @@ pub(crate) struct Session {
     store: Box<dyn Fn(&Tokens)>,
     ended: Cell<bool>,
     unanswered: Cell<bool>,
+    /// What the server gave as the reason for its last no.
+    refusal: RefCell<Option<String>>,
 }
 
 impl Session {
@@ -237,6 +239,7 @@ impl Session {
             store,
             ended: Cell::new(false),
             unanswered: Cell::new(false),
+            refusal: RefCell::default(),
         })
     }
 
@@ -248,6 +251,11 @@ impl Session {
     /// Whether the last request was sent without learning what the server did with it.
     pub(crate) fn last_was_unanswered(&self) -> bool {
         self.unanswered.get()
+    }
+
+    /// The code of the server's last no, which the SDK drops.
+    pub(crate) fn refusal(&self) -> Option<String> {
+        self.refusal.borrow().clone()
     }
 
     /// Ends the session on the server as well. False if the server did not say that it is over.
@@ -354,6 +362,14 @@ impl Session {
             Ok(answer) => {
                 // A proxy in front of the server gives these without knowing what the server did.
                 self.unanswered.set((500..=599).contains(&answer.status));
+                if (400..=499).contains(&answer.status) {
+                    #[derive(Deserialize)]
+                    struct Body {
+                        code: String,
+                    }
+                    let body = decode::<Body>(&answer.body);
+                    *self.refusal.borrow_mut() = body.map(|body| body.code);
+                }
                 sdk_answer(answer)
             }
             Err(failure) => {
@@ -630,6 +646,8 @@ mod tests {
         let client = SdkClient(session);
         for url in [
             "https://other.example.com/base/api/v1/collection/",
+            // The SDK's own default.
+            "https://api.etebase.com/api/v1/collection/",
             "https://sync.example.com:8443/base/api/v1/collection/",
             "http://sync.example.com/base/api/v1/collection/",
             "https://sync.example.com/api/v1/collection/",

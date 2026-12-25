@@ -15,14 +15,24 @@ a server: three versions of that code could each damage the same calendar in the
 - `ChangeListener` is called on a thread of the core. Move to the UI thread, then read again what
   it names.
 - A save is one of four things: saved, waiting, a conflict or refused. The core keeps a waiting
-  change with its draft in `waiting_changes` until it is saved, replaced or discarded. Never save it
-  a second time: `retry_change` first looks at what the server has.
+  change with its draft in `waiting_changes` until it is saved, replaced or discarded, and sends it
+  by itself. Never save it a second time.
 - An entry that ended in a conflict or was refused keeps what the user typed. Open the editor with
-  its draft and save with `replaces`.
+  its draft and save with its `revision` and `replaces`. If `schedule_replaced` is set, date and
+  repeat are not the ones the user typed: say so in the editor.
 - `days` returns finished days for the month, the week and the agenda. Pass `device_zone()` as the
   display zone.
 - Close the editor on `Saved` and `Waiting`. After any other answer keep it open with what the user
   typed.
+
+## On the disk
+
+With a stored session the core keeps an encrypted copy of the calendars and of the changes that
+wait, so the app starts without a connection. `src/store.rs` says what someone who has the file can
+read without the key. Signing out deletes it.
+
+A change is stored before it is sent, and marked as sent before the server can have it. After a
+crash or a lost answer the core first looks for it on the server, so nothing is saved twice.
 
 ## Bindings
 

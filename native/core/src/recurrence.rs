@@ -33,7 +33,7 @@ pub(crate) struct Series<'a> {
     pub(crate) start_wall_clock: Option<&'a str>,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 struct Rule {
     frequency: String,
     interval: i64,
@@ -98,6 +98,46 @@ impl Rule {
     fn is_supported(&self) -> bool {
         ["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].contains(&self.frequency.as_str())
     }
+}
+
+/// Whether two rules say the same, however that is written. The names this file does not know are
+/// compared as well.
+pub(crate) fn is_same_rule(one: &Series, other: &Series) -> bool {
+    let read = |series: &Series| {
+        let mut rule = Rule::parse(series.rule);
+        let zone = Zone::resolve(series.host, series.zone);
+        let until = rule.until.take();
+        let until = until.map(|until| parse_until(&until, &zone));
+        rule.by_day.sort();
+        for numbers in [
+            &mut rule.by_month,
+            &mut rule.by_month_day,
+            &mut rule.by_set_position,
+        ] {
+            numbers.sort_unstable();
+        }
+        let known = [
+            "FREQ",
+            "INTERVAL",
+            "COUNT",
+            "UNTIL",
+            "BYDAY",
+            "BYMONTH",
+            "BYMONTHDAY",
+            "BYSETPOS",
+            "WKST",
+        ];
+        let text = series.rule.to_uppercase();
+        let mut others: Vec<String> = text
+            .split(';')
+            .filter(|part| !known.contains(&part.split('=').next().unwrap_or_default()))
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect();
+        others.sort();
+        (rule, until, others)
+    };
+    read(one) == read(other)
 }
 
 /// JavaScript's `parseInt`: the number at the start of the text, whatever follows it.

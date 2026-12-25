@@ -21,7 +21,7 @@ const proxied = new URL(SYNC_A)
 proxied.port = '8448'
 const lose = path.join(work, 'lose')
 
-// Stands between the clients and the server. While the file `lose` is there, no list of events comes
+// Stands between the app and the server; the other client has its own connection. While the file `lose` is there, no list of events comes
 // through, and no answer to a change either. If it says `request`, the server does not even get the
 // change, and with `everything` nothing at all.
 const proxy = createServer({
@@ -67,6 +67,7 @@ try {
       // On Linux this is how the test certificate is trusted, for this run only.
       ...(process.platform === 'linux' && { SSL_CERT_FILE: authority }),
       SS_FIXTURE_SERVER: proxied.origin,
+      SS_FIXTURE_DIRECT: direct.origin,
       SS_FIXTURE_HOSTED: HOSTED_SYNC,
       SS_FIXTURE_BILLING: BILLING,
       SS_FIXTURE_WORK: work,

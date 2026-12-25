@@ -7,11 +7,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::fs::{self, File};
-use std::io::{self, ErrorKind, Write as _};
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use url::Url;
+
+use crate::files;
 
 /// What a fingerprint is the MAC of, under the collection's key. It tells nothing about the key.
 pub(crate) const LABEL: &[u8] = b"silentsuite.collection-key-pin.v1";
@@ -33,27 +35,18 @@ pub(crate) struct Pins {
 impl Pins {
     /// `account_key` is the public key of the account's identity.
     pub(crate) fn new(data_folder: &Path, server: &Url, account_key: &[u8]) -> Self {
-        let server: String = server
-            .as_str()
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '.' {
-                    c
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let mut account = String::new();
-        for byte in account_key {
-            let _ = write!(account, "{byte:02x}");
-        }
+        let folder = data_folder.join("collection-keys");
         Self {
-            file: data_folder
-                .join("collection-keys")
-                .join(server)
-                .join(account),
+            file: files::account_file(&folder, server, account_key),
         }
+    }
+
+    /// Whether each of these keys is the one known for its collection. Learns none.
+    pub(crate) fn know(&self, batch: &[(String, String)]) -> bool {
+        let pins = self.read().unwrap_or_default();
+        batch
+            .iter()
+            .all(|(uid, fingerprint)| pins.get(uid) == Some(fingerprint))
     }
 
     /// Checks a whole batch of collections with their fingerprints before it stores the new ones.
@@ -109,48 +102,23 @@ impl Pins {
         Ok(pins)
     }
 
-    /// The old file stays until the new one is on the disk.
     fn write(&self, pins: &BTreeMap<String, String>) -> io::Result<()> {
-        let folder = self.file.parent().expect("a file in a folder");
-        fs::create_dir_all(folder)?;
         let mut text = String::new();
         for (uid, fingerprint) in pins {
             let _ = writeln!(text, "{uid} {fingerprint}");
         }
-        let new = self.file.with_extension("new");
-        let mut file = File::create(&new)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&new, &self.file)?;
-        #[cfg(unix)]
-        File::open(folder)?.sync_all()?;
-        Ok(())
+        files::replace(&self.file, &text)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A folder of its own for each test, removed at the end.
-    struct Folder(PathBuf);
+    use crate::files::tests::Folder;
 
     impl Folder {
-        fn new(name: &str) -> Self {
-            let folder = std::env::temp_dir().join(format!("pins-{}-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Self(folder)
-        }
-
         fn pins(&self, server: &str, account: u8) -> Pins {
             Pins::new(&self.0, &Url::parse(server).unwrap(), &[account; 32])
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
@@ -165,7 +133,7 @@ mod tests {
 
     #[test]
     fn a_key_stays_with_its_collection() {
-        let folder = Folder::new("stays");
+        let folder = Folder::new("pins-stays");
         let pins = folder.pins(SERVER, 1);
         assert_eq!(
             pins.admit(&batch(&[("a", "1"), ("b", "2"), ("a", "1")])),
@@ -181,13 +149,16 @@ mod tests {
         ] {
             assert_eq!(pins.admit(&refused), Err(PinError::Mismatch));
         }
-        // Nothing of a refused batch was stored.
+        assert!(!pins.know(&batch(&[("a", "1"), ("d", "4")])));
+        // Nothing of a refused batch was stored, and asking stores nothing.
         assert_eq!(pins.admit(&batch(&[("e", "4"), ("a", "1")])), Ok(()));
+        assert!(pins.know(&batch(&[("e", "4"), ("a", "1")])));
+        assert!(!pins.know(&batch(&[("e", "1")])));
     }
 
     #[test]
     fn accounts_and_servers_are_kept_apart() {
-        let folder = Folder::new("apart");
+        let folder = Folder::new("pins-apart");
         let first = batch(&[("a", "1")]);
         let other = batch(&[("a", "2")]);
         assert_eq!(folder.pins(SERVER, 1).admit(&first), Ok(()));
@@ -202,13 +173,14 @@ mod tests {
 
     #[test]
     fn a_damaged_store_accepts_nothing() {
-        let folder = Folder::new("damaged");
+        let folder = Folder::new("pins-damaged");
         let pins = folder.pins(SERVER, 1);
         let known = batch(&[("a", "1")]);
         pins.admit(&known).unwrap();
         for damaged in ["", "a 1", "a\n", "a \n", "a 1\na 1\n", "\n"] {
             fs::write(&pins.file, damaged).unwrap();
             assert_eq!(pins.admit(&known), Err(PinError::Store), "{damaged:?}");
+            assert!(!pins.know(&known));
             assert_eq!(fs::read_to_string(&pins.file).unwrap(), damaged);
         }
         fs::remove_file(&pins.file).unwrap();
