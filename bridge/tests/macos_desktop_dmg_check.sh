@@ -51,8 +51,16 @@ install_app() {
   hdiutil detach "$mnt" >/dev/null || { sleep 5; hdiutil detach -force "$mnt" >/dev/null; }
 }
 
+traces() {  # an empty graphics cache folder of the browser component may stay
+  { find "$HOME/Library" /Library/LaunchAgents /Library/LaunchDaemons -iname "*silentsuite*" 2>/dev/null || true; } | sort |
+    while read -r path; do
+      if [ "$path" != "$HOME/Library/Caches/$name" ] || [ -n "$(find "$path" -type f)" ]; then echo "$path"; fi
+    done
+}
+
 [ ! -e "$app" ] || fail "the app is not installed before the test"
 [ ! -e "$login_item" ] || fail "no start-at-login entry exists before the test"
+before=$(traces)
 install_app
 ok "the disk image holds the app, the Applications link, licence texts and source notice"
 # With a broken seal macOS calls a download damaged and offers no way to open it.
@@ -80,7 +88,7 @@ quit
 
 rm -r "$app"
 [ -d "$data" ] || fail "accounts and settings stay on the computer"
-left=$(find "$HOME/Library" /Library/LaunchAgents /Library/LaunchDaemons -iname '*silentsuite*' 2>/dev/null || true)
-[ -z "$left" ] || { echo "$left"; fail "only accounts and settings stay"; }
+left=$(traces)
+[ "$left" = "$before" ] || { echo "$left"; fail "only accounts and settings stay"; }
 ok "removing it left only accounts and settings"
 rm -r "$work"
