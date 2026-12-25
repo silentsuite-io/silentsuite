@@ -210,6 +210,7 @@ def test_gate_passes_only_a_complete_synthetic_fixture(gate, tmp_path):
     [
         ("linux-x86_64", "3.12.16", "linux", "_internal/libpython3.12.so.1.0"),
         ("windows-x86_64", "3.12.10", "win32", "_internal/python312.dll"),
+        ("macos-arm64", "3.12.10", "darwin", "Contents/Frameworks/Python.framework/Versions/3.12/Python"),
     ],
 )
 def test_gate_binds_cpython_source_to_the_measured_runtime(gate, tmp_path, platform, version, sys_platform, runtime):
@@ -574,6 +575,25 @@ def test_cli_classifies_each_bundled_file_by_its_build_source(collector, monkeyp
         assert {k: got.get(k) for k in fields} == fields, f"{path}: {got!r}"
     # Unknown stays unknown: no owner by name, and still unmapped.
     assert {"_internal/mystery.so", "_internal/orphan.dat"} <= set(facts["unmapped_files"])
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs symbolic links")
+def test_collector_gives_a_macos_app_link_the_owner_of_the_file_it_reaches(collector, tmp_path):
+    site, app = tmp_path / "site", tmp_path / "Synthetic.app"
+    _dist(site, DIST, DIST_VERSION, {f"{DIST}/a.b/lib.so": b"published"}, {"LICENSE": LICENCE_TEXT.encode("utf-8")})
+    frameworks, resources = app / "Contents" / "Frameworks", app / "Contents" / "Resources"
+    (frameworks / DIST / "a__dot__b").mkdir(parents=True)  # PyInstaller's name for a.b
+    resources.mkdir()
+    (frameworks / DIST / "a__dot__b" / "lib.so").write_bytes(b"signed again")
+    (frameworks / "mystery.dylib").write_bytes(b"no owner")
+    (frameworks / "lib.so").symlink_to(f"{DIST}/a__dot__b/lib.so")
+    (resources / "mystery.dylib").symlink_to("../Frameworks/mystery.dylib")
+    build = {"sources": {}, "links": {}, "workpath": tmp_path / "work", "executable": "Contents/MacOS/Synthetic"}
+    facts = collector.collect(app, [], [str(site)], build=build)
+    link = facts["file_origins"]["Contents/Frameworks/lib.so"]
+    assert (link["class"], link["target"]) == ("bundle-link", f"Contents/Frameworks/{DIST}/a__dot__b/lib.so")
+    assert link["target_origin"]["distribution"] == DIST
+    assert facts["unmapped_files"] == ["Contents/Frameworks/mystery.dylib", "Contents/Resources/mystery.dylib"]
 
 
 def test_collect_without_build_evidence_leaves_runtime_files_unknown(collector, tmp_path):
@@ -1537,6 +1557,22 @@ def test_gate_refuses_a_runtime_file_that_differs_from_its_pin(gate, tmp_path, c
     else:
         policy["runtime_files"][0]["sha256"] = "not-a-digest"
     assert gate.check(facts, policy, archive, sources), f"{case} was accepted"
+
+
+# The macOS build re-signs every binary, so a rule there pins the file it was built from.
+def test_gate_pins_a_resigned_runtime_file_to_its_build_source(gate, tmp_path):
+    facts, policy, archive, sources = _pinned_runtime_case(tmp_path)
+    path = "_internal/python310.dll"
+    policy["runtime_files"][0] = {"pattern": "_internal/python3*.dll", "owner": "CPython", "licence": "PSF-2.0",
+                                  "source_sha256": _sha(b"as published")}
+    origin = {"class": "interpreter-runtime", "source_sha256": _sha(b"as published")}
+    facts["file_origins"] = {path: origin}
+    assert gate.check(facts, policy, archive, sources) == []
+    facts["file_origins"][path] = {"class": "bundle-link", "target_origin": origin}  # a link to that file
+    assert not any("not the reviewed" in failure for failure in gate.check(facts, policy, archive, sources))
+    for wrong in ({**origin, "source_sha256": _sha(b"other")}, {"class": "interpreter-runtime"}):
+        facts["file_origins"][path] = wrong
+        assert any("not the reviewed" in failure for failure in gate.check(facts, policy, archive, sources))
 
 
 # A file that needs no licence notice (qt.conf: generated path configuration) is covered by

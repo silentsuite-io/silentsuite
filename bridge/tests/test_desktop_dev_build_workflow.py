@@ -84,9 +84,10 @@ CALLER_PATHS = DEV_CALLEE_PATHS | {
 }
 # relink: the Q7 relinking control on the exact archive this job built, before any upload
 # (Codex review of d39e3a9c: Q7 HOLD until the exact package is qualified pre-publication).
-PACKAGE_STEP_ORDER = ("build", "frozen-tests", "facts", "licence-gate", "archive", "installer", "deb", "relink", "upload")
+PACKAGE_STEP_ORDER = ("build", "frozen-tests", "facts", "licence-gate", "archive", "installer", "deb",
+                      "dmg", "relink", "upload")
 SOURCE_STEP_ORDER = ("fetch-sources", "verify-sources", "upload-sources")
-PACKAGE_RUNNERS = {"ubuntu-22.04", "windows-latest"}
+PACKAGE_RUNNERS = {"ubuntu-22.04", "windows-latest", "macos-15"}
 FORBIDDEN_TEXT = ("secrets.", "action-gh-release", "gh release", "git tag", "git push", "schedule:")
 
 
@@ -289,7 +290,7 @@ def test_dev_caller_triggers_on_every_artifact_input(caller):
 
 
 def test_desktop_archive_builds_use_the_same_pinned_inputs(caller, dev_callee, yaml):
-    pins = {"ubuntu-22.04": "3.12.16", "windows-latest": "3.12.10"}
+    pins = {"ubuntu-22.04": "3.12.16", "windows-latest": "3.12.10", "macos-15": "3.12.10"}
     workflows = [
         (caller, "package"),
         (dev_callee, "facts"),

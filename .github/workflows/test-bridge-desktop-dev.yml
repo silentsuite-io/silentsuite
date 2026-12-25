@@ -169,6 +169,9 @@ jobs:
           - runner: windows-latest
             python: "3.12.10"
             label: windows-x86_64
+          - runner: macos-15
+            python: "3.12.10"
+            label: macos-arm64
     env:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
