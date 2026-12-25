@@ -119,7 +119,8 @@ function Check([string] $Name, [scriptblock] $Test) {
     }
     catch {
         $script:failed++
-        "FAILED - $Name`n  $_`n  $($_.ScriptStackTrace -replace "`n", "`n  ")"
+        $keys = (Get-Process -Id ([Native]::Foreground()) -ErrorAction Ignore).Name
+        "FAILED - $Name`n  $_`n  The keys go to: $keys`n  $($_.ScriptStackTrace -replace "`n", "`n  ")"
         if ($script:window -and -not $script:process.HasExited) {
             try {
                 Save-Screenshot "failed-$stage-$($script:failed)" -WholeScreen

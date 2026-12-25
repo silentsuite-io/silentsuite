@@ -12,15 +12,36 @@ $controlId = '5B1E1C52-8C0C-4E0B-9C5E-3F1B6A0D7E21'
 $trace = "$env:RUNNER_TEMP/microsoft-telemetry.etl"
 
 # A provider joins a group by its traits: total size, name, then size, type 1 (group) and the group.
-$controlSource = @'
+$source = @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 
-public static class TelemetryControl
+public static class Telemetry
 {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Parameters { public int Version, Property, Flags; public Guid Source; public IntPtr Filters; public int FilterCount; }
+
+    [DllImport("advapi32", CharSet = CharSet.Unicode)] static extern int ControlTraceW(ulong handle, string name, byte[] properties, int what);
+    [DllImport("advapi32")]
+    static extern int EnableTraceEx2(ulong session, in Guid id, int what, byte level, ulong any, ulong all, int wait, in Parameters parameters);
+
+    // Add-EtwTraceProvider takes the ID of a group for one of a provider.
+    public static void Record(string session, string group)
+    {
+        var properties = new byte[120 + 4096]; // EVENT_TRACE_PROPERTIES, then the names of the file and the session.
+        BitConverter.GetBytes(properties.Length).CopyTo(properties, 0);
+        BitConverter.GetBytes(0x20000).CopyTo(properties, 44);
+        BitConverter.GetBytes(120).CopyTo(properties, 112);
+        BitConverter.GetBytes(120 + 2048).CopyTo(properties, 116);
+        Check((uint)ControlTraceW(0, session, properties, 0));
+        var handle = BitConverter.ToUInt64(properties, 8);
+        var isGroup = new Parameters { Version = 2, Property = 0x20 };
+        Check((uint)EnableTraceEx2(handle, new Guid(group), 1, 5, 0, 0, 0, isGroup));
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     struct Descriptor { public ushort Id; public byte Version, Channel, Level, Opcode; public ushort Task; public ulong Keyword; }
 
@@ -56,14 +77,15 @@ public static class TelemetryControl
     }
 }
 '@
+Add-Type -TypeDefinition $source -IgnoreWarnings
 
 if ($Start) {
     wevtutil sl Security /ms:1073741824
     auditpol /set /subcategory:$connections /success:enable /failure:enable | Out-Null
     wevtutil sl $names /e:true /q:true
-    # Every provider that Microsoft marks as telemetry is in this group (0x20: a group, not a provider).
+    # Every provider that Microsoft marks as telemetry is in this group.
     New-EtwTraceSession -Name ss-telemetry -LocalFilePath $trace | Out-Null
-    Add-EtwTraceProvider -SessionName ss-telemetry -Guid $telemetry -Level 5 -Property 0x20 | Out-Null
+    [Telemetry]::Record('ss-telemetry', $telemetry)
 }
 
 if ($Report) {
@@ -104,8 +126,7 @@ if ($Report) {
     # What Microsoft's libraries hand to Windows. Only names are printed. Windows decides by its own
     # privacy settings what it sends on, so this is information and not a failure.
     # An event of our own, from a provider in the same group, shows whether the recording works.
-    Add-Type -TypeDefinition $controlSource -IgnoreWarnings
-    "Windows says the control is enabled: $([TelemetryControl]::Write($controlId, $telemetry))"
+    "Windows says the control is enabled: $([Telemetry]::Write($controlId, $telemetry))"
     Stop-EtwTraceSession -Name ss-telemetry
     tracerpt $trace -o "$trace.xml" -of XML -y | Out-Null
     $recorded = @([IO.File]::ReadAllText("$trace.xml") -split '</Event>')

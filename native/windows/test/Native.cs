@@ -31,6 +31,7 @@ public static class Native
 
     delegate bool WindowCallback(IntPtr window, IntPtr data);
     [DllImport("user32")] static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+    [DllImport("user32")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr window, out int process);
     [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, StringBuilder text, int size);
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr window);
@@ -111,6 +112,14 @@ public static class Native
     public static void TellNewTaskbar(IntPtr window)
     {
         Check(PostMessageW(window, RegisterWindowMessageW("TaskbarCreated"), IntPtr.Zero, IntPtr.Zero));
+    }
+
+    // The program that gets the keys.
+    public static int Foreground()
+    {
+        int process;
+        GetWindowThreadProcessId(GetForegroundWindow(), out process);
+        return process;
     }
 
     // 0x2000 is a normal program, 0x3000 one that runs as administrator.

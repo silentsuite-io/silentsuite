@@ -40,7 +40,10 @@ function Set-Notifications([bool] $On) {
     $settings = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/PushNotifications'
     if (-not (Test-Path $settings)) { New-Item $settings -Force | Out-Null }
     Set-ItemProperty $settings ToastEnabled ([int]$On) -Type DWord
+    "  Windows about the app before its service starts again: $(Get-Setting)"
     Get-Service 'WpnUserService_*' | Restart-Service -Force
+    # This one shows the notifications and would go on with the service that is gone. Windows starts it when needed.
+    Stop-Process -Name ShellExperienceHost -Force -ErrorAction Ignore
     Start-Sleep -Seconds 2
 }
 
