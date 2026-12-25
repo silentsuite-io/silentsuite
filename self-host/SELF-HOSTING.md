@@ -214,7 +214,8 @@ location / {
 ```
 
 If your proxy runs in Docker, use `silentsuite-server:3735` and
-`silentsuite-web:3000` instead.
+`silentsuite-web:3000` instead. If you connected it with `docker network connect`,
+connect it to the web app's network as well; its name ends in `_web`.
 
 Then open `https://sync.example.com/signup`. Every sign-up asks for the
 installation password the installer printed. It is saved as
