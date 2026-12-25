@@ -187,13 +187,19 @@ final class WindowState {
                     case .saved: continue
                     case .conflict: problem = .conflict
                     case .refused(let reason, _): problem = .refused(reason)
-                    case .waiting: unanswered = String(localized: "The server did not answer.")
+                    case .waiting:
+                        // It waits again, also if it was refused before, and what waits cannot be edited.
+                        problem = nil
+                        unanswered = String(localized: "The server did not answer.")
                     }
                 } catch CoreError.NotFound {
                     // Nothing is left to do for it, for example because a sync has sent it.
                     continue
                 } catch {
                     unanswered = message(for: error)
+                    // The error may have come after it was made to wait again.
+                    let now = try? await model.client.waitingChanges()
+                    if now?.first(where: { $0.changeId == change.changeId })?.state == .waiting { problem = nil }
                 }
             }
             // While the account is locked the core does not say what they are about.

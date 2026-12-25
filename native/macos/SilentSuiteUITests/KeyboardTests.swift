@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import XCTest
+
+/// Apple's own check for screen readers, and a walk with the Tab key, in every view and editor. The
+/// walk needs "Keyboard navigation" of System Settings, which native-macos.yml turns on: without it
+/// the Tab key only goes to text fields and lists.
+final class KeyboardTests: AppTestCase {
+    func testMainWindow() throws {
+        let app = launchDemo()
+        var problems: [String] = []
+        for (key, place) in [("1", "month"), ("2", "week"), ("3", "agenda")] {
+            app.typeKey(key, modifierFlags: .command)
+            XCTAssertTrue(event("Stand-up", in: app).waitForExistence(timeout: 5), app.debugDescription)
+            problems += try look(through: place, of: app)
+        }
+        app.typeKey("2", modifierFlags: [.command, .option])
+        XCTAssertTrue(text("Tax return", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        problems += try look(through: "tasks", of: app)
+        app.typeKey("3", modifierFlags: [.command, .option])
+        select("Ada Lovelace", in: app)
+        problems += try look(through: "contacts", of: app)
+        XCTAssertEqual(problems, [])
+    }
+
+    func testEditors() throws {
+        let app = launchDemo()
+        var problems: [String] = []
+        for (key, place) in [("1", "event editor"), ("2", "task editor"), ("3", "contact editor")] {
+            app.typeKey(key, modifierFlags: [.command, .option])
+            app.typeKey("n", modifierFlags: .command)
+            XCTAssertTrue(titleField(app).waitForExistence(timeout: 5), app.debugDescription)
+            problems += try look(through: place, of: app)
+            app.typeKey(.escape, modifierFlags: [])
+            XCTAssertTrue(titleField(app).waitForNonExistence(timeout: 5), app.debugDescription)
+        }
+        XCTAssertEqual(problems, [])
+    }
+
+    func testSignIn() throws {
+        let app = launchDemo()
+        signOut(app)
+        XCTAssertTrue(app.textFields["username"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(try look(through: "sign-in", of: app), [])
+    }
+
+    private func look(through place: String, of app: XCUIApplication) throws -> [String] {
+        var problems: [String] = []
+        // All of them at once, not only the first.
+        try app.performAccessibilityAudit { issue in
+            problems.append("\(place): \(issue.detailedDescription) \(issue.element?.description ?? "")")
+            return true
+        }
+        return problems + missedByTab(in: place, of: app)
+    }
+
+    private struct Control {
+        /// Where it is in the tree. The frame changes when the editor scrolls.
+        let path: [Int]
+        let kind: String
+        let text: String
+        let hasFocus: Bool
+    }
+
+    private func missedByTab(in place: String, of app: XCUIApplication) -> [String] {
+        let all = controls()
+        XCTAssertFalse(all.isEmpty, app.debugDescription)
+        var reached: Set<[Int]> = []
+        var way: [String] = []
+        var first: Set<[Int]>?
+        for _ in 0..<all.count + 10 {
+            app.typeKey(.tab, modifierFlags: [])
+            let focused = controls().filter(\.hasFocus)
+            let here = Set(focused.map(\.path))
+            if here.isEmpty { continue }
+            if here == first && reached.count > here.count { break }
+            first = first ?? here
+            reached.formUnion(here)
+            way += focused.map(\.text)
+        }
+        let missed = all.filter { !isReached($0, reached) }.map { "\(place): not reached: \($0.text)" }
+        return missed.isEmpty ? [] : missed + ["\(place): the way was: " + way.joined(separator: " → ")]
+    }
+
+    private func isReached(_ control: Control, _ reached: Set<[Int]>) -> Bool {
+        let path = control.path
+        return reached.contains { other in
+            // Itself, or a part of it, as the day in a date.
+            other.starts(with: path)
+                // The arrow keys go from one to the other.
+                || control.kind == "RadioButton" && other.dropLast() == path.dropLast()
+                // A field and its arrows are one control.
+                || control.kind != "Button" && path.starts(with: other)
+        }
+    }
+
+    /// What is on and should take the focus, in the sheet that is open or else in the window. Only
+    /// the description of the whole tree says what has the focus.
+    ///
+    /// Without the toolbar, which macOS leaves out of the Tab key's way: the menus have all of it. In a
+    /// list the arrow keys, Return and Space do what the controls in the rows do, except in the sidebar.
+    private func controls() -> [Control] {
+        let kinds: Set = ["Button", "CheckBox", "ComboBox", "DatePicker", "Link", "MenuButton", "Outline",
+                          "PopUpButton", "RadioButton", "SearchField", "SecureTextField", "Stepper", "Switch",
+                          "Table", "TextField", "TextView"]
+        let line = /^( +)(\w+)(?: \(Main\))?, 0x[0-9a-f]+, \{\{.*?\}\}(.*)$/
+        var path: [Int] = []
+        var around: [String] = []
+        var found: [Control] = []
+        var isInSheet = false
+        // Another object, because this one may answer with what it has seen before.
+        for text in XCUIApplication().debugDescription.split(separator: "\n") {
+            guard let match = text.wholeMatch(of: line) else { continue }
+            let level = match.1.count / 2 - 2
+            guard level >= 0, level <= path.count else { continue }
+            let index = level < path.count ? path[level] + 1 : 0
+            path = Array(path.prefix(level)) + [index]
+            let kind = String(match.2)
+            let isSidebar = kind == "Outline" && match.3.contains("label: 'Sidebar'")
+            around = Array(around.prefix(level)) + [isSidebar ? "Sidebar" : kind]
+            if kind == "Sheet" && !isInSheet {
+                isInSheet = true
+                found = []
+            }
+            let outside = around.dropLast()
+            guard kinds.contains(kind), !match.3.hasSuffix(", Disabled"), !match.3.contains("'_XCUI:"),
+                  around[0] == "Window", !isInSheet || outside.contains("Sheet"),
+                  outside.allSatisfy({ !["Toolbar", "Outline", "Table"].contains($0) }) else { continue }
+            found.append(Control(path: path, kind: kind, text: kind + match.3,
+                                 hasFocus: match.3.contains("Keyboard Focused")))
+        }
+        return found
+    }
+}

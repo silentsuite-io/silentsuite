@@ -69,6 +69,8 @@ jobs:
         run: |
           sw_vers
           xcodebuild -version
+          # "Keyboard navigation" of System Settings, for KeyboardTests.
+          defaults write -g AppleKeyboardUIMode -int 3
           node native/macos/test/run.mjs "$RUNNER_TEMP/test-ca" "$RUNNER_TEMP/server-venv/bin/python" \
             xcodebuild test -quiet -project native/macos/SilentSuite.xcodeproj -scheme SilentSuite \
             -destination 'platform=macOS,arch=arm64' \
