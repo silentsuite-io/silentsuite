@@ -218,8 +218,8 @@ function renderGestureHarness(
 ) {
   mocks.projectedSegment = projected
   const gestureEvent = event({
-    startDate: new Date(2026, 6, 13, 9, 0),
-    endDate: new Date(2026, 6, 13, 10, 0),
+    startDate: new Date(Date.UTC(2026, 6, 13, 9, 0)),
+    endDate: new Date(Date.UTC(2026, 6, 13, 10, 0)),
     ...overrides,
   })
   const rendered = render(<StrictMode><CalendarGrid events={[gestureEvent]} onEventClick={onEventClick} /></StrictMode>)
@@ -228,6 +228,7 @@ function renderGestureHarness(
   const grid = screen.getByTestId('time-grid')
   const dayColumn = screen.getByTestId('day-column')
   const calendarWrapper = screen.getByTestId('schedule-x').parentElement as HTMLElement
+  markEventElement(eventElement)
   vi.spyOn(eventElement, 'getBoundingClientRect').mockReturnValue(rect(0, 100, 200, 200))
   vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
   vi.spyOn(dayColumn, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
@@ -235,6 +236,12 @@ function renderGestureHarness(
   Object.defineProperty(grid, 'scrollHeight', { configurable: true, value: 1600 })
   Object.defineProperty(grid, 'scrollTop', { configurable: true, value: 0, writable: true })
   return { ...rendered, target, eventElement, grid }
+}
+
+/** Schedule-X puts the id it was given for an event on that event's element. */
+function markEventElement(element: HTMLElement, title = 'Overnight') {
+  const drawn = mocks.setEvents.mock.lastCall![0] as Array<{ id: string; title: string }>
+  element.dataset.eventId = drawn.find((entry) => entry.title.endsWith(title))!.id
 }
 
 describe('CalendarGrid timed-event integration', () => {
@@ -478,11 +485,12 @@ describe('CalendarGrid timed-event integration', () => {
     mocks.calendarState.updateEvent.mockClear()
     try {
       mocks.projectedSegment = false
-      const birthday = event({ startDate: new Date(2026, 6, 13, 9, 0), endDate: new Date(2026, 6, 13, 10, 0), calendarId: 'bday-1' })
+      const birthday = event({ startDate: new Date(Date.UTC(2026, 6, 13, 9, 0)), endDate: new Date(Date.UTC(2026, 6, 13, 10, 0)), calendarId: 'bday-1' })
       render(<StrictMode><CalendarGrid events={[birthday]} /></StrictMode>)
       const target = screen.getByTestId('projected-segment')
       const eventElement = screen.getByTestId('projected-event')
       const grid = screen.getByTestId('time-grid')
+      markEventElement(eventElement)
       vi.spyOn(eventElement, 'getBoundingClientRect').mockReturnValue(rect(0, 100, 200, 200))
       vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
       vi.spyOn(screen.getByTestId('day-column'), 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
@@ -542,7 +550,7 @@ describe('CalendarGrid timed-event integration', () => {
   ])('a %s date of a series opens in the editor as that date with its new times', (name, fromY, toY) => {
     const onEventClick = vi.fn()
     const { target } = renderGestureHarness(false, {
-      startDate: new Date(2026, 5, 3, 9, 0), endDate: new Date(2026, 5, 3, 10, 0), recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR',
+      startDate: new Date(Date.UTC(2026, 5, 3, 9, 0)), endDate: new Date(Date.UTC(2026, 5, 3, 10, 0)), recurrenceRule: 'FREQ=WEEKLY;BYDAY=MO,WE,FR',
     }, onEventClick)
     fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: fromY })
     fireEvent.mouseMove(target, { clientX: 25, clientY: toY })
@@ -551,23 +559,94 @@ describe('CalendarGrid timed-event integration', () => {
     expect(mocks.calendarState.updateEvent).not.toHaveBeenCalled()
     expect(mocks.calendarState.setSelectedEvent).toHaveBeenCalledWith('event-1')
     expect(onEventClick).toHaveBeenCalledTimes(1)
-    expect(onEventClick.mock.calls[0]![0]).toMatchObject({ masterEventId: 'event-1', instanceDate: new Date(2026, 6, 13, 9, 0) })
+    expect(onEventClick.mock.calls[0]![0]).toMatchObject({ masterEventId: 'event-1', instanceDate: new Date(Date.UTC(2026, 6, 13, 9, 0)) })
     const { startDate, endDate } = onEventClick.mock.calls[0]![0].dropped
     if (name === 'dragged') {
-      expect(startDate.getTime()).toBeGreaterThan(new Date(2026, 6, 13, 9, 0).getTime())
+      expect(startDate.getTime()).toBeGreaterThan(new Date(Date.UTC(2026, 6, 13, 9, 0)).getTime())
       expect(endDate.getTime() - startDate.getTime()).toBe(60 * 60 * 1000)
     } else {
       expect(startDate).toBeUndefined()
-      expect(endDate.getTime()).toBeGreaterThan(new Date(2026, 6, 13, 10, 0).getTime())
+      expect(endDate.getTime()).toBeGreaterThan(new Date(Date.UTC(2026, 6, 13, 10, 0)).getTime())
     }
+  })
+
+  describe('the grabbed event is the one that changes', () => {
+    const utc = (hour: number, minute = 0) => new Date(Date.UTC(2026, 6, 13, hour, minute))
+    const previousTZ = process.env.TZ
+    afterEach(() => {
+      if (previousTZ === undefined) delete process.env.TZ
+      else process.env.TZ = previousTZ
+    })
+
+    /** Draws a one-hour event 'Neighbour' beside the grabbed one; the grid is in UTC, 100 px an hour from 07:00. */
+    function grab(start: Date, end: Date, neighbour: Date, neighbourEnd: Date) {
+      mocks.projectedSegment = false
+      render(<StrictMode><CalendarGrid events={[
+        event({ id: 'grabbed', title: 'Grabbed', startDate: start, endDate: end }),
+        event({ id: 'neighbour', title: 'Neighbour', startDate: neighbour, endDate: neighbourEnd }),
+      ]} /></StrictMode>)
+      const element = screen.getByTestId('projected-event')
+      const grid = screen.getByTestId('time-grid')
+      markEventElement(element, 'Grabbed')
+      const y = (date: Date) => (date.getTime() - utc(7).getTime()) / 36_000
+      vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(rect(0, y(start), 200, y(end) - y(start)))
+      for (const box of [grid, screen.getByTestId('day-column'), screen.getByTestId('schedule-x').parentElement as HTMLElement]) {
+        vi.spyOn(box, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
+      }
+      Object.defineProperty(grid, 'scrollHeight', { configurable: true, value: 1600 })
+      return { target: screen.getByTestId('projected-segment'), y }
+    }
+
+    it.each(['UTC', 'Europe/Berlin', 'America/New_York'])('calendar in UTC, device in %s', (zone) => {
+      process.env.TZ = zone
+      const { target, y } = grab(utc(11), utc(12), utc(10), utc(11))
+      fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: y(utc(11, 6)) })
+      fireEvent.mouseMove(target, { clientX: 20, clientY: y(utc(13, 6)) })
+      fireEvent.mouseUp(target, { clientX: 20, clientY: y(utc(13, 6)) })
+      expect(mocks.calendarState.updateEvent.mock.calls).toEqual([['grabbed', { startDate: utc(13), endDate: utc(14) }]])
+    })
+
+    it('a long event beside a shorter one', () => {
+      const { target, y } = grab(utc(9), utc(13), utc(10, 30), utc(11, 30))
+      fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: y(utc(11)) })
+      fireEvent.mouseMove(target, { clientX: 20, clientY: y(utc(14)) })
+      fireEvent.mouseUp(target, { clientX: 20, clientY: y(utc(14)) })
+      expect(mocks.calendarState.updateEvent.mock.calls.map(([id]) => id)).toEqual(['grabbed'])
+    })
+
+    it('by touch, too', () => {
+      vi.useFakeTimers()
+      try {
+        process.env.TZ = 'Europe/Berlin'
+        const { target, y } = grab(utc(11), utc(12), utc(10), utc(11))
+        fireEvent.touchStart(target, { touches: [{ clientX: 20, clientY: y(utc(11, 6)), target }] })
+        act(() => vi.advanceTimersByTime(500))
+        const end = { clientX: 20, clientY: y(utc(13, 6)), target }
+        fireEvent.touchMove(target, { touches: [end] })
+        fireEvent.touchEnd(target, { changedTouches: [end] })
+        expect(mocks.calendarState.updateEvent.mock.calls.map(([id]) => id)).toEqual(['grabbed'])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('resized with the calendar in another zone than the device', () => {
+      process.env.TZ = 'Europe/Berlin'
+      const { target, y } = grab(utc(11), utc(12), utc(10), utc(11))
+      fireEvent.mouseDown(target, { button: 0, clientX: 20, clientY: y(utc(12)) - 2 })
+      fireEvent.mouseMove(target, { clientX: 20, clientY: y(utc(11, 30)) })
+      fireEvent.mouseUp(target, { clientX: 20, clientY: y(utc(11, 30)) })
+      expect(mocks.calendarState.updateEvent.mock.calls).toEqual([['grabbed', { endDate: utc(11, 30) }]])
+    })
   })
 
   it('#1097: a zero-length event (no DTEND) can be dragged and keeps its zero length', () => {
     mocks.projectedSegment = false
-    const zero = event({ startDate: new Date(2026, 6, 13, 9, 0), endDate: new Date(2026, 6, 13, 9, 0) })
+    const zero = event({ startDate: new Date(Date.UTC(2026, 6, 13, 9, 0)), endDate: new Date(Date.UTC(2026, 6, 13, 9, 0)) })
     const { container } = render(<StrictMode><CalendarGrid events={[zero]} /></StrictMode>)
     const target = screen.getByTestId('projected-segment')
     const grid = screen.getByTestId('time-grid')
+    markEventElement(screen.getByTestId('projected-event'))
     vi.spyOn(screen.getByTestId('projected-event'), 'getBoundingClientRect').mockReturnValue(rect(0, 200, 200, 50))
     vi.spyOn(grid, 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
     vi.spyOn(screen.getByTestId('day-column'), 'getBoundingClientRect').mockReturnValue(rect(0, 0, 200, 1600))
