@@ -2091,6 +2091,8 @@ class WebAppActivityRuntimeTest {
         if (refusedByAWebViewWithoutSettingsChannel()) return
         val account = addHostedAccount("channel-schema")
         val sibling = addHostedAccount("channel-sibling")
+        for (row in listOf(account, sibling)) assertEquals(SystemSyncPolicy.Result.APPLIED, SystemSyncPolicy(context)
+            .setMode(row, identity(row).creationId, SystemSyncPolicy.Type.CALENDAR, SystemSyncPolicy.Mode.BOTH))
         launch(account).use { scenario ->
             awaitPage(scenario, START_TITLE)
             assertEquals("unavailable", settingsCommand(scenario, "readPresentation").getString("error"))
@@ -2183,7 +2185,10 @@ class WebAppActivityRuntimeTest {
             await("the WebView reports the new same-document route") {
                 url(scenario)?.takeIf { it == "$ORIGIN/calendar/" }
             }
-            assertFalse(settingsCommand(scenario, "readPresentation").getJSONObject("result").getBoolean("calendar"))
+            val presentation = settingsCommand(scenario, "readPresentation").getJSONObject("result")
+            assertFalse(presentation.getBoolean("calendar"))
+            assertFalse("contacts use the phone's app by default", presentation.getBoolean("contacts"))
+            assertTrue("tasks stay here without a task app", presentation.getBoolean("tasks"))
             assertEquals("unavailable", settingsCommand(scenario, "syncSystemType", """{"type":"contacts"}""").getString("error"))
             assertEquals("unavailable", settingsCommand(scenario, "openSystemApp", """{"type":"tasks"}""").getString("error"))
             withHomeFixture(load = {

@@ -109,10 +109,10 @@ For a self-hosted server, tap **Own server or classic app** instead. Then tap **
 
 If you see **Welcome to SilentSuite**, choose where to view and edit your data on this phone.
 
-- **Use the recommended setup** syncs calendars and contacts with your phone's apps.
-  Tasks and notes stay in SilentSuite. A few screens explain each one. Then
-  grant the requested permissions. Other apps with permission can also read
-  these copies.
+- **Use the recommended setup** syncs calendars, contacts and tasks with your phone's apps.
+  Notes stay in SilentSuite, and so do tasks until [a task app](#choosing-a-task-app)
+  can use them. A few screens explain each one. Then grant the requested
+  permissions. Other apps with permission can also read these copies.
 - **Choose yourself** asks separately for contacts, calendar and tasks. Pick
   **SilentSuite** each time to keep everything in SilentSuite on this phone.
   You can still sync across devices without granting calendar or contacts access.
@@ -172,7 +172,9 @@ Tap the sync icon at the top right or pull down at the top of a page to
 refresh the app and request a sync for all enabled Android integrations.
 
 Choose how each of Calendar, Tasks, and Contacts works in **Android settings**
-under **System sync**.
+under **System sync**. **Only sync to Android** is the default, also after an update
+if you never chose something else. Tasks still open in SilentSuite until a task app
+is installed and allowed.
 
 - **In this app and sync to Android** shows your items in SilentSuite and syncs to your Android apps.
   If you don’t see this choice, turn on **Show advanced sync option (app + Android)**.
