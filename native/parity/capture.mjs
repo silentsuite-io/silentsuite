@@ -60,7 +60,10 @@ async function openPage({ width, height, scale }) {
   })
   const page = await context.newPage()
   page.setDefaultTimeout(15000)
-  page.on('pageerror', error => console.log(`page error at ${page.url()}: ${error.message}`))
+  page.on('pageerror', error => {
+    // The app asks for the service worker that is blocked here.
+    if (!error.message.includes("reading 'waiting'")) console.log(`page error at ${page.url()}: ${error.message}`)
+  })
   return page
 }
 
@@ -126,9 +129,10 @@ async function capture(page, states, size) {
     if (only && !only.test(state.name)) continue
     try {
       await page.mouse.move(0, 0)
-      await page.goto(WEB_ORIGIN + state.path)
+      if (state.path) await page.goto(WEB_ORIGIN + state.path)
       await settle(page)
       await state.open?.(page)
+      if (!state.pointer) await page.mouse.move(0, 0)
       await settle(page)
       await shoot(page, state, size, state.name, size.height)
       if (state.whole && size.scale === 1) {
@@ -149,13 +153,13 @@ async function capture(page, states, size) {
 async function signIn(page) {
   await page.goto(`${WEB_ORIGIN}/login`)
   await settle(page)
+  // Most users have closed the first steps. One picture shows them.
+  await page.evaluate(() => localStorage.setItem('silentsuite-onboarding-checklist', '{"dismissed":true}'))
   await page.getByLabel('Email address').fill(USER)
   await page.getByLabel('Password', { exact: true }).fill(password)
   await page.getByRole('button', { name: 'Log in', exact: true }).click()
   await page.waitForURL('**/calendar', { timeout: 60000 })
   await settle(page)
-  // Most users have closed the first steps. One picture shows them.
-  await page.evaluate(() => localStorage.setItem('silentsuite-onboarding-checklist', '{"dismissed":true}'))
 }
 
 async function round(states, size, isSignedIn = true) {

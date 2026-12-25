@@ -25,7 +25,8 @@ export function measure() {
       return values.every(value => value === values[0]) ? values[0] : values.join(' | ')
     }
     const style = {
-      font: css.fontFamily.split(',')[0].replaceAll('"', ''), size: css.fontSize, weight: css.fontWeight,
+      // The build names its own copy of Inter interLatin and interLatinExt.
+      font: css.fontFamily.split(',')[0].replaceAll('"', '').replace(/^interLatin\w*/, 'Inter'), size: css.fontSize, weight: css.fontWeight,
       lineHeight: css.lineHeight, letterSpacing: css.letterSpacing, color: css.color, background: css.backgroundColor,
       padding: each(side => `padding${side}`),
       border: each(side => `border${side}Width`) === '0px' ? 'none'

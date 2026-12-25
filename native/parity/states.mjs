@@ -1,6 +1,6 @@
 // What the reference pictures show. Each entry starts from a freshly loaded `path`; `open` brings the
 // page into the state, `after` undoes what the browser would remember. With `whole`, there is a second
-// picture `<state>-full` in a window as tall as the content.
+// picture `<state>-full` in a window as tall as the content. The pointer stays only for `pointer`.
 
 const button = (root, name, exact = true) => root.getByRole('button', { name, exact })
 const dialog = page => page.getByRole('dialog').last()
@@ -11,7 +11,6 @@ const task = (page, title) => main(page).locator('div.group', { hasText: title }
 const contact = (page, name) => main(page).getByRole('button', { name: new RegExp(`^(?!Add|Remove).*${name}`) }).first()
 const note = (page, title) => main(page).getByRole('list').getByRole('button', { name: title }).first()
 const month = page => button(page, 'Month').click()
-const rest = page => page.mouse.move(0, 0)
 
 async function openEvent(page, title) {
   await event(page, title).click()
@@ -72,20 +71,30 @@ export const empty = [
 ]
 
 const settings = [
-  ['account', 'Account'], ['language', 'Language (shown in the desktop build only)'], ['security', 'Security'],
+  ['language', 'Language (shown in the desktop build only)'], ['security', 'Security'],
   ['sharing', 'Sharing'], ['external-sharing', 'External sharing, the second tab of Sharing'], ['import', 'Import'],
   ['export', 'Export'], ['mobile', 'Mobile app'], ['desktop', 'Desktop bridge'], ['experimental', 'Experimental'],
   ['report', 'Report a problem'],
 ].map(([page, what]) => ({ name: `settings-${page}`, path: `/settings/${page}`, what: `Settings, ${what}`, whole: true }))
 
 export const signedIn = [
+  // Right after signing in: with the user's own server, the web app forgets the address on a reload.
+  { name: 'shell-account-menu', what: 'Account menu', open: page => button(page, 'User menu').click(),
+    after: page => page.keyboard.press('Escape') },
+  { name: 'settings-account', what: 'Settings, Account', whole: true,
+    open: async page => {
+      await button(page, 'User menu').click()
+      await page.getByRole('menuitem', { name: 'Account settings' }).click()
+      await page.getByRole('heading', { name: 'Profile' }).waitFor()
+    } },
+
   // Calendar
   { name: 'calendar-week', path: '/calendar', what: 'Week' },
   { name: 'calendar-month', path: '/calendar', what: 'Month', open: month },
   { name: 'calendar-week-previous', path: '/calendar', what: 'Another week, with an event over midnight',
     open: page => button(main(page), 'Previous').locator('visible=true').click() },
-  { name: 'calendar-hover-event', path: '/calendar', what: 'Pointer on an event', open: page => event(page, 'Planning').hover() },
-  { name: 'calendar-hover-button', path: '/calendar', what: 'Pointer on New event', open: page => button(page, 'New event').locator('visible=true').hover() },
+  { name: 'calendar-hover-event', pointer: true, path: '/calendar', what: 'Pointer on an event', open: page => event(page, 'Planning').hover() },
+  { name: 'calendar-hover-button', pointer: true, path: '/calendar', what: 'Pointer on New event', open: page => button(page, 'New event').locator('visible=true').hover() },
   { name: 'calendar-focus-today', path: '/calendar', what: 'Keyboard focus on Today',
     open: page => focusByKey(page, button(main(page), 'Today').locator('visible=true')) },
   { name: 'calendar-new', path: '/calendar', what: 'New event, as it opens', whole: true,
@@ -152,14 +161,14 @@ export const signedIn = [
     open: async page => { await button(page, 'Add calendar').click(); await page.getByPlaceholder('Calendar name').fill('Sport') },
     after: page => page.getByPlaceholder('Calendar name').press('Escape') },
   { name: 'calendar-hidden', path: '/calendar', what: 'A hidden calendar',
-    open: async page => { await button(page, 'Hide Work').click(); await rest(page) },
+    open: async page => { await button(page, 'Hide Work').click() },
     after: page => button(page, 'Show Work').click() },
   { name: 'calendar-search', path: '/calendar', what: 'Search with results', open: search('Search events', 'l') },
   { name: 'calendar-search-none', path: '/calendar', what: 'Search without results', open: search('Search events', 'xyz') },
 
   // Tasks
   { name: 'tasks-list', path: '/tasks', what: 'Tasks' },
-  { name: 'tasks-hover', path: '/tasks', what: 'Pointer on a task', open: page => task(page, 'Tax return').hover() },
+  { name: 'tasks-hover', pointer: true, path: '/tasks', what: 'Pointer on a task', open: page => task(page, 'Tax return').hover() },
   { name: 'tasks-focus', path: '/tasks', what: 'Keyboard focus on a check box',
     open: page => focusByKey(page, button(task(page, 'Tax return'), 'Mark complete')) },
   { name: 'tasks-quick-add', path: '/tasks', what: 'Quick add, typed, with the menu for the due date',
@@ -181,7 +190,7 @@ export const signedIn = [
       await page.getByRole('menuitem', { name: 'Choose date…' }).click()
     } },
   { name: 'tasks-open', path: '/tasks', what: 'A task opened in the list',
-    open: async page => { await task(page, 'Tax return').getByText('Tax return').click(); await rest(page) } },
+    open: async page => { await task(page, 'Tax return').getByText('Tax return').click() } },
   { name: 'tasks-priority', path: '/tasks', what: 'Menu for the priority',
     open: async page => {
       await task(page, 'Tax return').getByText('Tax return').click()
@@ -199,7 +208,6 @@ export const signedIn = [
     open: async page => {
       await button(main(page), /^Completed/).click()
       await button(main(page), /^Cancelled/).click()
-      await rest(page)
     },
     after: async page => {
       await button(main(page), /^Completed/).click()
@@ -210,7 +218,7 @@ export const signedIn = [
 
   // Contacts
   { name: 'contacts-list', path: '/contacts', what: 'Contacts, none selected' },
-  { name: 'contacts-hover', path: '/contacts', what: 'Pointer on a contact', open: page => contact(page, 'Grace').hover() },
+  { name: 'contacts-hover', pointer: true, path: '/contacts', what: 'Pointer on a contact', open: page => contact(page, 'Grace').hover() },
   { name: 'contacts-favorites', path: '/contacts', what: 'Favorites', open: page => button(main(page), 'Favorites').click() },
   { name: 'contacts-detail', path: '/contacts', what: 'A contact with a photo', whole: true, open: page => contact(page, 'Ada').click() },
   { name: 'contacts-detail-short', path: '/contacts', what: 'A contact without a photo', open: page => contact(page, 'Zoë').click() },
@@ -232,22 +240,19 @@ export const signedIn = [
 
   // Notes
   { name: 'notes-list', path: '/notes', what: 'Notes, none open' },
-  { name: 'notes-hover', path: '/notes', what: 'Pointer on a note', open: page => note(page, 'Grießnockerl').hover() },
+  { name: 'notes-hover', pointer: true, path: '/notes', what: 'Pointer on a note', open: page => note(page, 'Grießnockerl').hover() },
   { name: 'notes-editor', path: '/notes', what: 'A note in the editor', whole: true,
-    open: async page => { await openNote(page, 'Lisbon in December'); await rest(page) } },
+    open: async page => { await openNote(page, 'Lisbon in December') } },
   { name: 'notes-preview', path: '/notes', what: 'The same note as formatted text', whole: true,
     open: async page => {
       await openNote(page, 'Lisbon in December')
       await button(main(page), 'Preview').click()
       await page.getByTestId('note-preview').getByRole('table').waitFor()
-      await rest(page)
     } },
   { name: 'notes-empty-note', path: '/notes', what: 'A note without text', open: page => openNote(page, 'Empty page') },
   { name: 'notes-long-title', path: '/notes', what: 'A note with a long title', open: page => openNote(page, 'A long title') },
   { name: 'notes-new-menu', path: '/notes', what: 'Choose the notebook for a new note',
     open: page => main(page).getByRole('button', { name: /^Choose the notebook for a new note/ }).locator('visible=true').click() },
-  { name: 'notes-filter', path: '/notes', what: 'Choose the notebooks to show',
-    open: page => main(page).getByRole('button', { name: /^Show notes from/ }).click() },
   { name: 'notes-notebook', path: '/notes', what: 'Only the notes of one notebook',
     open: page => sidebar(page).getByRole('button', { name: /^Work/ }).click() },
   { name: 'notes-actions', path: '/notes', what: 'Menu of a note',
@@ -277,26 +282,25 @@ export const signedIn = [
     open: page => main(page).getByRole('button', { name: /Team holidays/ }).click() },
 
   // Around the pages
-  { name: 'shell-account-menu', path: '/calendar', what: 'Account menu', open: page => button(page, 'User menu').click() },
   { name: 'shell-theme-menu', path: '/calendar', what: 'Menu for light and dark', open: page => button(page, 'Toggle theme').click() },
-  { name: 'shell-sync', path: '/calendar', what: 'Pointer on the sync state', open: page => button(page, 'Sync now').hover() },
-  { name: 'shell-hover-navigation', path: '/calendar', what: 'Pointer on a page in the sidebar',
+  { name: 'shell-sync', pointer: true, path: '/calendar', what: 'Pointer on the sync state', open: page => button(page, 'Sync now').hover() },
+  { name: 'shell-hover-navigation', pointer: true, path: '/calendar', what: 'Pointer on a page in the sidebar',
     open: page => sidebar(page).getByRole('link', { name: 'Contacts' }).hover() },
   { name: 'shell-focus-navigation', path: '/calendar', what: 'Keyboard focus on a page in the sidebar',
     open: page => focusByKey(page, sidebar(page).getByRole('link', { name: 'Contacts' })) },
   ...['calendar', 'tasks', 'contacts', 'notes'].map(page => ({
     name: `shell-collapsed-${page}`, path: `/${page}`, what: `Sidebar collapsed, ${page}`,
-    open: async page => { await button(page, 'Collapse sidebar').click(); await rest(page); await page.waitForTimeout(400) },
+    open: async page => { await button(page, 'Collapse sidebar').click(); await page.waitForTimeout(400) },
     after: page => button(page, 'Expand sidebar').click(),
   })),
-  { name: 'shell-collapsed-hover', path: '/calendar', what: 'Sidebar collapsed, pointer on a page',
+  { name: 'shell-collapsed-hover', pointer: true, path: '/calendar', what: 'Sidebar collapsed, pointer on a page',
     open: async page => {
       await button(page, 'Collapse sidebar').click()
       await page.waitForTimeout(400)
       await sidebar(page).getByRole('link', { name: 'Contacts' }).hover()
     },
     after: page => button(page, 'Expand sidebar').click() },
-  { name: 'shell-get-started', path: '/calendar', what: 'First steps in the sidebar, until the user closes them',
+  { name: 'shell-get-started', path: '/calendar', what: 'First steps in the sidebar, until the user closes them', whole: true,
     open: async page => {
       await page.evaluate(() => localStorage.removeItem('silentsuite-onboarding-checklist'))
       await page.reload()
@@ -304,7 +308,10 @@ export const signedIn = [
     },
     after: page => button(page, 'Dismiss checklist').click() },
 
-  // What the user can turn on under Experimental. These stay on, so they come last.
+  // On a server of the user's own, every account has this page.
+  { name: 'admin-page', path: '/admin', what: 'Admin', whole: true },
+
+  // What the user can turn on under Experimental. Tasks beside the week stay on, so they come last.
   { name: 'experimental-agenda', path: '/settings/experimental', what: 'A view of the user as an agenda',
     open: async page => {
       await page.getByLabel('Custom calendar views').check()
@@ -312,18 +319,19 @@ export const signedIn = [
       await page.getByLabel('Number of days').fill('14')
       await button(page, 'Add view').click()
       await sidebar(page).getByRole('link', { name: 'Calendar' }).click()
-      await main(page).getByLabel('Custom calendar views').locator('visible=true').selectOption('Two weeks')
+      await main(page).getByRole('combobox', { name: 'Custom calendar views' }).locator('visible=true').selectOption({ label: 'Two weeks' })
     } },
+  { name: 'experimental-views', path: '/settings/experimental', what: 'Settings for the views of the user', whole: true,
+    after: page => page.getByLabel('Custom calendar views').uncheck() },
   { name: 'experimental-planning', path: '/settings/experimental', what: 'Tasks beside the week',
     open: async page => {
       await page.locator('#enable-planning').check()
       await sidebar(page).getByRole('link', { name: 'Calendar' }).click()
       await button(page, 'Show tasks sidebar').click()
-      await rest(page)
     } },
   { name: 'experimental-planning-place', path: '/calendar', what: 'Place a task in the week',
     open: page => button(page, /^Place Send the offer/).click() },
   { name: 'experimental-planning-closed', path: '/calendar', what: 'The tasks beside the week closed',
-    open: async page => { await button(page, 'Hide tasks sidebar').click(); await rest(page) } },
-  { name: 'experimental-settings', path: '/settings/experimental', what: 'Experimental with some turned on', whole: true },
+    open: page => button(page, 'Hide tasks sidebar').click() },
+  { name: 'experimental-planning-settings', path: '/settings/experimental', what: 'Settings for the tasks beside the week', whole: true },
 ]
