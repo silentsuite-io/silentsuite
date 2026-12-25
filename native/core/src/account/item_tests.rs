@@ -233,7 +233,10 @@ fn what_is_not_text_is_shown_and_not_changed() {
     let opened = shown(&account, broken);
     assert!(!details(&account, &opened.id).unwrap().can_write);
     let found = tasks(&account, "ken");
-    assert_eq!((found[0].title.as_str(), found[0].can_write), (broken, false));
+    assert_eq!(
+        (found[0].title.as_str(), found[0].can_write),
+        (broken, false)
+    );
 }
 
 #[test]

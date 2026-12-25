@@ -194,12 +194,32 @@ fn a_late_one_rings_for_an_hour_or_while_it_is_ahead() {
         (event(&timed, fixed), at(10, 59), at(11, 0)),
         (event(&start, before), at(9, 59), at(10, 0)),
         // No occurrence of a series, but the hour.
-        (event(&format!("{timed}\r\nRRULE:FREQ=DAILY"), fixed), at(9, 0), at(9, 1)),
-        (event(&on("20260602"), "TRIGGER:PT0S"), at(23, 59), at(24, 0)),
+        (
+            event(&format!("{timed}\r\nRRULE:FREQ=DAILY"), fixed),
+            at(9, 0),
+            at(9, 1),
+        ),
+        (
+            event(&on("20260602"), "TRIGGER:PT0S"),
+            at(23, 59),
+            at(24, 0),
+        ),
         (task_with(&start, before), at(9, 59), at(10, 0)),
-        (task_with(&format!("{start}\r\nDURATION:PT3H"), before), at(12, 59), at(13, 0)),
-        (task_with(&format!("DUE;{berlin}:20260602T100000"), end), at(9, 59), at(10, 0)),
-        (task_with("DUE;VALUE=DATE:20260602", "TRIGGER;RELATED=END:PT0S"), at(23, 59), at(24, 0)),
+        (
+            task_with(&format!("{start}\r\nDURATION:PT3H"), before),
+            at(12, 59),
+            at(13, 0),
+        ),
+        (
+            task_with(&format!("DUE;{berlin}:20260602T100000"), end),
+            at(9, 59),
+            at(10, 0),
+        ),
+        (
+            task_with("DUE;VALUE=DATE:20260602", "TRIGGER;RELATED=END:PT0S"),
+            at(23, 59),
+            at(24, 0),
+        ),
         (
             task_with(&format!("{start}\r\nDUE;VALUE=DATE:20260603"), before),
             at(47, 59),
@@ -216,11 +236,19 @@ fn a_late_one_rings_for_an_hour_or_while_it_is_ahead() {
 #[test]
 fn a_reminder_says_when_its_event_is() {
     let day = |day: i32| TaskDate::Day {
-        on: CivilDate { year: 2026, month: 6, day },
+        on: CivilDate {
+            year: 2026,
+            month: 6,
+            day,
+        },
     };
     let time = |hour: i32| TaskDate::Timed {
         at: CivilDateTime {
-            date: CivilDate { year: 2026, month: 6, day: 2 },
+            date: CivilDate {
+                year: 2026,
+                month: 6,
+                day: 2,
+            },
             hour,
             minute: 0,
             second: 0,
@@ -235,10 +263,19 @@ fn a_reminder_says_when_its_event_is() {
         (event_with(start, fixed), Some(time(10))),
         (event_with(&daily, "TRIGGER:-PT15M"), Some(time(10))),
         (event_with(&daily, fixed), None),
-        (event_with("DTSTART;VALUE=DATE:20260603", fixed), Some(day(3))),
+        (
+            event_with("DTSTART;VALUE=DATE:20260603", fixed),
+            Some(day(3)),
+        ),
         (task_with(start, fixed), Some(time(10))),
-        (task_with(&format!("{start}\r\nDUE:20260602T100000Z"), fixed), Some(time(12))),
-        (task_with(&format!("{start}\r\nDUE;VALUE=DATE:20260604"), fixed), Some(day(4))),
+        (
+            task_with(&format!("{start}\r\nDUE:20260602T100000Z"), fixed),
+            Some(time(12)),
+        ),
+        (
+            task_with(&format!("{start}\r\nDUE;VALUE=DATE:20260604"), fixed),
+            Some(day(4)),
+        ),
         (task_with("X-A:b", fixed), None),
     ] {
         let due = due(content.clone(), at(9, 0), at(9, 45));
@@ -255,10 +292,16 @@ fn a_reminder_opens_the_occurrence_it_is_about() {
         let mut account = device.start_offline();
         assert_eq!(take(&mut account, at(9, 0)), nothing());
         let due = take_in_zone(&mut account, at(9, 45), &berlin());
-        let [Reminder { target: ReminderTarget::ForEvent { occurrence_id }, .. }] = &due[..] else {
+        let [Reminder {
+            target: ReminderTarget::ForEvent { occurrence_id },
+            ..
+        }] = &due[..]
+        else {
             panic!("expected one event");
         };
-        let shown = lock(&account.view).event_details(occurrence_id, &berlin()).unwrap();
+        let shown = lock(&account.view)
+            .event_details(occurrence_id, &berlin())
+            .unwrap();
         let EventSpan::Timed { start, .. } = shown.draft.span else {
             panic!("expected a time");
         };
@@ -291,7 +334,11 @@ fn on_the_way_to_another_zone_nothing_is_skipped() {
     assert_eq!(count(&mut account, at(23, 30), &berlin()), 0);
     // It is 0:40 there.
     let due = take_in_zone(&mut account, at(23, 40), &helsinki);
-    let on = CivilDate { year: 2026, month: 6, day: 3 };
+    let on = CivilDate {
+        year: 2026,
+        month: 6,
+        day: 3,
+    };
     assert_eq!(due.len(), 1);
     assert_eq!(due[0].when, Some(TaskDate::Day { on }));
 }
@@ -338,7 +385,9 @@ fn a_locked_account_rings_when_it_is_open_again() {
 
 #[test]
 fn after_the_session_ended_it_rings_on_and_a_sign_in_loses_nothing() {
-    let early = lunch().replace("Lunch", "Early").replace("-PT15M", "-PT30M");
+    let early = lunch()
+        .replace("Lunch", "Early")
+        .replace("-PT15M", "-PT30M");
     let device = device(&[lunch(), early]);
     device.line.loses.set(Loses::Nothing);
     let mut account = device.start();
@@ -363,7 +412,10 @@ fn signing_out_forgets_when_it_looked() {
     assert_eq!(take(&mut account, at(9, 0)), nothing());
     account.sign_out(false).unwrap();
     assert_eq!(take(&mut account, at(9, 46)), nothing());
-    assert_eq!(account.take_due_reminders("UTC"), Err(CoreError::NotSignedIn));
+    assert_eq!(
+        account.take_due_reminders("UTC"),
+        Err(CoreError::NotSignedIn)
+    );
     device.line.loses.set(Loses::Nothing);
     assert_eq!(sign_in(&mut account, true), Ok(SignInStep::Done));
     assert_eq!(sync(&mut account), SyncPhase::Idle);
@@ -382,7 +434,10 @@ fn an_event_whose_deletion_waits_does_not_ring() {
         .unwrap()
         .clone();
     let id = format!("{}/{uid}", device.calendar);
-    let revision = lock(&account.view).event_details(&id, &berlin()).unwrap().revision;
+    let revision = lock(&account.view)
+        .event_details(&id, &berlin())
+        .unwrap()
+        .revision;
     let deleted = account.delete_event(&id, &revision, EditScope::AllOccurrences, None);
     assert!(matches!(deleted, Ok(SaveResult::Waiting { .. })));
     assert_eq!(take(&mut account, at(9, 45)), nothing());

@@ -57,9 +57,7 @@ impl Alarm {
         };
         let (value, related) = (parameter("VALUE"), parameter("RELATED"));
         let is_one_of = |value: &Option<String>, known: [&str; 2]| {
-            value
-                .as_deref()
-                .is_none_or(|value| known.contains(&value))
+            value.as_deref().is_none_or(|value| known.contains(&value))
         };
         if is_task
             && !(is_one_of(&value, ["DATE-TIME", "DURATION"])
@@ -178,7 +176,8 @@ impl Event {
             }
         }
         let has_length = event.duration.as_deref();
-        let has_length = has_length.is_some_and(|text| Duration::read(text, event.all_day).is_some());
+        let has_length =
+            has_length.is_some_and(|text| Duration::read(text, event.all_day).is_some());
         let has_end = event.end.is_some() || has_length;
         alarms.retain(|alarm| match alarm {
             Alarm::At(_) => true,

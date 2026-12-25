@@ -92,7 +92,11 @@ fn only_alarms_that_can_be_read_ring() {
         ("TRIGGER:-P1W", Some(start - 7 * 24 * 60 * minute), true),
         ("TRIGGER;RELATED=END:PT5M", Some(end + 5 * minute), true),
         ("TRIGGER;RELATED=\"END\":PT5M", Some(end + 5 * minute), true),
-        ("TRIGGER;VALUE=DATE-TIME:20260301T000000Z", Some(1_772_323_200_000), true),
+        (
+            "TRIGGER;VALUE=DATE-TIME:20260301T000000Z",
+            Some(1_772_323_200_000),
+            true,
+        ),
         // The web app is stricter with tasks.
         ("TRIGGER;RELATED=X:PT0S", Some(start), false),
         ("TRIGGER;VALUE=X:PT0S", Some(start), false),
@@ -111,7 +115,11 @@ fn only_alarms_that_can_be_read_ring() {
             let expected: Vec<i64> = in_event.filter(|_| rings).into_iter().collect();
             let far = 30 * 24 * 60 * minute;
             let utc = TimeZone::UTC;
-            assert_eq!(times(&text, start - far, start + far, &utc), expected, "{kind} {alarm}");
+            assert_eq!(
+                times(&text, start - far, start + far, &utc),
+                expected,
+                "{kind} {alarm}"
+            );
             let silent = text.replace(shown, "ACTION:EMAIL\r\n");
             assert_eq!(times(&silent, start - far, start + far, &utc), [0; 0]);
         }
@@ -120,16 +128,18 @@ fn only_alarms_that_can_be_read_ring() {
 
 #[test]
 fn a_zone_nobody_knows_leaves_only_alarms_at_a_fixed_time() {
-    let alarm = |trigger: &str| {
-        format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\n{trigger}\r\nEND:VALARM\r\n")
-    };
+    let alarm =
+        |trigger: &str| format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\n{trigger}\r\nEND:VALARM\r\n");
     let alarms = alarm("TRIGGER:PT0S") + &alarm("TRIGGER;VALUE=DATE-TIME:20260307T080000Z");
     let start = "DTSTART;TZID=Nowhere:20260307T090000";
     let fixed = 1_772_870_400_000;
     for kind in ["VEVENT", "VTODO"] {
         let text = format!("BEGIN:{kind}\r\nUID:1\r\n{start}\r\n{alarms}END:{kind}");
         let day = 24 * 60 * 60 * 1000;
-        assert_eq!(times(&text, fixed - day, fixed + day, &TimeZone::UTC), [fixed]);
+        assert_eq!(
+            times(&text, fixed - day, fixed + day, &TimeZone::UTC),
+            [fixed]
+        );
     }
 }
 

@@ -33,7 +33,7 @@ pub(super) fn shown(account: &RealAccount, title: &str) -> Occurrence {
     found.find(|one| one.title == title).unwrap()
 }
 
-fn details(account: &RealAccount, id: &str) -> Result<EventDetails> {
+pub(super) fn details(account: &RealAccount, id: &str) -> Result<EventDetails> {
     lock(&account.view).event_details(id, &TimeZone::system())
 }
 
